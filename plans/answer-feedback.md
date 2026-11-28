@@ -1,6 +1,6 @@
 # Answer feedback buttons
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -46,7 +46,7 @@ stored and the Costs page shows the counts.
       refusal), admin route (upsert, validation, token), page render, agent
       delivery passes the run ID.
 - [x] T0 to T3 `application`, PR.
-- [ ] Deploy, live click in #test-1234.
+- [x] Deploy, live click in #test-1234.
 
 ## Verification
 
@@ -56,8 +56,17 @@ stored and the Costs page shows the counts.
   discovery answer now also asserts both buttons carry the run ID.
 - T4: not run. The shared local instance was locked by another session
   (`playbook-budget`, until 02:45 UTC), and the stub suite cannot click a button.
-- Live: T5 BLOCKED (no gateway test instance with the needed tools). Staging check pending.
+- Live: T5 BLOCKED (no gateway test instance with the needed tools). Checked on
+  staging instead (2026-11-28): answers in #test-1234 end with both buttons; a
+  Helpful click at 15:11:58 UTC was logged by the adapter
+  (`answer feedback saved vote=up`), sent the private confirmation (no
+  `notice unconfirmed` warning) and shows on the Costs page as 1 Helpful, 0 Not helpful for its run.
 
 ## Rollout
 
-Pending.
+Merged as `17f8a3d` (#44). Deployed to staging with deployment MR !25 (merge
+`db12d14d`, 2026-11-28 00:10 UTC, image
+`sha256:75c27e82fd229c8bd37305d425b21ef9be2944e3456ae744110dc02597793925`).
+The settings bootstrap created `answer_feedback` and kept existing data; a
+`pg_dump` was taken before the merge. Rollback: pin the previous digest
+`sha256:cca1e7d…`; the additive table can stay.
