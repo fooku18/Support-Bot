@@ -841,17 +841,24 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
       else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
         const sectionText = (section) => {
           if (section.type !== 'rich_text_section' || !Array.isArray(section.elements))
-            throw new LiveError('unsupported_delivery_rendering');
+            throw new LiveError(
+              `unsupported_delivery_rendering:section:${section.type}:${section.style ?? ''}`,
+            );
           let part = '';
+          let bold = false;
           for (const node of section.elements) {
+            const nextBold = node.type === 'text' && node.style?.bold === true;
+            if (nextBold !== bold) part += '**';
+            bold = nextBold;
             if (
               node.type === 'text' &&
               typeof node.text === 'string' &&
               node.style?.code === true &&
               !/[`\r\n]/.test(node.text) &&
-              Object.entries(node.style).every(([k, v]) => k === 'code' || !v)
+              Object.entries(node.style).every(([k, v]) => k === 'code' || k === 'bold' || !v)
             ) {
-              part += '`' + node.text + '`';
+              const code = '`' + node.text + '`';
+              part += code;
               continue;
             }
             if (
@@ -860,7 +867,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
               node.style?.bold === true &&
               Object.entries(node.style).every(([k, v]) => k === 'bold' || !v)
             ) {
-              part += `**${node.text}**`;
+              part += node.text;
               continue;
             }
             if (
@@ -881,22 +888,37 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
               typeof node.text !== 'string' ||
               Object.values(node.style ?? {}).some(Boolean)
             )
-              throw new LiveError('unsupported_delivery_rendering');
+              throw new LiveError(
+                `unsupported_delivery_rendering:node:${node.type}:${Object.keys(node.style ?? {}).join(',')}`,
+              );
             part += node.text;
           }
-          return part;
+          return bold ? part + '**' : part;
         };
         for (const section of block.elements) {
           if (
             section.type === 'rich_text_list' &&
-            section.style === 'bullet' &&
-            (section.indent ?? 0) === 0 &&
+            ['bullet', 'ordered'].includes(section.style) &&
+            [0, 1].includes(section.indent ?? 0) &&
             Array.isArray(section.elements)
           )
-            parts.push(section.elements.map((s) => '- ' + sectionText(s)).join('\n'));
+            parts.push(
+              section.elements
+                .map((s, i) => {
+                  const indent = '  '.repeat(section.indent ?? 0);
+                  const marker =
+                    section.style === 'bullet' ? '- ' : `${(section.offset ?? 0) + i + 1}. `;
+                  return (
+                    indent +
+                    marker +
+                    sectionText(s).replaceAll('\n', '\n' + indent + ' '.repeat(marker.length))
+                  );
+                })
+                .join('\n'),
+            );
           else parts.push(sectionText(section));
         }
-      } else throw new LiveError('unsupported_delivery_rendering');
+      } else throw new LiveError(`unsupported_delivery_rendering:block:${block.type}`);
     }
     if (!parts.length) throw new LiveError('unsupported_delivery_rendering');
     candidates = [parts.join('\n'), parts.reduce((a, b) => a + (a.endsWith('\n') ? '' : '\n') + b)];

@@ -381,7 +381,7 @@ describe('native live driver', () => {
   });
   it('reconstructs a plain bullet list and abbreviated URL only when the complete retained hash matches', () => {
     const text =
-      'Files:\n- one.js\n- two.js\n\nMR https://gitlab.com/fixture/test/-/merge_requests/3.';
+      'Files:\n- **File (`one.js`):**\n- two.js\n\nMR https://gitlab.com/fixture/test/-/merge_requests/3.';
     const section = (text: string) => ({
       type: 'rich_text_section',
       elements: [{ type: 'text', text }],
@@ -402,7 +402,17 @@ describe('native live driver', () => {
               type: 'rich_text_list',
               style: 'bullet',
               indent: 0,
-              elements: [section('one.js'), section('two.js')],
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'text', text: 'File (', style: { bold: true } },
+                    { type: 'text', text: 'one.js', style: { bold: true, code: true } },
+                    { type: 'text', text: '):', style: { bold: true } },
+                  ],
+                },
+                section('two.js'),
+              ],
             },
             {
               type: 'rich_text_section',
