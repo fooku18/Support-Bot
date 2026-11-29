@@ -23,6 +23,7 @@
         "src/bootstrap/upgrade.ts",
         "src/bootstrap/telemetry.ts",
         "src/bootstrap/config-check.ts",
+        "src/bootstrap/gitlab-probe.ts",
         "src/bootstrap/studio-observability.ts",
         "test/telemetry-postgres.ts"
       ],

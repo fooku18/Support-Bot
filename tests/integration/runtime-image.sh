@@ -38,6 +38,7 @@ run --entrypoint sh "$image" -ec '
   test "$(support-agent admin-cli config-check --role agent)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --role agent)"
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
+  test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
   test "$(support-agent admin-cli create-admin someone)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js create-admin someone)"
   if support-agent admin-cli config-check --role bogus 2>/tmp/error; then exit 1; fi
   grep -q "config-check: unknown role" /tmp/error
@@ -64,6 +65,10 @@ run --entrypoint sh "$image" -ec '
   if support-agent admin-cli config-check --offline --role cli-runtime > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: cli-runtime configuration refused: CLI_RUNTIME_TOKEN is required" /tmp/result
   CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline --role cli-runtime | grep -Fqx "config-check: cli-runtime configuration accepted"
+  if support-agent admin-cli gitlab-probe --project a/b > /tmp/result; then exit 1; fi
+  grep -Fq "gitlab-probe: usage:" /tmp/result
+  if support-agent admin-cli gitlab-probe --project a/b --service upload-pack > /tmp/result; then exit 1; fi
+  grep -Fqx "gitlab-probe: refused: CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN required" /tmp/result
 '
 run --entrypoint sh "$image" -ec '
   export ADMIN_DB=/tmp/settings.sqlite ADMIN_PUBLIC_URL=https://admin.invalid
@@ -80,4 +85,55 @@ run --env CLI_RUNTIME_TOKEN=synthetic --entrypoint sh "$image" -ec '
   child=$!
   trap "kill $child" EXIT
   node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9877/healthz\");if((await r.json()).ok)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
+'
+# Explore clones with the image's own git over HTTPS: a real checkout as UID
+# 1000 on the read-only root into a writable store, from a smart-HTTP fixture
+# served inside the container.
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost -keyout "$fixture/key.pem" -out "$fixture/cert.pem" 2>/dev/null
+git init -q --bare --initial-branch=main "$fixture/repo.git"
+git -C "$fixture" init -q --initial-branch=main seed
+printf 'amber-falcon-3102\n' > "$fixture/seed/hello"
+git -C "$fixture/seed" add hello
+git -C "$fixture/seed" -c user.name=t -c user.email=t@local commit -qm seed
+git -C "$fixture/seed" push -q "$fixture/repo.git" main
+chmod -R a+rX "$fixture"
+run --tmpfs /store:uid=1000,gid=1000 -v "$fixture:/fixture:ro" --entrypoint sh "$image" -ec '
+  git --version
+  test -s /etc/ssl/certs/ca-certificates.crt
+  node -e "
+    const https = require(\"node:https\"), fs = require(\"node:fs\"), { spawn } = require(\"node:child_process\");
+    https.createServer({ key: fs.readFileSync(\"/fixture/key.pem\"), cert: fs.readFileSync(\"/fixture/cert.pem\") }, (req, res) => {
+      const url = new URL(req.url, \"https://localhost\");
+      const cgi = spawn(\"git\", [\"http-backend\"], { env: { PATH: process.env.PATH, GIT_PROJECT_ROOT: \"/fixture\", GIT_HTTP_EXPORT_ALL: \"1\",
+        GIT_CONFIG_COUNT: \"1\", GIT_CONFIG_KEY_0: \"safe.directory\", GIT_CONFIG_VALUE_0: \"*\",
+        REQUEST_METHOD: req.method, PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1),
+        CONTENT_TYPE: req.headers[\"content-type\"] || \"\" } });
+      req.pipe(cgi.stdin);
+      let head = Buffer.alloc(0), sent = false;
+      cgi.stdout.on(\"data\", (chunk) => {
+        if (sent) return void res.write(chunk);
+        head = Buffer.concat([head, chunk]);
+        const end = head.indexOf(\"\\r\\n\\r\\n\");
+        if (end < 0) return;
+        for (const line of head.subarray(0, end).toString().split(\"\\r\\n\")) {
+          const [k, ...v] = line.split(\":\");
+          if (k.toLowerCase() === \"status\") res.statusCode = parseInt(v.join(\":\"), 10); else res.setHeader(k, v.join(\":\").trim());
+        }
+        sent = true;
+        res.write(head.subarray(end + 4));
+      });
+      cgi.stdout.on(\"end\", () => res.end());
+    }).listen(8443, \"127.0.0.1\");
+  " &
+  child=$!
+  trap "kill $child" EXIT
+  for i in $(seq 1 40); do node -e "require(\"node:net\").connect(8443,\"127.0.0.1\").on(\"connect\",()=>process.exit(0)).on(\"error\",()=>process.exit(1))" && break; sleep 0.25; done
+  test "$(id -u)" = 1000
+  GIT_SSL_CAINFO=/fixture/cert.pem GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+    git clone -q --depth 1 --single-branch --no-tags --branch main https://localhost:8443/repo.git /store/clone
+  test "$(cat /store/clone/hello)" = amber-falcon-3102
+  test "$(stat -c %u /store/clone/hello)" = 1000
 '

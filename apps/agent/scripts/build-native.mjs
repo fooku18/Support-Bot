@@ -6,6 +6,7 @@ await build({
     upgrade: 'src/bootstrap/upgrade.ts',
     telemetry: 'src/bootstrap/telemetry.ts',
     'config-check': 'src/bootstrap/config-check.ts',
+    'gitlab-probe': 'src/bootstrap/gitlab-probe.ts',
   },
   bundle: true,
   packages: 'external',

@@ -54,7 +54,11 @@ The agent refuses to start when a switch enables something whose prerequisite is
 - `["admin-cli", "config-check", "--offline", "--role", "agent"]`: the agent's rules, including the coding switches. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
 - `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules, such as no controller credentials and a `CLI_RUNTIME_TOKEN`.
 
-`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image doesn't contain `config-check`.
+`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check` nor `gitlab-probe`.
+
+## GitLab probe
+
+`admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack [--instance <id>]`, run inside the agent container, checks that the bot's GitLab credential can fetch (`upload-pack`) or push (`receive-pack`) a project over Git's smart HTTP, the transport clones use. It gets the credential the way a clone does: through the CLI runtime's readiness and the admin service, which records the secret read in its audit log. It requests `info/refs` without following redirects and passes only on HTTP 200 with the service's advertisement. Without `--instance` it uses the single ready GitLab instance and refuses with `ambiguous` when there are several. It prints the HTTP status and the result, never the credential, and exits non-zero on any failure.
 
 ## Model gateways
 

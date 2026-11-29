@@ -167,6 +167,9 @@ FROM agent-source AS native-answer-build
 RUN npm run build:native --workspace @support-agent/agent
 
 FROM base AS native-answer
+# Explore mode clones repositories with the system git over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 # isolated-vm (Code Mode) crashes on Node 20+ without this flag.
 ENV NODE_OPTIONS=--no-node-snapshot
@@ -187,6 +190,9 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --include-workspace-r
     && rm -rf node_modules/isolated-vm
 
 FROM base AS runtime
+# Explore mode clones repositories with the system git over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV NODE_OPTIONS=--no-node-snapshot
 WORKDIR /app
