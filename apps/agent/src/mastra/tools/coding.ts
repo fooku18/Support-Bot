@@ -1,0 +1,94 @@
+/**
+ * Explore tools: clone GitLab projects into the thread's workspace and read
+ * them. Adapted from 79f4c4a (mastra/tools/coding.ts): the same Workspace on
+ * a contained local filesystem over the checkouts, with only the read tools
+ * enabled. There is no command sandbox, verification, export or publication;
+ * those return with the sandbox.
+ */
+import fs from 'node:fs/promises';
+import { createTool } from '@mastra/core/tools';
+import { LocalFilesystem, Workspace } from '@mastra/core/workspace';
+import type { ToolsInput } from '@mastra/core/agent';
+import { z } from 'zod';
+import { CheckoutManager } from '../../domain/publication/checkouts.js';
+import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { CodingContext } from '../../application/bindings/coding.js';
+
+/** Read tools of the Mastra Workspace that explore offers. */
+export const EXPLORE_WORKSPACE_TOOLS = [
+  'mastra_workspace_read_file',
+  'mastra_workspace_list_files',
+  'mastra_workspace_grep',
+  'mastra_workspace_file_stat',
+] as const;
+
+export interface ExploreBinding {
+  workspace: Workspace;
+  tools: ToolsInput;
+}
+
+/** One run's explore tools over the thread's workspace (`workspaces/<id>/checkouts`). */
+export async function createExploreBinding(
+  context: CodingContext & {
+    workspaceId: string;
+    signal: AbortSignal;
+    /** The run's guard; called before and after every tool call. */
+    authorize(): Promise<void>;
+    /** Deterministic tests only (loopback GitLab host): local clone transport. */
+    transportUrl?: (canonicalPath: string) => string;
+  },
+): Promise<ExploreBinding> {
+  if (!/^[a-f0-9]{32,64}$/.test(context.workspaceId))
+    throw new Error('Trusted native workspace identity required');
+  const paths = workspacePaths(context.storageDir, context.workspaceId);
+  await fs.mkdir(paths.checkouts, { recursive: true });
+  const checkouts = new CheckoutManager({
+    paths,
+    workspaceId: context.workspaceId,
+    gitlabHost: context.gitlabHost,
+    gitlabToken: context.gitlabToken,
+    gitlab: context.gitlab,
+    log: context.log,
+    signal: context.signal,
+    transportUrl: context.transportUrl,
+  });
+  const workspace = new Workspace({
+    id: `coding-${context.workspaceId}`,
+    filesystem: new LocalFilesystem({
+      basePath: paths.checkouts,
+      contained: true,
+      allowedPaths: [],
+    }),
+    // Only the read facilities: no writes, commands, LSP, exports or browser.
+    tools: {
+      enabled: false,
+      ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
+      mastra_workspace_read_file: { enabled: true, mediaTypes: false },
+      hooks: {
+        beforeToolCall: () => context.authorize(),
+        afterToolCall: () => context.authorize(),
+      },
+    },
+  });
+  const guarded = async <T>(work: () => Promise<T>) => {
+    await context.authorize();
+    const result = await work();
+    await context.authorize();
+    return result;
+  };
+  return {
+    workspace,
+    tools: {
+      clone_repository: createTool({
+        id: 'clone_repository',
+        description:
+          "Clone a GitLab project the channel's GitLab instance can read into this thread's workspace, to read its files with the workspace read tools.",
+        inputSchema: z.object({
+          project: z.union([z.string(), z.number()]),
+          ref: z.string().optional(),
+        }),
+        execute: (args) => guarded(() => checkouts.clone(args.project, args.ref)),
+      }),
+    },
+  };
+}

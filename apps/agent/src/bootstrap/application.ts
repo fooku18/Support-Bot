@@ -28,6 +28,7 @@ import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
 import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
 import { agentConfiguration, PLACEHOLDER } from './configuration.js';
+import { nativeCoding } from '../application/bindings/coding.js';
 
 function required(env: NodeJS.ProcessEnv, name: string) {
   const v = env[name]?.trim();
@@ -71,7 +72,7 @@ export async function startNativeAnswerProcess(
   ) => Promise<{ server: { close(): Promise<void> } }> = startNativeApplication,
 ) {
   // The rules `admin-cli config-check --role agent` runs too, before anything connects.
-  const { cli } = agentConfiguration(env);
+  const { cli, coding } = agentConfiguration(env);
   assertCodeModeRuntime();
   const token = required(env, 'SERVICE_TOKEN');
   const adminUrl = serviceUrl(required(env, 'ADMIN_URL'));
@@ -193,7 +194,11 @@ export async function startNativeAnswerProcess(
       stage = 'readiness-adapter';
       await adapter('/native-authority/ready');
     };
-    const limits = { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
+    // Explore runs clone and read repositories: the pre-#51 coding budget.
+    const limits =
+      coding.mode === 'explore'
+        ? { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }
+        : { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
     const messages = createNativeMessageClient({ baseUrl: adapterUrl, token });
     stage = 'dependency-readiness';
     application = await serve({
@@ -225,7 +230,18 @@ export async function startNativeAnswerProcess(
               },
             },
           ),
-        instructions: nativeInstructions(limits),
+        instructions: nativeInstructions(limits, { explore: coding.mode === 'explore' }),
+        ...(coding.mode === 'explore' && cli
+          ? {
+              coding: nativeCoding({
+                configuration,
+                storageDir: coding.storageDir,
+                adminUrl,
+                adminToken,
+                ...cli,
+              }),
+            }
+          : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
         messages,
         status: (value) => adapter('/native-status', value),

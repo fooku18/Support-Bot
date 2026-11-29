@@ -104,3 +104,25 @@ const PINNED = {
   instructions: '1348e62607fc33baba109ceaa7c8bdb3152f68c772a6ff31fac8cd096b192943',
   hash: '2db0731fc7bc8d90f0b318610ec0b048df24d6ca614a02e348141a8dd8d22274',
 };
+
+it('gives an explore deployment its own execution policy', async () => {
+  const receipts = {
+    stopped: async () => false,
+    inputReceipts: async () => [],
+  } as unknown as ReturnType<typeof createNativeAgentStorage>;
+  const options = (coding?: { version: string }) =>
+    ({
+      instructions: nativeInstructions(limits),
+      limits,
+      channelInstructions: async () => '',
+      inputs: {},
+      ...(coding ? { coding } : {}),
+    }) as unknown as NativeAgentOptions;
+  const off = await createNativeAgentAuthority(options(), receipts).definition(identity, config());
+  const explore = await createNativeAgentAuthority(
+    options({ version: 'explore-1' }),
+    receipts,
+  ).definition(identity, config());
+  expect(off.hash).toBe(PINNED.hash);
+  expect(explore.hash).not.toBe(PINNED.hash);
+});

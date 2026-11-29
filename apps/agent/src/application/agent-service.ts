@@ -1,5 +1,6 @@
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
+import { createExploreBinding } from '../mastra/tools/coding.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -156,6 +157,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
+    // Explore: only for a channel whose GitLab instance is ready for this run.
+    const codingContext = await options.coding?.prepare({
+      identity: r.accepted,
+      signal: signal.signal,
+      authorize: () => guard('gitlab'),
+    });
+    const coding = codingContext
+      ? await createExploreBinding({
+          ...codingContext,
+          workspaceId: digest(r.task_key),
+          signal: signal.signal,
+          authorize: () => guard('gitlab'),
+        })
+      : undefined;
     const modelBinding = options.bindModel(model, r.accepted, {
       runId: r.run_id,
       runSeq: await sequence(r),
@@ -184,6 +199,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       tools: reads,
       unavailableTools: binding.unavailable.map((u) => u.tool),
       codeMode,
+      coding,
       nativeInputs: !!options.inputs,
       ...options.limits,
       contextTokens: modelBinding.selection.contextTokens,

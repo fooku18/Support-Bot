@@ -1,4 +1,5 @@
 import type { ResolvedModel } from '../contracts/model-catalog.js';
+import type { CodingBinding } from './bindings/coding.js';
 import type { ModelBinding } from '../integrations/providers/access.js';
 import type { Pool } from 'pg';
 import type { MastraCompositeStore } from '@mastra/core/storage';
@@ -42,6 +43,9 @@ export interface NativeAgentOptions {
     attribution?: { runId: string; runSeq: number; studio?: boolean },
   ): ModelBinding;
   instructions: string;
+  /** Trusted coding binding (explore). Absent while coding is off; a run gets
+   * no coding tools when its channel has no ready GitLab assignment. */
+  coding?: CodingBinding;
   services(
     identity: IntakeRequest,
     signal: AbortSignal,
