@@ -54,7 +54,12 @@ services:
       NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
       NATIVE_ANTHROPIC_BASE_URL: ${NATIVE_ANTHROPIC_BASE_URL:-}
       SUPPORT_AGENT_INSTANCE: ${SUPPORT_AGENT_INSTANCE:?instance required}
+      # Off unless test:stack:up --coding-mode asks for it; the store is ignored while off.
+      CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
+      NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]
+    volumes:
+      - native-coding:/var/lib/native-coding
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     mem_limit: 768m
@@ -310,6 +315,8 @@ networks:
 volumes:
   native-pg-data: {}
   native-pg-socket: {}
+  # Explore checkouts of the test stack (test:stack:up --coding-mode explore).
+  native-coding: {}
 secrets:
   native_runtime_password:
     file: ${NATIVE_RUNTIME_PASSWORD_FILE:?fresh native runtime secret path required}

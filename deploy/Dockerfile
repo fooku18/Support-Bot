@@ -178,6 +178,8 @@ COPY --from=agent-deps /build/node_modules ./node_modules
 COPY --from=agent-deps /build/apps/agent ./apps/agent
 COPY --from=native-answer-build /build/apps/agent/dist/native ./apps/agent/dist/native
 COPY --chmod=755 deploy/docker/native-answer-entrypoint.sh /usr/local/bin/
+# The Compose stack's coding store (NATIVE_CODING_STORE); a new volume takes this owner.
+RUN install -d -o node -g node /var/lib/native-coding
 USER node
 ENTRYPOINT ["/usr/local/bin/native-answer-entrypoint.sh"]
 

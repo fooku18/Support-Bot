@@ -22,6 +22,7 @@ import {
   compose,
   requireNativeProject,
   readModelMode,
+  readCodingMode,
   status,
 } from '../../deploy/lib/native-deployment.mjs';
 import { TOOL_KINDS as ASSIGNMENT_KINDS } from '../../apps/agent/src/contracts/tool-kinds.ts';
@@ -37,6 +38,8 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
 ];
+/** Coding modes a scenario can require; the test instance rests in `off`. */
+export const CODING_SCENARIO_MODES = ['explore'];
 export class LiveError extends Error {
   constructor(code, blocked = false) {
     super(code);
@@ -54,8 +57,19 @@ export function validateScenario(value) {
     !Array.isArray(v) &&
     Object.keys(v).every((k) => allowed.includes(k));
   if (
-    !keys(value, ['name', 'mode', 'model', 'covers', 'budget', 'requires', 'steps', 'isolation']) ||
+    !keys(value, [
+      'name',
+      'mode',
+      'model',
+      'covers',
+      'budget',
+      'requires',
+      'steps',
+      'isolation',
+      'coding',
+    ]) ||
     !['answer', 'tools'].includes(value.mode ?? 'answer') ||
+    !['off', ...CODING_SCENARIO_MODES].includes(value.coding ?? 'off') ||
     !['stub', 'gateway'].includes(value.model ?? 'gateway') ||
     typeof value.name !== 'string' ||
     !value.name.trim() ||
@@ -66,6 +80,15 @@ export function validateScenario(value) {
   )
     fail('invalid_native_scenario');
   if (value.mode !== 'tools' && !value.isolation) fail('invalid_native_scenario');
+  // A coding scenario runs against the GitLab assignment with real tools.
+  if (
+    value.coding !== undefined &&
+    (value.mode !== 'tools' ||
+      value.model === 'stub' ||
+      !Array.isArray(value.requires) ||
+      !value.requires.includes('gitlab'))
+  )
+    fail('invalid_native_scenario');
   // The live-scenario gate: a gateway scenario declares what it uniquely
   // covers and its size (posted turns, upper bound of model requests).
   if (
@@ -260,12 +283,14 @@ export function validateScenario(value) {
         'cancel',
         'messageAttachments',
         'discovery',
+        'explore',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
       (step.question !== undefined && typeof step.question !== 'boolean') ||
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.discovery !== undefined && step.discovery !== true) ||
+      (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       !validPrompt(step.prompt) ||
       // A held or refused step has no answer of its own; it may only name what
       // must never appear.
@@ -320,7 +345,7 @@ export function validateScenario(value) {
     // search, fetch or question.
     if (
       value.mode === 'tools' &&
-      !(step.webSearch || step.webFetch || step.question || step.discovery)
+      !(step.webSearch || step.webFetch || step.question || step.discovery || step.explore)
     )
       fail('tool_step_evidence_required');
   }
@@ -1027,7 +1052,7 @@ function assertVisibleCitations(text, ids) {
 }
 /** Service credentials are read only inside their existing container, never copied to host. */
 export function nativeRead(d, operation, body, execute = compose) {
-  if (!['identity', 'inspect', 'requests', 'model'].includes(operation))
+  if (!['identity', 'inspect', 'requests', 'model', 'coding'].includes(operation))
     fail('unsupported_native_read');
   if (
     operation === 'requests' &&
@@ -1055,6 +1080,8 @@ export function nativeRead(d, operation, body, execute = compose) {
           inference.push({runId:id,models:r.inference});
         }
         console.log(JSON.stringify({requests,inference}));
+      } else if(op==='coding') {
+        console.log(JSON.stringify({mode:process.env.CODING_MODE||'off'}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
       } else if(op==='identity') {
@@ -1074,7 +1101,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -1101,6 +1128,7 @@ export function nativeRead(d, operation, body, execute = compose) {
       {
         requests: 'model_request_count_unavailable',
         model: 'selected_model_unavailable',
+        coding: 'coding_mode_unavailable',
       }[operation] ?? 'native_admin_identity_unavailable',
     );
   }
@@ -1131,6 +1159,18 @@ export function assertWebSearch(inspection, step) {
   )
     throw new LiveError('confirmed_provider_search_evidence_missing');
   return receipts;
+}
+
+/** An `explore` step's run cloned and read: the recorded tool calls, never the wording. */
+export function assertExplore(inspection) {
+  const calls = inspection.coding;
+  const valid = (c) => typeof c?.tool === 'string' && /^[a-f0-9]{64}$/.test(c.id ?? '');
+  if (!Array.isArray(calls) || !calls.every(valid))
+    throw new LiveError('explore_tool_evidence_missing');
+  const tools = new Set(calls.map((c) => c.tool));
+  if (!tools.has('clone_repository')) throw new LiveError('explore_clone_missing');
+  if (!tools.has('mastra_workspace_read_file')) throw new LiveError('explore_read_missing');
+  return { clones: calls.filter((c) => c.tool === 'clone_repository').length, calls: calls.length };
 }
 
 export function assertWebFetch(inspection, step) {
@@ -1768,6 +1808,7 @@ export async function runScenario({
               ? (current.webCitations ?? [])
               : undefined;
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
+          const explore = value.explore ? assertExplore(current) : undefined;
           const expected = withChannel(value);
           const answer = assertAnswer(
             await threadMessages(slack, channel, rootTs),
@@ -1815,6 +1856,7 @@ export async function runScenario({
             ...(webSearch ? { webSearch } : {}),
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
+            ...(explore ? { explore } : {}),
           });
           save();
           return rootTs;
@@ -1890,7 +1932,7 @@ export async function runScenario({
   }
 }
 const SWITCH_MODE_HINT =
-  'The instance runs in the other model mode. Add --switch-mode to switch it for this run and back afterwards.';
+  'The instance runs in another model or coding mode. Add --switch-mode to switch it for this run and back afterwards.';
 /** Scenario folders of `--suite`. */
 export const SUITES = {
   stub: 'tests/live/scenarios/stub',
@@ -1981,6 +2023,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (!stub && services.some((c) => c.service === 'model-stub' && c.running))
       fail('model_stub_running_in_gateway_mode');
     report.images = imageIds(services);
+    // The agent's effective coding mode, read in its container, must be the
+    // scenario's: explore for a coding scenario, off for every other one.
+    report.codingMode = (deps.nativeRead ?? nativeRead)(d, 'coding', {})?.mode;
+    if (report.codingMode !== (scenario.coding ?? 'off'))
+      fail(scenario.coding ? 'coding_mode_required' : 'coding_mode_off_required');
     // Work of an earlier run (a failed scenario's last request, a delivery)
     // usually settles within seconds. Wait for it, bounded, before blocking.
     const readStatus = deps.status ?? status;
@@ -2160,8 +2207,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
 }
 /** Runs `scripts/test-stack.mjs`, the code path of `npm run test:stack:*`.
  * Its messages carry no credentials; the last line is kept. */
-export function testStack(action, root, mode) {
-  const label = `test:stack:${action}${mode ? ` --model-mode ${mode}` : ''}`;
+export function testStack(action, root, mode, coding) {
+  const label = `test:stack:${action}${mode ? ` --model-mode ${mode}` : ''}${coding ? ` --coding-mode ${coding}` : ''}`;
   console.log(`${label}: running`);
   return new Promise((resolve) => {
     const child = spawn(
@@ -2172,6 +2219,7 @@ export function testStack(action, root, mode) {
         '--instance-dir',
         root,
         ...(mode ? ['--model-mode', mode] : []),
+        ...(coding ? ['--coding-mode', coding] : []),
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
@@ -2190,6 +2238,52 @@ export function testStack(action, root, mode) {
       resolve({ ok, message });
     });
   });
+}
+/** `--switch-mode` for a coding scenario: runs `body` with the agent in the
+ * scenario's coding mode, keeping the recorded model mode, and always returns
+ * the instance to coding `off` afterwards, also after a failure. Without
+ * `--switch-mode` the scenario itself checks the mode and blocks. */
+export async function inCodingMode({ root, needed, values, deps = {}, record }, body) {
+  const stack = deps.testStack ?? testStack;
+  const from = readCodingMode(root);
+  if (!values['switch-mode'] || from === needed) return body();
+  const model = readModelMode(root) ?? 'gateway';
+  const state = { from, to: needed, switched: false, restored: null };
+  const note = () => record?.({ ...state });
+  note();
+  try {
+    const down = await stack('down', root);
+    if (!down.ok) {
+      state.error = `test:stack:down: ${down.message}`;
+      fail('coding_mode_switch_failed');
+    }
+    const up = await stack('up', root, model, needed);
+    if (!up.ok) {
+      state.error = `test:stack:up --coding-mode ${needed}: ${up.message}`;
+      fail('coding_mode_switch_failed');
+    }
+    state.switched = true;
+    note();
+    return await body();
+  } finally {
+    const down = await stack('down', root);
+    const up = down.ok ? await stack('up', root, model, from) : null;
+    state.restored = !!up?.ok;
+    if (!state.restored) {
+      state.restoreByHand = [
+        `npm run test:stack:down -- --instance-dir ${root}`,
+        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${model}`,
+      ];
+      console.error(
+        [
+          `CODING MODE NOT RESTORED: the test instance should rest with coding ${from}.`,
+          'Restore it by hand:',
+          ...state.restoreByHand.map((c) => `  ${c}`),
+        ].join('\n'),
+      );
+    }
+    note();
+  }
 }
 /** `--switch-mode`: runs `body` with the instance in the `needed` model mode.
  * When the recorded mode differs, it runs `test:stack:down` and
@@ -2320,13 +2414,18 @@ export async function runSuite({ root, suite, values, deps = {} }) {
           summary.interrupted = true;
           break;
         }
-        const { report, output: scenarioOutput } = await runOne({
-          root,
-          file,
-          values,
-          skipPassed: !values.rerun,
-          deps,
-        });
+        let codingSwitch;
+        const { report, output: scenarioOutput } = await inCodingMode(
+          {
+            root,
+            needed: raw.coding ?? 'off',
+            values,
+            deps,
+            record: (state) => (codingSwitch = state),
+          },
+          () => runOne({ root, file, values, skipPassed: !values.rerun, deps }),
+        );
+        if (codingSwitch) report.codingModeSwitch = codingSwitch;
         summary.scenarios.push({
           file: relative,
           name: report.scenario?.name ?? null,
@@ -2375,7 +2474,12 @@ export async function runSuite({ root, suite, values, deps = {} }) {
     if (summary.outcome === 'passed' && !values.run) summary.outcome = 'configuration_valid';
     if (
       summary.scenarios.some((s) =>
-        ['gateway_mode_required', 'stub_mode_required'].includes(s.reason),
+        [
+          'gateway_mode_required',
+          'stub_mode_required',
+          'coding_mode_required',
+          'coding_mode_off_required',
+        ].includes(s.reason),
       )
     )
       summary.hint = SWITCH_MODE_HINT;
@@ -2418,9 +2522,12 @@ function interruptSignal() {
 /** One scenario with `--switch-mode`; the switch state goes into its report. */
 async function runOneInMode({ root, values, deps }) {
   let needed = 'gateway';
+  let coding = 'off';
+  let codingState;
   try {
-    if (JSON.parse(fs.readFileSync(path.resolve(values.scenario), 'utf8')).model === 'stub')
-      needed = 'stub';
+    const raw = JSON.parse(fs.readFileSync(path.resolve(values.scenario), 'utf8'));
+    if (raw.model === 'stub') needed = 'stub';
+    if (typeof raw.coding === 'string') coding = raw.coding;
   } catch {
     // An unreadable scenario is reported by runOne.
   }
@@ -2428,15 +2535,20 @@ async function runOneInMode({ root, values, deps }) {
   try {
     await inModelMode(
       { root, needed, values, deps, record: (s) => (state = s) },
-      async () => (result = await runOne({ root, file: values.scenario, values, deps })),
+      async () =>
+        (result = await inCodingMode(
+          { root, needed: coding, values, deps, record: (s) => (codingState = s) },
+          () => runOne({ root, file: values.scenario, values, deps }),
+        )),
     );
   } catch (error) {
     console.error(
       `Native live scenario: blocked (${error instanceof LiveError ? error.message : 'model_mode_switch_failed'})`,
     );
   }
-  if (result && state) {
-    result.report.modelModeSwitch = state;
+  if (result && codingState) result.report.codingModeSwitch = codingState;
+  if (result && (state || codingState)) {
+    if (state) result.report.modelModeSwitch = state;
     fs.writeFileSync(
       path.join(result.output, 'report.json'),
       JSON.stringify(result.report, null, 2),
@@ -2444,7 +2556,7 @@ async function runOneInMode({ root, values, deps }) {
     );
   }
   const code = result?.code ?? 2;
-  return state?.restored === false && code === 0 ? 1 : code;
+  return (state?.restored === false || codingState?.restored === false) && code === 0 ? 1 : code;
 }
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const { values } = parseArgs({

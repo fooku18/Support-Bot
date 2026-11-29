@@ -19,6 +19,8 @@ export interface CodingContext {
   redact(text: string): string;
   log: StageLogger;
   gitlab: TrustedGitlab;
+  /** Deterministic tests only (loopback GitLab host): local clone transport. */
+  transportUrl?: (canonicalPath: string) => string;
 }
 
 export interface CodingBinding {

@@ -5,7 +5,9 @@
  * enabled. There is no command sandbox, verification, export or publication;
  * those return with the sandbox.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import type { LLMStepResult } from '@mastra/core/agent';
 import { createTool } from '@mastra/core/tools';
 import { LocalFilesystem, Workspace } from '@mastra/core/workspace';
 import type { ToolsInput } from '@mastra/core/agent';
@@ -35,8 +37,6 @@ export async function createExploreBinding(
     signal: AbortSignal;
     /** The run's guard; called before and after every tool call. */
     authorize(): Promise<void>;
-    /** Deterministic tests only (loopback GitLab host): local clone transport. */
-    transportUrl?: (canonicalPath: string) => string;
   },
 ): Promise<ExploreBinding> {
   if (!/^[a-f0-9]{32,64}$/.test(context.workspaceId))
@@ -93,4 +93,29 @@ export async function createExploreBinding(
       }),
     },
   };
+}
+
+/** Tools whose successful calls a coding run records (`coding:<tool>:<hashed call ID>`). */
+const RECORDED = new Set<string>(['clone_repository', ...EXPLORE_WORKSPACE_TOOLS]);
+
+/**
+ * Successful explore tool calls of a segment, for the run's evidence: the
+ * tool name and a hash of the call ID, never paths, arguments or contents.
+ */
+export function codingReceipts(steps: LLMStepResult[]): Array<{ tool: string; id: string }> {
+  return steps.flatMap((step) =>
+    step.toolCalls.flatMap(({ payload: call }) => {
+      if (!RECORDED.has(call.toolName)) return [];
+      const result = step.toolResults.find(
+        ({ payload: p }) => p.toolName === call.toolName && p.toolCallId === call.toolCallId,
+      )?.payload;
+      if (!result || result.isError) return [];
+      return [
+        {
+          tool: call.toolName,
+          id: createHash('sha256').update(call.toolCallId).digest('hex'),
+        },
+      ];
+    }),
+  );
 }

@@ -1,0 +1,20 @@
+{
+  "name": "native-coding-explore-clone-and-read",
+  "covers": [
+    "model clones an assigned gitlab project into the thread workspace and reads its files"
+  ],
+  "budget": {
+    "turns": 1,
+    "modelRequests": 20
+  },
+  "mode": "tools",
+  "coding": "explore",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Clone GitLab project {{gitlab.project}} with clone_repository, then read one of its files with the workspace read tools. Reply in plain text with the project's numeric ID, the branch the clone started from and the path of the file you read. Do not change anything.",
+      "contains": ["{{gitlab.projectId}}", "{{gitlab.targetBranch}}"],
+      "explore": true
+    }
+  ]
+}

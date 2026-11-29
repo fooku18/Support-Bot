@@ -265,6 +265,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | `answer-continuity.json` | None                                          |                                                                                          | The model applies a correction and keeps another thread out  |
 | `gitlab-discovery.json`  | `gitlab`                                      | `E2E_GITLAB_*` including the trace job                                                   | Typed GitLab reads and the head and tail of a long job trace |
+| `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                               | Explore: a clone and a read in the thread's workspace        |
 | `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                              | The model picks each read-only service tool                  |
 | `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true` | Hosted search within the selected provider                   |
 | `web-fetch.json`         | `webFetch`                                    | Reachable isolated fetch runtime, its token and external network (setup step 6)          | Direct page fetch                                            |
@@ -337,7 +338,10 @@ and run each phase in a new Node process. `application` adds:
 - file inputs, their cold resume and corrections;
 - a follow-up in a new process that still carries the earlier turns;
 - a process killed during a model call (never restarted) and a question
-  suspended before a kill and resumed in a new process.
+  suspended before a kill and resumed in a new process;
+- explore: with a coding binding over a local Git remote, the model clones a
+  project and reads a file in the thread's workspace; the offered tools hold
+  no write or command tool, and the run records both calls as evidence.
 
 `backup` bundles the current entrypoints and
 [`native-image-vertical.ts`](../tests/integration/mastra/native-image-vertical.ts).
@@ -550,6 +554,17 @@ scenario needs and back:
 3. It runs the suite or scenario.
 4. It always runs `down` and `up` into the previously recorded mode, also
    after a failure, a block or an interrupt.
+
+A scenario with `"coding": "explore"` runs only with the agent in explore
+mode, and every other scenario only with coding off. Before each scenario the
+driver reads the agent's effective `CODING_MODE` in its container and is
+BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
+With `--switch-mode` it runs `test:stack:down` and
+`test:stack:up --coding-mode explore` (keeping the model mode) for that
+scenario and always returns to coding `off` afterwards; the report records
+`codingModeSwitch`. An `"explore": true` step passes only when the run
+recorded a `clone_repository` and a `mastra_workspace_read_file` call: the
+answer's wording never counts.
 
 The summary (or the single scenario's report) records `modelModeSwitch`:
 `from`, `to`, `switched`, `restored` and `restoredMode`. If the restore

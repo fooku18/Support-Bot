@@ -387,6 +387,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ],
         );
       }
+      for (const call of result.coding) {
+        await options.pool.query(
+          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+          [r.run_id, `coding:${call.tool}:${call.id}`, r.accepted.userId],
+        );
+      }
       let text = result.text ?? '';
       const withConversationNotice = (answer: string) =>
         conversation.changed
@@ -711,6 +717,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       webCitations: actions.flatMap((a) => {
         const match = /^web-citation:([a-f0-9]{64})$/.exec(a.action);
         return match ? [match[1]] : [];
+      }),
+      coding: actions.flatMap((a) => {
+        const match = /^coding:([a-z_]{1,64}):([a-f0-9]{64})$/.exec(a.action);
+        return match ? [{ tool: match[1], id: match[2] }] : [];
       }),
       webFetch: actions.flatMap((a) => {
         const match = /^web-fetch:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):(\d+)$/.exec(

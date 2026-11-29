@@ -7,6 +7,8 @@ import {
   assertAnswer,
   assertWebSearch,
   assertWebFetch,
+  assertExplore,
+  inCodingMode,
   validateScenario,
   resolveScenarioFixtures,
   slackClient,
@@ -253,6 +255,8 @@ function mockModelRead(
   };
   if (op === 'model') return model;
   if (op === 'identity') return identity;
+  // The agent's effective coding mode, read in its container.
+  if (op === 'coding') return { mode: (deployment as { codingMode?: string }).codingMode ?? 'off' };
   const runIds = body?.runIds ?? [];
   return {
     requests: runIds.length * requestsPerRun,
@@ -3077,5 +3081,95 @@ describe('step correlation and the idle wait', () => {
     expect(first.idleWaitMs).toBe(IDLE_WAIT_MS);
     expect(first.before).toMatchObject({ idle: false, admitted: 1 });
     expect(waits.filter((ms) => ms === 5000)).toHaveLength((IDLE_WAIT_MS / 5000) * 2);
+  });
+});
+
+describe('explore scenarios', () => {
+  const scenario = () =>
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-explore.json', 'utf8'));
+
+  it('validates the shipped explore scenario and its coding rules', () => {
+    expect(validateScenario(scenario())).toEqual(scenario());
+    for (const change of [
+      { coding: 'sandbox' },
+      { coding: 'explore', mode: 'answer', isolation: true },
+      { coding: 'explore', requires: [] },
+    ])
+      expect(() => validateScenario({ ...scenario(), ...change })).toThrow(
+        'invalid_native_scenario',
+      );
+    // An explore step belongs to an explore scenario.
+    const plain = scenario();
+    delete plain.coding;
+    expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
+  });
+
+  it('accepts a run only with a recorded clone and read, never from the wording', () => {
+    const id = (n: number) => String(n).repeat(64);
+    expect(
+      assertExplore({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_read_file', id: id(2) },
+          { tool: 'mastra_workspace_grep', id: id(3) },
+        ],
+      }),
+    ).toEqual({ clones: 1, calls: 3 });
+    // Explore off: no coding tools ran, so the step fails whatever the answer says.
+    expect(() => assertExplore({ coding: [] })).toThrow('explore_clone_missing');
+    expect(() => assertExplore({})).toThrow('explore_tool_evidence_missing');
+    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: id(1) }] })).toThrow(
+      'explore_read_missing',
+    );
+    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: 'x' }] })).toThrow(
+      'explore_tool_evidence_missing',
+    );
+  });
+
+  it('switches the coding mode for the scenario and always restores off', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'coding-mode-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      const calls: string[] = [];
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: true, message: 'done' };
+      };
+      let state: Record<string, unknown> | undefined;
+      const values = { 'switch-mode': true };
+      await expect(
+        inCodingMode(
+          {
+            root: dir,
+            needed: 'explore',
+            values,
+            deps: { testStack },
+            record: (s: never) => (state = s),
+          },
+          async () => {
+            throw new Error('scenario failed');
+          },
+        ),
+      ).rejects.toThrow('scenario failed');
+      expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'explore', switched: true, restored: true });
+      // Without --switch-mode, or when the mode already matches, nothing changes.
+      calls.length = 0;
+      expect(
+        await inCodingMode(
+          { root: dir, needed: 'explore', values: {}, deps: { testStack } },
+          async () => 7,
+        ),
+      ).toBe(7);
+      expect(
+        await inCodingMode(
+          { root: dir, needed: 'off', values, deps: { testStack } },
+          async () => 8,
+        ),
+      ).toBe(8);
+      expect(calls).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
