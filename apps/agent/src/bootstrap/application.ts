@@ -236,6 +236,7 @@ export async function startNativeAnswerProcess(
               coding: nativeCoding({
                 configuration,
                 storageDir: coding.storageDir,
+                workspaceTtlDays: coding.workspaceTtlDays,
                 adminUrl,
                 adminToken,
                 ...cli,

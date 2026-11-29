@@ -157,6 +157,7 @@ const binding = (assigned = true) =>
   nativeCoding({
     configuration: async () => config(assigned),
     storageDir: '/var/lib/support-agent/coding',
+    workspaceTtlDays: 7,
     adminUrl: base,
     adminToken: 'fixture-admin-token',
     url: base,
@@ -206,6 +207,7 @@ it('requires an absolute store', () => {
     nativeCoding({
       configuration: async () => config(true),
       storageDir: 'relative',
+      workspaceTtlDays: 7,
       adminUrl: base,
       adminToken: 'x',
       url: base,

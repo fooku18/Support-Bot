@@ -12,6 +12,7 @@ import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
 import { CheckoutManager } from '../../domain/publication/checkouts.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
 
 /** Read tools of the Mastra Workspace that explore offers. */
@@ -42,6 +43,7 @@ export async function createExploreBinding(
     throw new Error('Trusted native workspace identity required');
   const paths = workspacePaths(context.storageDir, context.workspaceId);
   await fs.mkdir(paths.checkouts, { recursive: true });
+  markWorkspaceUsed(paths);
   const checkouts = new CheckoutManager({
     paths,
     workspaceId: context.workspaceId,

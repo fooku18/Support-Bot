@@ -31,6 +31,8 @@ import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/deliver
 const FINAL_ANSWER_MS = 90_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
+/** How often the coding store's retention pass runs. */
+const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
@@ -53,8 +55,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const authority = createNativeAgentAuthority(options, receipts);
   const { authorize, definition, inputIdentity, checkInputs } = authority;
   const active = new Map<string, ActiveRun>();
+  /** Threads (workspace IDs) with a registered run; retention never removes them. */
+  const running = new Map<string, number>();
   const pending = new Set<Promise<unknown>>();
   let closing = false;
+  const retention = options.coding?.sweep
+    ? setInterval(() => {
+        void options.coding!.sweep!((id) => running.has(id)).catch((error) =>
+          options.log.warn(`workspace retention failed reason=${reason(error)}`),
+        );
+      }, RETENTION_INTERVAL_MS)
+    : undefined;
+  retention?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     void work.then(
@@ -445,10 +457,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // handle) must join it, not mistake the admitted run for a finished one.
       const handle: ActiveRun = { abort: async () => {} };
       active.set(r.run_id, handle);
+      const workspaceId = digest(r.task_key);
+      running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
         execute(r, input, handle, done).finally(() => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
+          const left = (running.get(workspaceId) ?? 1) - 1;
+          if (left > 0) running.set(workspaceId, left);
+          else running.delete(workspaceId);
           return unlock(lock, r.task_key);
         }),
       );
@@ -764,6 +781,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     async close() {
       closing = true;
+      clearInterval(retention);
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);

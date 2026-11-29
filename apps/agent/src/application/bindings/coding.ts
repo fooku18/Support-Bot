@@ -8,6 +8,7 @@ import { normalizeGitlabOutput } from '../../integrations/gitlab/gitlab-rest-ada
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 import type { TrustedGitlab } from '../../domain/publication/checkouts.js';
 import { checkGitlabRuntime, resolveGitlabCredential } from './gitlab-credential.js';
+import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retention.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -23,6 +24,8 @@ export interface CodingContext {
 export interface CodingBinding {
   /** Part of the execution policy hash of a coding run. */
   version: string;
+  /** One retention pass over the coding store; `active` reports a running thread. */
+  sweep?(active: (workspaceId: string) => boolean): Promise<string[]>;
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
     identity: IntakeRequest;
@@ -47,10 +50,20 @@ export function nativeCoding(options: {
   adminToken: string;
   url: string;
   token: string;
+  /** `CODING_WORKSPACE_TTL_DAYS`. */
+  workspaceTtlDays: number;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
+  const retentionLog = createStageLogger('coding-retention');
   return {
     version: 'explore-1',
+    sweep: (active) =>
+      sweepWorkspaces({
+        storageDir: options.storageDir,
+        ttlDays: options.workspaceTtlDays,
+        active,
+        log: retentionLog,
+      }),
     async prepare({ identity, signal, authorize }) {
       const assigned = async () => {
         const cfg = await options.configuration();
