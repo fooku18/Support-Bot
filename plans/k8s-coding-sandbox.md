@@ -1,0 +1,766 @@
+# Kubernetes coding sandbox
+
+Status: Proposed
+
+## Summary
+
+The agent is answer-only. #51 (`37d36b7`) removed the Compose-only coding
+path: clone, edit, bubblewrap verification, publication, file exports, the
+`native-coding` image, the `files` and `localExec` tool kinds and the GitLab
+write operations. #57 (`198c5fd`) removed the coding sentences from the
+instructions and the live runner's coding mode. See
+`plans/remove-coding-path.md`.
+
+This plan brings coding back for one purpose only: work in disposable sandbox
+pods that run under gVisor, in three phases.
+
+- **Phase A: explore.** Clone and read repositories to answer questions,
+  with no sandbox.
+- **Phase B: develop.** A sandbox pod is the task's development
+  environment: files, commands, background processes, Docker Compose, a
+  headless browser and in-cluster services. It can hold one repository or
+  several. Publication opens or updates one task merge request.
+- **Phase C: babysit.** After publishing, the agent watches the merge
+  request's pipeline and fixes failures until it passes or a retry limit
+  is reached.
+
+Sandbox creation comes in two versions:
+
+- **v1:** plain Pods in the app namespace.
+- **v2:** SandboxClaims through the agent-sandbox controller
+  (`kubernetes-sigs/agent-sandbox`).
+
+The design follows the Claude Managed Agents rebuild described by Katelyn
+Lesse (Pragmatic Engineer, 2026). A durable harness holds the loop, the
+session and the credentials. Sandboxes execute work, hold no application
+credentials and can be lost and recreated.
+
+This file is generic. Cluster names, hosts, namespaces and labels belong to
+the downstream deployment repository and its own plan.
+
+**Constraints:**
+
+- **Model access:** models are reached only through the configured gateway,
+  so Claude Managed Agents can't be used. The agent loop stays in Mastra.
+- **Credentials:** the sandbox never receives the GitLab write token, model
+  keys or any application secret. It may hold read-only package and
+  container registry credentials. The operator accepted this on 2026-11-27.
+- **Restored code (operator, 2026-11-28):**
+  - Removed code comes back only in the PR that uses it, and only for the
+    sandbox. `knip` (T0) rejects anything unused.
+  - The source is `79f4c4a`, the parent of #51's squash commit. Every
+    restored module keeps its pre-#51 path and name, names the source
+    commit, and lists what changed.
+  - The bubblewrap path, the `native-coding` image, the `files` and
+    `localExec` tool kinds and file exports stay removed for good.
+
+## Decisions and approach
+
+### Findings from staging spikes (2026-11-27 and 2026-11-28)
+
+Generic results that the design depends on. The raw outputs stay with the
+deployment's operator.
+
+- **gVisor pods:**
+  - They run with a hardened pod spec: non-root, all capabilities dropped,
+    seccomp `RuntimeDefault`, no ServiceAccount token, no Istio sidecar.
+  - Agent to sandbox through the agent's sidecar works by pod IP over plain
+    HTTP: a 200 MB streamed upload in 2.4 s, and an 11-minute streamed
+    response.
+  - A cold start takes 80–100 s: about 50–70 s for a new node, then the
+    image pull. With a per-pod volume it took 96 s. On a warm node with the
+    image cached, a pod is Ready in about 8 s.
+  - A node is removed about 12 minutes after its last pod.
+- **Speed:** gVisor matched or beat runc for clone, `npm install`, tests and
+  file churn.
+- **Storage:**
+  - `/workspace` (emptyDir) and the container's own filesystem are on node
+    disk. The kubelet evicts the pod when the emptyDir passes its
+    `sizeLimit`.
+  - `/tmp` is an in-memory tmpfs under gVisor and counts against the memory
+    limit, so it must be redirected.
+  - A **generic ephemeral volume** (a per-pod PVC on a balanced persistent
+    disk, deleted with the pod) works under gVisor. It appears as a gVisor
+    file-proxy mount, not as ext4.
+    - A 50 GiB volume took a 20 GiB write without eviction, well beyond the
+      node's own ephemeral storage, and was deleted with the pod.
+    - It adds about 30 s to a cold start. On a fresh node, the first
+      provisioning attempt can fail with a missing topology key and then
+      retries by itself.
+  - `kubectl top` and the `ps` RSS figures are wrong for gVisor pods. Use
+    the cgroup's `memory.current` inside the pod.
+- **Network:**
+  - Under a deny-all NetworkPolicy (DNS allowed), the sandbox can't reach
+    the internet, the app's services, the metadata server or the kube API.
+  - One egress rule that allows "all namespaces except a list" reaches
+    in-cluster services by `svc.cluster.local`. The metadata server, the
+    kube API and the excluded namespaces stay blocked.
+  - The agent reaches a sandbox by pod IP.
+- **Istio:**
+  - Without a sidecar, the sandbox reaches mesh services in PERMISSIVE mode
+    that have no AuthorizationPolicy.
+  - A sidecar works under gVisor (iptables `istio-init`, mTLS confirmed). It
+    gives the pod the mesh identity of its ServiceAccount, and with the
+    metadata server blocked it adds about 20 s to the start.
+  - Envoy doesn't cut silent requests, but Node's `fetch` (undici) fails a
+    request with no bytes for 300 s. Envoy keeps idle upstream connections
+    for 300 s.
+- **Docker in gVisor:** works without privileged mode, with three caveats:
+  - start `dockerd --iptables=false --ip6tables=false` and add
+    capabilities;
+  - bridge networks have no outbound access (no NAT), so builds and
+    services that need it use host networking;
+  - `kubectl port-forward` doesn't work.
+
+  `docker compose up --build` of an app with Postgres and Redis worked in
+  76–106 s cold and about 10 s warm, with a host-network override.
+
+  - Docker's data root on the per-pod volume works with overlay2, but
+    without native diff, so image builds are somewhat slower.
+  - `extra_hosts` entries such as `redis:127.0.0.1` work with
+    `network_mode: host`, so the repo's original service URLs keep working.
+    `/etc/hosts` then has only `localhost` and those entries, with no pod
+    hostname.
+  - A container's first outbound request can time out once (a cold DNS or
+    TLS lookup), so a network check right after start should retry.
+
+- **Browser:**
+  - Headless Chromium through Playwright works. Launch takes 0.1–0.35 s, and
+    two tabs use about 360 MiB.
+  - Chromium's own sandbox can't run under gVisor (`--no-sandbox`, which is
+    Playwright's default). gVisor is the isolation layer.
+
+### Architecture
+
+The agent stays the harness. It keeps:
+
+- the loop and the session;
+- the GitLab token, clone and publication;
+- the **mirror**: its own checkout of every repository in
+  `NATIVE_CODING_STORE`.
+
+The sandbox holds the **working copy** and runs everything else.
+
+- **Clone:** the agent clones with its token over a trusted git transport
+  (the token travels in a header, never in a URL or on disk). It then
+  uploads the tree, without `.git`, to the sandbox with the tree-v2 stream.
+- **Work:** file tools and commands act on the sandbox's working copy, so
+  running dev servers see edits immediately.
+- **Mirror:** after every mutating step (a file write, a command, a
+  background process stop), the daemon reports the changed files that
+  git doesn't ignore.
+  - The daemon keeps a local, remote-less git index of each uploaded
+    checkout, so the repo's own `.gitignore` decides what's ignored.
+  - The agent validates the changes with the transfer policy, applies them
+    to the mirror and computes the tree digest.
+  - `node_modules`, build output and Docker data never leave the sandbox.
+- **Publication:** commits the mirror to the task branch and opens or
+  updates one task merge request (B3).
+- **Loss:** if the sandbox is evicted, OOM-killed or deleted, the next step
+  creates a new one from the mirror. Installed dependencies and running
+  processes are lost, and the tool result says so.
+
+### Configuration (contract with deployments)
+
+The operator accepted the names on 2026-11-28. They changed after #51:
+`native` is gone, and `SANDBOX_READY_TIMEOUT_SECONDS` was added.
+
+Deployments pin `main` several times a day, so merged code reaches users
+without a separate deployment step. Each user-visible step therefore has
+its own deployment-controlled switch, off by default:
+
+| Switch                | Values                      | Default | Enables                                                                       |
+| --------------------- | --------------------------- | ------- | ----------------------------------------------------------------------------- |
+| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | Phase A (`explore`), phase B (`sandbox`)                                      |
+| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | The `publish` tool and publication (B3). With `off`, `sandbox` works as in B2 |
+| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Phase C. `0` means babysit is off                                             |
+
+- **Off means today's behaviour:** with `CODING_MODE` unset or `off`,
+  nothing changes for users:
+  - no coding tools;
+  - the answer-only limits;
+  - the same execution policy hash and tool lists as today.
+- **Validation (decision, 2026-11-28): refuse enabling values, ignore
+  settings.**
+  - A switch value that enables something without its prerequisite is a
+    startup configuration error, as `CLI_RUNTIME_URL` without
+    `CLI_RUNTIME_TOKEN` is today. That covers:
+    - `CODING_PUBLISH=on` without `CODING_MODE=sandbox`;
+    - `CI_FIX_MAX_ATTEMPTS` above 0 without `CODING_PUBLISH=on`;
+    - `explore` or `sandbox` without `NATIVE_CODING_STORE` or the CLI
+      runtime;
+    - `sandbox` without `SANDBOX_PROVIDER`, `SANDBOX_TEMPLATE_FILE`,
+      `SANDBOX_IMAGE`, or with a template the agent rejects;
+    - an unknown value.
+  - Plain settings (`NATIVE_CODING_STORE`, `SANDBOX_*`,
+    `CODING_WORKSPACE_TTL_DAYS`) are ignored while their mode is off, so a
+    deployment can stage them early.
+  - Runtime readiness (the kube API, the `SelfSubjectAccessReview`, the
+    sandbox image) isn't a startup error. If it fails, the coding tools are
+    unavailable with a logged reason, and answers keep working.
+  - The startup configuration tests pin every default and every refusal.
+- **Channel gate (decision, 2026-11-28):** coding tools appear only in
+  channels with a ready GitLab assignment, as before #51. There's no new
+  tool kind.
+- **`NATIVE_CODING_STORE`:** the absolute path of a writable directory on a
+  persistent volume. It's required for `explore` and `sandbox`, and current
+  `main` ignores it, so a deployment may mount and set it early.
+- **Sandbox settings:** `sandbox` also needs:
+  - `SANDBOX_PROVIDER`: `kubernetes-pods`, later `kubernetes-claims`;
+  - `SANDBOX_NAMESPACE`, defaulting to the agent's own namespace;
+  - `SANDBOX_TEMPLATE_FILE`;
+  - `SANDBOX_IMAGE`, pinned by digest to a build of the agent's commit;
+  - `SANDBOX_MAX`;
+  - `SANDBOX_READY_TIMEOUT_SECONDS` (default 300);
+  - `SANDBOX_IDLE_TTL_SECONDS` (default 1800);
+  - `SANDBOX_COMMAND_TIMEOUT_MS` (default 600000);
+  - `CODING_WORKSPACE_TTL_DAYS` (default 7).
+- **Owner label:** its value comes from `SUPPORT_AGENT_INSTANCE`.
+- **Pod labels the agent sets:** `support-agent/sandbox: "true"`,
+  `support-agent/sandbox-owner` and `support-agent/workspace`. The agent
+  also sets the image and the `SANDBOX_TOKEN` env of the container named
+  `sandbox`.
+- **Rejected templates:** the agent refuses a template with
+  `hostNetwork`, `hostPID`, `hostIPC`, a privileged container, no
+  `runtimeClassName`, or no container named `sandbox`.
+- **Proxy:** the template carries `HTTPS_PROXY`, `HTTP_PROXY` and
+  `NO_PROXY`. The daemon passes them unchanged to commands, to dockerd, to
+  builds, and to Compose services through the generated override.
+  `NO_PROXY` must cover in-cluster names (`.svc`, `.cluster.local`) and
+  loopback.
+- **Registry config:** mounted at `/etc/sandbox/docker`. The daemon sets
+  `DOCKER_CONFIG` to it.
+- **Egress proxy:** runs from the unified runtime image with container args
+  `["egress"]`, so no third image.
+- **Self-test:** `admin-cli sandbox-check`.
+
+### Run budgets (decision, 2026-11-28; fixed in code)
+
+| Mode        | Steps | Time                                                                                             |
+| ----------- | ----- | ------------------------------------------------------------------------------------------------ |
+| Answer-only | 25    | 300 s (#50)                                                                                      |
+| `explore`   | 40    | 600 s (the pre-#51 coding budget)                                                                |
+| `sandbox`   | 80    | 3600 s (decision 66: an ideal run in the end-to-end spike needed about 1600 s before model time) |
+
+### Phase A: explore
+
+- **Explore mode:** clone plus the read tools (`read_file`, `list_files`,
+  `grep`, `file_stat`) on the agent's checkout. There is no `verify`,
+  `exec` or `publish`, and no sandbox. Code Mode stays available as in
+  answers.
+- **Readiness:** needs `NATIVE_CODING_STORE` and the CLI runtime. Coding is
+  offered only in channels with a ready GitLab assignment.
+- **Planning:** for development tasks, the model first explores and posts a
+  plan in the thread: which repositories, how they connect, what it will
+  change. It waits for confirmation before it starts a sandbox.
+- **Repository discovery:** the model finds repositories itself, through
+  GitLab project and code search and by following references in compose
+  files, `.env.example` and config. It clones more at any point. Users
+  don't have to list them.
+
+### Phase B: develop
+
+The tools, all bound to the task's sandbox:
+
+| Tool                                                             | Purpose                                                                                                                                                                            |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clone_repository`                                               | Clone in the agent and upload to the sandbox (phase A's tool, extended)                                                                                                            |
+| File tools                                                       | `read_file`, `write_file`, `edit_file`, `apply_patch`, `list_files`, `grep`, `file_stat`, `mkdir` on the working copy, through a Mastra `WorkspaceFilesystem` backed by the daemon |
+| `exec`                                                           | Run a command and return its output. Not recorded. Used for setup, exploration and one-off checks                                                                                  |
+| `verify`                                                         | Run a check and record it against the mirror's tree digest. Publication requires every recorded check to pass at the published tree                                                |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port` | Background processes such as dev servers and `docker compose up`                                                                                                                   |
+| `compose_up` / `compose_down`                                    | Run a repo's compose file with a generated override (below)                                                                                                                        |
+| `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                                 |
+| `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                                |
+
+- **Timeouts:** `verify` and `exec` are capped by
+  `SANDBOX_COMMAND_TIMEOUT_MS`.
+- **Compose override:** `compose_up` writes
+  `docker-compose.support-agent.yml` next to the repo's compose file. The
+  file is ignored and never mirrored. It:
+  - sets `network_mode: host` and `build.network: host`;
+  - maps the other services' names to `127.0.0.1` with `extra_hosts`, so
+    URLs like `redis:6379` keep working;
+  - reports port conflicts between services so the model can remap them;
+  - passes the proxy settings as build arguments and as the services'
+    environment.
+
+  The model sees the generated file and can adjust it.
+
+- **Several repositories:** one sandbox per task holds several checkouts
+  (`/workspace/<project-slug>`).
+- **In-cluster services:** reached directly by `svc.cluster.local`.
+  Services that need credentials fail until per-sandbox secret access
+  exists. That's accepted for now; Vault access for sandboxes is planned
+  outside this project.
+- **Progress:** the existing run status line shows sandbox steps, for
+  example "starting a sandbox (up to 2 min)".
+
+### Publication (B3)
+
+Enabled only with `CODING_PUBLISH=on`. With `off`, there's no `publish`
+tool, no GitLab write is registered, and the store needs no publication
+grants. Restored from `79f4c4a` and adapted:
+
+- **Task branch:** `support-agent/<workspace16>`, pushed with
+  `--force-with-lease` over the trusted transport.
+- **Merge request:** one task merge request per workspace and project. It
+  carries the `[task:<workspaceId>]` marker, is found before it's created,
+  and is updated on follow-ups. A merged, closed or retargeted task merge
+  request stops publication with an explicit state.
+- **Durability:**
+  - The intent (`publication/<slug>.json`) is written before any remote
+    write.
+  - A retry after a lost push reuses the same commit.
+  - An uncertain outcome is reported and never replayed.
+  - Receipts go to `native_agents.publications`.
+- **GitLab writes:** only `create_merge_request` and `update_merge_request`
+  (title and description) come back, sent over the current REST transport.
+  A write follows no redirect. Notes, issues, pipelines and job retries stay
+  removed. The read catalog never offers the writes.
+- **Store:**
+  - The seal stays `coding-application@2`, and there are no new tables.
+  - `native_agents.publications` returns to fresh provisioning, exactly as
+    it was before #51.
+  - The `upgrade` entrypoint creates it if missing (`IF NOT EXISTS`) and
+    grants it. Stores provisioned before #51 still have the empty table.
+  - The runtime check requires the publication grants only when
+    `CODING_PUBLISH=on`.
+  - `native_agents.exports` isn't restored.
+
+### Phase C: babysit
+
+Enabled only with `CI_FIX_MAX_ATTEMPTS` above 0 (default 0).
+
+- **Watch:** after `publish`, the agent polls the merge request's pipeline
+  with the existing GitLab read operations (merge request pipelines, jobs,
+  job trace).
+- **Fix:** on failure it reads the failing job's log, fixes the code in the
+  sandbox (resumed if suspended, recreated from the mirror if closed), runs local
+  checks and publishes again to the same task merge request.
+- **Stop:** at success, after `CI_FIX_MAX_ATTEMPTS`, when the pipeline needs
+  something the sandbox can't do (secrets, deploy jobs), or when a human
+  pushes to the branch. It reports in the thread.
+- **Durable (decision, 2026-11-28):** the watch state lives in the
+  workspace directory (`watch/<slug>.json`), with no schema change. It
+  survives agent restarts, and retention skips watched workspaces.
+- **Not in scope:** matching the CI jobs before the merge request. The
+  pipeline is the gate; local checks are best effort.
+
+### Sandbox provider and lifecycle
+
+One sandbox per task (one Slack thread's workspace), kept until the task is
+complete. Between runs it is suspended, so checkouts, git-ignored setup files,
+`node_modules`, build output and the Docker data root survive. This is the
+agent-sandbox `Sandbox` model (`operatingMode: Suspended`, the volume kept
+until deletion), implemented on raw pods with namespace RBAC, so v2 stays a
+provider swap.
+
+```ts
+interface SandboxProvider {
+  acquire(workspaceId: string, signal: AbortSignal): Promise<SandboxHandle>; // resume or create
+  suspend(workspaceId: string): Promise<void>; // pod deleted, claim kept
+  close(workspaceId: string): Promise<void>; // pod, then claim deleted
+  reconcile(): Promise<void>; // adopt, finish transitions, reap own orphans
+}
+```
+
+The implementations are `kubernetes-pods` (v1), `kubernetes-claims` (v2),
+`static` (one fixed endpoint, for the Compose test instance and T3) and `fake`
+(in-process, for T0–T2).
+
+**Objects.** Per workspace, a claim `sandbox-ws-<workspace16>` from the
+deployment's `pvc.yaml` (20Gi in the reference deployment) and a pod
+`sandbox-<workspace16>` from its `pod.yaml` that mounts it as the volume
+`workspace`. `<workspace16>` is the first 16 hex characters of the workspace
+id. The agent sets both names (dropping `generateName`), the labels
+`support-agent/sandbox: "true"`, `support-agent/sandbox-owner` and
+`support-agent/workspace` on both objects, the claim name, the image and
+`SANDBOX_TOKEN`.
+
+**Record.** `workspaces/<id>/sandbox.json` on the persistent agent store holds
+the pod and claim names and UIDs, the owner, the daemon token, the state, an
+`intent` (`acquiring`, `suspending`, `closing`), `lastStepAt`, `suspendedAt`,
+`scheduleTimeouts`, `dockerResetFailures` and the UID of the pod it last
+counted. An intent is persisted before its first mutation and cleared after
+its last, so a restarted agent can finish it. The daemon token is generated at
+the first create and kept until close.
+
+| State         | Objects             | Leaves by                                                                                                            |
+| ------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| none          | –                   | the first sandbox step of a confirmed plan → hot                                                                     |
+| **hot**       | pod running + claim | `SANDBOX_IDLE_TTL_SECONDS` without a step, a phase C pipeline wait or a cancel → suspended; task completion → closed |
+| **suspended** | claim only          | the next sandbox step in the thread → hot (resume); task completion → closed                                         |
+| **closed**    | –                   | a new sandbox step starts again from the mirror                                                                      |
+
+- **Task completion:** all of the workspace's task merge requests are merged
+  or closed (B3's sweep and the end of a phase C watch),
+  `SANDBOX_PARK_TTL_DAYS` after `suspendedAt`, workspace retention (which
+  closes before it deletes), or the parked limit (`SANDBOX_MAX_PARKED`, least
+  recently used first).
+- **Limits:** `SANDBOX_MAX` counts running pods; beyond it the task answers
+  that all sandboxes are busy.
+- **Serialization:** one lifecycle lock per workspace covers acquire, suspend
+  and close; a run holds it for its whole duration. Sweepers only try-lock and
+  skip a busy workspace.
+- **Identity:** an existing pod or claim is used only if its owner and
+  workspace labels equal the record's. Deletes carry the recorded UID as a
+  precondition.
+- **Reconcile** (on start, before each acquire, and for stale intents): the
+  record and the objects found by their names decide the action. An intent
+  takes precedence over the stable state; a terminating claim is handled pod
+  first; own-owner objects without a record are reaped. A deploy never loses
+  a sandbox.
+- **Resume:** a new pod on the existing claim. The daemon resets dockerd's
+  network state on every start and reports its tree digests; the agent waits
+  for them and compares them with the mirror before the first step.
+- **Loss** (never mixed up): `scheduleTimeout` (scheduling or the workspace
+  volume; the second consecutive one closes and rebuilds from the mirror),
+  `startFailure` (image or runtime; the claim is kept), `podLost` (the
+  container started, then failed; the claim is kept; a second consecutive
+  `docker-reset-failed` closes) and `claimLost` (close, start from the
+  mirror, say what was lost).
+- **Last use:** every acquire sets the claim annotation
+  `support-agent/last-used` before it creates the pod, and every suspend sets
+  it after the pod is gone, for the deployment's backstop.
+- **Leaving sandbox mode:** without a provider, retention skips workspaces
+  whose sandbox record is hot, suspended or has an intent, until a later start
+  in sandbox mode reconciles them.
+
+### Agent storage (`NATIVE_CODING_STORE`)
+
+Each Slack thread has one workspace (`workspaces/<id>/`, the id derived
+from the task key). It holds:
+
+- the mirror checkouts and `checkouts.json`, the checkout and verification
+  records;
+- the publication intents (`publication/<slug>.json`), which must survive
+  restarts: an uncertain publication is reconciled from its intent and
+  never replayed.
+
+The plan adds:
+
+- **Persistence:** the store must outlive agent restarts. Every deploy
+  restarts the agent, and follow-ups in the same thread and phase C fixes
+  reuse the workspace. It's a persistent volume, not a pod-scoped one.
+- **Retention:** a workspace directory is deleted after
+  `CODING_WORKSPACE_TTL_DAYS` without a run in its thread. Never while a
+  sandbox, an unresolved publication intent or a phase C watch
+  (`watch/<slug>.json`) is active. Publication receipts in Postgres stay.
+- **Size:** the mirror holds only files git tracks. `node_modules`, build
+  output and Docker data stay in the sandbox's own volume, so a workspace
+  is typically tens of MB per repository.
+
+### Sandbox daemon (`apps/sandbox`)
+
+A Node HTTP server, PID 1 of the sandbox image:
+
+- **Auth:** each request carries the per-sandbox bearer token, which the
+  agent generates and passes as pod env.
+- **Endpoints:**
+  - `GET /v1/health` returns `{ protocol, version, revision }`. The agent
+    refuses a protocol mismatch and logs a revision mismatch.
+  - `PUT /v1/checkouts/<slug>/tree` uploads a tree-v2 stream.
+  - Files: read, write, edit, list, grep and stat on the working copy.
+  - Exec, processes and `wait_for_port`, all start-then-poll.
+  - `GET /v1/checkouts/<slug>/changes`, plus the bytes of the changed files,
+    for the mirror.
+  - `POST /v1/screenshot`, through Playwright.
+- **Process environment:**
+  - The environment is fixed: `PATH`, `HOME=/workspace/.home`,
+    `TMPDIR=/workspace/.tmp`, `LANG`, and the proxy settings.
+  - Each command gets its own process group, and the whole group is killed
+    on timeout or abort.
+- **Docker:**
+  - The daemon starts `dockerd --iptables=false --ip6tables=false`, with
+    its data root on the workspace volume.
+  - Registry credentials come from the mounted Docker config.
+- **Bounds:** output, file counts and sizes are bounded with the same
+  `TransferPolicy` as the agent.
+- **Long requests:** no request may be silent for 5 minutes or more.
+  - Long operations are start-then-poll: `POST` returns an operation id at
+    once, and `GET` returns the status and the output so far.
+  - Streams such as uploads or logs send headers immediately and at least
+    one byte every 30 s.
+- **Keep-alive:** the daemon's server `keepAliveTimeout` is 310 s, above
+  Envoy's 300 s idle time for upstream connections. That avoids a 503 race
+  when Envoy reuses a connection the daemon just closed.
+- **Headers:** the daemon ignores sidecar-added headers such as
+  `x-envoy-peer-metadata`.
+
+### Shared tree transfer (`apps/tree-transfer`)
+
+- **Source:** `79f4c4a:apps/agent/src/domain/publication/transfer.ts`,
+  restored into a library workspace under `apps/*`. The root workspace
+  pattern already covers it.
+- **Users:** the daemon and `sandbox-check` (B1), and the agent (B2).
+- **Golden test:** pins `manifestDigest`, `canonicalManifestJson` and the
+  encoded stream bytes for a fixture tree. The expected values are
+  generated from `79f4c4a`, so the test proves the restore is faithful and
+  the wire format is stable.
+
+### Image and pinning
+
+- **Build target:** a `sandbox` target in `deploy/Dockerfile`, built from
+  the same pinned Node base as the runtime. It adds:
+  - git and ca-certificates;
+  - Docker Engine and the Compose plugin;
+  - Playwright Chromium with its system packages;
+  - the daemon.
+- **Publishing:** `publish-runtime-image.yml` builds and qualifies **both**
+  images on every run. It publishes neither unless both pass, then pushes
+  both with the same tags (`sha-<full commit>`, plus `main` on the default
+  branch) and the label `org.opencontainers.image.revision=<commit>`.
+  - It runs on the same pushes, tags and `workflow_dispatch` as today. A
+    branch dispatch publishes `sha-` tags only.
+  - It reuses an existing `sha-` build for each image independently.
+  - The sandbox package is public.
+  - **Both or neither:** every run that publishes publishes both images. A
+    failed qualification of either image publishes neither, so `main` never
+    has one image without the other.
+  - **Same commit:** both images carry the same
+    `org.opencontainers.image.revision` label and the same
+    `sha-<full commit>` tag.
+- **Deployment pin:** a deployment script pins both images by digest to
+  builds of the same commit. The deployment's pins check compares the two
+  revision labels.
+- **Release tags:** not used. Nothing depends on them. A rollback pins the
+  previous digest pair.
+- **Size:** about 1.5–2 GB. The first pull on a fresh node adds 30–40 s.
+
+### Pod template (owned by the deployment)
+
+The deployment repo owns the template. Its shape:
+
+- **Runtime:** the gVisor RuntimeClass, `restartPolicy: Never`, no Istio
+  sidecar.
+- **ServiceAccount:** a dedicated one, with no cloud identity and no token
+  automounted.
+- **Security context:**
+  - `seccompProfile: RuntimeDefault`. The container runs as root inside
+    gVisor, so `dockerd` can use the capabilities below.
+  - The capabilities `dockerd` needs, from the Compose spike: `AUDIT_WRITE`,
+    `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `MKNOD`,
+    `NET_BIND_SERVICE`, `NET_ADMIN`, `NET_RAW`, `SETFCAP`, `SETGID`,
+    `SETPCAP`, `SETUID`, `SYS_ADMIN`, `SYS_CHROOT`, `SYS_PTRACE`.
+  - Not privileged. The daemon runs the model's commands as a non-root user
+    in the `docker` group. Through the Docker socket, model code
+    effectively has root inside the sandbox; gVisor is the boundary.
+- **Resources:**
+  - requests: CPU 2, memory 4Gi;
+  - limits: CPU 8, memory 12Gi (the second spike: CPU 8 cut a test suite
+    from about 1000 s to 740 s; memory peaked at 3.5 GiB).
+- **Storage:**
+  - The per-workspace claim (`pvc.yaml`, 20Gi in the reference deployment)
+    is mounted as the volume `workspace` at `/workspace`. It holds the
+    working copy, the Docker data root and `/tmp` (through `subPath`), and
+    survives suspend and resume.
+  - The template must not use an `ephemeral` volume; the agent refuses it.
+  - Ephemeral-storage requests stay small (about 1Gi), for logs and the
+    image's writable layer.
+- **Credentials:** a Docker config Secret mounted read-only. It's
+  deployment-provided and contains a read-only registry token.
+- **Network:** a NetworkPolicy with these rules:
+  - ingress only from the agent;
+  - egress to DNS;
+  - egress to every namespace except an exclusion list (app, system and
+    platform namespaces);
+  - egress to the egress proxy.
+
+### Egress
+
+- **Proxy mode:** `apps/egress` gets `EGRESS_MODE=sandbox`. Every client gets
+  only `EXECUTOR_EGRESS_HOSTS`, and a NetworkPolicy decides which pods may
+  reach the proxy. With `EGRESS_MODE` unset, the existing subnet-based
+  policy is unchanged.
+- **Allowlist:** the npm registry, the GitLab host (package registry), the
+  Docker Hub hosts and the internal container registry. Denied hosts are
+  logged, and the tool output names them so the model can report them.
+- **Decision (operator, 2026-11-28): allowlist.**
+  - It limits code exfiltration to the internet.
+  - The cost: builds that fetch from other hosts fail until the hosts are
+    added. The tool output names the blocked host.
+  - The proxy's `web` policy (any public host) is not used.
+
+### Testing (this repository)
+
+- **T0:** typecheck, lint, `knip` and format. `knip` proves nothing restored
+  is unused.
+- **T1–T2:** the daemon, the change detection, the compose override
+  generator, the providers against a simulated Kubernetes API, the mirror
+  path with the `fake` provider, and the restored unit tests.
+- **T3:**
+  - `application` gains an explore phase: clone over the loopback test
+    transport and read.
+  - The new `sandbox` image suite (B2) runs the runtime and sandbox images
+    with the `static` provider and a fake GitLab over HTTPS Git: clone,
+    upload, edit, exec, verify and mirror. In B3 it adds publication to the
+    same merge request.
+  - `backup` covers the restored `publications` table and the upgrade.
+  - `tools` covers the egress sandbox mode and the restored GitLab writes.
+- **Image contract test (GitHub Actions, no cluster):** start the sandbox
+  image with the capabilities on the runner, then check the daemon
+  contract: health, upload, exec, a background process, changes, a tiny
+  compose stack, a screenshot. Optionally under `runsc`.
+- **T4/T5 (Compose test instance):**
+  - A `sandbox` service and the `static` provider are added to the test
+    stack in B2.
+  - The live runner gets back a `"mode": "coding"` with publication
+    fixtures and read-back in B3, adapted from `2e37359`, the parent of
+    #57.
+  - New scenarios: `coding-explore` (A), `coding-sandbox` (B2) and
+    `coding-publish` (B3). `coding-babysit` comes in C.
+- **Startup configuration tests:** pin every switch default and every
+  refusal.
+- **Self-test command:** `admin-cli sandbox-check`, for deployments. B2 adds
+  a `--develop` level: a fixture tree upload, `npm ci` through the proxy, a
+  fixture compose stack with `wait_for_port`, an in-cluster service call,
+  and the mirror round trip. It needs no model and no GitLab token.
+  Through the real provider, the base check:
+  - creates a sandbox and runs `node --version`;
+  - reaches the npm registry through the proxy, retrying the first request;
+  - confirms that a blocked host, the metadata server and an app service
+    are unreachable;
+  - takes a screenshot of a local page;
+  - deletes the sandbox.
+
+  It exits non-zero on any failure.
+
+### Branch hygiene (operator, 2026-11-28)
+
+- **When to sync:** `git fetch origin` at the start of every session, before
+  every commit series and push, before every review round, before the
+  branch-image build and before the ready report.
+- **How:** `git merge --no-edit origin/main`, with no rebase and no
+  force-push. PRs are squash-merged.
+- **After every sync:** T0–T2 plus the tiers of any touched package.
+- **Upstream changes:** if an incoming commit removes or changes something
+  this plan relies on, stop and report before resolving it. Mechanical
+  conflicts are fixed and listed in the report.
+- **"Relies on" is narrow:** the upstream dependencies of the restored
+  modules, the store schema, the GitLab contract, the runtime image roles,
+  the publish workflow and the deployment contract. Instruction text and
+  unrelated tools don't count.
+- **Ready report:** states "synced with `origin/main` at <sha>".
+- **While waiting for the operator's merge:** don't sync. There is no
+  merge-time sync: `main` has no branch protection, and once `checks`
+  becomes required after PR A, "Require branches to be up to date" stays
+  off.
+
+### v2
+
+- **Sandbox creation:** the `kubernetes-claims` provider. The agent's role
+  covers SandboxClaims only, which removes v1's pod-creation risk.
+- **Dedicated cluster:** if one comes, the whole app moves there with its
+  sandboxes. The agent never reaches into another cluster.
+
+### Accepted risks (operator, 2026-11-27)
+
+- **Pod creation in the app namespace (v1):** the agent can create Pods
+  there, so a compromised agent process could start one that mounts the
+  namespace's Secrets. There is no admission guard in v1.
+- **Credentials in the sandbox:** read-only package and registry tokens.
+- **Browser:** Chromium runs without its own sandbox; gVisor is the
+  isolation layer.
+- **In-cluster access:** the sandbox can call in-cluster services that
+  accept unauthenticated calls.
+
+### Out of scope
+
+- PHP, Go and Python toolchains in the image. Docker Compose covers many of
+  these repos already.
+- A warm pool and queueing.
+- File exports to Slack, the `files` and `localExec` tool kinds, the
+  bubblewrap path, Studio coding, and GitLab notes, issues, pipelines and
+  job retries.
+
+## Work
+
+PR **A: explore**
+
+- [ ] `CODING_MODE` (`off`, `explore`; `sandbox` refused until B2),
+      `NATIVE_CODING_STORE` readiness, and the switch validation. With
+      `off`, the policy hash and tool lists are unchanged.
+- [ ] Restore from `79f4c4a`, only what explore uses:
+  - workspace paths;
+  - the clone parts of the checkout manager, publisher, GitLab policy and
+    guard;
+  - the binding's credential pinning and redaction.
+- [ ] The explore tools, the instructions (discovery, plan-first) and the
+      explore run budget.
+- [ ] Workspace retention.
+- [ ] T3 `application` explore phase; T5 `coding-explore`.
+
+PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
+
+- [ ] `apps/tree-transfer`, restored, with the golden test.
+- [ ] `apps/sandbox` daemon.
+- [ ] The `sandbox` image target, the two-image publish and the contract
+      test.
+- [ ] Providers: `fake`, `static` and `kubernetes-pods`.
+- [ ] `apps/egress` sandbox mode and the `egress` runtime role.
+- [ ] `admin-cli sandbox-check`.
+
+PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
+
+- [ ] The remote `WorkspaceFilesystem`, the mirror, and `exec`, `verify` and
+      the process tools.
+- [ ] Compose and screenshot tools, the sandbox run budget and the status
+      line.
+- [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
+      `coding-sandbox`.
+
+PR **B3: publish** (behind `CODING_PUBLISH=on`)
+
+- [ ] Restore publication from `79f4c4a`: the publisher, the publish
+      project, the candidate manifest and store, the publication record,
+      and the intents.
+- [ ] `create_merge_request` and `update_merge_request` over REST, in the
+      agent and the tool runtime, with the GitLab contract version bumped.
+- [ ] The `publications` table in provisioning and upgrade, and the
+      conditional runtime check.
+- [ ] The live runner's coding mode; T3 `sandbox` publication; T5
+      `coding-publish`.
+
+PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
+
+- [ ] The pipeline watch, with its state in the workspace directory, and
+      the fix loop; T5 `coding-babysit`.
+
+Docs are updated in each PR: `docs/kubernetes-runtime.md`,
+`docs/gitlab.md`, `docs/testing.md`, and a new `docs/sandbox.md`.
+
+## Verification
+
+- Deterministic: not run yet.
+- Live: not run yet. Kubernetes acceptance happens downstream, through
+  `sandbox-check` after each deploy and a coding task in a test channel
+  against a test project.
+- Evidence: none yet.
+
+## Rollout
+
+Each PR merges to `main`, and `main` publishes both images from the same
+commit. The deployment pins both by digest, checks that the revisions
+match, and adds the template, the policies, the proxy and the settings.
+Every step is enabled by its switch: `CODING_MODE` (`explore`, then
+`sandbox`), then `CODING_PUBLISH=on`, then `CI_FIX_MAX_ATTEMPTS` above 0.
+Turning a switch back off, or pinning the previous digest pair, rolls it
+back; answers keep working. Stores keep any rows the upgrade added.
+
+If the post-deploy `sandbox-check` fails, the deployment pipeline goes red
+and the stream stops. The deployment side prepares a rollback MR for the
+operator to merge. No switch changes automatically.
+
+Pre-merge staging checks of branch images (temporary objects, the running
+bot untouched) are required for B1 and B2. A, B3 and C are accepted
+through T5 and after merge, by switching them on in a test channel.
+
+## Open items
+
+- [ ] **Deployment:** check whether the store already has
+      `native_agents.publications`. If not, run `upgrade` before B3 is
+      enabled.
+- [ ] **T5:** the test instance needs the sandbox container. Docker inside
+      it needs the capabilities above on the test host.
+- [ ] **Later:** check which Node versions the target repos require.
