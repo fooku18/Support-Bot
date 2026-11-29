@@ -27,11 +27,11 @@ import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
 
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
 import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
+import { agentConfiguration, PLACEHOLDER } from './configuration.js';
 
 function required(env: NodeJS.ProcessEnv, name: string) {
   const v = env[name]?.trim();
-  if (!v || /^(<|placeholder|change-?me)/i.test(v))
-    throw new RuntimeConfigurationError(`${name} required`);
+  if (!v || PLACEHOLDER.test(v)) throw new RuntimeConfigurationError(`${name} required`);
   return v;
 }
 function serviceUrl(value: string) {
@@ -70,16 +70,8 @@ export async function startNativeAnswerProcess(
     options: Parameters<typeof startNativeApplication>[0],
   ) => Promise<{ server: { close(): Promise<void> } }> = startNativeApplication,
 ) {
-  if (Boolean(env.CLI_RUNTIME_URL?.trim()) !== Boolean(env.CLI_RUNTIME_TOKEN?.trim()))
-    throw new RuntimeConfigurationError(
-      'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
-    );
-  const cli = env.CLI_RUNTIME_URL?.trim()
-    ? {
-        url: serviceUrl(required(env, 'CLI_RUNTIME_URL')),
-        token: required(env, 'CLI_RUNTIME_TOKEN'),
-      }
-    : undefined;
+  // The rules `admin-cli config-check --role agent` runs too, before anything connects.
+  const { cli } = agentConfiguration(env);
   assertCodeModeRuntime();
   const token = required(env, 'SERVICE_TOKEN');
   const adminUrl = serviceUrl(required(env, 'ADMIN_URL'));

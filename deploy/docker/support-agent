@@ -1,16 +1,39 @@
 #!/bin/sh
 set -eu
 role=${1:-}
+# Arguments consumed by the dispatcher: the role, and for the admin-cli
+# subcommands served by the agent and tool-runtime bundles also the subcommand.
+consumed=1
 case "$role" in
   agent) script=/app/apps/agent/dist/native/main.mjs ;;
   provision|upgrade|telemetry) script=/app/apps/agent/dist/native/$role.mjs ;;
   admin) script=/app/apps/admin/dist/index.js ;;
-  admin-cli) script=/app/apps/admin/dist/cli.js ;;
+  admin-cli)
+    case "${2:-}" in
+      config-check)
+        # Each role's own startup validation: --role agent (default) or cli-runtime.
+        check_role=agent
+        previous=
+        for argument in "$@"; do
+          case "$previous" in --role) check_role=$argument ;; esac
+          case "$argument" in --role=*) check_role=${argument#--role=} ;; esac
+          previous=$argument
+        done
+        case "$check_role" in
+          agent) script=/app/apps/agent/dist/native/config-check.mjs ;;
+          cli-runtime) script=/app/apps/tool-runtime/dist/config-check.js ;;
+          *) echo 'config-check: unknown role. Expected agent or cli-runtime.' >&2; exit 64 ;;
+        esac
+        consumed=2
+        ;;
+      *) script=/app/apps/admin/dist/cli.js ;;
+    esac
+    ;;
   adapter) script=/app/apps/slack/dist/index.js ;;
   cli-runtime) script=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
   *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter or cli-runtime.' >&2; exit 64 ;;
 esac
-shift
+shift "$consumed"
 if [ "$#" -eq 0 ]; then
   case "$role" in
     cli-runtime) set -- --serve ;;

@@ -32,6 +32,15 @@ run --entrypoint sh "$image" -ec '
     test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
   done
   test "$(support-agent cli-runtime)" = "$(printf "%s\n" "$expected" --serve)"
+  # admin-cli config-check is served by the bundle of the checked role; every other
+  # admin-cli subcommand still reaches the admin CLI.
+  test "$(support-agent admin-cli config-check --offline)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --offline)"
+  test "$(support-agent admin-cli config-check --role agent)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --role agent)"
+  test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
+  test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
+  test "$(support-agent admin-cli create-admin someone)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js create-admin someone)"
+  if support-agent admin-cli config-check --role bogus 2>/tmp/error; then exit 1; fi
+  grep -q "config-check: unknown role" /tmp/error
   test "$(support-agent adapter)" = "$(printf "%s\n" /app/apps/slack/dist/index.js --process-env)"
   if support-agent bogus 2>/tmp/error; then exit 1; fi
   grep -q "Unknown support-agent role" /tmp/error
@@ -48,6 +57,13 @@ run --entrypoint sh "$image" -ec '
   refuses upgrade "Error: valid NATIVE_PG_HOST required"
   refuses telemetry "Error: valid NATIVE_PG_HOST required"
   refuses admin-cli "usage: node dist/cli.js"
+  # The configuration check of each role runs from the image, offline.
+  support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
+  if CODING_MODE=sandbox support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: agent configuration refused: CODING_MODE=sandbox is not available in this release" /tmp/result
+  if support-agent admin-cli config-check --offline --role cli-runtime > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: cli-runtime configuration refused: CLI_RUNTIME_TOKEN is required" /tmp/result
+  CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline --role cli-runtime | grep -Fqx "config-check: cli-runtime configuration accepted"
 '
 run --entrypoint sh "$image" -ec '
   export ADMIN_DB=/tmp/settings.sqlite ADMIN_PUBLIC_URL=https://admin.invalid

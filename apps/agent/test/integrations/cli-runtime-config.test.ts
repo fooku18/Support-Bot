@@ -1,0 +1,73 @@
+/**
+ * One case table for the CLI runtime's startup configuration: the server and
+ * `admin-cli config-check --role cli-runtime` share `cliRuntimeConfiguration`,
+ * and every refusal is checked through both.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+import { runCliRuntimeConfigCheck } from '../../../tool-runtime/src/config-check.js';
+import { startCliRuntimeServer } from '../../../tool-runtime/src/main.js';
+import {
+  cliRuntimeConfiguration,
+  FORBIDDEN_CLI_RUNTIME_ENV,
+} from '../../../tool-runtime/src/startup-config.js';
+
+afterEach(() => vi.unstubAllEnvs());
+
+const base = { CLI_RUNTIME_TOKEN: 'fixture', GITLAB_HOSTS: 'gitlab.example.com' };
+
+const refused: Array<{ env: Record<string, string>; reason: string }> = [
+  { env: {}, reason: 'CLI_RUNTIME_TOKEN is required' },
+  { env: { CLI_RUNTIME_TOKEN: '  ' }, reason: 'CLI_RUNTIME_TOKEN is required' },
+  {
+    env: { ...base, SERVICE_TOKEN: 'x' },
+    reason: 'CLI runtime must not receive controller credentials (SERVICE_TOKEN)',
+  },
+  {
+    env: { ...base, SLACK_BOT_TOKEN: 'xoxb-1', ANTHROPIC_API_KEY: 'x' },
+    reason:
+      'CLI runtime must not receive controller credentials (SLACK_BOT_TOKEN,ANTHROPIC_API_KEY)',
+  },
+];
+
+it.each(refused)('config-check and startup refuse alike: $reason', async ({ env, reason }) => {
+  const lines: string[] = [];
+  expect(
+    runCliRuntimeConfigCheck(['--offline', '--role', 'cli-runtime'], env, (line) =>
+      lines.push(line),
+    ),
+  ).toBe(1);
+  expect(lines).toEqual([`config-check: cli-runtime configuration refused: ${reason}`]);
+  // Startup reads process.env: replace every variable the rules look at.
+  for (const name of ['CLI_RUNTIME_TOKEN', ...FORBIDDEN_CLI_RUNTIME_ENV])
+    vi.stubEnv(name, env[name] ?? '');
+  await expect(startCliRuntimeServer()).rejects.toThrow(reason);
+});
+
+it('accepts a clean configuration with its admitted hosts and port', () => {
+  const lines: string[] = [];
+  expect(
+    runCliRuntimeConfigCheck(['--role', 'cli-runtime'], base, (line) => lines.push(line)),
+  ).toBe(0);
+  expect(lines).toEqual(['config-check: cli-runtime configuration accepted']);
+  const accepted = cliRuntimeConfiguration({ ...base, CLI_RUNTIME_PORT: '9900' });
+  expect([...accepted.admitted.gitlab]).toEqual(['gitlab.example.com']);
+  expect(accepted.port).toBe(9900);
+  expect(cliRuntimeConfiguration(base).port).toBe(9877);
+});
+
+it('refuses usage errors and the agent role', () => {
+  const print = () => undefined;
+  expect(runCliRuntimeConfigCheck(['--role', 'cli-runtime', '--bogus'], base, print)).toBe(64);
+  expect(runCliRuntimeConfigCheck([], base, print)).toBe(64);
+  expect(runCliRuntimeConfigCheck(['--role', 'agent'], base, print)).toBe(64);
+});
+
+it('prints no configured value', () => {
+  const lines: string[] = [];
+  runCliRuntimeConfigCheck(
+    ['--role', 'cli-runtime'],
+    { CLI_RUNTIME_TOKEN: 'fixture', SERVICE_TOKEN: 'secret-service-token-1234' },
+    (line) => lines.push(line),
+  );
+  expect(lines.join('\n')).not.toContain('secret-service-token-1234');
+});
