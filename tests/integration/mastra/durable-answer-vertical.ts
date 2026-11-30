@@ -1122,6 +1122,7 @@ try {
       return { handle, reacquired: false };
     });
     await check('input-thread-count-bound-before-over-limit-download', async () => {
+      const start = downloadCount;
       let thread: string | undefined;
       for (let i = 0; i < NATIVE_INPUT_COUNT; i++) {
         const a = await attach(
@@ -1150,7 +1151,7 @@ try {
         ).rows[0].input_receipts.length,
         0,
       );
-      return { calls, thread };
+      return { calls, thread, downloads: downloadCount - start };
     });
     for (const [index, mime, bytes] of [
       [0, 'text/plain', Buffer.from([255, 254, 0, 65])],

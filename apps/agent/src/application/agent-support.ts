@@ -30,3 +30,12 @@ export function failureCode(error: unknown): string {
   return error.name === 'TypeError' ? 'NETWORK' : 'ERROR';
 }
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+export function atMostEvery(ms: number, run: () => Promise<void>, now = () => performance.now()) {
+  let last = -Infinity;
+  return async () => {
+    if (now() - last < ms) return;
+    await run();
+    last = now();
+  };
+}

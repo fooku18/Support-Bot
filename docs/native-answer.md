@@ -383,8 +383,11 @@ network. Credentials remain in the tool runtime, outside model memory.
 The shared agent accepts bounded UTF-8 text/CSV/TSV/Markdown and
 PNG/JPEG/WebP inputs. PDF and leading-BOM text remain unsupported.
 Mastra Memory retains exact original bytes and provenance. Current source,
-requester, channel sharing and byte checks apply before provider/tool dispatch
-and delivery. Read-only Slack authority calls honor a definite bounded
+requester, channel sharing and byte checks apply before delivery, result reads
+and inspection. During a run they apply before provider and tool dispatch at
+most once a minute, since each one walks the thread and downloads every input
+again; authorization and channel policy are still checked at every dispatch.
+Read-only Slack authority calls honor a definite bounded
 `Retry-After`; writes and unknown transport failures are never retried there.
 
 Saved-artifact recovery remains disabled. The @2 application seals require fresh
