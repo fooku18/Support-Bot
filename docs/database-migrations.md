@@ -3,11 +3,11 @@
 Two stores keep application state, and each has an ordered list of
 migrations run by [umzug](https://github.com/sequelize/umzug):
 
-| Store                  | List                                                         | Applied by                                                                               | Runtime                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Settings, SQLite       | `apps/admin/src/migrations.ts`                               | The admin when it opens the file                                                         | Same process                                                                                                                |
-| Settings, PostgreSQL   | `apps/admin/src/migrations.ts`                               | `admin-cli provision-postgres`, as the schema owner                                      | The admin waits up to 5 minutes for every migration it knows, then exits                                                    |
-| Native `native_agents` | `apps/agent/src/infrastructure/storage/native-migrations.ts` | `provision` on a fresh store, `upgrade` (`native-upgrade` in Compose) on an existing one | The agent waits up to 5 minutes at start; `checkNativeStorage` (start and readiness) refuses a store that lacks a migration |
+| Store                  | List                                                         | Applied by                                                                               | Runtime                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings, SQLite       | `apps/admin/src/migrations.ts`                               | The admin when it opens the file                                                         | Same process                                                                                                                                 |
+| Settings, PostgreSQL   | `apps/admin/src/migrations.ts`                               | `admin-cli provision-postgres`, as the schema owner                                      | The admin service waits up to 5 minutes for every migration it knows, then exits; `admin-cli` commands refuse a store that is behind at once |
+| Native `native_agents` | `apps/agent/src/infrastructure/storage/native-migrations.ts` | `provision` on a fresh store, `upgrade` (`native-upgrade` in Compose) on an existing one | The agent waits up to 5 minutes at start; `checkNativeStorage` (start and readiness) refuses a store that lacks a migration                  |
 
 Mastra's own schemas (`framework`, `native_observability`) are not in these
 lists. `upgrade` keeps running the framework's additive `init()` for them.
@@ -30,7 +30,8 @@ only reads it.
 - **No down migrations.** Roll back a bad migration with a dump or a forward
   fix. Take a dump before a release that adds migrations.
 - **Settings run on two backends.** A settings migration's SQL must run on
-  SQLite and PostgreSQL, or switch on `database.backend`.
+  SQLite and PostgreSQL, or switch on `database.backend`. The baseline schema
+  (`baselineSchema`) is part of `0001` and never changes.
 - **Data changes audit themselves.** A settings migration that changes stored
   settings writes an audit row with actor `migration` and the migration name.
   The admin recompiles the configuration on its next start.

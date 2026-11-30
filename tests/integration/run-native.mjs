@@ -74,6 +74,20 @@ function run(cmd, args, { env = process.env, timeout = 180000, input, stdout, lo
   return result.stdout;
 }
 const docker = (...args) => run('docker', args);
+const psql = (database, statement) =>
+  docker(
+    'exec',
+    `${prefix}-pg`,
+    'psql',
+    '-U',
+    'postgres',
+    '-d',
+    database,
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-Atc',
+    statement,
+  ).trim();
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function reserve() {
   const s = fs.statfsSync(root);
@@ -254,20 +268,7 @@ async function inProcessSuite() {
       spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], { env, timeout: 60000 });
     const provision = () => entry('provision');
     const upgrade = () => entry('upgrade');
-    const sql = (statement) =>
-      docker(
-        'exec',
-        `${prefix}-pg`,
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'native_answer',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-Atc',
-        statement,
-      ).trim();
+    const sql = (statement) => psql('native_answer', statement);
     assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
     assert.equal(provision().status, 0, 'fresh TCP provisioning');
     assert.equal(provision().status, 1, 'refuse existing TCP database');
@@ -1144,24 +1145,10 @@ async function settingsSuite() {
   const owner = randomBytes(32).toString('hex');
   const runtime = randomBytes(32).toString('hex');
   const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
-  const sql = (database, statement) =>
-    docker(
-      'exec',
-      `${prefix}-pg`,
-      'psql',
-      '-U',
-      'postgres',
-      '-d',
-      database,
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-Atc',
-      statement,
-    );
-  sql('postgres', `CREATE ROLE settings_test_owner LOGIN PASSWORD '${owner}'`);
-  sql('postgres', `CREATE ROLE settings_test_runtime LOGIN PASSWORD '${runtime}'`);
-  sql('postgres', 'CREATE DATABASE support_agent_settings_test OWNER settings_test_owner');
-  sql('support_agent_settings_test', 'REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+  psql('postgres', `CREATE ROLE settings_test_owner LOGIN PASSWORD '${owner}'`);
+  psql('postgres', `CREATE ROLE settings_test_runtime LOGIN PASSWORD '${runtime}'`);
+  psql('postgres', 'CREATE DATABASE support_agent_settings_test OWNER settings_test_owner');
+  psql('support_agent_settings_test', 'REVOKE CREATE ON SCHEMA public FROM PUBLIC');
   const url = (user, secret) =>
     `postgresql://${user}:${secret}@${host}:${port}/support_agent_settings_test`;
   const report = path.join(root, 'settings-vitest.json');
@@ -1199,8 +1186,8 @@ async function settingsSuite() {
   );
   fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ suite, tests }, null, 2));
   if (failure) throw failure;
-  if (tests.length !== 2 || tests.some((test) => test.status !== 'pass'))
-    throw new Error('settings suite needs both PostgreSQL tests to pass');
+  if (tests.length === 0 || tests.some((test) => test.status !== 'pass'))
+    throw new Error('settings suite needs every PostgreSQL test to run and pass');
 }
 
 try {

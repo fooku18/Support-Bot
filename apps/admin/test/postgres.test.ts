@@ -2,8 +2,7 @@ import pg from 'pg';
 import { expect, it } from 'vitest';
 import { ChannelCommands } from '../src/channel-commands.js';
 import { provisionSettingsDatabase } from '../src/database.js';
-import { SETTINGS_MIGRATIONS } from '../src/migrations.js';
-import { settingsSchema } from '../src/settings-schema.js';
+import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
 import { AdminStore } from '../src/store.js';
 
 const ownerUrl = process.env.ADMIN_TEST_POSTGRES_OWNER_URL;
@@ -297,7 +296,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       await owner.query(
         'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO settings_test_runtime',
       );
-      await owner.query(settingsSchema('postgres'));
+      await owner.query(baselineSchema('postgres'));
       await owner.query(`
         CREATE TABLE run_limits (id BIGINT PRIMARY KEY, limits_json TEXT NOT NULL, updated_at BIGINT NOT NULL);
         INSERT INTO tool_instances (id, team_id, kind, label, settings_json, status, created_at, updated_at)

@@ -103,23 +103,16 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect((await store.listAudit(100)).some((entry) => entry.action === 'fixture.retained')).toBe(
       true,
     );
-    // The fixture is a store from before migrations, with the retired
-    // feedbackIssues and runLimits sections, the retired blocked policy list
-    // and the retired run_limits and blocked_members tables. The first start
-    // applies the migrations (run_limits is dropped, schema_migrations
-    // appears) and recompiles once: one new version and its audit row. Every
-    // other table is unchanged.
+    // The fixture includes the retired feedbackIssues and runLimits sections,
+    // the retired blocked policy list and the retired run_limits and
+    // blocked_members tables, so the first start recompiles once:
+    // one new version and its audit row. Every other table is unchanged.
     opened = snapshot(file);
     const appended = ['audit', 'config_versions'];
     // sqlite_sequence holds the audit autoincrement counter.
-    const moved = [...appended, 'sqlite_sequence', 'run_limits', 'schema_migrations'];
+    const moved = [...appended, 'sqlite_sequence'];
     const others = (s: typeof before) => s.tables.filter((t) => !moved.includes(String(t.name)));
-    const migrated = (name: unknown) => name === 'run_limits' || name === 'schema_migrations';
-    expect(opened.schema.filter((row) => !migrated(row.name))).toEqual(
-      before.schema.filter((row) => !migrated(row.name)),
-    );
-    expect(opened.schema.map((row) => row.name)).toContain('schema_migrations');
-    expect(opened.schema.map((row) => row.name)).not.toContain('run_limits');
+    expect(opened.schema).toEqual(before.schema);
     expect(others(opened)).toEqual(others(before));
     for (const name of appended)
       expect(opened.tables.find((t) => t.name === name)!.count).toBe(
@@ -127,6 +120,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
       );
     expect(await store.currentDocument()).not.toHaveProperty('feedbackIssues');
     expect(await store.currentDocument()).not.toHaveProperty('runLimits');
+    expect(opened.tables.find((t) => t.name === 'run_limits')!.count).toBe(1);
     expect((await store.currentDocument())!.authorizationPolicy).not.toHaveProperty('blocked');
     expect(opened.tables.find((t) => t.name === 'blocked_members')!.count).toBe(1);
     expect((await store.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });

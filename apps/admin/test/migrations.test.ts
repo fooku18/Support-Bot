@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrationStatus, SETTINGS_MIGRATIONS } from '../src/migrations.js';
-import { settingsSchema } from '../src/settings-schema.js';
+import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
 import { AdminStore } from '../src/store.js';
 
 const KEY = Buffer.alloc(32, 7);
@@ -21,7 +20,7 @@ function file(): string {
 
 function preRunnerStore(target: string, seed = ''): void {
   const db = new DatabaseSync(target);
-  db.exec(settingsSchema('sqlite'));
+  db.exec(baselineSchema('sqlite'));
   db.exec(`CREATE TABLE run_limits (
     id INTEGER PRIMARY KEY CHECK (id = 1), limits_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
     INSERT INTO run_limits VALUES (1, '{}', 1);`);
@@ -165,27 +164,5 @@ describe('settings migrations', () => {
     await expect(AdminStore.open({ path: ahead }, KEY)).rejects.toThrow(
       'settings migrations out of order',
     );
-  });
-});
-
-describe('migrationStatus', () => {
-  const known = ['0001-a', '0002-b', '0003-c'];
-  it('returns the pending tail', () => {
-    expect(migrationStatus(known, [])).toEqual({ pending: known, ahead: [] });
-    expect(migrationStatus(known, ['0001-a'])).toEqual({
-      pending: ['0002-b', '0003-c'],
-      ahead: [],
-    });
-    expect(migrationStatus(known, known)).toEqual({ pending: [], ahead: [] });
-  });
-  it('accepts applied IDs past the known list once every known one is applied', () => {
-    expect(migrationStatus(known, [...known, '0004-d'])).toEqual({
-      pending: [],
-      ahead: ['0004-d'],
-    });
-  });
-  it('refuses gaps and unknown IDs before pending ones', () => {
-    expect(() => migrationStatus(known, ['0001-a', '0003-c'])).toThrow('out of order');
-    expect(() => migrationStatus(known, ['0001-a', '0002-x'])).toThrow('out of order');
   });
 });

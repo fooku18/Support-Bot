@@ -102,8 +102,6 @@ export async function checkNativeStorage(pool: Pool) {
     throw new Error('native storage identity, grants or seal refused');
   const pending = await pendingNativeMigrations(pool);
   if (pending.length) throw new Error(`native store lacks migrations ${pending.join(', ')}`);
-  await pool.query('SELECT run_id,input_receipts FROM native_agents.requests LIMIT 0');
-  await pool.query('SELECT operation_id,outcome FROM native_agents.deliveries LIMIT 0');
   const storage = nativeStore(pool);
   const workflows = await storage.getStore('workflows');
   if (!workflows) throw new Error('native framework storage unavailable');

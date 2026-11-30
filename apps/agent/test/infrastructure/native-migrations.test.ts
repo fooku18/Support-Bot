@@ -1,8 +1,8 @@
 import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
+import { migrationStatus } from '../../src/contracts/migration-status.js';
 import {
   awaitNativeMigrations,
-  migrationStatus,
   NATIVE_MIGRATIONS,
   pendingNativeMigrations,
 } from '../../src/infrastructure/storage/native-migrations.js';
@@ -61,17 +61,17 @@ describe('native migrations', () => {
 describe('migrationStatus', () => {
   const known = ['0001-a', '0002-b', '0003-c'];
   it('returns the pending tail and IDs past the known list', () => {
-    expect(migrationStatus(known, ['0001-a'])).toEqual({
+    expect(migrationStatus('test', known, ['0001-a'])).toEqual({
       pending: ['0002-b', '0003-c'],
       ahead: [],
     });
-    expect(migrationStatus(known, [...known, '0004-d'])).toEqual({
+    expect(migrationStatus('test', known, [...known, '0004-d'])).toEqual({
       pending: [],
       ahead: ['0004-d'],
     });
   });
   it('refuses gaps and unknown IDs before pending ones', () => {
-    expect(() => migrationStatus(known, ['0001-a', '0003-c'])).toThrow('out of order');
-    expect(() => migrationStatus(known, ['0001-a', '0002-x'])).toThrow('out of order');
+    expect(() => migrationStatus('test', known, ['0001-a', '0003-c'])).toThrow('out of order');
+    expect(() => migrationStatus('test', known, ['0001-a', '0002-x'])).toThrow('out of order');
   });
 });

@@ -117,7 +117,6 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       JSON.stringify({ ...document, authorizationPolicy, feedbackIssues: null, runLimits }),
       document.version,
     );
-    await store.run('DROP TABLE schema_migrations');
   } finally {
     await store.close();
   }

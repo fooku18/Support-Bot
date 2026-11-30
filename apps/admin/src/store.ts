@@ -167,7 +167,7 @@ export class AdminStore {
     const store = new AdminStore(database, storeKey);
     try {
       if (database.backend === 'sqlite') await migrateSettings(database);
-      else await awaitSettingsMigrations(database, options.schemaWaitMs ?? 300_000);
+      else await awaitSettingsMigrations(database, options.schemaWaitMs ?? 0);
       await store.transaction(async () => {
         if ((await store.currentDocument()) === null) {
           // An unconfigured service denies requests until an operator pairs a workspace.
