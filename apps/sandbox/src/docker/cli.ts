@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
@@ -46,11 +47,14 @@ export class DockerCli {
       });
       let stdout = '';
       let stderr = '';
+      // Stateful decoders: a character split across two chunks decodes as one.
+      const out = new StringDecoder('utf8');
+      const err = new StringDecoder('utf8');
       child.stdout?.on('data', (chunk: Buffer) => {
-        if (stdout.length < MAX_STDOUT_BYTES) stdout += chunk.toString('utf8');
+        if (stdout.length < MAX_STDOUT_BYTES) stdout += out.write(chunk);
       });
       child.stderr?.on('data', (chunk: Buffer) => {
-        stderr = (stderr + chunk.toString('utf8')).slice(-MAX_STDERR_BYTES);
+        stderr = (stderr + err.write(chunk)).slice(-MAX_STDERR_BYTES);
       });
       const timer = setTimeout(() => {
         stderr += `\ndocker ${args[0] ?? ''} timed out after ${this.options.timeoutMs} ms`;

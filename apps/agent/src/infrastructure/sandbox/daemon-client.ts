@@ -15,6 +15,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { pipeline } from 'node:stream/promises';
 import {
   buildTreeManifest,
@@ -159,6 +160,9 @@ export class DaemonClient {
           const chunks: Buffer[] = [];
           let size = 0;
           let pending = '';
+          // One decoder for the whole body: a character split across two
+          // chunks (a path such as `café.txt`) must decode as one.
+          const decoder = new StringDecoder('utf8');
           response.on('data', (chunk: Buffer) => {
             size += chunk.length;
             if (size > MAX_RESPONSE_BYTES) {
@@ -169,7 +173,7 @@ export class DaemonClient {
               chunks.push(chunk);
               return;
             }
-            pending += chunk.toString('utf8');
+            pending += decoder.write(chunk);
             let newline = pending.indexOf('\n');
             while (newline >= 0) {
               const line = pending.slice(0, newline).trim();
@@ -185,7 +189,10 @@ export class DaemonClient {
             }
           });
           response.on('end', () =>
-            resolve({ status, text: ndjson ? pending : Buffer.concat(chunks).toString('utf8') }),
+            resolve({
+              status,
+              text: ndjson ? pending + decoder.end() : Buffer.concat(chunks).toString('utf8'),
+            }),
           );
           response.on('error', reject);
         },

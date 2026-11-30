@@ -208,6 +208,23 @@ describe('protocol edges', () => {
     expect((error as DaemonError).code).toBe('browser-failed');
   });
 
+  it('decodes a multibyte path split across two chunks exactly (B1-R4-01)', async () => {
+    const line = Buffer.from(
+      `${JSON.stringify({ result: { files: [], deleted: ['café.txt'], complete: true, omitted: [], reason: null } })}\n`,
+    );
+    // Split inside the two bytes of "é".
+    const cut = line.indexOf(Buffer.from('é')) + 1;
+    const url = await stub((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write(line.subarray(0, cut));
+      setTimeout(() => res.end(line.subarray(cut)), 50);
+    });
+    const client = new DaemonClient(url, 'token', { idleMs: 1000 });
+    const changes = await client.changes('repo');
+    expect(changes.deleted).toEqual(['café.txt']);
+    expect(changes.complete).toBe(true);
+  });
+
   it('refuses a stream that ends without a final line', async () => {
     const url = await stub((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
