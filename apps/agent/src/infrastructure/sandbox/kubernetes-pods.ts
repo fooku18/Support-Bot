@@ -463,8 +463,9 @@ export class KubernetesPodsProvider implements SandboxProvider {
   /**
    * The parked claims of this owner other than `except`'s: suspended records
    * (also while being closed, until the claim is gone), and suspends a
-   * restart interrupted. A resume in flight counts as running: it holds a
-   * running slot.
+   * restart interrupted. A resume in flight keeps its parked slot until it
+   * succeeds (the record turns hot) or its claim is gone: a failed resume
+   * leaves the claim parked (review B1-R3-01).
    */
   private parkedClaims(except: string | undefined): SandboxRecord[] {
     return this.options.records
@@ -473,7 +474,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
         (r) =>
           r.owner === this.options.owner &&
           r.workspaceId !== except &&
-          ((r.state === 'suspended' && r.intent !== 'acquiring') || r.intent === 'suspending'),
+          (r.state === 'suspended' || r.intent === 'suspending'),
       );
   }
 

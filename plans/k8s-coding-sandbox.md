@@ -436,8 +436,10 @@ the first create and kept until close.
   recently used), so concurrent workspaces can't both take the last slot.
 - **Parked admission** (review B1-R2-03): a parked slot is reserved only
   once the parked claims (suspended records, also while being closed, and
-  interrupted suspends; a resume in flight counts as running) plus the
-  suspends in flight leave room after the closes actually done. A busy
+  interrupted suspends; a resume in flight keeps its parked slot until it
+  succeeds or its claim is gone, as a failed resume leaves the claim parked:
+  review B1-R3-01) plus the suspends in flight leave room after the closes
+  actually done. A busy
   parked sandbox is never closed, and nothing more is closed while another
   close of a parked sandbox runs. If no parked sandbox can be closed, a
   suspend waits up to `SANDBOX_READY_TIMEOUT_SECONDS` (a busy parked

@@ -16,6 +16,30 @@ afterEach(async () => {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * Samples the parked claims (suspended records and suspends in progress)
+ * before every API request and every wait; returns the highest count seen.
+ */
+function watchParked(): () => number {
+  let highest = 0;
+  const sample = () => {
+    const parked = h.store
+      .list()
+      .records.filter((r) => r.state === 'suspended' || r.intent === 'suspending');
+    highest = Math.max(highest, parked.length);
+  };
+  h.kube.beforeRequest = sample;
+  const sleep = h.clock.sleep.bind(h.clock);
+  h.clock.sleep = (ms, signal) => {
+    sample();
+    return sleep(ms, signal);
+  };
+  return () => {
+    sample();
+    return highest;
+  };
+}
+
 describe('TTLs', () => {
   it('suspends a hot sandbox after SANDBOX_IDLE_TTL_SECONDS without a step (pod deleted, claim kept)', async () => {
     const provider = h.provider({ idleTtlSeconds: 600 });
@@ -191,6 +215,61 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     await h.provider({ maxParked: 1, idleTtlSeconds: 600 }).reconcile();
     expect([1, 2].map((n) => h.record(n)?.state)).toEqual(['closed', 'suspended']);
     expect([...h.kube.claims.keys()]).toEqual([claimOf(2)]);
+  });
+
+  it('a resume keeps its parked slot until it succeeds: a 403 on its last-used patch leaves the limit held and the claim kept (B1-R3-01)', async () => {
+    const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60 });
+    await provider.acquire(ws(1));
+    await provider.suspend(ws(1)); // the only parked slot
+    await provider.acquire(ws(2));
+    const parkedMax = watchParked();
+    const patch = h.kube.hold({
+      method: 'PATCH',
+      path: new RegExp(`/persistentvolumeclaims/${claimOf(1)}$`),
+      stage: 'request',
+    });
+    h.kube.inject({
+      method: 'PATCH',
+      path: new RegExp(`/persistentvolumeclaims/${claimOf(1)}$`),
+      status: 403,
+    });
+    const resuming = provider.acquire(ws(1));
+    await patch.arrived;
+    expect(h.record(1)).toMatchObject({ state: 'suspended', intent: 'acquiring' });
+    // The resume still holds the parked slot: the suspend waits, then stays hot.
+    await expect(provider.suspend(ws(2))).rejects.toMatchObject({ kind: 'busy' });
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+    expect(parkedMax()).toBe(1);
+    patch.release();
+    await expect(resuming).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(h.record(1)).toMatchObject({ state: 'suspended', intent: null });
+    expect(h.kube.claims.has(claimOf(1))).toBe(true);
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+    expect(h.kube.pods.has(podOf(2))).toBe(true);
+    expect(parkedMax()).toBe(1);
+  });
+
+  it('a resume that fails after its patch (readiness timeout) keeps its parked slot throughout (B1-R3-01)', async () => {
+    const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 40, idleTtlSeconds: 600 });
+    await provider.acquire(ws(1));
+    await provider.suspend(ws(1));
+    await provider.acquire(ws(2));
+    h.clock.t += 700_000; // workspace 2 is idle
+    h.daemon.defaults = { healthStatus: 503 }; // the resumed pod never gets healthy
+    const parkedMax = watchParked();
+    const create = h.kube.hold({ method: 'POST', path: /pods$/, stage: 'response' });
+    const resuming = provider.acquire(ws(1));
+    await create.arrived; // past the last-used patch
+    await provider.sweepIdle();
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+    expect(h.logs.some((l) => l.includes('idle suspend deferred'))).toBe(true);
+    create.release();
+    await expect(resuming).rejects.toMatchObject({ kind: 'podLost' });
+    expect(h.record(1)).toMatchObject({ state: 'suspended', intent: null });
+    expect(h.kube.claims.has(claimOf(1))).toBe(true);
+    expect(h.kube.pods.has(podOf(1))).toBe(false);
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+    expect(parkedMax()).toBe(1);
   });
 
   it('the sweep entry point closes parked sandboxes beyond the limit', async () => {
