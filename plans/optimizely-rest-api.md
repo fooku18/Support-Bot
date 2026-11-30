@@ -33,17 +33,16 @@ Out of scope:
 
 ### The endpoints (probed 2026-11-30 with a personal token, GET only)
 
-| # | Call | Used for |
-| --- | --- | --- |
-| 1 | `GET /flags/v1/projects/{p}/environments` | Probe, environment list |
-| 2 | `GET /flags/v1/projects/{p}/flags?query=…&per_page=100[&archived=true]` | Search. Matches key, name and description; gives per environment the status and rule summaries |
-| 3 | `GET /flags/v1/projects/{p}/flags/{flag_key}` | Flag: description, owner, times, variables, per-environment rule details |
-| 4 | `GET /flags/v1/projects/{p}/flags/{flag_key}/environments/{env}/ruleset` | Rules with audiences, traffic in basis points, allow list, metrics, `layer_experiment_id` |
-| 5 | `GET /flags/v1/projects/{p}/flags/{flag_key}/variations` | Variable values per variation |
-| 6 | `GET /v2/audiences/{id}` | Audience name and conditions |
-| 7 | `GET /v2/experiments/{id}/results` | Results per metric and variation, reach, start, `is_stale` |
-| 8 | `GET /v2/changes?project_id={p}&entity=flag:{id}&per_page=25` | Change history of one flag |
-| 9 | `GET /v2/events?project_id={p}&per_page=100&page={n}&include_classic=true` | Event keys |
+| #   | Call                                                                               | Used for                                                                                       |
+| --- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 1   | `GET /flags/v1/projects/{p}/environments`                                          | Probe, environment list                                                                        |
+| 2   | `GET /flags/v1/projects/{p}/flags?query=…&per_page=100[&archived=true]`            | Search. Matches key, name and description; gives per environment the status and rule summaries |
+| 3   | `GET /flags/v1/projects/{p}/flags/{flag_key}`                                      | Flag: description, owner, times, variables, per-environment rule details                       |
+| 4   | `GET /flags/v1/projects/{p}/flags/{flag_key}/environments/{env}/ruleset`           | Rules with audiences, traffic in basis points, allow list, metrics, `layer_experiment_id`      |
+| 5   | `GET /flags/v1/projects/{p}/flags/{flag_key}/variations`                           | Variable values per variation                                                                  |
+| 6   | `GET /v2/audiences/{id}`                                                           | Audience name and conditions                                                                   |
+| 7   | `GET /v2/experiments/{id}/results`                                                 | Results per metric and variation, reach, start, `is_stale`                                     |
+| 8   | `GET /v2/changes?project_id={p}&per_page=25&entity=flag:{id}&entity=ruleset:{id}…` | Change history of one flag and its rulesets (the flag filter alone omits ruleset changes)      |
 
 The probe showed that the token's `role` is `publish` on every environment, so
 **the token can write**. The `/v2` listing of experiments per project returns
@@ -77,7 +76,7 @@ it never sees methods. Read-only holds in code:
 2. **Validation in both processes.** The agent validates the call, and the
    cli-runtime handler validates it again: strict body keys, instance and team,
    and the project allowlist from its own snapshot.
-3. **One sender.** `optimizely-api.ts` turns a typed endpoint (the nine above)
+3. **One sender.** `optimizely-api.ts` turns a typed endpoint (the eight above)
    into a URL itself:
    - IDs must match `^[0-9]{1,20}$`;
    - keys must match `^[A-Za-z0-9_-]{1,64}$`;
@@ -88,6 +87,7 @@ it never sees methods. Read-only holds in code:
    `redirect: 'manual'` and refuses any 3xx without a follow-up, caps bodies
    at 2 MB and has a 10 s deadline. It never fetches a URL taken from a
    response: pagination builds the next page from the typed endpoint.
+
 4. **Tests.**
    - Crafted parameters are refused before `fetch`: an encoded `/`, `..`, `?`
      or `#`, a non-numeric ID, an out-of-range page.
@@ -99,7 +99,7 @@ it never sees methods. Read-only holds in code:
    - In T3, the fake upstream asserts that every request it received was a
      `GET` on a template.
 
-The Optimizely API reference lists all nine as read operations
+The Optimizely API reference lists all eight as read operations
 (`GET`). This includes the ruleset and the results, which have separate
 `PATCH` and export endpoints that are not on the list.
 
@@ -108,7 +108,7 @@ The Optimizely API reference lists all nine as read operations
 - Setting `projects`: 1 to 10 lines of `name projectId`. This is the same
   textarea and parser shape as `datafiles`. The name is what people call the
   project.
-- Endpoints 1 to 5 and 8 to 9 carry the project in the path or query, which is
+- Endpoints 1 to 5 and 8 carry the project in the path or query, which is
   checked first.
 - The global IDs of endpoints 6 and 7 are never taken from the model. Audience
   IDs come from a ruleset just read for an allowed project. Results take
@@ -139,12 +139,12 @@ The Optimizely API reference lists all nine as read operations
 Each tool is also available in Code Mode. `project` is optional with one
 configured project; otherwise it is a configured name or ID.
 
-| Tool | Endpoints | Answer |
-| --- | --- | --- |
-| `optimizely_search({ query, project?, archived? })` | 2, 9 | Flags (first 100): key, name, archived, per environment status and rules (key, type, status, traffic, primary metric, days running), running experiments first. Then event keys containing the query. "Partial: N of M" when capped; never "missing" on a capped page. An empty query lists the projects and their environments. `archived: true` searches archived flags, which explains "not in datafile". |
-| `optimizely_flag({ flagKey, project?, environment? })` | 3, 4, 5, 6 | Description, owner, times, archived, variables with defaults, and the other environments as a line each. For one environment (default `production`): rules in order with type, status, enabled, audiences with conditions, traffic per variation in percent, variable values, metrics, hypothesis, results URL, and the number of allow-listed users. |
-| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | 4, 7 | Per metric (primary first) and variation: samples, value, lift, confidence interval and significance as reported; reach; start, `is_stale`, last calculated. Without `ruleKey`, uses the only experiment rule, or lists them. |
-| `optimizely_changes({ flagKey, project? })` | 3, 8 | The last 25 changes of the flag: time, environment, summary, source, author e-mail, and the changed properties. |
+| Tool                                                                | Endpoints  | Answer                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `optimizely_search({ query, project?, archived? })`                 | 2          | Flags (first 100): key, name, archived, per environment status and rules (key, type, status, traffic, primary metric, days running), running experiments first. "Partial: N of M" when capped; never "missing" on a capped page. An empty query lists the projects and their environments. `archived: true` searches archived flags, which explains "not in datafile". |
+| `optimizely_flag({ flagKey, project?, environment? })`              | 3, 4, 5, 6 | Description, owner, times, archived, variables with defaults, and the other environments as a line each. For one environment (default `production`): rules in order with type, status, enabled, audiences with conditions, traffic per variation in percent, variable values, metrics, hypothesis, results URL, and the number of allow-listed users.                  |
+| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | 4, 7       | Per metric (primary first) and variation: samples, value, lift, confidence interval and significance as reported; reach; start, `is_stale`, last calculated. Without `ruleKey`, uses the only experiment rule, or lists them.                                                                                                                                          |
+| `optimizely_changes({ flagKey, project? })`                         | 3, 4, 8    | The last 25 changes of the flag and its rulesets: time, environment, summary, source, author e-mail, and before and after for plain settings (rule changes reduced to enabled, traffic and variation percentages).                                                                                                                                                     |
 
 The search matches flag key, name and description only. The datafile tool
 also matched rule keys, experiment and variation IDs, and audience names; rule
@@ -170,23 +170,23 @@ Output is built from typed fields; no API object passes through.
 ### Limits
 
 - Requests within a call run one after another.
-- One call makes at most 10 requests (search: 1 + up to 9 event pages).
+- One call makes at most 10 requests (a flag read: flag, ruleset, variations and up to 7 audiences).
 - `429` gives "Optimizely rate limit, try again shortly", with no retry.
 - No cache. Each answer is live.
 
 ### Rejected or cut (YAGNI, 2026-11-30)
 
-| Cut | Why it can go |
-| --- | --- |
-| Token-optional kind (datafile plus REST) | Two paths for no question the API cannot answer. |
-| `OPTIMIZELY_HOSTS` env variable, deployment-repo setting | Fixed host like Slack's. Add the variable if a second Optimizely host appears. |
-| Probe of `/v2/projects` with pagination, project-set hash | Names come from the settings. Endpoint 1 per project proves both access and flag read. The runtime enforces the allowlist itself. |
-| Per-instance request budget, concurrency limit, call budget, events cache | At most 10 sequential requests per call. A `429` becomes a readable error. Add a budget if a 429 shows up in the logs. |
-| Project-wide change history, `since`, `limit` | The requests were "when was X turned on", which is always about a flag. |
-| Hide-by-default condition values | The datafile tool's hide-list is live and reviewed. A default-hide allowlist would drop the storefront and platform values that answers need. |
-| Experiment ID or results URL input | Global IDs bypass the allowlist. The flag tool returns each rule's results URL. |
-| A generic `optimizely_get(path)` | The read-only proof would rest on one regex over free input. |
-| The Optimizely MCP server | It exposes writes. |
+| Cut                                                                 | Why it can go                                                                                                                                 |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token-optional kind (datafile plus REST)                            | Two paths for no question the API cannot answer.                                                                                              |
+| `OPTIMIZELY_HOSTS` env variable, deployment-repo setting            | Fixed host like Slack's. Add the variable if a second Optimizely host appears.                                                                |
+| Probe of `/v2/projects` with pagination, project-set hash           | Names come from the settings. Endpoint 1 per project proves both access and flag read. The runtime enforces the allowlist itself.             |
+| Per-instance request budget, concurrency limit, call budget, caches | At most 10 sequential requests per call. A `429` becomes a readable error. Add a budget if a 429 shows up in the logs.                        |
+| Project-wide change history, `since`, `limit`                       | The requests were "when was X turned on", which is always about a flag.                                                                       |
+| Hide-by-default condition values                                    | The datafile tool's hide-list is live and reviewed. A default-hide allowlist would drop the storefront and platform values that answers need. |
+| Experiment ID or results URL input                                  | Global IDs bypass the allowlist. The flag tool returns each rule's results URL.                                                               |
+| A generic `optimizely_get(path)`                                    | The read-only proof would rest on one regex over free input.                                                                                  |
+| The Optimizely MCP server                                           | It exposes writes.                                                                                                                            |
 
 ### Operator decisions (2026-11-30)
 
@@ -210,6 +210,21 @@ Output is built from typed fields; no API object passes through.
     a reason.
   - The custody finding is decision 3.
 - YAGNI pass, the same day: the cuts in the table above.
+
+### Implementation deviations (2026-11-30)
+
+- **Event search dropped.** `/v2/events` has no key filter and at most 100
+  per page. The shop project has more than 900 events, with the newest past
+  page 9. A live check found no match for a current key prefix. A search that
+  misses current keys would mislead, so the tools do not search events.
+  Revisit with a cache of the full list if event questions come up.
+- **Change history covers the rulesets.** `entity=flag:{id}` returns only flag
+  changes. "Who turned it on" is a ruleset change, so the call also passes
+  `entity=ruleset:{id}` for each environment (at most 3) and reads the
+  ruleset IDs first.
+- **Old rows.** Compile projects `projects` only when the stored settings
+  carry them. It does not emit `[]`, which the agent's assignment parser would
+  reject for the whole document.
 
 ## Work
 

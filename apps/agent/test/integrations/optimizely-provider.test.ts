@@ -1,0 +1,283 @@
+import { describe, expect, it } from 'vitest';
+import {
+  OptimizelyApiProvider,
+  audienceConditionText,
+} from '../../src/integrations/optimizely/optimizely-provider.js';
+import {
+  resolveOptimizelyProject,
+  validateOptimizelyOperation,
+  type ValidatedOptimizelyArgs,
+} from '../../src/integrations/optimizely/optimizely-operations.js';
+import {
+  APP,
+  OTHER_PROJECT,
+  PERSONAL_EMAIL,
+  PERSONAL_USER_ID,
+  SHOP,
+  fakeOptimizely,
+} from './helpers/optimizely-api.js';
+
+const TOKEN = '2:optimizely-test-token';
+const BOUNDS = { timeoutMs: 5000, maxOutputBytes: 48_000 };
+const NO_RETRY = { attempts: 1, retryDelayMs: 0 };
+
+async function ready(api = fakeOptimizely(), projects = [SHOP, APP]) {
+  const provider = new OptimizelyApiProvider(
+    { projects, token: TOKEN },
+    api.fetchImpl,
+    Date.now,
+    NO_RETRY,
+  );
+  await provider.refresh();
+  return { provider, api };
+}
+
+async function read(provider: OptimizelyApiProvider, args: ValidatedOptimizelyArgs) {
+  const result = await provider.read(args, BOUNDS);
+  return { ...result, data: result.status === 'completed' ? JSON.parse(result.output) : null };
+}
+
+describe('Optimizely operations', () => {
+  it('validates the arguments of each operation', () => {
+    expect(validateOptimizelyOperation('flag', { flagKey: 'shop_banner' })).toEqual({
+      kind: 'flag',
+      flagKey: 'shop_banner',
+      environment: 'production',
+    });
+    expect(validateOptimizelyOperation('search', { query: ' pdp ', project: 'Shop' })).toEqual({
+      kind: 'search',
+      query: 'pdp',
+      archived: false,
+      project: 'Shop',
+    });
+    for (const [op, args] of [
+      ['archive', { flagKey: 'f' }],
+      ['flag', { flagKey: 'f/archive' }],
+      ['flag', { flagKey: 'f', method: 'PATCH' }],
+      ['results', { flagKey: 'f', experimentId: '7001' }],
+      ['changes', { flagKey: 'f', since: '2026-01-01' }],
+      ['search', { query: 'x'.repeat(101) }],
+      ['search', { query: 'a', archived: 'yes' }],
+    ] as const)
+      expect(
+        () => validateOptimizelyOperation(op, args),
+        `${op} ${JSON.stringify(args)}`,
+      ).toThrow();
+  });
+
+  it('resolves a project by name or ID among the configured ones only', () => {
+    expect(resolveOptimizelyProject([SHOP, APP], 'shop')).toEqual(SHOP);
+    expect(resolveOptimizelyProject([SHOP, APP], '1002')).toEqual(APP);
+    expect(resolveOptimizelyProject([SHOP], undefined)).toEqual(SHOP);
+    expect(() => resolveOptimizelyProject([SHOP, APP], undefined)).toThrow('name the project');
+    expect(() => resolveOptimizelyProject([SHOP, APP], OTHER_PROJECT)).toThrow('not configured');
+  });
+
+  it('hides condition values of personal attributes', () => {
+    expect(
+      audienceConditionText(
+        JSON.stringify([
+          'or',
+          { name: 'user_id', match_type: 'exact', value: 'U1' },
+          { name: 'x-storefront', match_type: 'exact', value: 'de' },
+        ]),
+      ),
+    ).toBe('(user_id exact <hidden> OR x-storefront exact "de")');
+  });
+});
+
+describe('Optimizely provider', () => {
+  it('probes the environments of every configured project', async () => {
+    const { provider, api } = await ready();
+    expect(provider.state).toMatchObject({
+      ready: true,
+      status: 'ready',
+      projects: [
+        { ...SHOP, environments: ['production', 'development'] },
+        { ...APP, environments: ['production'] },
+      ],
+    });
+    expect(api.seen.map((r) => r.url)).toEqual([
+      '/flags/v1/projects/1001/environments',
+      '/flags/v1/projects/1002/environments',
+    ]);
+    expect(provider.secrets()).toEqual([TOKEN]);
+  });
+
+  it('is not ready when the token is rejected or a project is not readable', async () => {
+    const rejected = await ready(
+      fakeOptimizely({ '/flags/v1/projects/1001/environments': new Response('', { status: 401 }) }),
+    );
+    expect(rejected.provider.state).toMatchObject({ ready: false, status: 'invalid_auth' });
+    const hidden = await ready(fakeOptimizely(), [
+      SHOP,
+      { name: 'Other', projectId: OTHER_PROJECT },
+    ]);
+    expect(hidden.provider.state).toMatchObject({ ready: false, status: 'project_not_visible' });
+    expect(hidden.provider.state.detail).toContain('Other (1003)');
+  });
+
+  it('refuses a project outside the allowlist without a request', async () => {
+    const { provider, api } = await ready();
+    const before = api.seen.length;
+    const result = await provider.read(
+      { kind: 'flag', flagKey: 'shop_banner', environment: 'production', project: OTHER_PROJECT },
+      BOUNDS,
+    );
+    expect(result).toMatchObject({ status: 'not_run' });
+    expect(api.seen.length).toBe(before);
+  });
+
+  it('searches flags with running experiments first and marks a partial page', async () => {
+    const { provider } = await ready();
+    const { data } = await read(provider, {
+      kind: 'search',
+      query: 'banner',
+      archived: false,
+      project: 'Shop',
+    });
+    expect(data.flags.map((f: { key: string }) => f.key)).toEqual([
+      'shop_banner',
+      'shop_banner_old',
+    ]);
+    expect(data.flags[0].environments[0].rules[0]).toMatchObject({
+      key: 'banner_test',
+      percentIncluded: 50,
+    });
+    expect(data.partial).toBeUndefined();
+  });
+
+  it('reads one flag with its rules, audiences and variables, and never returns personal values', async () => {
+    const { provider, api } = await ready();
+    const result = await read(provider, {
+      kind: 'flag',
+      flagKey: 'shop_banner',
+      environment: 'production',
+      project: 'Shop',
+    });
+    expect(result.status).toBe('completed');
+    const { data } = result;
+    expect(data.flag).toMatchObject({ key: 'shop_banner', owner: 'owner@example.com' });
+    expect(data.otherEnvironments).toEqual([
+      {
+        environment: 'development',
+        enabled: false,
+        status: 'paused',
+        rules: ['banner_dev (a/b, paused)'],
+      },
+    ]);
+    expect(data.environment.rules.map((r: { key: string }) => r.key)).toEqual([
+      'banner_test',
+      'banner_rollout',
+    ]);
+    expect(data.environment.rules[0]).toMatchObject({
+      audience: 'Testers in DE',
+      percentIncluded: 50,
+      variations: [
+        { key: 'a', percent: 50 },
+        { key: 'b', percent: 50 },
+      ],
+      allowListedUsers: 1,
+      metrics: ['Clicks'],
+    });
+    expect(data.environment.rules[0].audiences[0].conditions).toBe(
+      '(x-storefront exact "de" AND user_id exact <hidden>)',
+    );
+    expect(data.environment.rules[1].audiences[0].conditions).toBe('email substring <hidden>');
+    expect(data.variations[1]).toMatchObject({ key: 'b', variables: { banner_text: 'Hey' } });
+    expect(result.output).not.toContain(PERSONAL_USER_ID);
+    expect(result.output).not.toContain(PERSONAL_EMAIL);
+    expect(api.seen.every((r) => r.method === 'GET' && !r.hasBody)).toBe(true);
+  });
+
+  it('says when a flag does not exist', async () => {
+    const { provider } = await ready();
+    const { data } = await read(provider, {
+      kind: 'flag',
+      flagKey: 'gone',
+      environment: 'production',
+      project: 'Shop',
+    });
+    expect(data).toMatchObject({ found: false });
+  });
+
+  it('reads results of the experiment rule taken from the ruleset, never from the model', async () => {
+    const { provider, api } = await ready();
+    const { data } = await read(provider, {
+      kind: 'results',
+      flagKey: 'shop_banner',
+      environment: 'production',
+      project: 'Shop',
+    });
+    expect(data).toMatchObject({ rule: 'banner_test', isStale: false });
+    expect(data.metrics[0]).toMatchObject({ name: 'Clicks', primary: true });
+    expect(data.metrics[0].variations[1].lift).toMatchObject({ value: 0.2, isSignificant: true });
+    expect(api.seen.map((r) => r.url).slice(-2)).toEqual([
+      '/flags/v1/projects/1001/flags/shop_banner/environments/production/ruleset',
+      '/v2/experiments/7001/results',
+    ]);
+    const missing = await provider.read(
+      {
+        kind: 'results',
+        flagKey: 'shop_banner',
+        environment: 'production',
+        ruleKey: 'nope',
+        project: 'Shop',
+      },
+      BOUNDS,
+    );
+    expect(missing).toMatchObject({ status: 'failed' });
+    expect(missing.output).toContain('banner_test');
+  });
+
+  it('reads the change history of a flag and its rulesets without audience, allow-list or variable values', async () => {
+    const { provider, api } = await ready();
+    const result = await read(provider, {
+      kind: 'changes',
+      flagKey: 'shop_banner',
+      project: 'Shop',
+    });
+    expect(api.seen.at(-1)!.url).toBe(
+      '/v2/changes?project_id=1001&per_page=25&entity=flag%3A501&entity=ruleset%3A9001&entity=ruleset%3A9002',
+    );
+    const [change] = result.data.changes;
+    expect(change).toMatchObject({ author: 'editor@example.com', environment: 'production' });
+    expect(change.changes).toEqual([
+      { property: 'enabled', before: false, after: true },
+      {
+        property: 'rule banner_test',
+        before: { enabled: false, archived: null, percentIncluded: 0, variations: { a: 50 } },
+        after: { enabled: true, archived: null, percentIncluded: 50, variations: { a: 50 } },
+      },
+    ]);
+    expect(change.otherChanges).toEqual(['audience_conditions']);
+    expect(result.output).not.toContain(PERSONAL_USER_ID);
+    expect(result.output).not.toContain(PERSONAL_EMAIL);
+  });
+
+  it('marks readiness stale when a call is rejected, and maps errors to fixed sentences', async () => {
+    const api = fakeOptimizely({
+      '/flags/v1/projects/1001/flags/shop_banner': () =>
+        new Response('token details', { status: 401 }),
+    });
+    const { provider } = await ready(api);
+    expect(provider.isStale()).toBe(false);
+    const result = await provider.read(
+      { kind: 'flag', flagKey: 'shop_banner', environment: 'production', project: 'Shop' },
+      BOUNDS,
+    );
+    expect(result).toMatchObject({ status: 'failed', errorCategory: 'invalid_auth' });
+    expect(result.output).not.toContain('token details');
+    expect(provider.isStale()).toBe(true);
+  });
+
+  it('shortens an answer to the byte bound', async () => {
+    const { provider } = await ready();
+    const result = await provider.read(
+      { kind: 'flag', flagKey: 'shop_banner', environment: 'production', project: 'Shop' },
+      { ...BOUNDS, maxOutputBytes: 1500 },
+    );
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(1500);
+    if (result.status === 'completed') expect(JSON.parse(result.output).truncated).toBeTruthy();
+  });
+});

@@ -10,7 +10,7 @@
  */
 
 import type { ChannelToolDto, ChannelToolsDto } from '../../contracts/dto.js';
-import type { OptimizelyDatafile } from '../../contracts/tool-kinds.js';
+import type { OptimizelyProject } from '../../contracts/tool-kinds.js';
 import {
   ATLASSIAN_ADAPTER,
   ATLASSIAN_CONTRACT_VERSION,
@@ -23,7 +23,10 @@ import {
   CLOUDFLARE_CONTRACT_VERSION,
 } from '../cloudflare/cloudflare-api-adapter.js';
 import { SLACK_ADAPTER, SLACK_CONTRACT_VERSION } from '../slack/slack-api-adapter.js';
-import { OPTIMIZELY_ADAPTER } from '../optimizely/datafile.js';
+import {
+  OPTIMIZELY_ADAPTER,
+  OPTIMIZELY_CONTRACT_VERSION,
+} from '../optimizely/optimizely-operations.js';
 
 /** Adapter id of the web fetch tool. */
 export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
@@ -49,7 +52,7 @@ export interface EffectiveTool {
   /** Cloudflare: the configured account (null: zone-level only) and zone names (null: all). */
   accountId?: string | null;
   zones?: string[] | null;
-  datafiles?: OptimizelyDatafile[];
+  projects?: OptimizelyProject[];
 }
 
 /** The channel's GitLab instance. */
@@ -114,7 +117,8 @@ function effectiveTool(tool: ChannelToolDto): EffectiveTool | null {
         ...base,
         name: 'optimizely',
         adapter: OPTIMIZELY_ADAPTER,
-        datafiles: (tool.datafiles ?? []).map((d) => ({ name: d.name, sdkKey: d.sdkKey })),
+        contractVersion: OPTIMIZELY_CONTRACT_VERSION,
+        projects: (tool.projects ?? []).map((p) => ({ name: p.name, projectId: p.projectId })),
       };
     default:
       return null;

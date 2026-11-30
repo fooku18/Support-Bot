@@ -1856,15 +1856,15 @@ function settingsFromForm(kind: ToolKind, body: Record<string, unknown>): Record
       };
     case 'optimizely':
       return {
-        datafiles: field('datafiles')
+        projects: field('projects')
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter((line) => line.length > 0)
           .map((line) => {
             const split = line.lastIndexOf(' ');
             return split < 0
-              ? { name: '', sdkKey: line }
-              : { name: line.slice(0, split).trim(), sdkKey: line.slice(split + 1) };
+              ? { name: '', projectId: line }
+              : { name: line.slice(0, split).trim(), projectId: line.slice(split + 1) };
           }),
       };
     default:

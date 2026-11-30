@@ -56,8 +56,19 @@ import type {
   AtlassianRuntimeProviderStatus,
   CloudflareRuntimeProviderStatus,
   DatadogRuntimeProviderStatus,
+  OptimizelyRuntimeProviderStatus,
   SlackRuntimeProviderStatus,
 } from '../../agent/src/integrations/tools/tool-runtime-readiness.js';
+import {
+  OptimizelyApiProvider,
+  type OptimizelyCallResult,
+} from '../../agent/src/integrations/optimizely/optimizely-provider.js';
+import type { OptimizelyFetch } from '../../agent/src/integrations/optimizely/optimizely-api.js';
+import {
+  OPTIMIZELY_ADAPTER,
+  OPTIMIZELY_CONTRACT_VERSION,
+  validateTransportOptimizelyArgs,
+} from '../../agent/src/integrations/optimizely/optimizely-operations.js';
 import { SlackApiProvider } from '../../agent/src/integrations/slack/slack-api-provider.js';
 import {
   SLACK_ADAPTER,
@@ -90,6 +101,7 @@ import {
 } from '../../agent/src/integrations/tools/tool-instances.js';
 import {
   CLI_RUNTIME_KINDS,
+  OPTIMIZELY_API_HOST,
   SLACK_API_HOST,
   parseAtlassianCredential,
   type ToolKind,
@@ -212,6 +224,7 @@ export interface RuntimeInstanceStatus {
   datadog?: DatadogRuntimeProviderStatus;
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
+  optimizely?: OptimizelyRuntimeProviderStatus;
 }
 
 /** One served instance: its settings plus the kind's provider (credential in memory only). */
@@ -229,13 +242,17 @@ export interface CliInstanceEntry {
   datadog?: DatadogMcpProvider;
   cloudflare?: CloudflareApiProvider;
   slack?: SlackApiProvider;
+  optimizely?: OptimizelyApiProvider;
 }
 
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 
-/** Kinds whose hosts the operator admits through an egress allowlist (Slack's host is fixed). */
-export type AdmittedKind = Exclude<CliRuntimeKind, 'slack'>;
+export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
+const FIXED_HOSTS: Partial<Record<CliRuntimeKind, string>> = {
+  slack: SLACK_API_HOST,
+  optimizely: OPTIMIZELY_API_HOST,
+};
 export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
 
 const ADMITTED_ENV: Record<AdmittedKind, string> = {
@@ -267,6 +284,7 @@ export interface CliInstanceRegistryDeps {
   readinessRetry?: ReadinessRetryOptions;
   cloudflareFetch?: CloudflareFetch;
   slackFetch?: SlackFetch;
+  optimizelyFetch?: OptimizelyFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
   log?(line: string): void;
@@ -320,21 +338,25 @@ export class CliInstanceRegistry {
   private async prepare(instance: SyncedToolInstance): Promise<CliInstanceEntry> {
     const kind = instance.kind as CliRuntimeKind;
     const host = instance.host ?? '';
-    if (kind === 'slack' && host !== SLACK_API_HOST)
+    const fixed = FIXED_HOSTS[kind];
+    if (fixed !== undefined && host !== fixed)
       return {
         instance,
         unusable: {
           state: 'blocked',
-          detail: `host not admitted: ${host} is not ${SLACK_API_HOST}`,
+          detail: `host not admitted: ${host} is not ${fixed}`,
         },
       };
     // The allowlists name host names; a GitLab host may carry a port.
-    if (kind !== 'slack' && !this.deps.admitted[kind].has(host.split(':')[0] ?? ''))
+    if (
+      fixed === undefined &&
+      !this.deps.admitted[kind as AdmittedKind].has(host.split(':')[0] ?? '')
+    )
       return {
         instance,
         unusable: {
           state: 'blocked',
-          detail: `host not admitted: ${host} is not in ${ADMITTED_ENV[kind]} (operator egress allowlist)`,
+          detail: `host not admitted: ${host} is not in ${ADMITTED_ENV[kind as AdmittedKind]} (operator egress allowlist)`,
         },
       };
     if (!instance.hasCredential || this.deps.secret === undefined)
@@ -394,6 +416,21 @@ export class CliInstanceRegistry {
         ),
       };
     }
+    if (kind === 'optimizely') {
+      const settings = instance.settings as {
+        projects?: Array<{ name: string; projectId: string }>;
+      };
+      return {
+        instance: bound,
+        unusable: null,
+        optimizely: new OptimizelyApiProvider(
+          { projects: settings.projects ?? [], token: secret.credential },
+          this.deps.optimizelyFetch,
+          undefined,
+          this.deps.readinessRetry,
+        ),
+      };
+    }
     if (kind === 'cloudflare') {
       const settings = instance.settings as { accountId: string | null; zones: string[] | null };
       return {
@@ -445,6 +482,7 @@ export class CliInstanceRegistry {
       await entry.datadog?.refresh();
       await entry.cloudflare?.refresh();
       await entry.slack?.refresh();
+      await entry.optimizely?.refresh();
       const held = [
         ...(entry.atlassian === undefined
           ? []
@@ -454,6 +492,7 @@ export class CliInstanceRegistry {
         entry.datadog?.grace.held ?? null,
         entry.cloudflare?.grace.held ?? null,
         entry.slack?.grace.held ?? null,
+        entry.optimizely?.grace.held ?? null,
       ].filter((note): note is string => note !== null);
       if (held.length > 0)
         this.deps.log?.(
@@ -490,7 +529,8 @@ export class CliInstanceRegistry {
         entry.atlassian?.isStale() ||
         entry.datadog?.isStale() ||
         entry.cloudflare?.isStale() ||
-        entry.slack?.isStale()
+        entry.slack?.isStale() ||
+        entry.optimizely?.isStale()
       )
         void this.probe(entry.instance.id);
     }
@@ -510,6 +550,7 @@ export class CliInstanceRegistry {
       ...(entry.datadog?.secrets() ?? []),
       ...(entry.cloudflare?.secrets() ?? []),
       ...(entry.slack?.secrets() ?? []),
+      ...(entry.optimizely?.secrets() ?? []),
     ]);
   }
 
@@ -555,7 +596,8 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
       : (entry.atlassian?.state ??
         entry.datadog?.state ??
         entry.cloudflare?.state ??
-        entry.slack?.state);
+        entry.slack?.state ??
+        entry.optimizely?.state);
   const state: RuntimeInstanceStatus['state'] =
     provider === undefined
       ? 'error'
@@ -575,6 +617,9 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
       ? { cloudflare: structuredClone(entry.cloudflare.state) }
       : {}),
     ...(entry.slack !== undefined ? { slack: structuredClone(entry.slack.state) } : {}),
+    ...(entry.optimizely !== undefined
+      ? { optimizely: structuredClone(entry.optimizely.state) }
+      : {}),
   };
 }
 
@@ -911,6 +956,80 @@ export async function handleAtlassian(
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Atlassian request unavailable');
+  }
+}
+
+const OPTIMIZELY_BINDING_KEYS = ['adapter', 'contractVersion', 'credentialFingerprint'];
+export type OptimizelyRuntimeResponse = OptimizelyCallResult;
+
+export async function handleOptimizely(
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<OptimizelyRuntimeResponse> {
+  const refuse = (refused: string): OptimizelyRuntimeResponse => ({
+    status: 'not_run',
+    output: refused,
+    refused,
+  });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
+  const parsed = body as Record<string, unknown>;
+  if (
+    Object.keys(parsed).some(
+      (key) =>
+        ![
+          'instanceId',
+          'teamId',
+          'operation',
+          'operationArgs',
+          'binding',
+          'timeoutMs',
+          'maxOutputBytes',
+        ].includes(key),
+    )
+  )
+    return refuse('unknown transport field');
+  const resolved = resolveInstance(parsed, 'optimizely');
+  if ('refused' in resolved) return refuse(resolved.refused);
+  const provider = resolved.entry.optimizely!;
+  const state = provider.state;
+  if (!state.ready) return refuse(`optimizely not ready: ${state.status}`);
+  let validated;
+  try {
+    validated = validateTransportOptimizelyArgs(String(parsed.operation), parsed.operationArgs);
+  } catch {
+    return refuse('invalid Optimizely operation or arguments');
+  }
+  const binding = parsed.binding as Record<string, unknown> | null;
+  if (
+    !binding ||
+    typeof binding !== 'object' ||
+    Array.isArray(binding) ||
+    Object.keys(binding).some((k) => !OPTIMIZELY_BINDING_KEYS.includes(k)) ||
+    binding.adapter !== OPTIMIZELY_ADAPTER ||
+    binding.contractVersion !== OPTIMIZELY_CONTRACT_VERSION ||
+    state.adapter !== OPTIMIZELY_ADAPTER ||
+    state.contractVersion !== OPTIMIZELY_CONTRACT_VERSION ||
+    binding.credentialFingerprint !== state.credentialFingerprint
+  )
+    return refuse('Optimizely credential binding mismatch');
+  const timeoutMs = parsed.timeoutMs ?? 30000;
+  const maxOutputBytes = parsed.maxOutputBytes ?? 48000;
+  if (
+    typeof timeoutMs !== 'number' ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 300000 ||
+    typeof maxOutputBytes !== 'number' ||
+    !Number.isInteger(maxOutputBytes) ||
+    maxOutputBytes < 256 ||
+    maxOutputBytes > 200000
+  )
+    return refuse('invalid execution bounds');
+  try {
+    const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
+    return { ...result, output: redactRuntimeOutput(result.output) };
+  } catch {
+    return refuse('Optimizely request unavailable');
   }
 }
 
@@ -1274,6 +1393,7 @@ export async function startCliRuntimeServer(): Promise<void> {
         '/slack': handleSlack,
         '/gitlab': handleGitlab,
         '/atlassian': handleAtlassian,
+        '/optimizely': handleOptimizely,
       };
       const handler = req.method === 'POST' ? handlers[url.pathname] : undefined;
       if (handler !== undefined) {

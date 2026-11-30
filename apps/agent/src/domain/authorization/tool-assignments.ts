@@ -13,7 +13,7 @@ import {
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
   MAX_LABEL_CHARS,
-  normalizeOptimizelyDatafiles,
+  normalizeOptimizelyProjects,
   TOOL_INSTANCE_ID,
   TOOL_KINDS,
   type ChannelToolAssignment,
@@ -121,11 +121,11 @@ function parseTool(value: unknown, where: string): ChannelToolDto {
       });
     }
   }
-  if (input.datafiles !== undefined) {
+  if (input.projects !== undefined) {
     try {
-      tool.datafiles = normalizeOptimizelyDatafiles(input.datafiles);
+      tool.projects = normalizeOptimizelyProjects(input.projects);
     } catch {
-      fail(`${where}.datafiles is not a valid datafile list`);
+      fail(`${where}.projects is not a valid project list`);
     }
   }
   if (kind === 'gitlab' && tool.host === undefined) fail(`${where}.host is required for gitlab`);

@@ -1,6 +1,6 @@
 # Optimizely datafile read tool
 
-Status: Done
+Status: Done (superseded by [optimizely-rest-api.md](optimizely-rest-api.md), which replaced the datafile reader with the REST API)
 
 ## Summary
 
