@@ -373,7 +373,6 @@ function validSettle(seconds) {
 /** Test channel settings a stub step may change; `restore` returns one to its original. */
 export const CHANNEL_SETTINGS = {
   enabled: (v) => v === false || v === 'restore',
-  blocked: (v) => v === true || v === 'restore',
   model: (v) => v === 'alternate' || v === 'restore',
   prompt: (v) =>
     typeof v === 'string' && !!v.trim() && v.length <= 500 && !/<operator:|<@|<!/i.test(v),
@@ -639,7 +638,7 @@ export function slackClient(token, fetcher = fetch) {
 }
 /** Test settings service API for the test channel only: its tool assignments
  * (read, unassign, assign an existing instance) and, for the stub suite, its
- * enabled flag, model, prompt and blocked members. Never creates an instance
+ * enabled flag, model and prompt. Never creates an instance
  * or sends a credential. A write is never retried after an unknown outcome. */
 export function adminClient({ origin, token, teamId, channelId }, fetcher = fetch) {
   if (!token?.trim() || /<operator:/i.test(token)) fail('missing_E2E_ADMIN_TOKEN');
@@ -719,14 +718,12 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         (c) => c.channelId === channelId,
       );
       const view = await call('GET', `${channel}/tools`);
-      const members = (await call('GET', `${channel}/blocked-members`)).blockedMembers;
       if (
         typeof row?.enabled !== 'boolean' ||
         typeof view?.fingerprint !== 'string' ||
         !view.model ||
         !Array.isArray(view.model.keys) ||
-        !view.prompt ||
-        !Array.isArray(members)
+        !view.prompt
       )
         fail('channel_settings_unreadable');
       return {
@@ -736,17 +733,11 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         keys: view.model.keys,
         prompt: view.prompt.channel ?? null,
         fingerprint: view.fingerprint,
-        blocked: members
-          .map((m) => ({ userId: m.userId, displayName: m.displayName }))
-          .sort((a, b) => a.userId.localeCompare(b.userId)),
       };
     },
     setEnabled: (enabled) => call('PUT', channel, { enabled }),
     setModel: (key, fingerprint) => call('PUT', `${channel}/model`, { key, fingerprint }),
     setPrompt: (text, fingerprint) => call('PUT', `${channel}/prompt`, { text, fingerprint }),
-    block: (userId, displayName) =>
-      call('PUT', `${channel}/blocked-members/${userId}`, { displayName }),
-    unblock: (userId) => call('DELETE', `${channel}/blocked-members/${userId}`),
   };
 }
 /** Signed allocation URL and sender token never enter reports or application env. */
@@ -1415,7 +1406,6 @@ export async function runScenario({
   async function applySettings(change) {
     const cs = report.channelSettings;
     const o = cs.original;
-    const sender = auth.user_id;
     for (const [key, v] of Object.entries(change)) {
       const now = await admin.settings();
       const record = { key, value: v, before: now, state: 'changing' };
@@ -1423,12 +1413,7 @@ export async function runScenario({
       cs.changed[key] = true;
       save();
       if (key === 'enabled') await admin.setEnabled(v === 'restore' ? o.enabled : false);
-      else if (key === 'blocked') {
-        const was = o.blocked.find((m) => m.userId === sender);
-        if (v === true) await admin.block(sender, was?.displayName ?? 'Live test sender');
-        else if (was) await admin.block(sender, was.displayName);
-        else await admin.unblock(sender);
-      } else if (key === 'model') {
+      else if (key === 'model') {
         let target = o.model;
         if (v === 'alternate') {
           const from = models[o.effectiveModel];
@@ -1444,10 +1429,7 @@ export async function runScenario({
     }
   }
   const sameSettings = (a, b) =>
-    a.enabled === b.enabled &&
-    a.model === b.model &&
-    a.prompt === b.prompt &&
-    JSON.stringify(a.blocked) === JSON.stringify(b.blocked);
+    a.enabled === b.enabled && a.model === b.model && a.prompt === b.prompt;
   async function restoreSettings() {
     const cs = report.channelSettings;
     if (!cs || !Object.keys(cs.changed).length) return;
@@ -1464,12 +1446,6 @@ export async function runScenario({
         await admin.setModel(o.model, now.fingerprint);
         now = await admin.settings();
       }
-      const was = o.blocked.find((m) => m.userId === auth.user_id);
-      const is = now.blocked.find((m) => m.userId === auth.user_id);
-      if (JSON.stringify(was) !== JSON.stringify(is)) {
-        if (was) await admin.block(auth.user_id, was.displayName);
-        else await admin.unblock(auth.user_id);
-      }
       if (now.enabled !== o.enabled) await admin.setEnabled(o.enabled);
       cs.restoredState = await admin.settings();
       cs.restored = sameSettings(cs.restoredState, o);
@@ -1481,13 +1457,12 @@ export async function runScenario({
         enabled: o.enabled,
         model: o.model,
         prompt: o.prompt,
-        blocked: o.blocked,
       };
     save();
   }
   /** The thread's current run, or null before the sender has one. A refused
-   * inspection (for example while the channel is disabled or the sender is
-   * blocked) is recorded on `entry` and returns null; it is never taken for
+   * inspection (for example while the channel is disabled) is recorded on
+   * `entry` and returns null; it is never taken for
    * an absent or an earlier run. */
   async function observe(rootTs, entry) {
     const current = await inspect(rootTs, auth);

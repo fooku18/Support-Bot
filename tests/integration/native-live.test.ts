@@ -1477,10 +1477,6 @@ function fakeWorld(
     enabled: true,
     model: null as string | null,
     prompt: 'Original channel prompt.' as string | null,
-    blocked: [{ userId: 'UOTHER', displayName: 'Other' }] as Array<{
-      userId: string;
-      displayName: string;
-    }>,
   };
   const effective = () => settings.model ?? 'fast';
   const world = {
@@ -1502,7 +1498,6 @@ function fakeWorld(
         keys: Object.keys(models),
         prompt: settings.prompt,
         fingerprint: `fp-${adminCalls.length}`,
-        blocked: [...settings.blocked].sort((a, b) => a.userId.localeCompare(b.userId)),
       }),
       setEnabled: async (enabled: boolean) => {
         adminCalls.push(`enabled ${enabled}`);
@@ -1517,17 +1512,6 @@ function fakeWorld(
         if (world.failRestore && text === 'Original channel prompt.') throw Error('down');
         adminCalls.push(`prompt ${text}`);
         settings.prompt = text;
-      },
-      block: async (userId: string, displayName: string) => {
-        adminCalls.push(`block ${userId}`);
-        settings.blocked = [
-          ...settings.blocked.filter((m) => m.userId !== userId),
-          { userId, displayName },
-        ];
-      },
-      unblock: async (userId: string) => {
-        adminCalls.push(`unblock ${userId}`);
-        settings.blocked = settings.blocked.filter((m) => m.userId !== userId);
       },
     },
     effective,
@@ -1578,11 +1562,10 @@ function fakeWorld(
       const messages = threads.get(root)!;
       messages.push({ ts, user: 'USENDER', bot_id: 'BSENDER', text });
       const rootDeleted = messages[0]?.subtype === 'tombstone';
-      const refused =
-        !settings.enabled || settings.blocked.some((m) => m.userId === 'USENDER') || rootDeleted;
+      const refused = !settings.enabled || rootDeleted;
       if (refused) {
         // Inspection is refused under current authority.
-        if (!settings.enabled || rootDeleted) state.set(root, null);
+        state.set(root, null);
         return { ts, channel: 'CTEST' };
       }
       if (text.includes('HOLD')) {
@@ -1803,22 +1786,19 @@ describe('stub-suite steps', () => {
     expect(world.adminCalls).toEqual([
       'enabled false',
       'enabled true',
-      'block USENDER',
-      'unblock USENDER',
       'model deep',
       'prompt Live stub scenario channel prompt STUB-PROMPT-7f3a.',
       'model null',
       'prompt Original channel prompt.',
     ]);
     const answers = report.attempts.map((x) => x.answer as { footer?: string } | undefined);
-    expect(answers[3]?.footer).toContain('Model: *deep*');
+    expect(answers[2]?.footer).toContain('Model: *deep*');
     expect(report.attempts[1]).toMatchObject({ state: 'passed', refused: {} });
     expect(report.channelSettings).toMatchObject({ original, restored: true });
     expect(await world.admin.settings()).toMatchObject({
       enabled: true,
       model: null,
       prompt: 'Original channel prompt.',
-      blocked: original.blocked,
     });
     // A failure after a change still restores; the run reports the failure.
     const failing = fakeWorld({
@@ -2984,8 +2964,8 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
 describe('step correlation and the idle wait', () => {
   it('accepts only the run of its own message after a refused inspection and a late admission', async () => {
     // channel-settings.json on support-agent-test: inspection was refused while the
-    // sender was blocked, and step 4's run was admitted after the driver's
-    // first look. The driver took step 1's delivered run for step 4's answer.
+    // channel was disabled, and step 3's run was admitted after the driver's
+    // first look. The driver took step 1's delivered run for step 3's answer.
     const world = fakeWorld({ answer: stubReply });
     let late: { root: string; state: Record<string, unknown> | null | undefined } | undefined;
     let lag = 0;
@@ -3004,18 +2984,15 @@ describe('step correlation and the idle wait', () => {
     };
     const inspections: unknown[] = [];
     const inspect = async (root: string) => {
-      const blocked = world.settings.blocked.some((m) => m.userId === 'USENDER');
       const current = !world.settings.enabled
         ? { refused: 'origin_revoked' }
-        : blocked
-          ? { refused: 'authorization_revoked' }
-          : (() => {
-              if (late?.root === root && lag-- <= 0) {
-                world.state.set(root, late.state ?? null);
-                late = undefined;
-              }
-              return world.state.get(root) ?? null;
-            })();
+        : (() => {
+            if (late?.root === root && lag-- <= 0) {
+              world.state.set(root, late.state ?? null);
+              late = undefined;
+            }
+            return world.state.get(root) ?? null;
+          })();
       inspections.push(current);
       return current;
     };
@@ -3032,13 +3009,12 @@ describe('step correlation and the idle wait', () => {
       inspect,
     });
     const a = report.attempts;
-    expect(a.map((x) => x.state)).toEqual(Array(6).fill('passed'));
+    expect(a.map((x) => x.state)).toEqual(Array(5).fill('passed'));
     expect(inspections).toContainEqual({ refused: 'origin_revoked' });
-    expect(inspections).toContainEqual({ refused: 'authorization_revoked' });
-    // Step 4 is its own run, admitted for its own message, and on the changed model.
-    expect(a[3]!.runId).not.toBe(a[0]!.runId);
+    // Step 3 is its own run, admitted for its own message, and on the changed model.
+    expect(a[2]!.runId).not.toBe(a[0]!.runId);
     expect(new Set(a.map((x) => x.runId).filter(Boolean)).size).toBe(4);
-    expect((a[3]!.answer as { footer: string }).footer).toContain('Model: *deep*');
+    expect((a[2]!.answer as { footer: string }).footer).toContain('Model: *deep*');
     expect(a.some((x) => 'beforeRunId' in x)).toBe(false);
   });
 

@@ -62,7 +62,6 @@ function setup() {
             },
           ],
           channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],
-          blockedMembers: [],
           toolInstances: [],
           channelTools: [],
         } as never),

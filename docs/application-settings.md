@@ -6,7 +6,7 @@ execution, metrics, traces and logs.
 
 | Task                                                                        | Where                                                             |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Pair a Slack workspace; enable channels and people                          | Application settings                                              |
+| Pair a Slack workspace; enable channels                                     | Application settings                                              |
 | Configure service instances and their credentials                           | Application settings                                              |
 | Assign tools to a channel                                                   | Application settings                                              |
 | Set a channel's model, additional instructions or answers without a mention | Application settings, or `@Support Agent !config` where permitted |
@@ -25,9 +25,9 @@ instructions or exposed in Studio telemetry.
 1. In Slack, a channel member invites the bot with `/invite @<bot name>`. The
    channel appears under **Workspaces → \<workspace\> → Channels** only after
    that; use **Refresh from Slack** if the list is older than the invite.
-2. Enable the channel there. The bot answers members of enabled channels who
-   are not on the channel's **Blocked members** list.
-3. Open the channel's **Tools** page and assign the tool instances it needs,
+2. Enable the channel there. The bot answers every member of an enabled
+   channel.
+3. Open the channel (its **Tools** page) and assign the tool instances it needs,
    one per kind. Instances are created on the workspace's **Tools** page.
    Without tools the bot answers from the thread and its instructions only.
 4. On the same page, change the model, the channel prompt or **Answers

@@ -64,14 +64,6 @@ CREATE TABLE IF NOT EXISTS channels (
   updated_at ${integer} NOT NULL,
   PRIMARY KEY (team_id, channel_id)
 );
-CREATE TABLE IF NOT EXISTS blocked_members (
-  team_id TEXT NOT NULL,
-  channel_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  display_name TEXT NOT NULL DEFAULT '',
-  updated_at ${integer} NOT NULL,
-  PRIMARY KEY (team_id, channel_id, user_id)
-);
 CREATE TABLE IF NOT EXISTS config_versions (
   version ${integer} PRIMARY KEY,
   compiled_json TEXT NOT NULL,

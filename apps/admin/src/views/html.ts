@@ -136,9 +136,6 @@ color:var(--text-2);cursor:pointer;list-style:none;text-decoration:none}
 .icon-btn:hover,button.icon-btn:hover,details.confirm>summary:hover{background:var(--hover);color:var(--text)}
 .icon-btn.go:hover{color:var(--ok)}.icon-btn.stop:hover{color:var(--warn)}
 details.confirm>summary:hover,details.confirm[open]>summary{color:var(--err)}
-.icon-btn .count{position:absolute;top:4px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
-font-size:10px;font-weight:600;line-height:16px;text-align:center;color:var(--on-accent);background:var(--accent)}
-.icon-btn .count.zero{color:var(--text-2);background:var(--active)}
 [data-tip]::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 4px);left:50%;z-index:5;padding:4px 8px;
 border-radius:6px;font:500 12px/1.2 var(--font);white-space:nowrap;color:var(--text);background:var(--surface);
 border:1px solid var(--border);box-shadow:var(--shadow-lg);pointer-events:none;opacity:0;transform:translateX(-50%);
@@ -480,7 +477,6 @@ text-decoration:none;font-size:13px;font-weight:500;white-space:nowrap}
 h1{font-size:22px}
 button,.button{min-height:34px;padding:0 12px;font-size:13px}
 .icon-btn,button.icon-btn,details.confirm>summary{width:32px;height:32px}
-.icon-btn .count{top:-4px;right:-6px}
 input,select,textarea{min-height:34px;padding:6px 10px;font-size:14px}
 textarea{min-height:160px;font-size:13px}
 .seg a{min-height:30px;padding:0 10px}
@@ -561,12 +557,8 @@ const ICONS = {
   disable: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   trash:
     '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-  userMinus:
-    '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/>',
   userPlus:
     '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
-  users:
-    '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   tools:
     '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   edit: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',

@@ -41,12 +41,6 @@ export interface SlackChannel {
   botMember: boolean;
 }
 
-export interface SlackUser {
-  id: string;
-  name: string;
-  isBot: boolean;
-}
-
 const MAX_PAGES = 20;
 /** A 429 is retried after its `Retry-After` when that is at most this long. */
 const MAX_RETRY_WAIT_MS = 5_000;
@@ -234,30 +228,6 @@ export class SlackApi {
     return parsed === null ? null : { ...parsed, botMember: channel.is_member === true };
   }
 
-  /** `users.info`: one active user; null when unknown or deleted. */
-  async user(botToken: string, userId: string): Promise<SlackUser | null> {
-    let body: Record<string, unknown>;
-    try {
-      body = await this.call('users.info', { user: userId }, { bearer: botToken });
-    } catch (err) {
-      if (err instanceof SlackApiError && err.code === 'user_not_found') return null;
-      throw err;
-    }
-    return parseUser((body.user ?? {}) as Record<string, unknown>);
-  }
-
-  /** Active users; bots are flagged so the UI can list humans first. */
-  async listUsers(botToken: string): Promise<SlackUser[]> {
-    const users: SlackUser[] = [];
-    for await (const page of this.pages('users.list', botToken, { limit: '200' })) {
-      for (const user of (page.members ?? []) as Array<Record<string, unknown>>) {
-        const parsed = parseUser(user);
-        if (parsed !== null) users.push(parsed);
-      }
-    }
-    return users.sort((a, b) => a.name.localeCompare(b.name));
-  }
-
   private async *pages(
     method: string,
     botToken: string,
@@ -291,15 +261,6 @@ function parseChannel(channel: Record<string, unknown>): Omit<SlackChannel, 'bot
   return { id, name: String(channel.name ?? id), isPrivate: channel.is_private === true };
 }
 
-function parseUser(user: Record<string, unknown>): SlackUser | null {
-  const id = String(user.id ?? '');
-  if (!/^[UW][A-Z0-9]+$/.test(id) || user.deleted === true || id === 'USLACKBOT') return null;
-  const profile = (user.profile ?? {}) as Record<string, unknown>;
-  const name =
-    String(profile.display_name ?? '') || String(user.real_name ?? '') || String(user.name ?? id);
-  return { id, name, isBot: user.is_bot === true };
-}
-
 /** A listing as the pages show it: rows (null when never fetched), age and the last error. */
 export interface Listing<T> {
   rows: T[] | null;
@@ -309,22 +270,22 @@ export interface Listing<T> {
 
 const DIRECTORY_TTL_MS = 10 * 60_000;
 
-interface Entry<T> {
+interface Entry {
   tokenHash: string;
-  rows: T[] | null;
+  rows: SlackChannel[] | null;
   fetchedAt: number | null;
   error: string | null;
   inflight: Promise<void> | null;
 }
 
 /**
- * Per-workspace cache of the channel and user listings. Pages read it
+ * Per-workspace cache of the channel listing. Pages read it
  * instead of paging through Slack on every render; concurrent readers share
  * one fetch, and a failed refresh keeps serving the last listing with the
  * error. A re-paired workspace (new bot token) starts empty.
  */
 export class SlackDirectory {
-  private readonly entries = new Map<string, Entry<unknown>>();
+  private readonly entries = new Map<string, Entry>();
   private readonly ttlMs: number;
   private readonly now: () => number;
 
@@ -336,41 +297,21 @@ export class SlackDirectory {
     this.now = options.now ?? Date.now;
   }
 
-  channels(teamId: string, botToken: string, refresh = false): Promise<Listing<SlackChannel>> {
-    return this.read(`channels:${teamId}`, botToken, refresh, () =>
-      this.slack.listChannels(botToken),
-    );
+  /** Drops a workspace's listing (re-pairing, removal, channel changes). */
+  forget(teamId: string): void {
+    this.entries.delete(teamId);
   }
 
-  users(teamId: string, botToken: string, refresh = false): Promise<Listing<SlackUser>> {
-    return this.read(`users:${teamId}`, botToken, refresh, () => this.slack.listUsers(botToken));
-  }
-
-  /** The cached user, if any listing so far had them; never calls Slack. */
-  cachedUser(teamId: string, botToken: string, userId: string): SlackUser | null {
-    const entry = this.entries.get(`users:${teamId}`) as Entry<SlackUser> | undefined;
-    if (entry === undefined || entry.tokenHash !== hashToken(botToken)) return null;
-    return entry.rows?.find((user) => user.id === userId) ?? null;
-  }
-
-  /** Drops a workspace's listings (re-pairing, removal, channel changes). */
-  forget(teamId: string, kind?: 'channels' | 'users'): void {
-    for (const name of kind === undefined ? ['channels', 'users'] : [kind]) {
-      this.entries.delete(`${name}:${teamId}`);
-    }
-  }
-
-  private async read<T>(
-    key: string,
+  async channels(
+    teamId: string,
     botToken: string,
-    refresh: boolean,
-    fetchRows: () => Promise<T[]>,
-  ): Promise<Listing<T>> {
+    refresh = false,
+  ): Promise<Listing<SlackChannel>> {
     const tokenHash = hashToken(botToken);
-    let entry = this.entries.get(key) as Entry<T> | undefined;
+    let entry = this.entries.get(teamId);
     if (entry === undefined || entry.tokenHash !== tokenHash) {
       entry = { tokenHash, rows: null, fetchedAt: null, error: null, inflight: null };
-      this.entries.set(key, entry as Entry<unknown>);
+      this.entries.set(teamId, entry);
     }
     const fresh = entry.fetchedAt !== null && this.now() - entry.fetchedAt < this.ttlMs;
     if (fresh && !refresh)
@@ -379,7 +320,7 @@ export class SlackDirectory {
     let error: string | null = null;
     current.inflight ??= (async () => {
       try {
-        current.rows = await fetchRows();
+        current.rows = await this.slack.listChannels(botToken);
         current.error = null;
         current.fetchedAt = this.now();
       } catch (err) {

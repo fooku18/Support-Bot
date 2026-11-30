@@ -39,11 +39,6 @@ async function fakeSlack(): Promise<Fake> {
     C0GENERAL: { id: 'C0GENERAL', name: 'general', is_private: false },
     C0OTHER: { id: 'C0OTHER', name: '<script>x</script>', is_private: false },
   };
-  const users: Record<string, Record<string, unknown>> = {
-    U0ALICE: { id: 'U0ALICE', name: 'alice', profile: { display_name: 'Alice' } },
-    U0BOB: { id: 'U0BOB', name: 'bob', profile: { display_name: 'Bob' } },
-    U0GONE: { id: 'U0GONE', name: 'gone', deleted: true },
-  };
   const { url, server } = await listen(async (req, res) => {
     const method = (req.url ?? '').split('/').pop() ?? '';
     calls.push(method);
@@ -89,15 +84,6 @@ async function fakeSlack(): Promise<Fake> {
         ok: true,
         channel: { ...channel, is_member: memberChannels.has(channel.id) },
       });
-    }
-    if (method === 'users.list') {
-      return reply({ ok: true, members: Object.values(users) });
-    }
-    if (method === 'users.info') {
-      const user = users[params.get('user') ?? ''];
-      return reply(
-        user === undefined ? { ok: false, error: 'user_not_found' } : { ok: true, user },
-      );
     }
     reply({ ok: false, error: 'unknown_method' });
   });
@@ -298,23 +284,16 @@ describe('admin app', () => {
     );
   });
 
-  it('enables only channels the bot is in and compiles the people of a channel into the policy', async () => {
+  it('enables only channels the bot is in and compiles every channel member into the policy', async () => {
     await pair();
     await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
     const refused = await api('/installations/T0TEAM1/channels/C0OTHER', 'PUT', { enabled: true });
     expect(refused.status).toBe(409);
-    expect(
-      (await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true })).status,
-    ).toBe(200);
-    const added = await api(
-      '/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE',
-      'PUT',
-      {
-        displayName: 'Alice',
-      },
-    );
-    expect(added.status).toBe(200);
-    const { configVersion } = (await added.json()) as { configVersion: number };
+    const enabled = await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', {
+      enabled: true,
+    });
+    expect(enabled.status).toBe(200);
+    const { configVersion } = (await enabled.json()) as { configVersion: number };
     const document = (await (await internalConfig()).json()) as CompiledDocument;
     expect(document.version).toBe(configVersion);
     const policy = parseAuthorizationPolicy(JSON.stringify(document.authorizationPolicy));
@@ -323,88 +302,24 @@ describe('admin app', () => {
       { workspace: 'T0TEAM1', channels: ['C0GENERAL'], users: ['*'], roles: ['user'] },
     ]);
     expect(Object.keys(policy.roles)).toEqual(['user']);
-    const listed = await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members');
-    expect(await listed.json()).toEqual({
-      blockedMembers: [
-        { teamId: 'T0TEAM1', channelId: 'C0GENERAL', userId: 'U0ALICE', displayName: 'Alice' },
-      ],
-    });
-    // Adding again keeps the person; an empty name keeps the stored one.
-    expect(
-      (await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE', 'PUT', {}))
-        .status,
-    ).toBe(200);
-    expect(await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).toEqual([
-      { teamId: 'T0TEAM1', channelId: 'C0GENERAL', userId: 'U0ALICE', displayName: 'Alice' },
-    ]);
-    expect(
-      (
-        await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE', 'PUT', {
-          displayName: 7,
-        })
-      ).status,
-    ).toBe(400);
     // The retired routes are gone.
     expect((await api('/installations/T0TEAM1/channels/C0GENERAL/members')).status).toBe(404);
     expect(
       (await api('/members/T0TEAM1/C0GENERAL/U0ALICE', 'PATCH', { role: 'member' })).status,
     ).toBe(404);
-
+    expect((await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members')).status).toBe(
+      404,
+    );
     for (const method of ['GET', 'PUT', 'DELETE'])
-      expect(
-        (await api('/installations/T0TEAM1/channels/C0GENERAL/users/U0ALICE', method)).status,
-      ).toBe(404);
-    // Unblocking removes the deny; disabling a scope preserves stored blocks.
-    const removed = await api(
-      '/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE',
-      'DELETE',
-    );
-    expect(removed.status).toBe(200);
-    let current = (await (await internalConfig()).json()) as CompiledDocument;
-    expect(JSON.stringify(current.authorizationPolicy)).not.toContain('U0ALICE');
-    expect(
-      (await store.listAudit(10))
-        .map((entry) => entry.action)
-        .filter((action) => action.startsWith('channel.member.')),
-    ).toEqual(['channel.member.unblock', 'channel.member.block', 'channel.member.block']);
-    await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE', 'PUT');
-    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
-    current = (await (await internalConfig()).json()) as CompiledDocument;
-    expect(JSON.stringify(current.authorizationPolicy)).toContain('U0ALICE');
+      for (const retired of ['users', 'blocked-members'])
+        expect(
+          (await api(`/installations/T0TEAM1/channels/C0GENERAL/${retired}/U0ALICE`, method))
+            .status,
+        ).toBe(404);
     // Disabling the workspace drops it from the document.
-    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
     await api('/installations/T0TEAM1', 'PATCH', { status: 'disabled' });
-    current = (await (await internalConfig()).json()) as CompiledDocument;
+    const current = (await (await internalConfig()).json()) as CompiledDocument;
     expect(current.installations).toEqual([]);
-    expect(JSON.stringify(current.authorizationPolicy)).toContain('U0ALICE');
-  });
-
-  it('refuses user IDs the agent cannot load and never stores a document the agent would refuse', async () => {
-    await pair();
-    await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
-    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
-    const before = (await (await internalConfig()).json()) as CompiledDocument;
-    const grid = await api(
-      '/installations/T0TEAM1/channels/C0GENERAL/blocked-members/X0INVALID',
-      'PUT',
-    );
-    expect(grid.status).toBe(400);
-    expect(((await grid.json()) as { error: string }).error).toContain('starting with U or W');
-    // Even past the route check, the store rolls back what the agent refuses.
-    await store.run(
-      "INSERT INTO blocked_members (team_id, channel_id, user_id, display_name, updated_at) VALUES ('T0TEAM1', 'C0GENERAL', 'X0INVALID', '', 0)",
-    );
-    const next = await api(
-      '/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE',
-      'PUT',
-    );
-    expect(next.status).toBe(409);
-    expect(((await next.json()) as { error: string }).error).toContain('the agent would refuse');
-    const after = (await (await internalConfig()).json()) as CompiledDocument;
-    expect(after.version).toBe(before.version);
-    expect(
-      (await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).map((row) => row.userId),
-    ).toEqual(['X0INVALID']);
   });
 
   it('applies a status and trusted sender change together or not at all', async () => {
@@ -524,22 +439,12 @@ describe('admin app', () => {
       botMember: true,
       enabled: true,
     });
-    for (const userId of ['U0ALICE', 'U0BOB']) {
-      await store.blockMember('test', {
-        teamId: 'T0TEAM1',
-        channelId: 'C0GENERAL',
-        userId,
-        displayName: userId,
-      });
-    }
     slack.memberChannels.add('C0OTHER');
     const channels = await (
       await call('/workspaces/T0TEAM1/channels', { headers: { cookie } })
     ).text();
     expect(channels).toContain('&lt;script&gt;x&lt;/script&gt;');
     expect(channels).not.toContain('<script>x</script>');
-    // The channel list counts each channel's people (not only the people page).
-    expect(channels).toContain('Blocked members (2)');
     expect(channels).toContain('Waiting for workspace');
 
     const forged = await fetch(
@@ -600,7 +505,6 @@ describe('admin app', () => {
       await pair();
       await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
-      await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members/U0ALICE', 'PUT');
       const gitlab = await api('/installations/T0TEAM1/tools', 'POST', {
         kind: 'gitlab',
         label: 'GitLab (example)',
@@ -2063,7 +1967,6 @@ describe('admin app', () => {
         },
         body: new URLSearchParams({ ...body, csrf }).toString(),
       });
-    const people = '/workspaces/T0TEAM1/channels/C0GENERAL/blocked-members';
 
     it('enables a channel with one conversations.info call and never lists every channel', async () => {
       expect(slack.calls).toEqual([]);
@@ -2076,96 +1979,64 @@ describe('admin app', () => {
       await page('/workspaces/T0TEAM1/channels');
       expect(slack.calls).toEqual(['conversations.info', 'users.conversations']);
       expect(slack.calls).not.toContain('conversations.list');
-    });
-
-    it('lists users once per TTL, refreshes on request and resolves saves from the cache', async () => {
-      expect(await page(people)).toContain('Alice (U0ALICE)');
-      await page(people);
-      expect(slack.calls).toEqual(['users.list']);
-      const saved = await post(people, { userId: 'U0ALICE' });
-      expect(saved.status).toBe(303);
-      expect(slack.calls).toEqual(['users.list']);
-      expect((await store.listBlockedMembers('T0TEAM1', 'C0GENERAL'))[0]?.displayName).toBe(
-        'Alice',
-      );
-      await page(`${people}?refresh=1`);
-      expect(slack.calls).toEqual(['users.list', 'users.list']);
-    });
-
-    it('adds and removes people without a role', async () => {
-      const empty = await page(people);
-      expect(empty).toContain('Nobody is blocked.');
-      expect(empty.replace(/\s+/g, ' ')).toContain(
-        'All unblocked channel members, including guests and external participants, can use commands',
-      );
-      expect(empty).not.toMatch(/approver|name="role"|<th>Role<\/th>/i);
-      expect((await post(people, { userId: 'U0ALICE' })).status).toBe(303);
-      const added = await page(people);
-      expect(added).toContain('Blocked (config v');
-      expect(added).toContain('1 blocked. All other channel members have access.');
-      expect(added).toContain(`action="${people}/U0ALICE/unblock"`);
-      expect((await post(`${people}/U0ALICE/unblock`, {})).status).toBe(303);
-      expect(await page(people)).toContain('Unblocked (config v');
-      expect(await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).toEqual([]);
-      expect((await store.listAudit(5)).map((entry) => entry.action).slice(0, 2)).toEqual([
-        'channel.member.unblock',
-        'channel.member.block',
+      await page('/workspaces/T0TEAM1/channels?refresh=1');
+      expect(slack.calls).toEqual([
+        'conversations.info',
+        'users.conversations',
+        'users.conversations',
       ]);
-      for (const retired of ['members', 'people'])
-        expect(
-          (await call(people.replace(/blocked-members$/, retired), { headers: { cookie } })).status,
-        ).toBe(404);
     });
 
-    it('looks up a single user without a listing and refuses unknown or deleted ones', async () => {
-      expect((await post(people, { userId: 'U0BOB' })).status).toBe(303);
-      expect(slack.calls).toEqual(['users.info']);
-      expect((await store.listBlockedMembers('T0TEAM1', 'C0GENERAL'))[0]).toEqual({
-        teamId: 'T0TEAM1',
-        channelId: 'C0GENERAL',
-        userId: 'U0BOB',
-        displayName: 'Bob',
-      });
-      // An unavailable Slack still adds the person, without a name.
-      slack.rateLimits.set('users.info', { remaining: 1, retryAfter: '60' });
-      expect((await post(people, { userId: 'U0ALICE' })).status).toBe(303);
-      expect(
-        (await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).find(
-          (row) => row.userId === 'U0ALICE',
-        ),
-      ).toMatchObject({ displayName: '' });
-      for (const userId of ['U0NOBODY', 'U0GONE']) {
-        await post(people, { userId });
+    it('opens a channel on its tools page with the readiness card, without people or tabs', async () => {
+      const channels = await page('/workspaces/T0TEAM1/channels');
+      expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
+      expect(channels).not.toMatch(/blocked/i);
+      const channel = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
+      expect(channel).toContain('Readiness');
+      expect(channel).toContain('Channel members may use exactly the tools assigned here.');
+      expect(channel).not.toMatch(/blocked|Member access|class="tabs"/i);
+      for (const retired of ['members', 'people', 'blocked-members'])
         expect(
-          (await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).some(
-            (row) => row.userId === userId,
-          ),
-        ).toBe(true);
-      }
+          (
+            await call(`/workspaces/T0TEAM1/channels/C0GENERAL/${retired}`, {
+              headers: { cookie },
+            })
+          ).status,
+        ).toBe(404);
       expect(
-        (await store.listBlockedMembers('T0TEAM1', 'C0GENERAL')).map((row) => row.userId).sort(),
-      ).toEqual(['U0ALICE', 'U0BOB', 'U0GONE', 'U0NOBODY']);
+        (
+          await post('/workspaces/T0TEAM1/channels/C0GENERAL/blocked-members', {
+            userId: 'U0ALICE',
+          })
+        ).status,
+      ).toBe(404);
     });
 
     it('waits out a short Retry-After and keeps the last listing when Slack stays limited', async () => {
-      slack.rateLimits.set('users.list', { remaining: 1, retryAfter: '0' });
-      expect(await page(people)).toContain('Alice (U0ALICE)');
-      expect(slack.calls).toEqual(['users.list', 'users.list']);
+      // Without any listing, the saved channels remain.
+      slack.rateLimits.set('users.conversations', { remaining: 3, retryAfter: '0' });
+      const unlisted = await page('/workspaces/T0TEAM1/channels');
+      expect(unlisted).toContain('Slack did not list the channels (ratelimited)');
+      expect(unlisted).toContain('Only channels saved earlier are shown.');
+      expect(unlisted).toContain('#general');
+
+      slack.calls.length = 0;
+      slack.rateLimits.set('users.conversations', { remaining: 1, retryAfter: '0' });
+      expect(await page('/workspaces/T0TEAM1/channels?refresh=1')).toContain('Slack list from');
+      expect(slack.calls).toEqual(['users.conversations', 'users.conversations']);
 
       // Too long to wait for: the refresh fails at once and the cached list stays.
-      slack.rateLimits.set('users.list', { remaining: 1, retryAfter: '60' });
-      const stale = await page(`${people}?refresh=1`);
-      expect(stale).toContain('Slack did not list the workspace&#39;s people (ratelimited)');
+      slack.memberChannels.add('C0OTHER');
+      slack.rateLimits.set('users.conversations', { remaining: 1, retryAfter: '60' });
+      const stale = await page('/workspaces/T0TEAM1/channels?refresh=1');
+      expect(stale).toContain('Slack did not list the channels (ratelimited)');
       expect(stale).toContain('Showing the list from');
-      expect(stale).toContain('Alice (U0ALICE)');
-      expect(slack.calls).toEqual(['users.list', 'users.list', 'users.list']);
-
-      // Without any listing, the ID field remains.
-      slack.rateLimits.set('users.conversations', { remaining: 3, retryAfter: '0' });
-      const channels = await page('/workspaces/T0TEAM1/channels');
-      expect(channels).toContain('Slack did not list the channels (ratelimited)');
-      expect(channels).toContain('Only channels saved earlier are shown.');
-      expect(channels).toContain('#general');
+      expect(stale).not.toContain('&lt;script&gt;');
+      expect(slack.calls).toEqual([
+        'users.conversations',
+        'users.conversations',
+        'users.conversations',
+      ]);
     });
   });
 
@@ -2242,7 +2113,7 @@ describe('admin app', () => {
         group: 'Channels',
         label: '#general',
         sub: 'Team <One>',
-        href: '/workspaces/T0TEAM1/channels/C0GENERAL/blocked-members',
+        href: '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
       });
       expect(items.every((item) => item.href.startsWith('/'))).toBe(true);
     });

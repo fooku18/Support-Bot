@@ -9,14 +9,13 @@ import {
   type CostRow,
   type CostsView,
 } from '../costs.js';
-import type { Listing, SlackChannel, SlackUser } from '../slack.js';
+import type { Listing, SlackChannel } from '../slack.js';
 import type {
   AdminUser,
   AnswerFeedback,
   AuditEntry,
   Channel,
   ChannelTool,
-  BlockedMember,
   Installation,
   ToolInstance,
   ToolStatus,
@@ -281,12 +280,7 @@ export function workspacesPage(
 }
 
 /** Whether the bot answers in a channel, and if not, the first thing to fix. */
-function channelLamp(
-  workspaceLive: boolean,
-  enabled: boolean,
-  botMember: boolean,
-  blockedCount: number,
-): Raw {
+function channelLamp(workspaceLive: boolean, enabled: boolean, botMember: boolean): Raw {
   if (!enabled) {
     return botMember
       ? lamp('idle', 'Off')
@@ -296,7 +290,7 @@ function channelLamp(
     return lamp('off', 'Bot not in channel', html`Invite it again with <code>/invite</code>.`);
   }
   if (!workspaceLive) return lamp('wait', 'Waiting for workspace', 'Whitelist the workspace.');
-  return lamp('live', 'Answering', `${blockedCount} blocked; other channel members have access`);
+  return lamp('live', 'Answering', 'All channel members have access');
 }
 
 /**
@@ -324,7 +318,6 @@ export function channelsPage(
   installation: Installation,
   stored: Channel[],
   live: Listing<SlackChannel>,
-  blockedCounts: ReadonlyMap<string, number>,
 ): string {
   const storedById = new Map(stored.map((row) => [row.channelId, row]));
   const ids = new Set([
@@ -345,7 +338,6 @@ export function channelsPage(
       isPrivate: slack?.isPrivate ?? current?.isPrivate ?? false,
       botMember: liveById === null ? (current?.botMember ?? false) : slack !== undefined,
       enabled: current?.enabled ?? false,
-      blockedCount: blockedCounts.get(id) ?? 0,
     };
   });
   // Enabled channels first, then channels the bot is in, then by name.
@@ -363,7 +355,7 @@ export function channelsPage(
           <div class="row-title">
             ${
               row.current !== undefined
-                ? html`<a href="${base}/${row.id}/blocked-members">#${row.name}</a>`
+                ? html`<a href="${base}/${row.id}/tools">#${row.name}</a>`
                 : html`<span>#${row.name}</span>`
             }
           </div>
@@ -371,9 +363,7 @@ export function channelsPage(
             <span>${row.isPrivate ? 'Private' : 'Public'}</span><span class="id">${row.id}</span>
           </div>
         </div>
-        <div class="row-side">
-          ${channelLamp(workspaceLive, row.enabled, row.botMember, row.blockedCount)}
-        </div>
+        <div class="row-side">${channelLamp(workspaceLive, row.enabled, row.botMember)}</div>
         <div class="row-actions">
           ${
             row.enabled
@@ -398,14 +388,7 @@ export function channelsPage(
           }
           ${
             row.current !== undefined
-              ? html`<a
-                    href="${base}/${row.id}/blocked-members"
-                    ${iconAttrs(`Blocked members (${row.blockedCount})`)}
-                    >${icon('users')}<span class="count ${row.blockedCount === 0 ? 'zero' : ''}"
-                      >${row.blockedCount}</span
-                    ></a
-                  >
-                  <a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>`
+              ? html`<a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>`
               : html``
           }
         </div>
@@ -427,8 +410,8 @@ export function channelsPage(
       ${listingNotice(live, 'the channels', 'Only channels saved earlier are shown.')}
       <p class="lead">
         Channels appear here once the bot is invited to them with <code>/invite</code>. The bot
-        answers in a channel once it is invited there, the channel is enabled, and at least one
-        channel member is not blocked. Tools are configured per workspace on
+        answers every member of a channel once it is invited there and the channel is enabled. Tools
+        are configured per workspace on
         <a href="/workspaces/${installation.teamId}/tools">Tools</a> and assigned per channel.
       </p>
       <div class="list">
@@ -444,18 +427,11 @@ export function channelsPage(
   );
 }
 
-/** The channel pages share a header: name, privacy and the two tabs. */
-function channelOptions(
-  installation: Installation,
-  channel: Channel,
-  current: 'access' | 'tools',
-  windowTitle: string,
-): PageOptions {
+/** The channel page header: name and privacy. */
+function channelOptions(installation: Installation, channel: Channel): PageOptions {
   const channelsPath = `/workspaces/${installation.teamId}/channels`;
-  const base = `${channelsPath}/${channel.channelId}`;
   return {
     section: 'workspaces',
-    windowTitle,
     workspace: { installation, page: null },
     crumbs: [
       ['Workspaces', '/workspaces'],
@@ -464,22 +440,14 @@ function channelOptions(
     badge: channel.enabled ? lamp('live', 'Enabled') : lamp('idle', 'Off'),
     sub: html`<span>${channel.isPrivate ? 'Private' : 'Public'}</span
       ><span class="id">${channel.channelId}</span>`,
-    tabs: [
-      ['Access', `${base}/blocked-members`, current === 'access'],
-      ['Tools and model', `${base}/tools`, current === 'tools'],
-    ],
   };
 }
 
 /**
- * The line from a workspace to the people in a channel. The bot answers
+ * The line from a workspace to a channel. The bot answers
  * only when every link holds; the first broken one is where to act.
  */
-function circuit(
-  installation: Installation,
-  channel: Channel,
-  blockedMembers: BlockedMember[],
-): Raw {
+function circuit(installation: Installation, channel: Channel): Raw {
   const workspace = teamName(installation);
   const links: Array<{ ok: boolean; title: string; okText: string; fix: Raw | string }> = [
     {
@@ -500,12 +468,6 @@ function circuit(
       okText: 'Mentions here are handled.',
       fix: html`<a href="/workspaces/${installation.teamId}/channels">Enable it</a>.`,
     },
-    {
-      ok: true,
-      title: 'Member access',
-      okText: `${blockedMembers.length} blocked. All other channel members have access.`,
-      fix: 'Review blocked members below.',
-    },
   ];
   const firstBroken = links.findIndex((link) => !link.ok);
   return html`<section class="card">
@@ -513,7 +475,7 @@ function circuit(
       <h2>${icon('activity')}Readiness</h2>
       ${
         firstBroken === -1
-          ? lamp('live', 'The bot answers unblocked members in this channel.')
+          ? lamp('live', 'The bot answers channel members here.')
           : lamp('off', 'The bot does not answer here yet.')
       }
     </div>
@@ -536,90 +498,6 @@ function circuit(
       </ol>
     </div>
   </section>`;
-}
-
-export function blockedMembersPage(
-  context: PageContext,
-  installation: Installation,
-  channel: Channel,
-  blockedMembers: BlockedMember[],
-  users: Listing<SlackUser>,
-): string {
-  const channelPath = `/workspaces/${installation.teamId}/channels/${channel.channelId}`;
-  const base = `${channelPath}/blocked-members`;
-  const listed = new Set(blockedMembers.map((row) => row.userId));
-  const rows = blockedMembers.map(
-    (row) =>
-      html`<div class="row">
-        <span class="row-ic">${initials(row.displayName || row.userId)}</span>
-        <div class="row-main">
-          <div class="row-title">${row.displayName || row.userId}</div>
-          <div class="row-meta"><span class="id">${row.userId}</span></div>
-        </div>
-        <div class="row-side">
-          ${postButton(`${base}/${row.userId}/unblock`, 'Unblock', context.csrf, {}, 'quiet', {
-            icon: 'userMinus',
-            iconOnly: true,
-          })}
-        </div>
-      </div>`,
-  );
-  // Both workspace and Enterprise Grid user IDs are supported.
-  const candidates = (users.rows ?? []).filter(
-    (user) => !listed.has(user.id) && /^[UW][A-Z0-9]+$/.test(user.id),
-  );
-  const name = `#${channel.name || channel.channelId}`;
-  return page(
-    name,
-    context,
-    html`${circuit(installation, channel, blockedMembers)}
-      <section class="card">
-        <div class="card-h">
-          <h2>${icon('users')}Blocked members</h2>
-          <span class="badge">${blockedMembers.length}</span>
-          <p>
-            All unblocked channel members, including guests and external participants, can use
-            commands, shared memory and every tool assigned to this channel (<a
-              href="${channelPath}/tools"
-              >Tools</a
-            >).
-          </p>
-        </div>
-        <div class="list">
-          ${
-            rows.length > 0
-              ? rows
-              : html`<p class="empty">Nobody is blocked. All channel members have access.</p>`
-          }
-        </div>
-      </section>
-      <form class="card" method="post" action="${base}">
-        <div class="card-h"><h2>${icon('userPlus')}Block a member</h2></div>
-        <div class="card-b">
-          ${listingNotice(users, "the workspace's people", 'Enter a user ID instead.')}
-          <div class="fields">
-            ${csrfField(context.csrf)}
-            <label class="field"
-              >Person
-              <input
-                name="userId"
-                list="block-candidates"
-                placeholder="U… or W…"
-                pattern="[UW][A-Z0-9]+"
-                required
-              />
-              <datalist id="block-candidates">
-                ${candidates.map(
-                  (user) => html`<option value="${user.id}">${user.name} (${user.id})</option>`,
-                )}
-              </datalist></label
-            >
-            <button type="submit">${icon('userPlus')}Block member</button>
-          </div>
-        </div>
-      </form>`,
-    channelOptions(installation, channel, 'access', name),
-  );
 }
 
 // -- tools ----------------------------------------------------------------------
@@ -1125,13 +1003,14 @@ export function channelToolsPage(
   return page(
     name,
     context,
-    html`<form class="card" method="post" action="${base}/tools">
+    html`${circuit(installation, channel)}
+      <form class="card" method="post" action="${base}/tools">
         <div class="card-h">
           <h2>${icon('tools')}Tools</h2>
           <p>
             One instance per kind. Instances are managed on
             <a href="/workspaces/${installation.teamId}/tools">the workspace's Tools page</a>.
-            Unblocked channel members may use exactly the tools assigned here.
+            Channel members may use exactly the tools assigned here.
           </p>
         </div>
         ${csrfField(context.csrf)}
@@ -1192,7 +1071,7 @@ export function channelToolsPage(
           }
         </div>
       </section>`,
-    channelOptions(installation, channel, 'tools', `Tools in ${name}`),
+    channelOptions(installation, channel),
   );
 }
 
@@ -1827,7 +1706,7 @@ export function attentionItems(view: OverviewView): Attention[] {
       tone: 'off',
       title: `The bot left #${channel.name || channel.channelId}`,
       detail: `${names.get(channel.teamId) ?? channel.teamId} · invite it again with /invite`,
-      href: `/workspaces/${channel.teamId}/channels/${channel.channelId}/blocked-members`,
+      href: `/workspaces/${channel.teamId}/channels/${channel.channelId}/tools`,
       action: 'Open',
     });
   }

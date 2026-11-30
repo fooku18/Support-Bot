@@ -133,7 +133,7 @@ describe('overview', () => {
       'T0THREE is not paired',
     ]);
     expect(items[0]!.detail).toContain('401 Unauthorized');
-    expect(items[2]!.href).toBe('/workspaces/T0ONE/channels/C0LEFT/blocked-members');
+    expect(items[2]!.href).toBe('/workspaces/T0ONE/channels/C0LEFT/tools');
   });
 
   it('renders the week with an empty ledger and escapes workspace names', () => {

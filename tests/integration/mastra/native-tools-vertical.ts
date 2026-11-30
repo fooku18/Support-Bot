@@ -234,7 +234,6 @@ async function client(): Promise<void> {
         },
       ],
       channels: [{ teamId: TEAM_ID, channelId: CHANNEL_ID, enabled: true }],
-      blockedMembers: [],
       toolInstances: instances,
       toolStatuses: [...statuses.values()],
       channelTools: enabled

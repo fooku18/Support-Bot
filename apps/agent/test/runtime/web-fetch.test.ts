@@ -36,7 +36,6 @@ async function setup(assigned = true, configured = true, reader?: WebReader) {
         },
       ],
       channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-      blockedMembers: [],
       toolInstances: [
         {
           id: 'ti_1150000000000003',

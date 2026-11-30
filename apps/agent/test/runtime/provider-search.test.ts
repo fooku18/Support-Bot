@@ -16,7 +16,7 @@ const { InMemoryStore } = require('@mastra/core/storage') as {
 const cleanup: Array<() => Promise<void>> = [];
 it('requires a ready assignment and an actor grant before exposing hosted search', () => {
   const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' };
-  const config = (assigned = true, enabled = true, blocked = false) =>
+  const config = (assigned = true, enabled = true, channel = true) =>
     deriveCoordinatorConfig(
       compileDocument(1, {
         installations: [
@@ -29,8 +29,7 @@ it('requires a ready assignment and an actor grant before exposing hosted search
             trustedBotSender: null,
           },
         ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        blockedMembers: blocked ? [identity] : [],
+        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: channel }],
         toolInstances: [
           {
             id: 'ti_1150000000000002',
@@ -64,7 +63,7 @@ it('requires a ready assignment and an actor grant before exposing hosted search
   expect(providerSearchEnabled(config(), identity)).toBe(true);
   expect(providerSearchEnabled(config(false), identity)).toBe(false);
   expect(providerSearchEnabled(config(true, false), identity)).toBe(false);
-  expect(providerSearchEnabled(config(true, true, true), identity)).toBe(false);
+  expect(providerSearchEnabled(config(true, true, false), identity)).toBe(false);
   expect(providerSearchEnabled(config(), { ...identity, channelId: 'COTHER' })).toBe(false);
 });
 afterEach(async () => {

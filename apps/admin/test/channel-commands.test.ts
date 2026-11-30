@@ -29,11 +29,6 @@ async function setup(dbPath = ':memory:') {
     botMember: true,
     enabled: true,
   });
-  await store.unblockMember('test', {
-    teamId: 'T1',
-    channelId: 'C1',
-    userId: 'U1',
-  });
   let now = Date.now() + 1000;
   const commands = new ChannelCommands(
     store,
@@ -170,6 +165,20 @@ describe('persistent explicit memory', () => {
     expect((await store.get('SELECT body FROM channel_command_receipts'))?.body).toBeNull();
     await commands.execute(src);
     expect(await commands.claimReceipt()).toBeNull();
+  });
+  it('refuses commands while the stored policy does not parse, though the channel is enabled', async () => {
+    const { commands, source, store } = await setup();
+    const document = (await store.currentDocument())!;
+    await store.run(
+      'UPDATE config_versions SET compiled_json = ? WHERE version = ?',
+      JSON.stringify({
+        ...document,
+        authorizationPolicy: { ...document.authorizationPolicy, blocked: [] },
+      }),
+      document.version,
+    );
+    expect((await store.channel('T1', 'C1'))?.enabled).toBe(true);
+    await expect(commands.execute(source('!memory remember note'))).rejects.toThrow(/access/);
   });
   it('reconciles expired posting leases and cascades workspace deletion', async () => {
     const { commands, source, tick, store } = await setup();
@@ -315,13 +324,8 @@ describe('atomic shared configuration', () => {
     expect(await store.channelSettings('T1', 'C1')).toEqual(before);
   });
   it('consumes no-op saves without a receipt and checks actor, expiry and live authorization', async () => {
-    const { commands, open, source, store, tick } = await setup();
+    const { commands, open, source, tick } = await setup();
     const grant = (await commands.execute(source('!config'))).grant!;
-    await store.unblockMember('test', {
-      teamId: 'T1',
-      channelId: 'C1',
-      userId: 'U2',
-    });
     await expect(commands.open(grant, 'T1', 'C1', 'U2')).rejects.toThrow(/requester/);
     const draft = await open();
     const input = { model: null, part1: '', part2: '', autoReplies: true, newThreads: false };
@@ -391,19 +395,29 @@ it('retains memory tombstones, aliases and settings sessions after reopening the
     ).changed,
   ).toBe(true);
 });
-it('rechecks People on invocation, open and save, and invalidates editors across re-pairing', async () => {
+it('rechecks access on invocation, open and save, and invalidates editors across re-pairing', async () => {
   const { store, commands, source, open, save } = await setup();
   const src = source('!config');
   const grant = (await commands.execute(src)).grant!;
   const draft = await open();
-  await store.blockMember('test', { teamId: 'T1', channelId: 'C1', userId: 'U1', displayName: '' });
+  await store.setChannel('test', {
+    teamId: 'T1',
+    channelId: 'C1',
+    name: 'test',
+    isPrivate: false,
+    botMember: true,
+    enabled: false,
+  });
   await expect(commands.execute(src)).rejects.toThrow(/access/);
   await expect(commands.open(grant, 'T1', 'C1', 'U1')).rejects.toThrow(/access/);
   await expect(save(draft.session)).rejects.toThrow(/access/);
-  await store.unblockMember('test', {
+  await store.setChannel('test', {
     teamId: 'T1',
     channelId: 'C1',
-    userId: 'U1',
+    name: 'test',
+    isPrivate: false,
+    botMember: true,
+    enabled: true,
   });
   // A later installation epoch models the durable OAuth re-pair transaction.
   await store.run('UPDATE installations SET installed_at=installed_at+10000 WHERE team_id=?', 'T1');

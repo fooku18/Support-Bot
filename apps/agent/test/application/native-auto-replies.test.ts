@@ -9,7 +9,7 @@ import { deriveCoordinatorConfig } from '../../src/application/configuration/con
 function setup() {
   let autoReplies = false;
   let newThreads = false;
-  let blocked = false;
+  let revoked = false;
   let version = 0;
   const connect = vi.fn().mockRejectedValue(new Error('admission reached'));
   const pool = {
@@ -32,8 +32,7 @@ function setup() {
             trustedBotSender: null,
           },
         ],
-        channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],
-        blockedMembers: blocked ? [{ teamId: 'T1', channelId: 'C1', userId: 'U1' }] : [],
+        channels: [{ teamId: 'T1', channelId: 'C1', enabled: !revoked }],
         toolInstances: [],
         channelTools: [],
         replySettings: [{ teamId: 'T1', channelId: 'C1', autoReplies }],
@@ -81,8 +80,8 @@ function setup() {
     setNewThreads: (enabled: boolean) => {
       newThreads = enabled;
     },
-    block: () => {
-      blocked = true;
+    revoke: () => {
+      revoked = true;
     },
   };
 }
@@ -115,8 +114,8 @@ describe('native automatic reply admission reads current channel settings', () =
   });
 
   it('retains current policy checks before considering the automatic reply preference', async () => {
-    const { service, input, block, connect } = setup();
-    block();
+    const { service, input, revoke, connect } = setup();
+    revoke();
     await expect(service.followup(input, 'previous-owner')).rejects.toThrow(
       'authorization_revoked',
     );
@@ -152,9 +151,9 @@ describe('native new-thread admission reads current channel settings', () => {
   });
 
   it('keeps current policy checks for new threads', async () => {
-    const { service, input, connect, setNewThreads, block } = setup();
+    const { service, input, connect, setNewThreads, revoke } = setup();
     setNewThreads(true);
-    block();
+    revoke();
     await expect(service.start(root(input), true)).rejects.toThrow('authorization_revoked');
     expect(connect).not.toHaveBeenCalled();
     await service.close();

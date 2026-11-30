@@ -251,7 +251,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 | `files.json`             | None  |                                             | A file and a bot-style message with attachment fields and blocks reach the model                         |
 | `long-reply.json`        | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit |
 | `message-lifecycle.json` | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                |
-| `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel and a blocked sender are refused; a model and prompt change take effect               |
+| `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                     |
 
 Tool reads through the CLI runtime and the egress proxy have no stub
 scenario: T3 `tools` proves them with the real images against synthetic
@@ -340,11 +340,11 @@ and run each phase in a new Node process. `application` adds:
 
 - admission checks, cancellation, delivery under current authorization and
   shutdown;
-- a disabled channel and a blocked member, a changed channel model and
+- a disabled channel, a changed channel model and
   prompt, a settings change between admission and execution (the admitted
   request ends with the failure notice), a settings change during execution
   (the answer is delivered with the run's model in the footer), a disabled
-  channel or blocked sender during execution or before delivery (refused or
+  channel during execution or before delivery (refused or
   withheld, logged, nothing posted), and the global capacity limit;
 - file inputs, their cold resume and corrections;
 - a follow-up in a new process that still carries the earlier turns;
