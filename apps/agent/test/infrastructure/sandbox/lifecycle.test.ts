@@ -154,6 +154,15 @@ describe('limits, readiness and the protocol check', () => {
     expect(h.record(W)).toMatchObject({ state: 'suspended' });
   });
 
+  it('a cancelled acquire deletes its pod, keeps the claim and leaves no intent', async () => {
+    const controller = new AbortController();
+    h.kube.after(2000, () => controller.abort());
+    await expect(h.provider().acquire(ws(W), controller.signal)).rejects.toThrow('cancelled');
+    expect(h.kube.pods.has(podOf(W))).toBe(false);
+    expect(h.kube.claims.has(claimOf(W))).toBe(true);
+    expect(h.record(W)).toMatchObject({ state: 'suspended', intent: null });
+  });
+
   it('a revision mismatch is only logged', async () => {
     h.daemon.defaults = { revision: 'rev-b' };
     const handle = await h.provider().acquire(ws(W));

@@ -209,7 +209,10 @@ describe('reconcile table rows', () => {
 
   it('row 9 (no record, or none/closed): own-owner objects are reaped; other owners and leased objects are not', async () => {
     const provider = h.provider();
-    await provider.acquire(ws(W)); // leased: kept
+    await provider.acquire(ws(W)); // leased, hot: kept
+    await provider.acquire(ws(5));
+    await provider.suspend(ws(5)); // leased, suspended: its claim is kept
+    h.kube.requests.length = 0;
     h.seedClaim(2); // own, no record
     h.seedPod(2);
     h.write({ ...blank(3), state: 'closed' });
@@ -220,6 +223,8 @@ describe('reconcile table rows', () => {
     h.clock.t += 10_000;
     h.kube.refresh();
     expect(h.kube.claims.has(claimOf(W))).toBe(true);
+    expect(h.kube.claims.has(claimOf(5))).toBe(true);
+    expect(h.record(5)?.state).toBe('suspended');
     expect(h.kube.pods.has(podOf(W))).toBe(true);
     expect(h.kube.pods.has(podOf(2))).toBe(false);
     expect(h.kube.claims.has(claimOf(2))).toBe(false);
