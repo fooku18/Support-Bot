@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # Native application targets: native-answer and adapter.
 # Existing external infrastructure targets: admin, egress, cli-runtime.
+# Coding sandbox target: sandbox (its own Ubuntu base; published next to runtime).
 # Test target: model-stub (test:stack:up --model-mode stub only).
 # All dependencies are locked; no credentials enter images.
 
@@ -226,3 +227,123 @@ ENV SUPPORT_AGENT_REVISION=${REVISION}
 LABEL org.opencontainers.image.revision=${REVISION}
 USER node
 ENTRYPOINT ["/usr/local/bin/support-agent"]
+
+# --------------------------------------------------------------------------
+# sandbox: the coding sandbox pod (docs/sandbox.md). The daemon runs under
+# tini as PID 1, which reaps orphans (Node does not) and passes SIGTERM on.
+# The daemon runs as root inside gVisor to supervise dockerd and runs
+# commands as uid/gid 1000. Ubuntu 24.04 LTS (noble), pinned to the
+# linux/amd64 manifest; Node comes from base. It does not derive from base,
+# so its root stage sets the cleanup label itself.
+# --------------------------------------------------------------------------
+FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS sandbox-base
+LABEL org.support-agent.image=1
+
+# The sentinel image (apps/sandbox/README.md): a static C binary, packed as a
+# `docker save` archive without Docker.
+FROM sandbox-base AS sandbox-sentinel
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev jq \
+    && rm -rf /var/lib/apt/lists/*
+COPY deploy/sandbox/sentinel.c deploy/sandbox/sentinel-image.sh /src/
+RUN set -eux; \
+    gcc -static -Os -s -o /src/sentinel /src/sentinel.c; \
+    /src/sentinel --exit; \
+    sh /src/sentinel-image.sh /src/sentinel /sentinel.tar
+
+# Downloads, each verified against a pinned checksum: Docker's apt signing
+# key and go-task.
+FROM sandbox-base AS sandbox-downloads
+ARG DOCKER_APT_GPG_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+ARG TASK_VERSION=3.54.0
+ARG TASK_SHA256=680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    curl -fsSL -o /docker.asc https://download.docker.com/linux/ubuntu/gpg; \
+    echo "$DOCKER_APT_GPG_SHA256  /docker.asc" | sha256sum -c -; \
+    curl -fsSL -o /task.tar.gz "https://github.com/go-task/task/releases/download/v$TASK_VERSION/task_linux_amd64.tar.gz"; \
+    echo "$TASK_SHA256  /task.tar.gz" | sha256sum -c -; \
+    tar -xzf /task.tar.gz -C /usr/local/bin task; \
+    /usr/local/bin/task --version | grep -Fq "$TASK_VERSION"
+
+# The daemon bundle and its one runtime dependency, playwright-core.
+FROM base AS sandbox-manifests
+WORKDIR /build
+COPY package.json package-lock.json ./
+COPY apps/sandbox/package.json ./apps/sandbox/package.json
+COPY apps/tree-transfer/package.json ./apps/tree-transfer/package.json
+
+FROM sandbox-manifests AS sandbox-build
+RUN --mount=type=cache,target=/root/.npm npm ci --workspace @support-agent/sandbox --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+COPY apps/sandbox/scripts ./apps/sandbox/scripts
+COPY apps/sandbox/src ./apps/sandbox/src
+COPY apps/tree-transfer/src ./apps/tree-transfer/src
+RUN npm run build --workspace @support-agent/sandbox
+
+FROM sandbox-manifests AS sandbox-deps
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @support-agent/sandbox --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+
+FROM sandbox-base AS sandbox
+# Docker Engine, CLI, Compose v2 and buildx from Docker's apt repository,
+# pinned; Ubuntu's own packages follow the pinned base. No ssh client: port
+# 22 is dropped, so an SSH clone must fail at once (the build asserts it).
+ARG DOCKER_VERSION=5:29.10.1-1~ubuntu.24.04~noble
+ARG CONTAINERD_VERSION=2.4.2-4~ubuntu.24.04~noble
+ARG COMPOSE_VERSION=5.8.1-1~ubuntu.24.04~noble
+ARG BUILDX_VERSION=0.39.1-1~ubuntu.24.04~noble
+COPY --from=sandbox-downloads /docker.asc /etc/apt/keyrings/docker.asc
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates git jq iproute2 util-linux mount \
+      procps tini ffmpeg libatomic1; \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" \
+      > /etc/apt/sources.list.d/docker.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "docker-ce=$DOCKER_VERSION" "docker-ce-cli=$DOCKER_VERSION" \
+      "containerd.io=$CONTAINERD_VERSION" "docker-compose-plugin=$COMPOSE_VERSION" \
+      "docker-buildx-plugin=$BUILDX_VERSION"; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupmod -n sandbox ubuntu; \
+    usermod -l sandbox -d /workspace/.home ubuntu; \
+    rm -rf /home/ubuntu
+COPY --from=sandbox-downloads /usr/local/bin/task /usr/local/bin/task
+# Node and npm from the pinned Node base (Debian-built; needs libatomic1).
+COPY --from=base /usr/local/bin/node /usr/local/bin/node
+COPY --from=base /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+WORKDIR /app
+COPY --from=sandbox-deps /build/node_modules ./node_modules
+COPY --from=sandbox-deps /build/apps/sandbox ./apps/sandbox
+# Chromium only (the headless shell the daemon's screenshots use, plus
+# Playwright's ffmpeg for recordVideo) at the version playwright-core pins,
+# with its system packages. Commands find it through PLAYWRIGHT_BROWSERS_PATH.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN set -eux; \
+    node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium; \
+    rm -rf /var/lib/apt/lists/*; \
+    ls -d /ms-playwright/chromium_headless_shell-*; \
+    if ls -d /ms-playwright/chromium-* /ms-playwright/firefox* /ms-playwright/webkit* 2>/dev/null; then exit 1; fi
+COPY --from=sandbox-sentinel /sentinel.tar /usr/local/share/sandbox/sentinel.tar
+COPY --from=sandbox-build /build/apps/sandbox/dist/main.js ./apps/sandbox/dist/main.js
+COPY --chmod=755 deploy/sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint
+# /tmp is memory under gVisor: it links to the workspace volume's .tmp, which
+# the daemon recreates (owned by uid 1000, empty) on every start, before any
+# other process runs. The pod template must not mount anything at /tmp.
+RUN set -eux; \
+    if command -v ssh; then exit 1; fi; \
+    test "$(id -u sandbox):$(id -g sandbox)" = 1000:1000; \
+    node --version; npm --version; git --version; jq --version; task --version; \
+    docker --version; docker compose version; docker buildx version; dockerd --version; \
+    containerd --version; tini --version; ip -V; umount --version; \
+    ffmpeg -hide_banner -encoders | grep -q libx264; \
+    rm -rf /tmp; \
+    ln -s /workspace/.tmp /tmp
+ENV NODE_ENV=production
+EXPOSE 8080
+# The source commit (empty for a local build: `unknown`), reported by
+# /v1/health. Last, so a new commit reuses every layer.
+ARG REVISION=
+ENV SANDBOX_REVISION=${REVISION}
+LABEL org.opencontainers.image.revision=${REVISION}
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/sandbox-entrypoint"]
