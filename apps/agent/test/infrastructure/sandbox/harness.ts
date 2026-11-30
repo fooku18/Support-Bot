@@ -79,6 +79,9 @@ export async function harness(): Promise<Harness> {
   );
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-provider-'));
   const store = new SandboxRecordStore(dir);
+  // A store that an earlier start already found complete (the inventory tests
+  // remove the marker).
+  store.markComplete(clock.now());
   const logs: string[] = [];
   const log = {
     info: (m: string) => logs.push(`info ${m}`),

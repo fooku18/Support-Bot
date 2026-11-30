@@ -38,6 +38,7 @@ import {
   newRecord,
   workspace16,
   WorkspaceLocks,
+  type RecordInventory,
   type SandboxLoss,
   type SandboxRecord,
   type SandboxRecordStore,
@@ -252,9 +253,14 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * objects whose workspace has no record. A workspace whose record can't be
    * read or reconciled is never reaped, and a record store that can't be
    * listed at all ends the pass before anything is touched.
+   *
+   * Reaping needs a complete inventory (the store's marker): a store that
+   * lacks it gets it only while the cluster holds no object of this owner (a
+   * new deployment). Without it and with own objects (an unmounted or
+   * replaced store), nothing without a record is deleted.
    */
   async reconcile(): Promise<void> {
-    let inventory: ReturnType<SandboxRecordStore['list']>;
+    let inventory: RecordInventory;
     try {
       inventory = this.options.records.list();
     } catch (error) {
@@ -263,22 +269,29 @@ export class KubernetesPodsProvider implements SandboxProvider {
       );
       throw error;
     }
-    const { records, unreadable } = inventory;
     const [pods, claims] = await Promise.all([
       this.kube.listPods(this.ownerLabels),
       this.kube.listClaims(this.ownerLabels),
     ]);
-    const known = new Set(unreadable.map(workspace16));
-    for (const record of records) {
-      known.add(workspace16(record.workspaceId));
-      if (record.owner !== this.options.owner) continue;
-      const release = this.locks.tryLock(record.workspaceId);
+    if (!inventory.complete && pods.length === 0 && claims.length === 0) {
+      this.options.records.markComplete(this.clock.now());
+      this.options.log.info(`sandbox record inventory started store=${this.options.records.root}`);
+    } else if (!inventory.complete) {
+      this.options.log.error(
+        `sandbox reap stopped: the record store ${this.options.records.root} has no inventory marker, but the cluster holds ${pods.length} pods and ${claims.length} claims of owner ${this.options.owner}; nothing without a record is deleted. Check that the store is mounted and is this instance's store.`,
+      );
+    }
+    for (const listed of inventory.records) {
+      if (listed.owner !== this.options.owner) continue;
+      const release = this.locks.tryLock(listed.workspaceId);
       if (!release) continue;
       try {
-        await this.reconcileRecord(record, 'start');
+        // Under the lock: an acquire may have changed it since the listing.
+        const record = this.options.records.read(listed.workspaceId);
+        if (record?.owner === this.options.owner) await this.reconcileRecord(record, 'start');
       } catch (error) {
         this.options.log.warn(
-          `sandbox reconcile failed workspace=${workspace16(record.workspaceId)} error=${(error as Error).message}`,
+          `sandbox reconcile failed workspace=${workspace16(listed.workspaceId)} error=${(error as Error).message}`,
         );
       } finally {
         release();
@@ -289,9 +302,14 @@ export class KubernetesPodsProvider implements SandboxProvider {
     const orphans = [
       ...pods.map((object) => ({ kind: 'pod' as const, object })),
       ...claims.map((object) => ({ kind: 'claim' as const, object })),
-    ].filter(({ object }) => !known.has(object.metadata.labels?.[LABEL_WORKSPACE] ?? ''));
+    ];
     for (const { kind, object } of orphans) {
       const { name, uid } = object.metadata;
+      // Looked up again right before the delete: an acquire writes its record
+      // before it creates anything, so a sandbox started since the listing
+      // (also one the object list above already shows) is never taken for an
+      // orphan. Synchronous up to the delete request.
+      if (!this.orphaned(object.metadata.labels?.[LABEL_WORKSPACE] ?? '')) continue;
       this.options.log.info(`sandbox reap ${kind}=${name}`);
       try {
         if (kind === 'pod') await this.kube.deletePod(name, uid);
@@ -302,6 +320,20 @@ export class KubernetesPodsProvider implements SandboxProvider {
         );
       }
     }
+  }
+
+  /** No record names the workspace in a complete inventory; any doubt keeps the object. */
+  private orphaned(ws16: string): boolean {
+    let inventory: RecordInventory;
+    try {
+      inventory = this.options.records.list();
+    } catch {
+      return false;
+    }
+    if (!inventory.complete) return false;
+    return ![...inventory.records.map((r) => r.workspaceId), ...inventory.unreadable].some(
+      (id) => workspace16(id) === ws16,
+    );
   }
 
   async sweep(): Promise<void> {
@@ -741,7 +773,14 @@ export class KubernetesPodsProvider implements SandboxProvider {
       }
       case 'reap': {
         // Own objects that no lease names. Before an acquire they must be
-        // gone; on start the deletes are not waited for.
+        // gone; on start the deletes are not waited for. Only a complete
+        // inventory proves that no lease names them: without the marker a
+        // missing record may be one on a store that isn't mounted.
+        if (!this.options.records.complete()) {
+          const detail = `own objects of workspace ${ws} have no lease, but the record store has no inventory marker; they are left alone`;
+          this.options.log.error(`sandbox reap stopped: ${detail}`);
+          throw new SandboxError('unavailable', detail);
+        }
         for (const target of [pod, claim, stray]) {
           if (!target) continue;
           this.options.log.info(

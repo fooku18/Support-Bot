@@ -274,6 +274,107 @@ describe('an unreadable record store never leads to a reap', () => {
     },
   );
 
+  const marker = () => path.join(h.store.root, 'workspaces', '.inventory');
+
+  it.each([
+    [
+      'without a workspaces directory',
+      () => fs.rmSync(path.join(h.store.root, 'workspaces'), { recursive: true }),
+    ],
+    ['with an empty workspaces directory', () => fs.rmSync(marker())],
+  ])(
+    'an existing store root %s, with own objects in the cluster, deletes nothing (B1-R2-01)',
+    async (_case, unmount) => {
+      // A store whose volume isn't mounted: the mountpoint is there, the records are not.
+      const provider = h.provider();
+      await provider.acquire(ws(W)); // hot
+      await provider.acquire(ws(2));
+      await provider.suspend(ws(2)); // suspended
+      for (const n of [W, 2])
+        fs.rmSync(path.join(h.store.root, 'workspaces', ws(n)), { recursive: true });
+      unmount();
+      h.kube.requests.length = 0;
+      await h.provider().reconcile();
+      expect(h.calls('DELETE', /./)).toHaveLength(0);
+      expect(h.kube.pods.has(podOf(W))).toBe(true);
+      expect([W, 2].every((n) => h.kube.claims.has(claimOf(n)))).toBe(true);
+      expect(fs.existsSync(marker())).toBe(false);
+      expect(
+        h.logs.some(
+          (l) =>
+            l.startsWith('error') &&
+            l.includes('reap stopped') &&
+            l.includes('1 pods and 2 claims'),
+        ),
+      ).toBe(true);
+      // An acquire of such a workspace does not reap its objects either.
+      await expect(h.provider().acquire(ws(2))).rejects.toMatchObject({
+        kind: 'unavailable',
+        message: expect.stringContaining('inventory marker'),
+      });
+      expect(h.calls('DELETE', /./)).toHaveLength(0);
+      expect(h.kube.claims.has(claimOf(2))).toBe(true);
+    },
+  );
+
+  it('a new store on a cluster without own objects gets the marker; then orphans are reaped', async () => {
+    fs.rmSync(path.join(h.store.root, 'workspaces'), { recursive: true });
+    h.seedClaim(4, 'instance-b'); // another owner's objects don't count
+    await h.provider().reconcile();
+    expect(fs.existsSync(marker())).toBe(true);
+    expect(h.logs.some((l) => l.includes('record inventory started'))).toBe(true);
+    h.seedClaim(3);
+    h.seedPod(3);
+    await h.provider().reconcile();
+    h.clock.t += 10_000;
+    h.kube.refresh();
+    expect(h.kube.pods.has(podOf(3))).toBe(false);
+    expect(h.kube.claims.has(claimOf(3))).toBe(false);
+    expect(h.kube.claims.has(claimOf(4))).toBe(true);
+  });
+
+  it('a marked, genuinely empty inventory reaps its own orphans', async () => {
+    h.seedClaim(3);
+    h.seedPod(3);
+    expect(h.store.list()).toEqual({ records: [], unreadable: [], complete: true });
+    await h.provider().reconcile();
+    expect(h.calls('DELETE', /./).map((r) => r.path.split('/').at(-1))).toEqual([
+      podOf(3),
+      claimOf(3),
+    ]);
+  });
+
+  it('a sandbox started while the start pass runs is not taken for an orphan', async () => {
+    // Its record is written after the pass listed the records and before it
+    // listed the objects, which then show the new claim.
+    h.kube.beforeRequest = (method, target) => {
+      if (method !== 'GET' || !target.endsWith('/persistentvolumeclaims') || h.record(4)) return;
+      h.write({ ...blank(4), state: 'hot', token: 'seeded-token', lastStepAt: h.clock.now() });
+      h.seedClaim(4);
+    };
+    await h.provider().reconcile();
+    expect(h.calls('DELETE', /./)).toHaveLength(0);
+    expect(h.kube.claims.has(claimOf(4))).toBe(true);
+  });
+
+  it('each record is read again under its lock: a record that changed since the listing is not reaped', async () => {
+    for (const n of [W, 2]) h.write({ ...blank(n), state: 'closed' });
+    // Whichever workspace the pass looks at first, the other one is started
+    // meanwhile (record hot, then claim and pod), as an acquire would.
+    h.kube.beforeRequest = (method, target) => {
+      const first = [W, 2].find((n) => target.endsWith(`/pods/${podOf(n)}`));
+      if (method !== 'GET' || first === undefined || h.kube.claims.size > 0) return;
+      const other = first === W ? 2 : W;
+      h.write({ ...blank(other), state: 'hot', token: 'seeded-token', lastStepAt: h.clock.now() });
+      h.seedClaim(other);
+      h.seedPod(other);
+    };
+    await h.provider().reconcile();
+    expect(h.calls('DELETE', /./)).toHaveLength(0);
+    expect(h.kube.claims.size).toBe(1);
+    expect(h.kube.pods.size).toBe(1);
+  });
+
   it('a workspace whose record is unreadable is never reaped', async () => {
     const provider = h.provider();
     await provider.acquire(ws(W));

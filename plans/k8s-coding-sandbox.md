@@ -442,6 +442,18 @@ the first create and kept until close.
   takes precedence over the stable state; a terminating claim is handled pod
   first; own-owner objects without a record are reaped. A deploy never loses
   a sandbox.
+- **Inventory** (review B1-R2-01): reaping needs proof that the store holds
+  every record, because an unmounted volume leaves an empty mountpoint that
+  looks like a new store. The start pass writes `workspaces/.inventory` only
+  while the cluster holds no object of the owner (a new deployment); without
+  the marker and with own objects it deletes nothing without a record and
+  logs `sandbox reap stopped`, and an acquire refuses to reap its
+  workspace's record-less objects. An unlisted store, an unreadable record
+  or a record changed since the listing (re-read under the lock, and the
+  inventory checked again right before each orphan delete) never leads to a
+  delete. Residual: a container whose unmounted mountpoint keeps its
+  writable layer across restarts could carry a marker written there while
+  the cluster was empty.
 - **Resume:** a new pod on the existing claim. The daemon resets dockerd's
   network state on every start and reports its tree digests; the agent waits
   for them and compares them with the mirror before the first step.

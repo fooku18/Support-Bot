@@ -230,7 +230,12 @@ interrupted transitions and reaps its own objects that no record names; it
 never touches another owner's. A record written under another owner (the
 instance name changed) is refused by acquire, suspend and close and skipped
 by the sweeps, so its pod and claim stay. If the record store can't be
-listed, the start pass ends before it deletes anything. A pod that cannot be scheduled, does not start
+listed, the start pass ends before it deletes anything. Reaping also needs
+the store's inventory marker `workspaces/.inventory`, which the first start
+writes while the cluster holds no object of the instance. A store without it
+whose instance has pods or claims (a volume that isn't mounted, or another
+store) reaps nothing and logs `sandbox reap stopped`; once the store is
+confirmed to be the instance's own, an operator may create the marker. A pod that cannot be scheduled, does not start
 or dies is deleted and the claim kept; the next step resumes on it (a second
 consecutive schedule timeout or Docker reset failure closes the claim).
 

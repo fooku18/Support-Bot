@@ -47,7 +47,7 @@ describe('record store', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '{broken');
     expect(() => store.read(ID)).toThrow();
-    expect(store.list()).toEqual({ records: [], unreadable: [ID] });
+    expect(store.list()).toEqual({ records: [], unreadable: [ID], complete: false });
     expect(() => store.read('../escape')).toThrow('invalid workspace id');
   });
 
@@ -66,9 +66,44 @@ describe('record store', () => {
     },
   );
 
-  it('is empty without a workspaces directory, and throws without the store itself', () => {
-    expect(store.list()).toEqual({ records: [], unreadable: [] });
+  it('is empty but not complete without a workspaces directory, and throws without the store itself', () => {
+    expect(store.list()).toEqual({ records: [], unreadable: [], complete: false });
+    expect(store.complete()).toBe(false);
     expect(() => new SandboxRecordStore(path.join(root, 'unmounted')).list()).toThrow('ENOENT');
+  });
+
+  it('is complete only with the inventory marker, which the listing and retention pass over (B1-R2-01)', async () => {
+    fs.mkdirSync(path.join(root, 'workspaces'));
+    // An empty directory (an unmounted volume's mountpoint looks the same) is not complete.
+    expect(store.list()).toEqual({ records: [], unreadable: [], complete: false });
+    store.write(record());
+    expect(store.list().complete).toBe(false);
+    store.markComplete(Date.UTC(2026, 10, 30));
+    expect(store.complete()).toBe(true);
+    expect(store.list()).toMatchObject({ records: [{ workspaceId: ID }], complete: true });
+    expect(fs.readdirSync(path.join(root, 'workspaces')).sort()).toEqual(['.inventory', ID]);
+    markWorkspaceUsed(workspacePaths(root, ID), Date.UTC(2026, 10, 1));
+    const removed = await sweepWorkspaces({
+      storageDir: root,
+      ttlDays: 7,
+      active: () => false,
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+      now: Date.UTC(2026, 11, 30),
+    });
+    expect(removed).toEqual([ID]);
+    expect(store.complete()).toBe(true);
+  });
+
+  it('cannot tell completeness when the marker cannot be inspected', () => {
+    store.markComplete(Date.UTC(2026, 10, 30));
+    const spy = vi.spyOn(fs, 'statSync').mockImplementation(() => {
+      throw Object.assign(new Error('EIO: synthetic'), { code: 'EIO' });
+    });
+    try {
+      expect(() => store.complete()).toThrow('EIO');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('lists every workspace with a record and skips other directories', () => {

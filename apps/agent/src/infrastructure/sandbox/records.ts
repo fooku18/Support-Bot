@@ -49,6 +49,21 @@ export interface SandboxRecord {
 
 export const WORKSPACE_ID = /^[a-f0-9]{32,64}$/;
 
+/**
+ * `workspaces/.inventory`: written once the provider found the cluster
+ * without objects of its owner; from then on a workspace without a record
+ * has no sandbox. A file, so retention and the listing pass over it.
+ */
+const INVENTORY_MARKER = '.inventory';
+
+export interface RecordInventory {
+  records: SandboxRecord[];
+  /** Workspaces whose record exists but can't be read: never reaped. */
+  unreadable: string[];
+  /** The store has the inventory marker (`INVENTORY_MARKER`). */
+  complete: boolean;
+}
+
 export function workspace16(workspaceId: string): string {
   return workspaceId.slice(0, 16);
 }
@@ -111,13 +126,20 @@ export class SandboxRecordStore {
     return record;
   }
 
+  private get inventoryMarker() {
+    return path.join(this.root, 'workspaces', INVENTORY_MARKER);
+  }
+
   /**
    * Every workspace with a record; `unreadable` lists those that failed to
-   * parse. A directory that can't be listed throws: an empty inventory would
-   * make every own-owner object look orphaned to the reaper. Only a store
-   * without a `workspaces` directory yet is empty.
+   * parse. `complete` says whether a workspace without a record really has
+   * none: only a store with the inventory marker is known to hold every
+   * record. An unmounted volume can leave its empty mountpoint behind, which
+   * looks exactly like a new store, so neither a missing nor an empty
+   * `workspaces` directory proves that nothing exists. A directory that
+   * can't be listed throws, and so does a missing store root.
    */
-  list(): { records: SandboxRecord[]; unreadable: string[] } {
+  list(): RecordInventory {
     const records: SandboxRecord[] = [];
     const unreadable: string[] = [];
     let names: string[];
@@ -125,9 +147,8 @@ export class SandboxRecordStore {
       names = fs.readdirSync(path.join(this.root, 'workspaces'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      // The store root itself must exist (an unmounted store is not empty).
       if (!fs.statSync(this.root).isDirectory()) throw error;
-      return { records, unreadable };
+      return { records, unreadable, complete: false };
     }
     for (const name of names) {
       if (!WORKSPACE_ID.test(name)) continue;
@@ -138,7 +159,30 @@ export class SandboxRecordStore {
         unreadable.push(name);
       }
     }
-    return { records, unreadable };
+    return { records, unreadable, complete: names.includes(INVENTORY_MARKER) };
+  }
+
+  /** Whether the store has the inventory marker; throws when that can't be told. */
+  complete(): boolean {
+    try {
+      return fs.statSync(this.inventoryMarker).isFile();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Marks the store as the complete inventory. The provider calls this only
+   * after it found no object of its owner in the cluster, so a store that
+   * starts empty can never hide a sandbox that exists.
+   */
+  markComplete(now: number): void {
+    const file = this.inventoryMarker;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify({ since: new Date(now).toISOString() })}\n`);
+    fs.renameSync(temporary, file);
   }
 }
 
