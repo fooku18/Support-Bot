@@ -174,57 +174,31 @@ describe('Code Mode tool kind', () => {
 });
 
 describe('Optimizely tool kind', () => {
-  it('is a credential kind of the cli-runtime with a fixed host that lists projects', () => {
+  it('is a credential kind of the cli-runtime with a fixed host and no settings', () => {
     expect(CREDENTIAL_KINDS).toContain('optimizely');
     expect(CLI_RUNTIME_KINDS).toContain('optimizely');
     expect(MCP_KINDS).not.toContain('optimizely');
     expect(kindNeedsProbe('optimizely')).toBe(true);
     expect(TOOL_KIND_CODES.optimizely).toBe('op');
-    const projects = [
-      { name: ' Shop ', projectId: '1001' },
-      { name: 'Native app', projectId: '1002' },
-    ];
-    expect(
-      validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { projects } }),
-    ).toEqual({
+    expect(validateToolInstance({ kind: 'optimizely', label: 'Optimizely' })).toEqual({
       kind: 'optimizely',
       label: 'Optimizely',
       host: 'api.optimizely.com',
-      settings: {
-        projects: [
-          { name: 'Shop', projectId: '1001' },
-          { name: 'Native app', projectId: '1002' },
-        ],
-      },
+      settings: {},
     });
   });
 
-  it('refuses missing, malformed, duplicate and unknown project entries and other hosts', () => {
-    const cases: Array<[unknown, RegExp]> = [
-      [undefined, /at least one project/],
-      [[], /at least one project/],
-      [[{ name: 'Shop', projectId: '../evil' }], /projectId must be an Optimizely project ID/],
-      [[{ name: '', projectId: '1001' }], /name must be 1 to 64/],
-      [
-        [
-          { name: 'A', projectId: '1001' },
-          { name: 'B', projectId: '1001' },
-        ],
-        /listed twice/,
-      ],
-      [
-        [
-          { name: 'Shop', projectId: '1001' },
-          { name: 'shop', projectId: '1002' },
-        ],
-        /listed twice/,
-      ],
-      [[{ name: 'A', projectId: '1001', url: 'x' }], /unknown field/],
-    ];
-    for (const [projects, error] of cases)
-      expect(() =>
-        validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { projects } }),
-      ).toThrow(error);
+  it('drops a stored project list, since the runtime discovers the projects', () => {
+    expect(
+      validateToolInstance({
+        kind: 'optimizely',
+        label: 'Optimizely',
+        settings: { projects: [{ name: 'Web shop', projectId: '1001' }] },
+      }).settings,
+    ).toEqual({});
+  });
+
+  it('refuses unknown settings and other hosts', () => {
     expect(() =>
       validateToolInstance({
         kind: 'optimizely',
@@ -233,12 +207,7 @@ describe('Optimizely tool kind', () => {
       }),
     ).toThrow('unknown field settings.datafiles');
     expect(() =>
-      validateToolInstance({
-        kind: 'optimizely',
-        label: 'Optimizely',
-        host: 'cdn.optimizely.com',
-        settings: { projects: [{ name: 'A', projectId: '1001' }] },
-      }),
+      validateToolInstance({ kind: 'optimizely', label: 'Optimizely', host: 'cdn.optimizely.com' }),
     ).toThrow('host must be api.optimizely.com');
   });
 });

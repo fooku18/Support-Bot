@@ -109,6 +109,37 @@ describe('admin store startup', () => {
     expect((await third.currentDocument())!.version).toBe(document.version);
     await third.close();
   });
+
+  it('clears a stored Optimizely project list once at startup', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'admin.sqlite');
+    const first = await AdminStore.open({ path: file }, KEY);
+    await configure(first);
+    const optimizely = (
+      await first.createToolInstance('test', 'T0TEAM1', { kind: 'optimizely', label: 'Optimizely' })
+    ).instance;
+    await first.run(
+      `UPDATE tool_instances SET settings_json = '{"projects":[{"name":"Web shop","projectId":"1001"}]}' WHERE id = ?`,
+      optimizely.id,
+    );
+    await first.close();
+
+    const second = await AdminStore.open({ path: file }, KEY);
+    expect(
+      (await second.listToolInstances('T0TEAM1')).find((row) => row.id === optimizely.id)?.settings,
+    ).toEqual({});
+    const normalized = (await second.listAudit(10)).find(
+      (row) => row.action === 'tool.settings.normalize',
+    );
+    expect(normalized?.detail).toEqual({ instances: [optimizely.id], dropped: ['projects'] });
+    const version = (await second.currentDocument())!.version;
+    await second.close();
+
+    const third = await AdminStore.open({ path: file }, KEY);
+    expect((await third.currentDocument())!.version).toBe(version);
+    await third.close();
+  });
 });
 
 const configure = async (store: AdminStore): Promise<void> => {

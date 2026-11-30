@@ -322,6 +322,16 @@ async function answer(
   if (host === 'api.optimizely.com') {
     if (method !== 'GET') return send(res, 405, { message: 'read-only fixture' });
     const flag = `/flags/v1/projects/${OPTIMIZELY_PROJECT_ID}/flags/${OPTIMIZELY_FLAG}`;
+    if (path === '/v2/projects')
+      return send(res, 200, [
+        {
+          id: Number(OPTIMIZELY_PROJECT_ID),
+          name: 'Tools',
+          description: 'TOOLS_FACT_optimizely project',
+          status: 'active',
+          is_flags_enabled: true,
+        },
+      ]);
     if (path === `/flags/v1/projects/${OPTIMIZELY_PROJECT_ID}/environments`)
       return send(res, 200, { items: [{ key: 'production', archived: false }] });
     if (path === flag)

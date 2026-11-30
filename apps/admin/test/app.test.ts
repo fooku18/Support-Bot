@@ -1238,7 +1238,6 @@ describe('admin app', () => {
           csrf,
           kind: 'optimizely',
           label: 'Optimizely',
-          projects: 'Shop 1001\r\n\r\nNative app 1002\r\n',
           credential: '2:optimizely-secret-token-0001',
         },
         cookie,
@@ -1247,12 +1246,7 @@ describe('admin app', () => {
         (await store.listToolInstances('T0TEAM1')).find((row) => row.kind === 'optimizely'),
       ).toMatchObject({
         host: 'api.optimizely.com',
-        settings: {
-          projects: [
-            { name: 'Shop', projectId: '1001' },
-            { name: 'Native app', projectId: '1002' },
-          ],
-        },
+        settings: {},
         hasCredential: true,
       });
       expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');

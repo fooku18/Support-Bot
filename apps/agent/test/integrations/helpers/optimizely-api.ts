@@ -44,6 +44,18 @@ const rules = {
 };
 
 const fixtures: Record<string, unknown> = {
+  '/v2/projects': [
+    { id: 1002, name: 'App', description: '', status: 'active', is_flags_enabled: true },
+    {
+      id: 1001,
+      name: 'Shop',
+      description: 'The web shop\n  and its webviews',
+      status: 'active',
+      is_flags_enabled: true,
+    },
+    { id: 1003, name: 'Web', status: 'active', is_flags_enabled: false },
+    { id: 1004, name: 'Old', status: 'archived', is_flags_enabled: true },
+  ],
   '/flags/v1/projects/1001/environments': {
     items: [
       { key: 'production', archived: false },
