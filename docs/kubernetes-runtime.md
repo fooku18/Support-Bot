@@ -1,6 +1,8 @@
 # Kubernetes runtime image
 
-GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/support-bot`. A push to `main` that changes runtime build inputs or the publish checks triggers the workflow. Pushing a release tag such as `v1.2.3` also triggers it. For an on-demand publish, select **Actions → Publish runtime image → Run workflow** and choose the ref to publish.
+GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/support-bot`, together with the [coding sandbox image](sandbox.md#the-sandbox-image) `ghcr.io/fooku18/support-bot-sandbox`. A push to `main` that changes either image's build inputs or the publish checks triggers the workflow. Pushing a release tag such as `v1.2.3` also triggers it. For an on-demand publish, select **Actions → Publish runtime image → Run workflow** and choose the ref to publish; a run on any ref other than `main` or a release tag publishes only `sha-<full-commit>` tags.
+
+The workflow qualifies both images before it publishes either: the runtime smoke test and the sandbox contract test under runc and gVisor. It publishes both or neither. Both carry the same `sha-<full-commit>` tag and the same `org.opencontainers.image.revision` label; `main` and release tags move on both only after both `sha-` tags are pushed and verified. An image already published for the commit is reused, each image on its own. Pin the two images by digest to builds of the same commit: the job summary lists both pinned references (`image@sha256:…`). The runtime image reports its commit to `sandbox-check` as `SUPPORT_AGENT_REVISION`.
 
 After a successful run, copy the `FROM` line from the job summary into your downstream deployment Dockerfile if you build a wrapper image (or let Renovate track the tag and update the pinned digest automatically). The digest pins the exact single-platform manifest that passed the runtime smoke test.
 
@@ -8,7 +10,7 @@ After a successful run, copy the `FROM` line from the job summary into your down
 FROM ghcr.io/fooku18/support-bot:1.2.3@sha256:<digest>
 ```
 
-The package publishes a `sha-<full-commit>` tag on every build, a `main` tag for default-branch publishes, and semver tags (`1.2.3`, `1.2`, `1`) plus `latest` on stable `v*.*.*` release tags (`latest` is never moved by raw `main` pushes or prereleases). For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
+Each package publishes a `sha-<full-commit>` tag on every build, a `main` tag for default-branch publishes, and semver tags (`1.2.3`, `1.2`, `1`) plus `latest` on stable `v*.*.*` release tags (`latest` is never moved by raw `main` pushes or prereleases). For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
 
 Use the published image (or a downstream wrapper image built from it) as the container image for each workload. Keep the image entrypoint and select each process with the container's `args`.
 

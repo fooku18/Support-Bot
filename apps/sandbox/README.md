@@ -305,8 +305,10 @@ renames and deletes go through a seam (`ResetFs`) so tests can make them
 fail, stay silent or stop at a kill point.
 
 Commands as uid 1000, the real `dockerd`, the real sentinel and the real
-screenshot need the image; its contract test proves them, under gVisor
-(`runsc --platform=systrap`) unless noted:
+screenshot need the image; its contract test
+([`tests/integration/sandbox-image.sh`](../../tests/integration/sandbox-image.sh),
+[docs](../../docs/sandbox.md#the-image-contract-test)) proves them under runc
+and under gVisor (`runsc --platform=systrap`):
 
 1. **Sentinel:** the image's tar loads (tag and label as above); `docker run
 --rm support-agent/sentinel:1 --exit` exits 0; without it the container
@@ -342,8 +344,8 @@ dockerd failed on the fresh root: …`, and `docker-reset.json` stays
    `requested`; without the broken file the next start finishes the reset
    before it listens.
 6. **Shim and `PATH`:** as uid 1000, `type -P docker` is
-   `/usr/local/lib/sandbox/bin/docker` although the image's `/etc/profile`
-   sets `PATH`; a plain `docker run` reaches the proxy; `git clone
+   `/usr/local/lib/sandbox/bin/docker` and first in `PATH` (no profile is
+   read); a plain `docker run` reaches the proxy; `git clone
 git@<host>:<path>.git` inside a `docker run` of an image with git resolves
    to a provided git dependency; an unprovided SSH URL fails within seconds
    instead of hanging.

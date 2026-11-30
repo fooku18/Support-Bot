@@ -14,8 +14,7 @@ its status are in [the plan](../plans/k8s-coding-sandbox.md).
 
 ## The daemon
 
-The sandbox image (`deploy/Dockerfile` target `sandbox`) runs the sandbox
-daemon as PID 1. It serves the agent an authenticated HTTP API on port 8080:
+The [sandbox image](#the-sandbox-image) runs the sandbox daemon under tini. It serves the agent an authenticated HTTP API on port 8080:
 checkout uploads and changes, tree digests, start-then-poll commands, port
 checks, screenshots and git dependencies, and it supervises `dockerd`. Every
 request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
@@ -32,6 +31,130 @@ endpoints, the workspace layout and the Docker supervisor are described in
 No request is silent for 30 s or more: long work is start-then-poll, and long
 synchronous calls (an upload, a screenshot) stream NDJSON keep-alive lines.
 The agent's client gives up on a connection that stays silent for 30 s.
+
+## The sandbox image
+
+`deploy/Dockerfile` target `sandbox`, published as
+`ghcr.io/fooku18/support-bot-sandbox` next to the runtime image, with the same
+`sha-<commit>` tag and revision label ([publishing](kubernetes-runtime.md)).
+`/v1/health` reports the commit as `revision` (`SANDBOX_REVISION`, from the
+build argument `REVISION`; `unknown` for a local build).
+
+| Part                                          | Version (pinned in `deploy/Dockerfile`)                       |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| Base                                          | Ubuntu 24.04 LTS, by the digest of its `linux/amd64` manifest |
+| Docker Engine and CLI (`docker-ce`)           | 29.10.1, from Docker's apt repository (key checksum-pinned)   |
+| containerd (`containerd.io`)                  | 2.4.2                                                         |
+| Compose v2 plugin, buildx plugin              | 5.8.1, 0.39.1                                                 |
+| go-task                                       | 3.54.0, release archive verified by SHA-256                   |
+| Node and npm                                  | Node 26.13.1, copied from the runtime's pinned Node base      |
+| Playwright Chromium (headless shell), ffmpeg  | the build `playwright-core` pins (1.65.1: Chromium 159)       |
+| git, jq, iproute2, util-linux, procps, ffmpeg | Ubuntu's packages of the pinned base; ffmpeg with libx264     |
+| tini                                          | Ubuntu's 0.19.0, PID 1                                        |
+
+- **Processes:** tini is PID 1: it reaps orphans (Node does not) and
+  passes `SIGTERM` to the daemon, which stops commands and `dockerd` and
+  writes the clean-stop marker.
+- **Users:** the daemon runs as root (inside gVisor) and runs commands as
+  `sandbox`, uid and gid 1000.
+- **No ssh client:** port 22 is dropped, so an SSH clone fails at once
+  instead of hanging; repositories get their git dependencies from the
+  daemon. The build and the contract test assert it.
+- **Chromium only:** Playwright's headless shell with its system packages
+  and Playwright's own ffmpeg (for `recordVideo`) in `/ms-playwright`, no
+  Firefox or WebKit. The daemon's screenshots use it; a command that drives
+  `/app/node_modules/playwright-core` itself sets
+  `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. The system `ffmpeg` converts a
+  recording to H.264 MP4.
+- **`/tmp`:** under gVisor a write outside a volume counts against the pod's
+  memory. `/tmp` is a link to `/workspace/.tmp` on the claim, which the
+  daemon empties and hands to uid 1000 on every start (commands also get
+  `TMPDIR=/workspace/.tmp`). The pod template must not mount anything at
+  `/tmp`: a mount there would land on that directory and fail the daemon's
+  start. Without a volume at `/workspace` the link dangles; one-off
+  containers of the image must not use `/tmp`.
+- **Sentinel:** `/usr/local/share/sandbox/sentinel.tar`, a static C program
+  ([`deploy/sandbox/sentinel.c`](../deploy/sandbox/sentinel.c)) packed as a
+  `docker save` archive without Docker
+  ([`sentinel-image.sh`](../deploy/sandbox/sentinel-image.sh)).
+- **Size:** about 600 MB to pull (compressed), 1.6 GB unpacked: Docker
+  Engine and its plugins about 345 MB, Chromium 280 MB plus 180 MB of Mesa
+  and LLVM for its `libgbm`, ffmpeg's libraries about 185 MB, Node 150 MB,
+  go-task 50 MB.
+
+### runc and gVisor
+
+The pod runs the image under gVisor with the 17 capabilities of the template
+and `seccompProfile: RuntimeDefault`; nothing else is needed. Under runc (a
+Compose test host, the contract test) a non-privileged container cannot run
+nested containers as it is: runc mounts its cgroup tree read-only, and
+Docker's default seccomp profile refuses `pivot_root` and `keyctl`. Set
+`SANDBOX_RUNC_COMPAT=1` there: the entrypoint
+([`deploy/sandbox/entrypoint.sh`](../deploy/sandbox/entrypoint.sh)) remounts
+the container's own cgroup tree read-write, moves its processes into a leaf
+and, unless `/etc/docker/daemon.json` exists, makes runc without
+`pivot_root` and without a session keyring dockerd's default runtime. On a
+host with AppArmor, runc also needs `--security-opt apparmor=unconfined`
+(Docker's profile forbids mounts). The capabilities, the seccomp profile and
+"not privileged" stay as in the pod.
+
+### The image contract test
+
+[`tests/integration/sandbox-image.sh`](../tests/integration/sandbox-image.sh)
+builds the image (or takes `--prebuilt <image>`) and runs
+[its driver](../tests/integration/sandbox-image/contract.ts), which drives the
+daemon over HTTP with the agent's own client:
+
+```sh
+npm ci
+bash tests/integration/sandbox-image.sh --runtime runc
+bash tests/integration/sandbox-image.sh --runtime runsc --prebuilt support-agent/sandbox:qualification
+```
+
+It starts the image with exactly the 17 capabilities, not privileged,
+Docker's default seccomp profile, a named volume at `/workspace`, a token and
+a CONNECT proxy (a container that logs and refuses every request; no
+internet). The health check must report `--revision` (default: the build's
+revision, or the image's revision label). The checks:
+
+1. the image's contents: no ssh client, uid and gid 1000, the tools and
+   versions above, Chromium only, the sentinel tar, the `/tmp` link;
+2. the daemon listens only after `dockerd`; health (protocol and revision);
+   401 without or with a wrong token;
+3. `exec`: Node 26, uid 1000, the fixed environment (the shim first in
+   `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `/tmp` on
+   the volume;
+4. upload, files owned by uid 1000, a clean `git status`, then an edit, a
+   deletion and an ignored file reported as changes;
+5. a background process: its port, its log, its stop;
+6. `dockerd` and the sentinel: loaded with its label, running, `--exit`,
+   stopped within a second, back after `docker stop` plus
+   `docker system prune -af` and after `docker rm -f`;
+7. a two-service Compose stack with host networking;
+8. a plain `docker run` reaching the proxy through the shim and the CLI's
+   proxy settings, with the shim's `GIT_SSH_COMMAND` and `GIT_CONFIG_GLOBAL`;
+9. a git dependency: a bundle uploaded, cloned inside a `docker run` over its
+   `git@` URL; an unprovided SSH URL fails within seconds;
+10. a screenshot (PNG signature and size) and a Playwright video converted
+    to H.264 MP4;
+11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
+    `networkStateReset: true`, a `restart: unless-stopped` container, the
+    sentinel and an image back;
+12. a truncated containerd `meta.db` after a clean and after an unclean stop
+    (`docker kill`): `dockerStoreSuspect: true`, `POST /v1/docker/check`
+    fails with `store-suspect`, the reset succeeds and keeps a named volume;
+13. a reset after `dockerd` was killed with containers running (busy mounts),
+    leaving no aside root;
+14. the termination message: with an invalid `/etc/docker/daemon.json`
+    mounted, the container exits 1 without listening, writes
+    `docker-reset-failed: dockerd failed on the fresh root: …` and leaves the
+    reset `requested`; the next start without it finishes the reset.
+
+It exits non-zero on any failed check, prints a summary and removes its
+containers, volumes and network. The publish workflow runs it under runc and
+under gVisor before it publishes anything. To run gVisor locally, install a
+`runsc` release and register it with Docker (`runsc install --
+--platform=systrap`, then restart Docker).
 
 ## Settings
 
@@ -237,6 +360,8 @@ nor `sandbox-check`; run them from the runtime image.
 T1 tests run every step against the Kubernetes provider over a simulated
 API, the real daemon behind each pod, the real egress proxy in sandbox mode
 and local origins; the probe script runs as plain Node against local
-servers. Only a cluster proves gVisor, the NetworkPolicies, real Docker and
-Compose, Chromium, the volume across a suspend and the real resume time: the
+servers. The [image contract test](#the-image-contract-test) proves the
+image itself under runc and gVisor: real Docker and Compose, Chromium and a
+stop and start on one volume. Only a cluster proves the pod template, the
+NetworkPolicies, the claim across a suspend and the real resume time: the
 deployment's `sandbox-check` Job on staging.

@@ -566,12 +566,21 @@ A Node HTTP server, PID 1 of the sandbox image:
 
 ### Image and pinning
 
-- **Build target:** a `sandbox` target in `deploy/Dockerfile`, built from
-  the same pinned Node base as the runtime. It adds:
-  - git and ca-certificates;
-  - Docker Engine and the Compose plugin;
-  - Playwright Chromium with its system packages;
-  - the daemon.
+- **Build target:** a `sandbox` target in `deploy/Dockerfile` on Ubuntu
+  24.04 LTS, pinned by digest (Node and npm copied from the runtime's pinned
+  Node base, with `libatomic1`). It adds:
+  - Docker Engine, containerd, Compose v2 and buildx from Docker's apt
+    repository at pinned versions; go-task 3.54 (checksum-verified);
+  - git, jq, iproute2, util-linux, procps, ffmpeg with libx264 and
+    ca-certificates; no ssh client;
+  - Playwright Chromium only (the headless shell and Playwright's ffmpeg)
+    with its system packages, at the version `playwright-core` pins;
+  - the daemon bundle, the sentinel tar (built without Docker) and tini as
+    PID 1;
+  - `/tmp` as a link to `/workspace/.tmp` on the claim (gVisor keeps other
+    writes in memory); `SANDBOX_RUNC_COMPAT=1` lets it run nested
+    containers under runc (contract test, Compose test host).
+    Details: [the sandbox docs](../docs/sandbox.md#the-sandbox-image).
 - **Publishing:** `publish-runtime-image.yml` builds and qualifies **both**
   images on every run. It publishes neither unless both pass, then pushes
   both with the same tags (`sha-<full commit>`, plus `main` on the default
@@ -591,7 +600,9 @@ A Node HTTP server, PID 1 of the sandbox image:
   revision labels.
 - **Release tags:** not used. Nothing depends on them. A rollback pins the
   previous digest pair.
-- **Size:** about 1.5–2 GB. The first pull on a fresh node adds 30–40 s.
+- **Size:** about 600 MB to pull, 1.6 GB unpacked (Docker, Chromium with
+  Mesa's LLVM for `libgbm`, ffmpeg and Node are most of it). The second
+  spike pulled a comparable 793 MB image in 25 s on a cold node.
 
 ### Pod template (owned by the deployment)
 
@@ -618,7 +629,8 @@ The deployment repo owns the template. Its shape:
 - **Storage:**
   - The per-workspace claim (`pvc.yaml`, 20Gi in the reference deployment)
     is mounted as the volume `workspace` at `/workspace`. It holds the
-    working copy, the Docker data root and `/tmp` (through `subPath`), and
+    working copy, the Docker data root and `/tmp` (the image links `/tmp`
+    to `/workspace/.tmp`; the template mounts nothing at `/tmp`), and
     survives suspend and resume.
   - The template must not use an `ephemeral` volume; the agent refuses it.
   - Ephemeral-storage requests stay small (about 1Gi), for logs and the
@@ -667,10 +679,15 @@ The deployment repo owns the template. Its shape:
     same merge request.
   - `backup` covers the restored `publications` table and the upgrade.
   - `tools` covers the egress sandbox mode and the restored GitLab writes.
-- **Image contract test (GitHub Actions, no cluster):** start the sandbox
-  image with the capabilities on the runner, then check the daemon
-  contract: health, upload, exec, a background process, changes, a tiny
-  compose stack, a screenshot. Optionally under `runsc`.
+- **Image contract test (GitHub Actions, no cluster):**
+  `tests/integration/sandbox-image.sh` starts the sandbox image with the 17
+  capabilities, not privileged, under runc and under gVisor (`runsc
+--platform=systrap`), then checks the daemon contract (health, upload,
+  exec, a background process, changes, Docker, a Compose stack, a proxied
+  `docker run`, a git dependency, a screenshot, a video) and the lifecycle
+  (stop and start on one volume, a truncated containerd store after a clean
+  and an unclean stop, a reset with busy mounts, the termination message).
+  A failure under either runtime publishes neither image.
 - **T4/T5 (Compose test instance):**
   - A `sandbox` service and the `static` provider are added to the test
     stack in B2.
@@ -809,7 +826,9 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 - [ ] `apps/tree-transfer`, restored, with the golden test.
 - [ ] `apps/sandbox` daemon.
 - [ ] The `sandbox` image target, the two-image publish and the contract
-      test.
+      test. Local: the contract test passes under runc (20 of 20 checks);
+      gVisor runs only in the publish workflow, pending its first branch
+      dispatch.
 - [ ] Providers: `fake`, `static` and `kubernetes-pods`.
 - [ ] `apps/egress` sandbox mode and the `egress` runtime role.
 - [ ] `admin-cli sandbox-check`.

@@ -15,7 +15,7 @@ is cheaper to find.
 | **T4** Stub stack         | `npm run test:native:live -- --instance-dir D --suite stub --run --switch-mode`                        | A test instance; the driver switches it to stub mode             | The whole Compose stack from the built images, the Slack test app and the settings service; no tool instances; the model is scripted                                                              | a few minutes          | No model cost; real Slack calls        | After a change to Slack, delivery, settings or images, before you ask for review                                               |
 | **T5** Gateway live       | `npm run test:native:live -- --instance-dir D --suite gateway --run --gateway-ready`                   | A test instance in gateway mode with direct test provider access | Everything, including the model                                                                                                                                                                   | minutes per scenario   | Model tokens; bounded by each `budget` | Before release of a change to intake, delivery, orchestration, context, inference or tools                                     |
 
-The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) builds, smoke-tests and publishes the unified image. Run the required tiers locally before each commit. The pre-commit hook only runs ESLint and Prettier on staged files.
+The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) builds, smoke-tests and publishes the unified image and the sandbox image as a pair. Run the required tiers locally before each commit. The pre-commit hook only runs ESLint and Prettier on staged files.
 
 ### Which tiers a change needs
 
@@ -300,6 +300,17 @@ The script builds the `runtime` target, verifies UID 1000 and `isolated-vm`,
 exercises all seven entrypoints and checks admin and CLI runtime health with a
 read-only root filesystem and dropped capabilities. The Compose gateway suite
 uses its own role images. [Runtime deployment guide](kubernetes-runtime.md)
+
+For changes to the sandbox image, the sandbox daemon or the docker shim, run
+`bash tests/integration/sandbox-image.sh --runtime runc` (after `npm ci`; it
+needs Docker and git). It builds the `sandbox` target and runs the image
+contract test: the image with the pod's 17 capabilities, not privileged, and
+the daemon driven over HTTP through uploads, commands, Docker, Compose, a
+proxied `docker run`, a screenshot, a video, stop and start on one volume, a
+damaged Docker store and a failed reset. `--runtime runsc` runs it under
+gVisor where `runsc` is registered with Docker. The publish workflow runs
+both runtimes before it publishes the runtime and sandbox images together.
+[The image contract test](sandbox.md#the-image-contract-test)
 
 Package tests cover the agent, Slack adapter, settings service, egress proxy
 and model stub. Settings-store preservation tests reopen a populated database
