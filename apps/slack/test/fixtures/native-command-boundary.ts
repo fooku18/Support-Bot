@@ -198,6 +198,7 @@ try {
   const config = {
     publicUrl: 'https://admin.example.test',
     internalToken: internal,
+    secretToken: null,
     storeKey: Buffer.alloc(32, 1),
     sessionKey: Buffer.alloc(32, 2),
     slackClientId: 'synthetic',

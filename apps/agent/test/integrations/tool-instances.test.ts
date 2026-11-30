@@ -373,6 +373,22 @@ describe('fetchToolSecret', () => {
     );
     expect(admin.seen[0]!.headers.get('authorization')).toBe(`Bearer ${ADMIN_TOKEN}`);
     expect(admin.seen[0]!.headers.get('x-support-agent-caller')).toBe('runner');
+    expect(admin.seen[0]!.headers.has('x-support-agent-secret-token')).toBe(false);
+  });
+
+  it('sends the secret token only on secret reads when one is set', async () => {
+    const admin = fakeAdmin(() =>
+      Response.json({
+        id: GITLAB.id,
+        credential: 'glpat-synthetic-secret',
+        credentialVersion: 3,
+        teamId: 'T0TEAM1',
+        kind: 'gitlab',
+      }),
+    );
+    const secretToken = 's'.repeat(40);
+    await fetchToolSecret({ ...endpoint(admin.fetchImpl), secretToken }, GITLAB.id);
+    expect(admin.seen[0]!.headers.get('x-support-agent-secret-token')).toBe(secretToken);
   });
 
   it('refuses an invalid instance ID before any request', async () => {

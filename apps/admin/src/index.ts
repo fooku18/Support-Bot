@@ -74,13 +74,18 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => stop('SIGINT'));
 }
 
+function errorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? ` code=${code}` : '';
+}
+
 try {
   await main();
 } catch (err) {
   console.error(
     err instanceof ConfigError
       ? `startup failed:\n${err.message}`
-      : `startup failed: ${err instanceof Error ? err.name : 'error'}`,
+      : `startup failed: ${err instanceof Error ? err.name : 'error'}${errorCode(err)}`,
   );
   process.exitCode = 1;
 }
