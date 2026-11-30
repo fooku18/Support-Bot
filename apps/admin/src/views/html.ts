@@ -356,23 +356,6 @@ details.disclose[open]>summary .icon{transform:rotate(90deg)}
 pre{margin:0;padding:12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);
 font:12px/1.6 var(--mono);overflow:auto;white-space:pre;color:var(--text)}
 
-/* readiness steps */
-.circuit{list-style:none;margin:0;padding:0}
-.step{position:relative;display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;padding-bottom:18px}
-.step::before{content:'';position:absolute;left:13px;top:30px;bottom:2px;width:2px;border-radius:1px;background:var(--border)}
-.step:last-child{padding-bottom:0}.step:last-child::before{display:none}
-.step.yes::before{background:color-mix(in srgb,var(--ok) 55%,var(--border))}
-.jack{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--border-strong);
-background:var(--surface);color:var(--text-3)}
-.jack .icon{width:14px;height:14px;stroke-width:2.2}
-.step.yes .jack{border-color:var(--ok);color:var(--ok)}
-.step.broken .jack{border-color:var(--err);color:var(--err)}
-.step strong{display:flex;align-items:center;min-height:28px;font-weight:500}
-.step .sub{font-size:13px;color:var(--text-2);margin-top:0}
-.step.broken .sub{margin-top:6px;padding:10px 12px;border-radius:8px;border:1px solid
-color-mix(in srgb,var(--err) 30%,var(--border));background:color-mix(in srgb,var(--err) 7%,var(--surface))}
-.verdict{margin:0 0 14px}
-
 /* charts */
 .chart-plot{position:relative;height:180px;margin-left:36px}
 .chart-plot svg{display:block;width:100%;height:100%;overflow:visible}
