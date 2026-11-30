@@ -1307,6 +1307,11 @@ describe('admin app', () => {
         autoReplies: false,
         newThreads: true,
       });
+      expect(
+        (await store.currentDocument())?.toolAssignments.find(
+          (row) => row.channelId === 'C0GENERAL',
+        ),
+      ).toMatchObject({ autoReplies: false, newThreads: true });
       const repliesPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
       expect(repliesPage).toContain('Answers without a mention saved');
       expect(repliesPage).toMatch(/name="autoReplies"\s+\/>[\s\S]*name="newThreads"\s+checked/);

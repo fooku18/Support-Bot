@@ -85,6 +85,10 @@ to be less than 1000`) while an image build loaded the machine; it passed
   the answer in its thread after 29 s; with it off, another got no reply
   within 60 s. Earlier stub runs on `2babf05` behaved the same.
 
+- Admin page form (follow-up PR): T0 green, admin tests (152) and T1/T2
+  pass in the Linux container. T3 to T5 not run: the change is an admin page
+  form over the existing channel settings write, covered by `app.test.ts`.
+
 ## Rollout
 
 Ships off. Turning it on for a channel is an operator decision per channel.

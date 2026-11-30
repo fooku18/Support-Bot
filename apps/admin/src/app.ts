@@ -1453,20 +1453,20 @@ export function createApp(deps: AppDeps): AdminApp {
         }
         if (req.method === 'POST' && parts[4] === 'replies' && parts.length === 5) {
           await toolForm(channelToolsPath, async () => {
-            const document = (
-              await store.setChannelSettings(
-                actor,
-                teamId,
-                channelId,
-                req.body.fingerprint,
-                {
-                  autoReplies: req.body.autoReplies === 'on',
-                  newThreads: req.body.newThreads === 'on',
-                },
-                config.models?.keys ?? null,
-              )
-            ).document;
-            return `Answers without a mention saved (config v${document.version}).`;
+            const result = await store.setChannelSettings(
+              actor,
+              teamId,
+              channelId,
+              req.body.fingerprint,
+              {
+                autoReplies: req.body.autoReplies === 'on',
+                newThreads: req.body.newThreads === 'on',
+              },
+              config.models?.keys ?? null,
+            );
+            return result.changed
+              ? `Answers without a mention saved (config v${result.document.version}).`
+              : 'No change.';
           });
           return;
         }
