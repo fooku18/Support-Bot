@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 /** Stat fields that identify one version of a file (nanoseconds as strings). */
 interface FileVersion {
@@ -14,23 +14,30 @@ interface CacheEntry extends FileVersion {
 }
 
 const CACHE_VERSION = 1;
-const READ_CHUNK = 256 * 1024;
-const NOFOLLOW_READ = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+/**
+ * A file whose ctime is this close to the moment its read began is never
+ * cached ("racily clean", as git calls it): a write in the same timestamp
+ * tick (coarse kernel clocks, 1 s on some network file systems) would leave
+ * size, mtime and ctime unchanged and its hash would hide the edit.
+ */
+const RACY_MS = 2_000;
 
 function versionOf(stat: fs.BigIntStats): FileVersion {
   return { size: String(stat.size), mtime: String(stat.mtimeNs), ctime: String(stat.ctimeNs) };
 }
 
-function sameVersion(a: FileVersion, b: FileVersion): boolean {
-  return a.size === b.size && a.mtime === b.mtime && a.ctime === b.ctime;
+export function sameVersion(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
+  return a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
 /**
  * SHA-256 per file, keyed by path, size, mtime and ctime, persisted on the
  * claim (`/workspace/.sandbox/digest-cache`). A resume over an unchanged
  * tree stats each file instead of re-reading it (the uncached digest of two
- * checkouts took 46–83 s on gVisor). Any write to a file changes its ctime,
- * so a cached hash is never reused for changed content.
+ * checkouts took 46–83 s on gVisor). Every entry comes from one read whose
+ * descriptor's stat was the same before and after (`EntryReader`), and
+ * never from a file changed within `RACY_MS` of that read: any later write
+ * changes the ctime, so a cached hash is never reused for changed content.
  */
 export class DigestCache {
   /** Files read and hashed since the last `takeCounts`. */
@@ -42,10 +49,11 @@ export class DigestCache {
   private constructor(
     private readonly file: string,
     private readonly entries: Map<string, CacheEntry>,
+    private readonly racyMs: number,
   ) {}
 
   /** Loads the cache; a missing or unreadable file starts empty. */
-  static load(file: string): DigestCache {
+  static load(file: string, options: { racyMs?: number } = {}): DigestCache {
     const entries = new Map<string, CacheEntry>();
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
@@ -58,41 +66,36 @@ export class DigestCache {
     } catch {
       // No cache yet, or a damaged one: every file is hashed once more.
     }
-    return new DigestCache(file, entries);
+    return new DigestCache(file, entries, options.racyMs ?? RACY_MS);
   }
 
-  /** The hash of `full` (a regular file whose lstat is `stat`), from the cache or read. */
-  async hash(key: string, full: string, stat: fs.BigIntStats): Promise<string> {
-    const version = versionOf(stat);
+  /** The cached hash of the file version `stat`, or null. */
+  lookup(key: string, stat: fs.BigIntStats): string | null {
     const cached = this.entries.get(key);
-    if (cached !== undefined && sameVersion(cached, version)) {
-      this.reused += 1;
-      return cached.sha256;
+    const version = versionOf(stat);
+    if (
+      cached === undefined ||
+      cached.size !== version.size ||
+      cached.mtime !== version.mtime ||
+      cached.ctime !== version.ctime
+    ) {
+      return null;
     }
-    const handle = await fs.promises.open(full, NOFOLLOW_READ);
-    let sha256: string;
-    let after: fs.BigIntStats;
-    try {
-      const hash = createHash('sha256');
-      const buffer = Buffer.alloc(READ_CHUNK);
-      for (;;) {
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        hash.update(buffer.subarray(0, bytesRead));
-      }
-      sha256 = hash.digest('hex');
-      after = await handle.stat({ bigint: true });
-    } finally {
-      await handle.close();
-    }
-    this.hashed += 1;
-    // A file written while it was read is not cached: the next request reads it again.
-    if (sameVersion(versionOf(after), version)) this.remember(key, stat, sha256);
-    return sha256;
+    this.reused += 1;
+    return cached.sha256;
   }
 
-  /** Records a hash the daemon already verified (an uploaded file). */
-  remember(key: string, stat: fs.BigIntStats, sha256: string): void {
+  /**
+   * Records the hash of a verified read: `stat` is the descriptor's stat,
+   * the same before and after the read, which began at `readStartedMs`
+   * (wall clock). A racily clean file is counted but not cached.
+   */
+  record(key: string, stat: fs.BigIntStats, sha256: string, readStartedMs: number): void {
+    this.hashed += 1;
+    if (stat.ctimeNs >= BigInt(Math.floor(readStartedMs - this.racyMs)) * 1_000_000n) {
+      if (this.entries.delete(key)) this.dirty = true;
+      return;
+    }
     this.entries.set(key, { ...versionOf(stat), sha256 });
     this.dirty = true;
   }

@@ -59,6 +59,10 @@ export interface DaemonOptions {
   keepAliveIntervalMs: number;
   /** TERM → KILL grace for a command's process group. */
   killGraceMs: number;
+  /** How long a workspace request waits for a digest walk (default 5 s). */
+  digestWaitMs?: number;
+  /** The hash cache's racily-clean window (default 2 s). */
+  digestRacyMs?: number;
   /** The screenshot browser, given the environment it runs with. */
   browser: (env: () => Record<string, string>) => Browser;
   log: Logger;
@@ -133,7 +137,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   });
   await docker.start(previousStop);
 
-  const cache = DigestCache.load(layout.digestCache);
+  const cache = DigestCache.load(layout.digestCache, { racyMs: options.digestRacyMs });
   const checkouts = new Checkouts({ layout, runAs, git, cache, log });
   const workspace = new WorkspaceReporter({
     root: layout.root,
@@ -141,6 +145,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     cache,
     docker: () => docker.report(),
     log,
+    waitMs: options.digestWaitMs,
   });
   const processes = new Processes({
     workspace: layout.root,

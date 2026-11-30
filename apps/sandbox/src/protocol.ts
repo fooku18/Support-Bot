@@ -49,7 +49,9 @@ export const SANDBOX_TREE_POLICY: TransferPolicy = {
 /**
  * Bounds of one `GET /v1/checkouts/<slug>/changes` answer; the client
  * validates it with `validateWorkChanges` and these bounds. Larger change
- * sets come back incomplete (`complete: false`, a reason, up to 50 paths).
+ * sets come back incomplete (`complete: false`, a reason, up to 50 paths),
+ * and so does one with a file that can't be read, changes while it is read
+ * or grows past the bounds.
  */
 export const SANDBOX_CHANGE_BOUNDS: WorkChangeBounds = {
   maxFiles: 2_000,

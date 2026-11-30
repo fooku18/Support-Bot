@@ -16,7 +16,9 @@ import {
   type WorkChangedEntry,
 } from '../../tree-transfer/src/transfer.js';
 import type { DigestCache } from './digest-cache.js';
+import { EntryReader, TooLarge, UnreadablePath, type Observation } from './entries.js';
 import { RequestError } from './errors.js';
+import { absentError, lstatIfPresent, Pacer } from './files.js';
 import { writeChunk, type Git } from './git.js';
 import { ownPath, type RunAs } from './identity.js';
 import { reservedName, type Layout } from './layout.js';
@@ -40,43 +42,6 @@ export function validateSlug(raw: string): string {
     throw new RequestError(400, 'invalid-slug', 'invalid checkout name');
   }
   return raw;
-}
-
-function lstatOrNull(target: string): fs.Stats | null {
-  try {
-    return fs.lstatSync(target);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Whether a walk error means the path is gone (or is no longer what it was:
- * a link where a file was), as opposed to a file that could not be read.
- */
-function goneError(err: unknown): boolean {
-  const code = (err as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' || code === 'EINVAL';
-}
-
-/** A transferable path that exists but could not be read (`EIO`, `EACCES`, …). */
-class UnreadablePath extends Error {
-  constructor(
-    readonly entryPath: string,
-    err: unknown,
-  ) {
-    super(`could not read ${entryPath}: ${(err as NodeJS.ErrnoException).code ?? String(err)}`);
-  }
-}
-
-/** The lstat of `full`, null when it is gone; any other failure is `UnreadablePath`. */
-function lstatOrGone(full: string, entryPath: string): fs.BigIntStats | null {
-  try {
-    return fs.lstatSync(full, { bigint: true });
-  } catch (err) {
-    if (goneError(err)) return null;
-    throw new UnreadablePath(entryPath, err);
-  }
 }
 
 function sha256(bytes: Buffer): string {
@@ -139,23 +104,33 @@ export class Checkouts {
     },
   ) {}
 
-  /** Slugs with an upload whose directory still exists. */
+  /**
+   * Slugs with an upload whose directory still exists. A checkout whose
+   * directory can't be inspected is listed (its digest then says it can't
+   * be read), never dropped; a state directory that can't be read fails.
+   */
   list(): string[] {
     let names: string[];
     try {
       names = fs.readdirSync(this.deps.layout.checkoutState);
-    } catch {
-      return [];
+    } catch (err) {
+      if (absentError(err)) return [];
+      throw err;
     }
     return names
       .filter((name) => name.endsWith('.json'))
       .map((name) => name.slice(0, -'.json'.length))
-      .filter(
-        (slug) =>
-          SLUG_RE.test(slug) &&
-          lstatOrNull(path.join(this.deps.layout.root, slug))?.isDirectory() === true,
-      )
+      .filter((slug) => SLUG_RE.test(slug) && this.present(slug))
       .sort();
+  }
+
+  /** Whether the checkout directory exists, or exists but can't be inspected. */
+  private present(slug: string): boolean {
+    try {
+      return lstatIfPresent(path.join(this.deps.layout.root, slug))?.isDirectory() === true;
+    } catch {
+      return true;
+    }
   }
 
   /**
@@ -181,7 +156,7 @@ export class Checkouts {
   /** The checkout directory, null when absent; a link or file there is refused. */
   private directory(slug: string): string | null {
     const dir = path.join(this.deps.layout.root, slug);
-    const stat = lstatOrNull(dir);
+    const stat = lstatIfPresent(dir);
     if (stat === null) return null;
     if (!stat.isDirectory()) {
       throw new RequestError(409, 'not-a-directory', `the checkout ${slug} is not a directory`);
@@ -193,12 +168,16 @@ export class Checkouts {
     return path.join(this.deps.layout.checkoutState, `${slug}.json`);
   }
 
+  /** The last upload's manifest; null when there is none (a state that can't be read throws). */
   private readState(slug: string): TreeManifest | null {
+    let text: string;
     try {
-      return JSON.parse(fs.readFileSync(this.statePath(slug), 'utf8')) as TreeManifest;
-    } catch {
-      return null;
+      text = fs.readFileSync(this.statePath(slug), 'utf8');
+    } catch (err) {
+      if (absentError(err)) return null;
+      throw err;
     }
+    return JSON.parse(text) as TreeManifest;
   }
 
   /**
@@ -222,6 +201,10 @@ export class Checkouts {
       return await this.withLock(slug, async () => {
         try {
           return await this.apply(slug, tree, decoded.manifest);
+        } catch (err) {
+          if (!(err instanceof UnreadablePath)) throw err;
+          this.deps.log('upload-failed', { slug, error: err.message });
+          throw new RequestError(500, 'unreadable-path', err.message);
         } finally {
           this.applied += 1;
         }
@@ -231,6 +214,15 @@ export class Checkouts {
     }
   }
 
+  /**
+   * Replaces the transferable files. A transferable file the upload would
+   * remove that exists but can't be inspected fails the upload before
+   * anything changes: it is never taken for gone. A failure after the
+   * commit (such a file, or a write, failing in between) points `main` and
+   * the index back at the previous upload and writes no new manifest, so the
+   * previous upload stays the base of `changes`; the files are whatever the
+   * failed replacement left, and the next upload replaces them.
+   */
   private async apply(slug: string, tree: string, manifest: TreeManifest): Promise<UploadResult> {
     const { runAs, git } = this.deps;
     let dir = this.directory(slug);
@@ -240,27 +232,43 @@ export class Checkouts {
       ownPath(dir, runAs);
     }
     await this.ensureRepository(dir);
-    const before = await this.transferable(dir);
+    const incoming = new Set(manifest.files.map((entry) => entry.path));
+    const pacer = new Pacer();
+    const inspect = new EntryReader(dir, null);
+    const obsolete: string[] = [];
+    for (const entryPath of await this.transferable(dir)) {
+      await pacer.step();
+      if (!incoming.has(entryPath) && inspect.stat(entryPath) !== null) obsolete.push(entryPath);
+    }
     const digest = manifestDigest(manifest);
     // Commit first: if git refuses, the checkout is still untouched.
-    await this.commit(dir, tree, manifest, digest);
-    const incoming = new Set(manifest.files.map((entry) => entry.path));
+    const parent = await this.commit(dir, tree, manifest, digest);
+    let indexReplaced = false;
     let removed = 0;
-    for (const entryPath of before) {
-      if (!incoming.has(entryPath) && this.remove(dir, entryPath)) removed += 1;
+    try {
+      const reader = new EntryReader(dir, null);
+      for (const entryPath of obsolete) {
+        await pacer.step();
+        if (this.remove(dir, entryPath, reader)) removed += 1;
+      }
+      for (const entry of manifest.files) {
+        await pacer.step();
+        this.place(dir, tree, entry);
+      }
+      await git.run(['symbolic-ref', 'HEAD', UPLOAD_REF], { cwd: dir });
+      indexReplaced = true;
+      await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
+      // No hash is cached for the placed files: a command may already have
+      // rewritten one. The next walk hashes them from what is on disk.
+      const temp = `${this.statePath(slug)}.${randomBytes(6).toString('hex')}`;
+      fs.writeFileSync(temp, canonicalManifestJson(manifest), { mode: 0o644, flag: 'wx' });
+      fs.renameSync(temp, this.statePath(slug));
+    } catch (err) {
+      await this.restoreMain(dir, parent, indexReplaced).catch((restoreErr: unknown) => {
+        this.deps.log('upload-restore-failed', { slug, error: String(restoreErr) });
+      });
+      throw err;
     }
-    for (const entry of manifest.files) this.place(dir, tree, entry);
-    await git.run(['symbolic-ref', 'HEAD', UPLOAD_REF], { cwd: dir });
-    await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
-    for (const entry of manifest.files) {
-      if (entry.kind !== 'file') continue;
-      const stat = fs.lstatSync(path.join(dir, entry.path), { bigint: true });
-      this.deps.cache.remember(`${slug}/${entry.path}`, stat, entry.sha256);
-    }
-    await this.deps.cache.save();
-    const temp = `${this.statePath(slug)}.${randomBytes(6).toString('hex')}`;
-    fs.writeFileSync(temp, canonicalManifestJson(manifest), { mode: 0o644, flag: 'wx' });
-    fs.renameSync(temp, this.statePath(slug));
     // In the foreground: a detached gc would outlive the request.
     await git
       .run(['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'], { cwd: dir })
@@ -276,22 +284,37 @@ export class Checkouts {
     return { digest, files: manifest.files.length, bytes: manifest.totalBytes, removed };
   }
 
+  /** Points `main` (and the index, if it was replaced) back at the previous upload. */
+  private async restoreMain(dir: string, parent: string, index: boolean): Promise<void> {
+    const { git } = this.deps;
+    if (parent === '') {
+      await git.run(['update-ref', '-d', UPLOAD_REF], { cwd: dir });
+      if (index) await git.run(['read-tree', '--empty'], { cwd: dir });
+      return;
+    }
+    await git.run(['update-ref', UPLOAD_REF, parent], { cwd: dir });
+    if (index) await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
+  }
+
   /** A real `.git` directory (anything else there is replaced by a fresh repository). */
   private async ensureRepository(dir: string): Promise<void> {
     const dotGit = path.join(dir, '.git');
-    const stat = lstatOrNull(dotGit);
+    const stat = lstatIfPresent(dotGit);
     if (stat?.isDirectory() === true) return;
     if (stat !== null) fs.rmSync(dotGit, { recursive: true, force: true });
     await this.deps.git.run(['init', '--quiet', `--initial-branch=main`], { cwd: dir });
   }
 
-  /** Commits the staged tree to `main` with `git fast-import` (one pack, no loose objects). */
+  /**
+   * Commits the staged tree to `main` with `git fast-import` (one pack, no
+   * loose objects); resolves the previous `main` commit ('' when none).
+   */
   private async commit(
     dir: string,
     tree: string,
     manifest: TreeManifest,
     digest: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const { git } = this.deps;
     const parent = await git
       .run(['rev-parse', '--quiet', '--verify', `${UPLOAD_REF}^{commit}`], { cwd: dir })
@@ -332,6 +355,7 @@ export class Checkouts {
       }
       await writeChunk(stdin, '\ndone\n');
     });
+    return parent;
   }
 
   /** Makes every parent of `entryPath` a real directory (anything else in the way goes). */
@@ -340,7 +364,7 @@ export class Checkouts {
     let current = dir;
     for (const part of parts.slice(0, -1)) {
       current = path.join(current, part);
-      const stat = lstatOrNull(current);
+      const stat = lstatIfPresent(current);
       if (stat?.isDirectory() === true) continue;
       if (stat !== null) fs.rmSync(current, { force: true });
       fs.mkdirSync(current, { mode: 0o755 });
@@ -354,22 +378,20 @@ export class Checkouts {
     ownPath(staged, this.deps.runAs);
     this.realParents(dir, entry.path);
     const target = path.join(dir, entry.path);
-    if (lstatOrNull(target)?.isDirectory() === true) {
+    if (lstatIfPresent(target)?.isDirectory() === true) {
       fs.rmSync(target, { recursive: true, force: true });
     }
     fs.renameSync(staged, target);
   }
 
-  /** Removes one transferable file or link and the directories it leaves empty. */
-  private remove(dir: string, entryPath: string): boolean {
-    let stat: fs.BigIntStats | null;
-    try {
-      stat = this.entryStat(dir, entryPath, new Map());
-    } catch (err) {
-      if (err instanceof UnreadablePath) return false;
-      throw err;
-    }
-    if (stat === null) return false;
+  /**
+   * Removes one transferable file or link and the directories it leaves
+   * empty. One that exists but can't be inspected throws `UnreadablePath`.
+   * A parent that can't be removed stays: an empty directory is nothing
+   * transferable.
+   */
+  private remove(dir: string, entryPath: string, reader: EntryReader): boolean {
+    if (reader.stat(entryPath) === null) return false;
     fs.rmSync(path.join(dir, entryPath), { force: true });
     let parent = path.dirname(entryPath);
     while (parent !== '.') {
@@ -381,31 +403,6 @@ export class Checkouts {
       parent = path.dirname(parent);
     }
     return true;
-  }
-
-  /**
-   * The lstat of a transferable path whose parents are all real directories
-   * (never through a link), when it is a regular file or a link; null when it
-   * is gone or something else. A path (or parent) that exists but can't be
-   * stat'ed throws `UnreadablePath`: it is never taken for a deletion.
-   */
-  private entryStat(
-    dir: string,
-    entryPath: string,
-    realDirs: Map<string, boolean>,
-  ): fs.BigIntStats | null {
-    const parts = entryPath.split('/');
-    for (let i = 1; i < parts.length; i += 1) {
-      const parent = parts.slice(0, i).join('/');
-      let real = realDirs.get(parent);
-      if (real === undefined) {
-        real = lstatOrGone(path.join(dir, parent), entryPath)?.isDirectory() === true;
-        realDirs.set(parent, real);
-      }
-      if (!real) return null;
-    }
-    const stat = lstatOrGone(path.join(dir, entryPath), entryPath);
-    return stat !== null && (stat.isFile() || stat.isSymbolicLink()) ? stat : null;
   }
 
   /** `git ls-files --cached --others --exclude-standard`: the transferable paths. */
@@ -425,65 +422,54 @@ export class Checkouts {
   /**
    * The transferable files as they are on disk now (hashes through the
    * cache), and the ones that exist but could not be read: those are neither
-   * entries nor gone.
+   * entries nor gone. The walk gives the event loop a turn every few
+   * milliseconds, so a request's deadline fires on time however many cached
+   * files it stats.
    */
   private async current(
     slug: string,
     dir: string,
   ): Promise<{ entries: TreeManifestEntry[]; unreadable: UnreadablePath[] }> {
     const { cache } = this.deps;
+    const prefix = `${slug}/`;
+    const reader = new EntryReader(dir, { store: cache, prefix });
+    const pacer = new Pacer();
     const entries: TreeManifestEntry[] = [];
     const unreadable: UnreadablePath[] = [];
     const seen = new Set<string>();
-    const realDirs = new Map<string, boolean>();
     for (const entryPath of await this.transferable(dir)) {
-      const key = `${slug}/${entryPath}`;
-      let stat: fs.BigIntStats | null;
+      await pacer.step();
+      let observed: Observation | null;
       try {
-        stat = this.entryStat(dir, entryPath, realDirs);
+        observed = await reader.observe(entryPath);
       } catch (err) {
         if (!(err instanceof UnreadablePath)) throw err;
-        seen.add(key); // its cached hash stays for when it can be read again
+        seen.add(`${prefix}${entryPath}`); // its cached hash stays for when it can be read again
         unreadable.push(err);
         continue;
       }
-      if (stat === null) continue;
-      const full = path.join(dir, entryPath);
-      if (stat.isSymbolicLink()) {
-        let target: Buffer;
-        try {
-          target = fs.readlinkSync(full, { encoding: 'buffer' });
-        } catch (err) {
-          if (!goneError(err)) unreadable.push(new UnreadablePath(entryPath, err));
-          continue; // otherwise removed or replaced while walking
-        }
+      if (observed === null) continue;
+      if (observed.kind === 'symlink') {
         entries.push({
           kind: 'symlink',
           path: entryPath,
           mode: '120000',
-          target: target.toString('utf8'),
-          size: target.length,
-          sha256: sha256(target),
+          target: observed.target.toString('utf8'),
+          size: observed.target.length,
+          sha256: sha256(observed.target),
         });
         continue;
       }
-      seen.add(key);
-      let hash: string;
-      try {
-        hash = await cache.hash(key, full, stat);
-      } catch (err) {
-        if (!goneError(err)) unreadable.push(new UnreadablePath(entryPath, err));
-        continue; // otherwise removed or replaced by a link while walking
-      }
+      seen.add(`${prefix}${entryPath}`);
       entries.push({
         kind: 'file',
         path: entryPath,
-        mode: (Number(stat.mode) & 0o111) !== 0 ? '100755' : '100644',
-        size: Number(stat.size),
-        sha256: hash,
+        mode: observed.executable ? '100755' : '100644',
+        size: observed.size,
+        sha256: observed.sha256,
       });
     }
-    cache.prune(`${slug}/`, seen);
+    cache.prune(prefix, seen);
     await cache.save();
     return { entries, unreadable };
   }
@@ -521,7 +507,11 @@ export class Checkouts {
   /**
    * The transferable files that differ from the last upload, within the
    * change bounds. A file that exists but can't be read makes the answer
-   * incomplete (naming it): it is neither a change nor a deletion.
+   * incomplete (naming it): it is neither a change nor a deletion. A changed
+   * file's content is read through one descriptor, never more than the bytes
+   * the bounds still allow plus one; a file that grew past them, or whose
+   * content is no longer what the walk hashed, makes the answer incomplete
+   * too.
    */
   changes(slug: string): Promise<ChangesResponse> {
     return this.withLock(slug, async () => {
@@ -558,33 +548,48 @@ export class Checkouts {
       if (changed.length > bounds.maxFiles) {
         return incomplete(`${changed.length} changed files exceed the bound (${bounds.maxFiles})`);
       }
+      const reader = new EntryReader(dir, null);
+      const pacer = new Pacer();
       let total = 0;
       const files: WorkChangedEntry[] = [];
       try {
         for (const entry of changed) {
+          await pacer.step();
           validateRelativePath(entry.path);
           if (entry.kind === 'symlink') {
             const target = validateLinkTarget(entry.target, entry.path);
             files.push({ kind: 'symlink', path: entry.path, mode: '120000', target });
             continue;
           }
-          total += entry.size;
-          if (entry.size > bounds.maxFileBytes || total > bounds.maxTotalBytes) {
-            return incomplete(`changed files exceed the size bounds at ${entry.path}`);
+          const exceeded = `changed files exceed the size bounds at ${entry.path}`;
+          if (entry.size > bounds.maxFileBytes || total + entry.size > bounds.maxTotalBytes) {
+            return incomplete(exceeded);
           }
-          let content: Buffer;
+          let observed: Observation | null;
           try {
-            content = fs.readFileSync(path.join(dir, entry.path), {
-              flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
-            });
+            observed = await reader.observe(
+              entry.path,
+              Math.min(bounds.maxFileBytes, bounds.maxTotalBytes - total),
+            );
           } catch (err) {
-            return incomplete(new UnreadablePath(entry.path, err).message);
+            if (err instanceof TooLarge) return incomplete(exceeded);
+            if (err instanceof UnreadablePath) return incomplete(err.message);
+            throw err;
           }
+          if (
+            observed?.kind !== 'file' ||
+            observed.content === null ||
+            observed.sha256 !== entry.sha256 ||
+            (observed.executable ? '100755' : '100644') !== entry.mode
+          ) {
+            return incomplete(new UnreadablePath(entry.path, 'changed while reading').message);
+          }
+          total += observed.size;
           files.push({
             kind: 'file',
             path: entry.path,
             mode: entry.mode,
-            contentB64: content.toString('base64'),
+            contentB64: observed.content.toString('base64'),
           });
         }
         return validateWorkChanges(

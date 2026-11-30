@@ -77,6 +77,11 @@ Transferable files are those of `git ls-files --cached --others
 staging before anything changes, then replaces the transferable files in place
 (running processes and bind mounts keep their directory): extra transferable
 files are removed, ignored files such as `.env` or `node_modules` are kept.
+An extra transferable file that exists but can't be inspected (`EIO`) fails
+the upload (`unreadable-path`) before anything changes; if one fails after
+the commit, `main` and the index go back to the previous upload and no new
+manifest is written, so the previous upload stays the base of `changes` (the
+next upload replaces whatever the failed one left).
 
 **Bounds** (in `protocol.ts`, shared with the agent): an upload has at most
 100,000 files, 64 MiB per file and 1 GiB in total (`SANDBOX_TREE_POLICY`); one
@@ -88,21 +93,36 @@ incomplete with a reason beyond that; a git bundle has at most 512 MiB.
 `manifestDigest` over every transferable file as it is on disk (not the
 index), recomputed per request. A per-file hash cache in
 `/workspace/.sandbox/digest-cache` (keyed by path, size, mtime and ctime) makes
-an unchanged file a `stat`. After a start over an existing claim the daemon
-listens first and computes the digests in the background; until then
-`digestsPending` is true and every digest null. One walk runs at a time and
-concurrent requests share it. A request answers after at most 5 s: if its
-walk is still running it reports `digestsPending: true` with null digests,
-and the walk's result goes to the next request (within 60 s, unless an upload
-ended since the walk started). The background pass's result is served the
-same way, so the first request after it doesn't walk again.
+an unchanged file a `stat`. An entry is only ever written from one read of
+the file whose descriptor's stat was the same before and after it, and never
+for a file changed within 2 s of that read (a write in the same timestamp
+tick would leave size, mtime and ctime unchanged); an upload caches nothing,
+since a command may rewrite a placed file at once. After a start over an
+existing claim the daemon listens first and computes the digests in the
+background; until then `digestsPending` is true and every digest null. One
+walk runs at a time and concurrent requests share it; it gives the event loop
+a turn every 10 ms, so a walk of cached `stat`s never holds up a deadline. A
+request answers after at most 5 s: if no walk that started after the last
+upload ended has finished by then, it reports `digestsPending: true` with
+null digests, and the walk's result goes to the next request (within 60 s,
+unless an upload ended since the walk started). The background pass's result
+is served the same way, so the first request after it doesn't walk again.
 
-A transferable file that exists but can't be read (`EIO`, `EACCES`: any
-error but its being gone or replaced while the walk runs, `ENOENT`,
-`ENOTDIR`, `ELOOP` or `EINVAL`) is never taken for a deletion: the
-checkout's digest is reported as unknown (`null`, with `digestsPending`
-false; logged as `digest-failed`) and its changes come back incomplete with
-the reason `could not read <path>: <code>`.
+A file is read through one descriptor (`O_NOFOLLOW`, `O_NONBLOCK`) whose
+inode is the one its `lstat` found, at most its size plus one byte, with the
+same stat before and after. A path whose type or content changes in between
+(a link replaced by a file, a file by a link, a file that grows) is
+inspected again, up to three times. It is gone only when its `lstat` (or a
+parent's) says `ENOENT` or `ENOTDIR`, or a parent is no longer a directory.
+A transferable file that exists but can't be read (`EIO`, `EACCES`, or still
+changing after three tries) is never taken for a deletion: the checkout's
+digest is reported as unknown (`null`, with `digestsPending` false; logged as
+`digest-failed`) and its changes come back incomplete with the reason `could
+not read <path>: <code>` (`changed while reading` for a writer). A changed
+file's content for `changes` is read within the bounds still left (never
+more than one byte beyond them): one that grew past them makes the answer
+incomplete (`changed files exceed the size bounds at <path>`), and so does
+one whose content is no longer what the walk hashed.
 
 **Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root

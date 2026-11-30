@@ -18,6 +18,7 @@ import {
   call,
   cleanupHarnesses,
   encodeTree,
+  eventually,
   finalLine,
   harness,
   rawStatus,
@@ -274,14 +275,15 @@ describe('tree digests', () => {
 
   it('are computed in the background after a start over an existing workspace, reusing the hash cache', async () => {
     const h = harness();
-    const first = await h.start();
+    // No racily-clean window: the files are seconds old at most.
+    const first = await h.start({ digestRacyMs: 0 });
     await upload(first, 'demo', source(h.root));
     await upload(first, 'other', source(h.root, 'other', { 'a.txt': 'a\n', 'b.txt': 'b\n' }));
     const uploaded = await workspace(first);
     await first.shutdown();
 
     fs.appendFileSync(path.join(h.workspace, 'demo', 'docs/readme.md'), 'changed\n');
-    const second = await h.start();
+    const second = await h.start({ digestRacyMs: 0 });
     const during = await workspace(second);
     expect(during.digestsPending).toBe(true);
     expect(during.checkouts).toEqual({ demo: { digest: null }, other: { digest: null } });
@@ -405,5 +407,365 @@ describe('changes', () => {
     );
     expect(readable).toMatchObject({ complete: true, deleted: [] });
     expect(readable.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
+  });
+});
+
+/** An error as the file system raises it. */
+function fsError(code: string, call: string, target: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: ${call} '${target}'`), { code });
+}
+
+/** The changes of `slug`, validated as the agent validates them. */
+async function changesOf(daemon: Parameters<typeof call>[0], slug = 'demo') {
+  const reply = await call(daemon, 'GET', `/v1/checkouts/${slug}/changes`);
+  expect(reply.status).toBe(200);
+  return validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+}
+
+/** The digest the mirror computes for `files` (the transfer module's own walk). */
+function mirrorDigest(root: string, name: string, files: Parameters<typeof writeTree>[1]) {
+  return manifestDigest(buildTreeManifest(source(root, name, files), SANDBOX_TREE_POLICY));
+}
+
+describe('a walk racing a writer', () => {
+  it('reads a link replaced by a file between its lstat and readlink as that file, never as gone', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const link = path.join(h.workspace, 'demo', 'link-to-src');
+    const readlink = fs.readlinkSync;
+    let swapped = 0;
+    vi.spyOn(fs, 'readlinkSync').mockImplementation(((target, options) => {
+      if (target === link && swapped === 0) {
+        swapped += 1;
+        fs.rmSync(link);
+        fs.writeFileSync(link, 'now a file\n');
+      }
+      return readlink(target, options as fs.BufferEncodingOption);
+    }) as typeof fs.readlinkSync);
+    const changes = await changesOf(daemon);
+    expect(swapped).toBe(1);
+    expect(changes).toMatchObject({ complete: true, deleted: [] });
+    expect(changes.files).toEqual([
+      {
+        kind: 'file',
+        path: 'link-to-src',
+        mode: '100644',
+        contentB64: Buffer.from('now a file\n').toString('base64'),
+      },
+    ]);
+    vi.restoreAllMocks();
+    expect((await workspace(daemon)).checkouts.demo?.digest).toBe(
+      mirrorDigest(h.root, 'expected', { ...SOURCE, 'link-to-src': 'now a file\n' }),
+    );
+  });
+
+  it('reads a file replaced by a link between its lstat and open as that link, never as gone', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const file = path.join(h.workspace, 'demo', 'src/index.ts');
+    fs.writeFileSync(file, 'export const answer = 43;\n'); // no cached hash applies
+    const open = fs.promises.open;
+    let swapped = 0;
+    vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
+      if (target === file && swapped === 0) {
+        swapped += 1;
+        fs.rmSync(file);
+        fs.symlinkSync('util/strings.ts', file);
+      }
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    const changes = await changesOf(daemon);
+    expect(swapped).toBe(1);
+    expect(changes).toMatchObject({ complete: true, deleted: [] });
+    expect(changes.files).toEqual([
+      { kind: 'symlink', path: 'src/index.ts', mode: '120000', target: 'util/strings.ts' },
+    ]);
+    vi.restoreAllMocks();
+    expect((await workspace(daemon)).checkouts.demo?.digest).toBe(
+      mirrorDigest(h.root, 'expected', { ...SOURCE, 'src/index.ts': { link: 'util/strings.ts' } }),
+    );
+  });
+
+  it('comes back incomplete, never with a deletion, when a path keeps changing type', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const file = path.join(h.workspace, 'demo', 'src/index.ts');
+    fs.writeFileSync(file, 'export const answer = 43;\n');
+    const open = fs.promises.open;
+    let attempts = 0;
+    // Every open finds a link where the lstat found a file.
+    vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
+      if (target !== file) return open(target, ...rest);
+      attempts += 1;
+      return Promise.reject(fsError('ELOOP', 'open', file));
+    }) as typeof fs.promises.open);
+    const changes = await changesOf(daemon);
+    expect(changes).toMatchObject({
+      complete: false,
+      deleted: [],
+      reason: 'could not read src/index.ts: changed while reading',
+    });
+    expect(attempts).toBe(3);
+    expect((await workspace(daemon)).checkouts).toEqual({ demo: { digest: null } });
+  });
+
+  it('never blocks on a FIFO put in place of a file between its lstat and open', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const file = path.join(h.workspace, 'demo', 'docs/readme.md');
+    fs.writeFileSync(file, '# Changed\n');
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
+      if (target === file && fs.lstatSync(file).isFile()) {
+        fs.rmSync(file);
+        execFileSync('mkfifo', [file]);
+      }
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    // A FIFO is nothing transferable: the file is gone.
+    const changes = await changesOf(daemon);
+    expect(changes).toMatchObject({ complete: true, files: [], deleted: ['docs/readme.md'] });
+  });
+});
+
+describe('the hash cache', () => {
+  it('never takes the upload manifest for a file a command rewrote after placement', async () => {
+    const h = harness();
+    const daemon = await h.start({ digestRacyMs: 0 });
+    const target = path.join(h.workspace, 'demo', 'src/index.ts');
+    const rename = fs.renameSync;
+    // A formatter rewrites the file (same size) right after the upload placed it.
+    vi.spyOn(fs, 'renameSync').mockImplementation(((from, to) => {
+      rename(from, to);
+      if (to === target) fs.writeFileSync(target, 'export const answer = 99;\n');
+    }) as typeof fs.renameSync);
+    const uploaded = finalLine(await upload(daemon, 'demo', source(h.root))).result as UploadResult;
+    vi.restoreAllMocks();
+    const expected = mirrorDigest(h.root, 'expected', {
+      ...SOURCE,
+      'src/index.ts': 'export const answer = 99;\n',
+    });
+    expect(expected).not.toBe(uploaded.digest);
+    // The first walk and the cached walks after it see the rewritten file.
+    for (let i = 0; i < 3; i += 1) {
+      expect((await workspace(daemon)).checkouts.demo?.digest).toBe(expected);
+    }
+    const changes = await changesOf(daemon);
+    expect(changes.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
+  });
+
+  it('never caches a file changed within the racily-clean window of its read', async () => {
+    const h = harness();
+    const first = await h.start(); // the default window (2 s)
+    await upload(first, 'demo', source(h.root));
+    await workspace(first);
+    await first.shutdown();
+    const second = await h.start();
+    await second.digests;
+    // Every file was written moments ago: none of them was cached, all are read again.
+    expect(h.lines.filter((line) => line.event === 'digests-ready').at(-1)).toMatchObject({
+      hashed: 5,
+      reused: 0,
+    });
+  });
+});
+
+describe('changed file contents', () => {
+  it('come back incomplete, reading at most one byte past the size, when a file grows past the bounds while it is read', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const file = path.join(h.workspace, 'demo', 'src/index.ts');
+    const edited = 'export const answer = 43;\n';
+    fs.writeFileSync(file, edited);
+    const open = fs.promises.open;
+    let opens = 0;
+    let bytesRead = 0;
+    vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
+      const handle = await open(target, ...rest);
+      // The first open hashes it for the walk; the second reads the content.
+      if (target !== file || (opens += 1) !== 2) return handle;
+      const read = handle.read.bind(handle) as (
+        ...args: unknown[]
+      ) => Promise<fs.promises.FileReadResult<Buffer>>;
+      Object.assign(handle, {
+        read: async (...args: unknown[]) => {
+          if (bytesRead === 0) {
+            // A build writes far beyond the bounds while the daemon reads.
+            fs.appendFileSync(file, Buffer.alloc(SANDBOX_CHANGE_BOUNDS.maxFileBytes, 0x61));
+          }
+          const result = await read(...args);
+          bytesRead += result.bytesRead;
+          return result;
+        },
+      });
+      return handle;
+    }) as typeof fs.promises.open);
+    const changes = await changesOf(daemon);
+    expect(changes).toMatchObject({
+      complete: false,
+      files: [],
+      deleted: [],
+      reason: 'changed files exceed the size bounds at src/index.ts',
+    });
+    expect(bytesRead).toBeLessThanOrEqual(Buffer.byteLength(edited) + 1);
+    expect(opens).toBe(3);
+  });
+
+  it('come back incomplete when a file changed between the walk and the read', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const file = path.join(h.workspace, 'demo', 'src/index.ts');
+    fs.writeFileSync(file, 'export const answer = 43;\n');
+    const open = fs.promises.open;
+    let opens = 0;
+    vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
+      if (target === file && (opens += 1) === 2) {
+        fs.writeFileSync(file, 'export const answer = 44;\n');
+      }
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    expect(await changesOf(daemon)).toMatchObject({
+      complete: false,
+      files: [],
+      deleted: [],
+      reason: 'could not read src/index.ts: changed while reading',
+    });
+  });
+});
+
+/** The source tree without `docs/readme.md`: an upload of it removes that file. */
+function withoutReadme(): Parameters<typeof writeTree>[1] {
+  return Object.fromEntries(Object.entries(SOURCE).filter(([name]) => name !== 'docs/readme.md'));
+}
+
+describe('uploads over a file that cannot be inspected', () => {
+  it('fail before anything changes, keeping the previous upload as the base', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const first = finalLine(await upload(daemon, 'demo', source(h.root))).result as UploadResult;
+    const checkout = path.join(h.workspace, 'demo');
+    const head = git(checkout, 'rev-parse', 'main');
+    const obsolete = path.join(checkout, 'docs/readme.md');
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      if (target === obsolete) throw fsError('EIO', 'lstat', obsolete);
+      return lstat(target, options);
+    }) as typeof fs.lstatSync);
+    const rest = withoutReadme();
+    const reply = await upload(
+      daemon,
+      'demo',
+      source(h.root, 'v2', { ...rest, 'new.txt': 'new\n' }),
+    );
+    expect(finalLine(reply)).toEqual({
+      error: { code: 'unreadable-path', message: 'could not read docs/readme.md: EIO' },
+    });
+    vi.restoreAllMocks();
+    // Untouched: the file, main, the index and the base of changes.
+    expect(fs.readFileSync(obsolete, 'utf8')).toBe(SOURCE['docs/readme.md']);
+    expect(fs.existsSync(path.join(checkout, 'new.txt'))).toBe(false);
+    expect(git(checkout, 'rev-parse', 'main')).toBe(head);
+    expect(git(checkout, 'status', '--porcelain')).toBe('');
+    expect(await changesOf(daemon)).toMatchObject({ complete: true, files: [], deleted: [] });
+    expect((await workspace(daemon)).checkouts.demo?.digest).toBe(first.digest);
+  });
+
+  it('fail when the file becomes uninspectable during the replacement, putting main back', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const checkout = path.join(h.workspace, 'demo');
+    const head = git(checkout, 'rev-parse', 'main');
+    const obsolete = path.join(checkout, 'docs/readme.md');
+    const lstat = fs.lstatSync;
+    let inspections = 0;
+    // The check before the commit passes; the removal's own inspection fails.
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      if (target === obsolete && (inspections += 1) === 2) throw fsError('EIO', 'lstat', obsolete);
+      return lstat(target, options);
+    }) as typeof fs.lstatSync);
+    const rest = withoutReadme();
+    const reply = await upload(daemon, 'demo', source(h.root, 'v2', rest));
+    expect(finalLine(reply).error?.code).toBe('unreadable-path');
+    expect(inspections).toBe(2);
+    vi.restoreAllMocks();
+    expect(git(checkout, 'rev-parse', 'main')).toBe(head);
+    expect(git(checkout, 'status', '--porcelain')).toBe('');
+    expect(await changesOf(daemon)).toMatchObject({ complete: true, files: [], deleted: [] });
+    expect(h.events()).toContain('upload-failed');
+  });
+});
+
+describe('a long walk', () => {
+  it('answers workspace requests within the bound while a walk stats thousands of cached files', async () => {
+    const h = harness();
+    const waitMs = 50;
+    const daemon = await h.start({ digestWaitMs: waitMs, digestRacyMs: 0 });
+    await upload(daemon, 'demo', source(h.root));
+    const checkout = path.join(h.workspace, 'demo');
+    for (let d = 0; d < 80; d += 1) {
+      fs.mkdirSync(path.join(checkout, `gen/d${d}`), { recursive: true });
+      for (let f = 0; f < 500; f += 1) {
+        fs.writeFileSync(path.join(checkout, `gen/d${d}/f${f}.txt`), `${d}/${f}\n`);
+      }
+    }
+    // The first walk hashes all 40,000 files; once its result is served, they are cached.
+    await eventually(async () => !(await workspace(daemon)).digestsPending, 60_000);
+
+    // Now a walk only stats: no I/O wait, so only the walk itself can give timers a turn.
+    let maxGap = 0;
+    let last = performance.now();
+    const ticker = setInterval(() => {
+      const now = performance.now();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    }, 1);
+    try {
+      const started = performance.now();
+      const timedReport = async () => {
+        const sent = performance.now();
+        const report = await workspace(daemon);
+        return { report, ms: performance.now() - sent };
+      };
+      const first = timedReport();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const joined = timedReport(); // a request while the walk runs joins it
+      for (const { report, ms } of await Promise.all([first, joined])) {
+        expect(report.digestsPending).toBe(true);
+        expect(ms).toBeLessThan(waitMs + 80);
+      }
+      // The walk's result goes to the next request once it ends.
+      await eventually(async () => !(await workspace(daemon)).digestsPending, 30_000);
+      const walkMs = performance.now() - started;
+      // The walk was long; the event loop never waited long for it.
+      expect(walkMs).toBeGreaterThan(waitMs + 80);
+      expect(maxGap).toBeLessThan(80);
+    } finally {
+      clearInterval(ticker);
+    }
+  }, 120_000);
+});
+
+describe('a checkout that cannot be inspected', () => {
+  it('stays in the report with an unknown digest, never dropped', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const dir = path.join(h.workspace, 'demo');
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      if (target === dir) throw fsError('EIO', 'lstat', dir);
+      return lstat(target, options);
+    }) as typeof fs.lstatSync);
+    const report = await workspace(daemon);
+    expect(report.checkouts).toEqual({ demo: { digest: null } });
+    expect(report.digestsPending).toBe(false);
+    expect((await call(daemon, 'GET', '/v1/checkouts/demo/changes')).status).toBe(500);
   });
 });
