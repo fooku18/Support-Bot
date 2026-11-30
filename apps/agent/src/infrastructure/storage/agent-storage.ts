@@ -5,26 +5,6 @@ import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
 
-/** Explicit fresh-store provisioning. Only identity/input provenance, admission and delivery effects
- * belong to this application schema. No execution snapshots or transcript tables. */
-export async function provisionNativeAgents(pool: Pool) {
-  await pool.query(`CREATE SCHEMA native_agents;
-    CREATE TABLE native_agents.tasks (task_key text PRIMARY KEY, owner uuid NOT NULL);
-    CREATE TABLE native_agents.requests (
-      run_id uuid PRIMARY KEY, task_key text NOT NULL, event_id text NOT NULL,
-      owner uuid NOT NULL, accepted jsonb NOT NULL, execution_policy_hash text NOT NULL,
-      input_receipts jsonb NOT NULL DEFAULT '[]',
-      UNIQUE(task_key,event_id));
-    CREATE TABLE native_agents.actions (
-      run_id uuid NOT NULL REFERENCES native_agents.requests, action text NOT NULL,
-      actor text NOT NULL, answer_hash text, created_at timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY(run_id,action));
-    CREATE TABLE native_agents.deliveries (
-      run_id uuid PRIMARY KEY REFERENCES native_agents.requests,
-      operation_id uuid NOT NULL UNIQUE, text text NOT NULL, sha256 text NOT NULL,
-      bytes integer NOT NULL, outcome text NOT NULL, slack_ts text);`);
-}
-
 const ignoreHeldConnectionError = () => undefined;
 
 /** Application receipts and segment leases only. Framework execution stays in Mastra.

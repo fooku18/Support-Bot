@@ -9,6 +9,7 @@ import { startNativeApplication } from '../application/server.js';
 import { nativeConfiguration } from '../application/configuration/native-configuration.js';
 import { nativeReadServices } from '../application/bindings/read-services.js';
 import { checkNativeStorage, nativeStore } from '../infrastructure/storage/native-store.js';
+import { awaitNativeMigrations } from '../infrastructure/storage/native-migrations.js';
 import { coordinatorAdminSnapshot } from '../application/configuration/config.js';
 import {
   createChannelMemoryTransport,
@@ -95,6 +96,7 @@ export async function startNativeAnswerProcess(
     })());
   let stage = 'storage';
   try {
+    await awaitNativeMigrations(pool, 300_000, (line) => log.info(line));
     await checkNativeStorage(pool);
     telemetry = telemetryPool(env, settings.telemetry);
     if (telemetry) await checkTelemetryStorage(telemetry);

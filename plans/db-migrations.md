@@ -1,6 +1,6 @@
 # Database migrations
 
-Status: Proposed
+Status: In progress
 
 ## Summary
 
@@ -161,7 +161,15 @@ Not an option: keep the status quo. It cannot change a column, retire a table
 or rewrite a stored value without a new one-off mechanism each time, and B3 is
 about to need one.
 
-### Recommended design (option A)
+### Decision
+
+The operator chose option A with umzug as the runner (2026-11-30): umzug
+orders the list and reports what ran; the store-specific parts (transaction
+per migration, version table, locks, runtime gate) stay in our code. umzug
+3.8.3 adds about 25 packages to the lockfile, most of them for its CLI, which
+the runtime does not use.
+
+### Design (option A)
 
 **Migration list.** One module per store:
 `apps/admin/src/migrations.ts` and
@@ -191,8 +199,8 @@ runtime roles get `SELECT` only.
   take. The native runner takes a session lock `(115, 11516)` for the whole
   run. With one replica the lock protects against a retried Job and a
   manually run entrypoint.
-- SQLite: the runner runs in the `SettingsDatabase` constructor with
-  `BEGIN IMMEDIATE` per migration, as the schema does today.
+- SQLite: the runner runs in `AdminStore.open`, before the startup
+  recompile, with `BEGIN IMMEDIATE` per migration.
 
 **Baseline and adoption.** `0001-baseline` is today's schema, kept as
 `CREATE … IF NOT EXISTS`, so an existing store adopts it with no change: the
@@ -227,23 +235,32 @@ dump or writing a forward fix.
 
 **Startup fixes move into the list.**
 
-- `dropOptimizelyProjects` becomes a migration (clear Optimizely
-  `settings_json`, write the audit row). If the Optimizely branch merges first,
-  the runner pull request converts it. It is idempotent either way.
-- `removeUnknownToolKinds` becomes one migration that deletes the kinds
-  retired so far (`files`, `localExec`, already gone on staging). Later
-  retirements get their own migration in the release that removes the kind.
-  The generic sweep goes away.
-- Migrations write audit rows as actor `migration`, action `migration.apply`,
-  detail `{ id }`, `config_version` null. The startup recompile stays in
+- `dropOptimizelyProjects` (#77) becomes `0004-clear-optimizely-projects`:
+  it clears Optimizely `settings_json` and audits `tool.settings.normalize`.
+- `removeUnknownToolKinds` becomes `0003-remove-retired-tool-kinds`: it
+  deletes instances, statuses and assignments of every kind outside a frozen
+  list of the kinds at this release (on staging nothing; `files` and
+  `localExec` went in #51). Later retirements get their own migration in the
+  release that removes the kind. The generic sweep goes away.
+- A data migration writes the audit row its change had before, with actor
+  `migration`, the migration name in the detail and `config_version` null
+  (`tool.kind.remove` for `0003`). The startup recompile stays in
   `AdminStore.open`: the compiled document is derived state, and recompiling
   after a data migration is recorded as `config.recompile` as today.
 - Read-time shims (`storedSender`, `isLegacyWebSearch`, the dual action keys)
   become candidates for a data migration plus removal of the shim, one at a
   time, in later work.
 
-**Contract migrations already due.** Drop `run_limits` (settings) and
-`native_agents.exports`. `native_agents.publications` waits for B3: if B3's
+**Grants stay outside the list.** The native runtime grants are reapplied after
+every migration run (`APPLICATION_GRANTS`), as the framework grants already
+are; a migration that adds a table extends them. The deployment applies the
+settings runtime grants after `provision-postgres`.
+
+**Contract migrations already due.** Drop `run_limits` (settings,
+`0002-drop-run-limits`) and `native_agents.exports` (`0002-drop-exports`).
+`blocked_members` (retired in #79, after this plan was written) is not in the
+baseline but stays in existing stores: the image deployed today still reads
+it, so its drop waits for the release after #79. `native_agents.publications` waits for B3: if B3's
 shape differs from the orphan table, B3's migration drops and recreates it; if
 it matches, B3 adopts it.
 
@@ -290,20 +307,20 @@ migrations.
 
 ## Work
 
-- [ ] Operator chooses an option and answers the open decisions.
-- [ ] Settings: migration list with `0001-baseline`, runner for SQLite and
-      PostgreSQL, `provision-postgres` applies it, the admin waits for its
+- [x] Operator chooses an option: A with umzug.
+- [x] Settings: migration list with `0001-baseline`, umzug runner for SQLite
+      and PostgreSQL, `provision-postgres` applies it, the admin waits for its
       version instead of probing `provider_requests`.
-- [ ] Settings: move `removeUnknownToolKinds` and `dropOptimizelyProjects`
-      into migrations; drop `run_limits`.
-- [ ] Native: migration list with `0001-baseline` adopting `@2`, applied by
-      `provision` and `upgrade`, gate in `checkNativeStorage`; drop
-      `exports`.
-- [ ] Tests: T1 migration tests, T3 `application`/`backup` extensions, new T3
-      `settings` suite.
-- [ ] Docs: `settings-deployment.md`, `kubernetes-runtime.md`,
-      `native-answer.md`, `production-recovery.md`, `testing.md`, and the
-      migration rule in `AGENTS.md`.
+- [x] Settings: `removeUnknownToolKinds` becomes `0003`,
+      `dropOptimizelyProjects` becomes `0004`; `run_limits` dropped in `0002`.
+- [x] Native: migration list with `0001-baseline` adopting `@2`, applied by
+      `provision` and `upgrade`, gate in `checkNativeStorage` and a startup
+      wait; `exports` dropped in `0002`.
+- [x] Tests: T1 migration tests for both stores, T3 `application` extension,
+      new T3 `settings` suite.
+- [x] Docs: [database-migrations.md](../docs/database-migrations.md),
+      `settings-deployment.md`, `kubernetes-runtime.md`, `native-answer.md`,
+      `production-recovery.md`, `testing.md`, and the rule in `AGENTS.md`.
 - [ ] Deployment repo: forward the migration lines from the bootstrap Job.
 
 ## Verification
@@ -323,6 +340,8 @@ existing stores without DDL; the first contract migrations (`run_limits`,
 
 ## Open items
 
+- [ ] **Drop `blocked_members`.** A settings migration in the first release
+      after #79 is deployed.
 - [ ] **Option.** A (recommended), B or C.
 - [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
       asks to remove migration code. The operator and the upstream owner

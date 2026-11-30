@@ -103,7 +103,10 @@ if (phase === 'provision') {
         "SELECT tablename FROM pg_tables WHERE schemaname='native_agents' ORDER BY tablename",
       )
     ).rows;
-    assert.equal(tables.length, 4);
+    assert.deepEqual(
+      tables.map((table: { tablename: string }) => table.tablename),
+      ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
+    );
     await assert.rejects(pool.query('CREATE TABLE framework.forbidden_runtime_ddl(id int)'));
     await pool.query("UPDATE native_agents.deliveries SET outcome='retained' WHERE false");
     await assert.rejects(pool.query('UPDATE native_agents.deliveries SET text=text WHERE false'));

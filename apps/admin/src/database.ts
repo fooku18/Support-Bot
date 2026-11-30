@@ -3,14 +3,15 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
-import { settingsSchema } from './settings-schema.js';
+import { migrateSettings } from './migrations.js';
 
 export type SettingsDatabaseConfig = { path: string } | { connectionString: string };
 export type Row = Record<string, unknown>;
 type Parameter = string | number | null;
 type Result = { rows: Row[]; changes: number };
 type Query = (sql: string, ...parameters: Parameter[]) => Promise<Result>;
-type Transaction = { query: Query; afterCommit: Array<() => void> };
+type Exec = (sql: string) => Promise<void>;
+type Transaction = { query: Query; exec: Exec; afterCommit: Array<() => void> };
 
 // Schema changes, compiled policy and command receipts share a write boundary.
 async function beginSettingsTransaction(client: pg.Client | pg.PoolClient): Promise<void> {
@@ -32,6 +33,7 @@ function postgresQuery(client: pg.Pool | pg.PoolClient): Query {
 }
 
 export class SettingsDatabase {
+  readonly backend: 'sqlite' | 'postgres';
   readonly loginFailureId: 'id' | 'rowid';
   private readonly sqlite?: DatabaseSync;
   private readonly postgres?: pg.Pool;
@@ -41,6 +43,7 @@ export class SettingsDatabase {
 
   constructor(config: SettingsDatabaseConfig) {
     if ('connectionString' in config) {
+      this.backend = 'postgres';
       this.loginFailureId = 'id';
       this.postgres = new pg.Pool({
         connectionString: config.connectionString,
@@ -62,6 +65,7 @@ export class SettingsDatabase {
       });
       this.queryOutsideTransaction = postgresQuery(this.postgres);
     } else {
+      this.backend = 'sqlite';
       this.loginFailureId = 'rowid';
       if (config.path !== ':memory:') mkdirSync(path.dirname(config.path), { recursive: true });
       const sqlite = new DatabaseSync(config.path);
@@ -69,7 +73,6 @@ export class SettingsDatabase {
         sqlite.exec(
           'PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 500; PRAGMA foreign_keys = ON;',
         );
-        sqlite.exec(settingsSchema('sqlite'));
       } catch (error) {
         sqlite.close();
         throw error;
@@ -99,6 +102,12 @@ export class SettingsDatabase {
     return this.queryOutsideTransaction(sql, ...parameters);
   }
 
+  exec(sql: string): Promise<void> {
+    const transaction = this.transactionContext.getStore();
+    if (!transaction) throw new Error('settings scripts run only inside a transaction');
+    return transaction.exec(sql);
+  }
+
   afterCommit(effect: () => void): void {
     const transaction = this.transactionContext.getStore();
     if (transaction) transaction.afterCommit.push(effect);
@@ -111,7 +120,11 @@ export class SettingsDatabase {
     if (sqlite) {
       return this.serialize(async () => {
         sqlite.exec('BEGIN IMMEDIATE');
-        const transaction: Transaction = { query: this.queryOutsideTransaction, afterCommit: [] };
+        const transaction: Transaction = {
+          query: this.queryOutsideTransaction,
+          exec: async (sql) => sqlite.exec(sql),
+          afterCommit: [],
+        };
         let result: T;
         try {
           result = await this.transactionContext.run(transaction, change);
@@ -126,7 +139,13 @@ export class SettingsDatabase {
     }
     const client = await this.postgres!.connect();
     let discard = false;
-    const transaction: Transaction = { query: postgresQuery(client), afterCommit: [] };
+    const transaction: Transaction = {
+      query: postgresQuery(client),
+      exec: async (sql) => {
+        await client.query(sql);
+      },
+      afterCommit: [],
+    };
     try {
       await beginSettingsTransaction(client);
       const result = await this.transactionContext.run(transaction, change);
@@ -151,28 +170,12 @@ export class SettingsDatabase {
   }
 }
 
-// Older databases keep the retired whitelist column; rows written without it
-// stay readable to an older admin during a rollout or after a rollback.
-const RETIRED_INSTALLATION_STATUS = `DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = 'installations' AND column_name = 'status')
-  THEN ALTER TABLE installations ALTER COLUMN status SET DEFAULT 'whitelisted';
-  END IF;
-END $$`;
-
 /** Run as the schema owner before starting the settings service. */
-export async function provisionSettingsDatabase(connectionString: string): Promise<void> {
-  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 5_000 });
-  await client.connect();
+export async function provisionSettingsDatabase(connectionString: string): Promise<string[]> {
+  const database = new SettingsDatabase({ connectionString });
   try {
-    await beginSettingsTransaction(client);
-    await client.query(settingsSchema('postgres'));
-    await client.query(RETIRED_INSTALLATION_STATUS);
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
+    return await migrateSettings(database);
   } finally {
-    await client.end();
+    await database.close();
   }
 }

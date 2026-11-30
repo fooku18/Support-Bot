@@ -13,7 +13,7 @@ import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
 import { credentialHits } from './native-tools-evidence.mjs';
 
-const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools'];
+const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools', 'settings'];
 const imageSuites = ['backup', 'telemetry', 'tools'];
 const { values } = parseArgs({
   options: {
@@ -271,10 +271,36 @@ async function inProcessSuite() {
     assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
     assert.equal(provision().status, 0, 'fresh TCP provisioning');
     assert.equal(provision().status, 1, 'refuse existing TCP database');
+    const migrations =
+      "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
+    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
+    sql(`DROP TABLE native_agents.schema_migrations;
+      CREATE TABLE native_agents.exports (id text PRIMARY KEY,
+        run_id uuid NOT NULL REFERENCES native_agents.requests);
+      GRANT SELECT ON native_agents.exports TO native_answer`);
     sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
     sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
-    assert.equal(upgrade().status, 0, 'upgrade a store of an older framework version');
-    assert.equal(upgrade().status, 0, 'repeat the upgrade');
+    const upgraded = upgrade();
+    assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
+    assert.match(
+      String(upgraded.stdout),
+      /native migrations applied: 0001-baseline, 0002-drop-exports/,
+      'adopt a store from before migrations',
+    );
+    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
+    assert.equal(
+      sql("SELECT to_regclass('native_agents.exports') IS NULL"),
+      't',
+      'exports dropped',
+    );
+    assert.equal(
+      sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
+      't',
+      'runtime reads the applied migrations',
+    );
+    const repeated = upgrade();
+    assert.equal(repeated.status, 0, 'repeat the upgrade');
+    assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
     assert.equal(
       sql(
         "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
@@ -1111,11 +1137,78 @@ async function toolsSuite() {
   if (post.some((t) => t.status !== 'pass')) throw new Error('tools post-checks failed');
 }
 
+// --- settings: the admin's PostgreSQL store, from the owner and runtime roles -
+
+async function settingsSuite() {
+  const password = randomBytes(32).toString('hex');
+  const owner = randomBytes(32).toString('hex');
+  const runtime = randomBytes(32).toString('hex');
+  const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
+  const sql = (database, statement) =>
+    docker(
+      'exec',
+      `${prefix}-pg`,
+      'psql',
+      '-U',
+      'postgres',
+      '-d',
+      database,
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-Atc',
+      statement,
+    );
+  sql('postgres', `CREATE ROLE settings_test_owner LOGIN PASSWORD '${owner}'`);
+  sql('postgres', `CREATE ROLE settings_test_runtime LOGIN PASSWORD '${runtime}'`);
+  sql('postgres', 'CREATE DATABASE support_agent_settings_test OWNER settings_test_owner');
+  sql('support_agent_settings_test', 'REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+  const url = (user, secret) =>
+    `postgresql://${user}:${secret}@${host}:${port}/support_agent_settings_test`;
+  const report = path.join(root, 'settings-vitest.json');
+  let failure;
+  try {
+    run(
+      process.execPath,
+      [
+        path.join(repo, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        '--root',
+        path.join(repo, 'apps/admin'),
+        'test/postgres.test.ts',
+        '--reporter=json',
+        `--outputFile=${report}`,
+      ],
+      {
+        env: {
+          ...process.env,
+          ADMIN_TEST_POSTGRES_OWNER_URL: url('settings_test_owner', owner),
+          ADMIN_TEST_POSTGRES_RUNTIME_URL: url('settings_test_runtime', runtime),
+        },
+        log: 'settings-vitest.log',
+      },
+    );
+  } catch (error) {
+    failure = error;
+  }
+  const results = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : null;
+  const tests = (results?.testResults ?? []).flatMap((file) =>
+    file.assertionResults.map((test) => ({
+      name: test.title,
+      status: test.status === 'passed' ? 'pass' : test.status,
+    })),
+  );
+  fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ suite, tests }, null, 2));
+  if (failure) throw failure;
+  if (tests.length !== 2 || tests.some((test) => test.status !== 'pass'))
+    throw new Error('settings suite needs both PostgreSQL tests to pass');
+}
+
 try {
   reserve();
   if (suite === 'discovery' || suite === 'application') await inProcessSuite();
   else if (suite === 'backup') await backupSuite();
   else if (suite === 'tools') await toolsSuite();
+  else if (suite === 'settings') await settingsSuite();
   else await telemetrySuite();
   if (suite !== 'telemetry') records = countRecords();
 } catch (e) {
