@@ -31,7 +31,6 @@ async function setup(assigned = true, configured = true, reader?: WebReader) {
           teamName: 'Synthetic',
           botUserId: 'UBOT',
           botId: 'BBOT',
-          status: 'whitelisted',
           trustedBotSender: null,
         },
       ],

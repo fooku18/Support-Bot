@@ -126,7 +126,6 @@ function document() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
     ],

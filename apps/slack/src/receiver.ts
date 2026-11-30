@@ -6,13 +6,6 @@ import { decideMention, type MentionEvent } from './intake.js';
 import type { Installation, InstallationLookup } from './installations.js';
 import type { StageLogger } from './logger.js';
 
-/** A human mention from a workspace the adapter does not serve. */
-export interface UnusableMention {
-  channel: string;
-  user: string;
-  threadTs: string;
-}
-
 export interface EnvelopeArgs {
   type: string;
   ack(response?: unknown): Promise<void>;
@@ -24,19 +17,8 @@ export interface EnvelopeArgs {
 export interface ReceiverDeps {
   appToken: string;
   log: StageLogger;
-  /** Whitelisted, verified installations by team. */
+  /** Paired, verified installations by team. */
   installations: InstallationLookup;
-  /**
-   * Called (not awaited) for an envelope from a team without a usable
-   * installation; the registry reports it to the admin service.
-   */
-  reportSeen?: (teamId: string) => void;
-  /**
-   * Called (not awaited, after the ack) for a human mention in a team
-   * without a usable installation: tells that person privately why the bot
-   * does not answer, when the workspace is paired but not whitelisted.
-   */
-  notifyUnusable?: (teamId: string, mention: UnusableMention) => void;
   command?: (
     event: MentionEvent,
     eventId: string | undefined,
@@ -122,7 +104,7 @@ export function createSocketModeReceiver(deps: ReceiverDeps): ReceiverHandle {
 
 /**
  * Processes one Socket Mode envelope. Envelopes from a team without a
- * usable installation are reported, acknowledged and dropped. `interactive`
+ * usable installation are logged, acknowledged and dropped. `interactive`
  * envelopes (button clicks) go to the interaction handler, which
  * acknowledges after durable recording. Otherwise acknowledges:
  * - other non-events envelopes and non-app_mention events immediately,
@@ -190,10 +172,6 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
   const installation = resolveInstallation(eventTeam, 'event', deps);
   if (installation === undefined) {
     await args.ack();
-    const mention = unusableMention(event);
-    if (mention !== null && typeof payload.team_id === 'string') {
-      deps.notifyUnusable?.(payload.team_id, mention);
-    }
     return;
   }
   if (event.type !== 'app_mention') {
@@ -238,8 +216,8 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
 
 /**
  * The envelope team's usable installation. A missing team, or a team that
- * is not whitelisted or not verified, is logged by ID, reported (valid team
- * IDs only). The caller acknowledges and drops.
+ * is not paired or not verified, is logged by ID. The caller acknowledges
+ * and drops.
  */
 function resolveInstallation(
   teamId: unknown,
@@ -250,25 +228,9 @@ function resolveInstallation(
   const installation = team === null ? undefined : deps.installations.get(team);
   if (installation !== undefined) return installation;
   deps.log.info(
-    `ignoring ${kind} from ${team === null ? 'a missing or malformed workspace' : `unknown or unusable workspace team=${team}`}`,
+    `ignoring ${kind} from ${team === null ? 'a missing or malformed workspace' : `unknown or unverified workspace team=${team}`}`,
   );
-  if (team !== null) deps.reportSeen?.(team);
   return undefined;
-}
-
-/** A human app_mention in a channel, or null (bots never get the notice). */
-function unusableMention(event: MentionEvent): UnusableMention | null {
-  if (
-    event.type !== 'app_mention' ||
-    event.bot_id !== undefined ||
-    event.subtype !== undefined ||
-    event.user === undefined ||
-    event.ts === undefined ||
-    !/^[CG][A-Z0-9]+$/.test(event.channel)
-  ) {
-    return null;
-  }
-  return { channel: event.channel, user: event.user, threadTs: event.thread_ts ?? event.ts };
 }
 
 function safeSummary(err: unknown): string {

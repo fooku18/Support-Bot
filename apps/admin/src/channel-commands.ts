@@ -106,8 +106,6 @@ export class ChannelCommands {
     }
     if (
       !installation ||
-      installation.status !== 'whitelisted' ||
-      !installation.hasToken ||
       !(await this.store.channel(team, channel))?.enabled ||
       !allowed ||
       installation.installedAt === null
@@ -116,10 +114,7 @@ export class ChannelCommands {
     return installation.installedAt;
   }
   private async enabled(team: string, channel: string): Promise<boolean> {
-    return (
-      (await this.store.installation(team))?.status === 'whitelisted' &&
-      (await this.store.channel(team, channel))?.enabled === true
-    );
+    return (await this.store.channel(team, channel))?.enabled === true;
   }
   async snapshot(team: string, channel: string): Promise<ChannelMemorySnapshot> {
     return await this.store.transaction(async () => {
@@ -591,7 +586,7 @@ export class ChannelCommands {
   async claimReceipt(): Promise<Receipt | null> {
     return await this.store.transaction(async () => {
       const row = await this.get(
-        `SELECT r.* FROM channel_command_receipts r JOIN installations i ON i.team_id=r.team_id JOIN channels c ON c.team_id=r.team_id AND c.channel_id=r.channel_id WHERE i.status='whitelisted' AND c.enabled=1 AND r.state IN ('pending','posting','uncertain') AND r.lease_until<=? ORDER BY r.committed_at,r.id LIMIT 1`,
+        `SELECT r.* FROM channel_command_receipts r JOIN channels c ON c.team_id=r.team_id AND c.channel_id=r.channel_id WHERE c.enabled=1 AND r.state IN ('pending','posting','uncertain') AND r.lease_until<=? ORDER BY r.committed_at,r.id LIMIT 1`,
         this.now(),
       );
       if (!row) return null;

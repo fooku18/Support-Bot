@@ -333,8 +333,8 @@ docker exec -it "$COMPOSE_PROJECT_NAME-admin-1" node apps/admin/dist/cli.js crea
 
 Sign in at `ADMIN_PUBLIC_URL`, then:
 
-1. **Pair the workspace:** **Workspaces → Add to Slack**, then whitelist the
-   installation. Only whitelisted installations reach the application.
+1. **Pair the workspace:** **Workspaces → Add to Slack**. Only paired
+   installations reach the application.
 2. **Enable the test channel** in the workspace's channel settings.
 3. **Register the harness sender:** on **Workspaces**, open **Test sender for
    <workspace>** and enter the sender's bot ID (`B…`), user ID (`U…`) and the

@@ -243,7 +243,7 @@ settings it was accepted with. Authorization changes apply immediately.
   refused after a change. Presentation therefore posts the failure notice
   instead of a question the user could not answer
   (`native failure notice run_id=…; question withdrawn reason=execution_policy_changed_start_fresh`).
-- **Authorization** is the installation whitelist, the channel being enabled,
+- **Authorization** is the paired installation, the channel being enabled,
   the authorization policy, the thread's current
   owner, Slack membership and source authority, cancellation and the thread's
   input receipts. Every execution step, notice and delivery checks it again.

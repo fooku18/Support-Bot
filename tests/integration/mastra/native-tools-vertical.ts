@@ -228,7 +228,6 @@ async function client(): Promise<void> {
           teamName: 'Tools',
           botUserId: SLACK_BOT_USER,
           botId: 'BTOOLS',
-          status: 'whitelisted',
           trustedBotSender: null,
         },
       ],

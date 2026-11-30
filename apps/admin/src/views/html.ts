@@ -266,7 +266,7 @@ border-top:1px solid var(--border)}
 .row:hover{background:var(--hover)}
 .row-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--surface-2);
 border:1px solid var(--border);color:var(--text-2);flex:none;font-size:11px;font-weight:600;text-transform:uppercase}
-.row-ic.ok{color:var(--ok)}.row-ic.wait{color:var(--warn)}.row-ic.off{color:var(--err)}
+.row-ic.off{color:var(--err)}
 .row-main{flex:1 1 0;min-width:0}
 .row-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:500;font-size:14px;min-width:0;overflow-wrap:anywhere}
 .row-title a{color:var(--text);text-decoration:none}
@@ -532,9 +532,6 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   alert:
     '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
-  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
-  dashed:
-    '<path d="M10.1 2.18a9.93 9.93 0 0 1 3.8 0"/><path d="M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7"/><path d="M21.82 10.1a9.93 9.93 0 0 1 0 3.8"/><path d="M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69"/><path d="M13.9 21.82a9.94 9.94 0 0 1-3.8 0"/><path d="M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7"/><path d="M2.18 13.9a9.93 9.93 0 0 1 0-3.8"/><path d="M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   enable: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   disable: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
@@ -647,13 +644,6 @@ export function initials(name: string): string {
   return `${words[0]![0]}${words[1]![0]}`;
 }
 
-function workspaceState(row: Installation): [kind: 'live' | 'wait' | 'off' | 'idle', text: string] {
-  if (!row.hasToken) return ['off', 'Not paired'];
-  if (row.status === 'whitelisted') return ['live', 'Whitelisted'];
-  if (row.status === 'disabled') return ['idle', 'Disabled'];
-  return ['wait', 'Pending'];
-}
-
 function current(on: boolean): Raw {
   return on ? raw('aria-current="page"') : raw('');
 }
@@ -691,7 +681,7 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
       : html`<span class="av accent">${initials(scope.teamName || scope.teamId)}</span
           ><span class="meta"
             ><span class="nm">${scope.teamName || scope.teamId}</span
-            ><span class="sub">${workspaceState(scope)[1]}</span></span
+            ><span class="sub">${scope.teamId}</span></span
           >`;
   return html`<aside class="sidebar" aria-label="Navigation">
     <div class="sb-top">
@@ -703,17 +693,13 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
             workspaces.length === 0
               ? html`<p class="sub" style="padding:4px 10px">No workspace yet.</p>`
               : workspaces.map((row) => {
-                  const [kind, state] = workspaceState(row);
                   const label = row.teamName || row.teamId;
                   return html`<a
                     class="menu-item"
-                    href="${row.hasToken ? `/workspaces/${row.teamId}/channels` : '/workspaces'}"
+                    href="/workspaces/${row.teamId}/channels"
                     ${current(row.teamId === scope?.teamId)}
                     ><span class="av">${initials(label)}</span
-                    ><span class="meta"
-                      >${label}<span class="sub"
-                        ><span class="lamp ${kind}">${state}</span></span
-                      ></span
+                    ><span class="meta">${label}<span class="sub">${row.teamId}</span></span
                     >${
                       row.teamId === scope?.teamId
                         ? html`<span class="check">${icon('check')}</span>`

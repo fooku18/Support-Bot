@@ -123,7 +123,6 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
       {
@@ -131,7 +130,6 @@ function configuration() {
         teamName: 'Other synthetic',
         botUserId: 'UBOT2',
         botId: 'BBOT2',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
     ],

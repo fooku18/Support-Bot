@@ -8,13 +8,10 @@ const installation = (teamId: string, patch: Partial<Installation> = {}): Instal
   teamName: `Team ${teamId}`,
   botUserId: 'U0BOT',
   botId: 'B0BOT',
-  status: 'whitelisted',
   trustedBotSender: null,
   scopes: '',
   installedBy: 'alice',
   installedAt: 0,
-  lastSeenAt: null,
-  hasToken: true,
   ...patch,
 });
 
@@ -100,12 +97,7 @@ describe('overview', () => {
   it('names what keeps the bot from answering, and nothing that is fine', () => {
     const items = attentionItems(
       view({
-        installations: [
-          installation('T0ONE'),
-          installation('T0TWO', { status: 'pending' }),
-          installation('T0THREE', { hasToken: false, teamName: '' }),
-          installation('T0FOUR', { status: 'disabled' }),
-        ],
+        installations: [installation('T0ONE')],
         channels: [
           channel('C0LIVE'),
           channel('C0LEFT', { botMember: false }),
@@ -129,8 +121,6 @@ describe('overview', () => {
       'GitLab failing: runtime check failed',
       'GitLab missing has no credential',
       'The bot left #c0left',
-      'Team T0TWO is pending',
-      'T0THREE is not paired',
     ]);
     expect(items[0]!.detail).toContain('401 Unauthorized');
     expect(items[2]!.href).toBe('/workspaces/T0ONE/channels/C0LEFT/tools');
@@ -140,11 +130,11 @@ describe('overview', () => {
     const body = overviewPage(
       { adminName: 'alice', csrf: 'csrf' },
       view({
-        installations: [installation('T0ONE', { teamName: '<b>One</b>', status: 'pending' })],
+        installations: [installation('T0ONE', { teamName: '<b>One</b>' })],
       }),
     );
     expect(body).toContain('<h1>Overview</h1>');
-    expect(body).toContain('&lt;b&gt;One&lt;/b&gt; is pending');
+    expect(body).toContain('&lt;b&gt;One&lt;/b&gt;');
     expect(body).not.toContain('<b>One</b>');
     expect(body).toContain('2026-11-15 to 2026-11-21 (UTC), last 7 days');
   });

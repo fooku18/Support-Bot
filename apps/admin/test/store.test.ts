@@ -151,7 +151,6 @@ const configure = async (store: AdminStore): Promise<void> => {
     botToken: 'xoxb-test',
     scopes: '',
   });
-  await store.updateInstallation('test', 'T0TEAM1', { status: 'whitelisted' });
   await store.setChannel('test', {
     teamId: 'T0TEAM1',
     channelId: 'C0CHAN1',
@@ -332,7 +331,14 @@ describe('admin store GitLab hosts', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
     try {
       const store = await AdminStore.open({ path: path.join(dir, 'admin.sqlite') }, KEY);
-      await store.recordSeen('T0TEAM1');
+      await store.saveInstallation('test', {
+        teamId: 'T0TEAM1',
+        teamName: 'Team',
+        botUserId: 'U0BOT',
+        botId: 'B0BOT',
+        botToken: 'xoxb-test',
+        scopes: '',
+      });
       const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
         kind: 'gitlab',
         label: 'GitLab',

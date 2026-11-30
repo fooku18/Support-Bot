@@ -266,7 +266,6 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            status: 'whitelisted',
             trustedBotSender: null,
           },
         ],

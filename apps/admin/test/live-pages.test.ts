@@ -141,7 +141,14 @@ describe('live notice versions of signed-in pages', () => {
       const document = await currentDocument();
       if (!raced) {
         raced = true;
-        await store.recordSeen('T0TEAM1');
+        await store.saveInstallation('test', {
+          teamId: 'T0TEAM1',
+          teamName: 'Team',
+          botUserId: 'U0BOT',
+          botId: 'B0BOT',
+          botToken: 'xoxb-test',
+          scopes: '',
+        });
         await settle();
       }
       return document;
