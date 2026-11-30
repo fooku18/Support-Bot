@@ -3,7 +3,7 @@ import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import packageJson from '../package.json' with { type: 'json' };
 import { Checkouts } from './checkouts.js';
-import type { CommandEnvironment } from './child-env.js';
+import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
 import { Dockerd } from './docker/dockerd.js';
 import { writeDockerConfig } from './docker/registry.js';
@@ -14,6 +14,7 @@ import { prepareWorkspace, workspaceLayout } from './layout.js';
 import { errorMessage, type Logger } from './log.js';
 import { Processes } from './processes.js';
 import { SANDBOX_PROTOCOL } from './protocol.js';
+import type { Browser } from './screenshot.js';
 import { createSandboxServer, sandboxRoutes } from './server.js';
 import { proxyVariables, type Settings } from './settings.js';
 import { WorkspaceReporter } from './workspace.js';
@@ -37,6 +38,8 @@ export interface DaemonOptions {
   keepAliveIntervalMs: number;
   /** TERM → KILL grace for a command's process group. */
   killGraceMs: number;
+  /** The screenshot browser, given the environment it runs with. */
+  browser: (env: () => Record<string, string>) => Browser;
   log: Logger;
 }
 
@@ -119,6 +122,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     workspace,
     checkouts,
     processes,
+    browser: options.browser(() => commandEnv(environment, { noProxy: true })),
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,
   };

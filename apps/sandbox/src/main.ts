@@ -6,6 +6,7 @@ import { installShutdown, startDaemon } from './daemon.js';
 import { REGISTRY_CONFIG } from './docker/registry.js';
 import { commandIdentity } from './identity.js';
 import { errorMessage, stdoutLogger as log } from './log.js';
+import { playwrightBrowser } from './screenshot.js';
 import { loadSettings } from './settings.js';
 
 try {
@@ -26,6 +27,7 @@ try {
     },
     keepAliveIntervalMs: 15_000,
     killGraceMs: 5_000,
+    browser: playwrightBrowser,
     log,
   });
   installShutdown(daemon, process, (code) => process.exit(code), log);

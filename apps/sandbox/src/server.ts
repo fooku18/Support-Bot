@@ -8,6 +8,7 @@ import type { Logger } from './log.js';
 import { portOpen } from './ports.js';
 import type { Processes } from './processes.js';
 import type { HealthResponse, PortStatus } from './protocol.js';
+import { validateScreenshot, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
 
 /** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
@@ -33,6 +34,7 @@ export interface ServerDeps {
   workspace: WorkspaceReporter;
   checkouts: Checkouts;
   processes: Processes;
+  browser: Browser;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
   log: Logger;
@@ -110,6 +112,14 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
           throw new RequestError(400, 'invalid-port', 'port must be 1–65535');
         }
         sendJson(res, 200, { open: await portOpen(port) } satisfies PortStatus);
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/screenshot$/,
+      handle: async ({ req, res }) => {
+        const job = validateScreenshot(await readJson(req));
+        await ndjson(res, interval, log, () => deps.browser.screenshot(job));
       },
     },
   ];

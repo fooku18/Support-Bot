@@ -9,6 +9,7 @@ import {
 } from '../../tree-transfer/src/transfer.js';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
 import { SANDBOX_TREE_POLICY, TREE_MEDIA_TYPE } from '../src/protocol.js';
+import type { Browser } from '../src/screenshot.js';
 import type { Settings } from '../src/settings.js';
 
 export const TOKEN = 'test-token-0123456789abcdef0123456789';
@@ -83,6 +84,13 @@ export async function cleanupHarnesses(): Promise<void> {
   }
 }
 
+export const fakeBrowser: Browser = {
+  async screenshot(job) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { pngB64: Buffer.from(`png of ${job.url}`).toString('base64'), consoleErrors: [] };
+  },
+};
+
 export function harness(scenario = 'ok'): Harness {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-'));
   const workspace = path.join(root, 'ws');
@@ -130,6 +138,7 @@ export function harness(scenario = 'ok'): Harness {
         },
         keepAliveIntervalMs: 50,
         killGraceMs: 300,
+        browser: () => fakeBrowser,
         log: (event, fields = {}) => lines.push({ event, ...fields }),
         ...rest,
       });

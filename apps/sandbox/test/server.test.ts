@@ -9,7 +9,7 @@ import { SANDBOX_PROTOCOL } from '../src/protocol.js';
 import { KEEP_ALIVE_TIMEOUT_MS } from '../src/server.js';
 import { SettingsError, loadSettings } from '../src/settings.js';
 import packageJson from '../package.json' with { type: 'json' };
-import { TOKEN, call, cleanupHarnesses, harness, run } from './helpers.js';
+import { TOKEN, call, cleanupHarnesses, finalLine, harness, ndjsonLines, run } from './helpers.js';
 
 afterEach(cleanupHarnesses);
 
@@ -136,6 +136,25 @@ describe('server', () => {
       socket.on('error', () => undefined);
     });
     expect((await call(daemon, 'GET', '/v1/health')).status).toBe(200);
+  });
+
+  it('streams NDJSON keep-alives while a long call works, then one final line', async () => {
+    const daemon = await harness().start();
+    const reply = await call(daemon, 'POST', '/v1/screenshot', {
+      json: { url: 'http://localhost:3000/' },
+    });
+    expect(reply.status).toBe(200);
+    const lines = ndjsonLines(reply);
+    // The fake browser takes 300 ms; the interval is 50 ms in tests (15 s in production).
+    expect(lines.filter((line) => JSON.stringify(line) === '{}').length).toBeGreaterThanOrEqual(3);
+    expect(finalLine(reply)).toEqual({
+      result: {
+        pngB64: Buffer.from('png of http://localhost:3000/').toString('base64'),
+        consoleErrors: [],
+      },
+    });
+    const refused = await call(daemon, 'POST', '/v1/screenshot', { json: { url: 'file:///etc' } });
+    expect(refused.status).toBe(400);
   });
 
   it('answers whether a local port accepts connections', async () => {
