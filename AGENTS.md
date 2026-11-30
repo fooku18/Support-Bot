@@ -2,8 +2,15 @@
 
 This application is not live yet. Coding agents can treat it as a greenfield
 project: nothing needs to be backwards compatible. Remove obsolete APIs,
-configuration aliases, migration code, and compatibility paths instead of
+configuration aliases and compatibility paths instead of
 preserving them. The testing and evidence-retention rules below still apply.
+
+# Stored data
+
+A deployment holds live settings and native stores. Change a schema or stored
+values only through a new migration, as
+[database migrations](docs/database-migrations.md) describes; never edit a
+released one.
 
 # Plans and tracking
 

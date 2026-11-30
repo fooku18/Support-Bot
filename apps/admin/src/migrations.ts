@@ -1,5 +1,35 @@
-/** Schema shared by the local SQLite store and the production PostgreSQL store. */
-export function settingsSchema(backend: 'sqlite' | 'postgres'): string {
+import { ConfigError } from './config.js';
+import type { SettingsDatabase } from './database.js';
+import { appliedOrNone, awaitMigrations, migrationStatus } from './generated/migration-status.js';
+
+interface SettingsMigration {
+  name: string;
+  up(database: SettingsDatabase): Promise<void>;
+}
+
+export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
+  { name: '0001-baseline', up: (database) => database.exec(baselineSchema(database.backend)) },
+  {
+    name: '0002-drop-run-limits',
+    up: (database) => database.exec('DROP TABLE IF EXISTS run_limits'),
+  },
+  { name: '0003-remove-retired-tool-kinds', up: removeRetiredToolKinds },
+  { name: '0004-clear-optimizely-projects', up: clearOptimizelyProjects },
+  { name: '0005-retire-installation-status', up: retireInstallationStatus },
+  {
+    name: '0006-effort-assignments',
+    up: (database) =>
+      database.exec(`CREATE TABLE IF NOT EXISTS effort_assignments (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  updated_at ${database.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`),
+  },
+];
+
+export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
   const postgres = backend === 'postgres';
   const integer = postgres ? 'BIGINT' : 'INTEGER';
   const real = postgres ? 'DOUBLE PRECISION' : 'REAL';
@@ -49,7 +79,9 @@ CREATE TABLE IF NOT EXISTS installations (
   scopes TEXT NOT NULL DEFAULT '',
   installed_by TEXT NOT NULL DEFAULT '',
   installed_at ${integer},
+  status TEXT NOT NULL CHECK (status IN ('pending', 'whitelisted', 'disabled')),
   trusted_bot_sender_json TEXT,
+  last_seen_at ${integer},
   updated_at ${integer} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS channels (
@@ -105,13 +137,6 @@ CREATE TABLE IF NOT EXISTS model_assignments (
   team_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,
   model_key TEXT NOT NULL,
-  updated_at ${integer} NOT NULL,
-  PRIMARY KEY (team_id, channel_id)
-);
-CREATE TABLE IF NOT EXISTS effort_assignments (
-  team_id TEXT NOT NULL,
-  channel_id TEXT NOT NULL,
-  effort TEXT NOT NULL,
   updated_at ${integer} NOT NULL,
   PRIMARY KEY (team_id, channel_id)
 );
@@ -240,4 +265,163 @@ CREATE TABLE IF NOT EXISTS channel_config_sessions (
  epoch ${integer} NOT NULL, expires_at ${integer} NOT NULL, fingerprint TEXT NOT NULL,
  payload_hash TEXT, result_json TEXT);
 `;
+}
+
+async function auditMigration(
+  database: SettingsDatabase,
+  migration: string,
+  action: string,
+  detail: Record<string, unknown>,
+): Promise<void> {
+  const now = Date.now();
+  await database.query(
+    `INSERT INTO audit (at, actor, action, target, detail_json, config_version, updated_at)
+     VALUES (?, 'migration', ?, 'tools', ?, NULL, ?)`,
+    now,
+    action,
+    JSON.stringify({ migration, ...detail }),
+    now,
+  );
+}
+
+const RETIRED_KIND = `kind NOT IN ('gitlab', 'atlassian', 'datadog', 'cloudflare', 'slack',
+  'webSearch', 'webFetch', 'optimizely', 'codeMode')`;
+
+async function removeRetiredToolKinds(database: SettingsDatabase): Promise<void> {
+  const instances = (
+    await database.query(`SELECT id, kind FROM tool_instances WHERE ${RETIRED_KIND} ORDER BY id`)
+  ).rows;
+  const assignments = (await database.query(`SELECT kind FROM channel_tools WHERE ${RETIRED_KIND}`))
+    .rows;
+  if (instances.length === 0 && assignments.length === 0) return;
+  const retired = `SELECT id FROM tool_instances WHERE ${RETIRED_KIND}`;
+  await database.query(
+    `DELETE FROM channel_tools WHERE ${RETIRED_KIND} OR instance_id IN (${retired})`,
+  );
+  await database.query(`DELETE FROM tool_instance_status WHERE instance_id IN (${retired})`);
+  await database.query(`DELETE FROM tool_instances WHERE ${RETIRED_KIND}`);
+  await auditMigration(database, '0003-remove-retired-tool-kinds', 'tool.kind.remove', {
+    kinds: [...new Set([...instances, ...assignments].map((row) => String(row.kind)))].sort(),
+    instances: instances.map((row) => String(row.id)),
+    assignments: assignments.length,
+  });
+}
+
+async function clearOptimizelyProjects(database: SettingsDatabase): Promise<void> {
+  const cleared = (
+    await database.query(
+      `UPDATE tool_instances SET settings_json = '{}'
+       WHERE kind = 'optimizely' AND settings_json <> '{}' RETURNING id`,
+    )
+  ).rows;
+  if (cleared.length === 0) return;
+  await auditMigration(database, '0004-clear-optimizely-projects', 'tool.settings.normalize', {
+    instances: cleared.map((row) => String(row.id)).sort(),
+    dropped: ['projects'],
+  });
+}
+
+async function retireInstallationStatus(database: SettingsDatabase): Promise<void> {
+  if (database.backend === 'postgres') {
+    await database.exec(`DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'installations' AND column_name = 'status')
+  THEN ALTER TABLE installations ALTER COLUMN status SET DEFAULT 'whitelisted';
+  END IF;
+END $$`);
+    return;
+  }
+  const columns = (await database.query("SELECT name FROM pragma_table_info('installations')"))
+    .rows;
+  if (columns.some((column) => column.name === 'status'))
+    await database.exec('ALTER TABLE installations DROP COLUMN status');
+}
+
+const KNOWN = SETTINGS_MIGRATIONS.map((migration) => migration.name);
+
+async function appliedMigrations(database: SettingsDatabase): Promise<string[]> {
+  return (await database.query('SELECT id FROM schema_migrations ORDER BY id')).rows.map((row) =>
+    String(row.id),
+  );
+}
+
+function status(applied: string[]): { pending: string[]; ahead: string[] } {
+  try {
+    return migrationStatus('settings', KNOWN, applied);
+  } catch (error) {
+    throw new ConfigError((error as Error).message);
+  }
+}
+
+async function missingRuntimeGrants(database: SettingsDatabase): Promise<boolean> {
+  if (database.backend !== 'postgres') return false;
+  const row = (
+    await database.query(
+      `SELECT count(*) AS missing FROM pg_class c
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+         AND NOT (has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT')
+           AND has_table_privilege(c.oid, 'UPDATE') AND has_table_privilege(c.oid, 'DELETE'))`,
+    )
+  ).rows[0];
+  return Number(row?.missing) > 0;
+}
+
+async function pendingSettings(database: SettingsDatabase): Promise<string[]> {
+  const { pending } = status(await appliedOrNone(() => appliedMigrations(database)));
+  if (pending.length) return pending;
+  return (await missingRuntimeGrants(database)) ? ['runtime grants'] : [];
+}
+
+export async function migrateSettings(database: SettingsDatabase): Promise<string[]> {
+  const { Umzug } = await import('umzug');
+  const integer = database.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+  await database.transaction(() =>
+    database.exec(
+      `CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at ${integer} NOT NULL)`,
+    ),
+  );
+  const { ahead } = status(await appliedMigrations(database));
+  if (ahead.length) console.log(`settings store ahead of this image: ${ahead.join(', ')}`);
+  const applied: string[] = [];
+  const umzug = new Umzug({
+    migrations: SETTINGS_MIGRATIONS.map((migration) => ({
+      name: migration.name,
+      up: () =>
+        database.transaction(async () => {
+          const { pending } = status(await appliedMigrations(database));
+          if (!pending.includes(migration.name)) return;
+          await migration.up(database);
+          await database.query(
+            'INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)',
+            migration.name,
+            Date.now(),
+          );
+          applied.push(migration.name);
+        }),
+    })),
+    storage: {
+      executed: () => appliedMigrations(database),
+      logMigration: async () => undefined,
+      unlogMigration: async () => {
+        throw new Error('settings migrations have no down step');
+      },
+    },
+    logger: undefined,
+  });
+  await umzug.up();
+  if (applied.length) console.log(`settings migrations applied: ${applied.join(', ')}`);
+  return applied;
+}
+
+export function awaitSettingsMigrations(database: SettingsDatabase, waitMs: number): Promise<void> {
+  return awaitMigrations(
+    'settings',
+    () => pendingSettings(database),
+    waitMs,
+    (line) => console.log(line),
+    (pending) =>
+      new ConfigError(
+        `Settings store not ready: ${pending.join(', ')}. Run provision-postgres and grant the settings runtime access to its tables.`,
+      ),
+  );
 }
