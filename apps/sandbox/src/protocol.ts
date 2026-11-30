@@ -91,7 +91,10 @@ export interface WorkspaceReport {
   /**
    * True until every checkout's digest is computed after a start, and when
    * this request's digest walk took longer than 5 s (a later request gets
-   * that walk's result).
+   * that walk's result). A walk that can't list the checkouts fails the
+   * request instead (500 `internal`; after a start, the background pass's
+   * failure is only logged): the next request walks again, so this never
+   * turns false without fresh digests.
    */
   digestsPending: boolean;
   /**

@@ -804,3 +804,61 @@ describe('a checkout that cannot be inspected', () => {
     expect((await call(daemon, 'GET', '/v1/checkouts/demo/changes')).status).toBe(500);
   });
 });
+
+describe('a checkout listing that fails once', () => {
+  /** Fails the next listing of the upload state directory with `EIO`; returns the failure count. */
+  function failListingOnce(h: ReturnType<typeof harness>): () => number {
+    const stateDir = path.join(h.workspace, '.sandbox', 'checkouts');
+    const readdir = fs.readdirSync;
+    let failures = 0;
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((target, options) => {
+      if (target === stateDir && failures === 0) {
+        failures += 1;
+        throw fsError('EIO', 'scandir', stateDir);
+      }
+      return Reflect.apply(readdir, fs, [target, options]) as unknown;
+    }) as typeof fs.readdirSync);
+    return () => failures;
+  }
+
+  const edited = { ...SOURCE, 'docs/readme.md': '# Demo\nedited\n' };
+
+  it('at the start: the background pass is logged as failed and the next request walks', async () => {
+    const h = harness();
+    const first = await h.start({ digestRacyMs: 0 });
+    await upload(first, 'demo', source(h.root));
+    await first.shutdown();
+    fs.writeFileSync(path.join(h.workspace, 'demo', 'docs/readme.md'), edited['docs/readme.md']);
+
+    const failures = failListingOnce(h);
+    const second = await h.start({ digestRacyMs: 0 });
+    await second.digests; // settles, never rejects
+    expect(failures()).toBe(1);
+    expect(h.lines.find((line) => line.event === 'digests-failed')).toMatchObject({
+      error: expect.stringContaining('EIO') as unknown,
+    });
+    const report = await workspace(second);
+    expect(report.digestsPending).toBe(false);
+    expect(report.checkouts).toEqual({ demo: { digest: mirrorDigest(h.root, 'v2', edited) } });
+  });
+
+  it('after the start: fails that request only, and the next request walks again', async () => {
+    const h = harness();
+    const daemon = await h.start({ digestRacyMs: 0 });
+    await upload(daemon, 'demo', source(h.root));
+    await daemon.digests;
+    expect((await workspace(daemon)).digestsPending).toBe(false);
+
+    const failures = failListingOnce(h);
+    const failed = await call(daemon, 'GET', '/v1/workspace');
+    expect(failed.status).toBe(500);
+    expect(failures()).toBe(1);
+    fs.writeFileSync(path.join(h.workspace, 'demo', 'docs/readme.md'), edited['docs/readme.md']);
+    const reply = await call(daemon, 'GET', '/v1/workspace');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toMatchObject({
+      digestsPending: false,
+      checkouts: { demo: { digest: mirrorDigest(h.root, 'v2', edited) } },
+    });
+  });
+});

@@ -107,7 +107,13 @@ upload ended has finished by then, it reports `digestsPending: true` with
 null digests, and the walk's result goes to the next request (within 60 s,
 unless an upload ended since the walk started; a request waiting for a walk
 an upload superseded waits for the next one). The background pass's result
-is served the same way, so the first request after it doesn't walk again.
+is served the same way, so the first request after it doesn't walk again. A
+walk that can't list the checkouts (`EIO` on `/workspace/.sandbox/checkouts`)
+fails the requests waiting for it (500 `internal`) and is dropped, so the next
+request walks again; a failed background pass is logged as `digests-failed`
+and leaves the digests to the next request's walk. `digestsPending` turns
+false only with fresh digests, so the agent's resume wait keeps polling until
+a walk succeeds.
 
 A file is read through one descriptor (`O_NOFOLLOW`, `O_NONBLOCK`) whose
 inode is the one its `lstat` found, at most its size plus one byte, with the

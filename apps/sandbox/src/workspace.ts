@@ -42,7 +42,9 @@ interface Walk {
  * digests, and the walk's result goes to the next request (within
  * `UNCLAIMED_MAX_AGE_MS`, and only if no upload ended since the walk
  * started). The background pass's result is served the same way, so the
- * agent's first poll after it never walks again.
+ * agent's first poll after it never walks again. A walk that fails (the
+ * checkouts can't be listed) fails the requests waiting for it (500
+ * `internal`); the next request starts a fresh walk.
  */
 export class WorkspaceReporter {
   private initial = true;
@@ -64,16 +66,26 @@ export class WorkspaceReporter {
     this.waitMs = deps.waitMs ?? REFRESH_WAIT_MS;
   }
 
-  /** The background pass after listening; never throws. */
+  /**
+   * The background pass after listening; never throws. A failed pass (the
+   * checkouts can't be listed) is logged and leaves the digests to the next
+   * request's own walk, so `digestsPending` stays true only until a walk
+   * succeeds.
+   */
   async computeDigests(): Promise<void> {
     const started = Date.now();
-    const result = await this.refresh();
-    this.initial = false;
-    this.deps.log('digests-ready', {
-      checkouts: result.digests.size,
-      ms: Date.now() - started,
-      ...this.deps.cache.takeCounts(),
-    });
+    try {
+      const result = await this.refresh();
+      this.initial = false;
+      this.deps.log('digests-ready', {
+        checkouts: result.digests.size,
+        ms: Date.now() - started,
+        ...this.deps.cache.takeCounts(),
+      });
+    } catch (err) {
+      this.initial = false;
+      this.deps.log('digests-failed', { ms: Date.now() - started, error: errorMessage(err) });
+    }
   }
 
   private async digest(slug: string): Promise<string | null> {
@@ -91,17 +103,27 @@ export class WorkspaceReporter {
     return digests;
   }
 
-  /** Starts a walk over every checkout as the running one; it never rejects. */
+  /**
+   * Starts a walk over every checkout as the running one. It rejects only
+   * when the checkouts can't be listed; it stops being the running walk
+   * either way, so the next request walks again.
+   */
   private startWalk(generation: number): Walk {
     const walk: Walk = {
       generation,
       // A `then` callback always runs later, so `running` is set before it is cleared.
-      done: this.collect().then((digests) => {
-        if (this.running === walk) this.running = null;
-        const result: WalkResult = { generation, digests, at: Date.now(), claimed: false };
-        this.latest = result;
-        return result;
-      }),
+      done: this.collect().then(
+        (digests) => {
+          if (this.running === walk) this.running = null;
+          const result: WalkResult = { generation, digests, at: Date.now(), claimed: false };
+          this.latest = result;
+          return result;
+        },
+        (err: unknown) => {
+          if (this.running === walk) this.running = null;
+          throw err;
+        },
+      ),
     };
     this.running = walk;
     return walk;
