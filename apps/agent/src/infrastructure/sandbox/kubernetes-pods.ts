@@ -205,16 +205,26 @@ export class KubernetesPodsProvider implements SandboxProvider {
   async suspend(workspaceId: string): Promise<void> {
     this.loadOwn(workspaceId);
     const release = await this.locks.lock(workspaceId);
-    let releaseSlot = () => {};
+    let releaseSlot: (() => void) | null = null;
     try {
-      if (this.loadOwn(workspaceId).state === 'hot')
-        releaseSlot = await this.reserveParked(workspaceId);
+      if (this.loadOwn(workspaceId).state === 'hot') {
+        // Waits as long as a pod may take to go: a busy parked sandbox is
+        // usually being resumed or closed, which frees its slot.
+        releaseSlot = await this.makeParkedRoom(workspaceId, this.timeoutMs);
+        if (!releaseSlot) {
+          const detail = `the parked limit (${this.options.limits.maxParked}) is reached and no parked sandbox can be closed now; the sandbox stays hot until the idle sweep suspends it`;
+          this.options.log.warn(
+            `sandbox suspend deferred workspace=${workspace16(workspaceId)}: ${detail}`,
+          );
+          throw new SandboxError('busy', detail);
+        }
+      }
       await this.suspendLocked(workspaceId);
     } finally {
       // The lock first: a suspend waiting for this slot may close this
       // workspace as the least recently used, which needs its lock.
       release();
-      releaseSlot();
+      releaseSlot?.();
     }
   }
 
@@ -386,36 +396,59 @@ export class KubernetesPodsProvider implements SandboxProvider {
     );
   }
 
-  /** Hot sandboxes without a step for `SANDBOX_IDLE_TTL_SECONDS` are suspended. */
+  /**
+   * Hot sandboxes without a step for `SANDBOX_IDLE_TTL_SECONDS` are
+   * suspended, the longest idle first. Each is locked and checked again
+   * (still idle; a run holds the lock) before anything is closed to make
+   * room for it; without room it stays hot until a later sweep.
+   */
   async sweepIdle(): Promise<void> {
     const idle = (r: SandboxRecord) =>
+      r.owner === this.options.owner &&
       r.state === 'hot' &&
       r.intent === null &&
       (r.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
-    const due: string[] = [];
-    await this.forEachDue(idle, async (r) => {
-      due.push(r.workspaceId);
-    });
-    for (const workspaceId of due) {
-      const releaseSlot = await this.reserveParked(workspaceId);
+    const candidates = this.options.records
+      .list()
+      .records.filter(idle)
+      .sort((a, b) => (a.lastStepAt ?? 0) - (b.lastStepAt ?? 0));
+    for (const candidate of candidates) {
+      const release = this.locks.tryLock(candidate.workspaceId);
+      if (!release) continue;
+      let releaseSlot: (() => void) | null = null;
       try {
-        await this.forEachDue(
-          (r) => r.workspaceId === workspaceId && idle(r),
-          (r) => this.suspendLocked(r.workspaceId),
+        const record = this.options.records.read(candidate.workspaceId);
+        if (!record || !idle(record)) continue;
+        releaseSlot = await this.makeParkedRoom(record.workspaceId, 0);
+        if (!releaseSlot) {
+          this.options.log.info(
+            `sandbox idle suspend deferred workspace=${workspace16(record.workspaceId)}: the parked limit is reached`,
+          );
+          continue;
+        }
+        await this.suspendLocked(record.workspaceId);
+      } catch (error) {
+        this.options.log.warn(
+          `sandbox sweep failed workspace=${workspace16(candidate.workspaceId)} error=${(error as Error).message}`,
         );
       } finally {
-        releaseSlot();
+        release();
+        releaseSlot?.();
       }
     }
   }
 
-  /** Suspended sandboxes past `SANDBOX_PARK_TTL_DAYS` are closed. */
+  /**
+   * Suspended sandboxes past `SANDBOX_PARK_TTL_DAYS` are closed. A record
+   * without `suspendedAt` (none is written so) is never taken for expired.
+   */
   sweepParkTtl(): Promise<void> {
     return this.forEachDue(
       (r) =>
         r.state === 'suspended' &&
         r.intent === null &&
-        (r.suspendedAt ?? 0) + this.options.limits.parkTtlDays * DAY_MS <= this.clock.now(),
+        r.suspendedAt !== null &&
+        r.suspendedAt + this.options.limits.parkTtlDays * DAY_MS <= this.clock.now(),
       async (r) => {
         await this.closeLocked(r, null);
       },
@@ -424,42 +457,48 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   /** Keeps the suspended claims within `SANDBOX_MAX_PARKED` (least recently used closed first). */
   async enforceParkedLimit(): Promise<void> {
-    await this.makeParkedRoom();
+    await this.makeParkedRoom(undefined, 0);
   }
 
   /**
-   * Reserves a parked slot for a workspace about to be suspended, closing
-   * the least recently used parked sandbox first when the limit is reached.
-   * Returns the release, called once the suspend ended.
+   * The parked claims of this owner other than `except`'s: suspended records
+   * (also while being closed, until the claim is gone), and suspends a
+   * restart interrupted. A resume in flight counts as running: it holds a
+   * running slot.
    */
-  private async reserveParked(workspaceId: string): Promise<() => void> {
-    return (await this.makeParkedRoom(workspaceId))!;
+  private parkedClaims(except: string | undefined): SandboxRecord[] {
+    return this.options.records
+      .list()
+      .records.filter(
+        (r) =>
+          r.owner === this.options.owner &&
+          r.workspaceId !== except &&
+          ((r.state === 'suspended' && r.intent !== 'acquiring') || r.intent === 'suspending'),
+      );
   }
 
   /**
-   * Parked sandboxes plus the suspends in flight in this process stay within
-   * `SANDBOX_MAX_PARKED`. Closes the least recently used parked sandbox (a
-   * busy one is skipped) while over the limit. With `making`, room is made
-   * for that workspace's own suspend: when the only excess is other suspends
-   * in flight, it waits for them and looks again, and the count and the
-   * reservation happen in one synchronous step.
+   * Keeps the parked claims plus the suspends in flight in this process
+   * within `SANDBOX_MAX_PARKED`. With `making`, makes room for that
+   * workspace's own suspend and reserves its slot, returning the release;
+   * without, only closes the excess. The reservation is taken only once the
+   * count, after the closes actually done, leaves room, and in the same
+   * synchronous step as that count.
+   *
+   * While over the limit it closes the least recently used parked sandbox
+   * (one that is busy is passed over; while another close of a parked
+   * sandbox runs, nothing more is closed, as that close frees a slot),
+   * waits for other suspends in flight (they end parked, so closable), and
+   * else looks again every poll until `waitMs` passed. Null: no room.
    */
-  private async makeParkedRoom(making?: string): Promise<(() => void) | null> {
-    const parked = () =>
-      this.options.records
-        .list()
-        .records.filter(
-          (r) =>
-            r.owner === this.options.owner &&
-            r.state === 'suspended' &&
-            r.intent === null &&
-            r.workspaceId !== making,
-        )
-        .sort(
-          (a, b) => (a.lastStepAt ?? a.suspendedAt ?? 0) - (b.lastStepAt ?? b.suspendedAt ?? 0),
-        );
+  private async makeParkedRoom(
+    making: string | undefined,
+    waitMs: number,
+  ): Promise<(() => void) | null> {
     const limit = this.options.limits.maxParked - (making === undefined ? 0 : 1);
-    const skipped = new Set<string>();
+    const deadline = this.clock.now() + waitMs;
+    const tried = new Set<string>();
+    const lastUse = (r: SandboxRecord) => r.lastStepAt ?? r.suspendedAt ?? 0;
     for (;;) {
       const own = making === undefined ? undefined : this.parking.get(making);
       if (own) {
@@ -467,17 +506,39 @@ export class KubernetesPodsProvider implements SandboxProvider {
         await own;
         continue;
       }
-      const candidates = parked();
+      const parked = this.parkedClaims(making);
       const inFlight = [...this.parking].filter(([id]) => id !== making);
-      const count = new Set([
-        ...candidates.map((r) => r.workspaceId),
-        ...inFlight.map(([id]) => id),
-      ]).size;
-      const victim = candidates.find(
-        (r) => !skipped.has(r.workspaceId) && !this.parking.has(r.workspaceId),
-      );
-      if (count > limit && victim) {
-        skipped.add(victim.workspaceId);
+      const count = new Set([...parked.map((r) => r.workspaceId), ...inFlight.map(([id]) => id)])
+        .size;
+      if (count <= limit) {
+        if (making === undefined) return null;
+        let done!: () => void;
+        const slot = new Promise<void>((resolve) => (done = resolve));
+        this.parking.set(making, slot);
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          // Deleted before it settles, so a waiter that wakes sees it gone.
+          if (this.parking.get(making) === slot) this.parking.delete(making);
+          done();
+        };
+      }
+      const closing = parked.some((r) => r.intent === 'closing' && this.locks.held(r.workspaceId));
+      const victim = closing
+        ? undefined
+        : parked
+            .filter(
+              (r) =>
+                r.state === 'suspended' &&
+                r.intent === null &&
+                !this.parking.has(r.workspaceId) &&
+                !this.locks.held(r.workspaceId) &&
+                !tried.has(r.workspaceId),
+            )
+            .sort((a, b) => lastUse(a) - lastUse(b))[0];
+      if (victim) {
+        tried.add(victim.workspaceId);
         await this.forEachDue(
           (r) =>
             r.workspaceId === victim.workspaceId && r.state === 'suspended' && r.intent === null,
@@ -490,22 +551,13 @@ export class KubernetesPodsProvider implements SandboxProvider {
         );
         continue;
       }
-      if (count > limit && making !== undefined && inFlight.length > 0) {
+      if (making !== undefined && inFlight.length > 0) {
         await Promise.race(inFlight.map(([, done]) => done));
         continue;
       }
-      if (making === undefined) return null;
-      let done!: () => void;
-      const slot = new Promise<void>((resolve) => (done = resolve));
-      this.parking.set(making, slot);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        // Deleted before it settles, so a waiter that wakes sees it gone.
-        if (this.parking.get(making) === slot) this.parking.delete(making);
-        done();
-      };
+      if (making === undefined || this.clock.now() >= deadline) return null;
+      await this.clock.sleep(this.pollMs);
+      tried.clear();
     }
   }
 
@@ -757,10 +809,21 @@ export class KubernetesPodsProvider implements SandboxProvider {
         if (context === 'acquire') return { record, live: pod };
         const idle =
           (record.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
-        if (idle) {
-          record = this.save(record, { intent: 'suspending', intentAt: this.clock.now() });
-          return this.reconcileRecord(record, context);
+        // Parked within the limit like any suspend; without room it is
+        // adopted hot and the idle sweep tries again.
+        const releaseSlot = idle ? await this.makeParkedRoom(record.workspaceId, 0) : null;
+        if (releaseSlot) {
+          try {
+            record = this.save(record, { intent: 'suspending', intentAt: this.clock.now() });
+            return await this.reconcileRecord(record, context);
+          } finally {
+            releaseSlot();
+          }
         }
+        if (idle)
+          this.options.log.info(
+            `sandbox idle suspend deferred workspace=${ws}: the parked limit is reached`,
+          );
         if (pod!.ready) {
           try {
             await new DaemonClient(this.endpoint(pod!), record.token ?? '').health();

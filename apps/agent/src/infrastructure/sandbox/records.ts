@@ -210,9 +210,14 @@ export class WorkspaceLocks {
     };
   }
 
+  /** Someone holds or waits for the workspace's lock. */
+  held(workspaceId: string): boolean {
+    return this.tails.has(workspaceId);
+  }
+
   /** The release function, or null when the workspace is busy. */
   tryLock(workspaceId: string): (() => void) | null {
-    if (this.tails.has(workspaceId)) return null;
+    if (this.held(workspaceId)) return null;
     let release!: () => void;
     const tail = new Promise<void>((resolve) => (release = resolve));
     this.tails.set(workspaceId, tail);

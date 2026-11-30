@@ -219,7 +219,11 @@ only) or **closed** (neither):
   until the pod is Ready, the daemon healthy with the same protocol, and its
   start work settled.
 - **Suspend** deletes the pod and keeps the claim: after
-  `SANDBOX_IDLE_TTL_SECONDS` without a step, or when a user cancels.
+  `SANDBOX_IDLE_TTL_SECONDS` without a step, or when a user cancels. At
+  `SANDBOX_MAX_PARKED` it first closes the least recently used parked
+  sandbox; when every parked one is busy it waits up to
+  `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
+  sweep can suspend it.
 - **Close** deletes the pod, then the claim, and waits until both are gone:
   when the task is complete, after `SANDBOX_PARK_TTL_DAYS`, by the parked
   limit, or before workspace retention deletes the workspace.

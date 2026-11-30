@@ -434,6 +434,28 @@ the first create and kept until close.
   slot before it deletes the pod (until it ends; with only suspends in
   flight over the limit, it waits for them and then closes the least
   recently used), so concurrent workspaces can't both take the last slot.
+- **Parked admission** (review B1-R2-03): a parked slot is reserved only
+  once the parked claims (suspended records, also while being closed, and
+  interrupted suspends; a resume in flight counts as running) plus the
+  suspends in flight leave room after the closes actually done. A busy
+  parked sandbox is never closed, and nothing more is closed while another
+  close of a parked sandbox runs. If no parked sandbox can be closed, a
+  suspend waits up to `SANDBOX_READY_TIMEOUT_SECONDS` (a busy parked
+  sandbox is usually being resumed or closed) and then **stays hot**: it
+  fails with `busy`, the record unchanged, and the idle sweep suspends it
+  later. Decision, from section 8b: the parked limit closes the _least_
+  recently used parked sandbox, and the suspending one is the most recently
+  used, so closing it instead would invert the rule; a cancel suspends so
+  that a "try again" resumes warm (decision 85), which closing would lose;
+  and a hot sandbox keeps the claims within `SANDBOX_MAX +
+SANDBOX_MAX_PARKED` (its claim counts under `SANDBOX_MAX`, and the pod's
+  4 h deadline bounds the hot period). The idle sweep doesn't wait: it
+  takes the longest idle first, locks it and checks it is still idle before
+  it closes anything for it, and without room leaves it hot until its next
+  pass. A hot pod past its idle TTL found on start is parked the same way.
+  A loss that leaves a kept claim (a failed acquire, a dead pod) is marked
+  suspended without this admission, as section 8b requires; the periodic
+  parked-limit pass closes any excess.
 - **Serialization:** one lifecycle lock per workspace covers acquire, suspend
   and close; a run holds it for its whole duration. Sweepers only try-lock and
   skip a busy workspace.
