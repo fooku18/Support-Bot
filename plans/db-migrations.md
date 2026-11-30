@@ -273,9 +273,11 @@ settings runtime grants after `provision-postgres`.
 
 **Contract migrations already due.** Drop `run_limits` (settings,
 `0002-drop-run-limits`) and `native_agents.exports` (`0002-drop-exports`).
-`blocked_members` (retired in #79, after this plan was written) is not in the
-baseline but stays in existing stores: the image deployed today still reads
-it, so its drop waits for the release after #79. `native_agents.publications` waits for B3: if B3's
+`blocked_members` and `channel_users` (retired in #79 and earlier) and
+`installations.status`/`last_seen_at` (retired in #83) go in
+`0007-drop-retired-access-columns`. It may ship only once an image without
+readers of them (`927aa3f`, MR !49) runs on staging, so the rollback target
+never reads them. `native_agents.publications` waits for B3: if B3's
 shape differs from the orphan table, B3's migration drops and recreates it; if
 it matches, B3 adopts it.
 
@@ -412,9 +414,9 @@ are gone).
 
 ## Open items
 
-- [ ] **Drop `blocked_members`, `installations.status` and `last_seen_at`.**
-      A settings migration in the first release after #79 and #83 are
-      deployed.
+- [x] **Drop `blocked_members`, `channel_users`, `installations.status` and
+      `last_seen_at`.** `0007-drop-retired-access-columns`, to deploy after
+      `927aa3f` (!49) runs on staging.
 - [x] **Option.** A with umzug as the runner (2026-11-30).
 - [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
       asks to remove migration code. The operator and the upstream owner

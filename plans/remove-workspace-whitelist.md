@@ -107,5 +107,8 @@ picks it up through its digest-bump MR.
 ## Open items
 
 - [ ] Verification and rollout record
-- [ ] Contract step: drop `status` and `last_seen_at`, make `bot_token_enc`
-      `NOT NULL` (after this has run in production; with #80's migrations)
+- [x] Contract step: drop `status` and `last_seen_at` (settings migration
+      `0007-drop-retired-access-columns`).
+- [ ] Make `bot_token_enc` `NOT NULL`: a later migration, after checking that
+      no stored installation lacks a token (`SET NOT NULL` fails the
+      migration otherwise).
