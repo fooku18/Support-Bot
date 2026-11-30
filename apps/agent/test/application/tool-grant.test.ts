@@ -7,7 +7,7 @@ import { channelToolGranted } from '../../src/application/tool-grant.js';
 const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' };
 const INSTANCE = 'ti_1150000000000009';
 
-function config({ assigned = true, enabled = true, blocked = false, channel = true } = {}) {
+function config({ assigned = true, enabled = true, channel = true } = {}) {
   return deriveCoordinatorConfig(
     compileDocument(1, {
       installations: [
@@ -21,7 +21,6 @@ function config({ assigned = true, enabled = true, blocked = false, channel = tr
         },
       ],
       channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: channel }],
-      blockedMembers: blocked ? [identity] : [],
       toolInstances: [
         {
           id: INSTANCE,
@@ -53,6 +52,6 @@ it('grants a kind only to an allowed actor of a channel with a ready assignment'
   expect(channelToolGranted(config(), { ...identity, channelId: 'COTHER' }, 'codeMode')).toBe(
     false,
   );
-  for (const denied of [{ assigned: false }, { enabled: false }, { blocked: true }])
+  for (const denied of [{ assigned: false }, { enabled: false }, { channel: false }])
     expect(channelToolGranted(config(denied), identity, 'codeMode')).toBe(false);
 });

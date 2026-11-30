@@ -79,7 +79,6 @@ import {
   loginPage,
   messagePage,
   overviewPage,
-  blockedMembersPage,
   tokensPage,
   toolsPage,
   workspacesPage,
@@ -95,7 +94,6 @@ const TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
-const USER_ID_ERROR = 'use an exact Slack user ID starting with U or W';
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
 /**
  * Who may read which credentials. All internal callers share
@@ -1070,36 +1068,6 @@ export function createApp(deps: AppDeps): AdminApp {
         });
         return;
       }
-      case 'GET /installations/:id/channels/:id/blocked-members': {
-        const teamId = (await requireTeam(parts[1] as string)).teamId;
-        json(res, 200, {
-          blockedMembers: await store.listBlockedMembers(teamId, parts[3] as string),
-        });
-        return;
-      }
-      case 'PUT /installations/:id/channels/:id/blocked-members/:id':
-      case 'DELETE /installations/:id/channels/:id/blocked-members/:id': {
-        const teamId = (await requireTeam(parts[1] as string)).teamId;
-        const [channelId, userId] = [parts[3] as string, parts[5] as string];
-        if (!CHANNEL_ID.test(channelId)) throw new HttpError(400, 'invalid channel ID');
-        if (!USER_ID.test(userId)) throw new HttpError(400, USER_ID_ERROR);
-        let document;
-        if (req.method === 'DELETE') {
-          document = await store.unblockMember(actor, { teamId, channelId, userId });
-        } else {
-          const displayName = req.body.displayName ?? '';
-          if (typeof displayName !== 'string')
-            throw new HttpError(400, 'displayName must be a string');
-          document = await store.blockMember(actor, {
-            teamId,
-            channelId,
-            userId,
-            displayName: displayName.slice(0, 128),
-          });
-        }
-        json(res, 200, { configVersion: document.version, hash: document.hash });
-        return;
-      }
       case 'GET /audit': {
         const limit = Math.min(Math.max(Number(req.query.get('limit') ?? 100) || 100, 1), 1000);
         json(res, 200, { entries: await store.listAudit(limit) });
@@ -1197,7 +1165,7 @@ export function createApp(deps: AppDeps): AdminApp {
           group: 'Channels',
           label: `#${row.name || row.channelId}`,
           sub: names.get(row.teamId)!,
-          href: `/workspaces/${row.teamId}/channels/${row.channelId}/blocked-members`,
+          href: `/workspaces/${row.teamId}/channels/${row.channelId}/tools`,
         })),
     ];
   };
@@ -1280,7 +1248,6 @@ export function createApp(deps: AppDeps): AdminApp {
             installation,
             await store.listChannels(teamId),
             live,
-            blockedCounts(await store.listBlockedMembers(teamId)),
           ),
         );
         return;
@@ -1486,7 +1453,6 @@ export function createApp(deps: AppDeps): AdminApp {
       }
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
         const channelsPath = `/workspaces/${teamId}/channels`;
-        const blockedPath = `${channelsPath}/${channelId}/blocked-members`;
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
@@ -1495,64 +1461,6 @@ export function createApp(deps: AppDeps): AdminApp {
             'ok',
             `Channel ${enabled ? 'enabled' : 'disabled'} (config v${(await store.currentDocument())?.version}).`,
           );
-          return;
-        }
-        const channel = await store.channel(teamId, channelId);
-        if (channel === null) throw new HttpError(404, 'unknown channel');
-        if (req.method === 'GET' && parts[4] === 'blocked-members' && parts.length === 5) {
-          const botToken = await store.botToken(teamId);
-          const users =
-            botToken === null
-              ? { rows: [], fetchedAt: null, error: null }
-              : await directory.users(teamId, botToken, req.query.get('refresh') === '1');
-          htmlPage(
-            res,
-            blockedMembersPage(
-              await pageContext(session),
-              installation,
-              channel,
-              await store.listBlockedMembers(teamId, channelId),
-              users,
-            ),
-          );
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'blocked-members' && parts.length === 5) {
-          const userId = String(req.body.userId ?? '').trim();
-          if (!USER_ID.test(userId)) throw new HttpError(400, USER_ID_ERROR);
-          let displayName = '';
-          const botToken = await store.botToken(teamId);
-          if (botToken !== null) {
-            let user = directory.cachedUser(teamId, botToken, userId);
-            if (user === null) {
-              try {
-                user = await slack.user(botToken, userId);
-                // Exact IDs can be blocked even when absent from the directory.
-              } catch {
-                // Slack is unavailable: the person is still added, without a name.
-              }
-            }
-            displayName = user?.name ?? '';
-          }
-          const document = await store.blockMember(actor, {
-            teamId,
-            channelId,
-            userId,
-            displayName,
-          });
-          back(blockedPath, 'ok', `Blocked (config v${document.version}).`);
-          return;
-        }
-        if (
-          req.method === 'POST' &&
-          parts[4] === 'blocked-members' &&
-          parts[6] === 'unblock' &&
-          parts.length === 7
-        ) {
-          const userId = parts[5] as string;
-          if (!USER_ID.test(userId)) throw new HttpError(400, USER_ID_ERROR);
-          const document = await store.unblockMember(actor, { teamId, channelId, userId });
-          back(blockedPath, 'ok', `Unblocked (config v${document.version}).`);
           return;
         }
       }
@@ -1945,11 +1853,4 @@ function credentialFromForm(kind: ToolKind, body: Record<string, unknown>): unkn
   }
   const credential = String(body.credential ?? '').trim();
   return credential === '' ? undefined : credential;
-}
-
-function blockedCounts(people: Array<{ channelId: string }>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const person of people)
-    counts.set(person.channelId, (counts.get(person.channelId) ?? 0) + 1);
-  return counts;
 }

@@ -232,104 +232,67 @@ describe('admin store channel settings', () => {
   });
 });
 
-describe('admin store channel blocklist', () => {
+describe('admin store channel access', () => {
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('leaves an old channel_users table behind: its people are neither read nor bound', async () => {
+  it('leaves old people tables behind: their rows are neither read nor bound', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
     dirs.push(dir);
     const file = path.join(dir, 'admin.sqlite');
     const old = new DatabaseSync(file);
-    old.exec(`CREATE TABLE channel_users (
-      team_id TEXT NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
-      display_name TEXT NOT NULL DEFAULT '',
-      updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
-      INSERT INTO channel_users VALUES ('T0TEAM1', 'C0CHAN1', 'U0OLD', 'Old', 0);`);
+    for (const table of ['channel_users', 'blocked_members'])
+      old.exec(`CREATE TABLE ${table} (
+        team_id TEXT NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
+        INSERT INTO ${table} VALUES ('T0TEAM1', 'C0CHAN1', 'U0OLD', 'Old', 0);`);
     old.close();
 
     const store = await AdminStore.open({ path: file }, KEY);
     await configure(store);
-    expect(await store.listBlockedMembers()).toEqual([]);
-    const empty = (await store.currentDocument())!.authorizationPolicy as { bindings: unknown[] };
-    expect(empty.bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], users: ['*'], roles: ['user'] },
-    ]);
-    await store.blockMember('test', {
-      teamId: 'T0TEAM1',
-      channelId: 'C0CHAN1',
-      userId: 'U0NEW',
-      displayName: 'New',
-    });
     const policy = (await store.currentDocument())!.authorizationPolicy;
     expect(policy.bindings).toEqual([
       { workspace: 'T0TEAM1', channels: ['C0CHAN1'], users: ['*'], roles: ['user'] },
     ]);
+    expect(Object.keys(policy)).not.toContain('blocked');
     expect(JSON.stringify(policy)).not.toContain('U0OLD');
-    expect(await store.all('SELECT user_id FROM channel_users')).toEqual([{ user_id: 'U0OLD' }]);
+    await store.deleteInstallation('test', 'T0TEAM1');
+    for (const table of ['channel_users', 'blocked_members'])
+      expect(await store.all(`SELECT user_id FROM ${table}`)).toEqual([{ user_id: 'U0OLD' }]);
     const version = (await store.currentDocument())!.version;
     await store.close();
     const reopened = await AdminStore.open({ path: file }, KEY);
-    expect((await reopened.listBlockedMembers()).map((row) => row.userId)).toEqual(['U0NEW']);
     expect((await reopened.currentDocument())!.version).toBe(version);
     await reopened.close();
   });
 
-  it('keeps repeated block/unblock content idempotent and rolls back an oversized mutation', async () => {
+  it('rolls back a mutation the agent could not load', async () => {
     const store = await AdminStore.open({ path: ':memory:' }, KEY);
     await configure(store);
-    const identity = {
-      teamId: 'T0TEAM1',
-      channelId: 'C0CHAN1',
-      userId: 'WEXTERNAL',
-      displayName: '',
-    };
-    const blocked = await store.blockMember('test', identity);
-    expect((await store.blockMember('test', identity)).version).toBe(blocked.version);
-    const unblocked = await store.unblockMember('test', identity);
-    expect((await store.unblockMember('test', identity)).version).toBe(unblocked.version);
-    // Fill synthetic rows directly to reach the parser's explicit count boundary.
-    for (let i = 0; i < 1024; i++)
+    // Fill synthetic rows directly to reach the parser's binding boundary.
+    for (let i = 2; i <= 256; i++)
       await store.run(
-        'INSERT INTO blocked_members VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO channels (team_id, channel_id, name, is_private, enabled, bot_member, updated_at) VALUES (?, ?, ?, 0, 1, 1, 0)',
         'T0TEAM1',
-        'C0CHAN1',
-        `U${i}`,
-        '',
-        0,
+        `C${String(i).padStart(6, '0')}`,
+        `c${i}`,
       );
     const before = (await store.currentDocument())!.version;
-    await expect(store.blockMember('test', identity)).rejects.toThrow();
-    expect(await store.listBlockedMembers()).toHaveLength(1024);
-    expect((await store.listBlockedMembers()).some((row) => row.userId === 'WEXTERNAL')).toBe(
-      false,
-    );
-    expect((await store.currentDocument())!.version).toBe(before);
-    await store.close();
-  });
-
-  it('refuses people for an unknown channel and removes them on workspace removal', async () => {
-    const store = await AdminStore.open({ path: ':memory:' }, KEY);
-    await configure(store);
     await expect(
-      store.blockMember('test', {
+      store.setChannel('test', {
         teamId: 'T0TEAM1',
-        channelId: 'C0UNKNOWN',
-        userId: 'U0ALICE',
-        displayName: '',
+        channelId: 'C0EXTRA',
+        name: 'extra',
+        isPrivate: false,
+        botMember: true,
+        enabled: true,
       }),
-    ).rejects.toThrow(/before blocking members/);
-    await store.blockMember('test', {
-      teamId: 'T0TEAM1',
-      channelId: 'C0CHAN1',
-      userId: 'U0ALICE',
-      displayName: '',
-    });
-    // A fresh store has no members table; removal touches blocked_members only.
-    await store.deleteInstallation('test', 'T0TEAM1');
-    expect(await store.listBlockedMembers()).toEqual([]);
+    ).rejects.toThrow();
+    expect(await store.channel('T0TEAM1', 'C0EXTRA')).toBeNull();
+    expect((await store.currentDocument())!.version).toBe(before);
     await store.close();
   });
 });

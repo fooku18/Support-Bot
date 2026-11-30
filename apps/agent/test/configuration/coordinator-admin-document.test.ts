@@ -17,7 +17,6 @@ function document() {
       },
     ],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-    blockedMembers: [{ teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UBLOCKED' }],
     modelAssignments: [{ teamId: 'TTEAM', channelId: 'CCHAN', modelKey: 'small' }],
     promptAssignments: [
       { teamId: 'TTEAM', channelId: 'CCHAN', text: 'Exact channel instructions' },
@@ -133,7 +132,7 @@ it('refuses a document from the previous compiler that still carries runLimits',
 });
 
 it('accepts the real empty-admin deny-all document without inventing grants', () => {
-  const source = compileDocument(1, { installations: [], channels: [], blockedMembers: [] });
+  const source = compileDocument(1, { installations: [], channels: [] });
   const parsed = parseCoordinatorAdminDocument(source);
   expect(parsed.document).toEqual(source);
   expect(parsed.trustedEditSenders).toEqual([]);

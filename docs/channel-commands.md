@@ -25,8 +25,7 @@ Commands follow the same access as answers. On invocation, opening an
 editor and saving, the settings service checks that the requester is a
 current member of the Slack channel, that the workspace is enabled and
 paired, that the channel is enabled, and that the compiled authorization
-policy lets the requester start a task there, so a member on the channel's
-**Blocked members** list is refused. The internal service credential
+policy lets the requester start a task there. The internal service credential
 authenticates the controller; it does not replace these checks.
 
 ## Configure

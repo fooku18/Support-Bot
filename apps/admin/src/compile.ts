@@ -1,7 +1,7 @@
 /**
  * Compiles the admin tables into the configuration document the agent and the
  * adapter pull (D9). The v2 authorization policy uses enabled-channel grants
- * and exact blocked identities (support-agent-app/src/authorization-policy.ts). The second section, `toolAssignments`,
+ * (support-agent-app/src/authorization-policy.ts). The second section, `toolAssignments`,
  * lists per enabled channel the assigned tool instances with their non-secret
  * settings and readiness, its effective model key and its effective system
  * prompt. Bot tokens and tool credentials never enter the document.
@@ -49,13 +49,6 @@ export interface ChannelRow {
   teamId: string;
   channelId: string;
   enabled: boolean;
-}
-
-/** An exact blocked identity, retained even while its channel is disabled. */
-export interface BlockedMemberRow {
-  teamId: string;
-  channelId: string;
-  userId: string;
 }
 
 export interface CompiledInstallation {
@@ -124,7 +117,6 @@ export interface PromptAssignmentRow {
 export interface CompileRows {
   installations: InstallationRow[];
   channels: ChannelRow[];
-  blockedMembers: BlockedMemberRow[];
   toolInstances?: ToolInstanceRow[];
   toolStatuses?: ToolStatusRow[];
   channelTools?: ChannelToolRow[];
@@ -353,17 +345,6 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     ]),
   );
 
-  const blocked = rows.blockedMembers
-    .map((member) => ({
-      workspace: member.teamId,
-      channel: member.channelId,
-      user: member.userId,
-    }))
-    .sort((a, b) =>
-      `${a.workspace}/${a.channel}/${a.user}`.localeCompare(
-        `${b.workspace}/${b.channel}/${b.user}`,
-      ),
-    );
   const bindings: Array<Record<string, unknown>> = [];
   const roles: Record<string, Record<string, unknown>> = { [BASE_ROLE]: policyRole([]) };
   const bindRole = (key: string): string => {
@@ -394,7 +375,6 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   );
   const authorizationPolicy = {
     version: 2,
-    blocked,
     policyId: `admin-v${version}`,
     defaults: { decision: 'deny' },
     roles: sortedRoles,

@@ -8,7 +8,6 @@ import {
 const policy = (tool = 'atlassian'): string =>
   JSON.stringify({
     version: 2,
-    blocked: [],
     policyId: `policy-${tool}`,
     defaults: { decision: 'deny' },
     roles: {
@@ -103,7 +102,6 @@ describe('authorization policy', () => {
         parseAuthorizationPolicy(
           JSON.stringify({
             version: 2,
-            blocked: [],
             policyId: 'removed',
             defaults: { decision: 'deny' },
             roles: {
@@ -120,7 +118,6 @@ describe('authorization policy', () => {
       parseAuthorizationPolicy(
         JSON.stringify({
           version: 2,
-          blocked: [],
           policyId: 'removed-type',
           defaults: { decision: 'deny' },
           roles: {
@@ -139,7 +136,6 @@ describe('authorization policy', () => {
       parseAuthorizationPolicy(
         JSON.stringify({
           version: 2,
-          blocked: [],
           policyId: 'unsafe',
           defaults: { decision: 'allow' },
           roles: {},
@@ -152,7 +148,6 @@ describe('authorization policy', () => {
       parseAuthorizationPolicy(
         JSON.stringify({
           version: 2,
-          blocked: [],
           policyId: 'bad-resource',
           defaults: { decision: 'deny' },
           roles: {
@@ -177,43 +172,15 @@ describe('authorization policy', () => {
   });
 });
 
-it('exact blocks defeat wildcard and overlapping grants for every action and resource', () => {
-  const source = JSON.parse(policy());
-  source.bindings.push({ workspace: '*', channels: ['*'], users: ['*'], roles: ['collaborator'] });
-  source.blocked = [{ workspace: 'T0WORKSPACE1', channel: 'C0ALLOWED1', user: 'W0EXTERNAL' }];
-  const parsed = parseAuthorizationPolicy(JSON.stringify(source));
-  for (const action of ['task.start', 'task.steer', 'task.cancel', 'tool.use'] as const) {
-    const request = {
-      workspace: 'T0WORKSPACE1',
-      channel: 'C0ALLOWED1',
-      user: 'W0EXTERNAL',
-      action,
-      ...(action === 'tool.use' ? { resourceType: 'tool' as const, resourceId: 'atlassian' } : {}),
-    };
-    expect(evaluateAuthorization(parsed, request)).toMatchObject({
-      allowed: false,
-      reason: 'blocked',
-    });
-    expect(evaluateAuthorization(parsed, { ...request, channel: 'C0OTHER' }).allowed).toBe(true);
-    expect(evaluateAuthorization(parsed, { ...request, workspace: 'T0OTHER' }).allowed).toBe(true);
-    expect(evaluateAuthorization(parsed, { ...request, user: 'U0NEW' }).allowed).toBe(true);
-  }
-});
-
-it('rejects old schemas, missing/oversize blocks and non-exact denial scopes', () => {
+it('rejects old schemas and the retired blocked list', () => {
   const source = JSON.parse(policy());
   for (const change of [
     { version: 1 },
-    { blocked: undefined },
-    { blocked: [{ workspace: '*', channel: 'C1', user: 'U1' }] },
-    {
-      blocked: Array.from({ length: 1025 }, (_, i) => ({
-        workspace: 'T1',
-        channel: 'C1',
-        user: `U${i}`,
-      })),
-    },
+    { blocked: [] },
+    { blocked: [{ workspace: 'T1', channel: 'C1', user: 'U1' }] },
   ]) {
-    expect(() => parseAuthorizationPolicy(JSON.stringify({ ...source, ...change }))).toThrow();
+    expect(() => parseAuthorizationPolicy(JSON.stringify({ ...source, ...change }))).toThrow(
+      AuthorizationPolicyError,
+    );
   }
 });

@@ -81,7 +81,6 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
       },
     ],
     channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
-    blockedMembers: [],
     toolInstances: kinds.map((kind) => instance(ids[kind], kind)),
     toolStatuses: kinds.map((kind) => ({
       instanceId: ids[kind],

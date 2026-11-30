@@ -294,10 +294,10 @@ export async function discoveryScenario(c: any) {
     // Restore only the trusted fixture instruction, never mutate retained rows.
     c.restoreInstructions();
     await check('cold-native-resume-current-authority-once-and-context-loaded-read', async () => {
-      c.setBlocked(true);
+      c.setRevoked(true);
       await assert.rejects(resume(saved.result));
       assert.equal(c.calls(), 0);
-      c.setBlocked(false);
+      c.setRevoked(false);
       mode('read');
       await resume(saved.result);
       const result = await service.result(saved.result.runId, 'UOWNER', saved.result.owner);

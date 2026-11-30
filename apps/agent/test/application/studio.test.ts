@@ -32,7 +32,6 @@ describe('fixed test Studio ingress', () => {
             },
           ],
           channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-          blockedMembers: [],
           toolInstances: [],
           channelTools: [],
         }),
@@ -121,7 +120,6 @@ describe('fixed test Studio ingress', () => {
           },
         ],
         channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        blockedMembers: [],
         toolInstances: [
           {
             id: instance,

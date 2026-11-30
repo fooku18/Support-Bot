@@ -10,8 +10,8 @@ permissions.
 1. Pair the workspace through **Workspaces → Add to Slack** and whitelist
    the installation. See [Slack app setup](slack-app-setup.md).
 2. Invite the bot to the channels it should serve and enable those channels
-   in the settings service. Configure an optional blocklist of exact Slack
-   user IDs. The app checks current Slack channel membership as well as the
+   in the settings service. Every member of an enabled channel may use the
+   bot there. The app checks current Slack channel membership as well as the
    application policy.
 3. Assign ready workspace tool instances to the channels that need them.
 
