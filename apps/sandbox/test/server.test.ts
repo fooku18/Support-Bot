@@ -259,7 +259,7 @@ describe('start and stop', () => {
     });
   });
 
-  it('runs commands through bash -lc and reports their exit', async () => {
+  it('runs commands through bash -c and reports their exit', async () => {
     const daemon = await harness().start();
     const done = await run(daemon, { command: 'echo out; echo err >&2; exit 3' });
     expect(done.output).toContain('out\n');

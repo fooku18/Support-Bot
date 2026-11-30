@@ -19,6 +19,7 @@ try {
     runAs: commandIdentity(process.getuid?.() ?? -1),
     host: '0.0.0.0',
     registryConfig: REGISTRY_CONFIG,
+    shimDir: '/usr/local/lib/sandbox/bin',
     docker: {
       binary: 'dockerd',
       cli: '/usr/bin/docker',

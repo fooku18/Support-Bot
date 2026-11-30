@@ -3,7 +3,7 @@ import { proxyVariables, type ProxySettings } from './settings.js';
 
 /** What every command's environment is built from. */
 export interface CommandEnvironment {
-  /** `PATH`: the daemon's own, after the directories the daemon puts first. */
+  /** `PATH`: the docker shim's directory first, then the daemon's own. */
   path: string;
   home: string;
   tmp: string;

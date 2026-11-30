@@ -164,6 +164,7 @@ export function harness(scenario = 'ok'): Harness {
       runAs: null,
       host: '127.0.0.1',
       registryConfig: path.join(root, 'registry', 'config.json'),
+      shimDir: path.join(root, 'shim'),
       docker: {
         binary: dockerd,
         cli: dockerCli,

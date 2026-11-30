@@ -6,6 +6,7 @@ import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
 import { writeDockerConfig } from './docker/registry.js';
+import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
 import { DockerStore } from './docker/store.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
@@ -29,6 +30,8 @@ export interface DaemonOptions {
   host: string;
   /** The mounted registry configuration (`/etc/sandbox/docker/config.json`). */
   registryConfig: string;
+  /** Where the command shim `docker` is written; first in every command's `PATH`. */
+  shimDir: string;
   docker: {
     /** dockerd. */
     binary: string;
@@ -74,9 +77,10 @@ export interface Daemon {
 }
 
 /**
- * The start sequence: workspace directories, the Docker configuration, the
- * git dependency configuration, dockerd (ready before anything listens),
- * then the server, then the background work (digests).
+ * The start sequence: workspace directories, the Docker configuration and
+ * command shim, the git dependency configuration, dockerd and its store
+ * (ready before anything listens), then the server, then the background
+ * work (digests, the sentinel watch, an aside root's delete).
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const { settings, runAs, log } = options;
@@ -93,8 +97,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     proxy: settings.proxy,
     runAs,
   });
+  writeDockerShim({
+    dir: options.shimDir,
+    realDocker: options.docker.cli,
+    gitDeps: layout.gitDeps,
+    gitConfig: layout.gitConfig,
+  });
   const environment: CommandEnvironment = {
-    path: settings.path,
+    path: `${options.shimDir}:${settings.path}`,
     home: layout.home,
     tmp: layout.tmp,
     gitConfig: layout.gitConfig,

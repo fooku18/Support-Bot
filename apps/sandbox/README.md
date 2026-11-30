@@ -92,9 +92,11 @@ an unchanged file a `stat`. After a start over an existing claim the daemon
 listens first and computes the digests in the background; until then
 `digestsPending` is true and every digest null.
 
-**Commands** run with `bash -lc` in a process group of their own (no
+**Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root
-and as the current user otherwise. The environment is fixed: `PATH`, `HOME`,
+and as the current user otherwise. It is not a login shell: no profile is
+read (`/etc/profile` would reset `PATH`), so `PATH` is exactly the shim
+directory (below) followed by the daemon's own. The environment is fixed: `PATH`, `HOME`,
 `TMPDIR`, `LANG=C.UTF-8`, the proxy variables in both spellings with
 `NODE_USE_ENV_PROXY=1`, `GIT_CONFIG_GLOBAL`, `DOCKER_CONFIG`, plus the request's
 `env` (no fixed or `SANDBOX_` name). `noProxy: true` leaves the proxy variables
@@ -231,14 +233,53 @@ says `running` until the aside root's delete has ended (removed or
 `deleteFailed`), then `ok: true`. `dockerStateReset` and `volumesReset` in
 `GET /v1/workspace` describe this start or the last reset.
 
-**For the image package.** The tar holds one image, tagged
-`support-agent/sentinel:1` (`SENTINEL_IMAGE` in `protocol.ts`) with the label
-`support-agent/sentinel=1` (`SENTINEL_LABEL`), whose entrypoint is one static
-binary that blocks until `SIGTERM` or `SIGINT` and exits 0 at once with
-`--exit` (`sandbox-check` runs `docker run --rm support-agent/sentinel:1
---exit`). It is PID 1 of its container, which ignores signals it has no
-handler for, so it installs one for both (otherwise `docker stop` waits for
-its timeout and kills it). A way to build it in `deploy/Dockerfile`:
+### The docker shim
+
+At every start the daemon writes `/usr/local/lib/sandbox/bin/docker` (root,
+0755), and every command's `PATH` starts with that directory. The shim
+execs the real CLI (`/usr/bin/docker`) and rewrites only these calls (after
+the CLI's global options such as `--context` or `-H`):
+
+- `run`, `create`, `container run`, `container create`: adds `--network
+host` (bridge networks have no outbound access under gVisor), `--mount
+type=bind,source=/workspace/.git-deps,target=/workspace/.git-deps,readonly`,
+  `-e GIT_CONFIG_GLOBAL=/workspace/.git-deps/gitconfig` and `-e
+GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=5` (port 22 is
+  dropped, so an SSH dependency that wasn't provided fails at once instead
+  of hanging);
+- `build`, `image build`, `builder build`, `buildx build`: adds `--network
+host`.
+
+The added options come right after the command, ahead of the call's own,
+so an explicit `-e GIT_SSH_COMMAND=…` given by the call wins. An explicit
+`--network`, `--network=…`, `--net` or `--net=…` keeps the call's network:
+for `run` and `create` it counts only among the options before the image (the
+container's own arguments don't), for `build` anywhere. Compose talks to the
+API itself and gets host networking from its generated override (B2).
+
+`SIGTERM` or `SIGINT` stops the running commands, then `dockerd` (bounded at
+20 s), writes `/workspace/.sandbox/clean-stop` if `dockerd` stopped by itself,
+and exits 0. The next start removes the marker and logs whether the previous
+stop was clean.
+
+### For the image package
+
+| Path                                    | What                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------- |
+| `/usr/local/share/sandbox/sentinel.tar` | The sentinel image tar (`SANDBOX_SENTINEL_TAR` overrides it)                     |
+| `/usr/bin/docker`                       | The real Docker CLI (with the Compose and buildx plugins)                        |
+| `/usr/local/lib/sandbox/bin`            | Created by the daemon (root, writable image layer); holds the generated shim     |
+| `/dev/termination-log`                  | The termination message (Kubernetes' default `terminationMessagePath`)           |
+| `umount`, `ip`, `bash`                  | util-linux's `umount -l`, iproute2's `ip link delete docker0`, the command shell |
+
+The sentinel tar holds one image, tagged `support-agent/sentinel:1`
+(`SENTINEL_IMAGE` in `protocol.ts`) with the label `support-agent/sentinel=1`
+(`SENTINEL_LABEL`), whose entrypoint is one static binary that blocks until
+`SIGTERM` or `SIGINT` and exits 0 at once with `--exit` (`sandbox-check` runs
+`docker run --rm support-agent/sentinel:1 --exit`). It is PID 1 of its
+container, which ignores signals it has no handler for, so it installs one
+for both (otherwise `docker stop` waits for its timeout and kills it). A way
+to build it in `deploy/Dockerfile`:
 
 1. a stage from a pinned C toolchain compiles, with `-static -Os`,
    `static void bye(int s) { _exit(0); }` and
@@ -253,18 +294,56 @@ its timeout and kills it). A way to build it in `deploy/Dockerfile`:
    packed with `tar`; `jq` and `sha256sum` are enough;
 3. the `sandbox` target copies it to `/usr/local/share/sandbox/sentinel.tar`.
 
-The contract test should load it into a throwaway dockerd and run it with
-`--exit` (exit 0) and without (still running after a second, stopped within
-a second by `docker stop`).
-
-`SIGTERM` or `SIGINT` stops the running commands, then `dockerd` (bounded at
-20 s), writes `/workspace/.sandbox/clean-stop` if `dockerd` stopped by itself,
-and exits 0. The next start removes the marker and logs whether the previous
-stop was clean.
-
 ## Tests
 
 `npm test --workspace @support-agent/sandbox` runs the daemon's HTTP server on
-an ephemeral port with a temporary workspace and a fake `dockerd`. Commands as
-uid 1000, the real `dockerd` and the real screenshot need the image; its
-contract test proves them.
+an ephemeral port with a temporary workspace, a fake `dockerd` with a small
+scripted engine ([`test/fakes/dockerd.mjs`](test/fakes/dockerd.mjs): a JSON
+store in the data root, image faults, start failures, `docker events`) and a
+fake Docker CLI ([`test/fakes/docker.mjs`](test/fakes/docker.mjs)). The reset's
+renames and deletes go through a seam (`ResetFs`) so tests can make them
+fail, stay silent or stop at a kill point.
+
+Commands as uid 1000, the real `dockerd`, the real sentinel and the real
+screenshot need the image; its contract test proves them, under gVisor
+(`runsc --platform=systrap`) unless noted:
+
+1. **Sentinel:** the image's tar loads (tag and label as above); `docker run
+--rm support-agent/sentinel:1 --exit` exits 0; without it the container
+   runs and `docker stop` ends it within a second; after a start,
+   `support-agent-sentinel` is running, survives `docker system prune -af`,
+   and is back within seconds after `docker stop` + `docker system prune
+-af` (the image reloaded) or `docker rm -f`.
+2. **Start, stop, start** on the same volume with an image and a Compose
+   container with `restart: unless-stopped`: the second start reports
+   `networkStateReset: true`, `dockerStateReset: false`,
+   `dockerStoreSuspect: false`; the container and the sentinel run again.
+3. **Truncated `meta.db`**, after a clean stop and after an unclean one
+   (`docker kill` of the sandbox container): truncate containerd's metadata
+   database as the spike did (`truncate -s 0
+/workspace/docker/containerd/daemon/io.containerd.metadata.v1.bolt/meta.db`;
+   confirm the path on the pinned Docker version). The next start reports
+   `dockerStoreSuspect: true` and `dockerStateReset: false`; `POST
+/v1/docker/check` ends with `{"ok": false, "reason": "store-suspect"}`;
+   `POST /v1/docker/reset` then `GET /v1/docker/reset` until `running` is
+   false gives `ok: true`; a named volume written before the damage still has
+   its file; `GET /v1/workspace` shows `dockerStoreSuspect: false`,
+   `dockerReset: null`, and the sentinel runs.
+4. **A real reset with busy mounts:** with a container running, `kill -9`
+   dockerd inside the sandbox (`docker exec <sandbox> pkill -9 dockerd`),
+   then `POST /v1/docker/reset`: it succeeds (leftover containerd and shims
+   killed, overlay mounts lazily unmounted, the rename checked), and the
+   aside root is gone afterwards.
+5. **Termination message:** with a host file mounted at
+   `/dev/termination-log` and an invalid `/etc/docker/daemon.json` mounted
+   read-only (so the start and the reset's fresh start both fail), the
+   container exits 1 without listening, the file says `docker-reset-failed:
+dockerd failed on the fresh root: …`, and `docker-reset.json` stays
+   `requested`; without the broken file the next start finishes the reset
+   before it listens.
+6. **Shim and `PATH`:** as uid 1000, `type -P docker` is
+   `/usr/local/lib/sandbox/bin/docker` although the image's `/etc/profile`
+   sets `PATH`; a plain `docker run` reaches the proxy; `git clone
+git@<host>:<path>.git` inside a `docker run` of an image with git resolves
+   to a provided git dependency; an unprovided SSH URL fails within seconds
+   instead of hanging.

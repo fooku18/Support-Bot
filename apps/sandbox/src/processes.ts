@@ -149,7 +149,7 @@ class ManagedProcess {
 }
 
 /**
- * Commands, start-then-poll: `bash -lc` in a process group of its own
+ * Commands, start-then-poll: `bash -c` in a process group of its own
  * (`setsid`, so no controlling terminal; stdin is `/dev/null` and output a
  * pipe, never a TTY), as the command account, with the fixed environment.
  */
@@ -220,7 +220,8 @@ export class Processes {
     }
     this.evictFinished();
     const id = `p-${randomBytes(8).toString('hex')}`;
-    const child = spawn('bash', ['-lc', command], {
+    // Not a login shell: a profile (`/etc/profile`) would reset PATH and drop the docker shim.
+    const child = spawn('bash', ['-c', command], {
       cwd,
       env: commandEnv(this.deps.environment(), { env, noProxy }),
       detached: true,

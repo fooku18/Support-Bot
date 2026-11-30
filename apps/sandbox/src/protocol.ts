@@ -119,7 +119,11 @@ export interface GitDependencyResult {
  * flight and 503 `stopping` during the shutdown.
  */
 export interface StartProcessRequest {
-  /** Run with `bash -lc` as uid 1000 in its own process group. */
+  /**
+   * Run with `bash -c` (not a login shell: no profile is read, so the fixed
+   * `PATH` with the docker shim first holds) as uid 1000 in its own process
+   * group.
+   */
   command: string;
   /** Relative to `/workspace`; default `/workspace`. */
   cwd?: string;
