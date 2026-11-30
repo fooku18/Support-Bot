@@ -78,6 +78,15 @@ interface Injection {
   body?: (object: Json | undefined) => Json;
 }
 
+interface Hold {
+  method: string;
+  path: RegExp;
+  stage: 'request' | 'response';
+  used: boolean;
+  arrive: () => void;
+  gate: Promise<void>;
+}
+
 export const NAMESPACE = 'sandboxes';
 export const SA_TOKEN = 'synthetic-service-account-token';
 
@@ -99,6 +108,8 @@ export class FakeKube {
   /** Runs before each request is answered (an outside actor racing the provider). */
   beforeRequest: ((method: string, path: string) => void) | undefined;
   private readonly injections: Injection[] = [];
+  private readonly holds: Hold[] = [];
+  private readonly heldResponses = new WeakMap<http.ServerResponse, Promise<void>>();
   private readonly timers: { at: number; run: () => void }[] = [];
   private counter = 0;
   private resourceVersion = 100;
@@ -123,6 +134,20 @@ export class FakeKube {
   /** Answer matching requests with an error (or `body`) `times` times. */
   inject(injection: Omit<Injection, 'times'> & { times?: number }) {
     this.injections.push({ times: 1, ...injection });
+  }
+
+  /**
+   * Holds the next matching request not held yet (holds match in the order
+   * they were set up): `request` before it is processed, `response` after
+   * it (the answer shows the state on arrival and is sent on release).
+   */
+  hold(match: { method: string; path: RegExp; stage: Hold['stage'] }) {
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    this.holds.push({ ...match, used: false, arrive, gate });
+    return { arrived, release };
   }
 
   /** Runs `run` once the fake clock passed `afterMs` from now. */
@@ -353,8 +378,14 @@ export class FakeKube {
   // ---- HTTP ---------------------------------------------------------------------
 
   private send(res: http.ServerResponse, status: number, body: unknown) {
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
+    const text = JSON.stringify(body);
+    const write = () => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(text);
+    };
+    const held = this.heldResponses.get(res);
+    if (held) void held.then(write);
+    else write();
   }
 
   private error(res: http.ServerResponse, status: number, reason: string, message: string) {
@@ -364,7 +395,7 @@ export class FakeKube {
   private handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
+    req.on('end', async () => {
       const text = Buffer.concat(chunks).toString('utf8');
       const body = text ? (JSON.parse(text) as Json) : undefined;
       const url = new URL(req.url ?? '/', 'http://fake');
@@ -375,6 +406,15 @@ export class FakeKube {
         body,
         contentType: req.headers['content-type'],
       });
+      const hold = this.holds.find(
+        (h) => !h.used && h.method === method && h.path.test(url.pathname),
+      );
+      if (hold) {
+        hold.used = true;
+        hold.arrive();
+        if (hold.stage === 'request') await hold.gate;
+        else this.heldResponses.set(res, hold.gate);
+      }
       const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
       this.tokens.push(token);
       if (token !== this.expectedToken) return this.error(res, 401, 'Unauthorized', 'Unauthorized');

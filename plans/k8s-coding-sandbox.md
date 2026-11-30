@@ -426,7 +426,11 @@ the first create and kept until close.
 - **Limits:** `SANDBOX_MAX` counts running pods; beyond it the task answers
   that all sandboxes are busy. Both limits also count the slots other
   workspaces reserved in the process: an acquire reserves a running slot
-  before it creates its claim and pod (until it ends), a suspend a parked
+  before it creates its claim and pod (until it ends; running admissions,
+  each a pod list, a count and the reservation, run one at a time across
+  workspaces, and a pod this process created counts by name until a pod
+  list sent after its create's answer takes over, so a list that missed it
+  never meets its acquire's released reservation: review B1-R2-02), a suspend a parked
   slot before it deletes the pod (until it ends; with only suspends in
   flight over the limit, it waits for them and then closes the least
   recently used), so concurrent workspaces can't both take the last slot.

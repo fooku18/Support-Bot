@@ -115,6 +115,17 @@ export class KubernetesPodsProvider implements SandboxProvider {
    */
   private readonly starting = new Set<string>();
   /**
+   * Pods this process created, by name, with the sequence number of the
+   * create's answer. A pod list sent before that answer may miss the pod,
+   * so admission counts it until a list sent after the answer (which shows
+   * it, or proves it gone) takes over. This lets an acquire give up its
+   * reservation when it ends without a gap.
+   */
+  private readonly created = new Map<string, number>();
+  private sequence = 0;
+  /** The tail of the running admissions (list, count, reserve), one at a time. */
+  private admission: Promise<void> = Promise.resolve();
+  /**
    * Parked slots taken in this process: workspaces suspending now, each with
    * a promise that settles when its suspend ended and the slot was released.
    */
@@ -814,27 +825,42 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   /**
    * Takes a running slot for the workspace before its claim or pod is
-   * created: live own pods plus the other acquires between this check and
-   * their end. The count and the reservation are one synchronous step after
-   * the list, so two acquires can't both take the last slot. `acquire`
-   * releases it when it ends; a pod it created then counts itself.
+   * created: live own pods, the other acquires between this check and their
+   * end, and pods created here that the list may not show yet. Admissions
+   * run one at a time across workspaces (the agent runs one replica), so a
+   * list never overlaps another admission's count and reservation. `acquire`
+   * releases the reservation when it ends; a pod it created is counted from
+   * `created` until a later list shows it.
    */
   private async reserveRunning(record: SandboxRecord) {
-    const pods = await this.kube.listPods(this.ownerLabels);
-    const running = new Set(
-      pods
-        .map(podView)
-        .filter((p) => podIsLive(p) && !p.terminating)
-        .map((p) => p.name),
-    );
-    for (const name of this.starting) running.add(name);
-    running.delete(record.podName);
-    if (running.size >= this.options.limits.max)
-      throw new SandboxError(
-        'busy',
-        `all ${this.options.limits.max} sandboxes are busy; try again when a task finishes`,
+    const previous = this.admission;
+    let done!: () => void;
+    this.admission = new Promise<void>((resolve) => (done = resolve));
+    await previous;
+    try {
+      const listed = ++this.sequence;
+      const pods = await this.kube.listPods(this.ownerLabels);
+      const running = new Set(
+        pods
+          .map(podView)
+          .filter((p) => podIsLive(p) && !p.terminating)
+          .map((p) => p.name),
       );
-    this.starting.add(record.podName);
+      for (const [name, answered] of this.created) {
+        if (answered < listed) this.created.delete(name);
+        else running.add(name);
+      }
+      for (const name of this.starting) running.add(name);
+      running.delete(record.podName);
+      if (running.size >= this.options.limits.max)
+        throw new SandboxError(
+          'busy',
+          `all ${this.options.limits.max} sandboxes are busy; try again when a task finishes`,
+        );
+      this.starting.add(record.podName);
+    } finally {
+      done();
+    }
   }
 
   /** Creates the claim with its last-used annotation; a found own claim is used. */
@@ -920,6 +946,9 @@ export class KubernetesPodsProvider implements SandboxProvider {
         return { record, pod: podView(await this.kube.createPod(body)) };
       } catch (error) {
         if (!(error instanceof KubeApiError) || error.status !== 409) throw error;
+      } finally {
+        // Also after a failure: the pod may exist all the same.
+        this.created.set(record.podName, ++this.sequence);
       }
       const existing = await this.kube.getPod(record.podName);
       if (!existing) continue;

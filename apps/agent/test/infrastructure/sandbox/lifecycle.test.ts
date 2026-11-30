@@ -177,6 +177,42 @@ describe('limits, readiness and the protocol check', () => {
     expect(h.kube.pods.size).toBe(1);
   });
 
+  it('a pod list taken before another acquire created its pod is never combined with that acquire released (B1-R2-02)', async () => {
+    const provider = h.provider({ max: 1 });
+    const firstList = h.kube.hold({ method: 'GET', path: /pods$/, stage: 'response' });
+    const secondList = h.kube.hold({ method: 'GET', path: /pods$/, stage: 'response' });
+    const podCreate = h.kube.hold({ method: 'POST', path: /pods$/, stage: 'request' });
+    const first = provider.acquire(ws(1));
+    await firstList.arrived;
+    firstList.release();
+    const second = provider.acquire(ws(2));
+    // The second acquire's list sees no pod: the first one's create waits.
+    await secondList.arrived;
+    podCreate.release();
+    await first; // ends and gives up its reservation
+    secondList.release(); // the empty list arrives only now
+    await expect(second).rejects.toMatchObject({ kind: 'busy' });
+    expect(h.calls('POST', /pods$/)).toHaveLength(1);
+    expect(h.kube.pods.size).toBe(1);
+    // A later list shows the pod by itself; once it is gone the slot is free.
+    await provider.suspend(ws(1));
+    await provider.acquire(ws(2));
+    expect([...h.kube.pods.keys()]).toEqual([podOf(2)]);
+  });
+
+  it('admission lists pods one acquire at a time', async () => {
+    const provider = h.provider({ max: 2 });
+    const firstList = h.kube.hold({ method: 'GET', path: /pods$/, stage: 'response' });
+    const first = provider.acquire(ws(1));
+    const second = provider.acquire(ws(2));
+    await firstList.arrived;
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(h.calls('GET', /pods$/)).toHaveLength(1);
+    firstList.release();
+    await Promise.all([first, second]);
+    expect(h.calls('GET', /pods$/)).toHaveLength(2);
+  });
+
   it('a running slot is released when its acquire fails', async () => {
     const provider = h.provider({ max: 1 });
     h.kube.inject({ method: 'POST', path: /persistentvolumeclaims$/, status: 403 });
