@@ -31,9 +31,9 @@ export function failureCode(error: unknown): string {
 }
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-export function atMostEvery(ms: number, run: () => Promise<void>, now = () => performance.now()) {
+export function atMostEvery(ms: number, now = () => performance.now()) {
   let last = -Infinity;
-  return async () => {
+  return async (run: () => Promise<void>) => {
     if (now() - last < ms) return;
     await run();
     last = now();

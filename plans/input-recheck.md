@@ -18,16 +18,19 @@ of them Tier 3 `conversations.replies`. With the input limit at 10 files and
 ## Decisions and approach
 
 - `guard` keeps checking cancellation, the owner, authorization, channel
-  policy and tool pins at every dispatch. Only the input recheck is
-  throttled, with `atMostEvery(60_000)` per execution. The first guard of
-  each execution (start, resume, cold resume) checks; a failed check is not
+  policy, tool pins and the policy of every earlier uploader at every
+  dispatch. Only the adapter's `/check` inside `checkInputs` is throttled,
+  with `atMostEvery(60_000)` per execution (an Opus review moved the throttle
+  from the whole `checkInputs` to the remote call). The first guard of each
+  execution (start, resume, cold resume) checks; a failed check is not
   remembered, so the next guard checks again.
 - Unchanged: the explicit `inputs.check` after acquisition, and
   `checkInputs` before delivery, in `result()` and in `inspect()`, which
   always run.
-- Accepted: an input revoked during a run (file deleted, author left the
-  channel) can feed tool calls for up to a minute. Its answer is still
-  refused at delivery.
+- Accepted: an input whose Slack source changes during a run (file deleted,
+  author left the channel) can feed tool calls, and the tool status lines
+  posted to the thread, for up to a minute. Its answer is still refused at
+  delivery.
 - Not done: a batched `/acquire`. Acquisition runs once per file and request;
   the recheck was the repeated cost.
 

@@ -149,7 +149,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const pins = new Map(
       current.tools.filter((t) => t.ready).map((t) => [t.kind as string, JSON.stringify(t)]),
     );
-    const recheckInputs = atMostEvery(INPUT_RECHECK_MS, () => checkInputs(r, signal.signal));
+    const inputSourceCheck = atMostEvery(INPUT_RECHECK_MS);
     const guard = async (capability?: string) => {
       if (signal.signal.aborted) fail('cancelled_no_replay');
       await stopped(r);
@@ -168,7 +168,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).tools.find((t) => t.kind === capability);
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
-      await recheckInputs();
+      await checkInputs(r, signal.signal, inputSourceCheck);
     };
     const { model, instructions } = trusted;
     const reads = createReadServiceTools({
