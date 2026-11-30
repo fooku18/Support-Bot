@@ -10,7 +10,7 @@ const pool = new Pool({
 });
 try {
   await upgradeNativeApplication(pool);
-  console.log('native framework tables upgraded; application tables unchanged');
+  console.log('native framework tables and application migrations upgraded');
 } catch (error) {
   const reason =
     (error as { code?: unknown }).code ?? (error instanceof Error ? error.name : 'unknown');

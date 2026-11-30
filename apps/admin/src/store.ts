@@ -1,7 +1,7 @@
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { ConfigError } from './config.js';
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
+import { awaitSettingsMigrations, migrateSettings } from './migrations.js';
 import {
   compileDocument,
   contentHash,
@@ -158,31 +158,17 @@ export class AdminStore {
     private readonly storeKey: Buffer,
   ) {}
 
-  static async open(config: SettingsDatabaseConfig, storeKey: Buffer): Promise<AdminStore> {
+  static async open(
+    config: SettingsDatabaseConfig,
+    storeKey: Buffer,
+    options: { schemaWaitMs?: number } = {},
+  ): Promise<AdminStore> {
     const database = new SettingsDatabase(config);
     const store = new AdminStore(database, storeKey);
     try {
-      if ('connectionString' in config) {
-        try {
-          await store.all(
-            'SELECT id, route, model, connection, outcome, input_tokens, output_tokens FROM provider_requests LIMIT 0',
-          );
-        } catch (error) {
-          if (
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            (error.code === '42P01' || error.code === '42703' || error.code === '42501')
-          )
-            throw new ConfigError(
-              'Provider request ledger unavailable. Run provision-postgres and grant the settings runtime access to provider_requests.',
-            );
-          throw error;
-        }
-      }
+      if (database.backend === 'sqlite') await migrateSettings(database);
+      else await awaitSettingsMigrations(database, options.schemaWaitMs ?? 0);
       await store.transaction(async () => {
-        await store.removeUnknownToolKinds();
-        await store.dropOptimizelyProjects();
         if ((await store.currentDocument()) === null) {
           // An unconfigured service denies requests until an operator pairs a workspace.
           await store.mutate('system', 'config.initialize', 'config', {}, () => undefined);
@@ -205,61 +191,6 @@ export class AdminStore {
 
   async close(): Promise<void> {
     await this.database.close();
-  }
-
-  private async dropOptimizelyProjects(): Promise<void> {
-    const instances = await this.all(
-      `SELECT id FROM tool_instances WHERE kind = 'optimizely' AND settings_json <> '{}'`,
-    );
-    if (instances.length === 0) return;
-    await this.mutate(
-      'system',
-      'tool.settings.normalize',
-      'tools',
-      { instances: instances.map((row) => String(row.id)).sort(), dropped: ['projects'] },
-      async () => {
-        for (const row of instances)
-          await this.run(
-            `UPDATE tool_instances SET settings_json = '{}' WHERE id = ?`,
-            String(row.id),
-          );
-      },
-    );
-  }
-
-  /** Drops assignments and instances of tool kinds this version no longer has. */
-  private async removeUnknownToolKinds(): Promise<void> {
-    const instances = (await this.all('SELECT id, kind FROM tool_instances')).filter(
-      (row) => !isToolKind(row.kind),
-    );
-    const assignments = (
-      await this.all('SELECT team_id, channel_id, kind FROM channel_tools')
-    ).filter((row) => !isToolKind(row.kind));
-    if (instances.length === 0 && assignments.length === 0) return;
-    await this.mutate(
-      'system',
-      'tool.kind.remove',
-      'tools',
-      {
-        kinds: [...new Set([...instances, ...assignments].map((row) => String(row.kind)))].sort(),
-        instances: instances.map((row) => String(row.id)).sort(),
-        assignments: assignments.length,
-      },
-      async () => {
-        for (const row of assignments)
-          await this.run(
-            'DELETE FROM channel_tools WHERE team_id = ? AND channel_id = ? AND kind = ?',
-            String(row.team_id),
-            String(row.channel_id),
-            String(row.kind),
-          );
-        for (const row of instances) {
-          await this.run('DELETE FROM channel_tools WHERE instance_id = ?', String(row.id));
-          await this.run('DELETE FROM tool_instance_status WHERE instance_id = ?', String(row.id));
-          await this.run('DELETE FROM tool_instances WHERE id = ?', String(row.id));
-        }
-      },
-    );
   }
 
   async all(sql: string, ...params: Array<string | number | null>): Promise<Row[]> {
@@ -590,13 +521,13 @@ export class AdminStore {
             `${TOOL_INSTANCE_SELECT} WHERE t.team_id = ? ORDER BY t.kind, t.label, t.id`,
             teamId,
           );
-    return rows.map(toolInstanceFromRow);
+    return rows.filter((row) => isToolKind(row.kind)).map(toolInstanceFromRow);
   }
 
   async toolInstance(id: string): Promise<ToolInstance | null> {
     if (!TOOL_INSTANCE_ID.test(id)) return null;
     const row = await this.get(`${TOOL_INSTANCE_SELECT} WHERE t.id = ?`, id);
-    return row === undefined ? null : toolInstanceFromRow(row);
+    return row === undefined || !isToolKind(row.kind) ? null : toolInstanceFromRow(row);
   }
 
   async listToolStatuses(): Promise<ToolStatus[]> {
@@ -624,12 +555,14 @@ export class AdminStore {
               teamId,
               channelId,
             );
-    return rows.map((row) => ({
-      teamId: String(row.team_id),
-      channelId: String(row.channel_id),
-      kind: String(row.kind) as ToolKind,
-      instanceId: String(row.instance_id),
-    }));
+    return rows
+      .filter((row) => isToolKind(row.kind))
+      .map((row) => ({
+        teamId: String(row.team_id),
+        channelId: String(row.channel_id),
+        kind: String(row.kind) as ToolKind,
+        instanceId: String(row.instance_id),
+      }));
   }
 
   async createToolInstance(
@@ -1321,7 +1254,7 @@ export class AdminStore {
   async toolSecret(id: string): Promise<{ credential: string; credentialVersion: number } | null> {
     if (!TOOL_INSTANCE_ID.test(id)) return null;
     const row = await this.get(`${TOOL_INSTANCE_SELECT} WHERE t.id = ?`, id);
-    if (row === undefined || row.status !== 'enabled') return null;
+    if (row === undefined || row.status !== 'enabled' || !isToolKind(row.kind)) return null;
     // A Slack instance reads its workspace's bot token (never a stored credential).
     if (row.kind === 'slack') {
       const instance = toolInstanceFromRow(row);

@@ -1,0 +1,218 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
+import { AdminStore } from '../src/store.js';
+
+const KEY = Buffer.alloc(32, 7);
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function file(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-migrations-'));
+  dirs.push(dir);
+  return path.join(dir, 'admin.sqlite');
+}
+
+function preRunnerStore(target: string, seed = ''): void {
+  const db = new DatabaseSync(target);
+  db.exec(baselineSchema('sqlite'));
+  db.exec(`CREATE TABLE run_limits (
+    id INTEGER PRIMARY KEY CHECK (id = 1), limits_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+    INSERT INTO run_limits VALUES (1, '{}', 1);`);
+  db.exec(seed);
+  db.close();
+}
+
+function read<T>(target: string, sql: string): T[] {
+  const db = new DatabaseSync(target, { readOnly: true });
+  try {
+    return db.prepare(sql).all() as T[];
+  } finally {
+    db.close();
+  }
+}
+
+const schema = (target: string) =>
+  read<{ name: string; sql: string }>(
+    target,
+    "SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name <> 'sqlite_sequence' ORDER BY name",
+  );
+const applied = (target: string) =>
+  read<{ id: string; applied_at: number }>(
+    target,
+    'SELECT id, applied_at FROM schema_migrations ORDER BY id',
+  );
+
+describe('settings migrations', () => {
+  it('lists append-only IDs in order', () => {
+    const names = SETTINGS_MIGRATIONS.map((migration) => migration.name);
+    expect(names.slice(0, 4)).toEqual([
+      '0001-baseline',
+      '0002-drop-run-limits',
+      '0003-remove-retired-tool-kinds',
+      '0004-clear-optimizely-projects',
+    ]);
+    expect([...names].sort()).toEqual(names);
+    for (const name of names) expect(name).toMatch(/^\d{4}-[a-z0-9-]+$/);
+  });
+
+  it('applies every migration to a new store and nothing on reopen', async () => {
+    const target = file();
+    await (await AdminStore.open({ path: target }, KEY)).close();
+    const first = applied(target);
+    expect(first.map((row) => row.id)).toEqual(SETTINGS_MIGRATIONS.map((m) => m.name));
+    await (await AdminStore.open({ path: target }, KEY)).close();
+    expect(applied(target)).toEqual(first);
+  });
+
+  it('upgrades a store created before migrations to the schema of a new store', async () => {
+    const fresh = file();
+    await (await AdminStore.open({ path: fresh }, KEY)).close();
+    const old = file();
+    preRunnerStore(old);
+    expect(schema(old).some((row) => row.name === 'run_limits')).toBe(true);
+    await (await AdminStore.open({ path: old }, KEY)).close();
+    expect(schema(old)).toEqual(schema(fresh));
+    expect(applied(old).map((row) => row.id)).toEqual(SETTINGS_MIGRATIONS.map((m) => m.name));
+  });
+
+  it('drops the retired installation status on SQLite and keeps the rows', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      "INSERT INTO installations (team_id, status, updated_at) VALUES ('T0', 'whitelisted', 1);",
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      await store.saveInstallation('fixture', {
+        teamId: 'T1',
+        teamName: 'Workspace',
+        botUserId: 'UBOT',
+        botId: 'B1',
+        botToken: 'xoxb-migration-fixture',
+        scopes: '',
+      });
+    } finally {
+      await store.close();
+    }
+    expect(read(target, 'SELECT team_id FROM installations ORDER BY team_id')).toEqual([
+      { team_id: 'T0' },
+      { team_id: 'T1' },
+    ]);
+    expect(schema(target).find((row) => row.name === 'installations')?.sql).not.toContain('status');
+  });
+
+  it('removes tool kinds retired before the migration list, with an audit row', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      `INSERT INTO tool_instances (id, team_id, kind, label, host, settings_json, credential_enc,
+         credential_ver, status, created_at, updated_at) VALUES
+         ('ti_files', 'T1', 'files', 'Task files', NULL, '{}', NULL, 0, 'enabled', 1, 1),
+         ('ti_gitlab', 'T1', 'gitlab', 'GitLab', 'gitlab.example.test', '{}', NULL, 0, 'enabled', 1, 1);
+       INSERT INTO tool_instance_status VALUES ('ti_files', 'ready', '', NULL, 0, 'r', 1);
+       INSERT INTO channel_tools VALUES
+         ('T1', 'C1', 'files', 'ti_files', 1),
+         ('T1', 'C2', 'localExec', 'ti_gone', 1),
+         ('T1', 'C1', 'gitlab', 'ti_gitlab', 1);`,
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect((await store.listToolInstances('T1')).map((row) => row.id)).toEqual(['ti_gitlab']);
+      expect(await store.all('SELECT kind FROM channel_tools ORDER BY kind')).toEqual([
+        { kind: 'gitlab' },
+      ]);
+      expect(await store.all('SELECT instance_id FROM tool_instance_status')).toEqual([]);
+      const audit = (await store.listAudit(10)).find((row) => row.action === 'tool.kind.remove');
+      expect(audit).toMatchObject({
+        actor: 'migration',
+        detail: {
+          migration: '0003-remove-retired-tool-kinds',
+          kinds: ['files', 'localExec'],
+          instances: ['ti_files'],
+          assignments: 2,
+        },
+      });
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('clears stored Optimizely project lists once, with an audit row', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      `INSERT INTO tool_instances (id, team_id, kind, label, host, settings_json, credential_enc,
+         credential_ver, status, created_at, updated_at) VALUES
+         ('ti_opt', 'T1', 'optimizely', 'Optimizely', NULL,
+          '{"projects":[{"name":"Web shop","projectId":"1001"}]}', NULL, 0, 'enabled', 1, 1),
+         ('ti_new', 'T1', 'optimizely', 'Optimizely 2', NULL, '{}', NULL, 0, 'enabled', 1, 1);`,
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(
+        Object.fromEntries(
+          (await store.listToolInstances('T1')).map((row) => [row.id, row.settings]),
+        ),
+      ).toEqual({ ti_new: {}, ti_opt: {} });
+      const audit = (await store.listAudit(10)).find(
+        (row) => row.action === 'tool.settings.normalize',
+      );
+      expect(audit).toMatchObject({
+        actor: 'migration',
+        detail: {
+          migration: '0004-clear-optimizely-projects',
+          instances: ['ti_opt'],
+          dropped: ['projects'],
+        },
+      });
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('ignores, without deleting, tool kinds a later image added', async () => {
+    const target = file();
+    await (await AdminStore.open({ path: target }, KEY)).close();
+    const db = new DatabaseSync(target);
+    db.exec(`INSERT INTO tool_instances (id, team_id, kind, label, host, settings_json,
+        credential_enc, credential_ver, status, created_at, updated_at)
+        VALUES ('ti_00000000000000ff', 'T1', 'laterKind', 'Later', NULL, '{}', NULL, 0, 'enabled', 1, 1);
+      INSERT INTO channel_tools VALUES ('T1', 'C1', 'laterKind', 'ti_00000000000000ff', 1);
+      INSERT INTO schema_migrations VALUES ('9999-from-a-later-image', 1);`);
+    db.close();
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await store.listToolInstances('T1')).toEqual([]);
+      expect(await store.listChannelTools('T1')).toEqual([]);
+      expect(await store.toolInstance('ti_00000000000000ff')).toBeNull();
+      expect(JSON.stringify(await store.currentDocument())).not.toContain('laterKind');
+      expect(await store.all("SELECT id FROM tool_instances WHERE kind = 'laterKind'")).toEqual([
+        { id: 'ti_00000000000000ff' },
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('opens a store ahead of the image and refuses one with a gap', async () => {
+    const ahead = file();
+    await (await AdminStore.open({ path: ahead }, KEY)).close();
+    const db = new DatabaseSync(ahead);
+    db.exec("INSERT INTO schema_migrations VALUES ('9999-from-a-later-image', 1)");
+    db.close();
+    await (await AdminStore.open({ path: ahead }, KEY)).close();
+
+    db.open();
+    db.exec("DELETE FROM schema_migrations WHERE id = '0002-drop-run-limits'");
+    db.close();
+    await expect(AdminStore.open({ path: ahead }, KEY)).rejects.toThrow(
+      'settings migrations out of order',
+    );
+  });
+});
