@@ -28,8 +28,14 @@ export function nativeConfiguration(options: {
     },
   });
   return async () => {
-    if ((await sync.refresh()).status === 'unavailable' || !current)
-      throw new Error('current admin configuration unavailable');
+    const result = await sync.refresh();
+    if (result.status === 'unavailable' || !current)
+      throw Object.assign(new Error('current admin configuration unavailable'), {
+        code: `CONFIG_${(result.status === 'unavailable' ? (result.code ?? result.reason) : 'NONE').toUpperCase()}`.slice(
+          0,
+          32,
+        ),
+      });
     return current;
   };
 }

@@ -98,7 +98,11 @@ it('refuses unbacked 304, malformed or oversized documents without applying them
       calls++;
     },
   });
-  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'response' });
+  expect(await sync.refresh()).toEqual({
+    status: 'unavailable',
+    reason: 'response',
+    code: 'HTTP_304',
+  });
   for (let i = 0; i < 5; i++)
     expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'document' });
   expect(calls).toBe(0);
@@ -119,7 +123,7 @@ it('does not follow redirects or forward the admin credential to a second servic
       applied = true;
     },
   });
-  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'fetch' });
+  expect(await sync.refresh()).toMatchObject({ status: 'unavailable', reason: 'fetch' });
   expect(foreignCalls).toBe(0);
   expect(applied).toBe(false);
 });
@@ -136,6 +140,30 @@ it('refuses missing authentication or embedded URL credentials and aborts before
     createAdminConfigSync({ ...options, adminUrl: 'http://user:password@localhost' }),
   ).toThrow();
   const sync = createAdminConfigSync({ ...options, signal: AbortSignal.abort() });
-  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'fetch' });
+  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'fetch', code: 'ABORTED' });
   expect(calls).toBe(0);
+});
+
+it('names a timeout and an HTTP error status of the admin service', async () => {
+  const statuses = [503];
+  const adminUrl = await peer((_req, res) => {
+    const status = statuses.shift();
+    if (status) res.writeHead(status).end();
+    else setTimeout(() => res.end('{}'), 2500);
+  });
+  const sync = createAdminConfigSync({
+    adminUrl,
+    adminToken: 'synthetic',
+    async applyDocument() {},
+  });
+  expect(await sync.refresh()).toEqual({
+    status: 'unavailable',
+    reason: 'response',
+    code: 'HTTP_503',
+  });
+  expect(await sync.refresh()).toEqual({
+    status: 'unavailable',
+    reason: 'timeout',
+    code: 'TIMEOUT',
+  });
 });

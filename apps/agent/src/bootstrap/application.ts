@@ -123,7 +123,10 @@ export async function startNativeAnswerProcess(
           route === '/native-delivery' ? 180000 : route === '/native-status' ? 10000 : 90000,
         ),
       });
-      if (!response.ok) throw new Error('native adapter authority unavailable');
+      if (!response.ok)
+        throw Object.assign(new Error('native adapter authority unavailable'), {
+          code: `HTTP_${response.status}`,
+        });
       return response.json();
     };
     // Reuse the existing authenticated memory transport. The validated admin
@@ -145,6 +148,16 @@ export async function startNativeAnswerProcess(
     configureOutbound(settings.egressProxyUrl);
     ledger.start();
     const readiness = async () => {
+      try {
+        await readinessChecks();
+      } catch (error) {
+        throw Object.assign(new Error('readiness failed', { cause: error }), {
+          name: 'ReadinessError',
+          stage,
+        });
+      }
+    };
+    const readinessChecks = async () => {
       stage = 'readiness-storage';
       await checkNativeStorage(pool);
       stage = 'readiness-configuration';
