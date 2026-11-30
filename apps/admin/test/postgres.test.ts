@@ -76,8 +76,12 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         peer.saveInstallation(actor, installation),
       ]);
       expect(
-        (await owner.query('SELECT status FROM installations WHERE team_id = $1', [teamId])).rows,
-      ).toEqual([{ status: 'whitelisted' }]);
+        (
+          await owner.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'installations' AND column_name IN ('status', 'last_seen_at')",
+          )
+        ).rows,
+      ).toEqual([]);
       await store.setChannel(actor, {
         teamId,
         channelId,
