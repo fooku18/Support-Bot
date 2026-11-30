@@ -529,6 +529,17 @@ A Node HTTP server, PID 1 of the sandbox image:
   - The daemon starts `dockerd --iptables=false --ip6tables=false`, with
     its data root on the workspace volume.
   - Registry credentials come from the mounted Docker config.
+  - A sentinel image and its running container keep a healthy store from
+    ever listing no image; a `docker events` watch restores them.
+  - After an unclean stop a positive-evidence integrity check runs; an
+    empty store only marks the store suspect. A failed dockerd start or a
+    failed check resets the data root through a persisted record, keeping
+    named volumes; a failed reset exits with `docker-reset-failed` in the
+    termination message.
+  - Commands get a `docker` shim first in `PATH` (`--network host`, the
+    git dependencies, `GIT_SSH_COMMAND`) and run with `bash -c`, so no
+    profile resets `PATH`.
+  - Details and the image contract test's list: `apps/sandbox/README.md`.
 - **Bounds:** output, file counts and sizes are bounded with the same
   `TransferPolicy` as the agent.
 - **Long requests:** no request may be silent for 5 minutes or more.
