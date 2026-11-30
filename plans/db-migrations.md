@@ -206,7 +206,8 @@ runtime roles get `SELECT` only.
 `CREATE … IF NOT EXISTS`, so an existing store adopts it with no change: the
 runner creates `schema_migrations`, runs `0001` (a no-op on staging) and
 records it. For the native store, `0001` adopts a store sealed
-`coding-application@2` after checking the columns of its four tables; fresh `provision`
+`coding-application@2` (its four tables have kept their columns since the
+first commit, and `upgrade` refuses any other seal); fresh `provision`
 creates the baseline and then applies the rest. The seal stays as the store's
 identity marker and is no longer bumped; the version lives in
 `schema_migrations`.
@@ -345,8 +346,7 @@ migrations.
     owner migrates a store from before migrations and grants; equal
     `information_schema` and indexes), `application` 84 (fresh store
     migrated; a store from before migrations adopted with `exports` dropped;
-    adoption refused while a baseline column is missing; rerun applies
-    nothing), `discovery` 13, `backup` 18 and `telemetry` 8 with image
+    rerun applies nothing), `discovery` 13, `backup` 18 and `telemetry` 8 with image
     `support-agent/native-answer:dbmig` built from the commit. All passed.
   - T4 stub suite on the local test instance, images from `235b138`: 7 of 8
     passed (`suite-e5adeebf`). `stub-cancel-control-stops-a-held-run` failed

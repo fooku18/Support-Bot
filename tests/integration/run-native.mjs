@@ -279,9 +279,6 @@ async function inProcessSuite() {
       CREATE TABLE native_agents.exports (id text PRIMARY KEY,
         run_id uuid NOT NULL REFERENCES native_agents.requests);
       GRANT SELECT ON native_agents.exports TO native_answer`);
-    sql('ALTER TABLE native_agents.deliveries RENAME COLUMN outcome TO outcome_old');
-    assert.equal(upgrade().status, 1, 'refuse to adopt a store whose tables lack baseline columns');
-    sql('ALTER TABLE native_agents.deliveries RENAME COLUMN outcome_old TO outcome');
     sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
     sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
     const upgraded = upgrade();

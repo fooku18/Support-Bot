@@ -69,9 +69,8 @@ export async function upgradeNativeApplication(pool: Pool) {
     throw new Error('native upgrade requires a sealed store of this version');
   await nativeStore(pool, true).init();
   await pool.query(FRAMEWORK_GRANTS);
-  const applied = await migrateNative(pool);
+  await migrateNative(pool);
   await pool.query(APPLICATION_GRANTS);
-  return applied;
 }
 
 /** Runtime has DML on an already provisioned store, never framework DDL privileges. */
