@@ -1,0 +1,338 @@
+# Database migrations
+
+Status: Proposed
+
+## Summary
+
+The application keeps durable state in two databases that its own schema code
+manages, plus framework tables that Mastra manages:
+
+- **Settings** (`apps/admin`): SQLite through `ADMIN_DB` locally and on
+  Compose, PostgreSQL database `support_agent_settings` on Kubernetes.
+- **Native store** (`apps/agent`): PostgreSQL database `native_answer`, with
+  the application schema `native_agents`, Mastra's `framework` schema and the
+  optional `native_observability` schema.
+
+Neither store has a schema version or a migration path. New tables reach
+existing databases only because the schema is `CREATE TABLE IF NOT EXISTS`.
+Changed columns, retired tables and changed stored values are handled ad hoc:
+startup sweeps in the admin, tolerant readers, fail-closed readiness, or not
+at all. Staging has held live data since 2026-11-26, so each change to a
+stored shape now needs a deliberate decision.
+
+This plan describes how the stores change today, what that has cost, and
+proposes a versioned migration mechanism. Implementation waits for the
+operator's choice of option and the open decisions below.
+
+## Findings
+
+### Where schemas and stored data change
+
+| Store                           | Created by                                                                                                                                                                                                              | Existing database                                                                                                                                                                                           | Runtime check                                                                                                                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings, SQLite                | `SettingsDatabase` constructor runs `settingsSchema('sqlite')` on every open (`apps/admin/src/database.ts`). The runtime owns the file.                                                                                 | New tables and indexes appear. A changed column, constraint or dropped table is ignored: `IF NOT EXISTS` keeps the old shape.                                                                               | None beyond the queries failing.                                                                                                                                                |
+| Settings, PostgreSQL            | `admin-cli provision-postgres` runs `settingsSchema('postgres')` as the owner role in one transaction under `pg_advisory_xact_lock(17280, 18040)` (`provisionSettingsDatabase`).                                        | Same as SQLite. The runtime role has DML only. Grants for new tables are reapplied by the caller.                                                                                                           | `AdminStore.open` probes seven `provider_requests` columns and turns `42P01`/`42703`/`42501` into "run provision-postgres". No other table is checked.                          |
+| Settings data                   | `AdminStore.open`, in one transaction: `removeUnknownToolKinds()` deletes instances and assignments of retired tool kinds (audited `tool.kind.remove`), then the compiled document is recompiled if its inputs changed. | Runs on every start. Branch `feat/optimizely-discover-projects` (`01d6b51`, not merged) adds `dropOptimizelyProjects()`, which sets Optimizely `settings_json` to `{}` (audited `tool.settings.normalize`). | Readers tolerate old shapes: `storedSender` reads a single `channelId` as `channelIds` (#68); `isLegacyWebSearch` keeps old `webSearch` rows unready instead of migrating them. |
+| `native_agents`                 | `provision` entrypoint (`bootstrap/provision.ts`), fresh database only: refuses an existing database, role or schema, creates the four tables and seals the schema comment `{"version":"coding-application@2"}`.        | `upgrade` entrypoint runs only when the seal equals the current version, and "application tables unchanged". There is no path from one seal to the next; the docs say a new seal needs a fresh store.       | `checkNativeStorage` (start and every readiness probe) checks role privileges, the seal and two column probes.                                                                  |
+| `framework` (Mastra)            | `PostgresStore.init()` during `provision`.                                                                                                                                                                              | `upgrade` reruns `init()` (additive: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`) and reapplies the runtime grants. Added in #41 when `@mastra/pg` 1.38 read a new column.                     | `getWorkflowRunById` probe. The runtime store has `disableInit`.                                                                                                                |
+| `native_observability` (Mastra) | `telemetry` maintenance entrypoint, idempotent, own seal `support-agent-private-observability@1`, partition upkeep every 6 h.                                                                                           | Same entrypoint, repeatable.                                                                                                                                                                                | `checkTelemetryStorage`. Not deployed on staging.                                                                                                                               |
+
+Staging, read on 2026-11-30 (catalog and counts only): `support_agent_settings`
+still has the retired `run_limits` table (0 rows); `native_agents` still has
+the retired `publications` and `exports` tables (0 rows) and the seal
+`coding-application@2`; the audit has one `tool.kind.remove` and two
+`config.recompile` entries by `system`.
+
+### Past changes and their workarounds
+
+| Change                                                           | How it was done                                                                                                                            | What a migration would have avoided                                                                       |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `provider_requests` added (direct-provider release, pre-history) | Operators rerun `provision-postgres` and the grants by hand (`docs/settings-deployment.md`); the admin probes the table at start.          | The hand-run step and the one-table probe that stands in for a version.                                   |
+| `run_limits` removed (`6c96ae6`)                                 | Dropped from the schema only. The plan rejected a drop migration: "upstream keeps no migration code".                                      | The table stays in every existing database forever.                                                       |
+| `answer_feedback` added (#44)                                    | Additive, through `IF NOT EXISTS` in the bootstrap Job. The plan notes: "The agent store has no migration path, so it was not used."       | Storage placement was decided by which store could change, not by where the data belongs.                 |
+| `files` and `localExec` kinds removed (#51)                      | Generic startup sweep `removeUnknownToolKinds`.                                                                                            | A sweep that runs on every start, forever, for a one-time change.                                         |
+| `publications` and `exports` removed (#51)                       | Removed from fresh provisioning only; "existing stores keep their empty tables … so no migration is needed".                               | Orphan tables, and the docs now tell operators to back up tables nothing uses.                            |
+| Mastra 1.86 framework columns (#41)                              | New `upgrade` entrypoint, run before the agent.                                                                                            | Nothing: this path works and stays. It covers only Mastra's schema.                                       |
+| Trusted sender `channelId` → `channelIds` (#68)                  | Reader shim `storedSender` in the admin.                                                                                                   | A permanent compatibility reader for one stored row.                                                      |
+| `channel_new_threads` added (#68)                                | Additive. The admin started before the bootstrap Job created the table and restarted twice with `42P01` (lumi B112, 2026-11-30 12:56 UTC). | The restart loop: the app had no way to wait for "schema at version N".                                   |
+| `webSearch` credential shape retired (D9)                        | `isLegacyWebSearch` keeps old rows unready, "no migration, fail closed".                                                                   | An operator must delete and recreate the instance by hand.                                                |
+| Optimizely `projects` retired (`01d6b51`, open)                  | Second startup sweep `dropOptimizelyProjects`, and the validator keeps accepting and dropping `projects` for the rollout window.           | The sweep; the validator tolerance stays (see [stored shapes across roles](#stored-shapes-across-roles)). |
+| `model:` → `model-conversation:` action keys                     | Readers query both key forms (`recordModel` in `agent-storage.ts`).                                                                        | Permanent dual-form queries.                                                                              |
+
+Coming up: coding sandbox PR B3 re-adds a publication store through `upgrade`
+and prints `publications: ensured` for the deployment's bootstrap Job
+(deployment repo `docs/coding-sandbox.md`, stage 5). Staging already has an
+empty `native_agents.publications` with the shape removed in #51. A
+`CREATE TABLE IF NOT EXISTS` with a different shape would keep the old table
+without an error.
+
+### Rollout order
+
+Every workload is a singleton with the `Recreate` strategy. On Kubernetes
+(deployment repo `helm/platform-component/values-base.yaml`) one release starts,
+at the same time:
+
+- the `postgres-bootstrap-<hash>` Job, a plain Job named after image tag and
+  secret (a Helm hook would deadlock, `values-staging.yaml`). Under
+  `pg_advisory_lock(115, 11514)` it runs `provision` for a fresh native store
+  or checks the seal, then `upgrade` (3 attempts), creates the settings roles
+  and database, runs `admin-cli provision-postgres` (3 attempts) and reapplies
+  the runtime grants;
+- `admin` after its init container can connect to the database;
+- `adapter` after admin answers `/healthz`;
+- `agent` after admin and adapter answer;
+- `cli-runtime` with no init container.
+
+The 2026-11-30 18:20 UTC deploy shows the overlap: admin started at 18:20:42,
+the Job ran 18:20:44–18:21:06, the agent started at 18:20:45. New code
+therefore opens the old schema for about 20–60 s. The suspended
+`provision-agent-db`/`provision-admin-db` CronJobs in the base values are
+replaced by the staging overlay and do not exist in the cluster.
+
+On Compose, `test:stack:up` runs `native-upgrade` before `up` (or
+`native-provision` on an empty project); the admin migrates its SQLite file
+on start; `native-answer` waits for healthy admin and CLI runtime.
+
+The in-cluster PostgreSQL has no backups. `notes/rollout.md` in the lumi
+workspace makes `pg_dump` an optional step since 2026-11-27.
+
+### Stored shapes across roles
+
+The database is one of three places a stored shape crosses a process
+boundary. The compiled admin document is parsed key by key by the agent
+(`parseCoordinatorAdminDocument`), and the cli-runtime validates the admin's
+instance listing. Admin, agent and cli-runtime restart separately, so for a
+short window old and new images talk to each other. A migration mechanism
+does not remove this window; it only makes the database part ordered.
+
+### What the dependencies offer
+
+- `pg` 8.23 and `node:sqlite` are the only database clients. Neither has
+  migrations.
+- `@mastra/pg` 1.38 has `init()` with additive `alterTable` and a
+  `disableInit` flag "for CI/CD pipelines where migrations are run
+  separately". It covers Mastra's own tables only and has no version table.
+- The lockfile has no migration library (no `node-pg-migrate`, `umzug`,
+  `postgrator`, `kysely`, `drizzle` or `knex`). The repository pins few
+  dependencies and Knip checks for unused ones.
+- Both stores already have what a runner needs: transactional DDL on both
+  backends, an advisory lock for settings writes, a maintenance identity with
+  DDL rights for each PostgreSQL database, and maintenance entrypoints the
+  deployment runs on every release.
+
+## Decisions and approach
+
+### Options
+
+**A. Versioned migrations in code, applied by the existing maintenance
+entrypoints (recommended).** Each store gets an append-only list of migrations
+in TypeScript and a `schema_migrations` table. `provision-postgres` and
+`upgrade` apply the pending ones as the owner; the SQLite admin applies them
+on open, as today. Runtimes wait until their store reaches the version they
+were built for.
+
+- Fits the privilege model: runtimes keep DML only, DDL stays in maintenance.
+- No new dependency; about 100 lines per store, plus tests.
+- The bootstrap Job and `test:stack:up` already call both entrypoints, so the
+  deployment needs no new step.
+- Data changes move out of `AdminStore.open` into one ordered, audited place.
+
+**B. Migrations at runtime startup, per store.** Admin and agent apply their
+own migrations when they start.
+
+- Simplest ordering: the code that needs the schema creates it.
+- Needs DDL rights for `settings_runtime` and `native_answer`.
+  `checkNativeStorage` refuses exactly that today, and
+  `docs/settings-deployment.md` keeps schema creation with the owner. Giving
+  it up widens what a compromised runtime can do.
+- SQLite already works this way; option A keeps it for SQLite.
+
+**C. A migration library.** For example `umzug` (storage-agnostic runner),
+`node-pg-migrate` (PostgreSQL only) or Kysely's migrator.
+
+- Brings a known file layout and CLI.
+- None covers both `node:sqlite` and `pg` without an adapter or a query
+  builder the code does not use; the admin needs dialect differences
+  (`settingsSchema` already switches types).
+- Adds a dependency for a list of a few dozen statements. Locking, privilege
+  checks and grants would still be custom.
+
+Not an option: keep the status quo. It cannot change a column, retire a table
+or rewrite a stored value without a new one-off mechanism each time, and B3 is
+about to need one.
+
+### Recommended design (option A)
+
+**Migration list.** One module per store:
+`apps/admin/src/migrations.ts` and
+`apps/agent/src/infrastructure/storage/native-migrations.ts`. Each entry has an
+ID (`0001-baseline`, `0002-…`), and either SQL (a function of the backend for
+the admin) or a function that runs inside the migration's transaction. The
+list is append-only: a released migration never changes. Migrations are in
+TypeScript, not `.sql` files, because the admin needs two dialects, data
+migrations need code, and the bundles stay self-contained.
+
+**Version table.** `schema_migrations (id text PRIMARY KEY, applied_at
+bigint NOT NULL)` in the settings database and in `native_agents`. The
+runtime roles get `SELECT` only.
+
+**Runner rules.**
+
+- Each migration runs in its own transaction together with its
+  `schema_migrations` row. A crash leaves the store at the last complete
+  migration; a rerun continues. No non-transactional statements
+  (`CREATE INDEX CONCURRENTLY`, `VACUUM`).
+- The applied IDs must be a prefix of the known list (apply the rest) or the
+  known list a prefix of the applied IDs (an older image after a rollback:
+  apply nothing, log "store ahead"). Anything else refuses: a gap, a renamed
+  or unknown ID in the middle.
+- Locking: settings migrations take `pg_advisory_xact_lock(17280, 18040)`,
+  the lock every settings write and the admin's startup transaction already
+  take. The native runner takes a session lock `(115, 11516)` for the whole
+  run. With one replica the lock protects against a retried Job and a
+  manually run entrypoint.
+- SQLite: the runner runs in the `SettingsDatabase` constructor with
+  `BEGIN IMMEDIATE` per migration, as the schema does today.
+
+**Baseline and adoption.** `0001-baseline` is today's schema, kept as
+`CREATE … IF NOT EXISTS`, so an existing store adopts it with no change: the
+runner creates `schema_migrations`, runs `0001` (a no-op on staging) and
+records it. For the native store, `0001` adopts a store sealed
+`coding-application@2` after checking its four tables; fresh `provision`
+creates the baseline and then applies the rest. The seal stays as the store's
+identity marker and is no longer bumped; the version lives in
+`schema_migrations`.
+
+**Mastra stays in `init()`.** `upgrade` keeps running the framework's additive
+`init()` and grants first, then the application migrations. Mastra's schema is
+Mastra's; our list never touches `framework` or `native_observability`.
+
+**Runtime gate.** Each image knows the last migration ID of its list.
+
+- The admin on PostgreSQL replaces the `provider_requests` probe: it waits
+  until `schema_migrations` holds every known ID (poll every 2 s, up to 5 min,
+  then exit with "run provision-postgres"). This also ends the restart loop of
+  lumi B112.
+- `checkNativeStorage` replaces the seal-version comparison with the same
+  check. At start the agent waits like the admin; in readiness a store that is
+  behind fails `readiness-storage`.
+- A store ahead of the image (rollback) passes.
+
+**Expand and contract.** Because a rollback runs older code on a newer
+schema, a release only adds: new tables, new nullable or defaulted columns,
+rewritten values that the previous release can still read. Dropping or
+renaming happens in a later release, once nobody would roll back past it.
+There are no down migrations. Rolling back a data migration means restoring a
+dump or writing a forward fix.
+
+**Startup fixes move into the list.**
+
+- `dropOptimizelyProjects` becomes a migration (clear Optimizely
+  `settings_json`, write the audit row). If the Optimizely branch merges first,
+  the runner pull request converts it. It is idempotent either way.
+- `removeUnknownToolKinds` becomes one migration that deletes the kinds
+  retired so far (`files`, `localExec`, already gone on staging). Later
+  retirements get their own migration in the release that removes the kind.
+  The generic sweep goes away.
+- Migrations write audit rows as actor `migration`, action `migration.apply`,
+  detail `{ id }`, `config_version` null. The startup recompile stays in
+  `AdminStore.open`: the compiled document is derived state, and recompiling
+  after a data migration is recorded as `config.recompile` as today.
+- Read-time shims (`storedSender`, `isLegacyWebSearch`, the dual action keys)
+  become candidates for a data migration plus removal of the shim, one at a
+  time, in later work.
+
+**Contract migrations already due.** Drop `run_limits` (settings) and
+`native_agents.exports`. `native_agents.publications` waits for B3: if B3's
+shape differs from the orphan table, B3's migration drops and recreates it; if
+it matches, B3 adopts it.
+
+**Backups.** The bootstrap Job logs pending migration IDs before it applies
+them, through its allowlist of forwarded lines (`FORWARDED_UPGRADE_LINES`).
+`notes/rollout.md` step 1 then shows whether a release migrates, and the
+operator takes a dump for those releases. See the open decision on making the
+dump automatic.
+
+**Shapes across roles.** For the compiled document, tool settings and the
+protocol, the rule stays what the Optimizely branch already does: a release
+that changes a shape another role reads accepts both shapes for one release,
+and the next release drops the old one. Upstream `AGENTS.md` says the
+application is not live and compatibility code should go; it should say
+instead that stored data on the deployment is live and changes through
+migrations.
+
+### Testing on the ladder
+
+- **T0:** typecheck, lint, Knip and format cover the new modules.
+- **T1, admin:** a migrations test that (1) builds a fresh SQLite store from
+  the list; (2) upgrades the baseline fixture (`createSettingsFixture`) and
+  compares `sqlite_schema` with the fresh store; (3) reruns as a no-op;
+  (4) checks each data migration on fixture rows, including the audit row;
+  (5) checks the list rules (unique increasing IDs, prefix and ahead cases,
+  refusal on a gap). `settings-preservation.test.ts` stays.
+- **T1, agent:** the list rules for the native list.
+- **T3, native `application`:** extends the existing provision and upgrade
+  checks in `tests/integration/run-native.mjs`: adopt a store sealed `@2`
+  without `schema_migrations`, apply pending migrations, rerun as a no-op,
+  runtime waits while behind and passes when ahead. `backup` restores a dump
+  and upgrades it.
+- **T3, settings on PostgreSQL (new suite):** `apps/admin/test/postgres.test.ts`
+  needs a hand-made database today, so PostgreSQL migrations of the settings
+  store are untested before staging. A `settings` suite runs it against the
+  pinned PostgreSQL container that the native suites already start: provision
+  fresh, upgrade a store made from the baseline schema, compare
+  `information_schema` of both, check the runtime grants.
+- **T4:** once for the runner change itself: `test:stack:up` runs
+  `native-upgrade` and the SQLite admin migrates on start. Later migrations
+  need T4 only when they change behaviour the stack exercises.
+- **Deployment repo:** `tests/postgres-bootstrap.py` covers the Job; extend it
+  for the forwarded migration lines.
+
+## Work
+
+- [ ] Operator chooses an option and answers the open decisions.
+- [ ] Settings: migration list with `0001-baseline`, runner for SQLite and
+      PostgreSQL, `provision-postgres` applies it, the admin waits for its
+      version instead of probing `provider_requests`.
+- [ ] Settings: move `removeUnknownToolKinds` and `dropOptimizelyProjects`
+      into migrations; drop `run_limits`.
+- [ ] Native: migration list with `0001-baseline` adopting `@2`, applied by
+      `provision` and `upgrade`, gate in `checkNativeStorage`; drop
+      `exports`.
+- [ ] Tests: T1 migration tests, T3 `application`/`backup` extensions, new T3
+      `settings` suite.
+- [ ] Docs: `settings-deployment.md`, `kubernetes-runtime.md`,
+      `native-answer.md`, `production-recovery.md`, `testing.md`, and the
+      migration rule in `AGENTS.md`.
+- [ ] Deployment repo: forward the migration lines from the bootstrap Job.
+
+## Verification
+
+- Deterministic: not started.
+- Live: not started. Proof on staging is the bootstrap Job log listing the
+  applied baseline and both admin and agent starting without restarts.
+- Evidence: staging catalog read on 2026-11-30 (table lists, row counts of the
+  orphan tables, seal, system audit actions, pod and Job start times); no
+  data values were read.
+
+## Rollout
+
+The runner change deploys like any image. On staging the baseline adopts the
+existing stores without DDL; the first contract migrations (`run_limits`,
+`exports`) drop empty tables. Take a dump before that release.
+
+## Open items
+
+- [ ] **Option.** A (recommended), B or C.
+- [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
+      asks to remove migration code. The operator and the upstream owner
+      decide whether stored data on the deployment is now treated as live.
+- [ ] **B3 publications.** Agree with the sandbox work whether B3 lands on the
+      runner (a migration) or before it (its own `upgrade` step, converted
+      later), and whether its table matches the orphan `publications`.
+- [ ] **Backups.** Keep dumps manual for releases that list migrations, or let
+      the bootstrap Job dump to a volume before it migrates. The in-cluster
+      PostgreSQL has no other backup.
+- [ ] **Read-time shims.** Migrate and remove `storedSender`,
+      `isLegacyWebSearch` and the dual action keys now, or one at a time when
+      their code is next touched.
