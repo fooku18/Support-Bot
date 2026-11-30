@@ -22,21 +22,19 @@ const policy = (tool = 'atlassian'): string =>
       {
         workspace: 'T0WORKSPACE1',
         channels: ['C0ALLOWED1', 'G0PRIVATE1'],
-        users: ['U0ALICE1', 'U0BOB1'],
         roles: ['collaborator'],
       },
     ],
   });
 
 describe('authorization policy', () => {
-  it('requires both an allowed channel and an allowed user', () => {
+  it('requires an allowed channel in the bound workspace', () => {
     const parsed = parseAuthorizationPolicy(policy());
 
     expect(
       evaluateAuthorization(parsed, {
         workspace: 'T0WORKSPACE1',
         channel: 'C0ALLOWED1',
-        user: 'U0ALICE1',
         action: 'task.start',
       }).allowed,
     ).toBe(true);
@@ -44,15 +42,13 @@ describe('authorization policy', () => {
       evaluateAuthorization(parsed, {
         workspace: 'T0WORKSPACE1',
         channel: 'C0DENIED01',
-        user: 'U0ALICE1',
         action: 'task.start',
       }).allowed,
     ).toBe(false);
     expect(
       evaluateAuthorization(parsed, {
-        workspace: 'T0WORKSPACE1',
+        workspace: 'T0OTHER1',
         channel: 'C0ALLOWED1',
-        user: 'U0MALLORY1',
         action: 'task.start',
       }).allowed,
     ).toBe(false);
@@ -84,7 +80,6 @@ describe('authorization policy', () => {
     const request = {
       workspace: 'T0WORKSPACE1',
       channel: 'C0ALLOWED1',
-      user: 'U0ALICE1',
       action: 'tool.use' as const,
       resourceType: 'tool' as const,
     };
@@ -172,12 +167,13 @@ describe('authorization policy', () => {
   });
 });
 
-it('rejects old schemas and the retired blocked list', () => {
+it('rejects old schemas, the retired blocked list and per-user bindings', () => {
   const source = JSON.parse(policy());
   for (const change of [
     { version: 1 },
     { blocked: [] },
     { blocked: [{ workspace: 'T1', channel: 'C1', user: 'U1' }] },
+    { bindings: source.bindings.map((b: object) => ({ ...b, users: ['*'] })) },
   ]) {
     expect(() => parseAuthorizationPolicy(JSON.stringify({ ...source, ...change }))).toThrow(
       AuthorizationPolicyError,

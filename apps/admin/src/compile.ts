@@ -183,9 +183,6 @@ export function policyRole(kinds: readonly ToolKind[]): Record<string, unknown> 
   return { grants };
 }
 
-/** A user ID Slack never issues: bindings for it grant nobody anything. */
-const NO_USER = 'U0';
-
 /**
  * The policy contract needs at least one binding. With nothing configured the
  * document binds a workspace ID Slack never issues, so every request still
@@ -194,7 +191,6 @@ const NO_USER = 'U0';
 export const DENY_ALL_BINDING = {
   workspace: 'T0',
   channels: ['C0'],
-  users: [NO_USER],
   roles: [BASE_ROLE],
 };
 
@@ -352,7 +348,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   };
   for (const key of [...enabled].sort()) {
     const [workspace, channel] = key.split('/') as [string, string];
-    bindings.push({ workspace, channels: [channel], users: ['*'], roles: [bindRole(key)] });
+    bindings.push({ workspace, channels: [channel], roles: [bindRole(key)] });
   }
   if (bindings.length > MAX_BINDINGS) {
     throw new CompileError(

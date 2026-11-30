@@ -254,7 +254,7 @@ describe('admin store channel access', () => {
     await configure(store);
     const policy = (await store.currentDocument())!.authorizationPolicy;
     expect(policy.bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], users: ['*'], roles: ['user'] },
+      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], roles: ['user'] },
     ]);
     expect(Object.keys(policy)).not.toContain('blocked');
     expect(JSON.stringify(policy)).not.toContain('U0OLD');

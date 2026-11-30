@@ -184,7 +184,6 @@ export async function createNativeStudio(options: {
     const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
       workspace: identity.teamId,
       channel: identity.channelId,
-      user: identity.userId,
       action: capability && capability !== 'gitlab' ? 'tool.use' : 'task.start',
       ...(capability && capability !== 'gitlab'
         ? { resourceType: 'tool' as const, resourceId: capability }

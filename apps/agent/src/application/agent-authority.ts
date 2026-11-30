@@ -52,7 +52,6 @@ export function createNativeAgentAuthority(
     const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
       workspace: i.teamId,
       channel: i.channelId,
-      user: i.userId,
       action,
       ...(capability && capability !== 'gitlab'
         ? { resourceType: 'tool' as const, resourceId: capability }

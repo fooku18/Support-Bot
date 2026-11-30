@@ -12,7 +12,7 @@ import {
  * otherwise authorized ordinary answer remains available. */
 export function channelToolGranted(
   config: CoordinatorConfig,
-  identity: Pick<IntakeRequest, 'teamId' | 'channelId' | 'userId'>,
+  identity: Pick<IntakeRequest, 'teamId' | 'channelId'>,
   kind: ToolKind,
 ): boolean {
   return (
@@ -22,7 +22,6 @@ export function channelToolGranted(
     evaluateAuthorization(parseAuthorizationPolicy(coordinatorAdminSnapshot(config).policySource), {
       workspace: identity.teamId,
       channel: identity.channelId,
-      user: identity.userId,
       action: 'tool.use',
       resourceType: 'tool',
       resourceId: kind,
