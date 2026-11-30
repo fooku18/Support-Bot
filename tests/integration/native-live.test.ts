@@ -25,6 +25,7 @@ import {
   liveFileTransport,
   settledRequestCount,
   runSuite,
+  runOne,
   assertLongAnswer,
   neededTools,
   toolTarget,
@@ -2898,6 +2899,37 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it('releases the lock when the scenario report cannot be written (D-01)', async () => {
+    const s = stackFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: never[]
+    ) => {
+      if (String(file).endsWith('report.json')) throw new Error('disk full');
+      return (write as (...a: unknown[]) => void)(file, ...rest);
+    }) as typeof fs.writeFileSync);
+    try {
+      const scenario = `${s.root}/repo/tests/live/scenarios/stub/a.json`;
+      s.setMode('stub');
+      await expect(
+        s.withDocker(() =>
+          runOne({ root: s.root, file: scenario, values: { run: true }, deps: s.deps }),
+        ),
+      ).rejects.toThrow('disk full');
+      const composeProject = /^COMPOSE_PROJECT_NAME=(.*)$/m.exec(
+        fs.readFileSync(`${s.root}/.env.testing`, 'utf8'),
+      )![1];
+      expect(
+        fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
+      ).toBe(false);
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  });
+
   it('fails the suite and runs nothing more when the coding mode is not restored', async () => {
     const s = stackFixture();
     s.setMode('stub');
@@ -3313,11 +3345,155 @@ describe('explore scenarios', () => {
       ).toBe(7);
       expect(
         await inCodingMode(
-          { root: dir, needed: 'off', values, deps: { testStack } },
+          { root: dir, needed: 'off', values, deps: { testStack, composeProject } },
           async () => 8,
         ),
       ).toBe(8);
       expect(calls).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+describe('the environment lock around mode switches', () => {
+  const setup = () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'switch-lock-'));
+    fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+    const composeProject = `native-lock-${path.basename(dir).toLowerCase()}`;
+    const lockPath = environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST });
+    const calls: string[] = [];
+    const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+      calls.push([action, model, coding].filter(Boolean).join(' '));
+      return { ok: true, message: 'done' };
+    };
+    return { dir, composeProject, lockPath, calls, testStack };
+  };
+
+  it('releases the lock when recording the switch state fails (D-01)', async () => {
+    const { dir, composeProject, lockPath, testStack } = setup();
+    try {
+      const values = { 'switch-mode': true, 'gateway-ready': true };
+      const deps = { testStack, composeProject };
+      const failing = () => {
+        throw new Error('summary write failed');
+      };
+      // The first record, right after the lock was taken.
+      await expect(
+        inCodingMode(
+          { root: dir, needed: 'explore', values, deps, record: failing },
+          async () => 1,
+        ),
+      ).rejects.toThrow('summary write failed');
+      expect(fs.existsSync(lockPath)).toBe(false);
+      await expect(
+        inModelMode({ root: dir, needed: 'stub', values, deps, record: failing }, async () => 1),
+      ).rejects.toThrow('summary write failed');
+      expect(fs.existsSync(lockPath)).toBe(false);
+      // Without a switch: the record before the body.
+      await expect(
+        inModelMode({ root: dir, needed: 'gateway', values, deps, record: failing }, async () => 1),
+      ).rejects.toThrow('summary write failed');
+      expect(fs.existsSync(lockPath)).toBe(false);
+      // A record that fails only after the restore.
+      let n = 0;
+      const lateFailure = (state: { restored?: boolean | null }) => {
+        n += 1;
+        if (state.restored !== null && state.restored !== undefined) throw new Error('late');
+      };
+      await expect(
+        inCodingMode(
+          { root: dir, needed: 'explore', values, deps, record: lateFailure },
+          async () => 1,
+        ),
+      ).rejects.toThrow('late');
+      expect(n).toBe(3);
+      expect(fs.existsSync(lockPath)).toBe(false);
+      await expect(
+        inModelMode(
+          { root: dir, needed: 'stub', values, deps, record: lateFailure },
+          async () => 1,
+        ),
+      ).rejects.toThrow('late');
+      expect(fs.existsSync(lockPath)).toBe(false);
+      // An unreadable coding mode, read under the lock.
+      fs.writeFileSync(path.join(dir, 'coding-mode'), 'sandboxed\n');
+      await expect(
+        inCodingMode({ root: dir, needed: 'explore', values, deps }, async () => 1),
+      ).rejects.toThrow();
+      expect(fs.existsSync(lockPath)).toBe(false);
+      await expect(
+        inModelMode({ root: dir, needed: 'stub', values, deps }, async () => 1),
+      ).rejects.toThrow();
+      expect(fs.existsSync(lockPath)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads both modes only while it holds the lock and restores that snapshot (E-01)', async () => {
+    const { dir, composeProject, lockPath, calls, testStack } = setup();
+    try {
+      const values = { 'switch-mode': true };
+      const reads: { mode: string; locked: boolean }[] = [];
+      const deps = {
+        testStack,
+        composeProject,
+        readModelMode: () => {
+          reads.push({ mode: 'model', locked: fs.existsSync(lockPath) });
+          return 'gateway';
+        },
+        readCodingMode: () => {
+          reads.push({ mode: 'coding', locked: fs.existsSync(lockPath) });
+          return 'off';
+        },
+      };
+      await inCodingMode({ root: dir, needed: 'explore', values, deps }, async () => 1);
+      await inModelMode({ root: dir, needed: 'stub', values, deps }, async () => 1);
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.every((r) => r.locked)).toBe(true);
+      expect(calls).toEqual([
+        'down',
+        'up gateway explore',
+        'down',
+        'up gateway off',
+        'down',
+        'up stub',
+        'down',
+        'up gateway',
+      ]);
+      // Another runner holds the instance mid-switch: this one reads no mode,
+      // runs no stack command and no body, also when its mode seems to match.
+      reads.length = 0;
+      calls.length = 0;
+      const other = acquireEnvironmentLock({
+        id: 'other-runner',
+        composeProject,
+        dockerHost: process.env.DOCKER_HOST,
+      });
+      try {
+        let ran = false;
+        for (const needed of ['off', 'explore'])
+          await expect(
+            inCodingMode({ root: dir, needed, values, deps }, async () => (ran = true)),
+          ).rejects.toThrow('designated_environment_locked');
+        for (const needed of ['gateway', 'stub'])
+          await expect(
+            inModelMode({ root: dir, needed, values, deps }, async () => (ran = true)),
+          ).rejects.toThrow('designated_environment_locked');
+        expect(ran).toBe(false);
+        expect(reads).toEqual([]);
+        expect(calls).toEqual([]);
+      } finally {
+        other();
+      }
+      // The restore uses the snapshot taken under the lock, even when the
+      // recorded file changes while the scenario runs.
+      calls.length = 0;
+      await inCodingMode(
+        { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+        async () => fs.writeFileSync(path.join(dir, 'coding-mode'), 'explore\n'),
+      );
+      expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

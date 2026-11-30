@@ -545,11 +545,14 @@ recorded mode. A stub instance blocks a gateway scenario
 `--switch-mode` (with `--run`) puts the instance into the mode the suite or
 scenario needs and back:
 
-1. If the recorded mode already matches, nothing changes.
-2. Otherwise the driver first takes the instance's environment lock (BLOCKED
-   with `designated_environment_locked` if another run holds it, before any
-   stack command) and holds it until the restore below; the scenarios it
-   runs join that hold. Then it runs `test:stack:down`, then
+1. The driver first takes the instance's environment lock (BLOCKED with
+   `designated_environment_locked` if another run holds it, before it reads
+   a mode or runs a stack command) and holds it until the restore below; the
+   scenarios it runs join that hold. It reads the recorded model and coding
+   modes only under the lock and restores that snapshot. The lock is
+   released on every path, also when a report or summary cannot be written.
+   If the recorded mode already matches, nothing changes.
+2. Otherwise it runs `test:stack:down`, then
    `test:stack:up --model-mode <needed>`: the same script as
    `npm run test:stack:down|up`, never raw `docker compose` and never
    `--provision`. A switch to gateway mode also needs `--gateway-ready`. A
