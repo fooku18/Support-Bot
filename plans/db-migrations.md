@@ -255,6 +255,13 @@ dump or writing a forward fix.
   (`tool.kind.remove` for `0003`). The startup recompile stays in
   `AdminStore.open`: the compiled document is derived state, and recompiling
   after a data migration is recorded as `config.recompile` as today.
+- #83's provision step for the retired workspace whitelist becomes
+  `0005-retire-installation-status`. On PostgreSQL it sets the `status`
+  default to `whitelisted`, so an older admin still reads rows the new one
+  writes; the column is dropped later with `blocked_members`. SQLite cannot
+  change a default, so there `0005` drops the column; an older image cannot
+  open that local store again. Without `0005`, a SQLite store from before #83
+  refuses every new installation (`status` is `NOT NULL`), on `main` as well.
 - Read-time shims (`storedSender`, `isLegacyWebSearch`, the dual action keys)
   become candidates for a data migration plus removal of the shim, one at a
   time, in later work.
@@ -320,7 +327,8 @@ migrations.
       and PostgreSQL, `provision-postgres` applies it, the admin waits for its
       version instead of probing `provider_requests`.
 - [x] Settings: `removeUnknownToolKinds` becomes `0003`,
-      `dropOptimizelyProjects` becomes `0004`; `run_limits` dropped in `0002`.
+      `dropOptimizelyProjects` becomes `0004`; `run_limits` dropped in `0002`;
+      #83's whitelist default becomes `0005`.
 - [x] Native: migration list with `0001-baseline` adopting `@2`, applied by
       `provision` and `upgrade`, gate in `checkNativeStorage` and a startup
       wait; `exports` dropped in `0002`.
@@ -393,15 +401,17 @@ The runner change deploys like any image; no deployment repository change is
 needed: the bootstrap Job already runs `upgrade` and `provision-postgres` with
 every image. On staging the baselines adopt the existing stores without DDL,
 `0002` drops the empty `run_limits` and `exports`, `0003` finds nothing and
-`0004` finds nothing if #77 already ran there. Take a dump
+`0004` finds nothing if #77 already ran there, and `0005` sets the `status`
+default unless #83's bootstrap already did. Take a dump
 (`notes/rollout.md`, backup step) before that release. Rollback: pin the
 previous image; it runs on the migrated stores (only empty retired tables
 are gone).
 
 ## Open items
 
-- [ ] **Drop `blocked_members`.** A settings migration in the first release
-      after #79 is deployed.
+- [ ] **Drop `blocked_members`, `installations.status` and `last_seen_at`.**
+      A settings migration in the first release after #79 and #83 are
+      deployed.
 - [x] **Option.** A with umzug as the runner (2026-11-30).
 - [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
       asks to remove migration code. The operator and the upstream owner

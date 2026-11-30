@@ -81,6 +81,32 @@ describe('settings migrations', () => {
     expect(applied(old).map((row) => row.id)).toEqual(SETTINGS_MIGRATIONS.map((m) => m.name));
   });
 
+  it('drops the retired installation status on SQLite and keeps the rows', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      "INSERT INTO installations (team_id, status, updated_at) VALUES ('T0', 'whitelisted', 1);",
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      await store.saveInstallation('fixture', {
+        teamId: 'T1',
+        teamName: 'Workspace',
+        botUserId: 'UBOT',
+        botId: 'B1',
+        botToken: 'xoxb-migration-fixture',
+        scopes: '',
+      });
+    } finally {
+      await store.close();
+    }
+    expect(read(target, 'SELECT team_id FROM installations ORDER BY team_id')).toEqual([
+      { team_id: 'T0' },
+      { team_id: 'T1' },
+    ]);
+    expect(schema(target).find((row) => row.name === 'installations')?.sql).not.toContain('status');
+  });
+
   it('removes tool kinds retired before the migration list, with an audit row', async () => {
     const target = file();
     preRunnerStore(

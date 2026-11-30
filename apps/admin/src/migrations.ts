@@ -15,6 +15,7 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   },
   { name: '0003-remove-retired-tool-kinds', up: removeRetiredToolKinds },
   { name: '0004-clear-optimizely-projects', up: clearOptimizelyProjects },
+  { name: '0005-retire-installation-status', up: retireInstallationStatus },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
@@ -307,6 +308,22 @@ async function clearOptimizelyProjects(database: SettingsDatabase): Promise<void
     instances: cleared.map((row) => String(row.id)).sort(),
     dropped: ['projects'],
   });
+}
+
+async function retireInstallationStatus(database: SettingsDatabase): Promise<void> {
+  if (database.backend === 'postgres') {
+    await database.exec(`DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'installations' AND column_name = 'status')
+  THEN ALTER TABLE installations ALTER COLUMN status SET DEFAULT 'whitelisted';
+  END IF;
+END $$`);
+    return;
+  }
+  const columns = (await database.query("SELECT name FROM pragma_table_info('installations')"))
+    .rows;
+  if (columns.some((column) => column.name === 'status'))
+    await database.exec('ALTER TABLE installations DROP COLUMN status');
 }
 
 const KNOWN = SETTINGS_MIGRATIONS.map((migration) => migration.name);

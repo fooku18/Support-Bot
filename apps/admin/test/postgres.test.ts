@@ -71,9 +71,13 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         botToken: 'xoxb-settings-fixture',
         scopes: '',
       };
-      await Promise.all([store.recordSeen(teamId), peer.recordSeen(teamId)]);
-      await store.saveInstallation(actor, installation);
-      await store.updateInstallation(actor, teamId, { status: 'whitelisted' });
+      await Promise.all([
+        store.saveInstallation(actor, installation),
+        peer.saveInstallation(actor, installation),
+      ]);
+      expect(
+        (await owner.query('SELECT status FROM installations WHERE team_id = $1', [teamId])).rows,
+      ).toEqual([{ status: 'whitelisted' }]);
       await store.setChannel(actor, {
         teamId,
         channelId,
