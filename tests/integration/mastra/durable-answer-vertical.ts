@@ -107,7 +107,6 @@ if (provisioning) {
   await pool.end();
   process.exit(0);
 }
-let blocked = false;
 let revision = 1;
 let autoReplies = true;
 // Admin settings the boundary-policy cases change between runs.
@@ -144,9 +143,6 @@ function configuration() {
       : [],
     promptAssignments: channelPrompt
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', text: channelPrompt }]
-      : [],
-    blockedMembers: blocked
-      ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', userId: 'UOWNER' }]
       : [],
     replySettings: [{ teamId: 'TDURABLE', channelId: 'CDURABLE', autoReplies }],
     toolInstances: [
@@ -220,6 +216,7 @@ const inputMode = phase.startsWith('inputs');
 const sources: Array<{ ts: string; rootTs?: string; user: string; files: any[] }> = [];
 const inputBytes = new Map<string, Buffer>();
 let member = true;
+let ownerMember = true;
 let shared = false;
 let fileAvailable = true;
 let fileUrlOverride: string | undefined;
@@ -321,7 +318,7 @@ const peer = http.createServer(async (req, res) => {
   if (req.url === '/gitlab') {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
     serviceCalls.push(JSON.parse(bytes));
-    if (revokeOnRead) blocked = true;
+    if (revokeOnRead) channelEnabled = false;
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify({
@@ -341,13 +338,18 @@ const peer = http.createServer(async (req, res) => {
   }
   if (req.url?.includes('conversations.members')) {
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ok: true, members: member ? ['UOWNER', 'UOTHER'] : [] }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        members: member ? [...(ownerMember ? ['UOWNER'] : []), 'UOTHER'] : [],
+      }),
+    );
     return;
   }
   if (req.url?.includes('chat.postMessage')) {
     slackBytes.push(bytes);
     await fs.writeFile(`${root}/${phase}-${caseId}-slack-bytes-${slackBytes.length}.txt`, bytes);
-    if (revokeOnSend) blocked = true;
+    if (revokeOnSend) channelEnabled = false;
     if (revokeInputOnSend) fileAvailable = false;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ ok: true, message: { ts: '1794740000.123456' } }));
@@ -475,7 +477,7 @@ const peer = http.createServer(async (req, res) => {
     });
     send('content_block_stop', { index });
   });
-  if (revokeOnModelTool && reason === 'tool_use') blocked = true;
+  if (revokeOnModelTool && reason === 'tool_use') channelEnabled = false;
   send('message_delta', {
     delta: { stop_reason: reason, stop_sequence: null },
     usage: { output_tokens: 7 },
@@ -814,8 +816,8 @@ try {
       startAndWait,
       calls: () => gatewayCalls,
       warnings,
-      setBlocked: (value: boolean) => {
-        blocked = value;
+      setRevoked: (value: boolean) => {
+        channelEnabled = !value;
       },
       changeInstructions: () => {
         channelPolicy = 'TRUSTED_CHANNEL_CHANGED_115.';
@@ -1105,7 +1107,7 @@ try {
           if (failure === 'author') sourceAuthor = 'UOTHER';
           if (failure === 'member') member = false;
           if (failure === 'shared') shared = true;
-          if (failure === 'policy') blocked = true;
+          if (failure === 'policy') channelEnabled = false;
         };
         const a = await attach(
           'text/plain',
@@ -1133,7 +1135,7 @@ try {
         sourceAuthor = 'UOWNER';
         member = true;
         shared = false;
-        blocked = false;
+        channelEnabled = true;
         const downloads = downloadCount;
         const duplicate = (await adapter.mention(a.event, a.input.eventId)) as any;
         assert.equal(duplicate.duplicate, true);
@@ -1210,11 +1212,11 @@ try {
         await service.result(handle.runId, 'UOWNER', handle.owner).catch(() => {});
         assert.equal(gatewayCalls, before);
         inputBytes.set(a.file.id, a.data);
-        blocked = true;
+        ownerMember = false;
         const recipient = { ...next, eventId: next.eventId + '-recipient', userId: 'UOTHER' };
         await startAndWait(recipient).catch(() => {});
         assert.equal(gatewayCalls, before);
-        blocked = false;
+        ownerMember = true;
         return { before, unchanged: true };
       },
     );
@@ -1648,17 +1650,16 @@ try {
         }
       },
     );
-    // Ported from the retained admin-channel-disable, channel-member-blocklist
-    // and admin-revocation live scenarios.
-    await check('disabled-channel-and-blocked-member-refuse-start-without-inference', async () => {
+    // Ported from the retained admin-channel-disable and admin-revocation
+    // live scenarios.
+    await check('disabled-channel-refuses-start-without-inference', async () => {
       const refused: Record<string, string> = {};
       for (const [name, apply, restore] of [
         ['disabled', () => (channelEnabled = false), () => (channelEnabled = true)],
-        ['blocked', () => (blocked = true), () => (blocked = false)],
       ] as const) {
         const input = makeInput(
           `POLICY_${name.toUpperCase()}`,
-          name === 'disabled' ? '1794740061.100061' : '1794740062.100062',
+          '1794740061.100061',
           `policy-${name}`,
         );
         const calls = gatewayCalls;
@@ -1936,7 +1937,6 @@ try {
     // Authorization changes apply immediately, also to an admitted run.
     const revocations = [
       ['disabled', () => (channelEnabled = false), () => (channelEnabled = true)],
-      ['blocked', () => (blocked = true), () => (blocked = false)],
     ] as const;
     const settle = async (runId: string) => {
       for (let i = 0; (await service.operations()).active.includes(runId); i++) {
@@ -2107,12 +2107,12 @@ try {
       try {
         const result = await service.deliver(l.runId, 'UOWNER', l.owner, async () => {
           const sent = await send();
-          blocked = true;
+          channelEnabled = false;
           return sent;
         });
         assert.equal(result.outcome, 'uncertain');
       } finally {
-        blocked = false;
+        channelEnabled = true;
       }
       assert.equal((await service.deliver(l.runId, 'UOWNER', l.owner, send)).duplicate, true);
       assert.equal(sends, 2);
@@ -2262,11 +2262,11 @@ try {
       await assert.rejects(() =>
         service.resume(handle.runId, 'UOWNER', 'wrong-owner', id, 'ANSWER_TARGET'),
       );
-      blocked = true;
+      channelEnabled = false;
       await assert.rejects(() =>
         service.resume(handle.runId, 'UOWNER', handle.owner, id, 'ANSWER_TARGET'),
       );
-      blocked = false;
+      channelEnabled = true;
       await service.resume(handle.runId, 'UOWNER', handle.owner, id, 'ANSWER_TARGET');
       const result = (await service.result(handle.runId, 'UOWNER', handle.owner)) as any;
       assert.equal(result.runId, handle.runId);
@@ -2464,7 +2464,7 @@ try {
       revokeOnModelTool = true;
       await startAndWait(input).catch(() => {});
       assert.equal(serviceCalls.length, calls);
-      blocked = false;
+      channelEnabled = true;
       revokeOnModelTool = false;
       const next = makeInput('DISCOVER_PROJECT', '1794740032.100032', 'revoke-inference');
       const models = gatewayCalls;
@@ -2472,19 +2472,19 @@ try {
       await startAndWait(next).catch(() => {});
       assert.equal(gatewayCalls, models + 2);
       assert.equal(serviceCalls.length, calls + 1);
-      blocked = false;
+      channelEnabled = true;
       revokeOnRead = false;
       return { toolDenied: true, subsequentInferenceDenied: true };
     });
     await check('revoked-delivery-and-late-ack-never-confirms', async () => {
       const input = makeInput('REVOKED_DELIVERY', '1794740015.100006', 'revoked');
       const result = (await startAndWait(input)) as any;
-      blocked = true;
+      channelEnabled = false;
       const sends = slackBytes.length;
       const refused = (await adapter.deliver(wireArgs(result))) as any;
       assert.deepEqual(refused, { outcome: 'withheld', reason: 'authorization_revoked' });
       assert.equal(slackBytes.length, sends);
-      blocked = false;
+      channelEnabled = true;
       // Withheld for good: restored authority sends nothing.
       assert.equal(((await adapter.deliver(wireArgs(result))) as any).outcome, 'withheld');
       assert.equal(slackBytes.length, sends);
@@ -2493,7 +2493,7 @@ try {
       revokeOnSend = true;
       const outcome = (await adapter.deliver(wireArgs(next))) as any;
       assert.equal(outcome.outcome, 'uncertain');
-      blocked = false;
+      channelEnabled = true;
       revokeOnSend = false;
       const after = await service.inspect(next.runId, 'UOWNER', next.owner);
       assert.equal(after.delivery.outcome, 'uncertain');

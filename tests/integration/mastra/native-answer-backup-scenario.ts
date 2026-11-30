@@ -85,8 +85,8 @@ export async function backupScenario(c: any) {
       return { active: 0, suspended: waits.length, providerCalls: 0, sends: 0 };
     });
     await check('current-policy-revocation-refuses-restored-resume-and-delivery', async () => {
+      c.setRevoked(true);
       for (const kind of ['revoked', 'answer']) {
-        c.setBlocked(saved[kind].event.user);
         await assert.rejects(
           call(kind === 'revoked' ? 'resume' : 'deliver', {
             ...request(kind),
@@ -95,7 +95,7 @@ export async function backupScenario(c: any) {
           }),
         );
       }
-      c.setBlocked(undefined);
+      c.setRevoked(false);
       assert.equal(gatewayRequests.length, 0);
       assert.equal(posts.length, 0);
       return { refused: 2, providerCalls: 0, sends: 0 };

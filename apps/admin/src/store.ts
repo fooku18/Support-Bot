@@ -9,7 +9,6 @@ import {
   type ChannelToolRow,
   type CompiledDocument,
   type InstallationRow,
-  type BlockedMemberRow,
   type ModelAssignmentRow,
   type PromptAssignmentRow,
   type ReplySettingRow,
@@ -66,10 +65,6 @@ export interface Channel extends ChannelRow {
   name: string;
   isPrivate: boolean;
   botMember: boolean;
-}
-
-export interface BlockedMember extends BlockedMemberRow {
-  displayName: string;
 }
 
 /** A stored tool instance; the credential itself is never part of it. */
@@ -338,7 +333,6 @@ export class AdminStore {
     const rows = {
       installations: await this.listInstallations(),
       channels: await this.listChannels(),
-      blockedMembers: await this.listBlockedMembers(),
       toolInstances: await this.listToolInstances(),
       toolStatuses: await this.listToolStatuses(),
       channelTools: await this.listChannelTools(),
@@ -567,7 +561,6 @@ export class AdminStore {
           teamId,
         );
         await this.run('DELETE FROM tool_instances WHERE team_id = ?', teamId);
-        await this.run('DELETE FROM blocked_members WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channels WHERE team_id = ?', teamId);
         await this.run('DELETE FROM installations WHERE team_id = ?', teamId);
       })
@@ -586,7 +579,7 @@ export class AdminStore {
     return existing;
   }
 
-  // -- channels and blocked members -------------------------------------------------
+  // -- channels ------------------------------------------------------------------
 
   async listChannels(teamId?: string): Promise<Channel[]> {
     const rows =
@@ -647,95 +640,6 @@ export class AdminStore {
             channel.enabled ? 1 : 0,
             channel.botMember ? 1 : 0,
             Date.now(),
-          );
-        },
-      )
-    ).document;
-  }
-
-  async listBlockedMembers(teamId?: string, channelId?: string): Promise<BlockedMember[]> {
-    const rows =
-      teamId === undefined
-        ? await this.all('SELECT * FROM blocked_members ORDER BY team_id, channel_id, user_id')
-        : channelId === undefined
-          ? await this.all(
-              'SELECT * FROM blocked_members WHERE team_id = ? ORDER BY channel_id, display_name, user_id',
-              teamId,
-            )
-          : await this.all(
-              'SELECT * FROM blocked_members WHERE team_id = ? AND channel_id = ? ORDER BY display_name, user_id',
-              teamId,
-              channelId,
-            );
-    return rows.map((row) => ({
-      teamId: String(row.team_id),
-      channelId: String(row.channel_id),
-      userId: String(row.user_id),
-      displayName: String(row.display_name),
-    }));
-  }
-
-  /**
-   * Blocks a member in one channel; blocking someone already blocked
-   * keeps them and updates a non-empty display name.
-   */
-  async blockMember(
-    actor: string,
-    user: { teamId: string; channelId: string; userId: string; displayName: string },
-  ): Promise<CompiledDocument> {
-    if (
-      !/^T[A-Z0-9]+$/.test(user.teamId) ||
-      !/^[CG][A-Z0-9]+$/.test(user.channelId) ||
-      !/^[UW][A-Z0-9]+$/.test(user.userId)
-    )
-      throw new StoreError('invalid blocked identity', 400);
-    return (
-      await this.mutate(
-        actor,
-        'channel.member.block',
-        `${user.teamId}/${user.channelId}/${user.userId}`,
-        {},
-        async () => {
-          await this.requireInstallation(user.teamId);
-          if ((await this.channel(user.teamId, user.channelId)) === null) {
-            throw new StoreError('enable or register the channel before blocking members', 409);
-          }
-          await this.run(
-            `INSERT INTO blocked_members (team_id, channel_id, user_id, display_name, updated_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (team_id, channel_id, user_id) DO UPDATE SET
-             display_name = CASE WHEN excluded.display_name = '' THEN blocked_members.display_name
-                                 ELSE excluded.display_name END,
-             updated_at = excluded.updated_at`,
-            user.teamId,
-            user.channelId,
-            user.userId,
-            user.displayName,
-            Date.now(),
-          );
-        },
-      )
-    ).document;
-  }
-
-  /** Unblocks a member in one channel (no-op when absent). */
-  async unblockMember(
-    actor: string,
-    user: { teamId: string; channelId: string; userId: string },
-  ): Promise<CompiledDocument> {
-    return (
-      await this.mutate(
-        actor,
-        'channel.member.unblock',
-        `${user.teamId}/${user.channelId}/${user.userId}`,
-        {},
-        async () => {
-          await this.requireInstallation(user.teamId);
-          await this.run(
-            'DELETE FROM blocked_members WHERE team_id = ? AND channel_id = ? AND user_id = ?',
-            user.teamId,
-            user.channelId,
-            user.userId,
           );
         },
       )

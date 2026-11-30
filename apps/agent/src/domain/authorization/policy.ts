@@ -47,7 +47,6 @@ export interface AuthorizationPolicy {
   defaults: { decision: 'deny' };
   roles: Record<string, AuthorizationRole>;
   bindings: AuthorizationBinding[];
-  blocked: Array<{ workspace: string; channel: string; user: string }>;
   /** Exact source JSON used for the attributable policy digest. */
   source: string;
 }
@@ -63,7 +62,7 @@ export interface AuthorizationRequest {
 
 export interface AuthorizationEvaluation {
   allowed: boolean;
-  reason: 'granted' | 'no_matching_binding' | 'no_matching_grant' | 'invalid_resource' | 'blocked';
+  reason: 'granted' | 'no_matching_binding' | 'no_matching_grant' | 'invalid_resource';
   roles: string[];
 }
 
@@ -134,7 +133,7 @@ export function parseAuthorizationPolicy(source: string): AuthorizationPolicy {
     throw new AuthorizationPolicyError('authorization policy is not valid JSON');
   }
   const root = record(decoded, 'authorization policy');
-  noUnknown(root, ['version', 'policyId', 'defaults', 'roles', 'bindings', 'blocked'], 'policy');
+  noUnknown(root, ['version', 'policyId', 'defaults', 'roles', 'bindings'], 'policy');
   if (root.version !== AUTHORIZATION_POLICY_VERSION) {
     throw new AuthorizationPolicyError(
       `authorization policy version must be ${AUTHORIZATION_POLICY_VERSION}`,
@@ -236,36 +235,12 @@ export function parseAuthorizationPolicy(source: string): AuthorizationPolicy {
     bindings.push({ workspace: rawBinding.workspace, channels, users, roles: bindingRoles });
   }
 
-  if (!Array.isArray(root.blocked) || root.blocked.length > 1024) {
-    throw new AuthorizationPolicyError('blocked must contain at most 1024 exact identities');
-  }
-  const seenBlocks = new Set<string>();
-  const blocked = root.blocked.map((value, index) => {
-    const entry = record(value, `blocked[${index}]`);
-    noUnknown(entry, ['workspace', 'channel', 'user'], 'blocked');
-    if (
-      typeof entry.workspace !== 'string' ||
-      !/^T[A-Z0-9]+$/.test(entry.workspace) ||
-      typeof entry.channel !== 'string' ||
-      !/^[CG][A-Z0-9]+$/.test(entry.channel) ||
-      typeof entry.user !== 'string' ||
-      !/^[UW][A-Z0-9]+$/.test(entry.user)
-    ) {
-      throw new AuthorizationPolicyError('blocked requires exact workspace/channel/user IDs');
-    }
-    const key = `${entry.workspace}/${entry.channel}/${entry.user}`;
-    if (seenBlocks.has(key)) throw new AuthorizationPolicyError('duplicate blocked identity');
-    seenBlocks.add(key);
-    return { workspace: entry.workspace, channel: entry.channel, user: entry.user };
-  });
-
   return {
     version: AUTHORIZATION_POLICY_VERSION,
     policyId: root.policyId,
     defaults: { decision: 'deny' },
     roles,
     bindings,
-    blocked,
     source,
   };
 }
@@ -274,16 +249,6 @@ export function evaluateAuthorization(
   policy: AuthorizationPolicy,
   request: AuthorizationRequest,
 ): AuthorizationEvaluation {
-  if (
-    policy.blocked.some(
-      (entry) =>
-        entry.workspace === request.workspace &&
-        entry.channel === request.channel &&
-        entry.user === request.user,
-    )
-  ) {
-    return { allowed: false, reason: 'blocked', roles: [] };
-  }
   const expectedType = RESOURCE_BY_ACTION[request.action] ?? null;
   if (
     (expectedType === null &&

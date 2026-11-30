@@ -254,7 +254,7 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
   };
   const row = { run_id: runId, task_key: 'task-115', owner, accepted: identity };
   let currentOwner = owner;
-  let blocked = false;
+  let revoked = false;
   let cancelled = false;
   let delivery: Record<string, unknown> | null = null;
   const cfg = () =>
@@ -270,8 +270,7 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
             trustedBotSender: null,
           },
         ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        blockedMembers: blocked ? [{ teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UOWNER' }] : [],
+        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: !revoked }],
       }),
       {
         modelPolicy: {
@@ -318,8 +317,8 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
     services,
     authority,
     records,
-    block: () => {
-      blocked = true;
+    revoke: () => {
+      revoked = true;
     },
     transfer: () => {
       currentOwner = 'new-owner';
@@ -345,7 +344,7 @@ describe('inspection application boundaries', () => {
     expect(result.suspended).toEqual(question);
     expect(result.native).toBe(f.records[runId]);
     f.read.mockClear();
-    f.block();
+    f.revoke();
     await expect(f.service.inspect(runId, 'UOWNER', owner)).rejects.toThrow(
       'authorization_revoked',
     );

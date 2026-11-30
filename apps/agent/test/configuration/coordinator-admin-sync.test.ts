@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import { createAdminConfigSync } from '../../src/application/configuration/admin-sync.js';
 import { compileDocument } from '../../../admin/src/compile.js';
 
-const document = () => compileDocument(7, { installations: [], channels: [], blockedMembers: [] });
+const document = () => compileDocument(7, { installations: [], channels: [] });
 const sourceHash = document().hash;
 const servers: http.Server[] = [];
 async function peer(handler: http.RequestListener) {

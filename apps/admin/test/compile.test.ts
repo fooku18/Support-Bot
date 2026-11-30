@@ -11,7 +11,6 @@ import {
   DENY_ALL_BINDING,
   contentHash,
   type ChannelToolRow,
-  type BlockedMemberRow,
   type ToolInstanceRow,
   type ToolStatusRow,
 } from '../src/compile.js';
@@ -54,7 +53,7 @@ function allowed(
 
 describe('compileDocument', () => {
   it('denies everything when nothing is configured, with a policy the agent accepts', () => {
-    const document = compileDocument(1, { installations: [], channels: [], blockedMembers: [] });
+    const document = compileDocument(1, { installations: [], channels: [] });
     expect(document.installations).toEqual([]);
     expect(policyOf(document).policyId).toBe('admin-v1');
     // The contract needs one binding; it names IDs Slack never issues.
@@ -63,12 +62,6 @@ describe('compileDocument', () => {
   });
 
   it('grants the people of a channel only in whitelisted workspaces and enabled channels', () => {
-    const blockedMembers: BlockedMemberRow[] = [
-      { teamId: 'T0TEAM1', channelId: 'C0CHAN1', userId: 'U0ALICE' },
-      { teamId: 'T0TEAM1', channelId: 'C0CHAN1', userId: 'U0BOB' },
-      { teamId: 'T0TEAM1', channelId: 'C0OFF', userId: 'U0ALICE' },
-      { teamId: 'T0PENDING', channelId: 'C0CHAN2', userId: 'U0ALICE' },
-    ];
     const document = compileDocument(7, {
       installations: [installation, { ...installation, teamId: 'T0PENDING', status: 'pending' }],
       channels: [
@@ -76,7 +69,6 @@ describe('compileDocument', () => {
         { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
         { teamId: 'T0PENDING', channelId: 'C0CHAN2', enabled: true },
       ],
-      blockedMembers,
     });
     expect(document.installations.map((row) => row.teamId)).toEqual(['T0TEAM1']);
     // One base role, no approval action anywhere.
@@ -86,8 +78,8 @@ describe('compileDocument', () => {
       { workspace: 'T0TEAM1', channels: ['C0CHAN1'], users: ['*'], roles: ['user'] },
     ]);
     for (const action of ['task.start', 'task.read', 'task.steer', 'task.cancel'] as const) {
-      expect(allowed(document, 'U0ALICE', action)).toBe(false);
-      expect(allowed(document, 'U0BOB', action)).toBe(false);
+      expect(allowed(document, 'U0ALICE', action)).toBe(true);
+      expect(allowed(document, 'W0GUEST', action)).toBe(true);
     }
     // Skills for every whitelisted user; tools only when assigned to the channel.
     expect(
@@ -101,21 +93,20 @@ describe('compileDocument', () => {
         resourceType: 'skill',
         resourceId: 'mr-workflow',
       }),
-    ).toBe(false);
-    // Disabled channel, pending workspace, unknown user.
+    ).toBe(true);
+    // Disabled channel, pending workspace.
     expect(allowed(document, 'U0ALICE', 'task.start', 'C0OFF')).toBe(false);
     expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2', 'T0PENDING')).toBe(false);
     expect(allowed(document, 'U0OTHER', 'task.start')).toBe(true);
   });
 
-  it('grants enabled channels with an empty blocklist', () => {
+  it('grants every member of an enabled channel', () => {
     const document = compileDocument(9, {
       installations: [installation],
       channels: [
         { teamId: 'T0TEAM1', channelId: 'C0EMPTY', enabled: true },
         { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
       ],
-      blockedMembers: [],
     });
     expect(policyOf(document).bindings).toEqual([
       { workspace: 'T0TEAM1', channels: ['C0EMPTY'], users: ['*'], roles: ['user'] },
@@ -128,35 +119,9 @@ describe('compileDocument', () => {
     const document = compileDocument(2, {
       installations: [{ ...installation, trustedBotSender: sender }],
       channels: [],
-      blockedMembers: [],
     });
     expect(document.installations[0]?.trustedBotSender).toEqual(sender);
     expect(JSON.stringify(document)).not.toContain('xoxb-');
-  });
-
-  it('keeps one wildcard grant with a bounded exact blocklist', () => {
-    const blockedMembers: BlockedMemberRow[] = Array.from({ length: 600 }, (_, index) => ({
-      teamId: 'T0TEAM1',
-      channelId: 'C0CHAN1',
-      userId: `U${String(index).padStart(6, '0')}`,
-    }));
-    const document = compileDocument(3, {
-      installations: [installation],
-      channels: [{ teamId: 'T0TEAM1', channelId: 'C0CHAN1', enabled: true }],
-      blockedMembers,
-    });
-    expect(policyOf(document).bindings).toHaveLength(1);
-    expect(allowed(document, 'U000599', 'task.start')).toBe(false);
-  });
-
-  it('refuses a malformed blocked user ID', () => {
-    expect(() =>
-      compileDocument(5, {
-        installations: [installation],
-        channels: [{ teamId: 'T0TEAM1', channelId: 'C0CHAN1', enabled: true }],
-        blockedMembers: [{ teamId: 'T0TEAM1', channelId: 'C0CHAN1', userId: 'X0INVALID' }],
-      }),
-    ).toThrow(/the agent would refuse/);
   });
 
   it('refuses a configuration the agent could not load', () => {
@@ -169,17 +134,12 @@ describe('compileDocument', () => {
       compileDocument(4, {
         installations: [installation],
         channels,
-        blockedMembers: channels.map((row) => ({
-          teamId: row.teamId,
-          channelId: row.channelId,
-          userId: 'U0ALICE',
-        })),
       }),
     ).toThrow(CompileError);
   });
 
   it('keeps the content hash stable across versions of the same configuration', () => {
-    const rows = { installations: [installation], channels: [], blockedMembers: [] };
+    const rows = { installations: [installation], channels: [] };
     const first = compileDocument(1, rows);
     const second = compileDocument(2, rows);
     expect(first.hash).not.toBe(second.hash);
@@ -261,7 +221,6 @@ describe('compileDocument tool assignments', () => {
       { teamId: 'T0TEAM1', channelId: 'C0CHAN2', enabled: true },
       { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
     ],
-    blockedMembers: [],
     toolInstances: [gitlab, atlassian, datadog, search, code],
   };
   const tool = (resourceId: string) => ({ resourceType: 'tool' as const, resourceId });
@@ -372,7 +331,7 @@ describe('compileDocument tool assignments', () => {
     const instances = kinds.map((kind, index) =>
       instance(`ti_${String(index).padStart(16, '0')}`, kind, { settings: settings[kind] ?? {} }),
     );
-    // 64 channels with distinct non-empty kind sets, each with one person.
+    // 64 channels with distinct non-empty kind sets.
     const channels = Array.from(
       { length: 64 },
       (_, index) => `C${String(index + 1).padStart(6, '0')}`,
@@ -382,9 +341,6 @@ describe('compileDocument tool assignments', () => {
       channels: channels
         .slice(0, count)
         .map((channelId) => ({ teamId: 'T0TEAM1', channelId, enabled: true })),
-      blockedMembers: channels
-        .slice(0, count)
-        .map((channelId) => ({ teamId: 'T0TEAM1', channelId, userId: 'U0ALICE' })),
       toolInstances: instances,
       channelTools: channels
         .slice(0, count)
@@ -653,7 +609,7 @@ describe('compileDocument tool assignments', () => {
 
 describe('document sections', () => {
   it('compiles exactly the sections the agent accepts', () => {
-    const document = compileDocument(1, { installations: [], channels: [], blockedMembers: [] });
+    const document = compileDocument(1, { installations: [], channels: [] });
     expect(Object.keys(document).sort()).toEqual([
       'authorizationPolicy',
       'hash',
