@@ -339,6 +339,8 @@ describe('admin app', () => {
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
     ).toBe(200);
     expect(await store.installation('T0TEAM1')).toMatchObject({ trustedBotSender: sender });
+    const retired = await api('/installations/T0TEAM1', 'PATCH', { status: 'disabled' });
+    expect(retired.status).toBe(400);
     const seen = await fetch(`${base}/internal/installations/seen`, {
       method: 'POST',
       headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },

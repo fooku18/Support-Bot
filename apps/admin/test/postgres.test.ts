@@ -59,10 +59,10 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(
         (
           await owner.query(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'installations' AND column_name IN ('status', 'last_seen_at')",
+            "SELECT column_default FROM information_schema.columns WHERE table_name = 'installations' AND column_name = 'status'",
           )
         ).rows,
-      ).toEqual([]);
+      ).toEqual([{ column_default: "'whitelisted'::text" }]);
       await owner.query(`
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO settings_test_runtime;
         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO settings_test_runtime;
@@ -88,6 +88,9 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         store.saveInstallation(actor, installation),
         peer.saveInstallation(actor, installation),
       ]);
+      expect(
+        (await owner.query('SELECT status FROM installations WHERE team_id = $1', [teamId])).rows,
+      ).toEqual([{ status: 'whitelisted' }]);
       await store.setChannel(actor, {
         teamId,
         channelId,

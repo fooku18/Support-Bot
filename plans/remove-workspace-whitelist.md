@@ -42,28 +42,45 @@ checked 2026-11-30), so serving every paired workspace changes nothing there.
   unpaired team has no token to post one with.
 - **`last_seen_at` goes too.** Only `recordSeen` wrote it, so for a served
   workspace "Last event" never moved.
-- **Schema.** A fresh database creates `installations` without `status` and
-  `last_seen_at`. The PostgreSQL schema, which the bootstrap job applies as
-  the owner on every release, drops both columns with
-  `ALTER TABLE ... DROP COLUMN IF EXISTS`; otherwise the old `NOT NULL`
-  status would refuse every new pairing. SQLite stores are local only and
-  start fresh (greenfield rule, no migration code). If
-  [#80](https://github.com/fooku18/Support-Bot/pull/80) (versioned
-  migrations) lands first, the drop becomes a migration there.
-- **Rollout skew.** All roles run one image. Between the bootstrap job and
-  the old admin pod's replacement, the old admin would select a dropped
-  column; that window is the same restart the release already has.
+- **Schema: expand only.** A fresh database creates `installations` without
+  `status` and `last_seen_at`. Existing PostgreSQL databases keep both
+  columns: `provisionSettingsDatabase`, which the bootstrap job runs as the
+  owner on every release, gives `status` the default `'whitelisted'` (only
+  when the column exists). The new admin never reads either column, and
+  rows it inserts are `whitelisted` to an older admin. Dropping the columns
+  instead would break the window in which the bootstrap job and the old
+  admin pod overlap (the Helm release runs the job next to the Deployments)
+  and any image-only rollback, because the old admin selects `i.status` at
+  startup (Astra review). The drop is a later contract step, best as a
+  migration once [#80](https://github.com/fooku18/Support-Bot/pull/80)
+  lands. SQLite stores are local only and start fresh (greenfield rule).
+- **Unknown-team report and notice were dead code.** The adapter never
+  passed `reportSeen` or `notifyUnusable` to the receiver
+  (`native-application.ts`), so neither ran in production.
 - **Pages and API.** The workspace list loses the status lamp and the
   Whitelist/Disable buttons, `POST /workspaces/:id/status` and the API's
   `status` field go (`PATCH /api/installations/:id` keeps
-  `trustedBotSender`), and the readiness copy stops naming the whitelist.
+  `trustedBotSender` and refuses any other field with 400, so a script
+  that still sends `status` learns it no longer works), and the readiness
+  copy stops naming the whitelist.
+- **No "not paired" state.** With every row written by pairing, the
+  `hasToken`/`paired` flag, its lamps, the overview "is not paired" item and
+  the switcher state were unreachable (YAGNI pass). `bot_token_enc` stays
+  nullable in existing databases; making it `NOT NULL` belongs with the
+  contract step.
 
 ## Work
 
-- [ ] Admin store, schema, compile, app, channel commands, views
-- [ ] Slack adapter: registry and receiver
-- [ ] Tests and docs
-- [ ] Simplify and YAGNI pass, Astra review
+- [x] Admin store, schema, compile, app, channel commands, views
+- [x] Slack adapter: registry and receiver
+- [x] Tests and docs
+- [x] YAGNI pass: dropped the unreachable "not paired" state and two
+      redundant lookups (token route, channel-command access)
+- [x] Simplify pass: column change moved out of the declarative schema into
+      provisioning, dead icons, CSS and tones of the removed attention items
+- [x] Astra review (GPT-6.2 Astra): expand-only schema instead of dropping
+      columns (rollout overlap and rollback), PATCH refuses retired fields,
+      Postgres test checks the default and the old-admin view, two nits
 
 ## Verification
 
@@ -79,3 +96,5 @@ picks it up through its digest-bump MR.
 ## Open items
 
 - [ ] Verification and rollout record
+- [ ] Contract step: drop `status` and `last_seen_at`, make `bot_token_enc`
+      `NOT NULL` (after this has run in production; with #80's migrations)

@@ -104,7 +104,7 @@ export function createSocketModeReceiver(deps: ReceiverDeps): ReceiverHandle {
 
 /**
  * Processes one Socket Mode envelope. Envelopes from a team without a
- * usable installation are reported, acknowledged and dropped. `interactive`
+ * usable installation are logged, acknowledged and dropped. `interactive`
  * envelopes (button clicks) go to the interaction handler, which
  * acknowledges after durable recording. Otherwise acknowledges:
  * - other non-events envelopes and non-app_mention events immediately,

@@ -95,7 +95,7 @@ describe('compileDocument', () => {
     ).toBe(true);
     // Disabled channel, unknown workspace.
     expect(allowed(document, 'U0ALICE', 'task.start', 'C0OFF')).toBe(false);
-    expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2', 'T0PENDING')).toBe(false);
+    expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2', 'T0GONE')).toBe(false);
     expect(allowed(document, 'U0OTHER', 'task.start')).toBe(true);
   });
 

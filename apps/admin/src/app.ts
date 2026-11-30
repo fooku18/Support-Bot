@@ -957,6 +957,9 @@ export function createApp(deps: AppDeps): AdminApp {
         return;
       case 'PATCH /installations/:id': {
         const teamId = (await requireTeam(parts[1] as string)).teamId;
+        if (Object.keys(req.body).some((key) => key !== 'trustedBotSender')) {
+          throw new HttpError(400, 'only trustedBotSender can be changed');
+        }
         const document =
           req.body.trustedBotSender === undefined
             ? await store.currentDocument()
