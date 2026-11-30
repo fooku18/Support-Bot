@@ -96,7 +96,6 @@ export class ChannelCommands {
           {
             workspace: team,
             channel,
-            user: actor,
             action: 'task.start',
           },
         ).allowed;
