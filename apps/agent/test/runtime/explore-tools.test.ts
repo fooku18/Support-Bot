@@ -52,11 +52,17 @@ function remote() {
   return bare;
 }
 
+/** A nested project path whose slug exceeds a file name component. */
+// 251 characters (GitLab allows 255): the flattened slug has 253, and the
+// former staging name `clone-<slug>` would have exceeded 255 bytes.
+const LONG_PATH = `group-${'a'.repeat(80)}/team-${'b'.repeat(78)}/project-${'c'.repeat(72)}`;
+
 /** Projects the fake GitLab serves, by path and by ID. */
 const PROJECTS = [
   { id: 7, path_with_namespace: 'group/app' },
   { id: 8, path_with_namespace: 'a/b__c' },
   { id: 9, path_with_namespace: 'a__b/c' },
+  { id: 10, path_with_namespace: LONG_PATH },
 ];
 
 const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
@@ -140,6 +146,21 @@ it('gives projects whose slugs collide separate checkouts', async () => {
   // Cloning the first again keeps both.
   expect((await clone(explore, 'a/b__c')).output).toContain('already cloned');
   expect(fs.readdirSync(checkoutsDir()).sort()).toEqual(['a__b__c', 'a__b__c--9']);
+});
+
+it('bounds the checkout name of a long nested project path', async () => {
+  const { explore } = await binding();
+  const output = (await clone(explore, LONG_PATH)).output;
+  const [slug] = fs.readdirSync(checkoutsDir());
+  expect(Buffer.byteLength(slug!)).toBeLessThanOrEqual(200);
+  expect(slug).toBe(`${LONG_PATH.replaceAll('/', '__').slice(0, 178)}--10`);
+  expect(output).toContain(`into ${slug}/`);
+  // The clone is readable under its bounded name.
+  const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;
+  const text = JSON.stringify(
+    await tools.mastra_workspace_read_file!.execute({ path: `${slug}/src/pricing.ts` }, {}),
+  );
+  expect(text).toContain('export const vat = 0.19;');
 });
 
 it('runs concurrent clones of one project one at a time and keeps the clone', async () => {

@@ -26,7 +26,10 @@ import {
   status,
 } from '../../deploy/lib/native-deployment.mjs';
 import { TOOL_KINDS as ASSIGNMENT_KINDS } from '../../apps/agent/src/contracts/tool-kinds.ts';
-import { acquireEnvironmentLock } from '../../deploy/lib/environment-lock.mjs';
+import { acquireEnvironmentLock, environmentLockPath } from '../../deploy/lib/environment-lock.mjs';
+
+/** For the driver's tests: the lock a run holds on an instance. */
+export { acquireEnvironmentLock, environmentLockPath };
 
 /** Kinds that gateway scenarios can request and select with --tools. */
 export const TOOL_KINDS = [
@@ -447,6 +450,53 @@ export function keepsPermissionBits(dir) {
     fs.rmSync(probe, { force: true });
   }
 }
+/** The environment lock this process holds, shared by nested holders. */
+let heldEnvironment = null;
+
+/**
+ * Takes the designated environment lock for this process, or joins the hold
+ * this process already has on the same instance (a mode switch holds it from
+ * its first `down` through its restore, and the scenarios it runs join it).
+ * Returns a release function; the lock goes when the last holder releases.
+ */
+export function holdEnvironment({ id, composeProject, onHeld }) {
+  const key = `${composeProject}\n${process.env.DOCKER_HOST ?? ''}`;
+  if (heldEnvironment && heldEnvironment.key !== key)
+    throw new Error('another test instance is already held by this process');
+  if (!heldEnvironment)
+    heldEnvironment = {
+      key,
+      holders: 0,
+      release: acquireEnvironmentLock({
+        id,
+        composeProject,
+        dockerHost: process.env.DOCKER_HOST,
+        onHeld,
+      }),
+    };
+  const held = heldEnvironment;
+  held.holders += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    held.holders -= 1;
+    if (held.holders === 0) {
+      held.release();
+      if (heldEnvironment === held) heldEnvironment = null;
+    }
+  };
+}
+
+/** The Compose project of an instance directory, for its environment lock. */
+function instanceProject(root, deps) {
+  return (
+    deps.composeProject ??
+    readEnvFile(path.join(root, '.env.testing')).COMPOSE_PROJECT_NAME ??
+    fail('compose_project_unknown')
+  );
+}
+
 export function loadLive(root) {
   // `test:stack:up` records the mode; before the first start it is unknown.
   const mode = readModelMode(root) ?? fail('model_mode_unknown_start_with_test_stack_up');
@@ -2007,10 +2057,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       return { code: 0, report, output };
     }
     if (!stub && !values['gateway-ready']) fail('gateway_availability_confirmation_required');
-    release = acquireEnvironmentLock({
+    release = holdEnvironment({
       id: path.basename(output),
       composeProject: d.project,
-      dockerHost: process.env.DOCKER_HOST,
       onHeld: () => fail('designated_environment_locked'),
     });
     const services = (deps.services ?? requireNativeProject)(d);
@@ -2252,6 +2301,13 @@ export async function inCodingMode({ root, needed, values, deps = {}, record }, 
   const model = readModelMode(root) ?? 'gateway';
   const state = { from, to: needed, switched: false, restored: null };
   const note = () => record?.({ ...state });
+  // No stack command before this process holds the instance; the hold lasts
+  // through the restore, and the scenario's own hold joins it.
+  const release = holdEnvironment({
+    id: `coding-switch-${randomUUID()}`,
+    composeProject: instanceProject(root, deps),
+    onHeld: () => fail('designated_environment_locked'),
+  });
   note();
   try {
     const down = await stack('down', root);
@@ -2268,23 +2324,27 @@ export async function inCodingMode({ root, needed, values, deps = {}, record }, 
     note();
     return await body();
   } finally {
-    const down = await stack('down', root);
-    const up = down.ok ? await stack('up', root, model, from) : null;
-    state.restored = !!up?.ok;
-    if (!state.restored) {
-      state.restoreByHand = [
-        `npm run test:stack:down -- --instance-dir ${root}`,
-        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${model}${from === 'off' ? '' : ` --coding-mode ${from}`}`,
-      ];
-      console.error(
-        [
-          `CODING MODE NOT RESTORED: the test instance should rest with coding ${from}.`,
-          'Restore it by hand:',
-          ...state.restoreByHand.map((c) => `  ${c}`),
-        ].join('\n'),
-      );
+    try {
+      const down = await stack('down', root);
+      const up = down.ok ? await stack('up', root, model, from) : null;
+      state.restored = !!up?.ok;
+      if (!state.restored) {
+        state.restoreByHand = [
+          `npm run test:stack:down -- --instance-dir ${root}`,
+          `npm run test:stack:up -- --instance-dir ${root} --model-mode ${model}${from === 'off' ? '' : ` --coding-mode ${from}`}`,
+        ];
+        console.error(
+          [
+            `CODING MODE NOT RESTORED: the test instance should rest with coding ${from}.`,
+            'Restore it by hand:',
+            ...state.restoreByHand.map((c) => `  ${c}`),
+          ].join('\n'),
+        );
+      }
+      note();
+    } finally {
+      release();
     }
-    note();
   }
 }
 /** `--switch-mode`: runs `body` with the instance in the `needed` model mode.
@@ -2308,6 +2368,17 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     note();
     fail(state.reason);
   }
+  // No stack command before this process holds the instance; the hold lasts
+  // through the restore, and every scenario's own hold joins it.
+  const release = holdEnvironment({
+    id: `model-switch-${randomUUID()}`,
+    composeProject: instanceProject(root, deps),
+    onHeld: () => {
+      state.reason = 'designated_environment_locked';
+      note();
+      fail(state.reason);
+    },
+  });
   note();
   let running = from;
   // The coding mode stays as it is: only the model mode changes and returns.
@@ -2330,34 +2401,38 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     note();
     return await body();
   } finally {
-    const down = await stack('down', root);
-    const up = down.ok ? await stack('up', root, from, coding) : null;
-    state.restored = !!up?.ok;
-    if (state.restored) state.restoredMode = from;
-    else {
-      const failed = down.ok
-        ? `test:stack:up --model-mode ${from} failed: ${up.message}`
-        : `test:stack:down failed: ${down.message}`;
-      state.leftIn = down.ok
-        ? 'stopped'
-        : running
-          ? `${running} mode, intake stopped`
-          : `partly started in ${needed} mode, intake stopped`;
-      state.restoreError = failed;
-      state.restoreByHand = [
-        `npm run test:stack:down -- --instance-dir ${root}`,
-        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${from}${coding ? ` --coding-mode ${coding}` : ''}`,
-      ];
-      console.error(
-        [
-          `MODEL MODE NOT RESTORED: the test instance is left ${state.leftIn === 'stopped' ? 'stopped' : `in ${state.leftIn}`}; it should rest in ${from} mode.`,
-          `${failed}.`,
-          `Restore it by hand${down.ok ? '' : ' once native execution is idle'}:`,
-          ...state.restoreByHand.map((c) => `  ${c}`),
-        ].join('\n'),
-      );
+    try {
+      const down = await stack('down', root);
+      const up = down.ok ? await stack('up', root, from, coding) : null;
+      state.restored = !!up?.ok;
+      if (state.restored) state.restoredMode = from;
+      else {
+        const failed = down.ok
+          ? `test:stack:up --model-mode ${from} failed: ${up.message}`
+          : `test:stack:down failed: ${down.message}`;
+        state.leftIn = down.ok
+          ? 'stopped'
+          : running
+            ? `${running} mode, intake stopped`
+            : `partly started in ${needed} mode, intake stopped`;
+        state.restoreError = failed;
+        state.restoreByHand = [
+          `npm run test:stack:down -- --instance-dir ${root}`,
+          `npm run test:stack:up -- --instance-dir ${root} --model-mode ${from}${coding ? ` --coding-mode ${coding}` : ''}`,
+        ];
+        console.error(
+          [
+            `MODEL MODE NOT RESTORED: the test instance is left ${state.leftIn === 'stopped' ? 'stopped' : `in ${state.leftIn}`}; it should rest in ${from} mode.`,
+            `${failed}.`,
+            `Restore it by hand${down.ok ? '' : ' once native execution is idle'}:`,
+            ...state.restoreByHand.map((c) => `  ${c}`),
+          ].join('\n'),
+        );
+      }
+      note();
+    } finally {
+      release();
     }
-    note();
   }
 }
 /** Runs every scenario of a suite folder in name order and writes one summary.

@@ -546,7 +546,10 @@ recorded mode. A stub instance blocks a gateway scenario
 scenario needs and back:
 
 1. If the recorded mode already matches, nothing changes.
-2. Otherwise the driver runs `test:stack:down`, then
+2. Otherwise the driver first takes the instance's environment lock (BLOCKED
+   with `designated_environment_locked` if another run holds it, before any
+   stack command) and holds it until the restore below; the scenarios it
+   runs join that hold. Then it runs `test:stack:down`, then
    `test:stack:up --model-mode <needed>`: the same script as
    `npm run test:stack:down|up`, never raw `docker compose` and never
    `--provision`. A switch to gateway mode also needs `--gateway-ready`. A
@@ -561,8 +564,11 @@ driver reads the agent's effective `CODING_MODE` in its container and is
 BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
 With `--switch-mode` it runs `test:stack:down` and
 `test:stack:up --coding-mode explore` (keeping the model mode) for that
-scenario and always returns to coding `off` afterwards; the report records
-`codingModeSwitch`. An `"explore": true` step passes only when the run
+scenario and always returns to coding `off` afterwards, holding the
+environment lock from the first `down` through that return; it keeps the
+coding mode when it switches the model mode. The report and the suite
+summary record `codingModeSwitch`; a failed return fails the suite
+(`coding_mode_not_restored`) and runs no further scenario. An `"explore": true` step passes only when the run
 recorded a `clone_repository` and a `mastra_workspace_read_file` call: the
 answer's wording never counts.
 

@@ -10,6 +10,9 @@ import {
   assertExplore,
   inCodingMode,
   inModelMode,
+  holdEnvironment,
+  acquireEnvironmentLock,
+  environmentLockPath,
   validateScenario,
   resolveScenarioFixtures,
   slackClient,
@@ -2872,7 +2875,10 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
             root: dir,
             needed: 'stub',
             values: { 'switch-mode': true },
-            deps: { testStack },
+            deps: {
+              testStack,
+              composeProject: `native-switch-${path.basename(dir).toLowerCase()}`,
+            },
             record: (s: never) => (state = s),
           },
           async () => 1,
@@ -3227,13 +3233,14 @@ describe('explore scenarios', () => {
       };
       let state: Record<string, unknown> | undefined;
       const values = { 'switch-mode': true };
+      const composeProject = `native-switch-${path.basename(dir).toLowerCase()}`;
       await expect(
         inCodingMode(
           {
             root: dir,
             needed: 'explore',
             values,
-            deps: { testStack },
+            deps: { testStack, composeProject },
             record: (s: never) => (state = s),
           },
           async () => {
@@ -3243,6 +3250,59 @@ describe('explore scenarios', () => {
       ).rejects.toThrow('scenario failed');
       expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
       expect(state).toMatchObject({ from: 'off', to: 'explore', switched: true, restored: true });
+      // The hold ends with the restore: the lock is free again.
+      expect(
+        fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
+      ).toBe(false);
+      // Another holder of the instance: no stack command at all.
+      calls.length = 0;
+      const other = acquireEnvironmentLock({
+        id: 'other-runner',
+        composeProject,
+        dockerHost: process.env.DOCKER_HOST,
+      });
+      try {
+        await expect(
+          inCodingMode(
+            { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+            async () => 9,
+          ),
+        ).rejects.toThrow('designated_environment_locked');
+        await expect(
+          inModelMode(
+            {
+              root: dir,
+              needed: 'stub',
+              values,
+              deps: { testStack, composeProject },
+            },
+            async () => 9,
+          ),
+        ).rejects.toThrow('designated_environment_locked');
+        expect(calls).toEqual([]);
+      } finally {
+        other();
+      }
+      // A scenario's own hold joins the switch's hold instead of refusing.
+      let joined = false;
+      await inCodingMode(
+        { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+        async () => {
+          const release = holdEnvironment({
+            id: 'scenario',
+            composeProject,
+            onHeld: () => {
+              throw new Error('refused');
+            },
+          });
+          joined = true;
+          release();
+        },
+      );
+      expect(joined).toBe(true);
+      expect(
+        fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
+      ).toBe(false);
       // Without --switch-mode, or when the mode already matches, nothing changes.
       calls.length = 0;
       expect(

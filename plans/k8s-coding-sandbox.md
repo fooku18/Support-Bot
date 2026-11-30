@@ -708,7 +708,9 @@ PR **A: explore** (#66)
   starts with no checkouts in its own `explore/` subtree, so no run reads
   a clone its current access might not allow, and a sandbox's mirror stays
   untouched); an unusable coding store costs a run its coding tools, not
-  its answer; the read tools load at most 2 MiB per file. B2, whose
+  its answer; the read tools load at most 2 MiB per file; checkout names
+  stay below 255 bytes (a slug above 200 characters is cut and gets the
+  project ID, and the staging folder is named by the project ID). B2, whose
   checkouts carry edits across runs, needs its own access re-check.
 
 - [x] `git` in the images and `admin-cli gitlab-probe`.

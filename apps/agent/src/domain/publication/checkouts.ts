@@ -80,9 +80,17 @@ export async function withCheckoutsLock<T>(paths: WorkspacePaths, work: () => Pr
   }
 }
 
-/** The project's slug, or with its ID appended when another project holds it. */
+/** Longest slug kept as is: with a collision suffix it stays below 255 bytes. */
+const MAX_SLUG = 200;
+
+/**
+ * The project's slug, or with its ID appended when another project holds it.
+ * A slug above `MAX_SLUG` (GitLab paths are ASCII) is cut and gets the ID, so
+ * every checkout name fits one file name component.
+ */
 function freeSlug(checkouts: CheckoutRecord[], canonicalPath: string, projectId: number): string {
   let slug = checkoutSlug(canonicalPath);
+  if (slug.length > MAX_SLUG) slug = `${slug.slice(0, MAX_SLUG - 22)}--${projectId}`;
   while (checkouts.some((entry) => entry.slug === slug && entry.projectId !== projectId))
     slug = `${slug}--${projectId}`;
   return slug;
@@ -241,7 +249,8 @@ export class CheckoutManager {
     );
     const slug = freeSlug(this.list(), identity.canonicalPath, identity.projectId);
     const dir = path.join(this.options.paths.checkouts, slug);
-    const staging = path.join(this.options.paths.tmp, `clone-${slug}`);
+    // Named by the project ID, so a long path never makes it too long.
+    const staging = path.join(this.options.paths.tmp, `clone-${identity.projectId}`);
     // A directory without a record is an interrupted clone: never retained work.
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(staging, { recursive: true, force: true });
