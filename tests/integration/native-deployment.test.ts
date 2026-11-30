@@ -288,6 +288,16 @@ describe('native deployment conversion', () => {
         },
         'NATIVE_WEB_FETCH_BASE_URL must name an HTTPS API',
       ]),
+      ...['https://reader.example.org:8443/v1beta', 'https://reader.example.org:80/v1beta'].map(
+        (url): [Record<string, string>, string] => [
+          {
+            NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+            NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+            NATIVE_WEB_FETCH_BASE_URL: url,
+          },
+          `NATIVE_WEB_FETCH_BASE_URL must use the default HTTPS port 443, not ${new URL(url).port}`,
+        ],
+      ),
       [
         {
           NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
@@ -330,6 +340,27 @@ describe('native deployment conversion', () => {
       expect(r.status, message).toBe(2);
       expect(f.calls()).toEqual([]);
     }
+  });
+
+  it('tells the operator before startup that a reader gateway port other than 443 cannot pass the proxy', () => {
+    const f = fixture();
+    const key = path.join(f.dir, 'web-reader');
+    fs.writeFileSync(key, 'synthetic-reader-key', { mode: 0o644 });
+    f.env.NATIVE_WEB_FETCH_MODEL = 'gemini-test-flash';
+    f.env.NATIVE_WEB_FETCH_API_KEY_FILE = key;
+    f.env.NATIVE_WEB_FETCH_BASE_URL = 'https://reader.example.org:8443/v1beta';
+    f.save();
+    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(
+      'NATIVE_WEB_FETCH_BASE_URL must use the default HTTPS port 443, not 8443: the egress proxy admits no other port',
+    );
+    expect(f.calls()).toEqual([]);
+
+    // The default port, written out, is the same URL.
+    f.env.NATIVE_WEB_FETCH_BASE_URL = 'https://reader.example.org:443/v1beta';
+    f.save();
+    expect(deployment(path.join(f.dir, '.env.testing')).webFetch).toBe('reader');
   });
 
   it('refuses a page reader key the agent image user (UID/GID 1000) cannot read', () => {

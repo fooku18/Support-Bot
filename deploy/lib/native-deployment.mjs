@@ -94,6 +94,12 @@ function webReader(env, { webRuntime, modelMode }) {
       isIP(base.hostname)
     )
       throw new Error('NATIVE_WEB_FETCH_BASE_URL must name an HTTPS API');
+    // The agent reaches the reader through the egress proxy, which tunnels
+    // port 443 only; URL drops an explicit :443, so any port left is another.
+    if (base.port)
+      throw new Error(
+        `NATIVE_WEB_FETCH_BASE_URL must use the default HTTPS port 443, not ${base.port}: the egress proxy admits no other port`,
+      );
   }
   if (modelMode === 'stub') return false;
   const file = env.NATIVE_WEB_FETCH_API_KEY_FILE;

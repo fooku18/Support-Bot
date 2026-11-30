@@ -196,6 +196,26 @@ describe('the Gemini page reader', () => {
     const stub = policy({ NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash', NATIVE_MODEL_STUB: '1' });
     expect(stub.toolsHosts.has(reader)).toBe(false);
   });
+
+  it('admits no reader host on a port other than 443 and says why; an explicit :443 is admitted', () => {
+    const other = policy({
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_BASE_URL: 'https://reader.example.org:8443/v1beta',
+    });
+    expect(other.toolsHosts.has('reader.example.org')).toBe(false);
+    expect(other.problems).toContain(
+      'NATIVE_WEB_FETCH_BASE_URL: port 8443 is not 443; its host is not admitted',
+    );
+    const explicit = policy({
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_BASE_URL: 'https://reader.example.org:443/v1beta',
+    });
+    expect(decide(explicit, 'tools', 'reader.example.org', 443)).toEqual({
+      allow: true,
+      mode: 'pinned',
+    });
+    expect(explicit.problems.join('\n')).not.toContain('NATIVE_WEB_FETCH_BASE_URL');
+  });
 });
 
 describe('sourceOf', () => {

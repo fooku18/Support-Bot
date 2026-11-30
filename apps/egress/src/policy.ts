@@ -157,7 +157,11 @@ export function policyFromEnv(get: PolicyEnv): Policy {
   if ((get('NATIVE_WEB_FETCH_MODEL') ?? '').trim() && get('NATIVE_MODEL_STUB') !== '1') {
     const base = (get('NATIVE_WEB_FETCH_BASE_URL') ?? '').trim() || WEB_READER_DEFAULT_BASE_URL;
     const reader = urlHost(base, 'NATIVE_WEB_FETCH_BASE_URL', problems);
-    if (reader !== null) {
+    // Tunnels go to port 443 only: a gateway on another port is unreachable.
+    const port = reader === null ? '' : new URL(base).port;
+    if (port)
+      problems.push(`NATIVE_WEB_FETCH_BASE_URL: port ${port} is not 443; its host is not admitted`);
+    else if (reader !== null) {
       tools.add(reader);
       modelHosts.add(reader);
     }

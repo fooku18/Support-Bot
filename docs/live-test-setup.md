@@ -245,7 +245,7 @@ separate value for each.
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`                                            | Test app's OAuth client ID and secret                                                     |
 | `NATIVE_WEB_RUNTIME_URL`, `WEB_RUNTIME_TOKEN`, `NATIVE_WEB_NETWORK`                 | Empty unless you have a web runtime (all three or none)                                   |
 | `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY_FILE`                           | Empty, or the Gemini page reader for `web_fetch` (below); not with the web runtime        |
-| `NATIVE_WEB_FETCH_BASE_URL`                                                         | Empty calls the Gemini API; or a Gemini-compatible gateway's HTTPS base URL               |
+| `NATIVE_WEB_FETCH_BASE_URL`                                                         | Empty calls the Gemini API; or a Gemini-compatible gateway's HTTPS base URL on port 443   |
 | `NATIVE_OBSERVABILITY_SOURCE`, `NATIVE_OBSERVABILITY_PASSWORD_FILE`                 | Empty, or see [shared telemetry](native-answer.md#shared-telemetry)                       |
 
 `web_fetch` needs one page transport, either the Gemini page reader or an
@@ -264,7 +264,10 @@ isolated web runtime, never both.
   `NATIVE_WEB_FETCH_API_KEY` in the env file is refused. Leave
   `NATIVE_WEB_FETCH_BASE_URL` empty for `generativelanguage.googleapis.com`,
   or set the HTTPS base URL of a gateway that serves the Gemini
-  `models/<model>:generateContent` API. In gateway mode `test:stack:up` adds
+  `models/<model>:generateContent` API on the default port 443. The egress
+  proxy tunnels port 443 only, so the tooling refuses a base URL with any
+  other port (such as `:8443`) before the stack starts. In gateway mode
+  `test:stack:up` adds
   [`compose.web-reader.yaml`](../deploy/compose.web-reader.yaml): it mounts
   the key into the agent only, and the egress proxy admits the reader's host
   on port 443 from the agent's tools network. Stub mode leaves the reader
