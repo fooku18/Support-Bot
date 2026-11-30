@@ -1,6 +1,6 @@
 # Agent readiness cause
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -34,4 +34,13 @@ This change makes the next occurrence name its stage and cause. It does not chan
 - [x] T0 (Windows, node 26.13.1): format, typecheck, lint, knip.
 - [x] T1/T2 in the Linux container: all suites pass.
 - [x] T3 `application` suite: 82 test records pass.
-- [ ] Deploy, then read the next readiness failure on staging.
+- [x] Deployed to staging 2026-11-30 14:17 UTC. The first failure logged
+      `stage=readiness-configuration ReadinessError cause=Error:CONFIG_TIMEOUT`.
+
+## Outcome
+
+The admin config pull takes about 10 ms; the time went into DNS. In the staging pods about 1 in 400 cluster DNS
+lookups over UDP stalled for exactly 5 s, glibc's resolver timeout, which is longer than the 1.5 s pull. The deployment
+now sets `RES_OPTIONS=use-vc timeout:1 attempts:3` so glibc resolves over TCP: 0 stalls in 5,529 test lookups, and no
+readiness failure in the first 30 minutes after the rollout. A Kubernetes deployment that sees
+`CONFIG_TIMEOUT` readiness failures should check its DNS first.
