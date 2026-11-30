@@ -162,9 +162,14 @@ export function coordinatorRunConfiguration(
   };
 }
 
-export function resolveChannelModel(config: CoordinatorConfig, teamId: string, channelId: string) {
+export function resolveChannelModel(
+  config: CoordinatorConfig,
+  teamId: string,
+  channelId: string,
+): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
-  return config.modelPolicy.models.find(
+  const model = config.modelPolicy.models.find(
     ({ key }) => key === (channel.modelKey ?? config.modelPolicy.defaultKey),
   );
+  return model && channel.effort ? { ...model, effort: channel.effort } : model;
 }

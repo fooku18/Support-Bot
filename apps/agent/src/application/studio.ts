@@ -13,7 +13,11 @@ import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
-import { coordinatorAdminSnapshot, coordinatorRunConfiguration } from './configuration/config.js';
+import {
+  coordinatorAdminSnapshot,
+  coordinatorRunConfiguration,
+  resolveChannelModel,
+} from './configuration/config.js';
 import { acceptedOriginAllowed } from '../domain/authorization/trusted-intake.js';
 import { nativeInstructions } from './instructions.js';
 import type { IntakeRequest } from '../contracts/dto.js';
@@ -158,11 +162,8 @@ export async function createNativeStudio(options: {
   const initial = await service.configuration();
   const instructions = await service.channelInstructions(identity);
   const current = coordinatorRunConfiguration(initial, identity.teamId, identity.channelId);
-  const modelKey = current.channel.modelKey ?? initial.modelPolicy.defaultKey;
-  const found = initial.modelPolicy.models.find((m) => m.key === modelKey);
-  if (!found) throw new Error('studio model unavailable');
-  const { effort } = current.channel;
-  const model = effort ? { ...found, effort } : found;
+  const model = resolveChannelModel(initial, identity.teamId, identity.channelId);
+  if (!model) throw new Error('studio model unavailable');
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();
     const cfg = await service.configuration();

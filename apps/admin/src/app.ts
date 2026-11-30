@@ -16,7 +16,6 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
 
 import { createHash } from 'node:crypto';
 import { MAX_CHANNEL_PROMPT_CHARS } from './prompts.js';
-import { isModelEffort, MODEL_EFFORTS } from './generated/model-catalog.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   hashPassword,
@@ -454,8 +453,7 @@ export function createApp(deps: AppDeps): AdminApp {
   const parseEffort = (value: unknown): string | null | undefined => {
     if (value === undefined) return undefined;
     if (value === null || value === 'inherit' || value === '') return null;
-    if (!isModelEffort(value))
-      throw new HttpError(400, `effort must be one of ${MODEL_EFFORTS.join(', ')} or null`);
+    if (typeof value !== 'string') throw new HttpError(400, 'effort must be a level or null');
     return value;
   };
 
