@@ -443,63 +443,6 @@ function channelOptions(installation: Installation, channel: Channel): PageOptio
   };
 }
 
-/**
- * The line from a workspace to a channel. The bot answers
- * only when every link holds; the first broken one is where to act.
- */
-function circuit(installation: Installation, channel: Channel): Raw {
-  const workspace = teamName(installation);
-  const links: Array<{ ok: boolean; title: string; okText: string; fix: Raw | string }> = [
-    {
-      ok: installation.status === 'whitelisted',
-      title: 'Workspace whitelisted',
-      okText: `${workspace} is whitelisted.`,
-      fix: html`${workspace} is ${installation.status}. <a href="/workspaces">Whitelist it</a>.`,
-    },
-    {
-      ok: channel.botMember,
-      title: 'Bot in channel',
-      okText: 'The bot was invited.',
-      fix: html`Invite it with <code>/invite</code> in the channel.`,
-    },
-    {
-      ok: channel.enabled,
-      title: 'Channel enabled',
-      okText: 'Mentions here are handled.',
-      fix: html`<a href="/workspaces/${installation.teamId}/channels">Enable it</a>.`,
-    },
-  ];
-  const firstBroken = links.findIndex((link) => !link.ok);
-  return html`<section class="card">
-    <div class="card-h">
-      <h2>${icon('activity')}Readiness</h2>
-      ${
-        firstBroken === -1
-          ? lamp('live', 'The bot answers channel members here.')
-          : lamp('off', 'The bot does not answer here yet.')
-      }
-    </div>
-    <div class="card-b">
-      <ol class="circuit" aria-label="What the bot needs to answer here">
-        ${links.map(
-          (link, index) =>
-            html`<li
-              class="step ${link.ok ? 'yes' : 'no'} ${index === firstBroken ? 'broken' : ''}"
-            >
-              <span class="jack" aria-hidden="true"
-                >${icon(link.ok ? 'check' : index === firstBroken ? 'x' : 'dashed')}</span
-              >
-              <div>
-                <strong>${link.title}${link.ok ? '' : ': no'}</strong>
-                <span class="sub">${link.ok ? link.okText : link.fix}</span>
-              </div>
-            </li>`,
-        )}
-      </ol>
-    </div>
-  </section>`;
-}
-
 // -- tools ----------------------------------------------------------------------
 
 const KIND_ICONS: Record<ToolKind, IconName> = {
@@ -1003,8 +946,7 @@ export function channelToolsPage(
   return page(
     name,
     context,
-    html`${circuit(installation, channel)}
-      <form class="card" method="post" action="${base}/tools">
+    html`<form class="card" method="post" action="${base}/tools">
         <div class="card-h">
           <h2>${icon('tools')}Tools</h2>
           <p>
