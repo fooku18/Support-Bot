@@ -178,12 +178,14 @@ export async function readThreadContext(
     ...shared.filter((reply) => reply.ts !== origin.rootTs).reverse(),
   ]
     .slice(0, SLACK_READ_MESSAGES)
-    .map((reply) => ({
-      userId: reply.user!,
-      botId: reply.bot_id ?? null,
-      ts: reply.ts,
-      files: fileDescriptors(reply.files, reply.ts),
-    }));
+    .flatMap((reply) => {
+      try {
+        const files = fileDescriptors(reply.files, reply.ts);
+        return [{ userId: reply.user!, botId: reply.bot_id ?? null, ts: reply.ts, files }];
+      } catch {
+        return [];
+      }
+    });
   return {
     messages,
     omitted: earlier.length - messages.length,

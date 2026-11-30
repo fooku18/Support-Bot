@@ -22,26 +22,28 @@ bounds, and the names of those it could not load.
   Markdown, PNG, JPEG, WebP. Video and PDF stay unsupported; the model gets
   their names instead.
 - **Limits.** The per-conversation input limit rises from 4 files and 6 MB to
-  10 files and 10 MB. Thread attachments fill a conversation only up to 6 files
-  and 6 MB, so 4 files and 4 MB stay free for files someone attaches on
-  purpose; those keep their rule, over the limit refuses the request. Thread
-  attachments also share about 16,000 estimated tokens per request (an image
-  1,600, text a token per 3 bytes), so long log snippets cannot trip the
-  context budget of 64,000.
-- **Cost.** Every authority check of a run (`guard`, before each tool call and
-  each effect) rechecks all input sources of the conversation in Slack and
-  downloads them again. Automatic thread attachments make this common, so the
-  thread cap stays at 6 files; acquisition now guards once per file instead of
-  twice. A batched acquisition and a cheaper recheck are a follow-up.
+  10 files and 10 MB. Thread attachments load up to 6 files and 6 MB, counting
+  the files the conversation already holds as inputs, and about 16,000
+  estimated tokens per request (an image 1,600, text a token per 3 bytes), so
+  long log snippets cannot trip the context budget of 64,000.
 - **Best effort.** Thread attachments are context, like the thread text. One
-  that does not fit, whose author fails `task.start` authorization, or whose
-  acquisition fails is left out and named to the model with a reason. An
-  attachment the conversation already holds is skipped silently.
-- **Authority.** Unchanged checks, generalized: the adapter accepts an input
-  source from any message of the request's thread up to the request (before:
-  the request or the root), and still checks author, revision, membership and
-  bytes before and after the download. The receipt keeps the real author and
-  message; later requests recheck them as before.
+  that does not fit, is not a supported type, whose author fails `task.start`
+  authorization, whose acquisition fails or whose bytes cannot be read (a BOM,
+  invalid UTF-8, a wrong image signature) is left out and named to the model
+  with a reason. An attachment the conversation already holds is skipped
+  silently.
+- **No receipt.** The adapter checks a thread attachment's source, author,
+  revision, membership and bytes before and after its download, as for the
+  request's own files. Unlike those, it is not recorded as an input receipt.
+  Receipts are rechecked by every later authority check of the thread (`guard`
+  before each tool call and effect): one participant deleting or editing a
+  file, or leaving the channel, would fail every later request in the thread,
+  and each recheck walks the thread and downloads every file again. Like
+  thread text, the bytes stay in the conversation after the source changes.
+  The old root images were receipts; they now follow this rule.
+- **Authority.** The adapter accepts an input source from any message of the
+  request's thread up to the request (before: the request or the root). The
+  agent checks the author's `task.start` authorization before the download.
 - `rootImages` is replaced by `attachments`. Greenfield: no compatibility path.
 
 ## Work

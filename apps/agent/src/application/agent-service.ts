@@ -22,7 +22,11 @@ import {
 import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/thread-inputs.js';
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
 import { withThreadContext } from '../integrations/slack/message-client.js';
-import { nativeInputMessage, NativeInputEncodingError } from '../mastra/runtime/native-inputs.js';
+import {
+  nativeInputMessage,
+  nativeInputParts,
+  NativeInputEncodingError,
+} from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
 import { CoordinatorError } from './errors.js';
 import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
@@ -281,32 +285,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
           fail('input_thread_bounds_start_fresh_thread');
         const fromThread = threadInputs(attachments, union);
-        const acquired: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
-        const acquire = async (file: SlackFileDescriptorDto, identity: NativeInputIdentity) => {
+        const download = async (file: SlackFileDescriptorDto, identity: NativeInputIdentity) => {
           const bytes = await options.inputs!.acquire(requester, file, signal.signal, identity);
-          acquired.push({
-            bytes,
-            receipt: { identity, file, sha256: createHash('sha256').update(bytes).digest('hex') },
-          });
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          return { bytes, receipt: { identity, file, sha256 } };
         };
+        const acquired: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
+        const context: typeof acquired = [];
         await guard();
         for (const file of own) {
-          await acquire(file, requester);
+          acquired.push(await download(file, requester));
           await guard();
         }
         for (const { file, userId, botId } of fromThread.selected) {
           const identity = { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
           try {
             await authorizeInputSource(r, identity);
-            await acquire(file, identity);
+            const input = await download(file, identity);
+            nativeInputParts(input, model.route);
+            context.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;
-            fromThread.skipped.push(skippedInput(file, 'not available'));
+            fromThread.skipped.push(skippedInput(file, 'could not be read'));
           }
           await guard();
         }
         const text = withSkippedInputs(request, fromThread.skipped);
-        prompt = acquired.length ? nativeInputMessage(text, acquired, model.route) : text;
+        const shown = [...acquired, ...context];
+        prompt = shown.length ? nativeInputMessage(text, shown, model.route) : text;
         if (acquired.length) {
           await options.inputs.check(
             requester,

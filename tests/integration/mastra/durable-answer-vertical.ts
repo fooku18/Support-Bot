@@ -35,6 +35,7 @@ import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gi
 import { nativeInputHandler } from '../../../apps/slack/src/native-inputs.js';
 import { createNativeInputClient } from '../../../apps/agent/src/integrations/slack/input-client.js';
 import { fileDescriptors } from '../../../apps/slack/src/file-descriptors.js';
+import { NATIVE_INPUT_COUNT } from '../../../apps/agent/src/domain/files/native-inputs.js';
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { discoveryScenario, discoveryState, discoveryReply } from './native-discovery-scenario.js';
 
@@ -1011,43 +1012,60 @@ try {
       const data = await fs.readFile(`${root}/source-fixtures/input.png`);
       const thread = makeInput('', '1794740000.290000', '').rootTs;
       const reply = makeInput('', '1794740000.290001', '').messageTs;
-      const id = `F290001${caseId}`;
-      const file = {
-        id,
-        name: 'earlier-reply',
-        mimetype: 'image/png',
-        size: data.length,
-        updated: 1,
-        created: 1,
-        user: 'UOWNER',
-        mode: 'hosted',
-        is_external: false,
-        url_private_download: `https://files.slack.com/files/${id}`,
+      const hosted = (id: string, name: string, mimetype: string, bytes: Buffer) => {
+        inputBytes.set(id, bytes);
+        return {
+          id,
+          name,
+          mimetype,
+          size: bytes.length,
+          updated: 1,
+          created: 1,
+          user: 'UOWNER',
+          mode: 'hosted',
+          is_external: false,
+          url_private_download: `https://files.slack.com/files/${id}`,
+        };
       };
-      sources.push({ ts: reply, rootTs: thread, user: 'UOWNER', files: [file] });
-      inputBytes.set(id, data);
-      await fs.writeFile(`${root}/source-fixtures/${id}.bin`, data);
+      const image = hosted(`F290001${caseId}`, 'earlier-reply', 'image/png', data);
+      const bom = hosted(
+        `F290002${caseId}`,
+        'excel-export',
+        'text/csv',
+        Buffer.from('﻿DATA_FACT_BOM\n'),
+      );
+      for (const f of [image, bom])
+        await fs.writeFile(`${root}/source-fixtures/${f.id}.bin`, inputBytes.get(f.id)!);
+      sources.push({ ts: reply, rootTs: thread, user: 'UOTHER', files: [image, bom] });
       threadAttachments.set(thread, [
-        { userId: 'UOWNER', botId: null, ts: reply, files: fileDescriptors([file], reply) },
+        { userId: 'UOTHER', botId: null, ts: reply, files: fileDescriptors([image, bom], reply) },
       ]);
       const input = {
         ...makeInput('READ_INPUT', '1794740000.290002', 'thread-reply-input'),
         rootTs: thread,
       };
-      const result = (await startAndWait(input)) as any;
+      sourceAuthor = 'UOTHER';
+      let result: any;
+      try {
+        result = await startAndWait(input);
+      } finally {
+        sourceAuthor = 'UOWNER';
+      }
       assert.equal(result.uncertain, false, JSON.stringify(result));
       assert.equal(
         result.text,
         `Attachment facts: image/png:${createHash('sha256').update(data).digest('hex')}.`,
       );
-      const [receipt] = (
+      const prompt = JSON.stringify(recorded.at(-1));
+      assert.match(prompt, /UOTHER/);
+      assert.match(prompt, /were not loaded[^]*excel-export[^]*could not be read/);
+      const row = (
         await pool.query('SELECT input_receipts FROM native_agents.requests WHERE event_id=$1', [
           input.eventId,
         ])
-      ).rows[0].input_receipts;
-      assert.equal(receipt.identity.messageTs, reply);
-      assert.equal(receipt.file.id, id);
-      return { receipt };
+      ).rows[0];
+      assert.deepEqual(row.input_receipts, []);
+      return { skipped: 'excel-export' };
     });
     await check('input-thread-and-resource-isolation', async () => {
       const input = makeInput('ISOLATED_INPUT', '1794740000.200010', 'isolated-input');
@@ -1105,9 +1123,9 @@ try {
       );
       return { handle, reacquired: false };
     });
-    await check('input-thread-count-bound-before-fifth-download', async () => {
+    await check('input-thread-count-bound-before-over-limit-download', async () => {
       let thread: string | undefined;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < NATIVE_INPUT_COUNT; i++) {
         const a = await attach(
           'text/plain',
           `23000${i}`,
@@ -1121,11 +1139,11 @@ try {
       }
       const calls = gatewayCalls,
         downloads = downloadCount;
-      const fifth = await attach('text/plain', '230004', Buffer.from('DATA_FACT_TOO_MANY'), thread);
+      const fifth = await attach('text/plain', '230010', Buffer.from('DATA_FACT_TOO_MANY'), thread);
       await adapter.result(wireArgs(fifth.handle)).catch(() => {});
       assert.equal(gatewayCalls, calls);
-      assert(downloadCount >= downloads + 4);
-      assert(!downloadedIds.includes(fifth.file.id), 'fifth bytes must not download');
+      assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
+      assert(!downloadedIds.includes(fifth.file.id), 'over-limit bytes must not download');
       assert.equal(
         (
           await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
