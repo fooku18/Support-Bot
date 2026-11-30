@@ -1378,7 +1378,10 @@ export function createApp(deps: AppDeps): AdminApp {
         parts[2] === 'channels' &&
         channelId !== undefined &&
         CHANNEL_ID.test(channelId) &&
-        (parts[4] === 'tools' || parts[4] === 'model' || parts[4] === 'prompt')
+        (parts[4] === 'tools' ||
+          parts[4] === 'model' ||
+          parts[4] === 'prompt' ||
+          parts[4] === 'replies')
       ) {
         await requireChannel(teamId, channelId);
         const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
@@ -1445,6 +1448,25 @@ export function createApp(deps: AppDeps): AdminApp {
               )
             ).document;
             return `Prompt saved (config v${document.version}).`;
+          });
+          return;
+        }
+        if (req.method === 'POST' && parts[4] === 'replies' && parts.length === 5) {
+          await toolForm(channelToolsPath, async () => {
+            const result = await store.setChannelSettings(
+              actor,
+              teamId,
+              channelId,
+              req.body.fingerprint,
+              {
+                autoReplies: req.body.autoReplies === 'on',
+                newThreads: req.body.newThreads === 'on',
+              },
+              config.models?.keys ?? null,
+            );
+            return result.changed
+              ? `Answers without a mention saved (config v${result.document.version}).`
+              : 'No change.';
           });
           return;
         }
