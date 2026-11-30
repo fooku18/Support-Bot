@@ -921,6 +921,11 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       line.
 - [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
       `coding-sandbox`.
+- [ ] Web tools in coding runs (operator, 2026-11-30): web search in every
+      coding run; web fetch only with a ready `webFetch` assignment in the
+      channel, as in answer mode; web tools stay in the agent, and the
+      sandbox keeps only its egress allowlist. Whether runs that may publish
+      get web fetch is decided in B3.
 
 PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
