@@ -37,7 +37,7 @@ import {
   renderGitlabResultText,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { validateAtlassianOperation } from '../../integrations/atlassian/atlassian-operations.js';
-import { validateDatadogArguments } from '../../integrations/datadog/datadog-schema.js';
+import { validateMcpArguments } from '../../integrations/mcp/mcp-schema.js';
 import {
   validateCloudflareGet,
   validateCloudflareGraphql,
@@ -331,7 +331,7 @@ export function nativeReadServices(options: {
               {
                 ...ref(dd?.instanceId),
                 tool,
-                arguments: validateDatadogArguments(entry.inputSchema, args),
+                arguments: validateMcpArguments(entry.inputSchema, args),
                 binding: datadog.binding,
               },
               cli.url,

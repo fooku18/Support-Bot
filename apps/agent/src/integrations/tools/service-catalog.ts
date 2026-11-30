@@ -22,7 +22,7 @@ import {
   SPACE_KEY_PATTERN,
   defaultAtlassianOperations,
 } from '../atlassian/atlassian-operations.js';
-import type { DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
+import type { McpCatalogTool } from '../mcp/mcp-client.js';
 import {
   CLOUDFLARE_GET_TOOL,
   CLOUDFLARE_GRAPHQL_TOOL,
@@ -52,7 +52,7 @@ export const DATADOG_CALL_TOOL = 'datadog_call';
 export interface BrokerToolCatalogOptions {
   gitlab: boolean;
   atlassianOperations?: readonly string[];
-  datadogTools?: readonly DatadogCatalogTool[];
+  datadogTools?: readonly McpCatalogTool[];
   slackSearch?: boolean;
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;

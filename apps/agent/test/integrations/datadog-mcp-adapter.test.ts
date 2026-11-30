@@ -2,11 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import {
   DatadogMcpSession,
-  DatadogTransportError,
   boundDatadogOutput,
-  classifyDatadogError,
-  classifyDatadogHttp,
-  datadogCatalogHash,
   datadogEndpoint,
   datadogPermissionHint,
   datadogRequestUrl,
@@ -15,6 +11,12 @@ import {
   normalizeDatadogToolsets,
   partitionDatadogCatalog,
 } from '../../src/integrations/datadog/datadog-mcp-adapter.js';
+import {
+  McpTransportError,
+  classifyMcpError,
+  classifyMcpHttp,
+  mcpCatalogHash,
+} from '../../src/integrations/mcp/mcp-client.js';
 import { DEFAULT_TOOLS, fakeDatadog } from './helpers/datadog-mcp.js';
 
 const TOKEN = 'ddpat_test-token-0123456789';
@@ -103,11 +105,11 @@ describe('guarded Datadog fetch', () => {
         fetchImpl: async () => new Response('secret upstream detail', { status }),
       });
       const err = await guarded(endpoint, { method: 'POST' }).catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(DatadogTransportError);
-      expect((err as DatadogTransportError).category).toBe(category);
+      expect(err).toBeInstanceOf(McpTransportError);
+      expect((err as McpTransportError).category).toBe(category);
       expect(String((err as Error).message)).not.toContain('secret');
     }
-    expect(classifyDatadogHttp(200)).toBeNull();
+    expect(classifyMcpHttp(200)).toBeNull();
   });
 
   it('caps response bodies', async () => {
@@ -147,7 +149,7 @@ describe('Datadog catalog partition', () => {
   it('hashes the catalog stably and changes with a schema change', () => {
     const a = partitionDatadogCatalog(DEFAULT_TOOLS);
     const b = partitionDatadogCatalog([...DEFAULT_TOOLS].reverse());
-    expect(datadogCatalogHash(a)).toBe(datadogCatalogHash(b));
+    expect(mcpCatalogHash(a)).toBe(mcpCatalogHash(b));
     const changed = partitionDatadogCatalog(
       DEFAULT_TOOLS.map((t) =>
         t.name === 'search_datadog_logs'
@@ -155,8 +157,8 @@ describe('Datadog catalog partition', () => {
           : t,
       ),
     );
-    expect(datadogCatalogHash(changed)).not.toBe(datadogCatalogHash(a));
-    expect(datadogCatalogHash(a)).toMatch(/^[a-f0-9]{32}$/);
+    expect(mcpCatalogHash(changed)).not.toBe(mcpCatalogHash(a));
+    expect(mcpCatalogHash(a)).toMatch(/^[a-f0-9]{32}$/);
   });
 });
 
@@ -225,9 +227,8 @@ describe('Datadog MCP session', () => {
       .listTools(5_000)
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
-    const { classifyDatadogError } =
-      await import('../../src/integrations/datadog/datadog-mcp-adapter.js');
-    expect(classifyDatadogError(err)).toBe('invalid_auth');
+    const { classifyMcpError } = await import('../../src/integrations/mcp/mcp-client.js');
+    expect(classifyMcpError(err)).toBe('invalid_auth');
   });
 
   it('times out a slow call', async () => {
@@ -308,7 +309,7 @@ describe('Datadog MCP session', () => {
       'Invalid arguments: from is not allowed to be later than to',
     );
     const malformed = new McpError(ErrorCode.InvalidRequest, 'Invalid request: permission field');
-    expect([missing, window, malformed].map((err) => classifyDatadogError(err))).toEqual([
+    expect([missing, window, malformed].map((err) => classifyMcpError(err))).toEqual([
       'tool_error',
       'tool_error',
       'tool_error',

@@ -3,7 +3,7 @@
  * JSON (non-SSE) Streamable HTTP answers for initialize, tools/list (with
  * pagination) and tools/call. Records every request with its headers.
  */
-import type { DatadogFetch } from '../../../src/integrations/datadog/datadog-mcp-adapter.js';
+import type { McpFetch } from '../../../src/integrations/mcp/mcp-client.js';
 
 export interface FakeTool {
   name: string;
@@ -16,7 +16,7 @@ export interface SeenRequest {
   url: string;
   method: string;
   authorization: string | null;
-  redirect: Parameters<DatadogFetch>[1]['redirect'];
+  redirect: Parameters<McpFetch>[1]['redirect'];
   body: unknown;
 }
 
@@ -81,7 +81,7 @@ export function fakeDatadog(options: FakeDatadogOptions = {}) {
   let sessions = 0;
   let expireNext = false;
   const active = new Set<string>();
-  const fetchImpl: DatadogFetch = async (input, init) => {
+  const fetchImpl: McpFetch = async (input, init) => {
     const headers = new Headers(init.headers);
     let body: unknown;
     try {

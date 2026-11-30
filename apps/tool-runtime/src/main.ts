@@ -93,9 +93,8 @@ import { DatadogMcpProvider } from '../../agent/src/integrations/datadog/datadog
 import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
-  type DatadogCallResult,
-  type DatadogFetch,
 } from '../../agent/src/integrations/datadog/datadog-mcp-adapter.js';
+import { type McpCallResult, type McpFetch } from '../../agent/src/integrations/mcp/mcp-client.js';
 import {
   probeIntervalMs,
   ToolInstanceSync,
@@ -237,7 +236,7 @@ export interface CliInstanceRegistryDeps {
   report?(statuses: ToolInstanceStatusReport[]): Promise<void>;
   gitlabFetch?: GitlabFetch;
   atlassianFetch?: AtlassianFetch;
-  datadogFetch?: DatadogFetch;
+  datadogFetch?: McpFetch;
   /** Retry and grace bounds of the Atlassian/Datadog/Cloudflare/Slack probes (tests shorten them). */
   readinessRetry?: ReadinessRetryOptions;
   cloudflareFetch?: CloudflareFetch;
@@ -1014,7 +1013,7 @@ const DATADOG_BINDING_KEYS = [
   'toolCatalogHash',
   'credentialFingerprint',
 ];
-export type DatadogRuntimeResponse = DatadogCallResult;
+export type DatadogRuntimeResponse = McpCallResult;
 
 /** One read-only Datadog MCP call against the named instance's pinned catalog. */
 export async function handleDatadog(

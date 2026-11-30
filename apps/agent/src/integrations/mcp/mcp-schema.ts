@@ -1,5 +1,5 @@
 /**
- * Argument validation for Datadog MCP tools against the upstream JSON schema
+ * Argument validation for remote MCP tools against the upstream JSON schema
  * pinned by readiness. The model-facing SDK schema is a passthrough, so this
  * is where invalid arguments are refused (in the broker before dispatch and
  * again in the runtime).
@@ -11,7 +11,7 @@ const MAX_ARGUMENT_BYTES = 64_000;
 const MAX_COMPILED_SCHEMAS = 2_000;
 const UNCOMPILABLE = 'the pinned upstream schema cannot be compiled';
 
-export class DatadogArgumentError extends Error {}
+export class McpArgumentError extends Error {}
 
 export function canonicalJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalJson);
@@ -57,7 +57,7 @@ function schemaError(validate: ValidateFunction): string {
 }
 
 /** The MCP client's output-schema validator, sharing the content-keyed compile cache. */
-export const datadogOutputValidator: jsonSchemaValidator = {
+export const mcpOutputValidator: jsonSchemaValidator = {
   getValidator<T>(schema: object) {
     const key = schemaKey(schema);
     return (input: unknown) => {
@@ -75,27 +75,27 @@ export const datadogOutputValidator: jsonSchemaValidator = {
 };
 
 /** Returns the arguments as a plain object, or throws a bounded, model-safe reason. */
-export function validateDatadogArguments(
+export function validateMcpArguments(
   schema: Record<string, unknown>,
   args: unknown,
 ): Record<string, unknown> {
   const input = args === undefined || args === null ? {} : args;
   if (typeof input !== 'object' || Array.isArray(input))
-    throw new DatadogArgumentError('arguments must be an object');
+    throw new McpArgumentError('arguments must be an object');
   let size: number;
   try {
     size = Buffer.byteLength(JSON.stringify(input));
   } catch {
-    throw new DatadogArgumentError('arguments must be JSON');
+    throw new McpArgumentError('arguments must be JSON');
   }
   if (size > MAX_ARGUMENT_BYTES)
-    throw new DatadogArgumentError(`arguments exceed ${MAX_ARGUMENT_BYTES} bytes`);
+    throw new McpArgumentError(`arguments exceed ${MAX_ARGUMENT_BYTES} bytes`);
   const validate = validatorFor(schemaKey(schema));
-  if (!validate) throw new DatadogArgumentError(UNCOMPILABLE);
+  if (!validate) throw new McpArgumentError(UNCOMPILABLE);
   // Validate a JSON copy: the upstream sees exactly what was checked.
   const copy = JSON.parse(JSON.stringify(input)) as Record<string, unknown>;
   if (!validate(copy))
-    throw new DatadogArgumentError(
+    throw new McpArgumentError(
       `arguments do not match the tool schema: ${schemaError(validate)}`.slice(0, 300),
     );
   return copy;

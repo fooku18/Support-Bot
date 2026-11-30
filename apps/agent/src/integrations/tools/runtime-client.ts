@@ -15,7 +15,7 @@ import type {
   OptimizelyOperation,
   ValidatedOptimizelyArgs,
 } from '../optimizely/optimizely-operations.js';
-import type { DatadogCallResult, DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
+import type { McpCallResult, McpCatalogTool } from '../mcp/mcp-client.js';
 import type {
   CloudflareCallResult,
   CloudflareOperation,
@@ -145,7 +145,7 @@ export interface DatadogTransportRequest extends InstanceRef {
   maxOutputBytes: number;
 }
 
-export type DatadogTransportResponse = DatadogCallResult;
+export type DatadogTransportResponse = McpCallResult;
 
 /** Cloudflare API read dispatched to the credential-owning tool runtime. */
 export interface CloudflareTransportRequest extends InstanceRef {
@@ -520,7 +520,7 @@ export function searchDatadogCatalog<T extends { name: string; description: stri
 
 /** Describe only the verified entries needed for this model step. */
 export function describeDatadogCatalog(
-  catalog: readonly DatadogCatalogTool[],
+  catalog: readonly McpCatalogTool[],
   { names, search }: { names?: string[]; search?: string },
 ): BrokerToolResult {
   const operationId = 'native-read-catalog';

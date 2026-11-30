@@ -10,7 +10,7 @@ import {
   verifyOptimizelyInstance,
   type RuntimeInstanceReadiness,
 } from '../../src/integrations/tools/tool-runtime-readiness.js';
-import { datadogCatalogHash } from '../../src/integrations/datadog/datadog-mcp-adapter.js';
+import { mcpCatalogHash } from '../../src/integrations/mcp/mcp-client.js';
 
 const RUNTIME = { url: 'http://cli-runtime:9877', token: 'runtime-token' };
 const TEAM = 'T0TEAM1';
@@ -337,7 +337,7 @@ describe('tool runtime Datadog readiness', () => {
     },
   ];
   const excludedTools = ['create_datadog_monitor'];
-  const hash = datadogCatalogHash({ tools, excludedTools });
+  const hash = mcpCatalogHash({ tools, excludedTools });
   const tool: EffectiveTool = {
     name: 'datadog',
     instanceId: DATADOG_ID,
@@ -380,7 +380,7 @@ describe('tool runtime Datadog readiness', () => {
 
   it('repeated qualification is stable and a real upstream schema change changes the binding', async () => {
     const qualify = async (catalogTools: typeof tools) => {
-      const toolCatalogHash = datadogCatalogHash({ tools: catalogTools, excludedTools });
+      const toolCatalogHash = mcpCatalogHash({ tools: catalogTools, excludedTools });
       const ready = status();
       ready.datadog!.toolCatalogHash = toolCatalogHash;
       return verifyDatadogInstance(ready, tool, TEAM, RUNTIME, async () => ({

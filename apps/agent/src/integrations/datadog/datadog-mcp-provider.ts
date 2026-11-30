@@ -10,17 +10,19 @@ import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
   DatadogMcpSession,
-  classifyDatadogError,
-  datadogCatalogHash,
   datadogEndpoint,
   normalizeDatadogSite,
   normalizeDatadogToolsets,
   partitionDatadogCatalog,
-  type DatadogCallResult,
-  type DatadogCatalog,
-  type DatadogFetch,
 } from './datadog-mcp-adapter.js';
-import { DatadogArgumentError, validateDatadogArguments } from './datadog-schema.js';
+import {
+  classifyMcpError,
+  mcpCatalogHash,
+  type McpCallResult,
+  type McpCatalog,
+  type McpFetch,
+} from '../mcp/mcp-client.js';
+import { McpArgumentError, validateMcpArguments } from '../mcp/mcp-schema.js';
 import type { DatadogRuntimeProviderStatus } from '../tools/tool-runtime-readiness.js';
 import {
   ReadinessGrace,
@@ -49,7 +51,7 @@ export interface DatadogInstanceConfig {
 
 export class DatadogMcpProvider {
   readonly state: DatadogRuntimeProviderStatus;
-  private catalog: DatadogCatalog = { tools: [], excludedTools: [] };
+  private catalog: McpCatalog = { tools: [], excludedTools: [] };
   private readonly session: DatadogMcpSession | null = null;
   private readonly token: string;
   private checkedAtMs = 0;
@@ -59,7 +61,7 @@ export class DatadogMcpProvider {
 
   constructor(
     config: DatadogInstanceConfig,
-    fetchImpl?: DatadogFetch,
+    fetchImpl?: McpFetch,
     private readonly now: () => number = Date.now,
     private readonly retry: ReadinessRetryOptions = {},
   ) {
@@ -125,7 +127,7 @@ export class DatadogMcpProvider {
   }
 
   /** The pinned read catalog (schemas included) for the runner's registration. */
-  snapshotCatalog(): DatadogCatalog & { toolCatalogHash: string | null } {
+  snapshotCatalog(): McpCatalog & { toolCatalogHash: string | null } {
     return { ...structuredClone(this.catalog), toolCatalogHash: this.state.toolCatalogHash };
   }
 
@@ -140,7 +142,7 @@ export class DatadogMcpProvider {
             try {
               return { category: null, raw: await this.session!.listTools(PROBE_TIMEOUT_MS) };
             } catch (err) {
-              return { category: classifyDatadogError(err), raw: [] };
+              return { category: classifyMcpError(err), raw: [] };
             }
           },
           (o) => o.category,
@@ -161,7 +163,7 @@ export class DatadogMcpProvider {
           if (catalog.tools.length === 0) category = 'empty_catalog';
           else {
             this.catalog = catalog;
-            this.state.toolCatalogHash = datadogCatalogHash(catalog);
+            this.state.toolCatalogHash = mcpCatalogHash(catalog);
             this.state.tools = catalog.tools.map((tool) => tool.name);
             this.state.excludedTools = catalog.excludedTools;
           }
@@ -203,15 +205,15 @@ export class DatadogMcpProvider {
     name: string,
     args: unknown,
     bounds: { timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
-  ): Promise<DatadogCallResult> {
+  ): Promise<McpCallResult> {
     const tool = this.catalog.tools.find((entry) => entry.name === name);
     if (!this.state.ready || !this.session || !tool)
       return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
     let validated: Record<string, unknown>;
     try {
-      validated = validateDatadogArguments(tool.inputSchema, args);
+      validated = validateMcpArguments(tool.inputSchema, args);
     } catch (err) {
-      const reason = err instanceof DatadogArgumentError ? err.message : 'invalid arguments';
+      const reason = err instanceof McpArgumentError ? err.message : 'invalid arguments';
       return { status: 'not_run', output: reason, refused: reason };
     }
     const result = await this.session.callTool(name, validated, bounds);

@@ -26,10 +26,9 @@ import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
   DATADOG_UPSTREAM_NAME_PATTERN,
-  datadogCatalogHash,
   datadogEndpoint,
-  type DatadogCatalogTool,
 } from '../datadog/datadog-mcp-adapter.js';
+import { mcpCatalogHash, type McpCatalogTool } from '../mcp/mcp-client.js';
 import {
   CLOUDFLARE_ADAPTER,
   CLOUDFLARE_CONTRACT_VERSION,
@@ -220,7 +219,7 @@ export interface DatadogBinding {
 export interface DatadogQualification {
   binding: DatadogBinding;
   /** Upstream tools registered for this run (config denyTools already removed). */
-  tools: DatadogCatalogTool[];
+  tools: McpCatalogTool[];
   /** Mutating names the runtime excluded plus the operator's denyTools. */
   excludedTools: string[];
 }
@@ -441,8 +440,8 @@ export async function fetchDatadogCatalog(
   };
 }
 
-function isCatalogTool(value: unknown): value is DatadogCatalogTool {
-  const entry = value as Partial<DatadogCatalogTool> | null;
+function isCatalogTool(value: unknown): value is McpCatalogTool {
+  const entry = value as Partial<McpCatalogTool> | null;
   return (
     entry !== null &&
     typeof entry === 'object' &&
@@ -499,7 +498,7 @@ export async function verifyDatadogInstance(
     !Array.isArray(excludedByRuntime) ||
     !excludedByRuntime.every((name) => typeof name === 'string') ||
     catalog.toolCatalogHash !== state.toolCatalogHash ||
-    datadogCatalogHash({
+    mcpCatalogHash({
       tools: catalog.tools,
       excludedTools: excludedByRuntime as string[],
     }) !== state.toolCatalogHash
