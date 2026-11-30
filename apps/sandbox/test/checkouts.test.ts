@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildTreeManifest,
   manifestDigest,
@@ -25,7 +25,10 @@ import {
   writeTree,
 } from './helpers.js';
 
-afterEach(cleanupHarnesses);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanupHarnesses();
+});
 
 const SOURCE = {
   '.gitignore': '.env\nnode_modules/\ndist/\n',
@@ -349,5 +352,58 @@ describe('changes', () => {
     const changes = validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
     expect(changes).toMatchObject({ complete: false, files: [], deleted: [] });
     expect(changes.reason).toMatch(/absolute symbolic link/);
+  });
+
+  it('come back incomplete, never with a deletion, and the digest unknown, when a tracked file exists but cannot be read', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const uploaded = finalLine(await upload(daemon, 'demo', source(h.root))).result as UploadResult;
+    const checkout = path.join(h.workspace, 'demo');
+    const broken = path.join(checkout, 'src/index.ts');
+    const eio = (call: string) =>
+      Object.assign(new Error(`EIO: i/o error, ${call} '${broken}'`), { code: 'EIO' });
+
+    // The lstat fails (a damaged disk), the file is still there.
+    const lstat = fs.lstatSync;
+    const spy = vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      if (target === broken) throw eio('lstat');
+      return lstat(target, options);
+    }) as typeof fs.lstatSync);
+    const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
+    const changes = validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+    expect(changes).toMatchObject({ complete: false, files: [], deleted: [] });
+    expect(changes.reason).toBe('could not read src/index.ts: EIO');
+    expect(changes.omitted).toEqual(['src/index.ts']);
+    const report = await workspace(daemon);
+    expect(report.digestsPending).toBe(false);
+    expect(report.checkouts).toEqual({ demo: { digest: null } });
+    expect(h.lines.filter((line) => line.event === 'digest-failed').at(-1)).toMatchObject({
+      slug: 'demo',
+      error: 'could not read src/index.ts: EIO',
+    });
+    spy.mockRestore();
+    expect((await workspace(daemon)).checkouts.demo?.digest).toBe(uploaded.digest);
+
+    // The content can't be read (an edited file, so its cached hash doesn't apply).
+    fs.writeFileSync(broken, 'export const answer = 43;\n');
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
+      if (target === broken) return Promise.reject(eio('open'));
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    const unread = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
+    expect(validateWorkChanges(unread.body, SANDBOX_CHANGE_BOUNDS)).toMatchObject({
+      complete: false,
+      deleted: [],
+      reason: 'could not read src/index.ts: EIO',
+    });
+    expect((await workspace(daemon)).checkouts).toEqual({ demo: { digest: null } });
+    vi.restoreAllMocks();
+    const readable = validateWorkChanges(
+      (await call(daemon, 'GET', '/v1/checkouts/demo/changes')).body,
+      SANDBOX_CHANGE_BOUNDS,
+    );
+    expect(readable).toMatchObject({ complete: true, deleted: [] });
+    expect(readable.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
   });
 });

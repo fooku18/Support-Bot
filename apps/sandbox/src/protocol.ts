@@ -92,7 +92,11 @@ export interface WorkspaceReport {
    * that walk's result).
    */
   digestsPending: boolean;
-  /** Per checkout slug: the tree digest of the current working tree (null while pending). */
+  /**
+   * Per checkout slug: the tree digest of the current working tree; null
+   * while pending, and unknown (null) when a transferable file exists but
+   * can't be read.
+   */
   checkouts: Record<string, { digest: string | null }>;
 }
 

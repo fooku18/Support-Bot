@@ -97,6 +97,13 @@ and the walk's result goes to the next request (within 60 s, unless an upload
 ended since the walk started). The background pass's result is served the
 same way, so the first request after it doesn't walk again.
 
+A transferable file that exists but can't be read (`EIO`, `EACCES`: any
+error but its being gone or replaced while the walk runs, `ENOENT`,
+`ENOTDIR`, `ELOOP` or `EINVAL`) is never taken for a deletion: the
+checkout's digest is reported as unknown (`null`, with `digestsPending`
+false; logged as `digest-failed`) and its changes come back incomplete with
+the reason `could not read <path>: <code>`.
+
 **Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root
 and as the current user otherwise. It is not a login shell: no profile is

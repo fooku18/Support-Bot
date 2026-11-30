@@ -50,6 +50,35 @@ function lstatOrNull(target: string): fs.Stats | null {
   }
 }
 
+/**
+ * Whether a walk error means the path is gone (or is no longer what it was:
+ * a link where a file was), as opposed to a file that could not be read.
+ */
+function goneError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' || code === 'EINVAL';
+}
+
+/** A transferable path that exists but could not be read (`EIO`, `EACCES`, …). */
+class UnreadablePath extends Error {
+  constructor(
+    readonly entryPath: string,
+    err: unknown,
+  ) {
+    super(`could not read ${entryPath}: ${(err as NodeJS.ErrnoException).code ?? String(err)}`);
+  }
+}
+
+/** The lstat of `full`, null when it is gone; any other failure is `UnreadablePath`. */
+function lstatOrGone(full: string, entryPath: string): fs.BigIntStats | null {
+  try {
+    return fs.lstatSync(full, { bigint: true });
+  } catch (err) {
+    if (goneError(err)) return null;
+    throw new UnreadablePath(entryPath, err);
+  }
+}
+
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -333,7 +362,14 @@ export class Checkouts {
 
   /** Removes one transferable file or link and the directories it leaves empty. */
   private remove(dir: string, entryPath: string): boolean {
-    if (this.entryStat(dir, entryPath, new Map()) === null) return false;
+    let stat: fs.BigIntStats | null;
+    try {
+      stat = this.entryStat(dir, entryPath, new Map());
+    } catch (err) {
+      if (err instanceof UnreadablePath) return false;
+      throw err;
+    }
+    if (stat === null) return false;
     fs.rmSync(path.join(dir, entryPath), { force: true });
     let parent = path.dirname(entryPath);
     while (parent !== '.') {
@@ -349,7 +385,9 @@ export class Checkouts {
 
   /**
    * The lstat of a transferable path whose parents are all real directories
-   * (never through a link), when it is a regular file or a link; else null.
+   * (never through a link), when it is a regular file or a link; null when it
+   * is gone or something else. A path (or parent) that exists but can't be
+   * stat'ed throws `UnreadablePath`: it is never taken for a deletion.
    */
   private entryStat(
     dir: string,
@@ -361,18 +399,13 @@ export class Checkouts {
       const parent = parts.slice(0, i).join('/');
       let real = realDirs.get(parent);
       if (real === undefined) {
-        real = lstatOrNull(path.join(dir, parent))?.isDirectory() === true;
+        real = lstatOrGone(path.join(dir, parent), entryPath)?.isDirectory() === true;
         realDirs.set(parent, real);
       }
       if (!real) return null;
     }
-    let stat: fs.BigIntStats;
-    try {
-      stat = fs.lstatSync(path.join(dir, entryPath), { bigint: true });
-    } catch {
-      return null;
-    }
-    return stat.isFile() || stat.isSymbolicLink() ? stat : null;
+    const stat = lstatOrGone(path.join(dir, entryPath), entryPath);
+    return stat !== null && (stat.isFile() || stat.isSymbolicLink()) ? stat : null;
   }
 
   /** `git ls-files --cached --others --exclude-standard`: the transferable paths. */
@@ -389,22 +422,40 @@ export class Checkouts {
     return [...paths];
   }
 
-  /** The transferable files as they are on disk now (hashes through the cache). */
-  private async current(slug: string, dir: string): Promise<TreeManifestEntry[]> {
+  /**
+   * The transferable files as they are on disk now (hashes through the
+   * cache), and the ones that exist but could not be read: those are neither
+   * entries nor gone.
+   */
+  private async current(
+    slug: string,
+    dir: string,
+  ): Promise<{ entries: TreeManifestEntry[]; unreadable: UnreadablePath[] }> {
     const { cache } = this.deps;
     const entries: TreeManifestEntry[] = [];
+    const unreadable: UnreadablePath[] = [];
     const seen = new Set<string>();
     const realDirs = new Map<string, boolean>();
     for (const entryPath of await this.transferable(dir)) {
-      const stat = this.entryStat(dir, entryPath, realDirs);
+      const key = `${slug}/${entryPath}`;
+      let stat: fs.BigIntStats | null;
+      try {
+        stat = this.entryStat(dir, entryPath, realDirs);
+      } catch (err) {
+        if (!(err instanceof UnreadablePath)) throw err;
+        seen.add(key); // its cached hash stays for when it can be read again
+        unreadable.push(err);
+        continue;
+      }
       if (stat === null) continue;
       const full = path.join(dir, entryPath);
       if (stat.isSymbolicLink()) {
         let target: Buffer;
         try {
           target = fs.readlinkSync(full, { encoding: 'buffer' });
-        } catch {
-          continue; // removed or replaced while walking
+        } catch (err) {
+          if (!goneError(err)) unreadable.push(new UnreadablePath(entryPath, err));
+          continue; // otherwise removed or replaced while walking
         }
         entries.push({
           kind: 'symlink',
@@ -416,13 +467,13 @@ export class Checkouts {
         });
         continue;
       }
-      const key = `${slug}/${entryPath}`;
       seen.add(key);
       let hash: string;
       try {
         hash = await cache.hash(key, full, stat);
-      } catch {
-        continue; // removed or replaced by a link while walking
+      } catch (err) {
+        if (!goneError(err)) unreadable.push(new UnreadablePath(entryPath, err));
+        continue; // otherwise removed or replaced by a link while walking
       }
       entries.push({
         kind: 'file',
@@ -434,19 +485,21 @@ export class Checkouts {
     }
     cache.prune(`${slug}/`, seen);
     await cache.save();
-    return entries;
+    return { entries, unreadable };
   }
 
   /**
    * The tree digest of the current working tree: `manifestDigest` over every
    * transferable file as it is on disk (not the index), with the last
    * upload's root label. Equal to the upload's digest until something
-   * changes.
+   * changes. Throws when a file exists but can't be read: a digest without
+   * it would be wrong, so the checkout's digest is unknown (null) then.
    */
   digest(slug: string): Promise<string> {
     return this.withLock(slug, async () => {
       const { dir, base } = this.existing(slug);
-      const files = await this.current(slug, dir);
+      const { entries: files, unreadable } = await this.current(slug, dir);
+      if (unreadable[0] !== undefined) throw unreadable[0];
       return manifestDigest({
         version: TREE_TRANSFER_VERSION,
         root: base.root,
@@ -465,12 +518,16 @@ export class Checkouts {
     return { dir, base };
   }
 
-  /** The transferable files that differ from the last upload, within the change bounds. */
+  /**
+   * The transferable files that differ from the last upload, within the
+   * change bounds. A file that exists but can't be read makes the answer
+   * incomplete (naming it): it is neither a change nor a deletion.
+   */
   changes(slug: string): Promise<ChangesResponse> {
     return this.withLock(slug, async () => {
       const { dir, base } = this.existing(slug);
       const before = new Map(base.files.map((entry) => [entry.path, entry]));
-      const current = await this.current(slug, dir);
+      const { entries: current, unreadable } = await this.current(slug, dir);
       const changed = current.filter((entry) => {
         const old = before.get(entry.path);
         return (
@@ -488,9 +545,15 @@ export class Checkouts {
         files: [],
         deleted: [],
         complete: false,
-        omitted: changed.slice(0, MAX_OMITTED).map((entry) => entry.path.slice(0, 1024)),
+        omitted: [...unreadable.map((err) => err.entryPath), ...changed.map((entry) => entry.path)]
+          .slice(0, MAX_OMITTED)
+          .map((entryPath) => entryPath.slice(0, 1024)),
         reason: reason.slice(0, 1000),
       });
+      if (unreadable[0] !== undefined) {
+        const more = unreadable.length > 1 ? ` (and ${unreadable.length - 1} more)` : '';
+        return incomplete(`${unreadable[0].message}${more}`);
+      }
       const bounds = SANDBOX_CHANGE_BOUNDS;
       if (changed.length > bounds.maxFiles) {
         return incomplete(`${changed.length} changed files exceed the bound (${bounds.maxFiles})`);
@@ -509,9 +572,14 @@ export class Checkouts {
           if (entry.size > bounds.maxFileBytes || total > bounds.maxTotalBytes) {
             return incomplete(`changed files exceed the size bounds at ${entry.path}`);
           }
-          const content = fs.readFileSync(path.join(dir, entry.path), {
-            flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
-          });
+          let content: Buffer;
+          try {
+            content = fs.readFileSync(path.join(dir, entry.path), {
+              flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+            });
+          } catch (err) {
+            return incomplete(new UnreadablePath(entry.path, err).message);
+          }
           files.push({
             kind: 'file',
             path: entry.path,
