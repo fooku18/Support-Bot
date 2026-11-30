@@ -160,7 +160,7 @@ describe('admin store channel access', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('leaves old people tables behind: their rows are neither read nor bound', async () => {
+  it('drops old people tables without binding their rows', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
     dirs.push(dir);
     const file = path.join(dir, 'admin.sqlite');
@@ -181,9 +181,11 @@ describe('admin store channel access', () => {
     ]);
     expect(Object.keys(policy)).not.toContain('blocked');
     expect(JSON.stringify(policy)).not.toContain('U0OLD');
-    await store.deleteInstallation('test', 'T0TEAM1');
-    for (const table of ['channel_users', 'blocked_members'])
-      expect(await store.all(`SELECT user_id FROM ${table}`)).toEqual([{ user_id: 'U0OLD' }]);
+    expect(
+      await store.all(
+        "SELECT name FROM sqlite_schema WHERE name IN ('channel_users', 'blocked_members')",
+      ),
+    ).toEqual([]);
     const version = (await store.currentDocument())!.version;
     await store.close();
     const reopened = await AdminStore.open({ path: file }, KEY);

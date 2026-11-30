@@ -27,6 +27,7 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   PRIMARY KEY (team_id, channel_id)
 )`),
   },
+  { name: '0007-drop-retired-access-columns', up: dropRetiredAccessColumns },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
@@ -335,6 +336,21 @@ END $$`);
     .rows;
   if (columns.some((column) => column.name === 'status'))
     await database.exec('ALTER TABLE installations DROP COLUMN status');
+}
+
+async function dropRetiredAccessColumns(database: SettingsDatabase): Promise<void> {
+  await database.exec('DROP TABLE IF EXISTS blocked_members; DROP TABLE IF EXISTS channel_users');
+  if (database.backend === 'postgres') {
+    await database.exec(
+      'ALTER TABLE installations DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS last_seen_at',
+    );
+    return;
+  }
+  const columns = (await database.query("SELECT name FROM pragma_table_info('installations')"))
+    .rows;
+  for (const name of ['status', 'last_seen_at'])
+    if (columns.some((column) => column.name === name))
+      await database.exec(`ALTER TABLE installations DROP COLUMN ${name}`);
 }
 
 const KNOWN = SETTINGS_MIGRATIONS.map((migration) => migration.name);
