@@ -430,7 +430,7 @@ is listed under [scenario prerequisites](testing.md#scenario-prerequisites).
 in the same run. The report keeps each message's timestamp and hash from
 before the change.
 
-`channel-settings.json` disables the channel, blocks the sender, switches to
+`channel-settings.json` disables the channel, switches to
 another model key and sets a channel prompt, one step at a time. The driver
 reads the exact settings first and restores them at the end, also after a
 failure. The report keeps both states. If the restore cannot be confirmed,

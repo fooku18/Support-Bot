@@ -43,12 +43,6 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       botMember: true,
       enabled: true,
     });
-    await store.blockMember('fixture', {
-      teamId: 'T1',
-      channelId: 'C1',
-      userId: 'UBLOCKED',
-      displayName: 'Blocked',
-    });
     await store.setWorkspaceModel('fixture', 'T1', 'sonnet', ['sonnet', 'opus']);
     await store.setWorkspacePrompt('fixture', 'T1', 'Workspace fixture prompt.');
     await store.setChannelSettings(
@@ -96,10 +90,32 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       JSON.stringify(runLimits),
       Date.now(),
     );
+    await store.run(
+      `CREATE TABLE IF NOT EXISTS blocked_members (
+        team_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (team_id, channel_id, user_id)
+      )`,
+    );
+    await store.run(
+      'INSERT INTO blocked_members (team_id, channel_id, user_id, display_name, updated_at) VALUES (?, ?, ?, ?, ?)',
+      'T1',
+      'C1',
+      'UBLOCKED',
+      'Blocked',
+      Date.now(),
+    );
     const document = (await store.currentDocument())!;
+    const authorizationPolicy = {
+      ...document.authorizationPolicy,
+      blocked: [{ workspace: 'T1', channel: 'C1', user: 'UBLOCKED' }],
+    };
     await store.run(
       'UPDATE config_versions SET compiled_json = ? WHERE version = ?',
-      JSON.stringify({ ...document, feedbackIssues: null, runLimits }),
+      JSON.stringify({ ...document, authorizationPolicy, feedbackIssues: null, runLimits }),
       document.version,
     );
   } finally {

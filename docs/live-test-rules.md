@@ -52,8 +52,8 @@ same rules, except where a rule says "stub suite only".
   Never create, edit or delete a tool instance, and never read or send a
   credential.
 - **Test channel settings (stub suite only):** through the same API, a
-  scenario may also change the test channel's enabled flag, model, prompt and
-  blocked members, with the same read, restore and report rules.
+  scenario may also change the test channel's enabled flag, model and prompt,
+  with the same read, restore and report rules.
 - **Tool credentials** live in the test settings service's tool instances.
   Only the operator enters them; an agent never types, reads or copies a
   credential. The hosts they may reach are `.env.testing`'s `GITLAB_HOSTS`,

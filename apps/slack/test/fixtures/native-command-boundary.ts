@@ -190,11 +190,6 @@ try {
     botMember: true,
     enabled: true,
   });
-  await store.unblockMember('fixture', {
-    teamId: 'T1',
-    channelId: 'C1',
-    userId: 'U1',
-  });
   const config = {
     publicUrl: 'https://admin.example.test',
     internalToken: internal,
@@ -290,18 +285,23 @@ try {
   assert.equal(denied.response_action, 'errors');
   assert.match(denied.errors!.part1, /belong/);
   member = true;
-  await store.blockMember('fixture', {
+  await store.setChannel('fixture', {
     teamId: 'T1',
     channelId: 'C1',
-    userId: 'U1',
-    displayName: 'Synthetic requester',
+    name: 'synthetic',
+    isPrivate: false,
+    botMember: true,
+    enabled: false,
   });
   const policyDenied = await send('interactive', submission(revoked, 'Revoked policy'));
   assert.equal(policyDenied.response_action, 'errors');
-  await store.unblockMember('fixture', {
+  await store.setChannel('fixture', {
     teamId: 'T1',
     channelId: 'C1',
-    userId: 'U1',
+    name: 'synthetic',
+    isPrivate: false,
+    botMember: true,
+    enabled: true,
   });
 
   const replay = source('<@UBOT>!config');

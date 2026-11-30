@@ -1,5 +1,5 @@
 {
-  "name": "stub-channel-settings-disable-block-model-prompt",
+  "name": "stub-channel-settings-disable-model-prompt",
   "model": "stub",
   "steps": [
     {
@@ -14,16 +14,9 @@
       "excludes": ["settings-disabled-answer"]
     },
     {
-      "prompt": "STUB_HOLD 10\nSTUB_REPLY settings-blocked-answer",
-      "channelSettings": { "enabled": "restore", "blocked": true },
-      "refused": true,
-      "settleSeconds": 30,
-      "excludes": ["settings-blocked-answer"]
-    },
-    {
       "prompt": "STUB_MODEL\nSTUB_SYSTEM STUB-PROMPT-[0-9a-f]+",
       "channelSettings": {
-        "blocked": "restore",
+        "enabled": "restore",
         "model": "alternate",
         "prompt": "Live stub scenario channel prompt STUB-PROMPT-7f3a."
       },

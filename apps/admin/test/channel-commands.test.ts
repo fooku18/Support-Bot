@@ -29,11 +29,6 @@ async function setup(dbPath = ':memory:') {
     botMember: true,
     enabled: true,
   });
-  await store.unblockMember('test', {
-    teamId: 'T1',
-    channelId: 'C1',
-    userId: 'U1',
-  });
   let now = Date.now() + 1000;
   const commands = new ChannelCommands(
     store,
@@ -315,13 +310,8 @@ describe('atomic shared configuration', () => {
     expect(await store.channelSettings('T1', 'C1')).toEqual(before);
   });
   it('consumes no-op saves without a receipt and checks actor, expiry and live authorization', async () => {
-    const { commands, open, source, store, tick } = await setup();
+    const { commands, open, source, tick } = await setup();
     const grant = (await commands.execute(source('!config'))).grant!;
-    await store.unblockMember('test', {
-      teamId: 'T1',
-      channelId: 'C1',
-      userId: 'U2',
-    });
     await expect(commands.open(grant, 'T1', 'C1', 'U2')).rejects.toThrow(/requester/);
     const draft = await open();
     const input = { model: null, part1: '', part2: '', autoReplies: true, newThreads: false };
@@ -391,19 +381,29 @@ it('retains memory tombstones, aliases and settings sessions after reopening the
     ).changed,
   ).toBe(true);
 });
-it('rechecks People on invocation, open and save, and invalidates editors across re-pairing', async () => {
+it('rechecks access on invocation, open and save, and invalidates editors across re-pairing', async () => {
   const { store, commands, source, open, save } = await setup();
   const src = source('!config');
   const grant = (await commands.execute(src)).grant!;
   const draft = await open();
-  await store.blockMember('test', { teamId: 'T1', channelId: 'C1', userId: 'U1', displayName: '' });
+  await store.setChannel('test', {
+    teamId: 'T1',
+    channelId: 'C1',
+    name: 'test',
+    isPrivate: false,
+    botMember: true,
+    enabled: false,
+  });
   await expect(commands.execute(src)).rejects.toThrow(/access/);
   await expect(commands.open(grant, 'T1', 'C1', 'U1')).rejects.toThrow(/access/);
   await expect(save(draft.session)).rejects.toThrow(/access/);
-  await store.unblockMember('test', {
+  await store.setChannel('test', {
     teamId: 'T1',
     channelId: 'C1',
-    userId: 'U1',
+    name: 'test',
+    isPrivate: false,
+    botMember: true,
+    enabled: true,
   });
   // A later installation epoch models the durable OAuth re-pair transaction.
   await store.run('UPDATE installations SET installed_at=installed_at+10000 WHERE team_id=?', 'T1');

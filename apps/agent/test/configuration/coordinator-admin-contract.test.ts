@@ -49,7 +49,6 @@ function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted'
       },
     ],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-    blockedMembers: [],
     toolInstances: instances,
     channelTools: instances.map((t) => ({
       teamId: 'TTEAM',

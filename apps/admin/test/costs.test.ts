@@ -337,10 +337,6 @@ describe('costs view', () => {
   });
 
   it('exports CSV with key columns, unknown as empty, and defused formula text', async () => {
-    await store.run(
-      `INSERT INTO blocked_members (team_id, channel_id, user_id, display_name, updated_at)
-       VALUES ('T0TEAM1', 'C0GENERAL', 'U0BOB', '=HYPERLINK("x")', 1)`,
-    );
     const view = await buildCostsView(
       store,
       { from: '2026-10-15', to: '2026-10-15' },

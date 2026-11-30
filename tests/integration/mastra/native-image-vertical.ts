@@ -117,7 +117,7 @@ if (phase === 'provision') {
   process.exit(0);
 }
 let revision = 1,
-  blocked: string | undefined;
+  revoked = false;
 function document() {
   return compileDocument(revision, {
     installations: [
@@ -130,10 +130,7 @@ function document() {
         trustedBotSender: null,
       },
     ],
-    channels: [{ teamId: 'TASSEMBLED', channelId: 'CASSEMBLED', enabled: true }],
-    blockedMembers: blocked
-      ? [{ teamId: 'TASSEMBLED', channelId: 'CASSEMBLED', userId: blocked }]
-      : [],
+    channels: [{ teamId: 'TASSEMBLED', channelId: 'CASSEMBLED', enabled: !revoked }],
     toolInstances: [
       {
         id: 'ti_1150000000000001',
@@ -539,8 +536,8 @@ try {
       setDropSend: (value: boolean) => {
         dropSend = value;
       },
-      setBlocked: (value: string | undefined) => {
-        blocked = value;
+      setRevoked: (value: boolean) => {
+        revoked = value;
         revision++;
       },
     });

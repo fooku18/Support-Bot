@@ -1278,7 +1278,6 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
           },
         ],
         channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
-        blockedMembers: [],
         toolInstances: [{ ...gitlabInstance(), status: 'enabled' }],
         toolStatuses: [
           {

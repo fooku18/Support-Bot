@@ -93,7 +93,6 @@ function config(assigned: boolean) {
         },
       ],
       channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
-      blockedMembers: [],
       toolInstances: [
         {
           id: ID,

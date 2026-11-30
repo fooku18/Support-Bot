@@ -19,7 +19,6 @@ describe('Slack listings', () => {
       res.end(
         JSON.stringify({
           ok: true,
-          members: [{ id: `U0USER${calls.length}`, name: `user${calls.length}` }],
           channels: [{ id: `C0CHAN${calls.length}`, name: `chan${calls.length}` }],
           response_metadata: { next_cursor: `cursor-${calls.length}` },
         }),
@@ -32,23 +31,19 @@ describe('Slack listings', () => {
   it('reports a listing that still has pages after the page limit instead of a partial one', async () => {
     const { url, calls } = await endlessSlack();
     const slack = new SlackApi({ apiUrl: url });
-    await expect(slack.listUsers('xoxb-token')).rejects.toMatchObject({
-      method: 'users.list',
-      code: 'pagination_limit',
-    });
     await expect(slack.listChannels('xoxb-token')).rejects.toMatchObject({
       method: 'users.conversations',
       code: 'pagination_limit',
     });
-    expect(calls).toHaveLength(40);
+    expect(calls).toHaveLength(20);
     const directory = new SlackDirectory(slack);
-    const listing = await directory.users('T0TEAM1', 'xoxb-token');
+    const listing = await directory.channels('T0TEAM1', 'xoxb-token');
     expect(listing).toMatchObject({ rows: null, error: 'pagination_limit' });
-    expect(calls).toHaveLength(60);
-    expect(await directory.users('T0TEAM1', 'xoxb-token')).toMatchObject({
+    expect(calls).toHaveLength(40);
+    expect(await directory.channels('T0TEAM1', 'xoxb-token')).toMatchObject({
       rows: null,
       error: 'pagination_limit',
     });
-    expect(calls).toHaveLength(60);
+    expect(calls).toHaveLength(40);
   });
 });
