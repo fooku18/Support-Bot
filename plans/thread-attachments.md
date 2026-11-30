@@ -23,9 +23,11 @@ bounds, and the names of those it could not load.
   their names instead.
 - **Limits.** The per-conversation input limit rises from 4 files and 6 MB to
   10 files and 10 MB. Thread attachments load up to 6 files and 6 MB, counting
-  the files the conversation already holds as inputs, and about 16,000
-  estimated tokens per request (an image 1,600, text a token per 3 bytes), so
-  long log snippets cannot trip the context budget of 64,000.
+  the files the conversation already holds as inputs, and a quarter of the
+  model's context budget per request (16,000 of the default 64,000; an image
+  counts 1,600, text a token per 3 bytes), so long log snippets cannot trip
+  the budget. Thread attachments of earlier requests do not count against
+  these limits; the context budget drops old turns when they add up.
 - **Best effort.** Thread attachments are context, like the thread text. One
   that does not fit, is not a supported type, whose author fails `task.start`
   authorization, whose acquisition fails or whose bytes cannot be read (a BOM,

@@ -169,15 +169,16 @@ export async function readThreadContext(
       reply.files?.length &&
       reply.user &&
       reply.subtype !== 'tombstone' &&
+      (reply.subtype !== 'bot_message' || reply.bot_id) &&
       !own(reply) &&
       reply.ts < origin.messageTs &&
       (after === null || reply.ts > after),
   );
+  let listed = 0;
   const attachments = [
     ...shared.filter((reply) => reply.ts === origin.rootTs),
     ...shared.filter((reply) => reply.ts !== origin.rootTs).reverse(),
   ]
-    .slice(0, SLACK_READ_MESSAGES)
     .flatMap((reply) => {
       try {
         const files = fileDescriptors(reply.files, reply.ts);
@@ -185,7 +186,8 @@ export async function readThreadContext(
       } catch {
         return [];
       }
-    });
+    })
+    .filter(({ files }) => (listed += files.length) <= SLACK_READ_MESSAGES);
   return {
     messages,
     omitted: earlier.length - messages.length,

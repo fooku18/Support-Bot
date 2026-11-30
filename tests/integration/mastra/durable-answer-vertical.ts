@@ -1309,12 +1309,12 @@ try {
       return { retained: true, revokedSourceRefused: true };
     });
     await check('file-admission-remains-task-bounded-across-model-changes', async () => {
-      const first = await attach('text/plain', '260071', Buffer.from('DATA_FACT_FIRST'));
+      const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
       await adapter.result(wireArgs(first.handle));
-      for (let i = 2; i <= 4; i++) {
+      for (let i = 1; i < NATIVE_INPUT_COUNT; i++) {
         const next = await attach(
           'text/plain',
-          `26007${i}`,
+          `2601${String(i).padStart(2, '0')}`,
           Buffer.from(`DATA_FACT_${i}`),
           first.input.rootTs,
         );
@@ -1326,14 +1326,14 @@ try {
         const downloads = downloadCount;
         const excess = await attach(
           'text/plain',
-          '260075',
+          '260150',
           Buffer.from('DATA_FACT_EXCESS'),
           first.input.rootTs,
         );
         await service.result(excess.handle.runId, 'UOWNER', excess.handle.owner).catch(() => {});
         assert.equal(gatewayCalls, calls);
-        assert(downloadCount >= downloads + 4);
-        assert(!downloadedIds.includes(excess.file.id), 'fifth bytes must not download');
+        assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
+        assert(!downloadedIds.includes(excess.file.id), 'over-limit bytes must not download');
         const rejected = await pool.query(
           'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
           [excess.handle.runId],

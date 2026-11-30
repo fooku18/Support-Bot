@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   THREAD_INPUT_COUNT,
-  THREAD_INPUT_TOKENS,
   threadInputs,
   withSkippedInputs,
 } from '../../src/domain/files/thread-inputs.js';
@@ -16,6 +15,7 @@ const file = (id: string, mime = 'image/png', bytes = 1000) => ({
   hosted: true,
 });
 const message = (ts: string, ...files: object[]) => ({ userId: 'U2', botId: null, ts, files });
+const tokens = 16_000;
 const held = (...ids: string[]) =>
   new Map<string, SlackFileDescriptorDto>(
     ids.map((id) => [`${id}:1.1`, { ...file(id), sourceTs: '1.1' }]),
@@ -26,10 +26,11 @@ describe('thread inputs', () => {
     const { selected, skipped } = threadInputs(
       [
         message('1.1', file('F1'), file('F2', 'video/mp4')),
-        message('1.3', file('F3', 'text/plain', 3 * THREAD_INPUT_TOKENS + 3)),
+        message('1.3', file('F3', 'text/plain', 3 * tokens + 3)),
         message('1.2', file('F4', 'text/csv', 300)),
       ],
       held(),
+      tokens,
     );
     expect(selected.map((s) => [s.file.id, s.file.sourceTs, s.userId])).toEqual([
       ['F1', '1.1', 'U2'],
@@ -43,7 +44,11 @@ describe('thread inputs', () => {
 
   it('skips files the conversation already holds and stops at the thread file count', () => {
     const files = Array.from({ length: THREAD_INPUT_COUNT + 1 }, (_, i) => file(`F${i}`));
-    const { selected, skipped } = threadInputs([message('1.1', ...files)], held('F0', 'FX'));
+    const { selected, skipped } = threadInputs(
+      [message('1.1', ...files)],
+      held('F0', 'FX'),
+      tokens,
+    );
     expect(selected.map((s) => s.file.id)).toEqual(['F1', 'F2', 'F3', 'F4']);
     expect(skipped.map((s) => s.name)).toEqual(['F5.bin', 'F6.bin']);
   });

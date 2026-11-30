@@ -174,6 +174,12 @@ describe('linked message reads', () => {
           files: [hosted('F3', 'U4', 'log.txt', 'text/plain')],
         },
         {
+          ts: '1792940000.350001',
+          user: 'U5',
+          subtype: 'bot_message',
+          files: [hosted('F6', 'U5', 'card.png', 'image/png')],
+        },
+        {
           ts: ownReply,
           user: 'UBOT',
           bot_id: 'B1',

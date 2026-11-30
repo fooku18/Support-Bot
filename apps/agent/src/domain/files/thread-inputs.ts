@@ -5,7 +5,6 @@ import { nativeInputFiles, NATIVE_TEXT_TYPES } from './native-inputs.js';
 
 export const THREAD_INPUT_COUNT = 6;
 export const THREAD_INPUT_BYTES = 6 * 1024 ** 2;
-export const THREAD_INPUT_TOKENS = 16_000;
 
 export interface ThreadInputSkip {
   name: string;
@@ -24,6 +23,7 @@ export const skippedInput = (file: SlackFileDescriptorDto, reason: string): Thre
 export function threadInputs(
   attachments: readonly SlackThreadAttachments[],
   held: ReadonlyMap<string, SlackFileDescriptorDto>,
+  tokenBudget: number,
 ) {
   const keys = new Set(held.keys());
   let count = held.size;
@@ -47,7 +47,7 @@ export function threadInputs(
       if (
         count >= THREAD_INPUT_COUNT ||
         bytes + file.bytes > THREAD_INPUT_BYTES ||
-        tokens + cost > THREAD_INPUT_TOKENS
+        tokens + cost > tokenBudget
       ) {
         skipped.push(skippedInput(file, 'attachment limit reached'));
         continue;

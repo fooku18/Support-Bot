@@ -55,7 +55,7 @@ again, which can repeat a message the conversation already holds.
 The attachments of those messages come along, except the bot's own: the
 first message's first, then the newest. The supported formats of
 [Slack inputs](slack-files.md) load until the conversation holds 6 files or
-6 MB, within about 16,000 tokens per request. Each is checked like an attached
+6 MB, within a quarter of the model's context budget per request. Each is checked like an attached
 file when it loads, then stays in the conversation like the thread text, also
 if it is later deleted. The model gets the name of each attachment left out (a
 video, a PDF, an image over 2 MB, unreadable bytes, an author who may not use

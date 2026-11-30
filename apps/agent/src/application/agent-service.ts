@@ -284,7 +284,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [...union.values()].reduce((n, f) => n + f.bytes, 0) > NATIVE_INPUT_BYTES
         )
           fail('input_thread_bounds_start_fresh_thread');
-        const fromThread = threadInputs(attachments, union);
+        const fromThread = threadInputs(
+          attachments,
+          union,
+          Math.floor(modelBinding.selection.contextTokens / 4),
+        );
         const download = async (file: SlackFileDescriptorDto, identity: NativeInputIdentity) => {
           const bytes = await options.inputs!.acquire(requester, file, signal.signal, identity);
           const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -302,6 +306,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           try {
             await authorizeInputSource(r, identity);
             const input = await download(file, identity);
+            await authorizeInputSource(r, identity);
             nativeInputParts(input, model.route);
             context.push(input);
           } catch (error) {
