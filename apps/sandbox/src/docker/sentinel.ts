@@ -31,6 +31,10 @@ interface DockerEvent {
  */
 export class Sentinel {
   private watching = false;
+  /** Restores that failed in a row; the backoff grows with them. */
+  private failures = 0;
+  /** No restore runs before this time (after a failure). */
+  private retryAt = 0;
   private events: ChildProcess | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private debounceTimer: NodeJS.Timeout | null = null;
@@ -47,6 +51,11 @@ export class Sentinel {
       initializedMarker: string;
       /** First wait before `docker events` is run again. */
       reconnectMs: number;
+      /**
+       * Wait after a failed restore, doubled per failure in a row up to `max`;
+       * events in between are taken up by the next try.
+       */
+      restoreBackoffMs: { first: number; max: number };
       log: Logger;
     },
   ) {
@@ -130,6 +139,9 @@ export class Sentinel {
     if (this.watching) return;
     this.watching = true;
     this.reconnectMs = this.deps.reconnectMs;
+    // A fresh dockerd deserves a try at once.
+    this.failures = 0;
+    this.retryAt = 0;
     this.connect();
   }
 
@@ -186,18 +198,43 @@ export class Sentinel {
     return event.Type === 'image' && IMAGE_ACTIONS.has(event.Action ?? '');
   }
 
-  private schedule(): void {
+  private schedule(delayMs = DEBOUNCE_MS): void {
     if (!this.watching || this.debounceTimer !== null) return;
+    const wait = Math.max(delayMs, this.retryAt - Date.now());
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      this.chain = this.chain.then(async () => {
-        if (!this.watching) return;
-        try {
-          await this.ensure();
-        } catch (err) {
-          this.deps.log('sentinel-restore-failed', { error: errorMessage(err) });
-        }
+      this.chain = this.chain.then(() => this.restore());
+    }, wait);
+  }
+
+  /**
+   * One restore. A sentinel that keeps failing (a container that won't
+   * start emits the very events that schedule the next restore) is tried
+   * again with a growing backoff instead of several times a second.
+   */
+  private async restore(): Promise<void> {
+    if (!this.watching) return;
+    // Scheduled before the last failure (by its own events): wait for the backoff.
+    if (Date.now() < this.retryAt) {
+      this.schedule(this.retryAt - Date.now());
+      return;
+    }
+    try {
+      await this.ensure();
+      if (this.failures > 0) this.deps.log('sentinel-restored', { attempts: this.failures + 1 });
+      this.failures = 0;
+      this.retryAt = 0;
+    } catch (err) {
+      this.failures += 1;
+      const { first, max } = this.deps.restoreBackoffMs;
+      const retryMs = Math.min(first * 2 ** Math.min(this.failures - 1, 30), max);
+      this.retryAt = Date.now() + retryMs;
+      this.deps.log('sentinel-restore-failed', {
+        error: errorMessage(err),
+        attempt: this.failures,
+        retryMs,
       });
-    }, DEBOUNCE_MS);
+      this.schedule(retryMs);
+    }
   }
 }

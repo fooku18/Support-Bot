@@ -43,6 +43,8 @@ export interface DaemonOptions {
     stopTimeoutMs: number;
     cliTimeoutMs: number;
     eventsReconnectMs: number;
+    /** Backoff of a failing sentinel restore (1 s doubling to 60 s). */
+    sentinelBackoffMs: { first: number; max: number };
     /** The container's termination message (`/dev/termination-log`). */
     terminationLog: string;
     /** `/proc/self/mountinfo`. */

@@ -24,6 +24,8 @@
 // `vanish` (removed by a concurrent prune between the list and the create),
 // `enospc`, `mount` (a read-only file system), `content` (save fails: a blob
 // is missing). A container with `broken: true` won't start (RWLayer is nil).
+// While `<record>/run-error` exists, `run` creates a container that won't
+// start and fails with the file's text (a sentinel that keeps failing).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -209,6 +211,15 @@ function create(rest, start) {
     userStopped: false,
   };
   state.containers.push(container);
+  const runError = path.join(recordDir, 'run-error');
+  if (start && fs.existsSync(runError)) {
+    container.running = false;
+    container.broken = true;
+    save();
+    emit('container', 'create', { id: container.id, name: container.name });
+    emit('container', 'die', { id: container.id, name: container.name });
+    return result(125, '', fs.readFileSync(runError, 'utf8'));
+  }
   save();
   emit('container', 'create', { id: container.id, name: container.name });
   if (start) emit('container', 'start', { id: container.id, name: container.name });

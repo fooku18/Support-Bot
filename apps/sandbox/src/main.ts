@@ -29,6 +29,7 @@ try {
       stopTimeoutMs: 20_000,
       cliTimeoutMs: 120_000,
       eventsReconnectMs: 1_000,
+      sentinelBackoffMs: { first: 1_000, max: 60_000 },
       terminationLog: '/dev/termination-log',
       mountInfo: '/proc/self/mountinfo',
       umount: 'umount',

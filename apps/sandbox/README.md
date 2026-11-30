@@ -163,7 +163,12 @@ start.
 While the daemon listens it watches `docker events` (opened again after every
 dockerd restart, and looked at once whenever the stream opens): when the
 sentinel container dies, stops or is removed, or any image is deleted or
-untagged, it restores the sentinel within a fraction of a second.
+untagged, it restores the sentinel within a fraction of a second. A restore
+that fails is logged (`sentinel-restore-failed` with `attempt` and `retryMs`)
+and tried again after 1 s, doubling per failure in a row up to 60 s; events
+in between wait for that try (a container that won't start emits the events
+that would otherwise retry it several times a second). A success
+(`sentinel-restored`) or a new dockerd starts the backoff over.
 
 ### Integrity check and the suspect store
 

@@ -174,6 +174,7 @@ export function harness(scenario = 'ok'): Harness {
         stopTimeoutMs: 2000,
         cliTimeoutMs: 10_000,
         eventsReconnectMs: 100,
+        sentinelBackoffMs: { first: 100, max: 400 },
         terminationLog: path.join(root, 'termination-log'),
         mountInfo,
         umount,

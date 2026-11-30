@@ -49,6 +49,8 @@ export interface DockerStoreOptions {
   cliTimeoutMs: number;
   /** First wait before a lost `docker events` stream is opened again. */
   eventsReconnectMs: number;
+  /** Backoff of a failing sentinel restore: the first wait, doubled up to `max`. */
+  sentinelBackoffMs: { first: number; max: number };
   /** The container's termination message (`/dev/termination-log`). */
   terminationLog: string;
   /** The mount table the reset unmounts from (`/proc/self/mountinfo`). */
@@ -122,6 +124,7 @@ export class DockerStore implements DockerSupervisor {
       tar: options.sentinelTar,
       initializedMarker: layout.dockerInitialized,
       reconnectMs: options.eventsReconnectMs,
+      restoreBackoffMs: options.sentinelBackoffMs,
       log,
     });
   }
