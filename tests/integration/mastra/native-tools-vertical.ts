@@ -393,7 +393,13 @@ async function client(): Promise<void> {
     const end = Date.now() + 40_000;
     let report: Awaited<ReturnType<typeof readiness>> | undefined;
     for (;;) {
-      report = await readiness();
+      try {
+        report = await readiness();
+      } catch (err) {
+        if (Date.now() > end) throw err;
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
       const state = (id: string) => report!.instances.find((i) => i.instanceId === id)?.state;
       const settled =
         all.every((id) => state(id) === 'ready') &&
