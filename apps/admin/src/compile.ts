@@ -99,6 +99,12 @@ export interface ModelAssignmentRow {
   modelKey: string;
 }
 
+export interface EffortAssignmentRow {
+  teamId: string;
+  channelId: string | null;
+  effort: string;
+}
+
 /** a channel's saved "Automatic thread replies" choice. */
 export interface ReplySettingRow {
   teamId: string;
@@ -120,6 +126,7 @@ export interface CompileRows {
   toolStatuses?: ToolStatusRow[];
   channelTools?: ChannelToolRow[];
   modelAssignments?: ModelAssignmentRow[];
+  effortAssignments?: EffortAssignmentRow[];
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
@@ -297,6 +304,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       row.modelKey,
     ]),
   );
+  const efforts = new Map(
+    (rows.effortAssignments ?? []).map((row) => [
+      row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
+      row.effort,
+    ]),
+  );
   // Channel prompt replaces the workspace prompt; neither: null (D1, D2).
   const prompts = new Map(
     (rows.promptAssignments ?? []).map((row) => [
@@ -329,6 +342,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       teamId: row.teamId,
       channelId: row.channelId,
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
+      effort: efforts.get(key) ?? efforts.get(row.teamId) ?? null,
       systemPrompt: prompts.get(key) ?? prompts.get(row.teamId) ?? null,
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),

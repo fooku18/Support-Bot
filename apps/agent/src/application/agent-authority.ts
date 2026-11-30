@@ -73,6 +73,7 @@ export function createNativeAgentAuthority(
     const key = current.channel.modelKey ?? cfg.modelPolicy.defaultKey;
     const model = cfg.modelPolicy.models.find((m) => m.key === key);
     if (!model) fail('model_unavailable');
+    const { effort } = current.channel;
     const instructions = [
       options.instructions,
       current.channel.systemPrompt ?? '',
@@ -80,11 +81,12 @@ export function createNativeAgentAuthority(
     ].join('\n\n');
     return {
       key,
-      model,
+      model: effort ? { ...model, effort } : model,
       instructions,
       hash: digest(
         JSON.stringify({
           model: [...modelConversationIdentity(model), model.webSearch],
+          ...(effort ? { effort } : {}),
           instructions,
           tools: current.tools,
           limits: options.limits,

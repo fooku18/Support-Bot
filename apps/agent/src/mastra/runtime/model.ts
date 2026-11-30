@@ -36,6 +36,21 @@ async function waitForVertexToken(
 
 /** Explicit SDK models keep credential lookup and fallback outside Mastra's model router. */
 export function createAnswerModel(binding: ModelBinding, options: FetchOptions) {
+  const model = providerModel(binding, options);
+  const reasoning = binding.selection.effort;
+  if (!reasoning) return model;
+  type Call = Parameters<typeof model.doStream>[0];
+  return {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls: model.supportedUrls,
+    doStream: (request: Call) => model.doStream({ ...request, reasoning }),
+    doGenerate: (request: Call) => model.doGenerate({ ...request, reasoning }),
+  };
+}
+
+function providerModel(binding: ModelBinding, options: FetchOptions) {
   const { selection, access } = binding;
   const { route, model } = selection;
   if (modelConnection(route) !== access.connection) throw answerFailure('config');

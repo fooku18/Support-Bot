@@ -1160,10 +1160,15 @@ describe('admin app', () => {
           csrf,
           fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
           key: 'sonnet',
+          effort: 'medium',
         },
         cookie,
       );
       expect(await store.modelAssignment('T0TEAM1', 'C0GENERAL')).toBe('sonnet');
+      expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).effort).toBe('medium');
+      expect(await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools')).toContain(
+        'Runs use sonnet · medium effort',
+      );
       // An unknown key comes back as a notice.
       await form(
         '/workspaces/T0TEAM1/channels/C0GENERAL/model',
@@ -1322,6 +1327,50 @@ describe('admin app', () => {
       expect(actions).toContainEqual(['channel.model', 'T0TEAM1/C0GENERAL', { key: null }]);
     });
 
+    it('resolves effort channel → workspace → provider default and refuses unknown levels', async () => {
+      const channelEffort = async (effort: unknown): Promise<Response> =>
+        await api('/installations/T0TEAM1/channels/C0GENERAL/model', 'PUT', {
+          key: null,
+          effort,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        });
+      const compiledEffort = async () =>
+        (
+          (await (await api('/installations/T0TEAM1/channels/C0GENERAL/tools')).json()) as {
+            compiled: { effort: string | null } | null;
+          }
+        ).compiled?.effort;
+      expect(await compiledEffort()).toBeNull();
+
+      const workspace = await api('/installations/T0TEAM1/model', 'PUT', {
+        key: null,
+        effort: 'low',
+      });
+      expect(await workspace.json()).toMatchObject({ workspaceEffort: 'low' });
+      expect(await compiledEffort()).toBe('low');
+
+      expect((await channelEffort('max')).status).toBe(200);
+      expect(await compiledEffort()).toBe('max');
+      await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus' });
+      expect(await store.effortAssignment('T0TEAM1', null)).toBe('low');
+
+      expect((await channelEffort('inherit')).status).toBe(200);
+      expect(await compiledEffort()).toBe('low');
+      for (const effort of ['huge', 'none', 3])
+        expect((await channelEffort(effort)).status).toBe(400);
+      expect(
+        (await api('/installations/T0TEAM1/model', 'PUT', { key: null, effort: 'HIGH' })).status,
+      ).toBe(400);
+
+      const actions = (await store.listAudit(20)).map((row) => [
+        row.action,
+        row.target,
+        row.detail,
+      ]);
+      expect(actions).toContainEqual(['channel.effort', 'T0TEAM1/C0GENERAL', { effort: 'max' }]);
+      expect(actions).toContainEqual(['workspace.model', 'T0TEAM1', { key: null, effort: 'low' }]);
+    });
+
     it('refuses keys outside the allowlist, "default", malformed bodies and unknown channels', async () => {
       for (const key of ['gpt', 'default', 'Opus', 7]) {
         expect((await channelModel(key)).status).toBe(400);
@@ -1441,10 +1490,11 @@ describe('admin app', () => {
     });
 
     it('removes model choices with the workspace', async () => {
-      await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus' });
+      await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus', effort: 'high' });
       await channelModel('sonnet');
       await api('/installations/T0TEAM1', 'DELETE');
       expect(await store.listModelAssignments()).toEqual([]);
+      expect(await store.listEffortAssignments()).toEqual([]);
     });
   });
 

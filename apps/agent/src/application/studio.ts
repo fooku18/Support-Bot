@@ -159,8 +159,10 @@ export async function createNativeStudio(options: {
   const instructions = await service.channelInstructions(identity);
   const current = coordinatorRunConfiguration(initial, identity.teamId, identity.channelId);
   const modelKey = current.channel.modelKey ?? initial.modelPolicy.defaultKey;
-  const model = initial.modelPolicy.models.find((m) => m.key === modelKey);
-  if (!model) throw new Error('studio model unavailable');
+  const found = initial.modelPolicy.models.find((m) => m.key === modelKey);
+  if (!found) throw new Error('studio model unavailable');
+  const { effort } = current.channel;
+  const model = effort ? { ...found, effort } : found;
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();
     const cfg = await service.configuration();
