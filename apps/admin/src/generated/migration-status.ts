@@ -10,7 +10,12 @@ export function migrationStatus(
   const next = known.findIndex((name) => !done.has(name));
   const pending = next === -1 ? [] : known.slice(next);
   const ahead = applied.filter((id) => !known.includes(id));
-  if (pending.some((name) => done.has(name)) || (pending.length > 0 && ahead.length > 0))
+  const last = known.at(-1) ?? '';
+  if (
+    pending.some((name) => done.has(name)) ||
+    (pending.length > 0 && ahead.length > 0) ||
+    ahead.some((id) => id <= last)
+  )
     throw new Error(
       `${store} migrations out of order: applied ${applied.join(', ') || 'none'}; this image knows ${known.join(', ')}`,
     );

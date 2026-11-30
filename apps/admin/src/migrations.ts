@@ -331,7 +331,8 @@ async function missingRuntimeGrants(database: SettingsDatabase): Promise<boolean
     await database.query(
       `SELECT count(*) AS missing FROM pg_class c
        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
-         AND NOT has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE')`,
+         AND NOT (has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT')
+           AND has_table_privilege(c.oid, 'UPDATE') AND has_table_privilege(c.oid, 'DELETE'))`,
     )
   ).rows[0];
   return Number(row?.missing) > 0;
@@ -359,7 +360,8 @@ export async function migrateSettings(database: SettingsDatabase): Promise<strin
       name: migration.name,
       up: () =>
         database.transaction(async () => {
-          if ((await appliedMigrations(database)).includes(migration.name)) return;
+          const { pending } = status(await appliedMigrations(database));
+          if (!pending.includes(migration.name)) return;
           await migration.up(database);
           await database.query(
             'INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)',

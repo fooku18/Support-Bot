@@ -41,6 +41,9 @@ describe('native migrations', () => {
 
   it('passes a store migrated by a later image and refuses a gap', async () => {
     expect(await pendingNativeMigrations(storeWith([...names, '9999-later']).pool)).toEqual([]);
+    await expect(
+      pendingNativeMigrations(storeWith([names[0]!, '0001-other', ...names.slice(1)]).pool),
+    ).rejects.toThrow('out of order');
     await expect(pendingNativeMigrations(storeWith(names.slice(1)).pool)).rejects.toThrow(
       'native migrations out of order',
     );
