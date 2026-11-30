@@ -28,7 +28,6 @@ function setup() {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'B1',
-            status: 'whitelisted',
             trustedBotSender: null,
           },
         ],

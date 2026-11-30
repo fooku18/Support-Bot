@@ -11,7 +11,6 @@ function document() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        status: 'whitelisted',
         installedAt: 100,
         trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
       },

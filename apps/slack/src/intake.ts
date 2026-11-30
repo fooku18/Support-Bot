@@ -24,11 +24,11 @@ export interface MentionEvent {
 }
 
 /**
- * One whitelisted workspace installation, from the admin configuration
+ * One paired workspace installation, from the admin configuration
  * document and verified with auth.test (see installations.ts).
  */
 export interface BotIdentity {
-  /** Whitelisted workspace ID. */
+  /** Paired workspace ID. */
   teamId: string;
   /** Task-key installation discriminator: the team's bot user ID. */
   installationId: string;

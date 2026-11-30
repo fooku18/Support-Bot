@@ -49,9 +49,7 @@ CREATE TABLE IF NOT EXISTS installations (
   scopes TEXT NOT NULL DEFAULT '',
   installed_by TEXT NOT NULL DEFAULT '',
   installed_at ${integer},
-  status TEXT NOT NULL CHECK (status IN ('pending', 'whitelisted', 'disabled')),
   trusted_bot_sender_json TEXT,
-  last_seen_at ${integer},
   updated_at ${integer} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS channels (

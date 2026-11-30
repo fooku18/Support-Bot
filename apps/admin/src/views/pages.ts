@@ -101,25 +101,7 @@ function teamName(row: Installation): string {
   return row.teamName || row.teamId;
 }
 
-function workspaceLamp(row: Installation, detail = true): Raw {
-  if (!row.hasToken) {
-    return lamp(
-      'off',
-      'Not paired',
-      detail ? 'No bot token: add the bot to this workspace with Add to Slack.' : undefined,
-    );
-  }
-  if (row.status === 'whitelisted') return lamp('live', 'Whitelisted');
-  if (row.status === 'disabled')
-    return lamp('idle', 'Disabled', detail ? 'The bot ignores this workspace.' : undefined);
-  return lamp(
-    'wait',
-    'Pending',
-    detail ? 'The bot tells people it is not enabled here yet.' : undefined,
-  );
-}
-
-/** The workspace pages share a header: name, status and the two tabs. */
+/** The workspace pages share a header: name and the two tabs. */
 function workspaceOptions(
   installation: Installation,
   current: 'channels' | 'tools',
@@ -131,7 +113,6 @@ function workspaceOptions(
     windowTitle,
     workspace: { installation, page: current },
     crumbs: [['Workspaces', '/workspaces']],
-    badge: workspaceLamp(installation, false),
     sub: html`<span class="id">${installation.teamId}</span>`,
     tabs: [
       ['Channels', `${base}/channels`, current === 'channels'],
@@ -146,22 +127,16 @@ function workspaceRow(row: Installation, actions: Raw): Raw {
     <span class="row-ic">${initials(name)}</span>
     <div class="row-main">
       <div class="row-title">
-        ${
-          row.hasToken
-            ? html`<a href="/workspaces/${row.teamId}/channels">${name}</a>`
-            : html`<span>${name}</span>`
-        }
+        <a href="/workspaces/${row.teamId}/channels">${name}</a>
       </div>
       <div class="row-meta">
         <span class="id">${row.teamId}</span>
-        ${row.hasToken ? html`<span class="id">Bot ${row.botUserId} ${row.botId}</span>` : ''}
+        <span class="id">Bot ${row.botUserId} ${row.botId}</span>
         <span
           >Added ${time(row.installedAt)}${row.installedBy ? ` by ${row.installedBy}` : ''}</span
         >
-        <span>Last event ${time(row.lastSeenAt)}</span>
       </div>
     </div>
-    <div class="row-side">${workspaceLamp(row)}</div>
     <div class="row-actions">${actions}</div>
   </div>`;
 }
@@ -174,84 +149,47 @@ export function workspacesPage(
   const rows = installations.map((row) =>
     workspaceRow(
       row,
-      html`${
-        row.hasToken
-          ? html`<a href="/workspaces/${row.teamId}/tools" ${iconAttrs('Tools')}
-              >${icon('tools')}</a
-            >`
-          : html``
-      }
-      ${
-        row.status !== 'whitelisted' && row.hasToken
-          ? postButton(
-              `/workspaces/${row.teamId}/status`,
-              'Whitelist',
-              context.csrf,
-              { status: 'whitelisted' },
-              'primary',
-              { icon: 'check', iconOnly: true, tone: 'go' },
-            )
-          : html``
-      }
-      ${
-        row.status === 'whitelisted'
-          ? postButton(
-              `/workspaces/${row.teamId}/status`,
-              'Disable',
-              context.csrf,
-              { status: 'disabled' },
-              'quiet',
-              { icon: 'disable', iconOnly: true, tone: 'stop' },
-            )
-          : html``
-      }
-      ${confirmButton(
-        `/workspaces/${row.teamId}/delete`,
-        'Remove',
-        'Deletes the bot token and every channel and person of this workspace. Adding it again starts from scratch.',
-        context.csrf,
-      )}`,
+      html`<a href="/workspaces/${row.teamId}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
+        ${confirmButton(
+          `/workspaces/${row.teamId}/delete`,
+          'Remove',
+          'Deletes the bot token and every channel and person of this workspace. Adding it again starts from scratch.',
+          context.csrf,
+        )}`,
     ),
   );
-  const senders = installations
-    .filter((row) => row.hasToken)
-    .map(
-      (row) =>
-        html`<details class="disclose" ${row.trustedBotSender === null ? '' : 'open'}>
-          <summary>
-            ${icon('chevron')}${teamName(row)}:
-            ${row.trustedBotSender === null ? 'no test sender' : row.trustedBotSender.botId}
-          </summary>
-          <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-sender">
-            ${csrfField(context.csrf)}
-            <label class="field"
-              >Bot ID <input name="botId" value="${row.trustedBotSender?.botId ?? ''}"
-            /></label>
-            <label class="field"
-              >User ID <input name="userId" value="${row.trustedBotSender?.userId ?? ''}"
-            /></label>
-            <label class="field"
-              >Channel IDs, comma-separated
-              <input name="channelIds" value="${row.trustedBotSender?.channelIds.join(', ') ?? ''}"
-            /></label>
-            <button type="submit" class="quiet">${icon('save')}Save test sender</button>
-          </form>
-        </details>`,
-    );
+  const senders = installations.map(
+    (row) =>
+      html`<details class="disclose" ${row.trustedBotSender === null ? '' : 'open'}>
+        <summary>
+          ${icon('chevron')}${teamName(row)}:
+          ${row.trustedBotSender === null ? 'no test sender' : row.trustedBotSender.botId}
+        </summary>
+        <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-sender">
+          ${csrfField(context.csrf)}
+          <label class="field"
+            >Bot ID <input name="botId" value="${row.trustedBotSender?.botId ?? ''}"
+          /></label>
+          <label class="field"
+            >User ID <input name="userId" value="${row.trustedBotSender?.userId ?? ''}"
+          /></label>
+          <label class="field"
+            >Channel IDs, comma-separated
+            <input name="channelIds" value="${row.trustedBotSender?.channelIds.join(', ') ?? ''}"
+          /></label>
+          <button type="submit" class="quiet">${icon('save')}Save test sender</button>
+        </form>
+      </details>`,
+  );
   return page(
     'Workspaces',
     context,
-    html`<p class="lead">
-        A newly added workspace stays pending until you whitelist it. Open a workspace to choose its
-        channels.
-      </p>
+    html`<p class="lead">Open a workspace to choose its channels.</p>
       <div class="list">
         ${
           rows.length > 0
             ? rows
-            : html`<p class="empty">
-                No workspace yet. Use Add to Slack to install the bot, then whitelist it here.
-              </p>`
+            : html`<p class="empty">No workspace yet. Use Add to Slack to install the bot.</p>`
         }
       </div>
       ${
@@ -280,7 +218,7 @@ export function workspacesPage(
 }
 
 /** Whether the bot answers in a channel, and if not, the first thing to fix. */
-function channelLamp(workspaceLive: boolean, enabled: boolean, botMember: boolean): Raw {
+function channelLamp(enabled: boolean, botMember: boolean): Raw {
   if (!enabled) {
     return botMember
       ? lamp('idle', 'Off')
@@ -289,7 +227,6 @@ function channelLamp(workspaceLive: boolean, enabled: boolean, botMember: boolea
   if (!botMember) {
     return lamp('off', 'Bot not in channel', html`Invite it again with <code>/invite</code>.`);
   }
-  if (!workspaceLive) return lamp('wait', 'Waiting for workspace', 'Whitelist the workspace.');
   return lamp('live', 'Answering', 'All channel members have access');
 }
 
@@ -326,7 +263,6 @@ export function channelsPage(
   ]);
   // The listing holds exactly the bot's channels; without one, the saved state stands.
   const liveById = live.rows === null ? null : new Map(live.rows.map((row) => [row.id, row]));
-  const workspaceLive = installation.status === 'whitelisted';
   const base = `/workspaces/${installation.teamId}/channels`;
   const channels = [...ids].map((id) => {
     const current = storedById.get(id);
@@ -363,7 +299,7 @@ export function channelsPage(
             <span>${row.isPrivate ? 'Private' : 'Public'}</span><span class="id">${row.id}</span>
           </div>
         </div>
-        <div class="row-side">${channelLamp(workspaceLive, row.enabled, row.botMember)}</div>
+        <div class="row-side">${channelLamp(row.enabled, row.botMember)}</div>
         <div class="row-actions">
           ${
             row.enabled
@@ -397,17 +333,7 @@ export function channelsPage(
   return page(
     teamName(installation),
     context,
-    html`${
-        workspaceLive
-          ? html``
-          : html`<div class="notice wait">
-              <div>
-                This workspace is ${installation.status}. No channel answers until it is whitelisted
-                on <a href="/workspaces">Workspaces</a>.
-              </div>
-            </div>`
-      }
-      ${listingNotice(live, 'the channels', 'Only channels saved earlier are shown.')}
+    html`${listingNotice(live, 'the channels', 'Only channels saved earlier are shown.')}
       <p class="lead">
         Channels appear here once the bot is invited to them with <code>/invite</code>. The bot
         answers every member of a channel once it is invited there and the channel is enabled. Tools
@@ -484,9 +410,7 @@ function toolLamp(instance: ToolInstance, status: ToolStatus | undefined): Raw {
 
 function credentialText(instance: ToolInstance): string {
   if (instance.kind === 'slack')
-    return instance.hasCredential
-      ? 'Workspace bot token'
-      : 'No bot token (workspace not whitelisted)';
+    return instance.hasCredential ? 'Workspace bot token' : 'No bot token (workspace not paired)';
   if (!CREDENTIAL_KINDS.includes(instance.kind)) return 'Not needed';
   return instance.hasCredential ? `Set (v${instance.credentialVersion})` : 'Not set';
 }
@@ -1001,10 +925,7 @@ export function channelToolsPage(
           ${
             view.compiled === null
               ? html`<div class="notice wait">
-                  <div>
-                    Not in the current configuration: the channel is not enabled or its workspace is
-                    not whitelisted.
-                  </div>
+                  <div>Not in the current configuration: the channel is not enabled.</div>
                 </div>`
               : html`<details class="disclose">
                   <summary>${icon('chevron')}Compiled channel configuration</summary>
@@ -1599,7 +1520,7 @@ export interface OverviewView {
 
 interface Attention {
   icon: IconName;
-  tone: 'ok' | 'wait' | 'off';
+  tone: 'off';
   title: string;
   detail: string;
   href: string;
@@ -1652,27 +1573,6 @@ export function attentionItems(view: OverviewView): Attention[] {
       action: 'Open',
     });
   }
-  for (const row of view.installations) {
-    if (!row.hasToken) {
-      items.push({
-        icon: 'dashed',
-        tone: 'off',
-        title: `${teamName(row)} is not paired`,
-        detail: 'No bot token. Add to Slack to pair it.',
-        href: '/workspaces',
-        action: 'Pair',
-      });
-    } else if (row.status === 'pending') {
-      items.push({
-        icon: 'clock',
-        tone: 'wait',
-        title: `${teamName(row)} is pending`,
-        detail: 'The bot tells people it is not enabled here yet.',
-        href: '/workspaces',
-        action: 'Review',
-      });
-    }
-  }
   return items;
 }
 
@@ -1681,14 +1581,7 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
   const days = rangeDays(view.costs.from, view.costs.to) ?? [];
   const byDay = new Map(view.costs.days.map((row) => [row.label, row.requests]));
   const series = days.map((day) => byDay.get(day) ?? 0);
-  const live = new Set(
-    view.installations
-      .filter((row) => row.hasToken && row.status === 'whitelisted')
-      .map((row) => row.teamId),
-  );
-  const answering = view.channels.filter(
-    (row) => row.enabled && row.botMember && live.has(row.teamId),
-  ).length;
+  const answering = view.channels.filter((row) => row.enabled && row.botMember).length;
   const attention = attentionItems(view);
   const channelCounts = new Map<string, number>();
   for (const row of view.channels)
@@ -1722,7 +1615,7 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
           <div class="stat-l">${icon('channels')}Answering channels</div>
           <div class="stat-v">${answering}<small> / ${view.channels.length}</small></div>
           <div class="stat-s">
-            in ${live.size} whitelisted workspace${live.size === 1 ? '' : 's'}
+            in ${view.installations.length} workspace${view.installations.length === 1 ? '' : 's'}
           </div>
         </a>
       </div>
@@ -1782,20 +1675,13 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
                     <span class="row-ic">${initials(teamName(row))}</span>
                     <div class="row-main">
                       <div class="row-title">
-                        ${
-                          row.hasToken
-                            ? html`<a href="/workspaces/${row.teamId}/channels"
-                                >${teamName(row)}</a
-                              >`
-                            : html`<span>${teamName(row)}</span>`
-                        }
+                        <a href="/workspaces/${row.teamId}/channels">${teamName(row)}</a>
                       </div>
                       <div class="row-meta">
                         <span class="id">${row.teamId}</span
                         ><span>${channelCounts.get(row.teamId) ?? 0} channels</span>
                       </div>
                     </div>
-                    <div class="row-side">${workspaceLamp(row, false)}</div>
                   </div>`,
               )
         }

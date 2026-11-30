@@ -7,8 +7,9 @@ permissions.
 
 ## Workspace and channel access
 
-1. Pair the workspace through **Workspaces → Add to Slack** and whitelist
-   the installation. See [Slack app setup](slack-app-setup.md).
+1. Pair the workspace through **Workspaces → Add to Slack**. Only an
+   administrator can create the install link, and a paired workspace is
+   served. See [Slack app setup](slack-app-setup.md).
 2. Invite the bot to the channels it should serve and enable those channels
    in the settings service. Every member of an enabled channel may use the
    bot there. The app checks current Slack channel membership as well as the

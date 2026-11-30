@@ -79,7 +79,7 @@ Follow the [live test setup runbook](live-test-setup.md):
 - the stack started ([step 8](live-test-setup.md#8-provision-and-start)). It
   rests in gateway mode; `--switch-mode` switches it to stub mode for the
   suite and back (see [the test instance](#the-test-instance-t4-and-t5));
-- the settings service paired and whitelisted, the test channel enabled and
+- the settings service paired, the test channel enabled and
   the sender registered ([step 9](live-test-setup.md#9-configure-the-settings-service));
 - `.env.e2e` with the sender values and `E2E_ADMIN_TOKEN`
   ([step 10](live-test-setup.md#10-run-the-scenarios)).

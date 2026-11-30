@@ -35,7 +35,7 @@ For a new settings store, create the first administrator by running
 container. The command prompts for the password.
 
 In the settings service, open **Workspaces → Add to Slack** and pair the
-workspace. Whitelist the installation, then add each channel as described in
+workspace, then add each channel as described in
 [Add a channel](application-settings.md#add-a-channel). Assign optional tools
 only to channels that need them. See [authorization](authorization.md).
 

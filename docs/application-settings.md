@@ -36,7 +36,7 @@ instructions or exposed in Studio telemetry.
 5. Mention the bot in the channel. `@Support Agent !help` lists the tools
    assigned there.
 
-The workspace itself must be paired and whitelisted first
+The workspace itself must be paired first
 ([Slack app setup](slack-app-setup.md)).
 
 ## Channel configuration

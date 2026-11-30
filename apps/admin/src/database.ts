@@ -151,6 +151,15 @@ export class SettingsDatabase {
   }
 }
 
+// Older databases keep the retired whitelist column; rows written without it
+// stay readable to an older admin during a rollout or after a rollback.
+const RETIRED_INSTALLATION_STATUS = `DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'installations' AND column_name = 'status')
+  THEN ALTER TABLE installations ALTER COLUMN status SET DEFAULT 'whitelisted';
+  END IF;
+END $$`;
+
 /** Run as the schema owner before starting the settings service. */
 export async function provisionSettingsDatabase(connectionString: string): Promise<void> {
   const client = new pg.Client({ connectionString, connectionTimeoutMillis: 5_000 });
@@ -158,6 +167,7 @@ export async function provisionSettingsDatabase(connectionString: string): Promi
   try {
     await beginSettingsTransaction(client);
     await client.query(settingsSchema('postgres'));
+    await client.query(RETIRED_INSTALLATION_STATUS);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
