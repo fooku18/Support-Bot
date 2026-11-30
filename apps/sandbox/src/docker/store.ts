@@ -390,7 +390,8 @@ export class DockerStore implements DockerSupervisor {
         this.save({ ...record, phase: 'deleting' });
         const started = Date.now();
         const gone = await removeWithRetries(record.aside, removal);
-        if (this.stopping) return;
+        // A stop leaves the record for the next start; a newer reset owns the record now.
+        if (this.stopping || this.record?.aside !== record.aside) return;
         if (gone) {
           fs.rmSync(layout.dockerResetRecord, { force: true });
           this.record = null;
