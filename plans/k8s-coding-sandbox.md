@@ -441,7 +441,9 @@ the first create and kept until close.
   for them and compares them with the mirror before the first step.
 - **Loss** (never mixed up): `scheduleTimeout` (scheduling or the workspace
   volume; the second consecutive one closes and rebuilds from the mirror),
-  `startFailure` (image or runtime; the claim is kept), `podLost` (the
+  `startFailure` (image or runtime; the claim is kept; a pod with a node
+  assigned is classified by its current state, so an earlier
+  `FailedScheduling` doesn't count), `podLost` (the
   container started, then failed; the claim is kept; a second consecutive
   `docker-reset-failed` closes) and `claimLost` (close, start from the
   mirror, say what was lost).

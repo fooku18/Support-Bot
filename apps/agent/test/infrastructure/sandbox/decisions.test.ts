@@ -151,7 +151,7 @@ describe('Ready timeout: the four loss cases never mixed up', () => {
     const bound = claim();
     for (const [p, events] of [
       [{ ...pending, nodeName: null }, []],
-      [pending, [event('FailedScheduling', '0/3 nodes are available')]],
+      [{ ...pending, nodeName: null }, [event('FailedScheduling', '0/3 nodes are available')]],
       [pending, [event('FailedAttachVolume', 'AttachVolume.Attach failed')]],
       [
         pending,
@@ -173,6 +173,34 @@ describe('Ready timeout: the four loss cases never mixed up', () => {
         events: [
           event('Failed', 'Failed to pull image'),
           event('FailedMount', 'unmounted volumes=[workspace]'),
+        ],
+      }).cause,
+    ).toBe('scheduleTimeout');
+  });
+
+  it('an assigned pod is classified by its current state: an earlier FailedScheduling does not count', () => {
+    const verdict = classifyReadyTimeout({
+      pod: { ...pending, nodeName: 'node-b', waitingReasons: ['ImagePullBackOff'] },
+      claim: claim(),
+      claimNew: false,
+      events: [
+        event('FailedScheduling', '0/3 nodes are available'),
+        event('Failed', 'Failed to pull image "x": not found'),
+      ],
+    });
+    expect(verdict).toMatchObject({
+      cause: 'startFailure',
+      detail: expect.stringContaining('ImagePullBackOff'),
+    });
+    // A workspace-volume event on the assigned pod still counts toward the close.
+    expect(
+      classifyReadyTimeout({
+        pod: { ...pending, nodeName: 'node-b', waitingReasons: ['ContainerCreating'] },
+        claim: claim(),
+        claimNew: false,
+        events: [
+          event('FailedScheduling', '0/3 nodes are available'),
+          event('FailedAttachVolume', 'AttachVolume.Attach failed'),
         ],
       }).cause,
     ).toBe('scheduleTimeout');

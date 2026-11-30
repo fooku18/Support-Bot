@@ -201,7 +201,10 @@ export function classifyReadyTimeout(input: ReadyTimeout): {
       dataLost: false,
       detail: `the workspace volume did not attach or mount${where}${summary}`,
     };
-  if (pod.nodeName === null || events.some((e) => e.reason === 'FailedScheduling'))
+  // The pod's current state decides: once a node is assigned, an earlier
+  // `FailedScheduling` is history (e.g. before a scale-up), and a container
+  // still waiting there (an image pull, a runtime error) is a start failure.
+  if (pod.nodeName === null)
     return {
       cause: 'scheduleTimeout',
       dataLost: false,

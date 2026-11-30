@@ -137,6 +137,32 @@ describe('startFailure', () => {
     expect(h.calls('DELETE', /persistentvolumeclaims\//)).toHaveLength(0);
   });
 
+  it('an assigned pod with an earlier FailedScheduling and a current image-pull error is a startFailure: two attempts keep the claim', async () => {
+    const { provider, handle } = await suspended();
+    const scaledUp: PodScript = {
+      ...IMAGE_PULL,
+      scheduleAt: 20_000, // after a scale-up
+      events: [
+        { at: 500, reason: 'FailedScheduling', message: '0/3 nodes are available' },
+        { at: 21_000, reason: 'Failed', message: 'Failed to pull image: not found' },
+      ],
+    };
+    h.kube.podScripts.push(scaledUp, scaledUp);
+    for (let i = 0; i < 2; i++)
+      await expect(provider.acquire(ws(W))).rejects.toMatchObject({
+        kind: 'startFailure',
+        message: expect.stringContaining('ImagePullBackOff'),
+      });
+    expect(posts('pods')).toBe(2);
+    expect(h.calls('DELETE', /persistentvolumeclaims\//)).toHaveLength(0);
+    expect(h.kube.claims.get(claimOf(W))?.object.metadata.uid).toBe(handle.claimUid);
+    expect(h.record(W)).toMatchObject({
+      state: 'suspended',
+      scheduleTimeouts: 0,
+      claimUid: handle.claimUid,
+    });
+  });
+
   it('a first acquire whose claim binds and whose image pull then fails leaves the record suspended; the next acquire reuses the claim UID', async () => {
     h.kube.podScripts.push(IMAGE_PULL);
     const provider = h.provider({ readyTimeoutSeconds: READY });
