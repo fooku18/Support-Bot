@@ -342,9 +342,10 @@ migrations.
 
 ## Verification
 
-- Final head `3b7ff07`, same container: T0 passes; T1 admin 160 passed,
-  agent 821 passed with the same root-only `coding-config` failure; T2 129
-  passed; T3 `settings` 2 and `application` 84 records passed. The other T3
+- Final head `acfd9d5` (on `main` `8ebedd8`, with `0005` and `0006`), same
+  container: T0 passes; T1 admin 161 passed, agent 827 passed with the same
+  root-only `coding-config` failure; T2 129 passed; T3 `settings` 2 and
+  `application` 85 records passed. CI green, including the tools suite. The other T3
   suites last ran on `235b138`; nothing they cover changed since.
 - Deterministic, on `235b138` (on `main` `1ac7eec`), Linux container
   (`node:26.13.1-bookworm`, running as root):
