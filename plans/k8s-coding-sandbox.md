@@ -455,7 +455,13 @@ the first create and kept until close.
   mirror, say what was lost).
 - **Last use:** every acquire sets the claim annotation
   `support-agent/last-used` before it creates the pod, and every suspend sets
-  it after the pod is gone, for the deployment's backstop.
+  it after the pod is gone, for the deployment's backstop. Both merge patches
+  carry the recorded claim UID as `metadata.uid`, so a claim that replaced
+  ours under the same name is never touched (the acquire treats it as
+  `claimLost`). They carry no resource version: the backstop's delete has
+  UID and resource-version preconditions, so the agreed outcomes (404,
+  a terminating claim, 403) stay as they are, and an unrelated status update
+  of the claim can't fail an acquire.
 - **Leaving sandbox mode:** without a provider, retention skips workspaces
   whose sandbox record is hot, suspended or has an intent, until a later start
   in sandbox mode reconciles them.

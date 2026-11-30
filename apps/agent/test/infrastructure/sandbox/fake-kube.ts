@@ -5,7 +5,8 @@
  * Ready, failure, termination message, events per UID); claims bind
  * immediately, on schedule or never; deletes honour UID and resource-version
  * preconditions and take time (finalizer-like), claims wait for the pods that
- * use them; any request can be answered with an injected error.
+ * use them; merge patches honour `metadata.uid` and `metadata.resourceVersion`;
+ * any request can be answered with an injected error.
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -447,6 +448,16 @@ export class FakeKube {
       if (!entry) return this.error(res, 404, 'NotFound', `${kind} "${name}" not found`);
       if (method === 'GET') return this.send(res, 200, structuredClone(entry.object));
       if (method === 'PATCH') {
+        // As the API server: a patched `metadata.uid` must equal the object's
+        // (immutable field, 422) and a `metadata.resourceVersion` must be current (409).
+        const meta = body?.metadata ?? {};
+        if (meta.uid !== undefined && meta.uid !== entry.object.metadata.uid)
+          return this.error(res, 422, 'Invalid', 'metadata.uid: Invalid value: field is immutable');
+        if (
+          meta.resourceVersion !== undefined &&
+          meta.resourceVersion !== entry.object.metadata.resourceVersion
+        )
+          return this.error(res, 409, 'Conflict', 'the object has been modified');
         merge(entry.object, body ?? {});
         entry.object.metadata.resourceVersion = this.nextVersion();
         return this.send(res, 200, structuredClone(entry.object));

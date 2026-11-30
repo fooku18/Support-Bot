@@ -517,12 +517,30 @@ export class KubernetesPodsProvider implements SandboxProvider {
     });
   }
 
+  /**
+   * The last-used merge patch, conditional on the recorded claim UID: the
+   * API server refuses a patch whose `metadata.uid` differs from the
+   * object's (the field is immutable), so a replacement under the same name
+   * is never touched. No resource version: the backstop's delete carries
+   * the claim's UID and resource version, so an update that lands first
+   * wins; when the delete landed first, this UID still answers 404 or a
+   * terminating claim, the outcomes section 8b handles; and an unrelated
+   * status update (binding, resize) must not fail an acquire.
+   */
+  private lastUsedPatch(claimUid: string) {
+    return {
+      metadata: { uid: claimUid, annotations: { [ANNOTATION_LAST_USED]: this.isoNow() } },
+    };
+  }
+
   /** The suspend's last-used update; a failure is only logged (backstop: 7 days). */
   private async touchAfterSuspend(record: SandboxRecord) {
+    if (record.claimUid === null) {
+      this.options.log.warn(`sandbox last-used update skipped claim=${record.claimName} no UID`);
+      return;
+    }
     try {
-      await this.kube.patchClaim(record.claimName, {
-        metadata: { annotations: { [ANNOTATION_LAST_USED]: this.isoNow() } },
-      });
+      await this.kube.patchClaim(record.claimName, this.lastUsedPatch(record.claimUid));
     } catch (error) {
       this.options.log.warn(
         `sandbox last-used update failed claim=${record.claimName} error=${(error as Error).message}`,
@@ -808,17 +826,25 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   /**
    * The acquire's last-used update: the first mutation on an existing claim,
-   * before any pod create. 404 or a terminating claim is `claimLost`; any
-   * other failure ends the acquire before it mutated anything.
+   * before any pod create, and only on the recorded claim UID. 404, a
+   * terminating claim or another claim under the name (the UID precondition
+   * failed; that claim is left untouched) is `claimLost`; any other failure
+   * ends the acquire before it mutated anything.
    */
   private async touchClaim(record: SandboxRecord): Promise<ClaimView> {
+    const uid = record.claimUid;
+    if (uid === null)
+      throw new SandboxError('unavailable', `claim ${record.claimName} has no recorded UID`);
     let claim;
     try {
-      claim = await this.kube.patchClaim(record.claimName, {
-        metadata: { annotations: { [ANNOTATION_LAST_USED]: this.isoNow() } },
-      });
+      claim = await this.kube.patchClaim(record.claimName, this.lastUsedPatch(uid));
     } catch (error) {
       if (error instanceof KubeApiError && error.status === 404) throw new ClaimGone();
+      // The UID precondition failed (422, or 409): another claim holds the name now.
+      if (error instanceof KubeApiError && (error.status === 409 || error.status === 422)) {
+        const current = await this.kube.getClaim(record.claimName);
+        if (current?.metadata.uid !== uid) throw new ClaimGone();
+      }
       throw new SandboxError(
         'unavailable',
         `claim ${record.claimName} last-used update failed: ${(error as Error).message}`,
@@ -827,7 +853,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
     if (!ownedBy(claim.metadata, record.owner, workspace16(record.workspaceId)))
       throw this.foreign('claim', record.claimName);
     const view = claimView(claim);
-    if (record.claimUid !== null && view.uid !== record.claimUid) throw new ClaimGone();
+    if (view.uid !== uid) throw new ClaimGone();
     if (view.terminating) {
       await this.waitClaimGone(view.name, view.uid);
       throw new ClaimGone();

@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { newRecord } from '../../../src/infrastructure/sandbox/records.js';
 import type { PodScript } from './fake-kube.js';
-import { claimOf, harness, OWNER, podOf, ws, type Harness } from './harness.js';
+import { claimOf, harness, labels, OWNER, podOf, ws, type Harness } from './harness.js';
 
 let h: Harness;
 beforeEach(async () => {
@@ -455,6 +455,85 @@ describe('claimLost', () => {
     ]);
     expect(rebuilt.claimUid).not.toBe(handle.claimUid);
     expect(rebuilt.loss).toEqual({ cause: 'claimLost', dataLost: true });
+  });
+
+  /** Another claim takes the name right before the next claim PATCH. */
+  function replaceBeforePatch(owner: string) {
+    const replacement: { uid?: string; annotations?: Record<string, string> } = {};
+    h.kube.beforeRequest = (method) => {
+      if (method !== 'PATCH' || replacement.uid) return;
+      h.kube.claims.delete(claimOf(W));
+      const created = h.kube.addClaim(
+        {
+          metadata: {
+            name: claimOf(W),
+            labels: labels(W, owner),
+            annotations: { 'support-agent/last-used': '2026-01-01T00:00:00.000Z' },
+          },
+          spec: { storageClassName: 'x' },
+        },
+        { binding: 'immediate' },
+      );
+      replacement.uid = created.metadata.uid;
+      replacement.annotations = { ...created.metadata.annotations };
+    };
+    return replacement;
+  }
+
+  it('the acquire’s annotation update is conditional on the claim UID: a foreign replacement right before it stays untouched', async () => {
+    const { provider, handle } = await suspended();
+    const replacement = replaceBeforePatch('instance-b');
+    await expect(provider.acquire(ws(W))).rejects.toMatchObject({
+      kind: 'foreign',
+      message: expect.stringContaining(claimOf(W)),
+    });
+    const patch = h.calls('PATCH', /persistentvolumeclaims\//)[0]!.body as {
+      metadata: { uid: string };
+    };
+    expect(patch.metadata.uid).toBe(handle.claimUid);
+    const now = h.kube.claims.get(claimOf(W))!.object.metadata;
+    expect(now.uid).toBe(replacement.uid);
+    expect(now.annotations).toEqual(replacement.annotations);
+    expect(posts('pods')).toBe(0);
+    expect(h.calls('DELETE', /persistentvolumeclaims\//)).toHaveLength(0);
+    // Its own claim is gone: claimLost, reported by the next acquire that succeeds.
+    expect(h.record(W)).toMatchObject({
+      state: 'closed',
+      intent: null,
+      loss: { cause: 'claimLost', dataLost: true },
+    });
+  });
+
+  it('an own-owner replacement right before the acquire’s update is not patched; claimLost and a rebuild', async () => {
+    const { provider, handle } = await suspended();
+    const replacement = replaceBeforePatch(OWNER);
+    let annotationsAtDelete: Record<string, string> | undefined;
+    h.kube.beforeRequest = ((hook) => (method: string, path: string) => {
+      if (method === 'DELETE' && path.endsWith(claimOf(W)) && !annotationsAtDelete)
+        annotationsAtDelete = { ...h.kube.claims.get(claimOf(W))?.object.metadata.annotations };
+      hook?.(method, path);
+    })(h.kube.beforeRequest);
+    const rebuilt = await provider.acquire(ws(W));
+    expect(annotationsAtDelete).toEqual(replacement.annotations);
+    expect(rebuilt.claimUid).not.toBe(handle.claimUid);
+    expect(rebuilt.claimUid).not.toBe(replacement.uid);
+    expect(rebuilt.loss).toEqual({ cause: 'claimLost', dataLost: true });
+  });
+
+  it('the suspend’s annotation update is conditional on the claim UID: a replacement keeps its annotations', async () => {
+    const provider = h.provider({ readyTimeoutSeconds: READY });
+    const handle = await provider.acquire(ws(W));
+    const replacement = replaceBeforePatch('instance-b');
+    await provider.suspend(ws(W));
+    const patch = h.calls('PATCH', /persistentvolumeclaims\//)[0]!.body as {
+      metadata: { uid: string };
+    };
+    expect(patch.metadata.uid).toBe(handle.claimUid);
+    expect(h.kube.claims.get(claimOf(W))!.object.metadata.annotations).toEqual(
+      replacement.annotations,
+    );
+    expect(h.record(W)?.state).toBe('suspended');
+    expect(h.logs.some((l) => l.includes('last-used update failed'))).toBe(true);
   });
 
   it('a 403 on the annotation update fails the acquire with the state unchanged', async () => {
