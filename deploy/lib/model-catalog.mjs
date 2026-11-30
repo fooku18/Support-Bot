@@ -1,5 +1,9 @@
 /** GENERATED from apps/agent/src/contracts/model-catalog.ts. Run npm run generate:protocol. */
 const MODEL_ROUTES = ['anthropic', 'openai', 'vertex-claude', 'vertex-gemini'];
+const MODEL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function isModelEffort(value) {
+  return typeof value === 'string' && MODEL_EFFORTS.some((effort) => effort === value);
+}
 const DEFAULT_CONTEXT_TOKENS = 64e3;
 const MIN_CONTEXT_TOKENS = 8e3;
 const MAX_CONTEXT_TOKENS = 1e6;
@@ -196,6 +200,7 @@ export {
   DEFAULT_CONTEXT_TOKENS,
   MAX_CONTEXT_TOKENS,
   MIN_CONTEXT_TOKENS,
+  MODEL_EFFORTS,
   MODEL_KEY_PATTERN,
   MODEL_ROUTES,
   MODEL_SETTING_NAMES,
@@ -204,6 +209,7 @@ export {
   ModelConfigurationError,
   activeModelConnections,
   directModelBase,
+  isModelEffort,
   isModelRoute,
   modelConnection,
   modelConversationIdentity,

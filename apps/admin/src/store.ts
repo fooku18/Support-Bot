@@ -8,6 +8,7 @@ import {
   type ChannelRow,
   type ChannelToolRow,
   type CompiledDocument,
+  type EffortAssignmentRow,
   type InstallationRow,
   type ModelAssignmentRow,
   type PromptAssignmentRow,
@@ -25,7 +26,12 @@ import {
   type CostRunRow,
   type CostSums,
 } from './costs.js';
-import { validModelKey } from './generated/model-catalog.js';
+import {
+  isModelEffort,
+  MODEL_EFFORTS,
+  validModelKey,
+  type ModelEffort,
+} from './generated/model-catalog.js';
 import { ChannelPromptError, normalizeChannelPrompt, promptAuditDetail } from './prompts.js';
 import {
   isToolKind,
@@ -335,6 +341,7 @@ export class AdminStore {
       toolStatuses: await this.listToolStatuses(),
       channelTools: await this.listChannelTools(),
       modelAssignments: await this.listModelAssignments(),
+      effortAssignments: await this.listEffortAssignments(),
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
       newThreadChannels: await this.listNewThreadChannels(),
@@ -479,6 +486,7 @@ export class AdminStore {
         await this.requireInstallation(teamId);
         await this.run('DELETE FROM channel_tools WHERE team_id = ?', teamId);
         await this.run('DELETE FROM model_assignments WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM effort_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
@@ -948,18 +956,40 @@ export class AdminStore {
     return row === undefined ? null : String(row.model_key);
   }
 
-  /** Sets (or with null clears) a workspace's default model. */
+  async listEffortAssignments(): Promise<EffortAssignmentRow[]> {
+    return (await this.all('SELECT * FROM effort_assignments ORDER BY team_id, channel_id')).map(
+      (row) => ({
+        teamId: String(row.team_id),
+        channelId: row.channel_id === '' ? null : String(row.channel_id),
+        effort: String(row.effort),
+      }),
+    );
+  }
+
+  async effortAssignment(teamId: string, channelId: string | null): Promise<string | null> {
+    const row = await this.get(
+      'SELECT effort FROM effort_assignments WHERE team_id = ? AND channel_id = ?',
+      teamId,
+      channelId ?? '',
+    );
+    return row === undefined ? null : String(row.effort);
+  }
+
+  /** Sets (or with null clears) a workspace's default model; an omitted effort stays unchanged. */
   async setWorkspaceModel(
     actor: string,
     teamId: string,
     key: string | null,
     allowed: readonly string[] | null,
+    effort?: string | null,
   ): Promise<CompiledDocument> {
     checkModelKey(key, allowed);
+    if (effort !== undefined) checkEffort(effort);
     return (
-      await this.mutate(actor, 'workspace.model', teamId, { key }, async () => {
+      await this.mutate(actor, 'workspace.model', teamId, { key, effort }, async () => {
         await this.requireInstallation(teamId);
         await this.storeModelAssignment(teamId, '', key);
+        if (effort !== undefined) await this.storeEffortAssignment(teamId, '', effort);
       })
     ).document;
   }
@@ -970,6 +1000,7 @@ export class AdminStore {
     channelId: string,
   ): Promise<{
     model: string | null;
+    effort: string | null;
     prompt: string | null;
     autoReplies: boolean;
     newThreads: boolean;
@@ -978,6 +1009,7 @@ export class AdminStore {
     const row = await this.get(
       `SELECT
         (SELECT model_key FROM model_assignments WHERE team_id = ? AND channel_id = ?) AS model,
+        (SELECT effort FROM effort_assignments WHERE team_id = ? AND channel_id = ?) AS effort,
         (SELECT text FROM prompt_assignments WHERE team_id = ? AND channel_id = ?) AS prompt,
         (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies,
         (SELECT COUNT(*) FROM channel_new_threads WHERE team_id = ? AND channel_id = ?) AS threads`,
@@ -989,18 +1021,22 @@ export class AdminStore {
       channelId,
       teamId,
       channelId,
+      teamId,
+      channelId,
     );
     const model = typeof row?.model === 'string' ? row.model : null;
+    const effort = typeof row?.effort === 'string' ? row.effort : null;
     const prompt = typeof row?.prompt === 'string' ? row.prompt : null;
     const autoReplies = row?.replies == null ? true : row.replies === 1;
     const newThreads = Number(row?.threads ?? 0) > 0;
     return {
       model,
+      effort,
       prompt,
       autoReplies,
       newThreads,
       fingerprint: createHash('sha256')
-        .update(JSON.stringify([model, prompt, autoReplies, newThreads]))
+        .update(JSON.stringify([model, prompt, autoReplies, newThreads, effort]))
         .digest('hex'),
     };
   }
@@ -1013,6 +1049,7 @@ export class AdminStore {
     expected: unknown,
     change: {
       model?: string | null;
+      effort?: string | null;
       prompt?: unknown;
       autoReplies?: boolean;
       newThreads?: boolean;
@@ -1031,6 +1068,7 @@ export class AdminStore {
         );
       }
       const model = change.model === undefined ? before.model : change.model;
+      const effort = change.effort === undefined ? before.effort : change.effort;
       const prompt = change.prompt === undefined ? before.prompt : checkPrompt(change.prompt);
       const autoReplies = change.autoReplies ?? before.autoReplies;
       if (typeof autoReplies !== 'boolean')
@@ -1039,14 +1077,17 @@ export class AdminStore {
       if (typeof newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
       if (model !== before.model) checkModelKey(model, allowed);
+      if (effort !== before.effort) checkEffort(effort);
       if (
         model === before.model &&
+        effort === before.effort &&
         prompt === before.prompt &&
         autoReplies === before.autoReplies &&
         newThreads === before.newThreads
       )
         return { document: (await this.currentDocument())!, changed: false };
       if (model !== before.model) await this.storeModelAssignment(teamId, channelId, model);
+      if (effort !== before.effort) await this.storeEffortAssignment(teamId, channelId, effort);
       if (prompt !== before.prompt) await this.storePromptAssignment(teamId, channelId, prompt);
       // An explicit save stores the choice, so a later default change never flips it.
       if (autoReplies !== before.autoReplies)
@@ -1098,6 +1139,14 @@ export class AdminStore {
           { key: model },
           document.version,
         );
+      if (effort !== before.effort)
+        await this.audit(
+          actor,
+          'channel.effort',
+          `${teamId}/${channelId}`,
+          { effort },
+          document.version,
+        );
       if (prompt !== before.prompt)
         await this.audit(
           actor,
@@ -1136,6 +1185,31 @@ export class AdminStore {
       teamId,
       channelId,
       key,
+      Date.now(),
+    );
+  }
+
+  private async storeEffortAssignment(
+    teamId: string,
+    channelId: string,
+    effort: string | null,
+  ): Promise<void> {
+    if (effort === null) {
+      await this.run(
+        'DELETE FROM effort_assignments WHERE team_id = ? AND channel_id = ?',
+        teamId,
+        channelId,
+      );
+      return;
+    }
+    await this.run(
+      `INSERT INTO effort_assignments (team_id, channel_id, effort, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (team_id, channel_id) DO UPDATE SET effort = excluded.effort,
+         updated_at = excluded.updated_at`,
+      teamId,
+      channelId,
+      effort,
       Date.now(),
     );
   }
@@ -1821,6 +1895,11 @@ function checkModelKey(key: string | null, allowed: readonly string[] | null): v
   if (!allowed.includes(key)) {
     throw new StoreError(`unknown model ${key}; choose one of ${allowed.join(', ')}`);
   }
+}
+
+function checkEffort(effort: string | null): asserts effort is ModelEffort | null {
+  if (effort !== null && !isModelEffort(effort))
+    throw new StoreError(`the effort must be one of ${MODEL_EFFORTS.join(', ')}`);
 }
 
 /** A prompt body value, normalized; a malformed one is a 400. */

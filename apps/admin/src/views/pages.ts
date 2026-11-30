@@ -1,5 +1,6 @@
 /** Application settings pages. Each returns a complete HTML document. */
 
+import { MODEL_EFFORTS } from '../generated/model-catalog.js';
 import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
 import {
   costPresets,
@@ -649,6 +650,8 @@ export interface ModelView {
   channel: string | null;
   workspace: string | null;
   deployment: string | null;
+  channelEffort: string | null;
+  workspaceEffort: string | null;
   /** False when the assigned key is absent from MODEL_CATALOG. */
   available: boolean;
   /** The deployment's keys; empty hides the controls. */
@@ -677,6 +680,11 @@ function modelPanel(
         : `deployment default: ${view.deployment ?? '—'}`
       : `deployment default: ${view.deployment ?? '—'}`;
   const keys = stored !== null && !view.keys.includes(stored) ? [...view.keys, stored] : view.keys;
+  const storedEffort = level === 'channel' ? view.channelEffort : view.workspaceEffort;
+  const inheritedEffort =
+    level === 'channel' && view.workspaceEffort !== null
+      ? `workspace default: ${view.workspaceEffort}`
+      : 'provider default';
   const options = keys.map(
     (key) =>
       html`<option value="${key}" ${key === stored ? 'selected' : ''}>
@@ -691,8 +699,8 @@ function modelPanel(
       <p>
         ${
           level === 'channel'
-            ? 'The model every new run in this channel uses. A route, connection or model change starts a fresh model conversation in the same Slack thread.'
-            : 'The default model of channels in this workspace that have no model of their own.'
+            ? 'The model and reasoning effort every new run in this channel uses. A route, connection or model change starts a fresh model conversation in the same Slack thread. More effort answers slower and costs more.'
+            : 'The default model and reasoning effort of channels in this workspace that have none of their own.'
         }
       </p>
     </div>
@@ -716,10 +724,28 @@ function modelPanel(
           ${options}
         </select></label
       >
+      <label class="field"
+        >Effort
+        <select name="effort" aria-label="Effort">
+          <option value="inherit" ${storedEffort === null ? 'selected' : ''}>
+            Inherit (${inheritedEffort})
+          </option>
+          ${MODEL_EFFORTS.map(
+            (effort) =>
+              html`<option value="${effort}" ${effort === storedEffort ? 'selected' : ''}>
+                ${effort}
+              </option>`,
+          )}
+        </select></label
+      >
       <div>
         ${
           view.available
-            ? lamp('live', `Runs use ${view.effective ?? '—'}`, `from the ${view.source}`)
+            ? lamp(
+                'live',
+                `Runs use ${view.effective ?? '—'} · ${view.channelEffort ?? view.workspaceEffort ?? 'provider default'} effort`,
+                `model from the ${view.source}`,
+              )
             : lamp(
                 'off',
                 `${view.effective ?? '—'} is no longer offered`,

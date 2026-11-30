@@ -22,6 +22,7 @@ describe('answer@2 native durable execution', () => {
     contextTokens = 1024,
     instructions = 'TRUSTED current system instructions',
     studioRunIds?: string[],
+    selection = testSelection('test', 'fixture'),
   ) {
     const requests: Array<Record<string, unknown>> = [];
     const server = http.createServer(async (req, res) => {
@@ -58,7 +59,7 @@ describe('answer@2 native durable execution', () => {
     const model = testModel(
       `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`,
       'fixture-token',
-      testSelection('test', 'fixture'),
+      selection,
     );
     const runtime = createNativeRuntime({
       storage: new InMemoryStore(),
@@ -213,6 +214,25 @@ describe('answer@2 native durable execution', () => {
       }),
     ).toThrow();
     expect(f.requests).toHaveLength(0);
+  });
+  it('sends the run effort as provider reasoning and nothing without one', async () => {
+    const chosen = await fixture(1024, 'trusted instructions', undefined, {
+      ...testSelection('test', 'claude-5.5-sonnet'),
+      effort: 'high',
+    });
+    await runNativeSegment(await chosen.agent.stream('Effort request'));
+    expect(chosen.requests[0]).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
+    });
+    const plain = await fixture(1024, 'trusted instructions', undefined, {
+      ...testSelection('test', 'claude-5.5-sonnet'),
+    });
+    await runNativeSegment(await plain.agent.stream('Default request'));
+    expect(plain.requests[0]).not.toHaveProperty('thinking');
+    expect(plain.requests[0]).not.toHaveProperty('output_config');
+    await chosen.mastra.shutdown();
+    await plain.mastra.shutdown();
   });
   it('bounds limits with framework configuration rather than a custom continuation engine', async () => {
     const f = await fixture();
