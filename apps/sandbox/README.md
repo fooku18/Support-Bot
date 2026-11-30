@@ -83,6 +83,24 @@ the commit, `main` and the index go back to the previous upload and no new
 manifest is written, so the previous upload stays the base of `changes` (the
 next upload replaces whatever the failed one left).
 
+**Unsafe paths.** A running build may change a checkout while an upload
+replaces its files, so no check is reused across operations: right before
+each removal, each `rmdir` of a directory it leaves empty and each placement,
+the daemon checks synchronously (one `lstat` per component, nothing awaited
+in between) that the checkout directory is still the one the upload started
+in (same inode) and that every parent from it down to the path is a real
+directory, not a link. A parent that has become a link or a file since fails
+the upload with `unsafe-path` (`main` and the index go back, no new manifest);
+the linked directory is never touched. (Placement itself replaces a link or
+file in the way of an uploaded directory with a directory, inspecting each
+component right before it acts on it.) Node has no `openat2` or `unlinkat`,
+so the check and the system call it guards are separate path lookups: in the
+moment between them, within the same synchronous step, a process running
+concurrently in the sandbox could still swap a parent for a link. Commands
+already run as the checkout's owner and hold the Docker socket, so this is
+not a privilege boundary; the check keeps a build's own churn from turning an
+upload's removal into one outside the checkout.
+
 **Bounds** (in `protocol.ts`, shared with the agent): an upload has at most
 100,000 files, 64 MiB per file and 1 GiB in total (`SANDBOX_TREE_POLICY`); one
 changes answer carries at most 2,000 changed files, 16 MiB per file, 32 MiB in

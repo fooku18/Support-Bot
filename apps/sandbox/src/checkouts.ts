@@ -44,6 +44,26 @@ export function validateSlug(raw: string): string {
   return raw;
 }
 
+/** The checkout directory an upload acts in, by identity. */
+interface CheckoutRoot {
+  dir: string;
+  dev: number;
+  ino: number;
+}
+
+/** The lstat of `target`; null when it does not exist; any other failure is `UnreadablePath`. */
+function inspect(target: string, entryPath: string): fs.Stats | null {
+  try {
+    return lstatIfPresent(target);
+  } catch (err) {
+    throw new UnreadablePath(entryPath, err);
+  }
+}
+
+function unsafePath(entryPath: string): RequestError {
+  return new RequestError(409, 'unsafe-path', `a parent of ${entryPath} changed during the upload`);
+}
+
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -231,14 +251,16 @@ export class Checkouts {
       fs.mkdirSync(dir, { mode: 0o755 });
       ownPath(dir, runAs);
     }
-    await this.ensureRepository(dir);
+    const { dev, ino } = fs.lstatSync(dir);
+    const root: CheckoutRoot = { dir, dev, ino };
+    await this.ensureRepository(root);
     const incoming = new Set(manifest.files.map((entry) => entry.path));
     const pacer = new Pacer();
-    const inspect = new EntryReader(dir, null);
+    const reader = new EntryReader(dir, null);
     const obsolete: string[] = [];
     for (const entryPath of await this.transferable(dir)) {
       await pacer.step();
-      if (!incoming.has(entryPath) && inspect.stat(entryPath) !== null) obsolete.push(entryPath);
+      if (!incoming.has(entryPath) && reader.stat(entryPath) !== null) obsolete.push(entryPath);
     }
     const digest = manifestDigest(manifest);
     // Commit first: if git refuses, the checkout is still untouched.
@@ -246,14 +268,13 @@ export class Checkouts {
     let indexReplaced = false;
     let removed = 0;
     try {
-      const reader = new EntryReader(dir, null);
       for (const entryPath of obsolete) {
         await pacer.step();
-        if (this.remove(dir, entryPath, reader)) removed += 1;
+        if (this.remove(root, entryPath)) removed += 1;
       }
       for (const entry of manifest.files) {
         await pacer.step();
-        this.place(dir, tree, entry);
+        this.place(root, tree, entry);
       }
       await git.run(['symbolic-ref', 'HEAD', UPLOAD_REF], { cwd: dir });
       indexReplaced = true;
@@ -297,12 +318,15 @@ export class Checkouts {
   }
 
   /** A real `.git` directory (anything else there is replaced by a fresh repository). */
-  private async ensureRepository(dir: string): Promise<void> {
-    const dotGit = path.join(dir, '.git');
+  private async ensureRepository(root: CheckoutRoot): Promise<void> {
+    const dotGit = path.join(root.dir, '.git');
     const stat = lstatIfPresent(dotGit);
     if (stat?.isDirectory() === true) return;
-    if (stat !== null) fs.rmSync(dotGit, { recursive: true, force: true });
-    await this.deps.git.run(['init', '--quiet', `--initial-branch=main`], { cwd: dir });
+    if (stat !== null) {
+      this.checkRoot(root, '.git');
+      fs.rmSync(dotGit, { recursive: true, force: true });
+    }
+    await this.deps.git.run(['init', '--quiet', `--initial-branch=main`], { cwd: root.dir });
   }
 
   /**
@@ -358,7 +382,42 @@ export class Checkouts {
     return parent;
   }
 
-  /** Makes every parent of `entryPath` a real directory (anything else in the way goes). */
+  /**
+   * Checks, synchronously and right before a destructive operation on
+   * `entryPath`, that the checkout directory is still the one the upload
+   * started in and that every parent of `entryPath` below it is a real
+   * directory, never a link: nothing is awaited between this check and the
+   * operation, and nothing is cached across operations (README, "Unsafe
+   * paths"). False when a parent is gone (nothing below it to act on). A
+   * parent that exists but is no real directory any more fails the upload
+   * with `unsafe-path`; one that can't be inspected with `UnreadablePath`.
+   */
+  private ancestryIntact(root: CheckoutRoot, entryPath: string): boolean {
+    this.checkRoot(root, entryPath);
+    let current = root.dir;
+    for (const part of entryPath.split('/').slice(0, -1)) {
+      current = path.join(current, part);
+      const stat = inspect(current, entryPath);
+      if (stat === null) return false;
+      if (!stat.isDirectory()) throw unsafePath(entryPath);
+    }
+    return true;
+  }
+
+  /** The checkout directory is still the real directory the upload started in. */
+  private checkRoot(root: CheckoutRoot, entryPath: string): void {
+    const stat = inspect(root.dir, entryPath);
+    if (stat?.isDirectory() !== true || stat.dev !== root.dev || stat.ino !== root.ino) {
+      throw unsafePath(entryPath);
+    }
+  }
+
+  /**
+   * Makes every parent of `entryPath` a real directory (anything else in the
+   * way goes, never what a link points to): each component is inspected
+   * right before it is acted on, after its own parents in the same
+   * synchronous pass.
+   */
   private realParents(dir: string, entryPath: string): void {
     const parts = entryPath.split('/');
     let current = dir;
@@ -372,10 +431,13 @@ export class Checkouts {
     }
   }
 
-  private place(dir: string, tree: string, entry: TreeManifestEntry): void {
+  /** Moves one staged entry into place; synchronous from the root check to the rename. */
+  private place(root: CheckoutRoot, tree: string, entry: TreeManifestEntry): void {
+    const { dir } = root;
     const staged = path.join(tree, entry.path);
     if (entry.kind === 'file') fs.chmodSync(staged, entry.mode === '100755' ? 0o755 : 0o644);
     ownPath(staged, this.deps.runAs);
+    this.checkRoot(root, entry.path);
     this.realParents(dir, entry.path);
     const target = path.join(dir, entry.path);
     if (lstatIfPresent(target)?.isDirectory() === true) {
@@ -388,15 +450,19 @@ export class Checkouts {
    * Removes one transferable file or link and the directories it leaves
    * empty. One that exists but can't be inspected throws `UnreadablePath`.
    * A parent that can't be removed stays: an empty directory is nothing
-   * transferable.
+   * transferable. The ancestry is checked again right before the removal
+   * and before every `rmdir`, never taken from an earlier check.
    */
-  private remove(dir: string, entryPath: string, reader: EntryReader): boolean {
-    if (reader.stat(entryPath) === null) return false;
-    fs.rmSync(path.join(dir, entryPath), { force: true });
+  private remove(root: CheckoutRoot, entryPath: string): boolean {
+    if (!this.ancestryIntact(root, entryPath)) return false;
+    const target = path.join(root.dir, entryPath);
+    const stat = inspect(target, entryPath);
+    if (stat === null || !(stat.isFile() || stat.isSymbolicLink())) return false;
+    fs.rmSync(target, { force: true });
     let parent = path.dirname(entryPath);
-    while (parent !== '.') {
+    while (parent !== '.' && this.ancestryIntact(root, parent)) {
       try {
-        fs.rmdirSync(path.join(dir, parent));
+        fs.rmdirSync(path.join(root.dir, parent));
       } catch {
         break;
       }

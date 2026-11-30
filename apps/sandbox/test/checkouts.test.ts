@@ -862,3 +862,42 @@ describe('a checkout listing that fails once', () => {
     });
   });
 });
+
+describe('an upload whose checkout a command changes during the removal', () => {
+  it('never removes through a parent replaced by a link between two removals', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const files = { 'keep.txt': 'keep\n', 'a/one': 'one\n', 'a/two': 'two\n' };
+    await upload(daemon, 'demo', source(h.root, 'v1', files));
+    const checkout = path.join(h.workspace, 'demo');
+    const head = git(checkout, 'rev-parse', 'main');
+    const stateDir = path.join(h.workspace, '.sandbox', 'checkouts');
+    const state = () =>
+      fs.readdirSync(stateDir).map((name) => fs.readFileSync(path.join(stateDir, name), 'utf8'));
+    const baseline = state();
+    // A directory outside the checkout with a file of the same name.
+    const outside = path.join(h.root, 'outside');
+    writeTree(outside, { two: 'outside\n' });
+    const rm = fs.rmSync;
+    let swapped = 0;
+    // A build replaces `a` with a link to `outside` right after the first removal.
+    vi.spyOn(fs, 'rmSync').mockImplementation(((target, options) => {
+      rm(target, options);
+      if (target === path.join(checkout, 'a/one') && swapped === 0) {
+        swapped += 1;
+        fs.renameSync(path.join(checkout, 'a'), path.join(h.root, 'moved-a'));
+        fs.symlinkSync(outside, path.join(checkout, 'a'));
+      }
+    }) as typeof fs.rmSync);
+    const reply = await upload(daemon, 'demo', source(h.root, 'v2', { 'keep.txt': 'keep\n' }));
+    vi.restoreAllMocks();
+    expect(swapped).toBe(1);
+    expect(finalLine(reply)).toEqual({
+      error: { code: 'unsafe-path', message: 'a parent of a/two changed during the upload' },
+    });
+    // The linked file survives; main and the upload state are the previous upload's.
+    expect(fs.readFileSync(path.join(outside, 'two'), 'utf8')).toBe('outside\n');
+    expect(git(checkout, 'rev-parse', 'main')).toBe(head);
+    expect(state()).toEqual(baseline);
+  });
+});
