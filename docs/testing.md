@@ -22,7 +22,8 @@ The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) bui
 - Every commit: T0, T1 and T2 must pass on your machine.
 - A change to the agent, storage, authorization, Slack intake or delivery: T3
   as well, at least the `application` suite. Add `backup` for the store
-  schema or the image, and `telemetry` for observability.
+  schema or the image, `telemetry` for observability and `settings` for a
+  settings migration ([database migrations](database-migrations.md)).
 - A change to a tool, the egress proxy or the CLI runtime: T3 `tools`.
 - A change to the stack, images or settings service: T4 on a test instance
   before review.
@@ -333,6 +334,7 @@ that the PostgreSQL socket path is too long.
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
 | `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, the egress sandbox mode, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                    | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      22 |
+| `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                            | PostgreSQL image                                   | 25 s     |       2 |
 
 `discovery` and `application` bundle
 [`durable-answer-vertical.ts`](../tests/integration/mastra/durable-answer-vertical.ts)

@@ -63,83 +63,6 @@ describe('admin store startup', () => {
     expect(recompiled).not.toHaveProperty('feedbackIssues');
     await second.close();
   });
-  it('removes instances and assignments of a tool kind the current code no longer has', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
-    dirs.push(dir);
-    const file = path.join(dir, 'admin.sqlite');
-    const first = await AdminStore.open({ path: file }, KEY);
-    await configure(first);
-    const code = (
-      await first.createToolInstance('test', 'T0TEAM1', { kind: 'codeMode', label: 'Code' })
-    ).instance;
-    await first.assignTool('test', 'T0TEAM1', 'C0CHAN1', 'codeMode', code.id);
-    const now = Date.now();
-    await first.run(
-      `INSERT INTO tool_instances (id, team_id, kind, label, host, settings_json, credential_enc,
-       credential_ver, status, created_at, updated_at)
-       VALUES ('ti_00000000000000aa', 'T0TEAM1', 'files', 'Task files', NULL, '{"readOnly":false}', NULL, 0, 'enabled', ?, ?)`,
-      now,
-      now,
-    );
-    await first.run(
-      `INSERT INTO channel_tools (team_id, channel_id, kind, instance_id, updated_at)
-       VALUES ('T0TEAM1', 'C0CHAN1', 'files', 'ti_00000000000000aa', ?)`,
-      now,
-    );
-    await first.close();
-
-    const second = await AdminStore.open({ path: file }, KEY);
-    expect((await second.listToolInstances('T0TEAM1')).map((row) => row.kind)).toEqual([
-      'codeMode',
-    ]);
-    expect((await second.listChannelTools('T0TEAM1', 'C0CHAN1')).map((row) => row.kind)).toEqual([
-      'codeMode',
-    ]);
-    const document = (await second.currentDocument())!;
-    expect(document.toolAssignments[0]?.tools.map((row) => row.kind)).toEqual(['codeMode']);
-    const removed = (await second.listAudit(10)).find((row) => row.action === 'tool.kind.remove');
-    expect(removed?.detail).toEqual({
-      kinds: ['files'],
-      instances: ['ti_00000000000000aa'],
-      assignments: 1,
-    });
-    await second.close();
-
-    const third = await AdminStore.open({ path: file }, KEY);
-    expect((await third.currentDocument())!.version).toBe(document.version);
-    await third.close();
-  });
-
-  it('clears a stored Optimizely project list once at startup', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
-    dirs.push(dir);
-    const file = path.join(dir, 'admin.sqlite');
-    const first = await AdminStore.open({ path: file }, KEY);
-    await configure(first);
-    const optimizely = (
-      await first.createToolInstance('test', 'T0TEAM1', { kind: 'optimizely', label: 'Optimizely' })
-    ).instance;
-    await first.run(
-      `UPDATE tool_instances SET settings_json = '{"projects":[{"name":"Web shop","projectId":"1001"}]}' WHERE id = ?`,
-      optimizely.id,
-    );
-    await first.close();
-
-    const second = await AdminStore.open({ path: file }, KEY);
-    expect(
-      (await second.listToolInstances('T0TEAM1')).find((row) => row.id === optimizely.id)?.settings,
-    ).toEqual({});
-    const normalized = (await second.listAudit(10)).find(
-      (row) => row.action === 'tool.settings.normalize',
-    );
-    expect(normalized?.detail).toEqual({ instances: [optimizely.id], dropped: ['projects'] });
-    const version = (await second.currentDocument())!.version;
-    await second.close();
-
-    const third = await AdminStore.open({ path: file }, KEY);
-    expect((await third.currentDocument())!.version).toBe(version);
-    await third.close();
-  });
 });
 
 const configure = async (store: AdminStore): Promise<void> => {
@@ -237,7 +160,7 @@ describe('admin store channel access', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('leaves old people tables behind: their rows are neither read nor bound', async () => {
+  it('drops old people tables without binding their rows', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
     dirs.push(dir);
     const file = path.join(dir, 'admin.sqlite');
@@ -258,9 +181,11 @@ describe('admin store channel access', () => {
     ]);
     expect(Object.keys(policy)).not.toContain('blocked');
     expect(JSON.stringify(policy)).not.toContain('U0OLD');
-    await store.deleteInstallation('test', 'T0TEAM1');
-    for (const table of ['channel_users', 'blocked_members'])
-      expect(await store.all(`SELECT user_id FROM ${table}`)).toEqual([{ user_id: 'U0OLD' }]);
+    expect(
+      await store.all(
+        "SELECT name FROM sqlite_schema WHERE name IN ('channel_users', 'blocked_members')",
+      ),
+    ).toEqual([]);
     const version = (await store.currentDocument())!.version;
     await store.close();
     const reopened = await AdminStore.open({ path: file }, KEY);

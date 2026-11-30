@@ -135,12 +135,14 @@ maintenance. On an existing store, the `upgrade` maintenance entrypoint
 (`native-upgrade` in Compose) runs the framework's own `init()`: it creates
 missing tables, columns and indexes and runs the framework's built-in
 migrations of its own tables. Then it grants the runtime DML on framework
-tables. It requires the store's seal at the current version and leaves
-application tables, roles and the seal unchanged. It waits at most 10 s for a
+tables. It requires the store's seal at the current version, applies the
+pending [application migrations](database-migrations.md) and reapplies the
+runtime's application grants; roles and the seal stay unchanged. It waits at most 10 s for a
 table lock, so a busy store fails it instead of blocking. Take a dump before
 running it on retained data. `test:stack:up` runs it before the agent starts. Runtime uses `disableInit`, a non-owner `native_answer` role, no
 schema/database creation rights, framework DML and narrow application grants.
-The schema seal records the application store version. Runtime also holds one
+The schema seal marks a native application store; `schema_migrations`
+records its version. Runtime also holds one
 database advisory lock for the selected native execution authority, so a second
 runtime on the same database is refused. Current Slack source/root authority is
 checked on every request.
@@ -319,9 +321,9 @@ the archive. An arbitrary stale backup is not safe to replay external writes.
 Back up the whole dedicated `native_answer` database. Mastra owns `framework`,
 including messages, threads, durable snapshots and memory/run ownership fences.
 Keep all `native_agents` tables: `tasks`, `requests` (including input
-provenance), `actions` and `deliveries`. A store provisioned by an earlier
-release also has `exports` and `publications`; the runtime no longer uses
-them, but the dump keeps them.
+provenance), `actions`, `deliveries` and `schema_migrations`. A store
+provisioned by an earlier release also has an unused `publications` table;
+the dump keeps it.
 Preserve schema comments, ownership, constraints and table/column/database ACLs.
 Do not select individual framework tables or reconstruct framework state.
 
@@ -386,8 +388,11 @@ network. Credentials remain in the tool runtime, outside model memory.
 The shared agent accepts bounded UTF-8 text/CSV/TSV/Markdown and
 PNG/JPEG/WebP inputs. PDF and leading-BOM text remain unsupported.
 Mastra Memory retains exact original bytes and provenance. Current source,
-requester, channel sharing and byte checks apply before provider/tool dispatch
-and delivery. Read-only Slack authority calls honor a definite bounded
+requester, channel sharing and byte checks apply before delivery, result reads
+and inspection. During a run they apply before provider and tool dispatch at
+most once a minute, since each one walks the thread and downloads every input
+again; authorization and channel policy are still checked at every dispatch.
+Read-only Slack authority calls honor a definite bounded
 `Retry-After`; writes and unknown transport failures are never retried there.
 
 Saved-artifact recovery remains disabled. The @2 application seals require fresh

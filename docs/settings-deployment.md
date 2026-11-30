@@ -76,21 +76,16 @@ the owner's PostgreSQL URL as `ADMIN_DATABASE_URL` into the provisioning process
 node apps/admin/dist/cli.js provision-postgres
 ```
 
-The command creates the initial schema transactionally and can be rerun for
-the same schema. For releases that change the schema, back up the database and
-apply the release's schema update with the owner role before the settings
-rollout. Apply the following grants as the owner, substituting your runtime
-role for `settings_runtime`. Repeat them when an update adds tables or sequences.
+The command applies the release's pending [migrations](database-migrations.md)
+and can be rerun. Run it with every new image: back up the database first when
+the release adds migrations. The settings process waits up to 90 seconds for
+the migrations of its image and the runtime grants, then exits. Apply the following grants as the
+owner after each run, substituting your runtime role for `settings_runtime`.
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO settings_runtime;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO settings_runtime;
 ```
-
-The direct-provider release adds the `provider_requests` table for inference
-accounting. For an existing PostgreSQL settings store, rerun provisioning
-and repeat the runtime grants before startup. Existing gateway observations
-stay in their original table and direct-provider reports use the new table.
 
 Supply the runtime role's URL through the settings pod's Secret and omit
 `ADMIN_DB`. Use a TLS connection with server identity verification and make

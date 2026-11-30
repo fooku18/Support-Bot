@@ -18,7 +18,9 @@ const COST_PRUNE_INTERVAL_MS = 3_600_000;
 async function main(): Promise<void> {
   const config = loadConfig((name) => process.env[name]);
   configureOutbound(config.egressProxyUrl);
-  const store = await AdminStore.open(config.database, config.storeKey);
+  const store = await AdminStore.open(config.database, config.storeKey, {
+    schemaWaitMs: 90_000,
+  });
   const feed = new LiveFeed();
   const slack = new SlackApi({ apiUrl: config.slackApiUrl });
   const app = createApp({ config, store, slack, feed });

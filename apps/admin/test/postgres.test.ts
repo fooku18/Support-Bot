@@ -2,11 +2,23 @@ import pg from 'pg';
 import { expect, it } from 'vitest';
 import { ChannelCommands } from '../src/channel-commands.js';
 import { provisionSettingsDatabase } from '../src/database.js';
+import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
 import { AdminStore } from '../src/store.js';
 
 const ownerUrl = process.env.ADMIN_TEST_POSTGRES_OWNER_URL;
 const runtimeUrl = process.env.ADMIN_TEST_POSTGRES_RUNTIME_URL;
 const key = Buffer.alloc(32, 7);
+const migrationIds = SETTINGS_MIGRATIONS.map((migration) => migration.name);
+const runtimeGrants = `
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO settings_test_runtime;
+  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO settings_test_runtime;
+`;
+const shapeQuery = `
+  SELECT table_name, column_name, data_type, is_nullable, column_default, is_identity
+  FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2`;
+const indexQuery =
+  "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1";
+let freshShape: unknown;
 
 function fixtureUrl(value: string | undefined): string {
   if (!value || !/^\/support_agent_settings_test$/.test(new URL(value).pathname)) {
@@ -24,8 +36,8 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
     const runtime = new pg.Client({ connectionString: fixtureUrl(runtimeUrl) });
     const config = { connectionString: fixtureUrl(runtimeUrl) };
     const stores: AdminStore[] = [];
-    const open = async () => {
-      const store = await AdminStore.open(config, key);
+    const open = async (options: { schemaWaitMs?: number } = {}) => {
+      const store = await AdminStore.open(config, key, options);
       stores.push(store);
       return store;
     };
@@ -35,38 +47,13 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(
         (await owner.query("SELECT to_regclass('config_versions') AS existing")).rows[0]?.existing,
       ).toBeNull();
-      await expect(open()).rejects.toThrow(
+      await expect(open({ schemaWaitMs: 0 })).rejects.toThrow(
         'Run provision-postgres and grant the settings runtime access',
       );
-      await owner.query(`
-        CREATE TABLE installations (
-          team_id TEXT PRIMARY KEY,
-          team_name TEXT NOT NULL DEFAULT '',
-          bot_user_id TEXT NOT NULL DEFAULT '',
-          bot_id TEXT NOT NULL DEFAULT '',
-          bot_token_enc TEXT,
-          scopes TEXT NOT NULL DEFAULT '',
-          installed_by TEXT NOT NULL DEFAULT '',
-          installed_at BIGINT,
-          status TEXT NOT NULL CHECK (status IN ('pending', 'whitelisted', 'disabled')),
-          trusted_bot_sender_json TEXT,
-          last_seen_at BIGINT,
-          updated_at BIGINT NOT NULL
-        )
-      `);
-      await provisionSettingsDatabase(fixtureUrl(ownerUrl));
-      await provisionSettingsDatabase(fixtureUrl(ownerUrl));
-      expect(
-        (
-          await owner.query(
-            "SELECT column_default FROM information_schema.columns WHERE table_name = 'installations' AND column_name = 'status'",
-          )
-        ).rows,
-      ).toEqual([{ column_default: "'whitelisted'::text" }]);
-      await owner.query(`
-        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO settings_test_runtime;
-        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO settings_test_runtime;
-      `);
+      expect(await provisionSettingsDatabase(fixtureUrl(ownerUrl))).toEqual(migrationIds);
+      expect(await provisionSettingsDatabase(fixtureUrl(ownerUrl))).toEqual([]);
+      await owner.query(runtimeGrants);
+      freshShape = [(await owner.query(shapeQuery)).rows, (await owner.query(indexQuery)).rows];
       await expect(runtime.query('CREATE TABLE must_be_denied (id int)')).rejects.toMatchObject({
         code: '42501',
       });
@@ -89,8 +76,12 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         peer.saveInstallation(actor, installation),
       ]);
       expect(
-        (await owner.query('SELECT status FROM installations WHERE team_id = $1', [teamId])).rows,
-      ).toEqual([{ status: 'whitelisted' }]);
+        (
+          await owner.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'installations' AND column_name IN ('status', 'last_seen_at')",
+          )
+        ).rows,
+      ).toEqual([]);
       await store.setChannel(actor, {
         teamId,
         channelId,
@@ -300,4 +291,41 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
     }
   },
   20_000,
+);
+
+it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
+  'waits for the owner to migrate a store provisioned before migrations',
+  async () => {
+    expect(freshShape).toBeDefined();
+    const owner = new pg.Client({ connectionString: fixtureUrl(ownerUrl) });
+    let store: AdminStore | undefined;
+    try {
+      await owner.connect();
+      await owner.query(
+        'DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO settings_test_runtime',
+      );
+      await owner.query(baselineSchema('postgres'));
+      await owner.query(`
+        CREATE TABLE run_limits (id BIGINT PRIMARY KEY, limits_json TEXT NOT NULL, updated_at BIGINT NOT NULL);
+        INSERT INTO tool_instances (id, team_id, kind, label, settings_json, status, created_at, updated_at)
+          VALUES ('ti_files', 'T1', 'files', 'Task files', '{}', 'enabled', 1, 1);
+        ${runtimeGrants}`);
+      const waiting = AdminStore.open({ connectionString: fixtureUrl(runtimeUrl) }, key, {
+        schemaWaitMs: 15_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      expect(await provisionSettingsDatabase(fixtureUrl(ownerUrl))).toEqual(migrationIds);
+      await owner.query(runtimeGrants);
+      store = await waiting;
+      expect(await store.listToolInstances('T1')).toEqual([]);
+      expect((await store.listAudit(10)).map((row) => row.action)).toContain('tool.kind.remove');
+      expect([(await owner.query(shapeQuery)).rows, (await owner.query(indexQuery)).rows]).toEqual(
+        freshShape,
+      );
+    } finally {
+      await store?.close();
+      await owner.end();
+    }
+  },
+  30_000,
 );

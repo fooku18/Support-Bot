@@ -310,6 +310,11 @@ async function main() {
     ],
     ['tests/live/markdown-citation.mjs', citationMirror],
     [
+      'apps/admin/src/generated/migration-status.ts',
+      '/** GENERATED from apps/agent/src/contracts/migration-status.ts; run npm run generate:protocol. */\n' +
+        readFileSync(path.join(REPO_ROOT, 'apps/agent/src/contracts/migration-status.ts'), 'utf8'),
+    ],
+    [
       'apps/slack/src/generated/trusted-bot-sender.ts',
       '/** GENERATED from apps/agent/src/domain/authorization/trusted-bot-sender.ts; run npm run generate:protocol. */\n' +
         readFileSync(

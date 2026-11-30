@@ -19,7 +19,7 @@ const { PostgresStore } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
 )('@mastra/pg');
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
-import { provisionNativeAgents } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
+import { migrateNative } from '../../../apps/agent/src/infrastructure/storage/native-migrations.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
   createNativeAgentAdapter,
@@ -90,7 +90,7 @@ async function check(name: string, work: () => Promise<unknown>) {
 if (provisioning) {
   await check('explicit-fresh-provision', async () => {
     await store.init();
-    await provisionNativeAgents(pool);
+    await migrateNative(pool);
     await pool.query(`CREATE ROLE fixture_answer LOGIN;
       GRANT USAGE ON SCHEMA framework,native_agents TO fixture_answer;
       GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA framework TO fixture_answer;
@@ -103,7 +103,7 @@ if (provisioning) {
       );
       await pool.query(statement.rows[0].sql);
     }
-    return { framework: 'PostgresStore', applicationTables: 4 };
+    return { framework: 'PostgresStore', applicationTables: 5 };
   });
   await pool.end();
   process.exit(0);
@@ -1122,6 +1122,7 @@ try {
       return { handle, reacquired: false };
     });
     await check('input-thread-count-bound-before-over-limit-download', async () => {
+      const start = downloadCount;
       let thread: string | undefined;
       for (let i = 0; i < NATIVE_INPUT_COUNT; i++) {
         const a = await attach(
@@ -1150,7 +1151,7 @@ try {
         ).rows[0].input_receipts.length,
         0,
       );
-      return { calls, thread };
+      return { calls, thread, downloads: downloadCount - start };
     });
     for (const [index, mime, bytes] of [
       [0, 'text/plain', Buffer.from([255, 254, 0, 65])],
@@ -1501,7 +1502,13 @@ try {
           `${table.schemaname}.${table.tablename} persisted credential or URL`,
         );
       }
-      assert.equal(tables.filter((t: any) => t.schemaname === 'native_agents').length, 4);
+      assert.deepEqual(
+        tables
+          .filter((t: any) => t.schemaname === 'native_agents')
+          .map((t: any) => t.tablename)
+          .sort(),
+        ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
+      );
       assert.equal(
         (await pool.query('SELECT rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0]
           .rolsuper,
