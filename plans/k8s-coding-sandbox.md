@@ -684,16 +684,41 @@ The deployment repo owns the template. Its shape:
 - **Self-test command:** `admin-cli sandbox-check`, for deployments. B2 adds
   a `--develop` level: a fixture tree upload, `npm ci` through the proxy, a
   fixture compose stack with `wait_for_port`, an in-cluster service call,
-  and the mirror round trip. It needs no model and no GitLab token.
-  Through the real provider, the base check:
-  - creates a sandbox and runs `node --version`;
-  - reaches the npm registry through the proxy, retrying the first request;
-  - confirms that a blocked host, the metadata server and an app service
-    are unreachable;
-  - takes a screenshot of a local page;
-  - deletes the sandbox.
+  and the mirror round trip. It needs no model, no GitLab token and no
+  `CODING_MODE`, only the `SANDBOX_*` settings. It runs under its own owner
+  (`SANDBOX_CHECK_OWNER`, default `<SUPPORT_AGENT_INSTANCE>-check-<random>`)
+  with a fresh random workspace id per run, never lists, reaps or deletes
+  another owner's objects, and closes in a `finally` path. Through the real
+  provider, the base check (handover section 8a):
+  1. acquires a sandbox (Ready, health and protocol within
+     `SANDBOX_READY_TIMEOUT_SECONDS`) and reports the Ready time;
+  2. uploads a small tree, runs `node --version`, starts a background
+     process, waits for its port, reads its log, stops it, and sees an
+     edited file reported as changed;
+  3. through the proxy reaches `SANDBOX_CHECK_ALLOWED_URL` and gets the
+     proxy's own refusal for `SANDBOX_CHECK_BLOCKED_URL`; direct, the
+     allowed URL is unreachable; through the proxy `SANDBOX_CHECK_RUNTIME_URL`
+     (optional) gets an origin answer within 30 s (any HTTP status through a
+     verified TLS tunnel; a proxy refusal or a timeout fails);
+  4. direct, every `SANDBOX_CHECK_DENIED_URLS` entry (`http(s)://` or
+     `tcp://host:port`) is unreachable and `SANDBOX_CHECK_CLUSTER_URL`
+     (optional) is reachable;
+  5. pulls `SANDBOX_CHECK_REGISTRY_IMAGE` if set;
+  6. brings a two-service Compose stack up and down (host networking) and
+     takes a screenshot of a local page;
+     6a. writes a marker outside the checkout, keeps an image (step 5's or a
+     locally built one), suspends (pod gone, claim `Bound`), resumes (same
+     claim, new pod), checks marker, image and tree digest, runs the
+     sentinel with `--exit`, and reports the resume time and the daemon's
+     `networkStateReset` and `dockerStateReset`;
+  7. closes the sandbox and waits until pod and claim are gone.
 
-  It exits non-zero on any failure.
+  "Direct" is a command with `noProxy`. "Unreachable" is no TCP connection
+  within 5 s (any answer, even 403, is reachable), with a DNS control per
+  denied host. The first network call of each step retries once. The JSON
+  report on stdout starts with `owner`, `podName`, `claimName`, `nodeName`
+  and both revisions, then one line per step; it exits 0 only if every step
+  passed. See [the sandbox docs](../docs/sandbox.md#admin-cli-sandbox-check).
 
 ### Branch hygiene (operator, 2026-11-28)
 

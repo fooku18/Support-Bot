@@ -142,6 +142,9 @@ ENTRYPOINT ["node", "apps/tool-runtime/dist/cli-runtime-service.js", "--serve"]
 FROM node-build AS agent-source
 RUN --mount=type=cache,target=/root/.npm npm ci --workspace @support-agent/agent --include-workspace-root=false --ignore-scripts --no-audit --no-fund
 COPY apps/agent ./apps/agent
+# sandbox-check imports the daemon's wire contract and the tree transfer module.
+COPY apps/sandbox/src/protocol.ts ./apps/sandbox/src/protocol.ts
+COPY apps/tree-transfer/src ./apps/tree-transfer/src
 # Production dependencies are projected from the same root workspace lock.
 FROM workspace-manifests AS agent-deps
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @support-agent/agent --include-workspace-root=false --ignore-scripts --no-audit --no-fund

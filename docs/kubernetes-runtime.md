@@ -79,7 +79,11 @@ The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP re
 - `["admin-cli", "config-check", "--offline", "--role", "agent"]`: every setting the agent validates before it connects: the coding switches, the required service settings and URLs, the model catalog and its credentials, PostgreSQL, telemetry, the web reader, the egress proxy and the listening port. Secret files must be mounted as for the workload; they are read to validate them, never printed. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
 - `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535) and `EGRESS_PROXY_URL`.
 
-`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check` nor `gitlab-probe`.
+`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check`, `gitlab-probe` nor `sandbox-check`.
+
+## Sandbox check
+
+`["admin-cli", "sandbox-check"]`, run as a Job from the runtime image with the agent's service account, template and `SANDBOX_*` settings, creates one sandbox under its own owner, checks the workspace, the egress paths, Docker, Compose, a screenshot and a suspend and resume, closes it and prints a JSON report. It needs no `CODING_MODE`, model or GitLab token, and exits non-zero on any failure. See [the coding sandbox](sandbox.md#admin-cli-sandbox-check) for its settings, steps and report.
 
 ## GitLab probe
 

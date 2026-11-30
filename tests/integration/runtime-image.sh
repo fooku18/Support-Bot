@@ -33,14 +33,18 @@ run --entrypoint sh "$image" -ec '
     test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
   done
   test "$(support-agent cli-runtime)" = "$(printf "%s\n" "$expected" --serve)"
-  # admin-cli config-check is served by the bundle of the checked role; every other
-  # admin-cli subcommand still reaches the admin CLI.
+  # admin-cli config-check is served by the bundle of the checked role, gitlab-probe
+  # and sandbox-check by the agent bundle; every other admin-cli subcommand still
+  # reaches the admin CLI.
   test "$(support-agent admin-cli config-check --offline)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --offline)"
   test "$(support-agent admin-cli config-check --role agent)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --role agent)"
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
   test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
+  test "$(support-agent admin-cli sandbox-check)" = /app/apps/agent/dist/native/sandbox-check.mjs
+  test "$(support-agent admin-cli sandbox-check --develop)" = "$(printf "%s\n" /app/apps/agent/dist/native/sandbox-check.mjs --develop)"
   test "$(support-agent admin-cli create-admin someone)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js create-admin someone)"
+  test "$(support-agent admin-cli sandbox-checks)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js sandbox-checks)"
   if support-agent admin-cli config-check --role bogus 2>/tmp/error; then exit 1; fi
   grep -q "config-check: unknown role" /tmp/error
   test "$(support-agent adapter)" = "$(printf "%s\n" /app/apps/slack/dist/index.js --process-env)"
@@ -78,6 +82,68 @@ run --entrypoint sh "$image" -ec '
   grep -Fq "gitlab-probe: usage:" /tmp/result
   if support-agent admin-cli gitlab-probe --project a/b --service upload-pack > /tmp/result; then exit 1; fi
   grep -Fqx "gitlab-probe: refused: CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN required" /tmp/result
+  # sandbox-check without a cluster: a clean refusal (the reason on stderr, the
+  # JSON report on stdout), exit 1, no stack trace and no configured secret.
+  clean() {
+    if grep -Eq "^ +at |ERR_MODULE_NOT_FOUND|SyntaxError|s3cr3t-fixture" /tmp/result /tmp/error; then exit 1; fi
+  }
+  report() {
+    node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(\"/tmp/result\", \"utf8\"));
+      const s = r.steps[0];
+      if (r.result !== \"fail\" || r.owner !== null || r.steps.length !== 1 || s.step !== process.argv[1] || s.detail !== process.argv[2]) process.exit(1);" "$1" "$2"
+  }
+  if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
+  report settings "SANDBOX_PROVIDER required"
+  clean
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
+  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check" /tmp/error
+  test ! -s /tmp/result
+  # Complete settings without CODING_MODE: refused only for the missing cluster.
+  cat > /tmp/pod.yaml <<"YAML"
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: sandbox-
+  labels:
+    support-agent/sandbox: "true"
+spec:
+  runtimeClassName: gvisor
+  restartPolicy: Never
+  containers:
+    - name: sandbox
+      image: placeholder.example.com/sandbox:replace
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: replaced
+YAML
+  cat > /tmp/pvc.yaml <<"YAML"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  generateName: sandbox-ws-
+  labels:
+    support-agent/sandbox: "true"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 20Gi
+YAML
+  export SANDBOX_PROVIDER=kubernetes-pods SANDBOX_NAMESPACE=sandboxes SUPPORT_AGENT_INSTANCE=fixture \
+    SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
+    SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml SANDBOX_CHECK_ALLOWED_URL=https://allowed.example.com/ \
+    SANDBOX_CHECK_BLOCKED_URL=https://blocked.example.org/ SANDBOX_CHECK_DENIED_URLS=tcp://metadata.example.org:80
+  if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
+  report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
+  clean
+  if SANDBOX_CHECK_BLOCKED_URL=https://check:s3cr3t-fixture@blocked.example.org/ \
+    support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  report settings "SANDBOX_CHECK_BLOCKED_URL must not carry credentials"
+  clean
 '
 run --entrypoint sh "$image" -ec '
   export ADMIN_DB=/tmp/settings.sqlite ADMIN_PUBLIC_URL=https://admin.invalid
