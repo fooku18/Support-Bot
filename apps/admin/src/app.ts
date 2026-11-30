@@ -1746,6 +1746,17 @@ export function createApp(deps: AppDeps): AdminApp {
     await ui(req, res, session);
   };
 
+  const failureReason = (err: unknown): string => {
+    if (!(err instanceof Error)) return 'error';
+    const label = (error: Error) => {
+      const code = (error as { code?: unknown }).code;
+      return typeof code === 'string' && /^[A-Z0-9_]{2,32}$/.test(code)
+        ? `${error.name}:${code}`
+        : error.name;
+    };
+    return err.cause instanceof Error ? `${label(err)} cause=${label(err.cause)}` : label(err);
+  };
+
   const handler = (incoming: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
       const url = new URL(incoming.url ?? '/', 'http://admin.internal');
@@ -1775,7 +1786,7 @@ export function createApp(deps: AppDeps): AdminApp {
                   : 500;
         const message =
           status === 500 ? 'internal error' : err instanceof Error ? err.message : 'error';
-        if (status === 500) log(`request failed: ${err instanceof Error ? err.name : 'error'}`);
+        if (status === 500) log(`request failed path=${url.pathname} reason=${failureReason(err)}`);
         if (res.headersSent) {
           res.end();
           return;

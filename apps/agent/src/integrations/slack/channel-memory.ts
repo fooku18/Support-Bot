@@ -1,11 +1,13 @@
 import http from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { failureCode } from '../../application/agent-support.js';
 import {
   isChannelMemorySnapshot,
   type ChannelMemorySnapshot,
 } from '../../contracts/channel-commands.js';
 const route = '/internal/channel-memory/snapshot';
-const unavailable = () => new Error('memory_unavailable');
+const unavailable = (code?: string) =>
+  Object.assign(new Error('memory_unavailable'), code ? { code } : {});
 export interface ChannelMemoryScope {
   teamId: string;
   channelId: string;
@@ -127,7 +129,7 @@ function fetchSnapshot(options: {
           });
           if (!response.ok) {
             await response.body?.cancel();
-            throw unavailable();
+            throw unavailable(`HTTP_${response.status}`);
           }
           const body = await boundedJson(response);
           if (!options.envelope) return validateChannelMemory(body, scope);
@@ -139,8 +141,8 @@ function fetchSnapshot(options: {
           )
             throw unavailable();
           return validateChannelMemory(envelope.snapshot, scope);
-        } catch {
-          throw unavailable();
+        } catch (error) {
+          throw unavailable(`MEMORY_${failureCode(error)}`.slice(0, 32));
         }
       })();
       active.add(work);
