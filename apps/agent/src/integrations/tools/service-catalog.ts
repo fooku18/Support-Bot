@@ -39,6 +39,7 @@ import {
 } from '../slack/slack-api-adapter.js';
 import { SLACK_READ_MESSAGE_TOOL } from '../slack/message-client.js';
 import { MAX_SLACK_LINK_CHARS } from '../../contracts/slack-messages.js';
+import type { OptimizelyRuntimeProject } from './tool-runtime-readiness.js';
 import {
   MAX_OPTIMIZELY_QUERY_CHARS,
   OPTIMIZELY_DESCRIPTIONS,
@@ -56,12 +57,7 @@ export interface BrokerToolCatalogOptions {
   slackSearch?: boolean;
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;
-  optimizelyProjects?: ReadonlyArray<{
-    name: string;
-    projectId: string;
-    description?: string;
-    environments: string[];
-  }>;
+  optimizelyProjects?: readonly OptimizelyRuntimeProject[];
 }
 
 export interface BrokerToolReply {

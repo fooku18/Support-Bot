@@ -39,10 +39,13 @@ are.
   readiness report (it no longer compares them with the assignment). The tool
   descriptions list name, ID, description and environments. The empty search
   returns the same listing.
-- **Settings.** The kind has no settings. A stored `projects` value is
-  accepted and dropped, so existing rows load and the next save clears them.
-  The compiled document no longer carries `projects`. The admin form shows a
-  short note instead of the textarea.
+- **Settings.** The kind has no settings. The admin clears a stored
+  `projects` value once at startup, in one audited transaction
+  (`tool.settings.normalize`), as it already removes retired tool kinds.
+  The validator still accepts and drops `projects`: the cli-runtime
+  validates the admin's instance listing, and an admin pod of the old image
+  sends it during the rollout. The compiled document no longer carries
+  `projects`. The admin form shows a short note instead of the textarea.
 - **Rollout order.** The coordinator refuses a compiled document whose
   Optimizely entry has a field it does not expect, and keeps the last accepted
   one. While the admin and agent pods run different images, the agent keeps
@@ -59,7 +62,8 @@ are.
       no `projects` in the compiled tool entry; the coordinator document no
       longer requires it.
 - [x] Agent: verifier and tool descriptions use the reported projects.
-- [x] Admin: form note instead of the textarea, no parser, no compile field.
+- [x] Admin: form note instead of the textarea, no parser, no compile field,
+      startup cleanup of stored project lists.
 - [x] cli-runtime: builds the provider from the token only.
 - [x] Tests: provider (discovery, cap, skip, failures), API endpoint,
       readiness, read binding, admin kind and form, T3 fake upstream.
@@ -86,8 +90,9 @@ are.
 
 ## Rollout
 
-Pending. After the deployment, a stored instance keeps working without an
-edit; its `projects` value is ignored.
+Pending. A stored instance keeps working without an edit: the admin's first
+start on the new image clears its `projects` value (one config version and
+an audit entry). Take the usual `pg_dump` of the settings database first.
 
 ## Open items
 

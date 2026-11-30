@@ -3,7 +3,7 @@ import { OPTIMIZELY_KEY } from '../../contracts/tool-kinds.js';
 export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_API_ORIGIN = `https://${OPTIMIZELY_API_HOST}`;
 export const OPTIMIZELY_RESPONSE_MAX_BYTES = 2_000_000;
-const NUMERIC_ID = /^[0-9]{1,20}$/;
+export const NUMERIC_ID = /^[0-9]{1,20}$/;
 const MAX_QUERY_CHARS = 100;
 const MAX_ENTITIES = 4;
 

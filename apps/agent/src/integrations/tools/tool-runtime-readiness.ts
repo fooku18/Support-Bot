@@ -676,11 +676,6 @@ export function verifyOptimizelyInstance(
       contractVersion: OPTIMIZELY_CONTRACT_VERSION,
       credentialFingerprint: state.credentialFingerprint!,
     },
-    projects: state.projects.map((p) => ({
-      name: p.name,
-      projectId: p.projectId,
-      ...(p.description ? { description: p.description } : {}),
-      environments: [...p.environments],
-    })),
+    projects: state.projects.map((p) => ({ ...p, environments: [...p.environments] })),
   };
 }
