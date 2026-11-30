@@ -6,32 +6,70 @@ import { errorMessage, type Logger } from './log.js';
 import type { WorkspaceReport } from './protocol.js';
 
 /**
+ * How long a request waits for a digest walk before it answers with
+ * `digestsPending: true`; the agent's status requests give up after 10 s.
+ */
+const REFRESH_WAIT_MS = 5_000;
+/** A walk no request received is served to the next request within this long. */
+const UNCLAIMED_MAX_AGE_MS = 60_000;
+
+type Digests = Record<string, string | null>;
+
+/** One completed walk over every checkout. */
+interface WalkResult {
+  /** `Checkouts.generation` when the walk started. */
+  generation: number;
+  digests: Digests;
+  at: number;
+  /** A request has been answered with it. */
+  claimed: boolean;
+}
+
+interface Walk {
+  generation: number;
+  done: Promise<WalkResult>;
+}
+
+/**
  * `GET /v1/workspace`. After a start over an existing claim the digests are
  * computed once in the background (filling the hash cache) while the daemon
  * already answers; until then every digest is null and `digestsPending`
- * true. Afterwards each request recomputes them over the current tree.
+ * true. Afterwards each request gets a walk over the current tree (the hash
+ * cache makes an unchanged file a `stat`), but never waits long for it: one
+ * walk runs at a time and concurrent requests share it; a request it keeps
+ * longer than `REFRESH_WAIT_MS` answers `digestsPending: true` with null
+ * digests, and the walk's result goes to the next request (within
+ * `UNCLAIMED_MAX_AGE_MS`, and only if no upload ended since the walk
+ * started). The background pass's result is served the same way, so the
+ * agent's first poll after it never walks again.
  */
 export class WorkspaceReporter {
-  private pending = true;
+  private initial = true;
+  private running: Walk | null = null;
+  private latest: WalkResult | null = null;
+  private readonly waitMs: number;
 
   constructor(
     private readonly deps: {
       root: string;
-      checkouts: Checkouts;
-      cache: DigestCache;
+      checkouts: Pick<Checkouts, 'list' | 'digest' | 'generation'>;
+      cache: Pick<DigestCache, 'takeCounts'>;
       docker: () => DockerReport;
       log: Logger;
+      /** Default `REFRESH_WAIT_MS`. */
+      waitMs?: number;
     },
-  ) {}
+  ) {
+    this.waitMs = deps.waitMs ?? REFRESH_WAIT_MS;
+  }
 
   /** The background pass after listening; never throws. */
   async computeDigests(): Promise<void> {
     const started = Date.now();
-    const slugs = this.deps.checkouts.list();
-    for (const slug of slugs) await this.digest(slug);
-    this.pending = false;
+    const result = await this.refresh();
+    this.initial = false;
     this.deps.log('digests-ready', {
-      checkouts: slugs.length,
+      checkouts: Object.keys(result.digests).length,
       ms: Date.now() - started,
       ...this.deps.cache.takeCounts(),
     });
@@ -46,16 +84,78 @@ export class WorkspaceReporter {
     }
   }
 
+  private async collect(): Promise<Digests> {
+    const digests: Digests = {};
+    for (const slug of this.deps.checkouts.list()) digests[slug] = await this.digest(slug);
+    return digests;
+  }
+
+  /** Starts a walk over every checkout as the running one; it never rejects. */
+  private startWalk(generation: number): Walk {
+    const walk: Walk = {
+      generation,
+      // A `then` callback always runs later, so `running` is set before it is cleared.
+      done: this.collect().then((digests) => {
+        if (this.running === walk) this.running = null;
+        const result: WalkResult = { generation, digests, at: Date.now(), claimed: false };
+        this.latest = result;
+        return result;
+      }),
+    };
+    this.running = walk;
+    return walk;
+  }
+
+  /**
+   * A walk that started after the last upload ended: the running one, or a
+   * new one. A running walk from before an upload is waited for first, so
+   * at most one walk ever runs.
+   */
+  private async refresh(): Promise<WalkResult> {
+    for (;;) {
+      const generation = this.deps.checkouts.generation;
+      const walk = this.running ?? this.startWalk(generation);
+      const result = await walk.done;
+      if (walk.generation === generation) return result;
+    }
+  }
+
+  /** The digests for one request, or null when the walk takes too long. */
+  private async current(): Promise<Digests | null> {
+    const latest = this.latest;
+    if (
+      latest !== null &&
+      !latest.claimed &&
+      latest.generation === this.deps.checkouts.generation &&
+      Date.now() - latest.at <= UNCLAIMED_MAX_AGE_MS
+    ) {
+      latest.claimed = true;
+      return latest.digests;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), this.waitMs);
+    });
+    const result = await Promise.race([this.refresh(), late]);
+    clearTimeout(timer);
+    if (result === null) return null;
+    result.claimed = true;
+    return result.digests;
+  }
+
   async report(): Promise<WorkspaceReport> {
     const stat = await fs.promises.statfs(this.deps.root);
+    const digests = this.initial ? null : await this.current();
     const checkouts: WorkspaceReport['checkouts'] = {};
-    for (const slug of this.deps.checkouts.list()) {
-      checkouts[slug] = { digest: this.pending ? null : await this.digest(slug) };
+    if (digests === null) {
+      for (const slug of this.deps.checkouts.list()) checkouts[slug] = { digest: null };
+    } else {
+      for (const [slug, digest] of Object.entries(digests)) checkouts[slug] = { digest };
     }
     return {
       freeBytes: Number(stat.bavail) * Number(stat.bsize),
       ...this.deps.docker(),
-      digestsPending: this.pending,
+      digestsPending: digests === null,
       checkouts,
     };
   }

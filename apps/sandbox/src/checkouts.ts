@@ -98,6 +98,7 @@ function counted(input: AsyncIterable<Uint8Array>): {
  */
 export class Checkouts {
   private readonly locks = new Map<string, Promise<unknown>>();
+  private applied = 0;
 
   constructor(
     private readonly deps: {
@@ -126,6 +127,14 @@ export class Checkouts {
           lstatOrNull(path.join(this.deps.layout.root, slug))?.isDirectory() === true,
       )
       .sort();
+  }
+
+  /**
+   * Counts the uploads that have changed or may have changed a checkout; a
+   * digest walk that started before the count moved is out of date.
+   */
+  get generation(): number {
+    return this.applied;
   }
 
   /** Runs `work` alone for `slug` (uploads, digests and changes never interleave). */
@@ -181,7 +190,13 @@ export class Checkouts {
       if (input.total() !== expected) {
         throw new TransferError('bytes after the completion frame');
       }
-      return await this.withLock(slug, () => this.apply(slug, tree, decoded.manifest));
+      return await this.withLock(slug, async () => {
+        try {
+          return await this.apply(slug, tree, decoded.manifest);
+        } finally {
+          this.applied += 1;
+        }
+      });
     } finally {
       await fs.promises.rm(staging, { recursive: true, force: true });
     }

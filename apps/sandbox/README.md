@@ -90,7 +90,12 @@ index), recomputed per request. A per-file hash cache in
 `/workspace/.sandbox/digest-cache` (keyed by path, size, mtime and ctime) makes
 an unchanged file a `stat`. After a start over an existing claim the daemon
 listens first and computes the digests in the background; until then
-`digestsPending` is true and every digest null.
+`digestsPending` is true and every digest null. One walk runs at a time and
+concurrent requests share it. A request answers after at most 5 s: if its
+walk is still running it reports `digestsPending: true` with null digests,
+and the walk's result goes to the next request (within 60 s, unless an upload
+ended since the walk started). The background pass's result is served the
+same way, so the first request after it doesn't walk again.
 
 **Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root

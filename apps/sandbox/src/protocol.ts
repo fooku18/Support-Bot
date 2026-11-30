@@ -86,7 +86,11 @@ export interface WorkspaceReport {
   volumesReset: boolean;
   /** An initialized root listed no image at all at this start (marker `store-suspect`). */
   dockerStoreSuspect: boolean;
-  /** True until every checkout's digest is computed after a start. */
+  /**
+   * True until every checkout's digest is computed after a start, and when
+   * this request's digest walk took longer than 5 s (a later request gets
+   * that walk's result).
+   */
   digestsPending: boolean;
   /** Per checkout slug: the tree digest of the current working tree (null while pending). */
   checkouts: Record<string, { digest: string | null }>;
