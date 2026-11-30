@@ -117,6 +117,41 @@ describe('suspend and close', () => {
   });
 });
 
+describe("another owner's record (the instance owner changed while the store persisted)", () => {
+  it.each(['acquire', 'suspend', 'close'] as const)(
+    '%s refuses it before any mutation; the previous owner’s objects survive',
+    async (method) => {
+      const previous = await h.provider({}, 'instance-b').acquire(ws(W));
+      const before = h.record(W)!;
+      expect(before.owner).toBe('instance-b');
+      h.kube.requests.length = 0;
+      const provider = h.provider();
+      await expect(provider[method](ws(W))).rejects.toMatchObject({
+        kind: 'foreign',
+        message: expect.stringContaining('belongs to another owner'),
+      });
+      expect(h.kube.requests.filter((r) => r.method !== 'GET')).toEqual([]);
+      expect(h.kube.pods.get(podOf(W))?.object.metadata.uid).toBe(previous.podUid);
+      expect(h.kube.claims.get(claimOf(W))?.object.metadata.uid).toBe(previous.claimUid);
+      expect(h.record(W)).toEqual(before);
+    },
+  );
+
+  it('the sweeps leave it alone too', async () => {
+    const other = h.provider({}, 'instance-b');
+    await other.acquire(ws(W));
+    await other.acquire(ws(2));
+    await other.suspend(ws(2));
+    h.clock.t += 3 * 24 * 60 * 60 * 1000; // past the idle and park TTLs
+    h.kube.requests.length = 0;
+    const provider = h.provider({ maxParked: 0 });
+    await provider.sweep();
+    expect(h.kube.requests.filter((r) => r.method !== 'GET')).toEqual([]);
+    expect(h.record(W)?.state).toBe('hot');
+    expect(h.record(2)?.state).toBe('suspended');
+  });
+});
+
 describe('limits, readiness and the protocol check', () => {
   it('SANDBOX_MAX counts running pods only: busy beyond it, suspended claims do not count', async () => {
     const provider = h.provider({ max: 2 });

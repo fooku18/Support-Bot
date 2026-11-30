@@ -227,7 +227,10 @@ only) or **closed** (neither):
 A transition records its intent before its first change, so a restarted
 agent finishes it. On start the agent adopts its own hot pods, finishes
 interrupted transitions and reaps its own objects that no record names; it
-never touches another owner's. A pod that cannot be scheduled, does not start
+never touches another owner's. A record written under another owner (the
+instance name changed) is refused by acquire, suspend and close and skipped
+by the sweeps, so its pod and claim stay. If the record store can't be
+listed, the start pass ends before it deletes anything. A pod that cannot be scheduled, does not start
 or dies is deleted and the claim kept; the next step resumes on it (a second
 consecutive schedule timeout or Docker reset failure closes the claim).
 

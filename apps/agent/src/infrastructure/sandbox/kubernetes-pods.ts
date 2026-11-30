@@ -139,6 +139,23 @@ export class KubernetesPodsProvider implements SandboxProvider {
     );
   }
 
+  /**
+   * The record a lifecycle mutation starts from. A record written under
+   * another owner (the instance owner changed while the store persisted) is
+   * refused before anything is touched: its pod and claim are checked
+   * against that owner, so acting on it would act on the other owner's
+   * objects.
+   */
+  private loadOwn(workspaceId: string): SandboxRecord {
+    const record = this.load(workspaceId);
+    if (record.owner !== this.options.owner)
+      throw new SandboxError(
+        'foreign',
+        `the sandbox record of workspace ${workspace16(workspaceId)} belongs to another owner; its pod and claim are never used or deleted`,
+      );
+    return record;
+  }
+
   private save(record: SandboxRecord, patch: Partial<SandboxRecord> = {}): SandboxRecord {
     return this.options.records.write({ ...record, ...patch });
   }
@@ -161,8 +178,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
   }
 
   async suspend(workspaceId: string): Promise<void> {
-    if (this.options.records.read(workspaceId)?.state === 'hot')
-      await this.enforceParkedLimit(workspaceId);
+    if (this.loadOwn(workspaceId).state === 'hot') await this.enforceParkedLimit(workspaceId);
     const release = await this.locks.lock(workspaceId);
     try {
       await this.suspendLocked(workspaceId);
@@ -174,7 +190,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
   async close(workspaceId: string): Promise<void> {
     const release = await this.locks.lock(workspaceId);
     try {
-      await this.closeLocked(this.load(workspaceId), null);
+      await this.closeLocked(this.loadOwn(workspaceId), null);
     } finally {
       release();
     }
@@ -287,7 +303,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
       if (!release) continue;
       try {
         const record = this.options.records.read(candidate.workspaceId);
-        if (record && due(record)) await action(record);
+        if (record && record.owner === this.options.owner && due(record)) await action(record);
       } catch (error) {
         this.options.log.warn(
           `sandbox sweep failed workspace=${workspace16(candidate.workspaceId)} error=${(error as Error).message}`,
@@ -382,7 +398,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
   // ---- transitions (lock held) ---------------------------------------------
 
   private async suspendLocked(workspaceId: string): Promise<void> {
-    const record = this.load(workspaceId);
+    const record = this.loadOwn(workspaceId);
     if (record.state !== 'hot' && record.intent === null) return;
     await this.reconcileRecord(
       this.save(record, { intent: 'suspending', intentAt: this.clock.now() }),
@@ -920,7 +936,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   private async acquireLocked(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
     const startedAt = this.clock.now();
-    const reconciled = await this.reconcileRecord(this.load(workspaceId), 'acquire');
+    const reconciled = await this.reconcileRecord(this.loadOwn(workspaceId), 'acquire');
     let record = reconciled.record;
     let rebuilt = false;
     if (reconciled.live) {
