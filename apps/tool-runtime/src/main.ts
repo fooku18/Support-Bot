@@ -3,7 +3,8 @@
  * kind GitLab (typed REST requests), Atlassian (scoped read-only REST),
  * Datadog (read-only remote MCP), Cloudflare (read-only REST and GraphQL
  * Analytics API), Slack (read-only user lookups and public-channel message
- * search with the workspace's bot token) and Optimizely (read-only REST GETs).
+ * search with the workspace's bot token), Optimizely (read-only REST GETs) and
+ * remote MCP servers the operator lists in MCP_ENDPOINTS.
  *
  * Instances come from the admin service (`GET /internal/tool-instances`,
  * polled, D7); each instance's credential is fetched when its credential
@@ -24,6 +25,7 @@
 import {
   admittedHostsFromEnv,
   cliRuntimeConfiguration,
+  mcpEndpointsFromEnv,
   type AdmittedHosts,
   type AdmittedKind,
   type CliRuntimeKind,
@@ -60,6 +62,7 @@ import type {
   AtlassianRuntimeProviderStatus,
   CloudflareRuntimeProviderStatus,
   DatadogRuntimeProviderStatus,
+  McpRuntimeProviderStatus,
   OptimizelyRuntimeProviderStatus,
   SlackRuntimeProviderStatus,
 } from '../../agent/src/integrations/tools/tool-runtime-readiness.js';
@@ -94,7 +97,13 @@ import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
 } from '../../agent/src/integrations/datadog/datadog-mcp-adapter.js';
-import { type McpCallResult, type McpFetch } from '../../agent/src/integrations/mcp/mcp-client.js';
+import {
+  MCP_ADAPTER,
+  MCP_CONTRACT_VERSION,
+  type McpCallResult,
+  type McpFetch,
+} from '../../agent/src/integrations/mcp/mcp-client.js';
+import { McpServerProvider } from '../../agent/src/integrations/mcp/mcp-server-provider.js';
 import {
   probeIntervalMs,
   ToolInstanceSync,
@@ -196,6 +205,7 @@ export interface RuntimeInstanceStatus {
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
   optimizely?: OptimizelyRuntimeProviderStatus;
+  mcp?: McpRuntimeProviderStatus;
 }
 
 /** One served instance: its settings plus the kind's provider (credential in memory only). */
@@ -214,6 +224,7 @@ export interface CliInstanceEntry {
   cloudflare?: CloudflareApiProvider;
   slack?: SlackApiProvider;
   optimizely?: OptimizelyApiProvider;
+  mcp?: McpServerProvider;
 }
 
 const FIXED_HOSTS: Partial<Record<CliRuntimeKind, string>> = {
@@ -230,6 +241,7 @@ const ADMITTED_ENV: Record<AdmittedKind, string> = {
 
 export interface CliInstanceRegistryDeps {
   admitted: AdmittedHosts;
+  mcpEndpoints?: ReadonlySet<string>;
   /** Reads an instance's credential (the admin service in production). */
   secret?(instanceId: string): Promise<{ credential: string; credentialVersion: number }>;
   /** Receives readiness outcomes (the admin service in production). */
@@ -242,6 +254,7 @@ export interface CliInstanceRegistryDeps {
   cloudflareFetch?: CloudflareFetch;
   slackFetch?: SlackFetch;
   optimizelyFetch?: OptimizelyFetch;
+  mcpFetch?: McpFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
   log?(line: string): void;
@@ -294,6 +307,7 @@ export class CliInstanceRegistry {
 
   private async prepare(instance: SyncedToolInstance): Promise<CliInstanceEntry> {
     const kind = instance.kind as CliRuntimeKind;
+    if (kind === 'mcp') return this.prepareMcp(instance);
     const host = instance.host ?? '';
     const fixed = FIXED_HOSTS[kind];
     if (fixed !== undefined && host !== fixed)
@@ -414,6 +428,44 @@ export class CliInstanceRegistry {
     };
   }
 
+  private async prepareMcp(instance: SyncedToolInstance): Promise<CliInstanceEntry> {
+    const settings = instance.settings as { endpoint?: string; tools?: string[] };
+    const endpoint = settings.endpoint ?? '';
+    if (!(this.deps.mcpEndpoints ?? new Set()).has(endpoint))
+      return {
+        instance,
+        unusable: {
+          state: 'blocked',
+          detail: `endpoint not admitted: ${endpoint.slice(0, 200)} is not in MCP_ENDPOINTS`,
+        },
+      };
+    if (!instance.hasCredential || this.deps.secret === undefined)
+      return { instance, unusable: { state: 'error', detail: 'no credential' } };
+    let secret: { credential: string; credentialVersion: number };
+    try {
+      secret = await this.deps.secret(instance.id);
+    } catch (err) {
+      return {
+        instance,
+        unusable: {
+          state: 'error',
+          detail: `credential unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`,
+          retry: true,
+        },
+      };
+    }
+    return {
+      instance: { ...instance, credentialVersion: secret.credentialVersion },
+      unusable: null,
+      mcp: new McpServerProvider(
+        { endpoint, tools: settings.tools ?? [], token: secret.credential },
+        this.deps.mcpFetch,
+        undefined,
+        this.deps.readinessRetry,
+      ),
+    };
+  }
+
   /** Probes one instance and reports the outcome. */
   async probe(instanceId: string): Promise<void> {
     const entry = this.entries.get(instanceId);
@@ -440,6 +492,7 @@ export class CliInstanceRegistry {
       await entry.cloudflare?.refresh();
       await entry.slack?.refresh();
       await entry.optimizely?.refresh();
+      await entry.mcp?.refresh();
       const held = [
         ...(entry.atlassian === undefined
           ? []
@@ -450,6 +503,7 @@ export class CliInstanceRegistry {
         entry.cloudflare?.grace.held ?? null,
         entry.slack?.grace.held ?? null,
         entry.optimizely?.grace.held ?? null,
+        entry.mcp?.grace.held ?? null,
       ].filter((note): note is string => note !== null);
       if (held.length > 0)
         this.deps.log?.(
@@ -487,7 +541,8 @@ export class CliInstanceRegistry {
         entry.datadog?.isStale() ||
         entry.cloudflare?.isStale() ||
         entry.slack?.isStale() ||
-        entry.optimizely?.isStale()
+        entry.optimizely?.isStale() ||
+        entry.mcp?.isStale()
       )
         void this.probe(entry.instance.id);
     }
@@ -508,6 +563,7 @@ export class CliInstanceRegistry {
       ...(entry.cloudflare?.secrets() ?? []),
       ...(entry.slack?.secrets() ?? []),
       ...(entry.optimizely?.secrets() ?? []),
+      ...(entry.mcp?.secrets() ?? []),
     ]);
   }
 
@@ -523,7 +579,12 @@ export class CliInstanceRegistry {
             status.state === 'ready' ? 'ready' : status.state === 'blocked' ? 'blocked' : 'error',
           detail: status.detail,
           credentialVersion: status.credentialVersion,
-          toolsCount: status.datadog?.ready === true ? status.datadog.tools.length : null,
+          toolsCount:
+            status.datadog?.ready === true
+              ? status.datadog.tools.length
+              : status.mcp?.ready === true
+                ? status.mcp.tools.length
+                : null,
         })),
     );
   }
@@ -554,7 +615,8 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
         entry.datadog?.state ??
         entry.cloudflare?.state ??
         entry.slack?.state ??
-        entry.optimizely?.state);
+        entry.optimizely?.state ??
+        entry.mcp?.state);
   const state: RuntimeInstanceStatus['state'] =
     provider === undefined
       ? 'error'
@@ -577,6 +639,7 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
     ...(entry.optimizely !== undefined
       ? { optimizely: structuredClone(entry.optimizely.state) }
       : {}),
+    ...(entry.mcp !== undefined ? { mcp: structuredClone(entry.mcp.state) } : {}),
   };
 }
 
@@ -588,7 +651,10 @@ export function setInstanceRegistry(next: CliInstanceRegistry | null): void {
 }
 
 function currentRegistry(): CliInstanceRegistry {
-  registry ??= new CliInstanceRegistry({ admitted: admittedHostsFromEnv() });
+  registry ??= new CliInstanceRegistry({
+    admitted: admittedHostsFromEnv(),
+    mcpEndpoints: mcpEndpointsFromEnv(),
+  });
   return registry;
 }
 
@@ -1088,6 +1154,96 @@ export async function handleDatadog(
   }
 }
 
+export function mcpCatalogReport(query: { instanceId: string; teamId: string }): {
+  tools: unknown[];
+  excludedTools: string[];
+  toolCatalogHash: string | null;
+  refused?: string;
+} {
+  const resolved = resolveInstance(query, 'mcp');
+  if ('refused' in resolved)
+    return { tools: [], excludedTools: [], toolCatalogHash: null, refused: resolved.refused };
+  const provider = resolved.entry.mcp!;
+  if (!provider.state.ready) return { tools: [], excludedTools: [], toolCatalogHash: null };
+  return provider.snapshotCatalog();
+}
+
+const MCP_BINDING_KEYS = [
+  'endpoint',
+  'adapter',
+  'contractVersion',
+  'toolCatalogHash',
+  'credentialFingerprint',
+];
+
+export async function handleMcp(body: unknown, signal?: AbortSignal): Promise<McpCallResult> {
+  const refuse = (refused: string): McpCallResult => ({
+    status: 'not_run',
+    output: refused,
+    refused,
+  });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
+  const parsed = body as Record<string, unknown>;
+  if (
+    Object.keys(parsed).some(
+      (key) =>
+        ![
+          'instanceId',
+          'teamId',
+          'tool',
+          'arguments',
+          'binding',
+          'timeoutMs',
+          'maxOutputBytes',
+        ].includes(key),
+    )
+  )
+    return refuse('unknown transport field');
+  const resolved = resolveInstance(parsed, 'mcp');
+  if ('refused' in resolved) return refuse(resolved.refused);
+  const provider = resolved.entry.mcp!;
+  const state = provider.state;
+  if (!state.ready) return refuse(`mcp not ready: ${state.status}`);
+  const tool = typeof parsed.tool === 'string' ? parsed.tool : '';
+  if (!state.tools.includes(tool)) return refuse('tool not in the pinned read catalog');
+  const binding = parsed.binding as Record<string, unknown> | null;
+  if (
+    !binding ||
+    typeof binding !== 'object' ||
+    Array.isArray(binding) ||
+    Object.keys(binding).some((key) => !MCP_BINDING_KEYS.includes(key)) ||
+    binding.endpoint !== state.endpoint ||
+    binding.adapter !== MCP_ADAPTER ||
+    binding.contractVersion !== MCP_CONTRACT_VERSION ||
+    binding.toolCatalogHash !== state.toolCatalogHash ||
+    binding.credentialFingerprint !== state.credentialFingerprint
+  )
+    return refuse('MCP endpoint/catalog/credential binding mismatch');
+  const timeoutMs = parsed.timeoutMs ?? 60000;
+  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
+  if (
+    typeof timeoutMs !== 'number' ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 300000 ||
+    typeof maxOutputBytes !== 'number' ||
+    !Number.isInteger(maxOutputBytes) ||
+    maxOutputBytes < 1 ||
+    maxOutputBytes > 200000
+  )
+    return refuse('invalid execution bounds');
+  try {
+    const result = await provider.call(tool, parsed.arguments, {
+      timeoutMs,
+      maxOutputBytes,
+      signal,
+    });
+    return { ...result, output: redactRuntimeOutput(result.output) };
+  } catch {
+    return refuse('MCP request unavailable');
+  }
+}
+
 const CLOUDFLARE_BINDING_KEYS = [
   'endpoint',
   'adapter',
@@ -1276,7 +1432,7 @@ export async function handleSlack(
 
 export async function startCliRuntimeServer(): Promise<void> {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port, proxyUrl } = cliRuntimeConfiguration();
+  const { admitted, mcpEndpoints, port, proxyUrl } = cliRuntimeConfiguration();
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1293,6 +1449,7 @@ export async function startCliRuntimeServer(): Promise<void> {
   const sync = instanceSync;
   registry = new CliInstanceRegistry({
     admitted,
+    mcpEndpoints,
     secret: (instanceId) => sync.secret(instanceId),
     report: (statuses) => sync.report(statuses),
     log: (line) => console.log(line),
@@ -1343,6 +1500,17 @@ export async function startCliRuntimeServer(): Promise<void> {
         );
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/mcp/catalog') {
+        json(
+          res,
+          200,
+          mcpCatalogReport({
+            instanceId: url.searchParams.get('instanceId') ?? '',
+            teamId: url.searchParams.get('teamId') ?? '',
+          }),
+        );
+        return;
+      }
       const handlers: Record<string, (body: unknown, signal: AbortSignal) => Promise<unknown>> = {
         '/datadog': handleDatadog,
         '/cloudflare': handleCloudflare,
@@ -1350,6 +1518,7 @@ export async function startCliRuntimeServer(): Promise<void> {
         '/gitlab': handleGitlab,
         '/atlassian': handleAtlassian,
         '/optimizely': handleOptimizely,
+        '/mcp': handleMcp,
       };
       const handler = req.method === 'POST' ? handlers[url.pathname] : undefined;
       if (handler !== undefined) {
@@ -1369,7 +1538,7 @@ export async function startCliRuntimeServer(): Promise<void> {
   });
   server.listen(port, () => {
     console.log(
-      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts)`,
+      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts, mcp=${mcpEndpoints.size} endpoints)`,
     );
   });
   const shutdown = (): void => {

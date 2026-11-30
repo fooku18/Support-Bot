@@ -67,6 +67,7 @@ outside model context.
 | Web search                          | Assign the provider search tool. Requests use the selected model connection.           |
 | Web fetch                           | Assign the read tool and enable the isolated web runtime or the page reader.           |
 | [Optimizely](optimizely.md)         | List the projects (name and project ID) and enter an Optimizely API token. Reads only. |
+| [MCP server](mcp.md)                | Name an endpoint from `MCP_ENDPOINTS`, the allowed read tools and the bearer token.    |
 | Code Mode                           | Assign it next to read tools.                                                          |
 
 Service endpoints and allowed names are bounded by the deployment

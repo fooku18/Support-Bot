@@ -50,6 +50,7 @@ export interface ToolCredentials {
   cloudflare: string;
   slack: string;
   optimizely: string;
+  mcp: string;
 }
 
 /** The host (and, for Atlassian, the path prefix) each credential belongs to. */
@@ -63,6 +64,7 @@ export const CREDENTIAL_OWNERS: Record<keyof ToolCredentials, { host: string; pa
   cloudflare: { host: 'api.cloudflare.com' },
   slack: { host: 'slack.com' },
   optimizely: { host: 'api.optimizely.com' },
+  mcp: { host: 'mcp-stub' },
 };
 
 /** Every encoding a credential may travel or leak in (raw, base64, Basic `email:token`). */

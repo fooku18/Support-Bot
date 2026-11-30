@@ -30,7 +30,7 @@ export function createReadServiceTools(options: {
     | 'slackLookupUserByEmail'
     | 'slackSearchMessages'
   > &
-    Partial<Pick<ServiceToolHandlers, 'webFetch' | 'slackReadMessage' | 'optimizely'>>;
+    Partial<Pick<ServiceToolHandlers, 'webFetch' | 'slackReadMessage' | 'optimizely' | 'mcp'>>;
   enabled: ReadonlySet<EffectiveToolName>;
   catalog: BrokerToolCatalogOptions;
   authorize(capability: string): Promise<void>;
@@ -40,6 +40,7 @@ export function createReadServiceTools(options: {
     ...(options.catalog.atlassianOperations ?? []),
     'datadog_describe_tools',
     'datadog_call',
+    'mcp_call',
     'cloudflare_graphql',
     'cloudflare_get',
     'slack_get_user',
@@ -56,6 +57,7 @@ export function createReadServiceTools(options: {
       ...options.services,
       webFetch: options.services.webFetch ?? unavailable,
       optimizely: options.services.optimizely ?? unavailable,
+      mcp: options.services.mcp ?? unavailable,
       slackReadMessage: options.services.slackReadMessage ?? unavailable,
     },
     options.enabled,

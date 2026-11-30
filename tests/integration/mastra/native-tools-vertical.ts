@@ -102,6 +102,7 @@ async function client(): Promise<void> {
     gitlabUnapproved: 'ti_7001000000000006',
     gitlabBlocked: 'ti_7001000000000007',
     optimizely: 'ti_7001000000000008',
+    mcp: 'ti_7001000000000009',
   } as const;
   type Row = {
     id: string;
@@ -150,6 +151,13 @@ async function client(): Promise<void> {
     row(ids.optimizely, 'optimizely', 'Tools Optimizely', 'api.optimizely.com', {
       projects: [{ name: 'Tools', projectId: OPTIMIZELY_PROJECT_ID }],
     }),
+    {
+      ...row(ids.mcp, 'mcp', 'Tools MCP', '', {
+        endpoint: 'http://mcp-stub:9875/mcp',
+        tools: ['org_chart_lookup'],
+      }),
+      host: null,
+    },
     row(ids.gitlabUnapproved, 'gitlab', 'Unapproved GitLab', GITLAB_UNAPPROVED_HOST),
     row(ids.gitlabBlocked, 'gitlab', 'Blocked GitLab', GITLAB_BLOCKED_HOST),
   ];
@@ -160,6 +168,7 @@ async function client(): Promise<void> {
     [ids.cloudflare]: credentials.cloudflare,
     [ids.slack]: credentials.slack,
     [ids.optimizely]: credentials.optimizely,
+    [ids.mcp]: credentials.mcp,
     [ids.gitlabUnapproved]: credentials.gitlabUnapproved,
     [ids.gitlabBlocked]: credentials.gitlabBlocked,
   };
@@ -220,6 +229,74 @@ async function client(): Promise<void> {
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => settings.listen(9883, resolve));
+
+  const mcpCalls: Array<{ method: string; authorized: boolean; name?: string }> = [];
+  const mcpStub = http.createServer(async (req, res) => {
+    const parts: Buffer[] = [];
+    for await (const part of req) parts.push(Buffer.from(part as Uint8Array));
+    const authorized = req.headers.authorization === `Bearer ${credentials.mcp}`;
+    if (req.method !== 'POST' || req.url !== '/mcp') {
+      res.writeHead(405).end();
+      return;
+    }
+    const message = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
+    mcpCalls.push({ method: message.method, authorized, name: message.params?.name });
+    if (!authorized) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (message.id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    const reply = (result: unknown) =>
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+    if (message.method === 'initialize')
+      return reply({
+        protocolVersion: message.params?.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'tools-mcp-stub', version: '1' },
+      });
+    if (message.method === 'tools/list')
+      return reply({
+        tools: [
+          {
+            name: 'org_chart_lookup',
+            description: 'Look up a person or team.',
+            inputSchema: {
+              type: 'object',
+              properties: { query: { type: 'string', minLength: 1 } },
+              required: ['query'],
+              additionalProperties: false,
+            },
+          },
+          {
+            name: 'delete_everything',
+            description: 'Not on the allowlist.',
+            inputSchema: { type: 'object', properties: {} },
+          },
+        ],
+      });
+    if (message.method === 'tools/call')
+      return reply({
+        content: [
+          {
+            type: 'text',
+            text: `TOOLS_FACT_mcp ${message.params?.arguments?.query} ${credentials.mcp}`,
+          },
+        ],
+      });
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32601, message: 'method not found' },
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => mcpStub.listen(9875, resolve));
 
   /** The channel's configuration as the settings service compiles it. */
   const configuration = (assigned: readonly string[]) => {
@@ -302,7 +379,15 @@ async function client(): Promise<void> {
       });
     }
   };
-  const all = [ids.gitlab, ids.atlassian, ids.datadog, ids.cloudflare, ids.slack, ids.optimizely];
+  const all = [
+    ids.gitlab,
+    ids.atlassian,
+    ids.datadog,
+    ids.cloudflare,
+    ids.slack,
+    ids.optimizely,
+    ids.mcp,
+  ];
 
   await check('runtime-syncs-instances-and-probes-through-the-egress-proxy', async () => {
     const end = Date.now() + 40_000;
@@ -355,6 +440,7 @@ async function client(): Promise<void> {
       'optimizely_flag',
       'optimizely_results',
       'optimizely_changes',
+      'mcp_call',
     ])
       assert(names.includes(name), `${name} missing from ${names.join(',')}`);
     assert.deepEqual(
@@ -598,6 +684,34 @@ async function client(): Promise<void> {
     return { ok: result.ok, redacted: true };
   });
 
+  await check('mcp-read-on-the-tools-network-with-the-allowlist', async () => {
+    const result = await call(full.tools, 'mcp_call', {
+      tool: 'org_chart_lookup',
+      arguments: { query: 'Ada' },
+    });
+    assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
+    assert.match(result.output, /TOOLS_FACT_mcp Ada \[redacted\]/);
+    const refused = await full.binding.services.mcp!('delete_everything', {}).then(
+      () => 'offered',
+      (err: Error) => err.message,
+    );
+    assert.notEqual(refused, 'offered');
+    assert.deepEqual(
+      full.binding.catalog.mcpServer?.tools.map((t: any) => t.name),
+      ['org_chart_lookup'],
+    );
+    assert(
+      mcpCalls.every((c) => c.authorized),
+      'a request reached the MCP stub without its token',
+    );
+    assert.deepEqual(
+      mcpCalls.filter((c) => c.method === 'tools/call').map((c) => c.name),
+      ['org_chart_lookup'],
+    );
+    assert(!upstream().some((r) => r.host === 'mcp-stub'), 'the MCP call went through the proxy');
+    return { calls: mcpCalls.length, refused };
+  });
+
   await check('each-credential-reaches-only-its-own-service', async () => {
     const records = upstream();
     assert.deepEqual(misroutedCredentials(records), []);
@@ -787,6 +901,7 @@ async function client(): Promise<void> {
     JSON.stringify({ suite: 'tools', tests }, null, 2),
   );
   settings.close();
+  mcpStub.close();
   const failed = tests.filter((t) => t.status !== 'pass');
   for (const t of tests) console.log(`${t.status} ${t.name} ${t.ms} ms`);
   process.exit(failed.length === 0 ? 0 : 1);

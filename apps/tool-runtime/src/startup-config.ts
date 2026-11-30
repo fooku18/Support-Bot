@@ -5,14 +5,14 @@
  */
 import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
 import { hostAllowlist } from '../../agent/src/integrations/tools/tool-instances.js';
-import { CLI_RUNTIME_KINDS } from '../../agent/src/contracts/tool-kinds.js';
+import { CLI_RUNTIME_KINDS, normalizeMcpEndpoint } from '../../agent/src/contracts/tool-kinds.js';
 import { egressProxyUrlFromEnv } from '../../agent/src/infrastructure/outbound.js';
 
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 
 /** Kinds whose hosts the operator admits through an egress allowlist (Slack's and Optimizely's hosts are fixed). */
-export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
+export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely' | 'mcp'>;
 export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
 
 /**
@@ -55,6 +55,22 @@ export function admittedHostsFromEnv(env: NodeJS.ProcessEnv = process.env): Admi
   };
 }
 
+export function mcpEndpointsFromEnv(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> {
+  const endpoints = new Set<string>();
+  for (const entry of (env.MCP_ENDPOINTS ?? '').split(',')) {
+    if (entry.trim() === '') continue;
+    try {
+      endpoints.add(normalizeMcpEndpoint(entry));
+    } catch (err) {
+      throw new Error(
+        `MCP_ENDPOINTS: ${err instanceof Error ? err.message.replace(/^settings\.endpoint /, 'each entry ') : 'invalid entry'}`,
+        { cause: err },
+      );
+    }
+  }
+  return endpoints;
+}
+
 /** Listening port (`CLI_RUNTIME_PORT`, default 9877): a TCP port, 1–65535. */
 export function cliRuntimePort(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.CLI_RUNTIME_PORT ?? '').trim();
@@ -68,6 +84,7 @@ export function cliRuntimePort(env: NodeJS.ProcessEnv = process.env): number {
 /** Everything the server validates before it starts. */
 export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   admitted: AdmittedHosts;
+  mcpEndpoints: ReadonlySet<string>;
   port: number;
   /** `EGRESS_PROXY_URL`, validated; undefined is direct. */
   proxyUrl: string | undefined;
@@ -75,6 +92,7 @@ export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   assertCliRuntimeEnvClean(env);
   return {
     admitted: admittedHostsFromEnv(env),
+    mcpEndpoints: mcpEndpointsFromEnv(env),
     port: cliRuntimePort(env),
     proxyUrl: egressProxyUrlFromEnv(env),
   };

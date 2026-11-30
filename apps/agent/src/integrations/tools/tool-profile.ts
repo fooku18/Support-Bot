@@ -28,6 +28,8 @@ import {
   OPTIMIZELY_CONTRACT_VERSION,
 } from '../optimizely/optimizely-operations.js';
 
+import { MCP_ADAPTER, MCP_CONTRACT_VERSION } from '../mcp/mcp-client.js';
+
 /** Adapter id of the web fetch tool. */
 export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
 
@@ -35,7 +37,14 @@ export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
 export const WEB_SEARCH_ADAPTER = 'anthropic-web-search-v1';
 
 export type EffectiveToolName =
-  'atlassian' | 'datadog' | 'cloudflare' | 'slack' | 'webSearch' | 'webFetch' | 'optimizely';
+  | 'atlassian'
+  | 'datadog'
+  | 'cloudflare'
+  | 'slack'
+  | 'webSearch'
+  | 'webFetch'
+  | 'optimizely'
+  | 'mcp';
 
 export interface EffectiveTool {
   name: EffectiveToolName;
@@ -120,6 +129,8 @@ function effectiveTool(tool: ChannelToolDto): EffectiveTool | null {
         contractVersion: OPTIMIZELY_CONTRACT_VERSION,
         projects: (tool.projects ?? []).map((p) => ({ name: p.name, projectId: p.projectId })),
       };
+    case 'mcp':
+      return { ...base, name: 'mcp', adapter: MCP_ADAPTER, contractVersion: MCP_CONTRACT_VERSION };
     default:
       return null;
   }

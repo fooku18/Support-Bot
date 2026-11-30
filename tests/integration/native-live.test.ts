@@ -2333,6 +2333,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
           'webSearch',
           'webFetch',
           'optimizely',
+          'mcp',
           'codeMode',
         ],
       },

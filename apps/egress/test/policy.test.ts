@@ -75,6 +75,21 @@ describe('policyFromEnv', () => {
     );
   });
 
+  it('admits the hosts of https MCP endpoints on 443 and leaves http service names direct', () => {
+    const p = policy({
+      MCP_ENDPOINTS:
+        'https://tools.example.org/mcp, http://lumi-tools:9875/mcp, https://odd.example.org:8443/mcp, nope',
+    });
+    expect(p.toolsHosts.has('tools.example.org')).toBe(true);
+    expect(p.toolsHosts.has('lumi-tools')).toBe(false);
+    expect(p.toolsHosts.has('odd.example.org')).toBe(false);
+    expect(p.problems).toEqual([
+      'SUPPORT_AGENT_EGRESS_EXTRA_HOSTS: "bad host" is not a host name; not admitted',
+      'MCP_ENDPOINTS: "https://odd.example.org:8443/mcp" uses a port other than 443; not admitted',
+      'MCP_ENDPOINTS: "nope" is not an http(s) URL; not admitted',
+    ]);
+  });
+
   it('allows only active provider hosts on the tools subnet', () => {
     const p = policy({
       EXECUTOR_EGRESS_HOSTS: 'registry.example.com',

@@ -8,8 +8,8 @@
  *   frontend: Slack, the operations webhook and reply decider hosts, extra hosts (443)
  *   tools:    the frontend set plus model endpoints, GitLab hosts, api.atlassian.com (when a
  *             site is admitted), mcp.<site> per Datadog site, api.cloudflare.com
- *             (when admitted), api.optimizely.com (the read-only Optimizely tool) and the
- *             executor's package registries (443)
+ *             (when admitted), api.optimizely.com (the read-only Optimizely tool), the
+ *             hosts of https MCP_ENDPOINTS and the executor's package registries (443)
  *   web:      any hostname whose resolved addresses are all public (80, 443);
  *             the private-range check happens on the resolved addresses
  *   unknown:  denied
@@ -164,6 +164,24 @@ export function policyFromEnv(get: PolicyEnv): Policy {
     else problems.push(`CLOUDFLARE_HOSTS: "${host}" is not api.cloudflare.com; not admitted`);
   }
   tools.add(OPTIMIZELY_API_HOST);
+  for (const raw of (get('MCP_ENDPOINTS') ?? '').split(',')) {
+    const entry = raw.trim();
+    if (entry.length === 0) continue;
+    let url: URL | null;
+    try {
+      url = new URL(entry);
+    } catch {
+      url = null;
+    }
+    if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:'))
+      problems.push(`MCP_ENDPOINTS: "${entry.slice(0, 80)}" is not an http(s) URL; not admitted`);
+    else if (url.protocol === 'https:' && (url.port === '' || url.port === '443'))
+      tools.add(normalizeHost(url.hostname));
+    else if (url.protocol === 'https:')
+      problems.push(
+        `MCP_ENDPOINTS: "${entry.slice(0, 80)}" uses a port other than 443; not admitted`,
+      );
+  }
   const registries = list(get('EXECUTOR_EGRESS_HOSTS'));
   for (const host of registries.length > 0 ? registries : [...DEFAULT_REGISTRY_HOSTS]) {
     if (isHostName(host)) tools.add(host);

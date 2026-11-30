@@ -1,6 +1,6 @@
 # Remote MCP tools
 
-Status: Proposed
+Status: In progress
 
 ## Summary
 
@@ -21,70 +21,64 @@ write tools, more than one `mcp` instance per channel, discovering servers.
 ## Decisions and approach
 
 Built on the Datadog MCP client, which already pins its endpoint, refuses
-redirects, caps bodies, validates arguments, and pins the catalog per run. A
-read-only spike of that code on 2026-11-30 (upstream `a4dfd8c`) mapped every
-unit to "shared", "parameter" or "Datadog only"; the line references below are
-from it.
+redirects, caps bodies, validates arguments, and pins the catalog per run.
 
 ### 1. Shared MCP client (refactor, no behaviour change)
 
-- Move the transport-generic parts of `integrations/datadog/` into
+- The transport-generic parts of `integrations/datadog/` moved to
   `integrations/mcp/`: `mcp-client.ts` (error categories, guarded fetch, body
-  cap, content rendering, output bounding, `McpSession`), `mcp-catalog.ts`
-  (partition, hash, search, describe) and `mcp-schema.ts` (today's
-  `datadog-schema.ts`).
-- Datadog-specific parts stay in `integrations/datadog/` and are passed in as
-  a profile: request URL and pinned endpoint, name pattern, exclude predicate
-  (`MUTATING_TOOL_PATTERN`), error wording, truncation marker, refusal
-  classifier, permission hint, fingerprint salt.
-- Every Datadog export stays (as alias or thin wrapper), including the
-  `DatadogMcpSession` constructor the qualification script uses. Module state
-  (`callSignal`, the ajv cache) exists once. Datadog tests, wording, contract
-  ids and hashes are unchanged; the test suite passing unmodified is the
-  acceptance criterion.
-- Two traps to fix in the same step: `prepare()` in
-  `apps/tool-runtime/src/main.ts` falls through to the Datadog provider for any
-  unknown kind (make it explicit), and `AdmittedKind` derives from
-  `CLI_RUNTIME_KINDS` (the `mcp` kind is excluded from host allowlists and gets
-  its own endpoint list).
+  cap, content rendering, output bounding, catalog partition and hash,
+  `McpSession`) and `mcp-schema.ts` (argument and output schema validation).
+- Datadog keeps its endpoint, wording, refusal classifier, permission hint,
+  truncation marker and mutating-tool filter as a profile, plus the
+  `DatadogMcpSession` constructor the qualification script uses.
+- No alias layer (greenfield rule): callers and tests import the generic
+  names. The Datadog test assertions are unchanged; only imports and
+  identifiers changed.
+- `prepare()` in the tool runtime branches to `mcp` before the host checks,
+  and `AdmittedKind` excludes `mcp` (it has its own endpoint list).
 
 ### 2. The `mcp` kind
 
-- Kind `mcp`, title "MCP server", policy code `mc`. A credential kind and a
-  cli-runtime kind: the token is stored encrypted by admin and read only by the
-  cli-runtime (with `ADMIN_SECRET_TOKEN` where set). Not ready without a token
-  and a ready probe, like Datadog.
-- Settings: `endpoint` (an absolute URL without user info, query or fragment)
-  and `tools` (1 to 50 tool names, the positive allowlist). Compiled into the
-  document: `tools` only; the endpoint stays with the runtime, like Datadog's
-  site.
-- Endpoint allowlist: `MCP_ENDPOINTS`, a comma-separated list of exact URLs on
-  the cli-runtime, parsed by its own parser (no lowercasing of paths). An
-  instance whose endpoint is not listed is `blocked` and its token is never
-  fetched. `http:` is accepted only for an endpoint listed exactly (for
-  in-cluster servers behind mesh mTLS); everything else is https. The guarded
-  fetch gains an `allowHttp` option that Datadog never sets.
-- Egress: an https endpoint's host is admitted by the Compose egress policy on
-  443. An http endpoint works only on a direct route (Kubernetes without
-  `EGRESS_PROXY_URL`, or a single-label Compose service); `prepare()` blocks it
-  with a clear detail when a proxy would carry it.
+- Kind `mcp`, title "MCP server", policy code `mc`, an MCP kind for
+  authorization (`mcp.use`). A credential kind and a cli-runtime kind: the
+  token is stored encrypted by admin and read only by the cli-runtime. Not
+  ready without a token and a ready probe.
+- Settings: `endpoint` (absolute URL, no user info, query or fragment) and
+  `tools` (1 to 10 tool names, the positive allowlist). Nothing of it is
+  compiled into the agent document; endpoint and allowlist stay with the
+  runtime, like Datadog's site.
+- `MCP_ENDPOINTS` on the cli-runtime: comma list of exact URLs, validated at
+  startup. An instance whose endpoint is not listed is `blocked` and its token
+  is never read.
+- `http:` only for a host without dots (a Compose or same-namespace
+  Kubernetes service): such hosts are never proxied (`proxiedHost`), so no
+  plain HTTP crosses the egress proxy. Everything else is `https`, and the
+  Compose egress policy admits the host of each `https` entry on 443.
 - Catalog: the runtime lists the server's tools, keeps only those in
-  `settings.tools` (before hashing, so the runtime refuses everything else),
-  and reports readiness with the catalog hash. Routes `GET /mcp/catalog` and
-  `POST /mcp`, the same shape as Datadog's. The agent verifies the binding
-  (endpoint shape, adapter, contract, fingerprint, credential version, hash)
-  and pins it per run.
-- Model tools: `mcp_describe_tools` and `mcp_call` (capability `mcp`, Code Mode
-  `external_mcp_*`), behind the existing before/after authorization. The
-  descriptions name the instance label. `mcp_call`'s description lists the
-  allowed tools with their one-line descriptions, so a small server needs no
-  describe step; the describe tool returns full schemas.
-- Results are untrusted data: bounded text (48 KB), non-text content named not
-  inlined, tool descriptions capped at 2,000 characters, the server's errors as
-  fixed sentences.
-- One `mcp` instance per channel (the existing one-per-kind rule). A deployment
-  hosts all its own tools on one server; different channels can get different
-  allowlists through separate instances.
+  `settings.tools` before hashing, and reports readiness with the catalog
+  hash; the detail names allowed tools the server lacks. Routes
+  `GET /mcp/catalog` and `POST /mcp`. The agent verifies the binding
+  (endpoint, adapter, contract, fingerprint, credential version, hash) and
+  pins it per run.
+- One model tool, `mcp_call` (capability `mcp`, Code Mode
+  `external_mcp_call`). Its description names the instance label and lists
+  each allowed tool with its description and argument schema (schema shown up
+  to 2,000 characters).
+- Results are untrusted data: bounded text (48 KB), non-text content named
+  not inlined, tool descriptions capped at 2,000 characters, the server's
+  errors as fixed sentences, the token redacted.
+
+### YAGNI cuts (2026-11-30)
+
+- No `mcp_describe_tools`: with at most 10 allowed tools, the call tool's
+  description carries the schemas. Add a describe step when a server needs
+  more tools than fit there.
+- No allowlist in the agent document: the runtime filters before hashing, so
+  the agent's pinned catalog already holds only allowed tools.
+- No compatibility aliases for the moved Datadog names.
+- No proxy special case for `http`: the dotless-host rule keeps `http` on the
+  direct route by construction.
 
 ### Not taken
 
@@ -92,46 +86,44 @@ from it.
   database password and the internal admin token, and the tool wiring changes
   daily.
 - Direct registration of each remote tool as its own Mastra tool: the
-  description listing covers small servers; revisit if T5 shows the extra step
-  hurts.
+  description listing covers small servers; revisit if T5 shows the call
+  shape hurts.
 - A per-instance deny list: the positive allowlist covers it.
 
 ## Work
 
-- [ ] Step 1, refactor: `integrations/mcp/{mcp-client,mcp-catalog,mcp-schema}.ts`,
-      Datadog wrapper and aliases, explicit `prepare()` branch, generic
-      catalog-report and read handler in the runtime, generic
-      `mcpReadViaRuntime`. T0 to T3 green with the Datadog tests unchanged.
-- [ ] Step 2, kind: `contracts/tool-kinds.ts` (kind, settings, validation,
-      `AssignedTool.tools`), generated copies, `dto.ts`, `admin-document.ts`,
-      `tool-assignments.ts`, `tool-profile.ts`; `mcp-server-provider.ts`;
-      runtime `MCP_ENDPOINTS`, prepare, probe, stale check, secrets, status,
-      routes; agent readiness `verifyMcpInstance`, runtime client, binding,
-      catalog entries, discovery, allowed names, labels; admin form, compile,
-      icon; egress policy; `deploy/compose.yaml`, `.env.example`.
-- [ ] Tests: kind validation, guarded fetch http cases, provider and runtime
-      handler with the existing fake MCP server helper, allowlist enforced in
-      the runtime, `verifyMcpInstance`, catalog and discovery, admin compile and
-      app, egress, admin contract, T3 `tools` vertical with a stub server.
-- [ ] `docs/mcp.md` (setup, allowlist, trust model, http rule); kinds lists in
-      `docs/authorization.md` and `docs/kubernetes-runtime.md`.
+- [x] Step 1, refactor: `integrations/mcp/{mcp-client,mcp-schema}.ts`,
+      Datadog profile and session subclass, shared runtime catalog fetch and
+      runtime call on the agent side.
+- [x] Step 2, kind: contract (`tool-kinds.ts`, generated copies, DTO),
+      `mcp-server-provider.ts`, runtime `MCP_ENDPOINTS`, prepare, probe,
+      stale check, secrets, status, routes; agent readiness
+      `verifyMcpInstance`, runtime client, binding, `mcp_call`, discovery,
+      labels; admin form and settings parsing, icon; egress policy;
+      `deploy/compose.yaml`, `.env.example`.
+- [x] Tests: kind validation, `MCP_ENDPOINTS`, guarded fetch http cases,
+      provider allowlist, runtime blocking, handler and redaction, agent
+      verification, agent binding and `mcp_call` description, admin form,
+      egress, admin contract, T3 `tools` with an `http` stub on the tools
+      network.
+- [x] `docs/mcp.md`; kinds lists in `docs/authorization.md` and
+      `docs/kubernetes-runtime.md`.
 - [ ] T4 on a test instance; T5: a stub MCP server with one synthetic tool,
       a question that needs it, in native and Code Mode.
 
 ## Verification
 
-- Deterministic: T0 to T4 per `docs/testing.md`. Not run yet.
-- Live: T5 scenario above. BLOCKED until it passes.
-- Evidence: none yet.
+- Deterministic: see the pull request for T0 to T3 results.
+- Live: T5 scenario above. BLOCKED: not run yet.
 
 ## Rollout
 
 Ships with the next image. Deployments that want it set `MCP_ENDPOINTS` on the
 cli-runtime, create an `mcp` instance (endpoint, tools, token) and assign it.
-Compose instances need `MCP_ENDPOINTS` in their env files (`env:parity`).
-Rolling admin back to a version without the kind removes `mcp` instances and
-their credentials at startup: roll forward and recreate them.
+Compose instances add `MCP_ENDPOINTS` to their env files. Rolling admin back
+to a version without the kind removes `mcp` instances and their credentials at
+startup: roll forward and recreate them.
 
 ## Open items
 
-- [ ] The owner's check of this plan before implementation.
+- [ ] T4 and T5 on the test instance.

@@ -8,6 +8,8 @@ import {
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 
+export const MCP_ADAPTER = 'mcp-http-v1';
+export const MCP_CONTRACT_VERSION = 'mcp-read-v1';
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
 export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.0.0' };
 

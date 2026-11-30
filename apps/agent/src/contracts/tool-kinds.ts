@@ -20,6 +20,7 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
   'optimizely',
+  'mcp',
   'codeMode',
 ] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
@@ -35,6 +36,7 @@ export const TOOL_HELP_EXAMPLES: Record<ToolKind, string> = {
   webFetch: 'Can you summarize this web page?',
   codeMode: 'Can you compare these tool results?',
   optimizely: 'What experiments are running?',
+  mcp: 'Can you look this up in our internal tools?',
 };
 
 /** @public */
@@ -47,6 +49,7 @@ export const TOOL_KIND_TITLES: Record<ToolKind, string> = {
   webSearch: 'Web search',
   webFetch: 'Web fetch',
   optimizely: 'Optimizely',
+  mcp: 'MCP server',
   codeMode: 'Code Mode',
 };
 
@@ -60,6 +63,7 @@ export const CREDENTIAL_KINDS: readonly ToolKind[] = [
   'datadog',
   'cloudflare',
   'optimizely',
+  'mcp',
 ];
 
 /** Kinds served by the credential-owning cli-runtime (the others need no runtime or use the web runtime). */
@@ -70,6 +74,7 @@ export const CLI_RUNTIME_KINDS = [
   'cloudflare',
   'slack',
   'optimizely',
+  'mcp',
 ] as const satisfies readonly ToolKind[];
 /**
  * Hosted search runs inside the selected model provider.
@@ -83,7 +88,13 @@ export const WEB_RUNTIME_KINDS: readonly ToolKind[] = ['webFetch'];
  *
  * @public
  */
-export const MCP_KINDS: readonly ToolKind[] = ['atlassian', 'datadog', 'cloudflare', 'slack'];
+export const MCP_KINDS: readonly ToolKind[] = [
+  'atlassian',
+  'datadog',
+  'cloudflare',
+  'slack',
+  'mcp',
+];
 
 /**
  * Short codes used in compiled policy role names (the role pattern is `[a-z][a-z0-9-]*`).
@@ -99,6 +110,7 @@ export const TOOL_KIND_CODES: Record<ToolKind, string> = {
   webSearch: 'ws',
   webFetch: 'wf',
   optimizely: 'op',
+  mcp: 'mc',
   codeMode: 'cm',
 };
 
@@ -137,6 +149,9 @@ export const OPTIMIZELY_PROJECT_ID = /^[0-9]{1,20}$/;
 export const OPTIMIZELY_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_OPTIMIZELY_PROJECTS = 10;
 export const MAX_OPTIMIZELY_NAME_CHARS = 64;
+export const MCP_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+export const MAX_MCP_TOOLS = 10;
+export const MAX_MCP_ENDPOINT_CHARS = 512;
 /** The Slack Web API host: the only legal host of a Slack instance. */
 export const SLACK_API_HOST = 'slack.com';
 const CLOUD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -176,6 +191,10 @@ export interface OptimizelyProject {
 export interface OptimizelySettings {
   projects: OptimizelyProject[];
 }
+export interface McpSettings {
+  endpoint: string;
+  tools: string[];
+}
 export type EmptySettings = Record<string, never>;
 
 export interface ToolSettingsByKind {
@@ -187,6 +206,7 @@ export interface ToolSettingsByKind {
   webSearch: EmptySettings;
   webFetch: EmptySettings;
   optimizely: OptimizelySettings;
+  mcp: McpSettings;
   codeMode: EmptySettings;
 }
 export type ToolSettings = ToolSettingsByKind[ToolKind];
@@ -321,6 +341,53 @@ export function normalizeOptimizelyProjects(value: unknown): OptimizelyProject[]
   });
 }
 
+export function normalizeMcpEndpoint(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ToolKindError('settings.endpoint must be an absolute http or https URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new ToolKindError('settings.endpoint must be an absolute http or https URL');
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    raw.includes('?') ||
+    raw.includes('#')
+  )
+    throw new ToolKindError('settings.endpoint must not carry user info, a query or a fragment');
+  if (url.protocol === 'http:' && url.hostname.includes('.'))
+    throw new ToolKindError(
+      'settings.endpoint may use http only for a service name without dots (in-cluster); use https',
+    );
+  if (url.href.length > MAX_MCP_ENDPOINT_CHARS)
+    throw new ToolKindError(
+      `settings.endpoint must be at most ${MAX_MCP_ENDPOINT_CHARS} characters`,
+    );
+  return url.href;
+}
+
+export function normalizeMcpTools(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0)
+    throw new ToolKindError('settings.tools must list at least one tool name');
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !MCP_TOOL_NAME.test(entry))
+      throw new ToolKindError(
+        `settings.tools contains "${String(entry).slice(0, 64)}" (exact tool names such as org_chart_lookup)`,
+      );
+    if (seen.has(entry)) throw new ToolKindError(`settings.tools contains duplicate "${entry}"`);
+    seen.add(entry);
+  }
+  if (seen.size > MAX_MCP_TOOLS)
+    throw new ToolKindError(`settings.tools may list at most ${MAX_MCP_TOOLS} tools`);
+  return [...seen].sort();
+}
+
 /** Validates and normalizes an instance's kind, label, host and settings. */
 export function validateToolInstance(input: {
   kind: unknown;
@@ -418,6 +485,17 @@ export function validateToolInstance(input: {
         label,
         host: OPTIMIZELY_API_HOST,
         settings: { projects: normalizeOptimizelyProjects(settings.projects) },
+      };
+    case 'mcp':
+      noUnknown(settings, ['endpoint', 'tools'], 'settings');
+      return {
+        kind,
+        label,
+        host: noHost(),
+        settings: {
+          endpoint: normalizeMcpEndpoint(settings.endpoint),
+          tools: normalizeMcpTools(settings.tools),
+        },
       };
     case 'webSearch':
     case 'webFetch':

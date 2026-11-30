@@ -1943,6 +1943,14 @@ function settingsFromForm(kind: ToolKind, body: Record<string, unknown>): Record
               : { name: line.slice(0, split).trim(), projectId: line.slice(split + 1) };
           }),
       };
+    case 'mcp':
+      return {
+        endpoint: field('endpoint'),
+        tools: field('tools')
+          .split(',')
+          .map((name) => name.trim())
+          .filter((name) => name.length > 0),
+      };
     default:
       return {};
   }

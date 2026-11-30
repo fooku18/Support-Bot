@@ -376,6 +376,7 @@ export interface ChannelToolDto {
     | 'webSearch'
     | 'webFetch'
     | 'optimizely'
+    | 'mcp'
     | 'codeMode';
   instanceId: string;
   label: string;

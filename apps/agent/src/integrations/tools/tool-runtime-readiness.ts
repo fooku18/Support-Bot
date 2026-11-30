@@ -28,7 +28,13 @@ import {
   DATADOG_UPSTREAM_NAME_PATTERN,
   datadogEndpoint,
 } from '../datadog/datadog-mcp-adapter.js';
-import { mcpCatalogHash, type McpCatalogTool } from '../mcp/mcp-client.js';
+import {
+  MCP_ADAPTER,
+  MCP_CONTRACT_VERSION,
+  mcpCatalogHash,
+  type McpCatalogTool,
+} from '../mcp/mcp-client.js';
+import { MCP_TOOL_NAME, normalizeMcpEndpoint } from '../../contracts/tool-kinds.js';
 import {
   CLOUDFLARE_ADAPTER,
   CLOUDFLARE_CONTRACT_VERSION,
@@ -88,6 +94,25 @@ export interface DatadogRuntimeProviderStatus {
   /** Upstream names filtered out as mutating (or unregistrable). */
   excludedTools: string[];
   /** Stable token identity; changes only when the token is rotated. */
+  credentialFingerprint: string | null;
+  checkedAt: string | null;
+}
+
+export interface McpRuntimeProviderStatus {
+  tool: 'mcp';
+  enabled: boolean;
+  ready: boolean;
+  status: string;
+  detail: string;
+  endpoint: string | null;
+  adapter: string;
+  contractVersion: string;
+  protocolVersion: string | null;
+  serverName: string | null;
+  serverVersion: string | null;
+  toolCatalogHash: string | null;
+  tools: string[];
+  excludedTools: string[];
   credentialFingerprint: string | null;
   checkedAt: string | null;
 }
@@ -179,6 +204,7 @@ export interface RuntimeInstanceReadiness {
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
   optimizely?: OptimizelyRuntimeProviderStatus;
+  mcp?: McpRuntimeProviderStatus;
 }
 
 export interface CliRuntimeReadiness {
@@ -261,6 +287,19 @@ export interface OptimizelyBinding {
 export interface OptimizelyQualification {
   binding: OptimizelyBinding;
   projects: Array<{ name: string; projectId: string; environments: string[] }>;
+}
+
+export interface McpBinding {
+  endpoint: string;
+  adapter: string;
+  contractVersion: string;
+  toolCatalogHash: string;
+  credentialFingerprint: string;
+}
+
+export interface McpQualification {
+  binding: McpBinding;
+  tools: McpCatalogTool[];
 }
 
 const READINESS_TIMEOUT_MS = 10_000;
@@ -414,24 +453,23 @@ export function verifyAtlassianInstance(
   };
 }
 
-/** Fetches one instance's pinned Datadog read catalog from the runtime (authenticated, bounded). */
-export async function fetchDatadogCatalog(
+async function fetchRuntimeCatalog(
+  path: string,
   runtime: { url: string; token: string },
   instance: { instanceId: string; teamId: string },
-  timeoutMs = READINESS_TIMEOUT_MS,
+  timeoutMs: number,
 ): Promise<{ tools: unknown; excludedTools: unknown; toolCatalogHash: unknown }> {
-  const url = new URL('/datadog/catalog', runtime.url);
+  const url = new URL(path, runtime.url);
   url.searchParams.set('instanceId', instance.instanceId);
   url.searchParams.set('teamId', instance.teamId);
   const response = await fetch(url, {
     headers: { authorization: `Bearer ${runtime.token}` },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!response.ok)
-    throw new Error(`CLI runtime /datadog/catalog returned HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`CLI runtime ${path} returned HTTP ${response.status}`);
   const parsed = (await response.json()) as Record<string, unknown> | null;
   if (parsed === null || typeof parsed !== 'object')
-    throw new Error('CLI runtime /datadog/catalog returned an invalid catalog');
+    throw new Error(`CLI runtime ${path} returned an invalid catalog`);
   if (typeof parsed.refused === 'string') throw new Error(parsed.refused.slice(0, 200));
   return {
     tools: parsed.tools,
@@ -440,13 +478,33 @@ export async function fetchDatadogCatalog(
   };
 }
 
-function isCatalogTool(value: unknown): value is McpCatalogTool {
+/** Fetches one instance's pinned Datadog read catalog from the runtime (authenticated, bounded). */
+export function fetchDatadogCatalog(
+  runtime: { url: string; token: string },
+  instance: { instanceId: string; teamId: string },
+  timeoutMs = READINESS_TIMEOUT_MS,
+): Promise<{ tools: unknown; excludedTools: unknown; toolCatalogHash: unknown }> {
+  return fetchRuntimeCatalog('/datadog/catalog', runtime, instance, timeoutMs);
+}
+
+export function fetchMcpCatalog(
+  runtime: { url: string; token: string },
+  instance: { instanceId: string; teamId: string },
+  timeoutMs = READINESS_TIMEOUT_MS,
+): Promise<{ tools: unknown; excludedTools: unknown; toolCatalogHash: unknown }> {
+  return fetchRuntimeCatalog('/mcp/catalog', runtime, instance, timeoutMs);
+}
+
+function isCatalogTool(
+  value: unknown,
+  namePattern: RegExp = DATADOG_UPSTREAM_NAME_PATTERN,
+): value is McpCatalogTool {
   const entry = value as Partial<McpCatalogTool> | null;
   return (
     entry !== null &&
     typeof entry === 'object' &&
     typeof entry.name === 'string' &&
-    DATADOG_UPSTREAM_NAME_PATTERN.test(entry.name) &&
+    namePattern.test(entry.name) &&
     typeof entry.description === 'string' &&
     entry.inputSchema !== null &&
     typeof entry.inputSchema === 'object' &&
@@ -494,7 +552,7 @@ export async function verifyDatadogInstance(
   const excludedByRuntime = catalog.excludedTools;
   if (
     !Array.isArray(catalog.tools) ||
-    !catalog.tools.every(isCatalogTool) ||
+    !catalog.tools.every((entry) => isCatalogTool(entry)) ||
     !Array.isArray(excludedByRuntime) ||
     !excludedByRuntime.every((name) => typeof name === 'string') ||
     catalog.toolCatalogHash !== state.toolCatalogHash ||
@@ -679,5 +737,61 @@ export function verifyOptimizelyInstance(
       projectId: p.projectId,
       environments: [...p.environments],
     })),
+  };
+}
+
+export async function verifyMcpInstance(
+  status: RuntimeInstanceReadiness | undefined,
+  tool: EffectiveTool,
+  teamId: string,
+  runtime: { url: string; token: string },
+  catalogFetch: typeof fetchMcpCatalog = fetchMcpCatalog,
+): Promise<McpQualification> {
+  const ready = requireReady(status, 'mcp', teamId);
+  const state = ready.mcp;
+  if (state === undefined || !state.ready) throw new Error('MCP server readiness is missing');
+  let endpoint: string | null;
+  try {
+    endpoint = normalizeMcpEndpoint(state.endpoint);
+  } catch {
+    endpoint = null;
+  }
+  if (
+    endpoint === null ||
+    state.endpoint !== endpoint ||
+    state.adapter !== MCP_ADAPTER ||
+    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '') ||
+    !/^[a-f0-9]{32}$/.test(state.toolCatalogHash ?? '')
+  )
+    throw new Error('the tool runtime did not report an endpoint/catalog/credential binding');
+  if (state.contractVersion !== MCP_CONTRACT_VERSION)
+    throw new Error(
+      `MCP contract ${state.contractVersion} is not supported by this runner (expected ${MCP_CONTRACT_VERSION})`,
+    );
+  if (ready.credentialVersion !== tool.credentialVersion)
+    throw new Error('the tool runtime holds another credential version; retry shortly');
+  const catalog = await catalogFetch(runtime, { instanceId: tool.instanceId, teamId });
+  const excluded = catalog.excludedTools;
+  if (
+    !Array.isArray(catalog.tools) ||
+    !catalog.tools.every((entry) => isCatalogTool(entry, MCP_TOOL_NAME)) ||
+    !Array.isArray(excluded) ||
+    !excluded.every((name) => typeof name === 'string') ||
+    catalog.toolCatalogHash !== state.toolCatalogHash ||
+    mcpCatalogHash({ tools: catalog.tools, excludedTools: excluded as string[] }) !==
+      state.toolCatalogHash
+  )
+    throw new Error(
+      'the MCP catalog changed during qualification (it does not match the readiness hash); retry the request',
+    );
+  return {
+    binding: {
+      endpoint,
+      adapter: MCP_ADAPTER,
+      contractVersion: MCP_CONTRACT_VERSION,
+      toolCatalogHash: state.toolCatalogHash!,
+      credentialFingerprint: state.credentialFingerprint!,
+    },
+    tools: catalog.tools,
   };
 }

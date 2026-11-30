@@ -13,6 +13,7 @@ import {
   verifyCloudflareInstance,
   verifySlackInstance,
   verifyOptimizelyInstance,
+  verifyMcpInstance,
 } from '../../integrations/tools/tool-runtime-readiness.js';
 import {
   gitlabViaRuntime,
@@ -22,6 +23,7 @@ import {
   cloudflareViaRuntime,
   slackViaRuntime,
   optimizelyViaRuntime,
+  mcpViaRuntime,
   webViaRuntime,
   type BrokerToolResult,
 } from '../../integrations/tools/runtime-client.js';
@@ -89,14 +91,15 @@ export function nativeReadServices(options: {
       dd = find('datadog'),
       cf = find('cloudflare'),
       sl = find('slack'),
-      op = find('optimizely');
+      op = find('optimizely'),
+      mc = find('mcp');
     const gl = profile.gitlab;
     const leftOut: Array<{ tool: string; reason: string }> = [];
     const reason = (error: unknown) =>
       (error instanceof Error ? error.message : String(error)).slice(0, 200);
     const assigned = [
       ...(gl ? ['gitlab'] : []),
-      ...[at, dd, cf, sl, op].flatMap((t) => t?.name ?? []),
+      ...[at, dd, cf, sl, op, mc].flatMap((t) => t?.name ?? []),
     ];
     let readiness: CliRuntimeReadiness | undefined;
     if (cli && assigned.length > 0) {
@@ -143,6 +146,10 @@ export function nativeReadServices(options: {
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
     );
+    const mcp = await qualify(
+      'mcp',
+      cli && mc && (() => verifyMcpInstance(status(mc.instanceId), mc, identity.teamId, cli)),
+    );
     const limits = { timeoutMs: 30000, maxOutputBytes: 48000 };
     const ref = (instanceId: string | undefined) => {
       signal.throwIfAborted();
@@ -175,6 +182,7 @@ export function nativeReadServices(options: {
         ...(slack ? ['slack' as const] : []),
         ...(webFetch ? ['webFetch' as const] : []),
         ...(optimizely ? ['optimizely' as const] : []),
+        ...(mcp ? ['mcp' as const] : []),
       ]),
       catalog: {
         gitlab: !!gitlab,
@@ -183,6 +191,7 @@ export function nativeReadServices(options: {
         slackSearch: false,
         slackMessages: !!slack && !!options.messages,
         optimizelyProjects: optimizely?.projects,
+        mcpServer: mcp && mc ? { label: mc.label, tools: mcp.tools } : undefined,
       },
       services: {
         async optimizely(operation, args) {
@@ -333,6 +342,23 @@ export function nativeReadServices(options: {
                 tool,
                 arguments: validateMcpArguments(entry.inputSchema, args),
                 binding: datadog.binding,
+              },
+              cli.url,
+              cli.token,
+              signal,
+            ),
+          );
+        },
+        async mcp(tool, args) {
+          const entry = mcp?.tools.find((t) => t.name === tool);
+          if (!cli || !entry || !mcp) return unavailable();
+          return reply(
+            await mcpViaRuntime(
+              {
+                ...ref(mc?.instanceId),
+                tool,
+                arguments: validateMcpArguments(entry.inputSchema, args),
+                binding: mcp.binding,
               },
               cli.url,
               cli.token,

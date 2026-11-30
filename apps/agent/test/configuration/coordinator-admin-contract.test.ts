@@ -34,7 +34,9 @@ function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted'
             ? { accountId: 'a'.repeat(32), zones: ['fixture.example.test'] }
             : kind === 'optimizely'
               ? { projects: [{ name: 'Shop', projectId: '15115760175' }] }
-              : {},
+              : kind === 'mcp'
+                ? { endpoint: 'http://mcp-stub:9875/mcp', tools: ['org_chart_lookup'] }
+                : {},
     hasCredential: true,
     credentialVersion: 1,
     status: 'enabled',
@@ -70,7 +72,7 @@ function rehash(input: ReturnType<typeof fixture>) {
 
 it('accepts complete actual compiler output for every tool kind', () => {
   const source = fixture();
-  expect(source.toolAssignments[0]!.tools).toHaveLength(9);
+  expect(source.toolAssignments[0]!.tools).toHaveLength(10);
   expect(parseCoordinatorAdminDocument(source).document).toEqual(source);
 });
 

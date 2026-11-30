@@ -7,6 +7,7 @@ import type {
   AtlassianBinding,
   CloudflareQualification,
   DatadogQualification,
+  McpQualification,
   OptimizelyBinding,
   SlackBinding,
 } from './tool-runtime-readiness.js';
@@ -147,6 +148,14 @@ export interface DatadogTransportRequest extends InstanceRef {
 
 export type DatadogTransportResponse = McpCallResult;
 
+export interface McpTransportRequest extends InstanceRef {
+  tool: string;
+  arguments: Record<string, unknown>;
+  binding: McpQualification['binding'];
+  timeoutMs: number;
+  maxOutputBytes: number;
+}
+
 /** Cloudflare API read dispatched to the credential-owning tool runtime. */
 export interface CloudflareTransportRequest extends InstanceRef {
   operation: CloudflareOperation;
@@ -194,6 +203,7 @@ export interface ServiceToolHandlers {
   atlassian(operation: unknown, args: unknown): Promise<BrokerToolResult>;
   datadogDescribe(input: { search?: string; names?: string[] }): Promise<BrokerToolResult>;
   datadog(tool: string, args: unknown): Promise<BrokerToolResult>;
+  mcp(tool: string, args: unknown): Promise<BrokerToolResult>;
   cloudflareGraphql(input: unknown): Promise<BrokerToolResult>;
   cloudflareGet(input: unknown): Promise<BrokerToolResult>;
   slackGetUser(input: unknown): Promise<BrokerToolResult>;
@@ -552,18 +562,38 @@ export function describeDatadogCatalog(
  * route. The runtime holds the read-only token and re-checks the binding and
  * the arguments; the controller sends neither credentials nor endpoints.
  */
-export async function datadogViaRuntime(
+export function datadogViaRuntime(
   request: DatadogTransportRequest,
   runtimeUrl: string,
   runtimeToken: string,
   attemptSignal?: AbortSignal,
 ): Promise<DatadogTransportResponse> {
+  return mcpCallViaRuntime('/datadog', 'Datadog', request, runtimeUrl, runtimeToken, attemptSignal);
+}
+
+export function mcpViaRuntime(
+  request: McpTransportRequest,
+  runtimeUrl: string,
+  runtimeToken: string,
+  attemptSignal?: AbortSignal,
+): Promise<McpCallResult> {
+  return mcpCallViaRuntime('/mcp', 'MCP', request, runtimeUrl, runtimeToken, attemptSignal);
+}
+
+async function mcpCallViaRuntime(
+  path: '/datadog' | '/mcp',
+  label: string,
+  request: DatadogTransportRequest | McpTransportRequest,
+  runtimeUrl: string,
+  runtimeToken: string,
+  attemptSignal?: AbortSignal,
+): Promise<McpCallResult> {
   const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
   exchange.check();
   let response: globalThis.Response;
   try {
     exchange.start();
-    response = await fetch(new URL('/datadog', runtimeUrl), {
+    response = await fetch(new URL(path, runtimeUrl), {
       method: 'POST',
       headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
       body: JSON.stringify(request),
@@ -572,7 +602,7 @@ export async function datadogViaRuntime(
   } catch {
     exchange.check();
     // Datadog access is read-only (scope mcp_read): a lost answer is failed, not uncertain.
-    throw new BrokerError('isolated tool runtime request failed; Datadog read unavailable');
+    throw new BrokerError(`isolated tool runtime request failed; ${label} read unavailable`);
   }
   exchange.check();
   if (response.status === 401 || response.status === 403)
@@ -583,19 +613,15 @@ export async function datadogViaRuntime(
       `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
     );
   }
-  const parsed = (await runtimeBody(
-    response,
-    exchange,
-    'json',
-  )) as Partial<DatadogTransportResponse>;
+  const parsed = (await runtimeBody(response, exchange, 'json')) as Partial<McpCallResult>;
   if (
     typeof parsed.output !== 'string' ||
     !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
   ) {
-    throw new BrokerError('isolated tool runtime returned an invalid Datadog result');
+    throw new BrokerError(`isolated tool runtime returned an invalid ${label} result`);
   }
   return {
-    status: parsed.status as DatadogTransportResponse['status'],
+    status: parsed.status as McpCallResult['status'],
     output: parsed.output,
     errorCategory: parsed.errorCategory,
     truncated: parsed.truncated === true,

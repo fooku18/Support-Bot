@@ -1256,6 +1256,29 @@ describe('admin app', () => {
         hasCredential: true,
       });
       expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');
+      await form(
+        '/workspaces/T0TEAM1/tools',
+        {
+          csrf,
+          kind: 'mcp',
+          label: 'lumi tools',
+          endpoint: 'http://lumi-tools:9875/mcp',
+          tools: 'org_chart_lookup, team_lookup',
+          credential: 'mcp-secret-token-0001',
+        },
+        cookie,
+      );
+      expect(
+        (await store.listToolInstances('T0TEAM1')).find((row) => row.kind === 'mcp'),
+      ).toMatchObject({
+        host: null,
+        settings: {
+          endpoint: 'http://lumi-tools:9875/mcp',
+          tools: ['org_chart_lookup', 'team_lookup'],
+        },
+        hasCredential: true,
+      });
+      expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('mcp-secret-token-0001');
       // A validation error comes back as a notice, not a stored instance.
       await form(
         '/workspaces/T0TEAM1/tools',

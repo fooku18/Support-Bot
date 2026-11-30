@@ -158,6 +158,7 @@ services:
       ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
       DATADOG_SITES: ${DATADOG_SITES:-}
       CLOUDFLARE_HOSTS: ${CLOUDFLARE_HOSTS:-}
+      MCP_ENDPOINTS: ${MCP_ENDPOINTS:-}
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=64m
     mem_limit: 256m
@@ -252,6 +253,7 @@ services:
       ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
       DATADOG_SITES: ${DATADOG_SITES:-}
       CLOUDFLARE_HOSTS: ${CLOUDFLARE_HOSTS:-}
+      MCP_ENDPOINTS: ${MCP_ENDPOINTS:-}
       THREAD_REPLY_DECIDER_URL: ${THREAD_REPLY_DECIDER_URL:-}
     mem_limit: 128m
     pids_limit: 128

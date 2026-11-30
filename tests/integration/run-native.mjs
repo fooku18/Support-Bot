@@ -857,6 +857,7 @@ async function toolsSuite() {
     // The Slack provider accepts only a bot-token shape.
     slack: `xoxb-${random()}`,
     optimizely: `2:${random()}`,
+    mcp: random(),
   };
   const credentialFile = path.join(privateDir, 'credentials.json');
   fs.writeFileSync(credentialFile, JSON.stringify(toolCredentials), { mode: 0o600 });
@@ -1013,7 +1014,7 @@ async function toolsSuite() {
   const client = `${prefix}-client`;
   toolsContainer(client, runtimeImage, {
     network: toolsNet,
-    aliases: ['admin'],
+    aliases: ['admin', 'mcp-stub'],
     user,
     args: [`${root}/fixture/vertical.mjs`, 'client'],
     env: {
@@ -1051,6 +1052,7 @@ async function toolsSuite() {
       ATLASSIAN_SITES: 'support-agent-test.atlassian.net',
       DATADOG_SITES: 'datadoghq.eu',
       CLOUDFLARE_HOSTS: 'api.cloudflare.com',
+      MCP_ENDPOINTS: 'http://mcp-stub:9875/mcp',
       NODE_EXTRA_CA_CERTS: caInImage,
     },
     opts: [

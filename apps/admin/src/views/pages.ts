@@ -31,6 +31,7 @@ import {
   type ChannelToolAssignment,
   type CloudflareSettings,
   type DatadogSettings,
+  type McpSettings,
   type OptimizelySettings,
   type ToolKind,
 } from '../generated/tool-kinds.js';
@@ -634,6 +635,7 @@ const KIND_ICONS: Record<ToolKind, IconName> = {
   webSearch: 'search',
   webFetch: 'download',
   optimizely: 'activity',
+  mcp: 'tools',
   codeMode: 'zap',
 };
 
@@ -744,6 +746,29 @@ ${(settings?.projects ?? []).map((p) => `${p.name} ${p.projectId}`).join('\n')}<
         <p class="muted small">
           Reads only: the agent can search flags and read rules, results and change history of these
           projects. The token is an Optimizely personal access token; the tool never writes.
+        </p>`;
+    }
+    case 'mcp': {
+      const settings = instance?.settings as McpSettings | undefined;
+      return html`<label class="field"
+          >Endpoint (listed in the CLI runtime's MCP_ENDPOINTS)
+          <input
+            name="endpoint"
+            value="${settings?.endpoint ?? ''}"
+            placeholder="http://lumi-tools:9875/mcp"
+            required
+        /></label>
+        <label class="field"
+          >Tools (comma list of the server's read tools the agent may call)
+          <input
+            name="tools"
+            value="${(settings?.tools ?? []).join(', ')}"
+            placeholder="org_chart_lookup"
+            required
+        /></label>
+        <p class="muted small">
+          A remote MCP server (Streamable HTTP) that this deployment hosts. The token is the bearer
+          token the server expects. List read tools only.
         </p>`;
     }
     case 'webSearch':

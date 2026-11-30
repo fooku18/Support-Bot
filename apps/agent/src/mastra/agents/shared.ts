@@ -35,6 +35,7 @@ const TOOL_LABELS: Record<string, string> = {
   datadog: 'Datadog',
   cloudflare: 'Cloudflare',
   slack: 'Slack',
+  mcp: 'the internal MCP server',
 };
 
 type StepArgs = Parameters<NonNullable<InputProcessor['processInputStep']>>[0];

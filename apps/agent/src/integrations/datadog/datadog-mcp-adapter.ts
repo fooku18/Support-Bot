@@ -11,9 +11,7 @@ import {
   McpSession,
   boundMcpOutput,
   guardedMcpFetch,
-  mcpFailure,
   partitionMcpCatalog,
-  type McpCallResult,
   type McpCatalog,
   type McpErrorCategory,
   type McpFetch,
@@ -156,8 +154,4 @@ export class DatadogMcpSession extends McpSession {
       maxBytes: options.maxBytes,
     });
   }
-}
-
-export function datadogFailure(name: string, category: McpErrorCategory, hint = ''): McpCallResult {
-  return mcpFailure(DATADOG_PROFILE, name, category, hint);
 }
