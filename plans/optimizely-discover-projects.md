@@ -85,8 +85,10 @@ are.
 
 ## Verification
 
-- Deterministic, on `main` `26031c9` plus this change (2026-11-30):
+- Deterministic, on `e0c0af6` (`main` `26031c9` plus this change, 2026-11-30):
   - T0 `typecheck:all`, `lint`, `knip`, `format:check`: clean.
+  - Admin: the startup cleanup clears a stored list once (audit entry, one
+    config version) and a second start changes nothing (`store.test.ts`).
   - T1 `test:packages` (Linux): green except one test in
     `coding-config.test.ts` ("explore with a read-only store"), which fails
     on `main` too.
