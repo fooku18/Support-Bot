@@ -442,7 +442,7 @@ Each Slack thread has one workspace (`workspaces/<id>/`, the id derived
 from the task key). It holds:
 
 - the mirror checkouts and `checkouts.json`, the checkout and verification
-  records;
+  records (in explore, the checkouts last for one run; see PR A);
 - the publication intents (`publication/<slug>.json`), which must survive
   restarts: an uncertain publication is reconciled from its intent and
   never replayed.
@@ -701,10 +701,11 @@ PR **A: explore** (#66)
 
   The guard (template refusals) moves to B1, where the first sandbox
   template exists. Adaptations: slug collisions get the project ID,
-  clones are serialized per workspace and staged in `tmp/`; checkouts
-  belong to the GitLab instance and credential version that cloned them
-  and are re-checked with `get_project` on every run; the read tools load
-  at most 2 MiB per file.
+  clones are serialized per workspace and staged in `tmp/`, and a clone
+  without a record is removed; explore clones last for one run (every run
+  starts with no checkouts, so no run reads a clone its current access
+  might not allow); the read tools load at most 2 MiB per file. B2, whose
+  checkouts carry edits across runs, needs its own access re-check.
 
 - [x] `git` in the images and `admin-cli gitlab-probe`.
 - [x] `ADMIN_CODING_SECRET_TOKEN`: the agent reads GitLab credentials, and

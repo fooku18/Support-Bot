@@ -2274,7 +2274,7 @@ export async function inCodingMode({ root, needed, values, deps = {}, record }, 
     if (!state.restored) {
       state.restoreByHand = [
         `npm run test:stack:down -- --instance-dir ${root}`,
-        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${model}`,
+        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${model}${from === 'off' ? '' : ` --coding-mode ${from}`}`,
       ];
       console.error(
         [
@@ -2310,6 +2310,9 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
   }
   note();
   let running = from;
+  // The coding mode stays as it is: only the model mode changes and returns.
+  const codingMode = readCodingMode(root);
+  const coding = codingMode === 'off' ? undefined : codingMode;
   try {
     const down = await stack('down', root);
     if (!down.ok) {
@@ -2317,7 +2320,7 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
       fail('model_mode_switch_failed');
     }
     running = null;
-    const up = await stack('up', root, needed);
+    const up = await stack('up', root, needed, coding);
     if (!up.ok) {
       state.error = `test:stack:up --model-mode ${needed}: ${up.message}`;
       fail('model_mode_switch_failed');
@@ -2328,7 +2331,7 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     return await body();
   } finally {
     const down = await stack('down', root);
-    const up = down.ok ? await stack('up', root, from) : null;
+    const up = down.ok ? await stack('up', root, from, coding) : null;
     state.restored = !!up?.ok;
     if (state.restored) state.restoredMode = from;
     else {
@@ -2343,7 +2346,7 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
       state.restoreError = failed;
       state.restoreByHand = [
         `npm run test:stack:down -- --instance-dir ${root}`,
-        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${from}`,
+        `npm run test:stack:up -- --instance-dir ${root} --model-mode ${from}${coding ? ` --coding-mode ${coding}` : ''}`,
       ];
       console.error(
         [

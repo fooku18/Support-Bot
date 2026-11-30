@@ -16,7 +16,9 @@
  * slug another project already holds gets the project ID appended. Clones of
  * one workspace run one at a time, and each clones into `tmp/` first and is
  * renamed into `checkouts/` complete, so the read tools never see a partial
- * clone and a concurrent call never removes one.
+ * clone and a concurrent call never removes one; a clone whose record can't
+ * be written is removed again. Explore empties the checkouts at the start of
+ * every run (`resetCheckouts` in mastra/tools/coding.ts).
  */
 
 import fs from 'node:fs';
@@ -186,45 +188,6 @@ export class CheckoutManager {
     writeCheckouts(this.options.paths, all);
   }
 
-  /**
-   * Removes the checkouts whose project the current GitLab binding can no
-   * longer read (`get_project` by ID fails for any reason), before a run's
-   * read tools see them. Returns the removed projects.
-   */
-  prune(): Promise<string[]> {
-    return withCheckoutsLock(this.options.paths, async () => {
-      const kept: CheckoutRecord[] = [];
-      const removed: string[] = [];
-      for (const record of this.list()) {
-        let readable = false;
-        try {
-          const lookup = await this.options.gitlab({
-            kind: 'get_project',
-            project: String(record.projectId),
-          });
-          readable = lookup.ok && (lookup.data as { id?: unknown } | null)?.id === record.projectId;
-        } catch {
-          // Unreadable for this run: removed (it can be cloned again). An
-          // aborted run stops without touching the checkouts.
-          this.options.signal?.throwIfAborted();
-        }
-        if (readable) kept.push(record);
-        else {
-          fs.rmSync(path.join(this.options.paths.checkouts, record.slug), {
-            recursive: true,
-            force: true,
-          });
-          removed.push(record.project);
-        }
-      }
-      if (removed.length > 0) {
-        writeCheckouts(this.options.paths, kept);
-        this.options.log.info(`checkouts pruned count=${removed.length}`);
-      }
-      return removed;
-    });
-  }
-
   resolve(project: unknown): CheckoutRecord {
     return resolveCheckout(this.list(), project);
   }
@@ -312,7 +275,15 @@ export class CheckoutManager {
       webUrl: typeof data.web_url === 'string' ? data.web_url : null,
       clonedAtMs: Date.now(),
     };
-    this.update(record);
+    try {
+      this.update(record);
+    } catch (err) {
+      // No record, no readable clone: the read tools never see an unrecorded one.
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw new CheckoutError(
+        `clone of ${identity.canonicalPath} could not be recorded: ${err instanceof Error ? err.name : 'error'}`,
+      );
+    }
     this.options.log.info(
       `checkout cloned project=${record.project} id=${record.projectId} base=${record.baseCommit.slice(0, 12)} branch=${taskBranch}`,
     );

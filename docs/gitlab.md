@@ -47,7 +47,7 @@ With `CODING_MODE=explore` on the agent (see [Kubernetes runtime](kubernetes-run
 
 - The clone uses the system `git` over HTTPS with the instance's credential in the Git process's environment only: never in a URL, a file or a log. Hooks, credential helpers, URL rewrites and submodules are off. The project's identity and default branch come from `get_project`.
 - The agent reads the credential from the settings service, which records each read in its audit log. A deployment with `ADMIN_SECRET_TOKEN` also needs `ADMIN_CODING_SECRET_TOKEN` (see [Kubernetes runtime](kubernetes-runtime.md#coding-switches)).
-- A thread's clones belong to the GitLab instance and credential version that made them. After a reassignment or a credential change they are removed before the next run reads them, and every run first checks with `get_project` that the credential can still read each cloned project.
+- Clones last for one answer: every run starts with no checkouts and clones what it needs again, so a run never reads a clone made with another GitLab instance, an earlier credential or access that was since withdrawn.
 - The read tools load at most 2 MiB per file; larger files are refused and skipped by searches.
 - Reads stay inside the thread's checkouts; a repository link that points elsewhere can't be read.
 - Explore never changes a file, runs a command or opens a merge request. Asked to change something, the agent answers with a plan.

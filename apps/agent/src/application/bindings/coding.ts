@@ -14,8 +14,6 @@ import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retentio
 export interface CodingContext {
   storageDir: string;
   gitlabHost: string;
-  /** The pinned GitLab instance; checkouts belong to it (see createExploreBinding). */
-  binding: { instanceId: string; credentialVersion: number };
   /** Only the Git transport reads it. */
   gitlabToken: string;
   redact(text: string): string;
@@ -116,7 +114,6 @@ export function nativeCoding(options: {
       return {
         storageDir: options.storageDir,
         gitlabHost: pinned.host,
-        binding: { instanceId: pinned.instanceId, credentialVersion: pinned.credentialVersion },
         gitlabToken: secret.credential,
         redact,
         log: {

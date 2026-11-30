@@ -83,7 +83,8 @@ export async function probeGitlabService(options: {
   // Only the first pkt-line matters: `<4 hex length># service=<wire>\n`.
   const head = await readPrefix(response, 64);
   const length = /^[0-9a-f]{4}/.test(head) ? parseInt(head.slice(0, 4), 16) : NaN;
-  const line = Number.isNaN(length) || length < 5 ? '' : head.slice(4, length);
+  // The whole declared packet must be there: a short body never passes.
+  const line = length >= 5 && head.length >= length ? head.slice(4, length) : '';
   const announced = /^# service=(git-[a-z-]+)\n$/.exec(line)?.[1];
   if (announced === undefined) return { status, pass: false, reason: 'malformed advertisement' };
   if (announced !== wire)

@@ -45,32 +45,18 @@ class BoundedFilesystem extends LocalFilesystem {
 }
 
 /**
- * Checkouts belong to the GitLab instance and credential version that cloned
- * them. When the run's pinned binding differs (another instance, a rotated or
- * narrowed credential, or an older workspace without the record), the
- * checkouts are removed before the read tools see them, so a run never reads
- * a clone its own credential might not be allowed to make.
+ * Explore clones last for one run: every run starts with no checkouts, so a
+ * run never reads a clone made with another GitLab instance, an earlier
+ * credential or access the user has since lost, and an interrupted clone or
+ * a damaged record can't expose anything. Explore never edits a clone, so
+ * cloning again in a later run loses nothing.
  */
-async function claimCheckouts(
-  paths: WorkspacePaths,
-  binding: { host: string; instanceId: string; credentialVersion: number },
-): Promise<void> {
+async function resetCheckouts(paths: WorkspacePaths): Promise<void> {
   await withCheckoutsLock(paths, async () => {
-    const file = path.join(paths.root, 'binding.json');
-    const wanted = JSON.stringify(binding);
-    let current: string | null = null;
-    try {
-      current = await fs.readFile(file, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    if (current === wanted) return;
     await fs.rm(path.join(paths.root, 'checkouts.json'), { force: true });
     await fs.rm(paths.checkouts, { recursive: true, force: true });
     await fs.rm(paths.tmp, { recursive: true, force: true });
     await fs.mkdir(paths.checkouts, { recursive: true });
-    await fs.writeFile(`${file}.writing`, wanted, { mode: 0o600 });
-    await fs.rename(`${file}.writing`, file);
   });
 }
 
@@ -91,13 +77,8 @@ export async function createExploreBinding(
   if (!/^[a-f0-9]{32,64}$/.test(context.workspaceId))
     throw new Error('Trusted native workspace identity required');
   const paths = workspacePaths(context.storageDir, context.workspaceId);
-  await fs.mkdir(paths.checkouts, { recursive: true });
   markWorkspaceUsed(paths);
-  await claimCheckouts(paths, {
-    host: context.gitlabHost,
-    instanceId: context.binding.instanceId,
-    credentialVersion: context.binding.credentialVersion,
-  });
+  await resetCheckouts(paths);
   const checkouts = new CheckoutManager({
     paths,
     workspaceId: context.workspaceId,
@@ -108,7 +89,6 @@ export async function createExploreBinding(
     signal: context.signal,
     transportUrl: context.transportUrl,
   });
-  await checkouts.prune();
   const workspace = new Workspace({
     id: `coding-${context.workspaceId}`,
     filesystem: new BoundedFilesystem({

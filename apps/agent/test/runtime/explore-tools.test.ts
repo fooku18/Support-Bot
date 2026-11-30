@@ -52,19 +52,16 @@ function remote() {
   return bare;
 }
 
-/** Projects the fake GitLab serves, by path and by ID; `readable` hides the rest. */
+/** Projects the fake GitLab serves, by path and by ID. */
 const PROJECTS = [
   { id: 7, path_with_namespace: 'group/app' },
   { id: 8, path_with_namespace: 'a/b__c' },
   { id: 9, path_with_namespace: 'a__b/c' },
 ];
-let readable = new Set([7, 8, 9]);
 
 const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
   const wanted = String((validated as { project?: unknown }).project);
-  const project = PROJECTS.find(
-    (p) => readable.has(p.id) && (String(p.id) === wanted || p.path_with_namespace === wanted),
-  );
+  const project = PROJECTS.find((p) => String(p.id) === wanted || p.path_with_namespace === wanted);
   return {
     ok: project !== undefined,
     operation: validated.kind,
@@ -77,24 +74,13 @@ const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedR
   };
 };
 
-beforeEach(() => {
-  readable = new Set([7, 8, 9]);
-});
-
 type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
 
-async function binding(
-  pinned: { instanceId: string; credentialVersion: number } = {
-    instanceId: 'ti_1150000000000001',
-    credentialVersion: 1,
-  },
-  bare = remote(),
-) {
+async function binding(bare = remote()) {
   const explore = await createExploreBinding({
     transportUrl: () => `file://${bare}`,
     storageDir: path.join(root, 'store'),
     gitlabHost: '127.0.0.1',
-    binding: pinned,
     gitlabToken: 'synthetic-token',
     redact: (text) => text,
     log: createStageLogger('explore-test'),
@@ -163,41 +149,35 @@ it('runs concurrent clones of one project one at a time and keeps the clone', as
   expect(fs.readdirSync(path.join(root, 'store', 'workspaces', WORKSPACE, 'tmp'))).toEqual([]);
 });
 
-it('drops checkouts of another GitLab binding before a run reads them', async () => {
+it('starts every run with no checkouts, whatever an earlier run left', async () => {
   const bare = remote();
-  const v1 = { instanceId: 'ti_1150000000000001', credentialVersion: 1 };
-  const v2 = { instanceId: 'ti_1150000000000001', credentialVersion: 2 };
-  const other = { instanceId: 'ti_1150000000000002', credentialVersion: 2 };
-  await clone((await binding(v1, bare)).explore, 'group/app');
-  await binding(v1, bare);
+  const workspaceRoot = path.join(root, 'store', 'workspaces', WORKSPACE);
+  await clone((await binding(bare)).explore, 'group/app');
   expect(fs.readdirSync(checkoutsDir())).toEqual(['group__app']);
-  // A rotated credential.
-  await clone((await binding(v2, bare)).explore, 'group/app');
-  await binding({ ...v2, credentialVersion: 3 }, bare);
+  // An unrecorded clone (a crash after the rename), a damaged record and a
+  // staged clone: the next run sees none of them.
+  fs.mkdirSync(path.join(checkoutsDir(), 'unrecorded__clone'));
+  fs.writeFileSync(path.join(workspaceRoot, 'checkouts.json'), '{broken');
+  fs.mkdirSync(path.join(workspaceRoot, 'tmp', 'clone-group__app'), { recursive: true });
+  const next = await binding(bare);
   expect(fs.readdirSync(checkoutsDir())).toEqual([]);
-  // Another instance.
-  await clone((await binding(v2, bare)).explore, 'group/app');
-  await binding(other, bare);
-  expect(fs.readdirSync(checkoutsDir())).toEqual([]);
-  // A workspace without the binding record (older layout).
-  await clone((await binding(v1, bare)).explore, 'group/app');
-  fs.rmSync(path.join(root, 'store', 'workspaces', WORKSPACE, 'binding.json'));
-  await binding(v1, bare);
-  expect(fs.readdirSync(checkoutsDir())).toEqual([]);
-});
-
-it('drops a checkout the current credential can no longer read', async () => {
-  const bare = remote();
-  const first = await binding(undefined, bare);
-  await clone(first.explore, 'group/app');
-  await clone(first.explore, 'a/b__c');
-  readable = new Set([8]);
-  const next = await binding(undefined, bare);
-  expect(fs.readdirSync(checkoutsDir())).toEqual(['a__b__c']);
+  expect(fs.existsSync(path.join(workspaceRoot, 'checkouts.json'))).toBe(false);
+  expect(fs.existsSync(path.join(workspaceRoot, 'tmp'))).toBe(false);
   const tools = (await createWorkspaceTools(next.explore.workspace)) as Record<string, Executable>;
   await expect(
     tools.mastra_workspace_read_file!.execute({ path: 'group__app/src/pricing.ts' }, {}),
   ).rejects.toThrow();
+  // Cloning again in the new run works and is a fresh clone.
+  expect((await clone(next.explore, 'group/app')).output).toContain('cloned group/app');
+});
+
+it('removes a clone whose record cannot be written', async () => {
+  const { explore } = await binding();
+  const workspaceRoot = path.join(root, 'store', 'workspaces', WORKSPACE);
+  // A directory where the record file goes makes the record write fail.
+  fs.mkdirSync(path.join(workspaceRoot, 'checkouts.json.writing'));
+  await expect(clone(explore, 'group/app')).rejects.toThrow('could not be recorded');
+  expect(fs.readdirSync(checkoutsDir())).toEqual([]);
 });
 
 it('refuses to load a file above the read limit, in read_file and grep', async () => {

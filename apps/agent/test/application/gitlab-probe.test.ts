@@ -23,7 +23,7 @@ let instances: string[] = [ONE];
 /** How the git endpoint answers, per service. */
 let git: Record<
   string,
-  'ok' | 'forbidden' | 'redirect' | 'html' | 'other' | 'malformed' | 'buried' | 'large'
+  'ok' | 'forbidden' | 'redirect' | 'html' | 'other' | 'malformed' | 'buried' | 'large' | 'short'
 > = {};
 
 beforeAll(async () => {
@@ -92,6 +92,9 @@ beforeAll(async () => {
         const line = `# service=${advertised}\n`;
         const packet = `${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`;
         if (mode === 'malformed') res.end(`zzzz${line}`);
+        // A header declaring more than the body holds: the packet is cut short.
+        else if (mode === 'short')
+          res.end(`${(line.length + 40).toString(16).padStart(4, '0')}${line}`);
         // The service name further in, not as the first packet.
         else if (mode === 'buried') res.end(`0009junk\n${packet}`);
         // A large advertisement: the probe reads its first packet only.
@@ -163,6 +166,7 @@ it.each([
   ['other', 'HTTP 200: fail (advertisement for another service)'],
   ['malformed', 'HTTP 200: fail (malformed advertisement)'],
   ['buried', 'HTTP 200: fail (malformed advertisement)'],
+  ['short', 'HTTP 200: fail (malformed advertisement)'],
 ] as const)('fails on %s', async (mode, result) => {
   git = { 'git-receive-pack': mode };
   const { code, lines } = await probe(['--project', 'group/app', '--service', 'receive-pack']);

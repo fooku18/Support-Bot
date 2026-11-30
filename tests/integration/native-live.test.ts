@@ -9,6 +9,7 @@ import {
   assertWebFetch,
   assertExplore,
   inCodingMode,
+  inModelMode,
   validateScenario,
   resolveScenarioFixtures,
   slackClient,
@@ -2849,6 +2850,45 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     } finally {
       log.mockRestore();
       error.mockRestore();
+    }
+  });
+
+  it('keeps the coding mode when it switches and restores the model mode', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'model-coding-'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      fs.writeFileSync(path.join(dir, 'coding-mode'), 'explore\n');
+      const calls: string[] = [];
+      let failRestore = false;
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: !(failRestore && action === 'up' && model === 'gateway'), message: 'x' };
+      };
+      let state: Record<string, unknown> | undefined;
+      const run = () =>
+        inModelMode(
+          {
+            root: dir,
+            needed: 'stub',
+            values: { 'switch-mode': true },
+            deps: { testStack },
+            record: (s: never) => (state = s),
+          },
+          async () => 1,
+        );
+      await run();
+      expect(calls).toEqual(['down', 'up stub explore', 'down', 'up gateway explore']);
+      expect(state).toMatchObject({ restored: true, restoredMode: 'gateway' });
+      failRestore = true;
+      await run();
+      expect(state?.restoreByHand).toEqual([
+        `npm run test:stack:down -- --instance-dir ${dir}`,
+        `npm run test:stack:up -- --instance-dir ${dir} --model-mode gateway --coding-mode explore`,
+      ]);
+    } finally {
+      error.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
