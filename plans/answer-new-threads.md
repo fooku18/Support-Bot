@@ -39,14 +39,19 @@ never started stay quiet.
 - **Agent:** `/agents/start` with `newThread` refuses `new_threads_disabled`
   unless the message is the root and the admission configuration has the
   setting on. This is the authoritative check.
-- **Refusals stay silent:** the poster never asked, so a refused or failed
-  new thread posts no ephemeral notice. The adapter logs
-  `new thread not started reason=…` except for `new_threads_disabled`.
+- **Refusals stay silent:** the poster never asked, so a refused new thread
+  posts no ephemeral notice; the adapter logs
+  `new thread not started reason=…`. Other failures (agent down) leave the
+  Slack event unacknowledged, so Slack redelivers it.
+- **Bot follow-ups:** in a channel that answers new threads, a bot's thread
+  reply starts nothing, so an incident bot's status updates in its own
+  thread are no follow-ups.
 - **Bot-opened threads:** the trusted bot sender now lists several channels
   (`channelIds`), so one incident bot can open threads in both incident
-  channels. It stays one bot per workspace. Stored senders with the old
-  `channelId` shape must be saved again (greenfield, no migration); staging
-  has none.
+  channels. It stays one bot per workspace. The admin store reads a stored
+  sender of the old `channelId` shape as a one-channel list: without that,
+  one stored test sender refuses the whole configuration document in the
+  agent and the adapter and breaks the Workspaces page. Staging has none.
 - **Not done (YAGNI):** a decider gate for new threads, per-channel bot
   lists, an admin page toggle.
 

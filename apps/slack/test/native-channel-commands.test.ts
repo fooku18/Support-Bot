@@ -420,11 +420,21 @@ describe('native startup command routing at the Socket Mode call site', () => {
       Response.json({ error: 'new_threads_disabled' }, { status: 409 }),
     );
     await send('checkout is down', { type: 'message' });
+    expect(ack).toHaveBeenCalledTimes(3);
     responses.set('/agents/start', () => new Response('unavailable', { status: 503 }));
     await send('checkout is down', { type: 'message' });
+    expect(ack).toHaveBeenCalledTimes(3);
     expect(postEphemeral).not.toHaveBeenCalled();
     await send('<@UBOT> checkout is down', { type: 'message' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
+    const before = calls.length;
+    await send('Status: resolved', {
+      type: 'message',
+      thread_ts: '1792940000.000001',
+      bot_id: 'BINCIDENT',
+      subtype: 'bot_message',
+    });
+    expect(calls.length).toBe(before);
   });
 
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {

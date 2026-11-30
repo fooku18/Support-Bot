@@ -905,7 +905,11 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     if (section === 'replies' && kind === undefined && req.method === 'PUT') {
-      if (req.body.autoReplies === undefined && req.body.newThreads === undefined)
+      const flags = [req.body.autoReplies, req.body.newThreads];
+      if (
+        flags.every((flag) => flag === undefined) ||
+        flags.some((flag) => flag !== undefined && typeof flag !== 'boolean')
+      )
         throw new HttpError(400, 'set autoReplies or newThreads to true or false');
       const document = (
         await store.setChannelSettings(

@@ -37,7 +37,6 @@ export interface SettingsDraft {
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
-  /** "Answer new threads" (default off). */
   newThreads: boolean;
   keys: readonly string[];
   workspaceModel: string | null;

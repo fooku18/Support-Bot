@@ -1439,6 +1439,35 @@ describe('admin app', () => {
       }
     });
 
+    it('saves answer new threads through the channel API and refuses non-boolean values', async () => {
+      const replies = async (body: Record<string, unknown>): Promise<Response> =>
+        await api('/installations/T0TEAM1/channels/C0GENERAL/replies', 'PUT', {
+          ...body,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        });
+      expect((await replies({ newThreads: null })).status).toBe(400);
+      expect((await replies({})).status).toBe(400);
+      const saved = await replies({ newThreads: true });
+      expect(saved.status).toBe(200);
+      expect(((await saved.json()) as { newThreads: boolean }).newThreads).toBe(true);
+      expect(await store.listNewThreadChannels()).toEqual([
+        { teamId: 'T0TEAM1', channelId: 'C0GENERAL' },
+      ]);
+    });
+
+    it('reads a stored trusted bot sender with a single channel as a channel list', async () => {
+      await store.run(
+        'UPDATE installations SET trusted_bot_sender_json = ? WHERE team_id = ?',
+        JSON.stringify({ botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' }),
+        'T0TEAM1',
+      );
+      expect((await store.installation('T0TEAM1'))?.trustedBotSender).toEqual({
+        botId: 'B0SENDER',
+        userId: 'U0SENDER',
+        channelIds: ['C0GENERAL'],
+      });
+    });
+
     it('removes model choices with the workspace', async () => {
       await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus' });
       await channelModel('sonnet');

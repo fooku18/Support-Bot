@@ -27,9 +27,6 @@ export function nativeThreadReply(event: MentionEvent, identity: BotIdentity): M
   return unmentionedRequest(event, identity);
 }
 
-/** An unmentioned top-level message, for channels that answer every new
- * thread. The caller checks the channel setting; a mention takes the
- * app_mention path instead. */
 export function nativeNewThread(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
   if (
     event.type !== 'message' ||

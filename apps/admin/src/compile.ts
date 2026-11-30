@@ -133,7 +133,6 @@ export interface CompileRows {
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
-  /** channels with "Answer new threads" on (absent: off). */
   newThreadChannels?: Array<{ teamId: string; channelId: string }>;
 }
 

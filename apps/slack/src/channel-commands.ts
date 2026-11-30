@@ -17,7 +17,6 @@ interface Draft {
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
-  /** "Answer new threads" (default off). */
   newThreads: boolean;
   keys: string[];
   workspaceModel: string | null;

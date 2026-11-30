@@ -1077,7 +1077,6 @@ export interface ChannelToolsView {
   prompt: PromptView;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
-  /** "Answer new threads" (default off). */
   newThreads: boolean;
   tools: Array<{
     kind: ToolKind;

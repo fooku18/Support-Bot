@@ -69,7 +69,6 @@ interface ConfigDocument {
   version: number;
   hash: string;
   installations: DocumentInstallation[];
-  /** `team/channel` keys with "Answer new threads" on. */
   newThreads: Set<string>;
 }
 
@@ -128,7 +127,6 @@ export class InstallationRegistry implements InstallationLookup {
     return this.ready.get(teamId)?.installation;
   }
 
-  /** "Answer new threads" in the last applied document; the agent rechecks at admission. */
   answersNewThreads(teamId: string, channelId: string): boolean {
     return this.newThreads.has(`${teamId}/${channelId}`);
   }

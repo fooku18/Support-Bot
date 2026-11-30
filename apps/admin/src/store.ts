@@ -1302,7 +1302,6 @@ export class AdminStore {
     }));
   }
 
-  /** Channels with "Answer new threads" on. */
   async listNewThreadChannels(): Promise<Array<{ teamId: string; channelId: string }>> {
     return (
       await this.all(
@@ -1983,6 +1982,13 @@ function checkPrompt(value: unknown): string | null {
   }
 }
 
+function storedSender(value: TrustedBotSender & { channelId?: string }): TrustedBotSender {
+  const { channelId, ...sender } = value;
+  return sender.channelIds === undefined && channelId !== undefined
+    ? { ...sender, channelIds: [channelId] }
+    : sender;
+}
+
 function installationFromRow(row: Row): Installation {
   return {
     teamId: String(row.team_id),
@@ -1993,7 +1999,7 @@ function installationFromRow(row: Row): Installation {
     trustedBotSender:
       row.trusted_bot_sender_json === null
         ? null
-        : (JSON.parse(String(row.trusted_bot_sender_json)) as TrustedBotSender),
+        : storedSender(JSON.parse(String(row.trusted_bot_sender_json))),
     scopes: String(row.scopes),
     installedBy: String(row.installed_by),
     installedAt: row.installed_at === null ? null : Number(row.installed_at),
