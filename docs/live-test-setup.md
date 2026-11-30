@@ -244,12 +244,43 @@ separate value for each.
 | `ADMIN_STORE_KEY`, `ADMIN_SESSION_KEY`                                              | Two different 64-hex-character keys                                                       |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`                                            | Test app's OAuth client ID and secret                                                     |
 | `NATIVE_WEB_RUNTIME_URL`, `WEB_RUNTIME_TOKEN`, `NATIVE_WEB_NETWORK`                 | Empty unless you have a web runtime (all three or none)                                   |
+| `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY_FILE`                           | Empty, or the Gemini page reader for `web_fetch` (below); not with the web runtime        |
+| `NATIVE_WEB_FETCH_BASE_URL`                                                         | Empty calls the Gemini API; or a Gemini-compatible gateway's HTTPS base URL               |
 | `NATIVE_OBSERVABILITY_SOURCE`, `NATIVE_OBSERVABILITY_PASSWORD_FILE`                 | Empty, or see [shared telemetry](native-answer.md#shared-telemetry)                       |
 
-For direct fetch, supply the existing isolated service's base URL, its transport
-token and the existing external Docker network on which the agent can reach
-it. The service must accept authenticated `POST /fetch` requests and be able
-to fetch the scenario URL. Compose attaches the agent to that network.
+`web_fetch` needs one page transport, either the Gemini page reader or an
+isolated web runtime, never both.
+
+- **Gemini page reader** (no extra service): Google retrieves the page with
+  Gemini's URL context tool, and a Gemini Flash model answers the agent's
+  question about it ([plan](../plans/web-fetch-gemini.md)). Set
+  `NATIVE_WEB_FETCH_MODEL` to a Gemini Flash model that supports the URL
+  context tool, for example `gemini-3.5-flash`. Put one test Gemini API key
+  in `$D/secrets/web-reader` with the other secrets in step 5 (owner root,
+  group 1000, mode 0640) and set `NATIVE_WEB_FETCH_API_KEY_FILE` to that
+  path. The agent runs as UID/GID 1000 without capabilities, so the file
+  must be readable through its owner (UID 1000), its group (GID 1000) or
+  others; the tooling refuses it otherwise. A plain
+  `NATIVE_WEB_FETCH_API_KEY` in the env file is refused. Leave
+  `NATIVE_WEB_FETCH_BASE_URL` empty for `generativelanguage.googleapis.com`,
+  or set the HTTPS base URL of a gateway that serves the Gemini
+  `models/<model>:generateContent` API. In gateway mode `test:stack:up` adds
+  [`compose.web-reader.yaml`](../deploy/compose.web-reader.yaml): it mounts
+  the key into the agent only, and the egress proxy admits the reader's host
+  on port 443 from the agent's tools network. Stub mode leaves the reader
+  off.
+- **Isolated web runtime**: supply the existing service's base URL, its
+  transport token and the existing external Docker network on which the agent
+  can reach it. The service must accept authenticated `POST /fetch` requests
+  and be able to fetch the scenario URL. Compose attaches the agent to that
+  network.
+
+Either way, the agent offers `web_fetch` only in a channel with a `webFetch`
+tool instance assigned. Create one **Web fetch** instance in the settings UI
+and enable it. It has no credential or settings and no runtime probe, so it is
+ready as soon as it is enabled. With `E2E_ADMIN_TOKEN` the driver assigns it
+for `web-fetch.json` and restores the channel afterwards; without it, assign
+it yourself.
 For hosted search, enable `"webSearch":true` on the selected model's catalog
 entry and assign the ready `webSearch` instance (the managed driver does the
 assignment). These scenarios have independent prerequisites.
@@ -536,5 +567,5 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 | `answer_fixture_requires_channel_without_tools`                                  | Without `E2E_ADMIN_TOKEN`: unassign all tools from the test channel, or add the token                                                                                                 |
 | `coding_fixture_requires_publication_verification`                               | Without `E2E_ADMIN_TOKEN`: assign at least one ready tool instance to the test channel                                                                                                |
 | `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Without `E2E_ADMIN_TOKEN`: assign a ready `webSearch` / `webFetch` instance                                                                                                           |
-| `direct_fetch_transport_required`                                                | Provide the isolated fetch service and all three transport settings in step 6                                                                                                         |
+| `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                               |
 | `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                               |

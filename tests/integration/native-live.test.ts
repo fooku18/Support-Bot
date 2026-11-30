@@ -865,6 +865,45 @@ describe('native live driver', () => {
       validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], mention: 'false' }] }),
     ).toThrow();
   });
+  it('requires a page transport for web_fetch scenarios: the page reader or the web runtime', async () => {
+    const { root, env, write } = fixture();
+    const dir = root + '/artifacts/native-live';
+    fs.mkdirSync(dir, { recursive: true });
+    const latest = async () => {
+      const before = new Set(fs.readdirSync(dir));
+      const code = await main([
+        '--instance-dir',
+        root,
+        '--scenario',
+        'tests/live/scenarios/web-fetch.json',
+      ]);
+      const id = fs.readdirSync(dir).find((x) => !before.has(x))!;
+      return { code, report: JSON.parse(fs.readFileSync(`${dir}/${id}/report.json`, 'utf8')) };
+    };
+    const none = await latest();
+    expect(none.code).toBe(2);
+    expect(none.report.reason).toBe('direct_fetch_transport_required');
+    // The Gemini page reader (setup step 6) is a transport.
+    fs.writeFileSync(root + '/web-reader', 'synthetic-reader-key', { mode: 0o644 });
+    write('.env.testing', {
+      ...env,
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_API_KEY_FILE: root + '/web-reader',
+    });
+    const reader = await latest();
+    expect(reader.code, JSON.stringify(reader.report)).toBe(0);
+    expect(reader.report.outcome).toBe('configuration_valid_live_not_run');
+    // So is the isolated web runtime.
+    write('.env.testing', {
+      ...env,
+      NATIVE_WEB_RUNTIME_URL: 'http://test-web-runtime:9876',
+      WEB_RUNTIME_TOKEN: 'synthetic-web',
+      NATIVE_WEB_NETWORK: 'test-webapi',
+    });
+    const runtime = await latest();
+    expect(runtime.code, JSON.stringify(runtime.report)).toBe(0);
+    expect(runtime.report.outcome).toBe('configuration_valid_live_not_run');
+  });
   it('gates scenarios by the instance model mode and records it in the report', async () => {
     const { root, setMode } = fixture();
     const stubScenario = { ...scenario, model: 'stub' };

@@ -268,7 +268,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                               | Explore: a clone and a read in the thread's workspace        |
 | `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                              | The model picks each read-only service tool                  |
 | `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true` | Hosted search within the selected provider                   |
-| `web-fetch.json`         | `webFetch`                                    | Reachable isolated fetch runtime, its token and external network (setup step 6)          | Direct page fetch                                            |
+| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6           | Direct page fetch                                            |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.

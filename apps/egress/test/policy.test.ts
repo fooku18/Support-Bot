@@ -142,6 +142,62 @@ describe('policyFromEnv', () => {
   });
 });
 
+describe('the Gemini page reader', () => {
+  const reader = 'generativelanguage.googleapis.com';
+  const agent = '172.30.21.9'; // the agent tunnels from the tools network (egress-tools)
+
+  it('admits its default API host from the tools network only while it is configured', () => {
+    const off = policy();
+    expect(off.toolsHosts.has(reader)).toBe(false);
+    expect(decide(off, sourceOf(off, agent), reader, 443)).toEqual({
+      allow: false,
+      reason: 'host',
+    });
+
+    const on = policy({ NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash' });
+    expect(sourceOf(on, agent)).toBe('tools');
+    expect(decide(on, 'tools', reader, 443)).toEqual({ allow: true, mode: 'pinned' });
+    expect(decide(on, 'tools', reader, 80)).toEqual({ allow: false, reason: 'port' });
+    // The private-address refusal for model endpoints covers it too.
+    expect(on.modelHosts.has(reader)).toBe(true);
+    expect(on.problems).toEqual(policy().problems);
+  });
+
+  it('never admits it from the frontend network (adapter, settings service)', () => {
+    const on = policy({ NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash' });
+    expect(on.frontendHosts.has(reader)).toBe(false);
+    expect(decide(on, 'frontend', reader, 443)).toEqual({ allow: false, reason: 'host' });
+  });
+
+  it('admits the host of a configured base URL instead of the default', () => {
+    const p = policy({
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_BASE_URL: 'https://Reader.Gateway.example.org/gemini/v1beta',
+    });
+    expect(decide(p, 'tools', 'reader.gateway.example.org', 443)).toEqual({
+      allow: true,
+      mode: 'pinned',
+    });
+    expect(p.toolsHosts.has(reader)).toBe(false);
+    expect(p.frontendHosts.has('reader.gateway.example.org')).toBe(false);
+  });
+
+  it('admits nothing for a base URL without a model, an http URL, or in stub mode', () => {
+    const baseOnly = policy({ NATIVE_WEB_FETCH_BASE_URL: 'https://reader.example.org/v1beta' });
+    expect(baseOnly.toolsHosts.has('reader.example.org')).toBe(false);
+    const plain = policy({
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_BASE_URL: 'http://reader.example.org/v1beta',
+    });
+    expect(plain.toolsHosts.has('reader.example.org')).toBe(false);
+    expect(plain.problems).toContain(
+      'NATIVE_WEB_FETCH_BASE_URL: not an https URL; its host is not admitted',
+    );
+    const stub = policy({ NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash', NATIVE_MODEL_STUB: '1' });
+    expect(stub.toolsHosts.has(reader)).toBe(false);
+  });
+});
+
 describe('sourceOf', () => {
   it('maps client addresses to the instance networks', () => {
     const p = policy();

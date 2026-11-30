@@ -1,0 +1,19 @@
+# Optional Gemini page reader for web_fetch (gateway mode only). Google
+# retrieves the page; the agent sends one request per page to the reader's
+# API through the egress proxy, which admits that one host for the agent's
+# network only while the reader is configured.
+services:
+  native-answer:
+    environment:
+      NATIVE_WEB_FETCH_MODEL: ${NATIVE_WEB_FETCH_MODEL:?page reader model required}
+      # Empty selects the reader's default Gemini API endpoint.
+      NATIVE_WEB_FETCH_BASE_URL: ${NATIVE_WEB_FETCH_BASE_URL:-}
+      NATIVE_WEB_FETCH_API_KEY_FILE: /run/secrets/native_web_fetch_api_key
+    secrets: [native_web_fetch_api_key]
+  egress:
+    environment:
+      NATIVE_WEB_FETCH_MODEL: ${NATIVE_WEB_FETCH_MODEL:?page reader model required}
+      NATIVE_WEB_FETCH_BASE_URL: ${NATIVE_WEB_FETCH_BASE_URL:-}
+secrets:
+  native_web_fetch_api_key:
+    file: ${NATIVE_WEB_FETCH_API_KEY_FILE:?page reader key file required}

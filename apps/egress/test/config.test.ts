@@ -32,6 +32,17 @@ describe('egressConfigFromEnv', () => {
     expect(config({ EGRESS_PROXY_PORT: '8080' }).port).toBe(8080);
   });
 
+  it('keeps the sandbox allowlist free of the page reader host', () => {
+    const c = config({
+      ...SANDBOX,
+      NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+      NATIVE_WEB_FETCH_BASE_URL: 'https://reader.example.org/v1beta',
+    });
+    if (c.mode !== 'sandbox') throw new Error('unreachable');
+    for (const host of ['generativelanguage.googleapis.com', 'reader.example.org'])
+      expect(decideSandbox(c.policy, host, 443)).toEqual({ allow: false, reason: 'host' });
+  });
+
   it('builds the sandbox allowlist from both lists on the default port 3128', () => {
     const c = config(SANDBOX);
     expect(c.mode).toBe('sandbox');

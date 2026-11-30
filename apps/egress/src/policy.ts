@@ -6,7 +6,8 @@
  * retired host firewall pinned.
  *
  *   frontend: Slack, the operations webhook and reply decider hosts, extra hosts (443)
- *   tools:    the frontend set plus model endpoints, GitLab hosts, api.atlassian.com (when a
+ *   tools:    the frontend set plus model endpoints (and the Gemini page reader's API host
+ *             when NATIVE_WEB_FETCH_MODEL is set), GitLab hosts, api.atlassian.com (when a
  *             site is admitted), mcp.<site> per Datadog site, api.cloudflare.com
  *             (when admitted), api.optimizely.com (the read-only Optimizely tool) and the
  *             executor's package registries (443)
@@ -28,6 +29,8 @@ export const SLACK_HOSTS = [
 ] as const;
 
 const OPTIMIZELY_API_HOST = 'api.optimizely.com';
+/** The agent's web reader default (apps/agent/src/integrations/web/gemini-reader.ts). */
+const WEB_READER_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 export const DEFAULT_REGISTRY_HOSTS = [
   'registry.npmjs.org',
@@ -147,6 +150,16 @@ export function policyFromEnv(get: PolicyEnv): Policy {
       }
     } catch (error) {
       if (error instanceof Error) problems.push(error.message);
+    }
+  }
+  // The page reader is a model endpoint of the agent, which tunnels from the
+  // tools network (egress-tools), like its answering model.
+  if ((get('NATIVE_WEB_FETCH_MODEL') ?? '').trim() && get('NATIVE_MODEL_STUB') !== '1') {
+    const base = (get('NATIVE_WEB_FETCH_BASE_URL') ?? '').trim() || WEB_READER_DEFAULT_BASE_URL;
+    const reader = urlHost(base, 'NATIVE_WEB_FETCH_BASE_URL', problems);
+    if (reader !== null) {
+      tools.add(reader);
+      modelHosts.add(reader);
     }
   }
   for (const host of list(get('GITLAB_HOSTS'))) {

@@ -1,5 +1,6 @@
 /** Native deployment authority. No legacy runtime or store fallback. */
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +49,60 @@ const PROVIDER_FILE = {
   openai: 'NATIVE_OPENAI_API_KEY_FILE',
   vertex: 'NATIVE_VERTEX_CREDENTIALS_FILE',
 };
+
+/** The native-answer image's user (`USER node` in deploy/Dockerfile). It holds
+ * no DAC_OVERRIDE, and Compose secrets keep their host owner and mode. */
+const AGENT_UID = 1000,
+  AGENT_GID = 1000;
+function readableByAgent(file) {
+  const secret = fs.statSync(file);
+  const readBit = secret.uid === AGENT_UID ? 0o400 : secret.gid === AGENT_GID ? 0o040 : 0o004;
+  return (secret.mode & readBit) !== 0;
+}
+const WEB_RUNTIME_KEYS = ['NATIVE_WEB_RUNTIME_URL', 'WEB_RUNTIME_TOKEN', 'NATIVE_WEB_NETWORK'];
+const WEB_READER_KEYS = [
+  'NATIVE_WEB_FETCH_MODEL',
+  'NATIVE_WEB_FETCH_API_KEY_FILE',
+  'NATIVE_WEB_FETCH_BASE_URL',
+];
+/** Validates the Gemini page reader settings (the agent's webReaderFromEnv
+ * rules); true when the reader overlay applies. */
+function webReader(env, { webRuntime, modelMode }) {
+  // Keys come from files only: the plain key would sit in the env file.
+  if ('NATIVE_WEB_FETCH_API_KEY' in env)
+    throw new Error('NATIVE_WEB_FETCH_API_KEY is forbidden; use NATIVE_WEB_FETCH_API_KEY_FILE');
+  if (!WEB_READER_KEYS.some((key) => env[key]?.trim())) return false;
+  if (webRuntime)
+    throw new Error('configure either NATIVE_WEB_FETCH_* or the web runtime, not both');
+  for (const key of WEB_READER_KEYS) {
+    if (key === 'NATIVE_WEB_FETCH_BASE_URL' && !env[key]?.trim()) continue;
+    if (!env[key]?.trim() || /<operator:|placeholder/i.test(env[key]))
+      throw new Error(`${key} is required for the page reader`);
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(env.NATIVE_WEB_FETCH_MODEL.trim()))
+    throw new Error('NATIVE_WEB_FETCH_MODEL must name a Gemini model');
+  if (env.NATIVE_WEB_FETCH_BASE_URL?.trim()) {
+    const base = URL.parse(env.NATIVE_WEB_FETCH_BASE_URL.trim());
+    if (
+      !base ||
+      base.protocol !== 'https:' ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash ||
+      !base.hostname.includes('.') ||
+      isIP(base.hostname)
+    )
+      throw new Error('NATIVE_WEB_FETCH_BASE_URL must name an HTTPS API');
+  }
+  if (modelMode === 'stub') return false;
+  const file = env.NATIVE_WEB_FETCH_API_KEY_FILE;
+  if (!path.isAbsolute(file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+    throw new Error('NATIVE_WEB_FETCH_API_KEY_FILE must name an existing secret file');
+  if (!readableByAgent(file))
+    throw new Error('page reader key is unreadable by the selected container user');
+  return true;
+}
 
 /** Validate a deployment and select the execution service's secret overlays. */
 export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } = {}) {
@@ -110,18 +165,16 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
       fs.realpathSync(file) === fs.realpathSync(env.NATIVE_RUNTIME_PASSWORD_FILE)
     )
       throw new Error('separate NATIVE_OBSERVABILITY_PASSWORD_FILE required');
-    // The application runs as root with DAC_OVERRIDE dropped.
-    const secret = fs.statSync(file);
-    const uid = 0;
-    const readBit = secret.uid === uid ? 0o400 : secret.gid === uid ? 0o040 : 0o004;
-    if (!(secret.mode & readBit))
+    if (!readableByAgent(file))
       throw new Error('telemetry secret is unreadable by the selected container user');
   }
-  if ([env.NATIVE_WEB_RUNTIME_URL, env.WEB_RUNTIME_TOKEN, env.NATIVE_WEB_NETWORK].some(Boolean)) {
-    for (const key of ['NATIVE_WEB_RUNTIME_URL', 'WEB_RUNTIME_TOKEN', 'NATIVE_WEB_NETWORK'])
+  const webRuntime = WEB_RUNTIME_KEYS.some((key) => env[key]?.trim());
+  if (webRuntime) {
+    for (const key of WEB_RUNTIME_KEYS)
       if (!env[key]?.trim() || /<operator:|placeholder/i.test(env[key]))
         throw new Error(`${key} is required for direct web fetch`);
   }
+  const reader = webReader(env, { webRuntime, modelMode });
   for (const key of [
     'ADMIN_PUBLIC_URL',
     ...(env.NATIVE_WEB_RUNTIME_URL ? ['NATIVE_WEB_RUNTIME_URL'] : []),
@@ -178,6 +231,9 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
       // The test stack's coding mode comes from the command, never the env file.
       ...(codingMode !== 'off' ? { NATIVE_TEST_CODING_MODE: codingMode } : {}),
     },
+    // How web_fetch reaches pages: the isolated web runtime, the Gemini page
+    // reader (gateway mode only: stub mode mounts no model credentials), or none.
+    webFetch: webRuntime ? 'runtime' : reader ? 'reader' : null,
     project: env.COMPOSE_PROJECT_NAME,
     modelMode,
     codingMode,
@@ -221,9 +277,8 @@ export function compose(d, args) {
         '-f',
         path.join(repo, `deploy/compose.model-${connection}.yaml`),
       ]),
-      ...(d.env.NATIVE_WEB_RUNTIME_URL
-        ? ['-f', path.join(repo, 'deploy/compose.web-fetch.yaml')]
-        : []),
+      ...(d.webFetch === 'runtime' ? ['-f', path.join(repo, 'deploy/compose.web-fetch.yaml')] : []),
+      ...(d.webFetch === 'reader' ? ['-f', path.join(repo, 'deploy/compose.web-reader.yaml')] : []),
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native'
         ? ['-f', path.join(repo, 'deploy/compose.observability.yaml')]
         : []),

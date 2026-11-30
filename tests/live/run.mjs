@@ -2025,7 +2025,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (stub) report.acceptance = 'deterministic, not live acceptance';
     if (stub && scenario.model !== 'stub') fail('gateway_mode_required');
     if (!stub && scenario.model === 'stub') fail('stub_mode_required');
-    if (scenario.steps.some((s) => s.webFetch) && !d.env.NATIVE_WEB_RUNTIME_URL)
+    // web_fetch needs a page transport: the isolated web runtime or the page reader.
+    if (scenario.steps.some((s) => s.webFetch) && !d.webFetch)
       fail('direct_fetch_transport_required');
     if (!values.run) {
       report.outcome = 'configuration_valid_live_not_run';

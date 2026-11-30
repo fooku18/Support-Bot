@@ -186,6 +186,184 @@ describe('native deployment conversion', () => {
     expect(c.services['native-answer'].networks).toEqual({ webapi: {} });
     expect(c.networks.webapi.external).toBe(true);
   });
+  it('selects the page reader overlay only with the reader and in gateway mode', () => {
+    const overlay = path.join(repo, 'deploy/compose.web-reader.yaml');
+    const composeArgs = (f: ReturnType<typeof fixture>) =>
+      f.calls().filter((c) => c.args[0] === 'compose');
+    const off = fixture();
+    expect(off.run('test-stack.mjs', ['ps', '--instance-dir', off.dir]).status).toBe(0);
+    expect(composeArgs(off).some((c) => c.args.includes(overlay))).toBe(false);
+
+    const f = fixture();
+    f.env.NATIVE_WEB_FETCH_MODEL = 'gemini-test-flash';
+    f.env.NATIVE_WEB_FETCH_API_KEY_FILE = path.join(f.dir, 'web-reader');
+    f.env.NATIVE_WEB_FETCH_BASE_URL = '';
+    fs.writeFileSync(f.env.NATIVE_WEB_FETCH_API_KEY_FILE, 'synthetic-reader-key', { mode: 0o644 });
+    f.save();
+    const result = f.run('test-stack.mjs', ['ps', '--instance-dir', f.dir]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(composeArgs(f).length).toBeGreaterThan(0);
+    expect(composeArgs(f).every((c) => c.args.includes(overlay))).toBe(true);
+    expect(
+      composeArgs(f).some((c) => c.args.includes(path.join(repo, 'deploy/compose.web-fetch.yaml'))),
+    ).toBe(false);
+    expect(deployment(path.join(f.dir, '.env.testing')).webFetch).toBe('reader');
+    // Stub mode mounts no model credentials: no reader, and no key file check.
+    expect(deployment(path.join(f.dir, '.env.testing'), { modelMode: 'stub' }).webFetch).toBeNull();
+    fs.rmSync(f.env.NATIVE_WEB_FETCH_API_KEY_FILE);
+    expect(() => deployment(path.join(f.dir, '.env.testing'), { modelMode: 'stub' })).not.toThrow();
+
+    // The key reaches the agent only, as a Compose secret from the host path;
+    // the egress proxy gets the model and base URL to admit the reader's host.
+    const c = parse(fs.readFileSync(overlay, 'utf8'));
+    expect(Object.keys(c.services).sort()).toEqual(['egress', 'native-answer']);
+    expect(c.services['native-answer'].environment).toEqual({
+      NATIVE_WEB_FETCH_MODEL: '${NATIVE_WEB_FETCH_MODEL:?page reader model required}',
+      NATIVE_WEB_FETCH_BASE_URL: '${NATIVE_WEB_FETCH_BASE_URL:-}',
+      NATIVE_WEB_FETCH_API_KEY_FILE: '/run/secrets/native_web_fetch_api_key',
+    });
+    expect(c.services['native-answer'].secrets).toEqual(['native_web_fetch_api_key']);
+    expect(c.secrets).toEqual({
+      native_web_fetch_api_key: {
+        file: '${NATIVE_WEB_FETCH_API_KEY_FILE:?page reader key file required}',
+      },
+    });
+    expect(c.services.egress.environment).toEqual({
+      NATIVE_WEB_FETCH_MODEL: '${NATIVE_WEB_FETCH_MODEL:?page reader model required}',
+      NATIVE_WEB_FETCH_BASE_URL: '${NATIVE_WEB_FETCH_BASE_URL:-}',
+    });
+    expect(c.services.egress.secrets).toBeUndefined();
+    const base = parse(fs.readFileSync(path.join(repo, 'deploy/compose.yaml'), 'utf8'));
+    for (const service of Object.values<{ environment?: object }>(base.services))
+      expect(Object.keys(service.environment ?? {}).join(' ')).not.toMatch(/NATIVE_WEB_FETCH_/);
+  });
+
+  it('refuses incomplete, plain-key, placeholder and mixed page reader settings before Docker', () => {
+    const cases: Array<[Record<string, string>, string]> = [
+      [
+        { NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash' },
+        'NATIVE_WEB_FETCH_API_KEY_FILE is required',
+      ],
+      [{ NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY' }, 'NATIVE_WEB_FETCH_MODEL is required'],
+      [
+        { NATIVE_WEB_FETCH_BASE_URL: 'https://reader.example.org/v1beta' },
+        'NATIVE_WEB_FETCH_MODEL is required',
+      ],
+      [
+        { NATIVE_WEB_FETCH_MODEL: '<operator: model>', NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY' },
+        'NATIVE_WEB_FETCH_MODEL is required',
+      ],
+      [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+          NATIVE_WEB_FETCH_BASE_URL: '<operator: gateway>',
+        },
+        'NATIVE_WEB_FETCH_BASE_URL is required',
+      ],
+      [{ NATIVE_WEB_FETCH_API_KEY: 'synthetic' }, 'NATIVE_WEB_FETCH_API_KEY is forbidden'],
+      [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+          NATIVE_WEB_FETCH_API_KEY: 'synthetic',
+        },
+        'NATIVE_WEB_FETCH_API_KEY is forbidden',
+      ],
+      [
+        { NATIVE_WEB_FETCH_MODEL: 'gemini test', NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY' },
+        'NATIVE_WEB_FETCH_MODEL must name a Gemini model',
+      ],
+      ...[
+        'http://reader.example.org/v1beta',
+        'https://user:pw@reader.example.org/v1beta',
+        'https://reader/v1beta',
+        'https://192.0.2.1/v1beta',
+        'https://reader.example.org/v1beta?key=x',
+      ].map((url): [Record<string, string>, string] => [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+          NATIVE_WEB_FETCH_BASE_URL: url,
+        },
+        'NATIVE_WEB_FETCH_BASE_URL must name an HTTPS API',
+      ]),
+      [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'relative/key',
+        },
+        'NATIVE_WEB_FETCH_API_KEY_FILE must name an existing secret file',
+      ],
+      [
+        { NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash', NATIVE_WEB_FETCH_API_KEY_FILE: 'MISSING' },
+        'NATIVE_WEB_FETCH_API_KEY_FILE must name an existing secret file',
+      ],
+      [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+          NATIVE_WEB_RUNTIME_URL: 'http://test-web-runtime:9876',
+          WEB_RUNTIME_TOKEN: 'synthetic-test-web',
+          NATIVE_WEB_NETWORK: 'test-webapi',
+        },
+        'configure either NATIVE_WEB_FETCH_* or the web runtime, not both',
+      ],
+      [
+        {
+          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
+          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
+          NATIVE_WEB_NETWORK: 'test-webapi',
+        },
+        'is required for direct web fetch',
+      ],
+    ];
+    for (const [settings, message] of cases) {
+      const f = fixture();
+      const key = path.join(f.dir, 'web-reader');
+      fs.writeFileSync(key, 'synthetic-reader-key', { mode: 0o644 });
+      for (const [name, value] of Object.entries(settings))
+        f.env[name] = value.replace(/^KEY$/, key).replace(/^MISSING$/, key + '-missing');
+      f.save();
+      expect(() => deployment(path.join(f.dir, '.env.testing')), message).toThrow(message);
+      const r = f.run('test-stack.mjs', ['ps', '--instance-dir', f.dir]);
+      expect(r.status, message).toBe(2);
+      expect(f.calls()).toEqual([]);
+    }
+  });
+
+  it('refuses a page reader key the agent image user (UID/GID 1000) cannot read', () => {
+    const f = fixture();
+    const key = path.join(f.dir, 'web-reader');
+    fs.writeFileSync(key, 'synthetic-reader-key');
+    f.env.NATIVE_WEB_FETCH_MODEL = 'gemini-test-flash';
+    f.env.NATIVE_WEB_FETCH_API_KEY_FILE = key;
+    f.save();
+    const stat = fs.statSync.bind(fs);
+    const metadata = { uid: 0, gid: 0, mode: 0o100640 };
+    const spy = vi.spyOn(fs, 'statSync').mockImplementation(((
+      file: fs.PathLike,
+      options?: object,
+    ) => {
+      const value = stat(file, options);
+      return String(file) === key ? Object.assign(value!, metadata) : value;
+    }) as typeof fs.statSync);
+    const check = () => deployment(path.join(f.dir, '.env.testing'));
+    try {
+      // Root-owned without group 1000: the image user falls to the other bits.
+      expect(check).toThrow('page reader key is unreadable by the selected container user');
+      Object.assign(metadata, { uid: 1000, gid: 1000, mode: 0o100040 });
+      expect(check).toThrow('page reader key is unreadable');
+      // The instance's secrets folder convention: root:1000, mode 0640.
+      Object.assign(metadata, { uid: 0, gid: 1000, mode: 0o100640 });
+      expect(check().webFetch).toBe('reader');
+      Object.assign(metadata, { uid: 1000, gid: 0, mode: 0o100400 });
+      expect(check().webFetch).toBe('reader');
+      expect(f.calls()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
   it('validates subnets, the settings store and the public settings origin before Docker', () => {
     for (const [key, value] of [
       ['NATIVE_TOOLS_SUBNET', '172.30.10.0/24'],
@@ -441,6 +619,11 @@ describe('native deployment conversion', () => {
     }) as typeof fs.statSync);
     try {
       f.save();
+      expect(() => deployment(path.join(f.dir, '.env.testing'))).toThrow(
+        'telemetry secret is unreadable by the selected container user',
+      );
+      // The image runs as UID/GID 1000, not root: a root-only file is unreadable.
+      Object.assign(metadata, { uid: 0, gid: 0, mode: 0o100600 });
       expect(() => deployment(path.join(f.dir, '.env.testing'))).toThrow(
         'telemetry secret is unreadable by the selected container user',
       );
