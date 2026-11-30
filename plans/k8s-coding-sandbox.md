@@ -577,8 +577,9 @@ A Node HTTP server, PID 1 of the sandbox image:
     with its system packages, at the version `playwright-core` pins;
   - the daemon bundle, the sentinel tar (built without Docker) and tini as
     PID 1;
-  - `/tmp` as a link to `/workspace/.tmp` on the claim (gVisor keeps other
-    writes in memory); `SANDBOX_RUNC_COMPAT=1` lets it run nested
+  - `TMPDIR=/workspace/.tmp` on the claim for commands; `/tmp` stays a
+    plain directory, because runsc mounts its own tmpfs there (the first
+    gVisor qualification refused a `/tmp` link); `SANDBOX_RUNC_COMPAT=1` lets it run nested
     containers under runc (contract test, Compose test host).
     Details: [the sandbox docs](../docs/sandbox.md#the-sandbox-image).
 - **Publishing:** `publish-runtime-image.yml` builds and qualifies **both**
@@ -629,8 +630,9 @@ The deployment repo owns the template. Its shape:
 - **Storage:**
   - The per-workspace claim (`pvc.yaml`, 20Gi in the reference deployment)
     is mounted as the volume `workspace` at `/workspace`. It holds the
-    working copy, the Docker data root and `/tmp` (the image links `/tmp`
-    to `/workspace/.tmp`; the template mounts nothing at `/tmp`), and
+    working copy, the Docker data root and the commands' `TMPDIR`
+    (`/workspace/.tmp`; a template may mount a small disk-backed `emptyDir`
+    at `/tmp` for tools that hard-code it), and
     survives suspend and resume.
   - The template must not use an `ephemeral` volume; the agent refuses it.
   - Ephemeral-storage requests stay small (about 1Gi), for logs and the

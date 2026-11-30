@@ -455,7 +455,7 @@ async function main(): Promise<void> {
        if command -v ssh || ls /usr/bin/ssh* /usr/lib/openssh 2>/dev/null; then echo 'an ssh client'; exit 1; fi
        test "$(id -u sandbox):$(id -g sandbox)" = 1000:1000
        test -s /usr/local/share/sandbox/sentinel.tar
-       test "$(readlink /tmp)" = /workspace/.tmp
+       test -d /tmp && test ! -L /tmp
        ls /ms-playwright | grep -q '^chromium_headless_shell-'
        if ls -d /ms-playwright/chromium-* /ms-playwright/firefox* /ms-playwright/webkit* 2>/dev/null; then exit 1; fi
        dpkg -s libatomic1 >/dev/null
@@ -556,8 +556,12 @@ async function main(): Promise<void> {
       'proxy',
     );
     equal(await sh(client, 'echo "${HTTPS_PROXY:-none}"', { noProxy: true }), 'none', 'noProxy');
-    // /tmp is the volume's .tmp, owned by uid 1000.
-    await sh(client, 'touch /tmp/contract && test -e /workspace/.tmp/contract');
+    // TMPDIR is the volume's .tmp, owned by uid 1000 (/tmp itself is the
+    // runtime's: gVisor mounts a tmpfs there).
+    await sh(
+      client,
+      'touch "$TMPDIR/contract" && test -e /workspace/.tmp/contract && test "$(stat -c %u /workspace/.tmp)" = 1000',
+    );
     return node;
   });
 

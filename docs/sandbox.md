@@ -67,12 +67,12 @@ build argument `REVISION`; `unknown` for a local build).
   `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. The system `ffmpeg` converts a
   recording to H.264 MP4.
 - **`/tmp`:** under gVisor a write outside a volume counts against the pod's
-  memory. `/tmp` is a link to `/workspace/.tmp` on the claim, which the
-  daemon empties and hands to uid 1000 on every start (commands also get
-  `TMPDIR=/workspace/.tmp`). The pod template must not mount anything at
-  `/tmp`: a mount there would land on that directory and fail the daemon's
-  start. Without a volume at `/workspace` the link dangles; one-off
-  containers of the image must not use `/tmp`.
+  memory, and runsc mounts its own tmpfs at `/tmp` unless the pod mounts a
+  volume there, so `/tmp` stays a plain directory in the image. Commands get
+  `TMPDIR=/workspace/.tmp` on the claim, which the daemon empties and hands
+  to uid 1000 on every start. Tools that hard-code `/tmp` write to memory; a
+  template may mount a small disk-backed `emptyDir` at `/tmp` to avoid
+  that.
 - **Sentinel:** `/usr/local/share/sandbox/sentinel.tar`, a static C program
   ([`deploy/sandbox/sentinel.c`](../deploy/sandbox/sentinel.c)) packed as a
   `docker save` archive without Docker
@@ -118,12 +118,12 @@ internet). The health check must report `--revision` (default: the build's
 revision, or the image's revision label). The checks:
 
 1. the image's contents: no ssh client, uid and gid 1000, the tools and
-   versions above, Chromium only, the sentinel tar, the `/tmp` link;
+   versions above, Chromium only, the sentinel tar, a plain `/tmp` directory;
 2. the daemon listens only after `dockerd`; health (protocol and revision);
    401 without or with a wrong token;
 3. `exec`: Node 26, uid 1000, the fixed environment (the shim first in
-   `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `/tmp` on
-   the volume;
+   `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `TMPDIR`
+   on the volume;
 4. upload, files owned by uid 1000, a clean `git status`, then an edit, a
    deletion and an ignored file reported as changes;
 5. a background process: its port, its log, its stop;

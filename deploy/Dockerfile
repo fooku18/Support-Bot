@@ -327,9 +327,8 @@ RUN set -eux; \
 COPY --from=sandbox-sentinel /sentinel.tar /usr/local/share/sandbox/sentinel.tar
 COPY --from=sandbox-build /build/apps/sandbox/dist/main.js ./apps/sandbox/dist/main.js
 COPY --chmod=755 deploy/sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint
-# /tmp is memory under gVisor: it links to the workspace volume's .tmp, which
-# the daemon recreates (owned by uid 1000, empty) on every start, before any
-# other process runs. The pod template must not mount anything at /tmp.
+# /tmp stays a plain directory: gVisor mounts its own tmpfs there unless the
+# pod mounts a volume at /tmp. Commands get TMPDIR=/workspace/.tmp on the claim.
 RUN set -eux; \
     if command -v ssh; then exit 1; fi; \
     test "$(id -u sandbox):$(id -g sandbox)" = 1000:1000; \
@@ -337,8 +336,7 @@ RUN set -eux; \
     docker --version; docker compose version; docker buildx version; dockerd --version; \
     containerd --version; tini --version; ip -V; umount --version; \
     ffmpeg -hide_banner -encoders | grep -q libx264; \
-    rm -rf /tmp; \
-    ln -s /workspace/.tmp /tmp
+    test -d /tmp && test ! -L /tmp
 ENV NODE_ENV=production
 EXPOSE 8080
 # The source commit (empty for a local build: `unknown`), reported by
