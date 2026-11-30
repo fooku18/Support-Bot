@@ -203,3 +203,67 @@ export function decide(policy: Policy, source: Source, hostRaw: string, port: nu
       return { allow: false, reason: 'unknown-source' };
   }
 }
+
+/*
+ * Sandbox mode (EGRESS_MODE=sandbox): the proxy in front of the coding
+ * sandboxes on Kubernetes. Every client gets the same allowlist; a
+ * NetworkPolicy, not the client's subnet, decides who may reach the proxy.
+ * The allowlist is the union of two lists, and each decision names the list
+ * that admitted the host:
+ *
+ *   build:   EXECUTOR_EGRESS_HOSTS, the hosts builds fetch from (registries)
+ *   runtime: EXECUTOR_EGRESS_RUNTIME_HOSTS, the hosts running apps need
+ *
+ * Port 443 only. A host on both lists is reported as `build`.
+ */
+
+export type SandboxList = 'build' | 'runtime';
+
+export interface SandboxPolicy {
+  mode: 'sandbox';
+  /** Admitted host name to the list that admitted it. */
+  hosts: ReadonlyMap<string, SandboxList>;
+}
+
+export type SandboxDecision =
+  { allow: true; list: SandboxList } | { allow: false; reason: 'port' | 'host' | 'malformed' };
+
+const SANDBOX_LISTS: ReadonlyArray<[SandboxList, string]> = [
+  ['build', 'EXECUTOR_EGRESS_HOSTS'],
+  ['runtime', 'EXECUTOR_EGRESS_RUNTIME_HOSTS'],
+];
+
+/** Quotes a refused entry only when it cannot carry anything but host-like characters. */
+function describeEntry(entry: string, index: number): string {
+  return /^[a-z0-9._*-]{1,253}$/.test(entry) ? `"${entry}"` : `entry ${index + 1}`;
+}
+
+/** The sandbox allowlist; throws (startup refuses) on an invalid host or an empty union. */
+export function sandboxPolicyFromEnv(get: PolicyEnv): SandboxPolicy {
+  const hosts = new Map<string, SandboxList>();
+  for (const [name, variable] of SANDBOX_LISTS) {
+    list(get(variable)).forEach((host, index) => {
+      if (!isHostName(host))
+        throw new Error(`${variable}: ${describeEntry(host, index)} is not a host name`);
+      if (!hosts.has(host)) hosts.set(host, name);
+    });
+  }
+  if (hosts.size === 0)
+    throw new Error(
+      'EGRESS_MODE=sandbox needs at least one host in EXECUTOR_EGRESS_HOSTS or EXECUTOR_EGRESS_RUNTIME_HOSTS',
+    );
+  return { mode: 'sandbox', hosts };
+}
+
+/** The sandbox decision for one CONNECT target before resolution. */
+export function decideSandbox(
+  policy: SandboxPolicy,
+  hostRaw: string,
+  port: number,
+): SandboxDecision {
+  const host = normalizeHost(hostRaw);
+  if (!isHostName(host)) return { allow: false, reason: 'malformed' };
+  if (port !== 443) return { allow: false, reason: 'port' };
+  const matched = policy.hosts.get(host);
+  return matched === undefined ? { allow: false, reason: 'host' } : { allow: true, list: matched };
+}

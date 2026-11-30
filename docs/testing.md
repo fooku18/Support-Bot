@@ -321,7 +321,7 @@ that the PostgreSQL socket path is too long.
 | `application` | `discovery`, plus admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                     | PostgreSQL image                                   | 30 s     |      80 |
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                             | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      19 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, the egress sandbox mode, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                    | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      22 |
 
 `discovery` and `application` bundle
 [`durable-answer-vertical.ts`](../tests/integration/mastra/durable-answer-vertical.ts)
@@ -372,7 +372,7 @@ on the host. PostgreSQL uses the deployed HBA file.
 
 `tools` bundles
 [`native-tools-vertical.ts`](../tests/integration/mastra/native-tools-vertical.ts)
-and runs four containers on two internal Docker networks, with the Compose
+and runs five containers on two internal Docker networks, with the Compose
 service's user, capabilities and security options where they are product
 services:
 
@@ -380,6 +380,9 @@ services:
   admit one GitLab host the proxy does not (`gitlab-unapproved.example.com`).
 - **`egress`** (the image as built) on the tools network as `egress-tools`
   and on the outbound network, with the tools policy for the tools subnet.
+- **`egress` in sandbox mode** (the same image) as `egress-sandbox` on both
+  networks, with `EGRESS_MODE=sandbox`, the build host
+  `gitlab.example.com` and the runtime host `api.optimizely.com`.
 - **Upstream**: one fake HTTPS server on the outbound network, with the
   network aliases `gitlab.example.com`, `gitlab-unapproved.example.com`,
   `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com` and
@@ -415,6 +418,10 @@ The checks:
    only their product's paths).
 5. The proxy answers `CONNECT` with 403 for the unapproved GitLab host and
    `example.org` from the tools network, and its log records each denial.
+   The sandbox-mode proxy tunnels to its build and its runtime host (a
+   verified TLS handshake with the upstream at a private address), answers
+   403 naming the target for the unapproved GitLab host and for port 80, and
+   its log names the list of each admitted host.
 6. A foreign workspace, an unknown and a blocked instance are refused before
    any request.
 7. A Datadog write tool (left out of the pinned catalog), an Atlassian write

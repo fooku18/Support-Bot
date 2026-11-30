@@ -581,12 +581,16 @@ The deployment repo owns the template. Its shape:
 ### Egress
 
 - **Proxy mode:** `apps/egress` gets `EGRESS_MODE=sandbox`. Every client gets
-  only `EXECUTOR_EGRESS_HOSTS`, and a NetworkPolicy decides which pods may
-  reach the proxy. With `EGRESS_MODE` unset, the existing subnet-based
-  policy is unchanged.
+  the same allowlist, `EXECUTOR_EGRESS_HOSTS` (build hosts) ∪
+  `EXECUTOR_EGRESS_RUNTIME_HOSTS` (hosts running apps need, per target
+  project), on port 443 only, and a NetworkPolicy decides which pods may
+  reach the proxy. Each decision's log line names the list that admitted the
+  host. Plain HTTP is refused. With `EGRESS_MODE` unset, the existing
+  subnet-based policy is unchanged.
 - **Allowlist:** the npm registry, the GitLab host (package registry), the
   Docker Hub hosts and the internal container registry. Denied hosts are
-  logged, and the tool output names them so the model can report them.
+  logged, and the refusal names them (status line and body) so the tool
+  output and the model can report them.
 - **Decision (operator, 2026-11-28): allowlist.**
   - It limits code exfiltration to the internet.
   - The cost: builds that fetch from other hosts fail until the hosts are

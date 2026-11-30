@@ -7,30 +7,35 @@
  * healthcheck. The policy
  * comes from the process environment only (the same instance env file as the
  * other services); it is logged at start, without secrets (host names and
- * subnets only).
+ * subnets only). EGRESS_MODE=sandbox selects the sandbox allowlist instead of
+ * the subnet policy (config.ts); a refused configuration exits 1 with
+ * `egress startup refused: <reason>` on stderr.
  */
 
 import http from 'node:http';
-import { parseForwards, startForwards } from './forward.js';
+import { egressConfigFromEnv, positiveIntOr, type EgressConfig } from './config.js';
+import { parseForwards, startForwards, type Forwarder } from './forward.js';
 import { createProxyServer } from './proxy.js';
-import { policyFromEnv } from './policy.js';
-
-function positiveIntOr(raw: string | undefined, fallback: number, max: number): number {
-  const parsed = Number.parseInt((raw ?? '').trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= max ? parsed : fallback;
-}
 
 function main(): void {
   const log = (line: Record<string, unknown>): void => {
     console.log(JSON.stringify({ ts: new Date().toISOString(), ...line }));
   };
-  const policy = policyFromEnv((name) => process.env[name]);
+  let config: EgressConfig;
+  try {
+    config = egressConfigFromEnv((name) => process.env[name]);
+  } catch (error) {
+    console.error(
+      `egress startup refused: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
+  }
   const proxy = createProxyServer({
-    policy,
+    policy: config.policy,
     log,
     idleTimeoutMs: positiveIntOr(process.env.EGRESS_IDLE_TIMEOUT_MS, 600_000, 2 ** 31 - 1),
   });
-  const port = positiveIntOr(process.env.EGRESS_PROXY_PORT, 3128, 65535);
+  const port = config.port;
   const statusPort = positiveIntOr(process.env.EGRESS_STATUS_PORT, 3129, 65535);
 
   const status = http.createServer((req, res) => {
@@ -47,15 +52,36 @@ function main(): void {
     res.writeHead(404).end();
   });
 
-  const forwards = parseForwards(process.env.EGRESS_FORWARDS);
-  for (const problem of forwards.problems) log({ event: 'config-problem', problem });
-  const forwarder = startForwards(forwards.forwards, { log, policy });
-  forwarder.catch((err: unknown) => {
-    log({ event: 'forward-failed', error: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
-  });
+  // Inbound relays exist only in the subnet mode (sandbox mode refuses them).
+  let forwarder: Promise<Forwarder> | null = null;
+  if (config.mode === 'subnet') {
+    const forwards = parseForwards(process.env.EGRESS_FORWARDS);
+    for (const problem of forwards.problems) log({ event: 'config-problem', problem });
+    forwarder = startForwards(forwards.forwards, { log, policy: config.policy });
+    forwarder.catch((err: unknown) => {
+      log({ event: 'forward-failed', error: err instanceof Error ? err.message : String(err) });
+      process.exit(1);
+    });
+  }
 
   proxy.server.listen(port, '0.0.0.0', () => {
+    if (config.mode === 'sandbox') {
+      const hosts = (list: string) =>
+        [...config.policy.hosts]
+          .filter(([, l]) => l === list)
+          .map(([host]) => host)
+          .sort();
+      log({
+        event: 'listening',
+        mode: 'sandbox',
+        port,
+        statusPort,
+        buildHosts: hosts('build'),
+        runtimeHosts: hosts('runtime'),
+      });
+      return;
+    }
+    const policy = config.policy;
     log({
       event: 'listening',
       port,
@@ -77,7 +103,7 @@ function main(): void {
     status.close();
     void Promise.all([
       proxy.close(),
-      forwarder.then(
+      forwarder?.then(
         (f) => f.close(),
         () => undefined,
       ),

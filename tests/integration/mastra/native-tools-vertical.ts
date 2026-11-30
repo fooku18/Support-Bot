@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
@@ -661,6 +662,55 @@ async function client(): Promise<void> {
     assert.equal(refused.status, 'not_run');
     assert.match(refused.refused ?? '', /not ready/);
     return { approved, unapproved, unknown, readiness: state?.detail };
+  });
+
+  await check('egress-sandbox-mode-admits-only-its-allowlist-on-443', async () => {
+    const before = upstream().length;
+    const ca = fs.readFileSync(path.join(root, 'tls', 'ca.pem'));
+    /** Sends CONNECT; on 200 completes a verified TLS handshake through the tunnel. */
+    const connect = (host: string, port: number) =>
+      new Promise<{ status: number; response: string; tls?: boolean }>((resolve, reject) => {
+        const socket = net.connect(3128, 'egress-sandbox', () =>
+          socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`),
+        );
+        socket.setTimeout(10_000, () => socket.destroy(new Error(`CONNECT ${host} timed out`)));
+        socket.once('error', reject);
+        socket.once('data', (chunk) => {
+          const response = chunk.toString('latin1');
+          const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(response)?.[1] ?? 0);
+          if (status !== 200) {
+            socket.destroy();
+            resolve({ status, response });
+            return;
+          }
+          const secure = tls.connect({ socket, servername: host, ca }, () => {
+            const authorized = secure.authorized;
+            secure.destroy();
+            resolve({ status, response, tls: authorized });
+          });
+          secure.once('error', reject);
+        });
+      });
+    const build = await connect(GITLAB_HOST, 443);
+    const runtime = await connect('api.optimizely.com', 443);
+    const unlisted = await connect(GITLAB_UNAPPROVED_HOST, 443);
+    const port80 = await connect(GITLAB_HOST, 80);
+    assert.equal(build.status, 200);
+    assert.equal(build.tls, true);
+    assert.equal(runtime.status, 200);
+    assert.equal(runtime.tls, true);
+    assert.equal(unlisted.status, 403);
+    assert.match(unlisted.response, new RegExp(`egress denied: ${GITLAB_UNAPPROVED_HOST}:443`));
+    assert.equal(port80.status, 403);
+    assert.match(port80.response, /only port 443 is allowed/);
+    // Handshakes only: no request reached the upstream.
+    assert.equal(upstream().length, before);
+    return {
+      build: build.status,
+      runtime: runtime.status,
+      unlisted: unlisted.status,
+      port80: port80.status,
+    };
   });
 
   await check('foreign-workspace-and-unknown-instances-are-refused', async () => {
