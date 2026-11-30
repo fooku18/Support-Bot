@@ -39,6 +39,12 @@ export type CodingConfiguration =
 export interface AgentConfiguration {
   /** CLI runtime service, required for coding; both or neither. */
   cli: { url: string; token: string } | undefined;
+  /**
+   * `ADMIN_CODING_SECRET_TOKEN`: sent on the agent's GitLab credential reads,
+   * so the admin service can release GitLab credentials (and only those) to
+   * the agent while it requires `ADMIN_SECRET_TOKEN` for tool secrets.
+   */
+  adminCodingToken: string | undefined;
   coding: CodingConfiguration;
 }
 
@@ -162,6 +168,16 @@ export function agentConfiguration(
   ] as const)
     if (value !== undefined && PLACEHOLDER.test(value))
       throw new RuntimeConfigurationError(`${name} required`);
+  const adminCodingToken = setting(env, 'ADMIN_CODING_SECRET_TOKEN');
+  if (adminCodingToken !== undefined && PLACEHOLDER.test(adminCodingToken))
+    throw new RuntimeConfigurationError('ADMIN_CODING_SECRET_TOKEN required');
   const cli = url && token ? { url: serviceUrl(url), token } : undefined;
-  return { cli, coding: codingConfiguration(env, { ...options, cli: cli !== undefined }) };
+  const coding = codingConfiguration(env, { ...options, cli: cli !== undefined });
+  // ADMIN_SECRET_TOKEN unlocks every tool credential; it stays with the CLI
+  // runtime. A coding agent that holds it would bypass the GitLab-only rule.
+  if (coding.mode !== 'off' && setting(env, 'ADMIN_SECRET_TOKEN') !== undefined)
+    throw new RuntimeConfigurationError(
+      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+    );
+  return { cli, adminCodingToken, coding };
 }

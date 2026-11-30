@@ -47,6 +47,8 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 
 The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
 
+Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
+
 ## Configuration check
 
 `admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It prints setting names and reasons, never values. Run it from the same image and env as the workload, for example as a CI gate before a deploy:

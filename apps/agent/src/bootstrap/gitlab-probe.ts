@@ -115,11 +115,12 @@ export async function runGitlabProbe(
     return 64;
   }
   try {
-    const { cli } = agentConfiguration(env, { offline: true });
+    const { cli, adminCodingToken } = agentConfiguration(env, { offline: true });
     if (!cli) throw new RuntimeConfigurationError('CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN required');
     const source: GitlabCredentialSource = {
       adminUrl: new URL(required(env, 'ADMIN_URL')).origin,
       adminToken: required(env, 'ADMIN_INTERNAL_TOKEN'),
+      ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
       ...cli,
     };
     configureOutbound(env.EGRESS_PROXY_URL);

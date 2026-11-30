@@ -13,6 +13,8 @@ export interface AdminConfig {
   internalToken: string;
   /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
   secretToken: string | null;
+  /** ADMIN_CODING_SECRET_TOKEN: lets the agent (caller runner) read GitLab credentials for coding. */
+  codingSecretToken: string | null;
   /** 32-byte AES-256-GCM key for stored Slack bot tokens. */
   storeKey: Buffer;
   /** HMAC key for session cookies and OAuth state. */
@@ -86,6 +88,19 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     problems.push('- ADMIN_SECRET_TOKEN: must have at least 32 characters');
   if (secretToken !== null && secretToken === internalToken)
     problems.push('- ADMIN_SECRET_TOKEN: must differ from ADMIN_INTERNAL_TOKEN');
+  const codingSecretToken = (getValue('ADMIN_CODING_SECRET_TOKEN') ?? '').trim() || null;
+  if (
+    codingSecretToken !== null &&
+    (codingSecretToken.length < 32 || PLACEHOLDER.test(codingSecretToken))
+  )
+    problems.push('- ADMIN_CODING_SECRET_TOKEN: must have at least 32 characters');
+  if (
+    codingSecretToken !== null &&
+    (codingSecretToken === internalToken || codingSecretToken === secretToken)
+  )
+    problems.push(
+      '- ADMIN_CODING_SECRET_TOKEN: must differ from ADMIN_INTERNAL_TOKEN and ADMIN_SECRET_TOKEN',
+    );
   const hexKey = (name: string): Buffer => {
     const raw = value(name);
     if (raw.length > 0 && !/^[0-9a-fA-F]{64}$/.test(raw)) {
@@ -189,6 +204,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     publicUrl,
     internalToken,
     secretToken,
+    codingSecretToken,
     storeKey,
     sessionKey,
     slackClientId,

@@ -16,6 +16,8 @@ const TWO = 'ti_1150000000000002';
 let server: http.Server;
 let host = '';
 let secretReads: string[] = [];
+/** The coding token header of each secret read. */
+let codingTokens: Array<string | undefined> = [];
 let gitAuth: string[] = [];
 let instances: string[] = [ONE];
 /** How the git endpoint answers, per service. */
@@ -54,6 +56,7 @@ beforeAll(async () => {
     const secret = /^\/internal\/tool-instances\/(ti_[a-f0-9]{16})\/secret$/.exec(url.pathname);
     if (secret) {
       secretReads.push(secret[1]!);
+      codingTokens.push(req.headers['x-support-agent-coding-token'] as string | undefined);
       res.setHeader('content-type', 'application/json');
       res.end(
         JSON.stringify({
@@ -97,6 +100,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 beforeEach(() => {
   secretReads = [];
+  codingTokens = [];
   gitAuth = [];
   instances = [ONE];
   git = {};
@@ -109,9 +113,9 @@ const env = () => ({
   CLI_RUNTIME_TOKEN: 'fixture-cli-token',
 });
 
-async function probe(args: string[]) {
+async function probe(args: string[], extra: Record<string, string> = {}) {
   const lines: string[] = [];
-  const code = await runGitlabProbe(args, env(), (line) => lines.push(line));
+  const code = await runGitlabProbe(args, { ...env(), ...extra }, (line) => lines.push(line));
   return { code, lines };
 }
 
@@ -120,7 +124,17 @@ it.each(['upload-pack', 'receive-pack'])('passes on an advertisement of %s', asy
   expect(code).toBe(0);
   expect(lines).toEqual([`gitlab-probe: ${service} group/app on instance ${ONE}: HTTP 200: pass`]);
   expect(secretReads).toEqual([ONE]);
+  expect(codingTokens).toEqual([undefined]);
   expect(gitAuth).toEqual([`Basic ${Buffer.from(`oauth2:${TOKEN}`).toString('base64')}`]);
+});
+
+it('presents the coding token on the credential read when configured', async () => {
+  const codingToken = 'fixture-coding-token-fixture-coding-token';
+  const { code } = await probe(['--project', 'group/app', '--service', 'upload-pack'], {
+    ADMIN_CODING_SECRET_TOKEN: codingToken,
+  });
+  expect(code).toBe(0);
+  expect(codingTokens).toEqual([codingToken]);
 });
 
 it.each([

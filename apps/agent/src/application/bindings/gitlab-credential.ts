@@ -19,6 +19,12 @@ export interface GitlabCredentialSource {
   /** CLI runtime service (`CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN`). */
   url: string;
   token: string;
+  /**
+   * `ADMIN_CODING_SECRET_TOKEN`: lets the admin service release GitLab
+   * credentials (only those) to this process when it requires
+   * `ADMIN_SECRET_TOKEN`, which stays with the CLI runtime.
+   */
+  codingToken?: string;
 }
 
 export interface GitlabCredential {
@@ -56,7 +62,12 @@ export async function resolveGitlabCredential(
   await check();
   await checkGitlabRuntime(source, pinned, teamId);
   const secret = await fetchToolSecret(
-    { adminUrl: source.adminUrl, adminToken: source.adminToken, caller: 'runner' },
+    {
+      adminUrl: source.adminUrl,
+      adminToken: source.adminToken,
+      caller: 'runner',
+      ...(source.codingToken ? { codingToken: source.codingToken } : {}),
+    },
     pinned.instanceId,
   );
   await checkGitlabRuntime(source, pinned, teamId);

@@ -46,6 +46,7 @@ describe('live notice versions of signed-in pages', () => {
       publicUrl: 'https://admin.example.test',
       internalToken: 'internal-token-internal-token-internal-token',
       secretToken: null,
+      codingSecretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',

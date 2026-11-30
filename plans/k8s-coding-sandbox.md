@@ -233,6 +233,15 @@ its own deployment-controlled switch, off by default:
 - **Egress proxy:** runs from the unified runtime image with container args
   `["egress"]`, so no third image.
 - **Self-test:** `admin-cli sandbox-check`.
+- **GitLab credential for coding (decision, 2026-11-30; new contract item):**
+  `ADMIN_SECRET_TOKEN` (#69) stays with the settings service and the CLI
+  runtime. A deployment that sets it and enables coding also sets
+  `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent. The
+  settings service accepts that token only from the agent (caller
+  `runner`), whose readable kinds are GitLab alone, and records such reads
+  as `via: coding-token`. The agent refuses to start with coding on while it
+  holds `ADMIN_SECRET_TOKEN`. Without `ADMIN_SECRET_TOKEN`, the internal
+  token suffices as before.
 
 ### Run budgets (decision, 2026-11-28; fixed in code)
 

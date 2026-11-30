@@ -72,7 +72,7 @@ export async function startNativeAnswerProcess(
   ) => Promise<{ server: { close(): Promise<void> } }> = startNativeApplication,
 ) {
   // The rules `admin-cli config-check --role agent` runs too, before anything connects.
-  const { cli, coding } = agentConfiguration(env);
+  const { cli, coding, adminCodingToken } = agentConfiguration(env);
   assertCodeModeRuntime();
   const token = required(env, 'SERVICE_TOKEN');
   const adminUrl = serviceUrl(required(env, 'ADMIN_URL'));
@@ -239,6 +239,7 @@ export async function startNativeAnswerProcess(
                 workspaceTtlDays: coding.workspaceTtlDays,
                 adminUrl,
                 adminToken,
+                ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
                 ...cli,
               }),
             }

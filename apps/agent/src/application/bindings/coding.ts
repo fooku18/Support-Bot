@@ -52,6 +52,8 @@ export function nativeCoding(options: {
   adminToken: string;
   url: string;
   token: string;
+  /** `ADMIN_CODING_SECRET_TOKEN`, for the GitLab credential read. */
+  codingToken?: string;
   /** `CODING_WORKSPACE_TTL_DAYS`. */
   workspaceTtlDays: number;
 }): CodingBinding {

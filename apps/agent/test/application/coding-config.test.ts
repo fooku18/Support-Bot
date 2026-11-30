@@ -139,6 +139,28 @@ const cases: Case[] = [
     refused: 'CODING_WORKSPACE_TTL_DAYS must be an integer from 1 to 365',
   })),
   {
+    name: 'explore with a coding secret token',
+    env: { ...explore, ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(40) },
+    mode: 'explore',
+  },
+  {
+    name: 'a placeholder coding secret token',
+    env: { ...explore, ADMIN_CODING_SECRET_TOKEN: '<operator: token>' },
+    refused: 'ADMIN_CODING_SECRET_TOKEN required',
+  },
+  {
+    name: 'explore holding the CLI runtime secret token',
+    env: { ...explore, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
+    refused:
+      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+  },
+  {
+    // Unchanged while coding is off.
+    name: 'coding off with the CLI runtime secret token',
+    env: { ...cli, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
+    mode: 'off',
+  },
+  {
     name: 'an incomplete CLI runtime',
     env: { CLI_RUNTIME_URL: 'http://cli-runtime:9877' },
     refused: 'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',

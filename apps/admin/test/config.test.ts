@@ -44,6 +44,28 @@ describe('secret read token', () => {
   });
 });
 
+describe('coding secret read token', () => {
+  it('is optional, at least 32 characters and differs from the other tokens', () => {
+    const load = (value: string | undefined, secret?: string) =>
+      loadConfig((name) =>
+        name === 'ADMIN_CODING_SECRET_TOKEN'
+          ? value
+          : name === 'ADMIN_SECRET_TOKEN'
+            ? secret
+            : settings[name],
+      ).codingSecretToken;
+    expect(load(undefined)).toBeNull();
+    expect(load('  ')).toBeNull();
+    expect(load(` ${'c'.repeat(32)} `, 's'.repeat(32))).toBe('c'.repeat(32));
+    expect(() => load('short')).toThrow(/ADMIN_CODING_SECRET_TOKEN/);
+    expect(() => load('<operator: coding token, 32 characters or more>')).toThrow(
+      /ADMIN_CODING_SECRET_TOKEN/,
+    );
+    expect(() => load('i'.repeat(32))).toThrow(/must differ/);
+    expect(() => load('s'.repeat(32), 's'.repeat(32))).toThrow(/must differ/);
+  });
+});
+
 describe('optional Mastra Studio navigation', () => {
   it('keeps empty/default configuration', () => {
     for (const value of [undefined, '', '  ']) {

@@ -21,6 +21,7 @@ let server: http.Server;
 let base = '';
 let ready = true;
 let secretReads = 0;
+let codingTokens: Array<string | undefined> = [];
 let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
 
 beforeAll(async () => {
@@ -57,6 +58,7 @@ beforeAll(async () => {
     }
     if (url.pathname === `/internal/tool-instances/${INSTANCE}/secret`) {
       secretReads += 1;
+      codingTokens.push(req.headers['x-support-agent-coding-token'] as string | undefined);
       res.end(
         JSON.stringify({
           id: INSTANCE,
@@ -99,6 +101,7 @@ afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 beforeEach(() => {
   ready = true;
   secretReads = 0;
+  codingTokens = [];
   runtimeCalls = [];
 });
 
@@ -153,8 +156,11 @@ function config(assigned: boolean) {
   );
 }
 
+const CODING_TOKEN = 'fixture-coding-token-fixture-coding-token';
+
 const binding = (assigned = true) =>
   nativeCoding({
+    codingToken: CODING_TOKEN,
     configuration: async () => config(assigned),
     storageDir: '/var/lib/support-agent/coding',
     workspaceTtlDays: 7,
@@ -175,6 +181,8 @@ it('pins the ready GitLab instance and its credential for the run', async () => 
     gitlabToken: TOKEN,
   });
   expect(secretReads).toBe(1);
+  // The admin service releases GitLab credentials to the agent on this token.
+  expect(codingTokens).toEqual([CODING_TOKEN]);
   const result = await context!.gitlab({ kind: 'get_project', project: 'group/app' });
   expect(runtimeCalls).toEqual([{ operation: 'get_project', instanceId: INSTANCE }]);
   expect(JSON.stringify(result)).not.toContain(TOKEN);
