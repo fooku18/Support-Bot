@@ -333,6 +333,10 @@ migrations.
 
 ## Verification
 
+- Final head `3b7ff07`, same container: T0 passes; T1 admin 160 passed,
+  agent 821 passed with the same root-only `coding-config` failure; T2 129
+  passed; T3 `settings` 2 and `application` 84 records passed. The other T3
+  suites last ran on `235b138`; nothing they cover changed since.
 - Deterministic, on `235b138` (on `main` `1ac7eec`), Linux container
   (`node:26.13.1-bookworm`, running as root):
   - T0: `typecheck:all`, `lint`, `knip`, `format:check` pass.
@@ -355,6 +359,25 @@ migrations.
     migrated on start: settings applied `0001` to `0004`, the native store
     adopted `0001` and dropped `exports` (`publications` stays). Baseline
     restored afterwards with images from `main`.
+- Reviews on 2026-11-30:
+  - YAGNI pass: dropped the native baseline column check. The four
+    `native_agents` tables have kept their columns since the first commit,
+    and `upgrade` refuses any seal other than `coding-application@2`.
+  - Astra (`gpt-6.2-astra`, high) reported ten findings. Fixed in `3b7ff07`:
+    the settings grant check required any one of the four privileges
+    (`has_table_privilege` with a list), an unknown applied ID sorting before
+    the last known one passed as "ahead", and the settings runner rechecked
+    only its own ID inside the transaction. Not changed, with reasons:
+    column validation on adoption (the probed columns exist since the first
+    commit); write-grant checks for the runtimes (each grant set is applied in
+    one statement batch, and `main` never checked them); refusing to drop a
+    nonempty retired table (no code reads `run_limits` or `exports`, and the
+    rollout takes a dump first); resuming an interrupted fresh `provision`
+    (a fresh store holds no data, as before this change); one lock around
+    Mastra `init()` in `upgrade` (unchanged from `main`, and the bootstrap
+    Job serializes its runs); a probe deadline (no migration locks
+    `schema_migrations` exclusively); a read-only migration table for the
+    settings runtime (the runtime already has DML on every settings table).
 - Live: not run. The change touches storage startup, not Slack intake,
   delivery or inference; T5 does not apply. Proof on staging is the first
   deployment: the bootstrap Job completes and admin and agent start without
@@ -379,7 +402,7 @@ are gone).
 
 - [ ] **Drop `blocked_members`.** A settings migration in the first release
       after #79 is deployed.
-- [ ] **Option.** A (recommended), B or C.
+- [x] **Option.** A with umzug as the runner (2026-11-30).
 - [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
       asks to remove migration code. The operator and the upstream owner
       decide whether stored data on the deployment is now treated as live.
