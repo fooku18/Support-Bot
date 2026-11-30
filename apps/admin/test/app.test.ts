@@ -116,12 +116,14 @@ describe('admin app', () => {
   let base: string;
   let server: http.Server;
   let apiToken: string;
+  let config: AdminConfig;
 
   beforeEach(async () => {
     slack = await fakeSlack();
-    const config: AdminConfig = {
+    config = {
       publicUrl: 'https://admin.example.test',
       internalToken: INTERNAL,
+      secretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',
@@ -714,6 +716,34 @@ describe('admin app', () => {
       expect(none.instances).toEqual([]);
       // Proxied or unauthenticated callers get nothing.
       expect((await fetch(`${base}/internal/tool-instances`)).status).toBe(401);
+    });
+
+    it('requires the secret token on secret reads once one is configured', async () => {
+      const { gitlab } = await setup();
+      config.secretToken = 'secret-read-token-secret-read-token-0001';
+      const read = (token?: string) =>
+        internalGet(`/tool-instances/${gitlab.id}/secret`, {
+          'x-support-agent-caller': 'cli-runtime',
+          ...(token === undefined ? {} : { 'x-support-agent-secret-token': token }),
+        });
+      for (const token of [undefined, INTERNAL, 'wrong'.repeat(10)]) {
+        const refused = await read(token);
+        expect(refused.status, token).toBe(403);
+        expect(await refused.text()).not.toContain(GITLAB_SECRET);
+      }
+      const ok = await read(config.secretToken);
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { credential: string }).credential).toBe(GITLAB_SECRET);
+      const refusals = (await store.listAudit(50)).filter(
+        (row) => row.action === 'tool.secret.refused',
+      );
+      expect(refusals.map((row) => row.detail)).toEqual(
+        expect.arrayContaining([
+          { caller: 'cli-runtime', secretToken: 'missing' },
+          { caller: 'cli-runtime', secretToken: 'wrong' },
+        ]),
+      );
+      expect((await internalGet('/tool-instances')).status).toBe(200);
     });
 
     it('audits every internal secret read and refuses unusable instances', async () => {
@@ -1404,6 +1434,7 @@ describe('admin app', () => {
           config: {
             publicUrl: 'https://admin.example.test',
             internalToken: INTERNAL,
+            secretToken: null,
             storeKey: Buffer.alloc(32, 1),
             sessionKey: Buffer.alloc(32, 2),
             slackClientId: 'client-id',
