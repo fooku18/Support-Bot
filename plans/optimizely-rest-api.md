@@ -105,6 +105,9 @@ The Optimizely API reference lists all eight as read operations
 
 ### Project allowlist
 
+Superseded by [optimizely-discover-projects.md](optimizely-discover-projects.md):
+the runtime now lists the projects the token can read.
+
 - Setting `projects`: 1 to 10 lines of `name projectId`. This is the same
   textarea and parser shape as `datafiles`. The name is what people call the
   project.
@@ -192,7 +195,7 @@ Output is built from typed fields; no API object passes through.
 
 1. **Token owner: the operator's personal token** from `OPTIMIZELY_API_TOKEN`.
    It can write, so the code bounds are the only guard against a write.
-   - As with Jira/Confluence (B82), lumi reads as the operator. Assign the
+   - As with Jira/Confluence (B82), the agent reads as the operator. Assign the
      tool only where channel members may see what the operator sees.
    - A Viewer-role user remains an optional hardening step.
 2. **Authors and owners: e-mail addresses.**
@@ -284,5 +287,5 @@ rollout and change-history question correctly in 36 s.
 ## Open items
 
 - [x] Separate item: a cli-runtime secret-read credential in admin (#69).
-- [ ] Optional: a Viewer-role Optimizely user for lumi.
+- [ ] Optional: a Viewer-role Optimizely user for the agent.
 - [ ] Bucketing and the reverse metric lookup, if requests grow.

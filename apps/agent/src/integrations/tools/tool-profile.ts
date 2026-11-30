@@ -10,7 +10,6 @@
  */
 
 import type { ChannelToolDto, ChannelToolsDto } from '../../contracts/dto.js';
-import type { OptimizelyProject } from '../../contracts/tool-kinds.js';
 import {
   ATLASSIAN_ADAPTER,
   ATLASSIAN_CONTRACT_VERSION,
@@ -52,7 +51,6 @@ export interface EffectiveTool {
   /** Cloudflare: the configured account (null: zone-level only) and zone names (null: all). */
   accountId?: string | null;
   zones?: string[] | null;
-  projects?: OptimizelyProject[];
 }
 
 /** The channel's GitLab instance. */
@@ -118,7 +116,6 @@ function effectiveTool(tool: ChannelToolDto): EffectiveTool | null {
         name: 'optimizely',
         adapter: OPTIMIZELY_ADAPTER,
         contractVersion: OPTIMIZELY_CONTRACT_VERSION,
-        projects: (tool.projects ?? []).map((p) => ({ name: p.name, projectId: p.projectId })),
       };
     default:
       return null;

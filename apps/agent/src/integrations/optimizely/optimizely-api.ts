@@ -10,6 +10,7 @@ const MAX_ENTITIES = 4;
 export type OptimizelyEntity = { type: 'flag' | 'ruleset'; id: string };
 
 export type OptimizelyEndpoint =
+  | { name: 'projects' }
   | { name: 'environments'; projectId: string }
   | { name: 'flags'; projectId: string; query: string; archived: boolean }
   | { name: 'flag'; projectId: string; flagKey: string }
@@ -20,6 +21,7 @@ export type OptimizelyEndpoint =
   | { name: 'changes'; projectId: string; entities: OptimizelyEntity[] };
 
 const TEMPLATES: Record<OptimizelyEndpoint['name'], RegExp> = {
+  projects: /^\/v2\/projects$/,
   environments: /^\/flags\/v1\/projects\/[0-9]{1,20}\/environments$/,
   flags: /^\/flags\/v1\/projects\/[0-9]{1,20}\/flags$/,
   flag: /^\/flags\/v1\/projects\/[0-9]{1,20}\/flags\/[A-Za-z0-9_-]{1,64}$/,
@@ -32,6 +34,7 @@ const TEMPLATES: Record<OptimizelyEndpoint['name'], RegExp> = {
 };
 
 const QUERY_KEYS: Record<OptimizelyEndpoint['name'], readonly string[]> = {
+  projects: ['per_page'],
   environments: [],
   flags: ['per_page', 'query', 'archived'],
   flag: [],
@@ -59,6 +62,10 @@ export function buildOptimizelyUrl(endpoint: OptimizelyEndpoint): URL {
   const url = new URL(OPTIMIZELY_API_ORIGIN);
   const flags = (projectId: string) => `/flags/v1/projects/${id(projectId, 'project')}/flags`;
   switch (endpoint.name) {
+    case 'projects':
+      url.pathname = '/v2/projects';
+      url.searchParams.set('per_page', '100');
+      break;
     case 'environments':
       url.pathname = `/flags/v1/projects/${id(endpoint.projectId, 'project')}/environments`;
       break;

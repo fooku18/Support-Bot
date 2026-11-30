@@ -45,7 +45,14 @@ async function cliRuntime() {
                 detail: 'read-only API access to Shop',
                 adapter: OPTIMIZELY_ADAPTER,
                 contractVersion: OPTIMIZELY_CONTRACT_VERSION,
-                projects: [{ name: 'Shop', projectId: '1001', environments: ['production'] }],
+                projects: [
+                  {
+                    name: 'Shop',
+                    projectId: '1001',
+                    description: 'The web shop',
+                    environments: ['production'],
+                  },
+                ],
                 credentialFingerprint: FINGERPRINT,
                 checkedAt: null,
               },
@@ -94,7 +101,7 @@ function config(assigned: boolean) {
           kind: 'optimizely',
           label: 'Optimizely',
           host: 'api.optimizely.com',
-          settings: { projects: [{ name: 'Shop', projectId: '1001' }] },
+          settings: {},
           hasCredential: true,
           credentialVersion: 1,
           status: 'enabled',
@@ -148,7 +155,9 @@ it('offers the four Optimizely tools on an assigned, ready instance and sends va
     'optimizely_results',
     'optimizely_search',
   ]);
-  expect(tools.optimizely_flag!.description).toContain('Shop (1001; environments production)');
+  expect(tools.optimizely_flag!.description).toContain(
+    'Shop (1001; The web shop; environments production)',
+  );
   const reply = (await tools.optimizely_flag!.execute!(
     { flagKey: 'shop_banner' },
     {} as Parameters<NonNullable<NonNullable<typeof tools.optimizely_flag>['execute']>>[1],
@@ -173,7 +182,7 @@ it('offers the four Optimizely tools on an assigned, ready instance and sends va
   expect(checks).toEqual(['optimizely', 'optimizely']);
   await expect(
     binding.services.optimizely!('flag', { flagKey: 'shop_banner', project: '9999' }),
-  ).rejects.toThrow('not configured');
+  ).rejects.toThrow('not available');
   await expect(
     binding.services.optimizely!('flag', { flagKey: 'shop_banner/archive' }),
   ).rejects.toThrow('Optimizely key');

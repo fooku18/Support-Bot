@@ -1,4 +1,9 @@
-import { OPTIMIZELY_KEY, type OptimizelyProject } from '../../contracts/tool-kinds.js';
+import { OPTIMIZELY_KEY } from '../../contracts/tool-kinds.js';
+
+export interface OptimizelyProject {
+  name: string;
+  projectId: string;
+}
 
 export const OPTIMIZELY_ADAPTER = 'optimizely-rest-v1';
 export const OPTIMIZELY_CONTRACT_VERSION = 'optimizely-read-v1';
@@ -125,7 +130,7 @@ export function resolveOptimizelyProject(
   const found = projects.find((p) => p.projectId === project || p.name.toLowerCase() === wanted);
   if (found === undefined)
     throw new OptimizelyOperationError(
-      `project ${project.slice(0, 64)} is not configured; use one of: ${projects.map((p) => `${p.name} (${p.projectId})`).join(', ')}`,
+      `project ${project.slice(0, 64)} is not available; use one of: ${projects.map((p) => `${p.name} (${p.projectId})`).join(', ')}`,
     );
   return found;
 }

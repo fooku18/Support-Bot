@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type { OptimizelyProject } from '../../contracts/tool-kinds.js';
 import {
   OPTIMIZELY_ERROR_TEXT,
   OptimizelyRequestError,
@@ -13,6 +12,7 @@ import {
   OPTIMIZELY_CONTRACT_VERSION,
   OptimizelyOperationError,
   resolveOptimizelyProject,
+  type OptimizelyProject,
   type ValidatedOptimizelyArgs,
 } from './optimizely-operations.js';
 import {
@@ -28,6 +28,10 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_REQUESTS_PER_CALL = 10;
 const MAX_AUDIENCES = 7;
 const MAX_VALUE_CHARS = 2_000;
+export const MAX_OPTIMIZELY_PROJECTS = 10;
+const MAX_PROJECT_NAME_CHARS = 64;
+const MAX_PROJECT_DESCRIPTION_CHARS = 200;
+const PROJECT_ID = /^[0-9]{1,20}$/;
 const MAX_TEXT_CHARS = 1_000;
 const MAX_CHANGE_VALUE_CHARS = 200;
 
@@ -251,14 +255,34 @@ function fit(result: Json, lists: string[][], maxBytes: number): OptimizelyCallR
 }
 
 export interface OptimizelyInstanceConfig {
-  projects: readonly OptimizelyProject[];
   token: string;
+}
+
+function oneLine(value: string | null, max: number): string {
+  // eslint-disable-next-line no-control-regex -- intentional control-character removal
+  const flat = (value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+function listedProjects(data: unknown): Array<OptimizelyProject & { description: string }> {
+  return arr(data)
+    .map(obj)
+    .filter((p) => p.status === 'active' && p.is_flags_enabled === true)
+    .map((p) => {
+      const projectId = typeof p.id === 'number' ? String(p.id) : (str(p.id) ?? '');
+      return {
+        name: oneLine(str(p.name), MAX_PROJECT_NAME_CHARS) || projectId,
+        projectId,
+        description: oneLine(str(p.description), MAX_PROJECT_DESCRIPTION_CHARS),
+      };
+    })
+    .filter((p) => PROJECT_ID.test(p.projectId))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.projectId.localeCompare(b.projectId));
 }
 
 export class OptimizelyApiProvider {
   readonly state: OptimizelyRuntimeProviderStatus;
   readonly grace: ReadinessGrace;
-  private readonly projects: OptimizelyProject[];
   private readonly token: string;
   private checkedAtMs = 0;
   private probing: Promise<OptimizelyRuntimeProviderStatus> | null = null;
@@ -271,9 +295,8 @@ export class OptimizelyApiProvider {
     private readonly retry: ReadinessRetryOptions = {},
   ) {
     this.grace = new ReadinessGrace(now, retry);
-    this.projects = config.projects.map((p) => ({ name: p.name, projectId: p.projectId }));
     this.token = config.token.trim();
-    const configured = this.projects.length > 0 && !!this.token && !/[\s\0]/.test(this.token);
+    const configured = !!this.token && !/[\s\0]/.test(this.token);
     this.state = {
       tool: 'optimizely',
       enabled: true,
@@ -281,7 +304,7 @@ export class OptimizelyApiProvider {
       status: configured ? 'error' : 'missing_config',
       detail: configured
         ? 'readiness has not been established yet'
-        : 'the Optimizely instance needs projects and a token',
+        : 'the Optimizely instance needs a token',
       adapter: OPTIMIZELY_ADAPTER,
       contractVersion: OPTIMIZELY_CONTRACT_VERSION,
       projects: [],
@@ -298,50 +321,56 @@ export class OptimizelyApiProvider {
     return this.token.length >= 4 ? [this.token] : [];
   }
 
+  private async probeGet(endpoint: OptimizelyEndpoint) {
+    return sendOptimizelyGet(endpoint, this.token, {
+      timeoutMs: PROBE_TIMEOUT_MS,
+      fetchImpl: this.fetchImpl,
+    }).catch((err: unknown) => {
+      if (err instanceof OptimizelyRequestError) return err;
+      return { ok: false as const, httpStatus: null, category: 'network' as const };
+    });
+  }
+
   private async probeOnce(): Promise<{
     category: string | null;
     detail: string;
     projects: OptimizelyRuntimeProviderStatus['projects'];
+    left: number;
   }> {
+    const failed = (category: string, detail = '') => ({ category, detail, projects: [], left: 0 });
+    const listing = await this.probeGet({ name: 'projects' });
+    if (listing instanceof OptimizelyRequestError) return failed('invalid_config', listing.message);
+    if (!listing.ok) return failed(listing.category);
+    const listed = listedProjects(listing.data);
     const projects: OptimizelyRuntimeProviderStatus['projects'] = [];
-    for (const project of this.projects) {
-      const response = await sendOptimizelyGet(
-        { name: 'environments', projectId: project.projectId },
-        this.token,
-        { timeoutMs: PROBE_TIMEOUT_MS, fetchImpl: this.fetchImpl },
-      ).catch((err: unknown) => {
-        if (err instanceof OptimizelyRequestError) return err;
-        return { ok: false as const, httpStatus: null, category: 'network' as const };
-      });
+    for (const project of listed.slice(0, MAX_OPTIMIZELY_PROJECTS)) {
+      const response = await this.probeGet({ name: 'environments', projectId: project.projectId });
       if (response instanceof OptimizelyRequestError)
-        return {
-          category: 'invalid_config',
-          detail: `project ${project.name} (${project.projectId}): ${response.message}`,
-          projects: [],
-        };
+        return failed('invalid_config', `project ${project.projectId}: ${response.message}`);
       if (!response.ok) {
-        if (response.category === 'forbidden' || response.category === 'not_found')
-          return {
-            category: 'project_not_visible',
-            detail: `project ${project.name} (${project.projectId}) is not readable with this token`,
-            projects: [],
-          };
-        return { category: response.category, detail: '', projects: [] };
+        if (response.category === 'forbidden' || response.category === 'not_found') continue;
+        return failed(response.category);
       }
-      const items = arr(obj(response.data).items);
-      const environments = items
+      const environments = arr(obj(response.data).items)
         .map(obj)
         .filter((e) => e.archived !== true && str(e.key))
         .map((e) => str(e.key)!);
-      if (environments.length === 0)
-        return {
-          category: 'invalid_shape',
-          detail: `project ${project.name} (${project.projectId}) lists no environments`,
-          projects: [],
-        };
-      projects.push({ ...project, environments });
+      if (environments.length === 0) continue;
+      projects.push({
+        name: project.name,
+        projectId: project.projectId,
+        ...(project.description ? { description: project.description } : {}),
+        environments,
+      });
     }
-    return { category: null, detail: '', projects };
+    if (projects.length === 0)
+      return failed('no_projects', 'the token can read no active Optimizely project with flags');
+    return {
+      category: null,
+      detail: '',
+      projects,
+      left: Math.max(0, listed.length - MAX_OPTIMIZELY_PROJECTS),
+    };
   }
 
   async refresh(): Promise<OptimizelyRuntimeProviderStatus> {
@@ -353,7 +382,7 @@ export class OptimizelyApiProvider {
           (o) => o.category,
           this.retry,
         );
-        const { category, detail, projects } = outcome;
+        const { category, detail, projects, left } = outcome;
         this.checkedAtMs = this.now();
         this.state.checkedAt = new Date(this.checkedAtMs).toISOString();
         if (this.grace.hold(category, this.state.ready)) {
@@ -365,7 +394,7 @@ export class OptimizelyApiProvider {
         this.state.projects = category === null ? projects : [];
         this.state.detail =
           category === null
-            ? `read-only API access to ${projects.map((p) => p.name).join(', ')}`
+            ? `read-only API access to ${projects.map((p) => p.name).join(', ')}${left ? ` (${left} more not listed)` : ''}`
             : `${detail || category} (see docs/optimizely.md troubleshooting)`;
         if (category === null) this.readyDetail = this.state.detail;
         return this.state;
@@ -394,7 +423,7 @@ export class OptimizelyApiProvider {
       return fit({ projects: this.projectListing() }, [], bounds.maxOutputBytes);
     let project: OptimizelyProject;
     try {
-      project = resolveOptimizelyProject(this.projects, args.project);
+      project = resolveOptimizelyProject(this.state.projects, args.project);
     } catch (err) {
       const reason = err instanceof OptimizelyOperationError ? err.message : 'invalid project';
       return { status: 'not_run', output: reason, refused: reason };
@@ -450,6 +479,7 @@ export class OptimizelyApiProvider {
     return this.state.projects.map((p) => ({
       project: p.name,
       projectId: p.projectId,
+      ...(p.description ? { description: p.description } : {}),
       environments: p.environments,
     }));
   }

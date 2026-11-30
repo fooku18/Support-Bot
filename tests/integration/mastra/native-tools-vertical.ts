@@ -49,7 +49,6 @@ import {
   GITLAB_RELEASE_BRANCH,
   GITLAB_UNAPPROVED_HOST,
   OPTIMIZELY_FLAG,
-  OPTIMIZELY_PROJECT_ID,
   OTHER_TEAM_ID,
   SLACK_BOT_USER,
   SLACK_FIXTURE_USER,
@@ -147,9 +146,7 @@ async function client(): Promise<void> {
       zones: null,
     }),
     row(ids.slack, 'slack', 'Tools Slack', 'slack.com'),
-    row(ids.optimizely, 'optimizely', 'Tools Optimizely', 'api.optimizely.com', {
-      projects: [{ name: 'Tools', projectId: OPTIMIZELY_PROJECT_ID }],
-    }),
+    row(ids.optimizely, 'optimizely', 'Tools Optimizely', 'api.optimizely.com'),
     row(ids.gitlabUnapproved, 'gitlab', 'Unapproved GitLab', GITLAB_UNAPPROVED_HOST),
     row(ids.gitlabBlocked, 'gitlab', 'Blocked GitLab', GITLAB_BLOCKED_HOST),
   ];
@@ -584,7 +581,7 @@ async function client(): Promise<void> {
     assert(reads.length >= 4, `only ${reads.length} Optimizely requests`);
     for (const r of reads) {
       assert.equal(r.method, 'GET', `${r.method} ${r.path}`);
-      assert.match(r.path, /^\/flags\/v1\/projects\/1001\//);
+      assert.match(r.path, /^\/(?:v2\/projects(?:\?|$)|flags\/v1\/projects\/1001\/)/);
     }
     return { ok: result.ok, requests: reads.length };
   });
@@ -608,7 +605,7 @@ async function client(): Promise<void> {
       [`mcp.${DATADOG_SITE}`, /^\/v1\/mcp$/, ['datadog']],
       ['api.cloudflare.com', /^\/client\/v4\//, ['cloudflare']],
       ['slack.com', /^\/api\//, ['slack']],
-      ['api.optimizely.com', /^\/flags\/v1\//, ['optimizely']],
+      ['api.optimizely.com', /^\/(?:flags\/v1\/|v2\/projects)/, ['optimizely']],
     ];
     const counts: Record<string, number> = {};
     for (const [host, pathPattern, owners] of expected) {

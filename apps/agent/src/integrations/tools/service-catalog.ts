@@ -56,7 +56,12 @@ export interface BrokerToolCatalogOptions {
   slackSearch?: boolean;
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;
-  optimizelyProjects?: ReadonlyArray<{ name: string; projectId: string; environments: string[] }>;
+  optimizelyProjects?: ReadonlyArray<{
+    name: string;
+    projectId: string;
+    description?: string;
+    environments: string[];
+  }>;
 }
 
 export interface BrokerToolReply {
@@ -643,7 +648,7 @@ export function createServiceToolDefinitions(
   if (enabled.has('optimizely')) {
     const projects = options.optimizelyProjects ?? [];
     const projectNote = projects.length
-      ? ` Projects: ${projects.map((p) => `${p.name} (${p.projectId}; environments ${p.environments.join(', ')})`).join('; ')}.${projects.length > 1 ? ' Name the project when it is not obvious.' : ''}`
+      ? ` Projects: ${projects.map((p) => `${p.name} (${p.projectId}; ${p.description ? `${p.description}; ` : ''}environments ${p.environments.join(', ')})`).join('; ')}.${projects.length > 1 ? ' Name the project when it is not obvious.' : ''}`
       : '';
     const project = z
       .string()
