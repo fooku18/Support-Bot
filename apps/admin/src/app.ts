@@ -101,8 +101,9 @@ const BOT_ID = /^B[A-Z0-9]{1,31}$/;
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
  * caller: each process reads only the kinds it serves (the runner: GitLab,
- * for git transport). The isolation boundary is ADMIN_SECRET_TOKEN, which
- * only the cli-runtime holds. A Slack instance's credential is its
+ * for git transport). The isolation boundary is ADMIN_SECRET_TOKEN: once
+ * set, only processes that hold it (the cli-runtime) read credentials, and a
+ * runner without it reads none. A Slack instance's credential is its
  * workspace's bot token.
  */
 const SECRET_KINDS_BY_CALLER: Record<string, readonly string[]> = {
