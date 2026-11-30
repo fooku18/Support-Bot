@@ -63,8 +63,11 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 | `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
 | `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
 
-A slug is one plain name component; the names above and `docker.aside-*` (a
-Docker data root being deleted after a reset) are reserved.
+A slug is one plain name component of at most 255 characters (letters,
+digits, `.`, `_` and `-`, not starting with `.` or `-`); the names above and
+`docker.aside-*` (a Docker data root being deleted after a reset) are
+reserved. The last upload's manifest is `/workspace/.sandbox/checkouts/<slug>`,
+written under a fixed-length temporary name and renamed into place.
 
 **Checkouts.** Each checkout is a remote-less git repository at
 `/workspace/<slug>/.git` (owned by uid 1000), so repository tooling sees a

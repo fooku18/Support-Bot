@@ -30,6 +30,10 @@ import {
   type UploadResult,
 } from './protocol.js';
 
+/**
+ * At most 255 characters, the file system's name limit: the checkout
+ * directory and its upload state are both named exactly the slug.
+ */
 const SLUG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/;
 const COMPLETE_FRAME_BYTES = Buffer.byteLength('{"complete":true}\n');
 /** The branch each upload commits to; its tree is the uploaded tree. */
@@ -107,7 +111,7 @@ function counted(input: AsyncIterable<Uint8Array>): {
  * collides with an upload. Transferable files are those of
  * `git ls-files --cached --others --exclude-standard`, as they are on disk.
  * The last upload's manifest is daemon state
- * (`/workspace/.sandbox/checkouts/<slug>.json`): the base of `changes` and
+ * (`/workspace/.sandbox/checkouts/<slug>`, JSON): the base of `changes` and
  * the root label of the digest.
  */
 export class Checkouts {
@@ -137,11 +141,8 @@ export class Checkouts {
       if (absentError(err)) return [];
       throw err;
     }
-    return names
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => name.slice(0, -'.json'.length))
-      .filter((slug) => SLUG_RE.test(slug) && this.present(slug))
-      .sort();
+    // A temporary state file starts with a dot, which no slug does.
+    return names.filter((slug) => SLUG_RE.test(slug) && this.present(slug)).sort();
   }
 
   /** Whether the checkout directory exists, or exists but can't be inspected. */
@@ -185,7 +186,7 @@ export class Checkouts {
   }
 
   private statePath(slug: string): string {
-    return path.join(this.deps.layout.checkoutState, `${slug}.json`);
+    return path.join(this.deps.layout.checkoutState, slug);
   }
 
   /** The last upload's manifest; null when there is none (a state that can't be read throws). */
@@ -281,7 +282,11 @@ export class Checkouts {
       await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
       // No hash is cached for the placed files: a command may already have
       // rewritten one. The next walk hashes them from what is on disk.
-      const temp = `${this.statePath(slug)}.${randomBytes(6).toString('hex')}`;
+      // A fixed-length name: a slug may take the whole name limit.
+      const temp = path.join(
+        this.deps.layout.checkoutState,
+        `.upload-${randomBytes(6).toString('hex')}`,
+      );
       fs.writeFileSync(temp, canonicalManifestJson(manifest), { mode: 0o644, flag: 'wx' });
       fs.renameSync(temp, this.statePath(slug));
     } catch (err) {

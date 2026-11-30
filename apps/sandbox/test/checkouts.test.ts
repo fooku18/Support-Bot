@@ -919,3 +919,27 @@ describe('an upload whose checkout a command changes during the removal', () => 
     expect(state()).toEqual(baseline);
   });
 });
+
+describe('the longest checkout name', () => {
+  it('uploads, reports and answers changes for a 255-character slug, and refuses 256', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const slug = `s${'x'.repeat(254)}`;
+    const first = source(h.root);
+    const reply = await upload(daemon, slug, first);
+    const result = finalLine(reply).result as UploadResult;
+    expect(result).toMatchObject({ files: 6, removed: 0 });
+    // A second upload replaces the state written by the first.
+    const again = await upload(daemon, slug, source(h.root, 'v2', withoutReadme()));
+    expect(finalLine(again).result).toMatchObject({ files: 5, removed: 1 });
+    fs.writeFileSync(path.join(h.workspace, slug, 'added.txt'), 'added\n');
+    expect((await changesOf(daemon, slug)).files.map((entry) => entry.path)).toEqual(['added.txt']);
+    const report = await workspace(daemon);
+    expect(Object.keys(report.checkouts)).toEqual([slug]);
+    expect(typeof report.checkouts[slug]?.digest).toBe('string');
+
+    const tooLong = await upload(daemon, `${slug}x`, first);
+    expect(tooLong.status).toBe(400);
+    expect((tooLong.body as { error: { code: string } }).error.code).toBe('invalid-slug');
+  });
+});
