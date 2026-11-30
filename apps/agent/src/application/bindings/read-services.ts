@@ -189,7 +189,10 @@ export function nativeReadServices(options: {
           if (!cli || !optimizely) return unavailable();
           const validated = validateOptimizelyOperation(operation, args);
           if (validated.kind !== 'search' || validated.query || validated.project !== undefined)
-            resolveOptimizelyProject(optimizely.projects, validated.project);
+            validated.project = resolveOptimizelyProject(
+              optimizely.projects,
+              validated.project,
+            ).projectId;
           return reply(
             await optimizelyViaRuntime(
               {

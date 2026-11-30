@@ -21,13 +21,8 @@ const TOKEN = '2:optimizely-test-token';
 const BOUNDS = { timeoutMs: 5000, maxOutputBytes: 48_000 };
 const NO_RETRY = { attempts: 1, retryDelayMs: 0 };
 
-async function ready(api = fakeOptimizely(), projects = [SHOP, APP]) {
-  const provider = new OptimizelyApiProvider(
-    { projects, token: TOKEN },
-    api.fetchImpl,
-    Date.now,
-    NO_RETRY,
-  );
+async function ready(api = fakeOptimizely()) {
+  const provider = new OptimizelyApiProvider({ token: TOKEN }, api.fetchImpl, Date.now, NO_RETRY);
   await provider.refresh();
   return { provider, api };
 }
@@ -65,12 +60,20 @@ describe('Optimizely operations', () => {
       ).toThrow();
   });
 
-  it('resolves a project by name or ID among the configured ones only', () => {
+  it('resolves a project by name or ID among the discovered ones only', () => {
     expect(resolveOptimizelyProject([SHOP, APP], 'shop')).toEqual(SHOP);
     expect(resolveOptimizelyProject([SHOP, APP], '1002')).toEqual(APP);
     expect(resolveOptimizelyProject([SHOP], undefined)).toEqual(SHOP);
     expect(() => resolveOptimizelyProject([SHOP, APP], undefined)).toThrow('name the project');
-    expect(() => resolveOptimizelyProject([SHOP, APP], OTHER_PROJECT)).toThrow('not configured');
+    expect(() => resolveOptimizelyProject([SHOP, APP], OTHER_PROJECT)).toThrow('not available');
+  });
+
+  it('prefers an exact ID and refuses a name shared by two projects', () => {
+    const numeric = { name: '1002', projectId: '1009' };
+    expect(resolveOptimizelyProject([numeric, APP], '1002')).toEqual(APP);
+    const twin = { name: 'SHOP', projectId: '1005' };
+    expect(() => resolveOptimizelyProject([SHOP, twin], 'shop')).toThrow('more than one');
+    expect(resolveOptimizelyProject([SHOP, twin], '1005')).toEqual(twin);
   });
 
   it('hides condition values of personal attributes', () => {
@@ -87,37 +90,105 @@ describe('Optimizely operations', () => {
 });
 
 describe('Optimizely provider', () => {
-  it('probes the environments of every configured project', async () => {
+  it('discovers the active flag projects of the token and probes their environments', async () => {
     const { provider, api } = await ready();
     expect(provider.state).toMatchObject({
       ready: true,
       status: 'ready',
+      detail: 'read-only API access to App, Shop',
       projects: [
-        { ...SHOP, environments: ['production', 'development'] },
         { ...APP, environments: ['production'] },
+        {
+          ...SHOP,
+          description: 'The web shop and its webviews',
+          environments: ['production', 'development'],
+        },
       ],
     });
+    expect(provider.state.projects[0]).not.toHaveProperty('description');
     expect(api.seen.map((r) => r.url)).toEqual([
-      '/flags/v1/projects/1001/environments',
+      '/v2/projects?per_page=100',
       '/flags/v1/projects/1002/environments',
+      '/flags/v1/projects/1001/environments',
     ]);
     expect(provider.secrets()).toEqual([TOKEN]);
   });
 
-  it('is not ready when the token is rejected or a project is not readable', async () => {
-    const rejected = await ready(
-      fakeOptimizely({ '/flags/v1/projects/1001/environments': new Response('', { status: 401 }) }),
+  it('keeps at most ten projects by name and says how many it left out', async () => {
+    const listing = Array.from({ length: 12 }, (_, i) => ({
+      id: 2000 + i,
+      name: `P${String(i).padStart(2, '0')}`,
+      status: 'active',
+      is_flags_enabled: true,
+    }));
+    const environments = Object.fromEntries(
+      listing.map((p) => [
+        `/flags/v1/projects/${p.id}/environments`,
+        () => Response.json({ items: [{ key: 'production', archived: false }] }),
+      ]),
     );
-    expect(rejected.provider.state).toMatchObject({ ready: false, status: 'invalid_auth' });
-    const hidden = await ready(fakeOptimizely(), [
-      SHOP,
-      { name: 'Other', projectId: OTHER_PROJECT },
-    ]);
-    expect(hidden.provider.state).toMatchObject({ ready: false, status: 'project_not_visible' });
-    expect(hidden.provider.state.detail).toContain('Other (1003)');
+    const { provider } = await ready(
+      fakeOptimizely({ '/v2/projects': Response.json(listing), ...environments }),
+    );
+    expect(provider.state.projects.map((p) => p.name)).toEqual(
+      listing.slice(0, 10).map((p) => p.name),
+    );
+    expect(provider.state.detail).toContain('(2 more not listed)');
+    const hidden = await ready(
+      fakeOptimizely({
+        '/v2/projects': Response.json(listing),
+        ...environments,
+        '/flags/v1/projects/2000/environments': new Response('', { status: 403 }),
+      }),
+    );
+    expect(hidden.provider.state.projects.map((p) => p.name)).toEqual(
+      listing.slice(1, 11).map((p) => p.name),
+    );
+    expect(hidden.provider.state.detail).toContain('(1 more not listed)');
   });
 
-  it('refuses a project outside the allowlist without a request', async () => {
+  it('says when the project listing filled its only page', async () => {
+    const listing = Array.from({ length: 100 }, (_, i) => ({
+      id: 3000 + i,
+      name: `Q${String(i).padStart(3, '0')}`,
+      status: 'active',
+      is_flags_enabled: i === 0,
+    }));
+    const { provider } = await ready(
+      fakeOptimizely({
+        '/v2/projects': Response.json(listing),
+        '/flags/v1/projects/3000/environments': Response.json({
+          items: [{ key: 'production', archived: false }],
+        }),
+      }),
+    );
+    expect(provider.state.detail).toBe(
+      'read-only API access to Q000 (only the first page of projects read)',
+    );
+  });
+
+  it('skips a listed project whose flags the token cannot read', async () => {
+    const { provider } = await ready(
+      fakeOptimizely({ '/flags/v1/projects/1002/environments': new Response('', { status: 403 }) }),
+    );
+    expect(provider.state).toMatchObject({ ready: true });
+    expect(provider.state.projects.map((p) => p.projectId)).toEqual([SHOP.projectId]);
+  });
+
+  it('is not ready when the token is rejected or reads no flag project', async () => {
+    const rejected = await ready(
+      fakeOptimizely({ '/v2/projects': new Response('', { status: 401 }) }),
+    );
+    expect(rejected.provider.state).toMatchObject({ ready: false, status: 'invalid_auth' });
+    const empty = await ready(
+      fakeOptimizely({
+        '/v2/projects': Response.json([{ id: 1003, status: 'active', is_flags_enabled: false }]),
+      }),
+    );
+    expect(empty.provider.state).toMatchObject({ ready: false, status: 'no_projects' });
+  });
+
+  it('refuses a project the token did not list without a request', async () => {
     const { provider, api } = await ready();
     const before = api.seen.length;
     const result = await provider.read(
@@ -128,15 +199,16 @@ describe('Optimizely provider', () => {
     expect(api.seen.length).toBe(before);
   });
 
-  it('lists every configured project for an empty search without naming one', async () => {
+  it('lists every discovered project for an empty search without naming one', async () => {
     const { provider, api } = await ready();
     const before = api.seen.length;
     const result = await read(provider, { kind: 'search', query: '', archived: false });
     expect(result.status).toBe('completed');
     expect(result.data.projects.map((p: { projectId: string }) => p.projectId)).toEqual([
-      SHOP.projectId,
       APP.projectId,
+      SHOP.projectId,
     ]);
+    expect(result.data.projects[1].description).toBe('The web shop and its webviews');
     expect(api.seen.length).toBe(before);
   });
 

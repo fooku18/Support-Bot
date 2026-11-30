@@ -183,6 +183,7 @@ export class AdminStore {
       }
       await store.transaction(async () => {
         await store.removeUnknownToolKinds();
+        await store.dropOptimizelyProjects();
         if ((await store.currentDocument()) === null) {
           // An unconfigured service denies requests until an operator pairs a workspace.
           await store.mutate('system', 'config.initialize', 'config', {}, () => undefined);
@@ -205,6 +206,26 @@ export class AdminStore {
 
   async close(): Promise<void> {
     await this.database.close();
+  }
+
+  private async dropOptimizelyProjects(): Promise<void> {
+    const instances = await this.all(
+      `SELECT id FROM tool_instances WHERE kind = 'optimizely' AND settings_json <> '{}'`,
+    );
+    if (instances.length === 0) return;
+    await this.mutate(
+      'system',
+      'tool.settings.normalize',
+      'tools',
+      { instances: instances.map((row) => String(row.id)).sort(), dropped: ['projects'] },
+      async () => {
+        for (const row of instances)
+          await this.run(
+            `UPDATE tool_instances SET settings_json = '{}' WHERE id = ?`,
+            String(row.id),
+          );
+      },
+    );
   }
 
   /** Drops assignments and instances of tool kinds this version no longer has. */

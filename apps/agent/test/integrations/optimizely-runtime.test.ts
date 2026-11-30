@@ -13,7 +13,7 @@ import type {
   SyncedToolInstance,
   ToolInstanceStatusReport,
 } from '../../src/integrations/tools/tool-instances.js';
-import { SHOP, fakeOptimizely } from './helpers/optimizely-api.js';
+import { fakeOptimizely } from './helpers/optimizely-api.js';
 
 const TEAM = 'T0TEAM1';
 const ID = 'ti_0000000000000009';
@@ -28,7 +28,7 @@ function optimizelyInstance(
     kind: 'optimizely',
     label: 'Optimizely (test)',
     host: 'api.optimizely.com',
-    settings: { projects: [SHOP] },
+    settings: {},
     credentialVersion: 1,
     hasCredential: true,
     ...overrides,
@@ -72,7 +72,12 @@ function request(overrides: Record<string, unknown> = {}) {
     instanceId: ID,
     teamId: TEAM,
     operation: 'flag',
-    operationArgs: { kind: 'flag', flagKey: 'shop_banner', environment: 'production' },
+    operationArgs: {
+      kind: 'flag',
+      flagKey: 'shop_banner',
+      environment: 'production',
+      project: 'Shop',
+    },
     binding: BINDING,
     timeoutMs: 10_000,
     maxOutputBytes: 48_000,

@@ -146,6 +146,13 @@ export interface SlackRuntimeProviderStatus {
   checkedAt: string | null;
 }
 
+export interface OptimizelyRuntimeProject {
+  name: string;
+  projectId: string;
+  description?: string;
+  environments: string[];
+}
+
 export interface OptimizelyRuntimeProviderStatus {
   tool: 'optimizely';
   enabled: boolean;
@@ -154,7 +161,7 @@ export interface OptimizelyRuntimeProviderStatus {
   detail: string;
   adapter: string;
   contractVersion: string;
-  projects: Array<{ name: string; projectId: string; environments: string[] }>;
+  projects: OptimizelyRuntimeProject[];
   credentialFingerprint: string | null;
   checkedAt: string | null;
 }
@@ -261,7 +268,7 @@ export interface OptimizelyBinding {
 
 export interface OptimizelyQualification {
   binding: OptimizelyBinding;
-  projects: Array<{ name: string; projectId: string; environments: string[] }>;
+  projects: OptimizelyRuntimeProject[];
 }
 
 const READINESS_TIMEOUT_MS = 10_000;
@@ -663,22 +670,12 @@ export function verifyOptimizelyInstance(
     );
   if (ready.credentialVersion !== tool.credentialVersion)
     throw new Error('the tool runtime holds another credential version; retry shortly');
-  const pairs = (list: ReadonlyArray<{ projectId: string; name: string }>) =>
-    JSON.stringify(list.map((p) => `${p.projectId}:${p.name}`).sort());
-  if (pairs(tool.projects ?? []) !== pairs(state.projects))
-    throw new Error(
-      'the tool runtime serves other Optimizely projects for this instance; retry shortly',
-    );
   return {
     binding: {
       adapter: OPTIMIZELY_ADAPTER,
       contractVersion: OPTIMIZELY_CONTRACT_VERSION,
       credentialFingerprint: state.credentialFingerprint!,
     },
-    projects: state.projects.map((p) => ({
-      name: p.name,
-      projectId: p.projectId,
-      environments: [...p.environments],
-    })),
+    projects: state.projects.map((p) => ({ ...p, environments: [...p.environments] })),
   };
 }

@@ -470,16 +470,17 @@ describe('tool runtime Datadog readiness', () => {
 describe('tool runtime Optimizely readiness', () => {
   const OPTIMIZELY_ID = 'ti_0000000000000008';
   const shop = { name: 'Shop', projectId: '1001' };
-  const tool = (projects = [shop]): EffectiveTool => ({
+  const tool = (): EffectiveTool => ({
     name: 'optimizely',
     instanceId: OPTIMIZELY_ID,
     label: 'Optimizely (test)',
     credentialVersion: 1,
     adapter: 'optimizely-rest-v1',
     contractVersion: 'optimizely-read-v1',
-    projects,
   });
-  const status = (projects = [shop]): RuntimeInstanceReadiness => ({
+  const status = (
+    projects: Array<{ name: string; projectId: string; description?: string }> = [shop],
+  ): RuntimeInstanceReadiness => ({
     instanceId: OPTIMIZELY_ID,
     teamId: TEAM,
     kind: 'optimizely',
@@ -501,16 +502,17 @@ describe('tool runtime Optimizely readiness', () => {
     },
   });
 
-  it('qualifies the instance when the runtime serves the assigned projects', () => {
-    expect(verifyOptimizelyInstance(status(), tool(), TEAM).projects).toEqual([
+  it('qualifies the instance with the projects the runtime discovered', () => {
+    const app = { name: 'App', projectId: '1002', description: 'The app' };
+    expect(verifyOptimizelyInstance(status([app, shop]), tool(), TEAM).projects).toEqual([
+      { ...app, environments: ['production'] },
       { ...shop, environments: ['production'] },
     ]);
   });
 
-  it('refuses when the runtime serves other projects than the assignment', () => {
-    const app = { name: 'App', projectId: '1002' };
-    expect(() => verifyOptimizelyInstance(status([shop, app]), tool([shop]), TEAM)).toThrow(
-      /other Optimizely projects/,
+  it('refuses when the runtime discovered no project', () => {
+    expect(() => verifyOptimizelyInstance(status([]), tool(), TEAM)).toThrow(
+      /Optimizely credential binding/,
     );
   });
 });

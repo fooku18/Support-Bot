@@ -39,6 +39,7 @@ import {
 } from '../slack/slack-api-adapter.js';
 import { SLACK_READ_MESSAGE_TOOL } from '../slack/message-client.js';
 import { MAX_SLACK_LINK_CHARS } from '../../contracts/slack-messages.js';
+import type { OptimizelyRuntimeProject } from './tool-runtime-readiness.js';
 import {
   MAX_OPTIMIZELY_QUERY_CHARS,
   OPTIMIZELY_DESCRIPTIONS,
@@ -56,7 +57,7 @@ export interface BrokerToolCatalogOptions {
   slackSearch?: boolean;
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;
-  optimizelyProjects?: ReadonlyArray<{ name: string; projectId: string; environments: string[] }>;
+  optimizelyProjects?: readonly OptimizelyRuntimeProject[];
 }
 
 export interface BrokerToolReply {
@@ -643,7 +644,7 @@ export function createServiceToolDefinitions(
   if (enabled.has('optimizely')) {
     const projects = options.optimizelyProjects ?? [];
     const projectNote = projects.length
-      ? ` Projects: ${projects.map((p) => `${p.name} (${p.projectId}; environments ${p.environments.join(', ')})`).join('; ')}.${projects.length > 1 ? ' Name the project when it is not obvious.' : ''}`
+      ? ` Projects: ${projects.map((p) => `${p.name} (${p.projectId}; ${p.description ? `${p.description}; ` : ''}environments ${p.environments.join(', ')})`).join('; ')}.${projects.length > 1 ? ' Name the project when it is not obvious.' : ''}`
       : '';
     const project = z
       .string()
