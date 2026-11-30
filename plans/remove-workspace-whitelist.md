@@ -1,6 +1,6 @@
 # Remove the workspace whitelist
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -35,7 +35,7 @@ checked 2026-11-30), so serving every paired workspace changes nothing there.
 - **Every installation has a token.** The only tokenless insert was the
   adapter's unknown-team report (`recordSeen`), which goes with its endpoint
   (`POST /internal/installations/seen`) and the adapter side
-  (`reportUnknown`). An installation row is created by pairing only.
+  (`reportSeen`). An installation row is created by pairing only.
 - **No private notice.** Without `pending` and `disabled` a paired workspace
   is always usable, so the notice (`notifyUnusable`, `unusableNotice`,
   `GET /internal/installations/:id/notice-token`) has nothing to explain. An
@@ -84,9 +84,20 @@ checked 2026-11-30), so serving every paired workspace changes nothing there.
 
 ## Verification
 
-- Deterministic: pending
-- Live: pending
-- Evidence: pending
+- Deterministic, on `082c1b2` (T1 to T3 in the Linux container,
+  `scripts/test-linux.ps1` of the operator's notes):
+  - T0 (`typecheck:all`, `lint`, `knip`, `format:check`) passes.
+  - T1 passes except `coding-config.test.ts` "explore with a read-only
+    store", which fails as root in the container and on `main` too.
+  - T2: 129 passed.
+  - T3 `application`: 84 records passed. T3 `backup` (image `native-answer`
+    built from this branch): 18 records passed.
+  - `apps/admin/test/postgres.test.ts` against Postgres 17, starting from the
+    previous `installations` table, passes. It fails without the
+    `'whitelisted'` default (red check).
+- Live: T4 not run (the test instance was held by another session); T5
+  BLOCKED as for every change without a gateway run.
+- Evidence: kept in the test container's volume only (synthetic).
 
 ## Rollout
 
