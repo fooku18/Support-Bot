@@ -752,6 +752,41 @@ describe('a long walk', () => {
   }, 120_000);
 });
 
+describe('checkout names', () => {
+  it('keep __proto__ and constructor as own keys in uploads, pending and completed reports', async () => {
+    const h = harness();
+    const first = await h.start({ digestRacyMs: 0 });
+    const digests: Record<string, string> = Object.create(null) as Record<string, string>;
+    for (const slug of ['__proto__', 'constructor']) {
+      const reply = await upload(first, slug, source(h.root, `src-${slug}`));
+      digests[slug] = (finalLine(reply).result as UploadResult).digest;
+    }
+    const keys = (report: WorkspaceReport) => Object.keys(report.checkouts).sort();
+    const done = await call(first, 'GET', '/v1/workspace');
+    expect(done.text).toContain(`"__proto__":{"digest":"${digests.__proto__}"}`);
+    const report = done.body as WorkspaceReport;
+    expect(keys(report)).toEqual(['__proto__', 'constructor']);
+    expect(Object.hasOwn(report.checkouts, '__proto__')).toBe(true);
+    expect(report.checkouts.__proto__).toEqual({ digest: digests.__proto__ });
+    expect(report.checkouts.constructor).toEqual({ digest: digests.constructor });
+    fs.writeFileSync(path.join(h.workspace, '__proto__', 'added.txt'), 'added\n');
+    expect((await changesOf(first, '__proto__')).files.map((entry) => entry.path)).toEqual([
+      'added.txt',
+    ]);
+    await first.shutdown();
+
+    const second = await h.start({ digestRacyMs: 0 });
+    const pending = await call(second, 'GET', '/v1/workspace');
+    expect(pending.text).toContain('"__proto__":{"digest":null}');
+    expect(keys(pending.body as WorkspaceReport)).toEqual(['__proto__', 'constructor']);
+    await second.digests;
+    const after = (await workspace(second)).checkouts;
+    expect(Object.hasOwn(after, '__proto__')).toBe(true);
+    expect(after.__proto__?.digest).not.toBe(digests.__proto__);
+    expect(after.constructor).toEqual({ digest: digests.constructor });
+  });
+});
+
 describe('a checkout that cannot be inspected', () => {
   it('stays in the report with an unknown digest, never dropped', async () => {
     const h = harness();

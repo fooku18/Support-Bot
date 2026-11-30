@@ -45,7 +45,8 @@ export function validateRequestEnv(raw: unknown): Record<string, string> {
   if (entries.length > MAX_ENTRIES) {
     throw new RequestError(400, 'invalid-env', `env has more than ${MAX_ENTRIES} entries`);
   }
-  const env: Record<string, string> = {};
+  // No prototype: a name such as `__proto__` is a variable like any other.
+  const env: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [name, value] of entries) {
     if (!NAME_RE.test(name) || FIXED_NAMES.has(name) || name.toUpperCase().startsWith('SANDBOX_')) {
       throw new RequestError(400, 'invalid-env', `env name not allowed: ${name.slice(0, 128)}`);

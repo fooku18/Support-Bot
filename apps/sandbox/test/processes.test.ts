@@ -220,6 +220,16 @@ describe('processes', () => {
     });
   });
 
+  it('pass request variables named like object properties, __proto__ too', async () => {
+    const daemon = await harness().start();
+    const env = { ['__proto__']: 'proto-value', constructor: 'ctor-value' };
+    expect(Object.hasOwn(env, '__proto__')).toBe(true);
+    const { output } = await run(daemon, { command: 'env', env });
+    const seen = envOf(output);
+    expect(Object.hasOwn(seen, '__proto__') && seen.__proto__).toBe('proto-value');
+    expect(Object.hasOwn(seen, 'constructor') && seen.constructor).toBe('ctor-value');
+  });
+
   it('leave the proxy out for one command with noProxy', async () => {
     const daemon = await harness().start({ settings: { proxy: PROXY } });
     const direct = envOf((await run(daemon, { command: 'env', noProxy: true })).output);

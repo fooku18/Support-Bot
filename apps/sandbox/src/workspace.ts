@@ -13,7 +13,8 @@ const REFRESH_WAIT_MS = 5_000;
 /** A walk no request received is served to the next request within this long. */
 const UNCLAIMED_MAX_AGE_MS = 60_000;
 
-type Digests = Record<string, string | null>;
+/** Per checkout slug (any name, `__proto__` too: never a plain object's key). */
+type Digests = ReadonlyMap<string, string | null>;
 
 /** One completed walk over every checkout. */
 interface WalkResult {
@@ -69,7 +70,7 @@ export class WorkspaceReporter {
     const result = await this.refresh();
     this.initial = false;
     this.deps.log('digests-ready', {
-      checkouts: Object.keys(result.digests).length,
+      checkouts: result.digests.size,
       ms: Date.now() - started,
       ...this.deps.cache.takeCounts(),
     });
@@ -85,8 +86,8 @@ export class WorkspaceReporter {
   }
 
   private async collect(): Promise<Digests> {
-    const digests: Digests = {};
-    for (const slug of this.deps.checkouts.list()) digests[slug] = await this.digest(slug);
+    const digests = new Map<string, string | null>();
+    for (const slug of this.deps.checkouts.list()) digests.set(slug, await this.digest(slug));
     return digests;
   }
 
@@ -156,12 +157,12 @@ export class WorkspaceReporter {
   async report(): Promise<WorkspaceReport> {
     const stat = await fs.promises.statfs(this.deps.root);
     const digests = this.initial ? null : await this.current();
-    const checkouts: WorkspaceReport['checkouts'] = {};
-    if (digests === null) {
-      for (const slug of this.deps.checkouts.list()) checkouts[slug] = { digest: null };
-    } else {
-      for (const [slug, digest] of Object.entries(digests)) checkouts[slug] = { digest };
-    }
+    // Own keys for every slug, `__proto__` included (an assignment would set the prototype).
+    const checkouts: WorkspaceReport['checkouts'] = Object.fromEntries(
+      digests === null
+        ? this.deps.checkouts.list().map((slug) => [slug, { digest: null }])
+        : [...digests].map(([slug, digest]) => [slug, { digest }]),
+    );
     return {
       freeBytes: Number(stat.bavail) * Number(stat.bsize),
       ...this.deps.docker(),
