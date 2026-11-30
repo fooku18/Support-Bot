@@ -6,6 +6,7 @@
 import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
 import { hostAllowlist } from '../../agent/src/integrations/tools/tool-instances.js';
 import { CLI_RUNTIME_KINDS } from '../../agent/src/contracts/tool-kinds.js';
+import { egressProxyUrlFromEnv } from '../../agent/src/infrastructure/outbound.js';
 
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
@@ -54,16 +55,27 @@ export function admittedHostsFromEnv(env: NodeJS.ProcessEnv = process.env): Admi
   };
 }
 
-/** Listening port (`CLI_RUNTIME_PORT`, default 9877). */
+/** Listening port (`CLI_RUNTIME_PORT`, default 9877): a TCP port, 1–65535. */
 export function cliRuntimePort(env: NodeJS.ProcessEnv = process.env): number {
-  return Number.parseInt((env.CLI_RUNTIME_PORT ?? '9877').trim(), 10) || 9877;
+  const raw = (env.CLI_RUNTIME_PORT ?? '').trim();
+  if (raw === '') return 9877;
+  const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(port >= 1 && port <= 65535))
+    throw new Error('CLI_RUNTIME_PORT must be a TCP port from 1 to 65535');
+  return port;
 }
 
 /** Everything the server validates before it starts. */
 export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   admitted: AdmittedHosts;
   port: number;
+  /** `EGRESS_PROXY_URL`, validated; undefined is direct. */
+  proxyUrl: string | undefined;
 } {
   assertCliRuntimeEnvClean(env);
-  return { admitted: admittedHostsFromEnv(env), port: cliRuntimePort(env) };
+  return {
+    admitted: admittedHostsFromEnv(env),
+    port: cliRuntimePort(env),
+    proxyUrl: egressProxyUrlFromEnv(env),
+  };
 }

@@ -80,10 +80,34 @@ export async function probeGitlabService(options: {
     await response.body?.cancel();
     return { status, pass: false, reason: 'not a git service advertisement' };
   }
-  const head = (await response.text()).slice(0, 512);
-  if (!head.includes(`# service=${wire}`))
+  // Only the first pkt-line matters: `<4 hex length># service=<wire>\n`.
+  const head = await readPrefix(response, 64);
+  const length = /^[0-9a-f]{4}/.test(head) ? parseInt(head.slice(0, 4), 16) : NaN;
+  const line = Number.isNaN(length) || length < 5 ? '' : head.slice(4, length);
+  const announced = /^# service=(git-[a-z-]+)\n$/.exec(line)?.[1];
+  if (announced === undefined) return { status, pass: false, reason: 'malformed advertisement' };
+  if (announced !== wire)
     return { status, pass: false, reason: 'advertisement for another service' };
   return { status, pass: true, reason: 'advertised' };
+}
+
+/** At most `limit` bytes of the body as Latin-1 text; the rest is never read. */
+async function readPrefix(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).subarray(0, limit).toString('latin1');
 }
 
 export async function runGitlabProbe(

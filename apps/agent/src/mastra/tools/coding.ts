@@ -10,10 +10,14 @@ import fs from 'node:fs/promises';
 import type { LLMStepResult } from '@mastra/core/agent';
 import { createTool } from '@mastra/core/tools';
 import { LocalFilesystem, Workspace } from '@mastra/core/workspace';
+import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
-import { CheckoutManager } from '../../domain/publication/checkouts.js';
-import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { CheckoutManager, withCheckoutsLock } from '../../domain/publication/checkouts.js';
+import {
+  workspacePaths,
+  type WorkspacePaths,
+} from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
 
@@ -24,6 +28,51 @@ export const EXPLORE_WORKSPACE_TOOLS = [
   'mastra_workspace_grep',
   'mastra_workspace_file_stat',
 ] as const;
+
+/** Largest file the read tools load (`read_file` and `grep` read whole files). */
+export const MAX_READ_BYTES = 2 * 1024 * 1024;
+
+/** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
+class BoundedFilesystem extends LocalFilesystem {
+  override async readFile(...args: Parameters<LocalFilesystem['readFile']>) {
+    const { size } = await this.stat(args[0]);
+    if (size > MAX_READ_BYTES)
+      throw new Error(
+        `${args[0]} has ${size} bytes, above the ${MAX_READ_BYTES} byte read limit; search it with grep in a smaller file or answer without it`,
+      );
+    return super.readFile(...args);
+  }
+}
+
+/**
+ * Checkouts belong to the GitLab instance and credential version that cloned
+ * them. When the run's pinned binding differs (another instance, a rotated or
+ * narrowed credential, or an older workspace without the record), the
+ * checkouts are removed before the read tools see them, so a run never reads
+ * a clone its own credential might not be allowed to make.
+ */
+async function claimCheckouts(
+  paths: WorkspacePaths,
+  binding: { host: string; instanceId: string; credentialVersion: number },
+): Promise<void> {
+  await withCheckoutsLock(paths, async () => {
+    const file = path.join(paths.root, 'binding.json');
+    const wanted = JSON.stringify(binding);
+    let current: string | null = null;
+    try {
+      current = await fs.readFile(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (current === wanted) return;
+    await fs.rm(path.join(paths.root, 'checkouts.json'), { force: true });
+    await fs.rm(paths.checkouts, { recursive: true, force: true });
+    await fs.rm(paths.tmp, { recursive: true, force: true });
+    await fs.mkdir(paths.checkouts, { recursive: true });
+    await fs.writeFile(`${file}.writing`, wanted, { mode: 0o600 });
+    await fs.rename(`${file}.writing`, file);
+  });
+}
 
 export interface ExploreBinding {
   workspace: Workspace;
@@ -44,6 +93,11 @@ export async function createExploreBinding(
   const paths = workspacePaths(context.storageDir, context.workspaceId);
   await fs.mkdir(paths.checkouts, { recursive: true });
   markWorkspaceUsed(paths);
+  await claimCheckouts(paths, {
+    host: context.gitlabHost,
+    instanceId: context.binding.instanceId,
+    credentialVersion: context.binding.credentialVersion,
+  });
   const checkouts = new CheckoutManager({
     paths,
     workspaceId: context.workspaceId,
@@ -54,9 +108,10 @@ export async function createExploreBinding(
     signal: context.signal,
     transportUrl: context.transportUrl,
   });
+  await checkouts.prune();
   const workspace = new Workspace({
     id: `coding-${context.workspaceId}`,
-    filesystem: new LocalFilesystem({
+    filesystem: new BoundedFilesystem({
       basePath: paths.checkouts,
       contained: true,
       allowedPaths: [],

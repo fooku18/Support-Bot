@@ -1,6 +1,7 @@
 import { postgresTransport } from './postgres-connection.js';
 import { readSecret } from '../secret.js';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
+import { RuntimeConfigurationError } from '../configuration-error.js';
 import { MastraCompositeStore } from '@mastra/core/storage';
 import { studioStore } from './studio-store.js';
 
@@ -36,14 +37,17 @@ export function withTelemetryStore(
 
 /** Explicit optional source. Never fall back to primary credentials or an
  * ambient DATABASE_URL; caller owns this separate bounded pool's lifecycle. */
-export function telemetryPool(env: NodeJS.ProcessEnv): Pool | undefined {
+/** The telemetry connection settings, validated; undefined when telemetry is off. */
+export function telemetryPoolConfig(env: NodeJS.ProcessEnv): PoolConfig | undefined {
   const source = env.NATIVE_OBSERVABILITY_SOURCE;
   if (!source || source === 'off') return undefined;
-  if (source !== 'native') throw new Error('invalid native observability source');
-  if (!env.NATIVE_OBSERVABILITY_HOST) throw new Error('explicit telemetry host required');
+  if (source !== 'native')
+    throw new RuntimeConfigurationError('invalid native observability source');
+  if (!env.NATIVE_OBSERVABILITY_HOST)
+    throw new RuntimeConfigurationError('explicit telemetry host required');
   const password = readSecret(env, 'NATIVE_OBSERVABILITY_PASSWORD');
-  if (password.length < 24) throw new Error('telemetry secret too short');
-  const pool = new Pool({
+  if (password.length < 24) throw new RuntimeConfigurationError('telemetry secret too short');
+  return {
     host: env.NATIVE_OBSERVABILITY_HOST,
     ...postgresTransport(env, env.NATIVE_OBSERVABILITY_HOST),
     database: 'native_answer',
@@ -56,7 +60,15 @@ export function telemetryPool(env: NodeJS.ProcessEnv): Pool | undefined {
     lock_timeout: 1000,
     statement_timeout: 2000,
     query_timeout: 2500,
-  });
+  };
+}
+
+export function telemetryPool(
+  env: NodeJS.ProcessEnv,
+  config: PoolConfig | undefined = telemetryPoolConfig(env),
+): Pool | undefined {
+  if (config === undefined) return undefined;
+  const pool = new Pool(config);
   // Never let an idle PG error print connection details through EventEmitter.
   pool.on('error', () => console.error('telemetry connection unavailable'));
   return pool;

@@ -27,6 +27,12 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
     reason:
       'CLI runtime must not receive controller credentials (SLACK_BOT_TOKEN,ANTHROPIC_API_KEY)',
   },
+  ...['0', '65536', '99999', 'http', '9877x'].map((port) => ({
+    env: { ...base, CLI_RUNTIME_PORT: port },
+    reason: 'CLI_RUNTIME_PORT must be a TCP port from 1 to 65535',
+  })),
+  { env: { ...base, EGRESS_PROXY_URL: 'ftp://egress:3128' }, reason: 'EGRESS_PROXY_URL must be' },
+  { env: { ...base, EGRESS_PROXY_URL: 'egress:3128:x' }, reason: 'EGRESS_PROXY_URL must be' },
 ];
 
 it.each(refused)('config-check and startup refuse alike: $reason', async ({ env, reason }) => {
@@ -36,9 +42,15 @@ it.each(refused)('config-check and startup refuse alike: $reason', async ({ env,
       lines.push(line),
     ),
   ).toBe(1);
-  expect(lines).toEqual([`config-check: cli-runtime configuration refused: ${reason}`]);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`config-check: cli-runtime configuration refused: ${reason}`);
   // Startup reads process.env: replace every variable the rules look at.
-  for (const name of ['CLI_RUNTIME_TOKEN', ...FORBIDDEN_CLI_RUNTIME_ENV])
+  for (const name of [
+    'CLI_RUNTIME_TOKEN',
+    'CLI_RUNTIME_PORT',
+    'EGRESS_PROXY_URL',
+    ...FORBIDDEN_CLI_RUNTIME_ENV,
+  ])
     vi.stubEnv(name, env[name] ?? '');
   await expect(startCliRuntimeServer()).rejects.toThrow(reason);
 });
@@ -53,6 +65,11 @@ it('accepts a clean configuration with its admitted hosts and port', () => {
   expect([...accepted.admitted.gitlab]).toEqual(['gitlab.example.com']);
   expect(accepted.port).toBe(9900);
   expect(cliRuntimeConfiguration(base).port).toBe(9877);
+  expect(cliRuntimeConfiguration({ ...base, CLI_RUNTIME_PORT: '65535' }).port).toBe(65535);
+  expect(cliRuntimeConfiguration(base).proxyUrl).toBeUndefined();
+  expect(
+    cliRuntimeConfiguration({ ...base, EGRESS_PROXY_URL: 'http://egress:3128' }).proxyUrl,
+  ).toBe('http://egress:3128');
 });
 
 it('refuses usage errors and the agent role', () => {

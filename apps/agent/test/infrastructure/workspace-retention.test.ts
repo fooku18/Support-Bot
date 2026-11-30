@@ -82,6 +82,24 @@ it.each([
   expect(fs.existsSync(dir)).toBe(true);
 });
 
+it.each(['publication', 'watch'])(
+  'keeps a workspace whose %s records cannot be read',
+  async (name) => {
+    // A file where the directory belongs makes readdir fail with ENOTDIR, an
+    // error other than absence; an I/O error on the volume behaves the same.
+    const dir = workspace(1, 30, (root) => fs.writeFileSync(path.join(root, name), 'x'));
+    expect(await sweep()).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(lines).toEqual([`workspace kept id=${id(1).slice(0, 16)} reason=unreadable`]);
+  },
+);
+
+it('keeps a workspace whose sandbox record cannot be read', async () => {
+  const dir = workspace(1, 30, (root) => fs.mkdirSync(path.join(root, 'sandbox.json')));
+  expect(await sweep()).toEqual([]);
+  expect(fs.existsSync(dir)).toBe(true);
+});
+
 it('removes a workspace whose records are all settled', async () => {
   const dir = workspace(1, 30, (root) => {
     json(path.join(root, 'sandbox.json'), { state: 'closed', intent: null });

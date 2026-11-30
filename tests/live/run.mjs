@@ -2427,7 +2427,15 @@ export async function runSuite({ root, suite, values, deps = {} }) {
           },
           () => runOne({ root, file, values, skipPassed: !values.rerun, deps }),
         );
-        if (codingSwitch) report.codingModeSwitch = codingSwitch;
+        if (codingSwitch) {
+          // The report was written before the restore: write it again with it.
+          report.codingModeSwitch = codingSwitch;
+          fs.writeFileSync(
+            path.join(scenarioOutput, 'report.json'),
+            JSON.stringify(report, null, 2),
+            { mode: 0o600 },
+          );
+        }
         summary.scenarios.push({
           file: relative,
           name: report.scenario?.name ?? null,
@@ -2436,8 +2444,14 @@ export async function runSuite({ root, suite, values, deps = {} }) {
           ...(report.modelRequests !== undefined ? { modelRequests: report.modelRequests } : {}),
           report: path.join(scenarioOutput, 'report.json'),
           ...(report.passedReport ? { passedReport: report.passedReport } : {}),
+          ...(codingSwitch ? { codingModeSwitch: codingSwitch } : {}),
         });
         save();
+        // An instance left in another coding mode runs nothing more.
+        if (codingSwitch?.restored === false) {
+          summary.codingModeNotRestored = true;
+          break;
+        }
         if (deps.signal?.aborted) {
           summary.interrupted = true;
           break;
@@ -2471,8 +2485,13 @@ export async function runSuite({ root, suite, values, deps = {} }) {
       ].map((o) => [o, count(o)]),
     );
     summary.outcome =
-      summary.interrupted || count('failed') ? 'failed' : count('blocked') ? 'blocked' : 'passed';
+      summary.interrupted || summary.codingModeNotRestored || count('failed')
+        ? 'failed'
+        : count('blocked')
+          ? 'blocked'
+          : 'passed';
     if (summary.interrupted) summary.reason = 'interrupted';
+    else if (summary.codingModeNotRestored) summary.reason = 'coding_mode_not_restored';
     if (summary.outcome === 'passed' && !values.run) summary.outcome = 'configuration_valid';
     if (
       summary.scenarios.some((s) =>

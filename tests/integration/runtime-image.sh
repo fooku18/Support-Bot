@@ -58,8 +58,16 @@ run --entrypoint sh "$image" -ec '
   refuses upgrade "Error: valid NATIVE_PG_HOST required"
   refuses telemetry "Error: valid NATIVE_PG_HOST required"
   refuses admin-cli "usage: node dist/cli.js"
-  # The configuration check of each role runs from the image, offline.
-  support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
+  # The configuration check of each role runs from the image, offline: the
+  # agent role refuses what startup refuses and accepts a complete setup.
+  if support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: agent configuration refused: SERVICE_TOKEN required" /tmp/result
+  SERVICE_TOKEN=synthetic ADMIN_URL=http://admin:9883 ADMIN_INTERNAL_TOKEN=synthetic \
+    NATIVE_ADAPTER_URL=http://adapter:9881 MODEL_DEFAULT_KEY=primary \
+    MODEL_CATALOG="[{\"key\":\"primary\",\"route\":\"anthropic\",\"model\":\"fixture\"}]" \
+    NATIVE_ANTHROPIC_API_KEY=synthetic SUPPORT_AGENT_INSTANCE=fixture NATIVE_PG_HOST=postgres \
+    NATIVE_PG_PASSWORD=synthetic NATIVE_APPLICATION_PORT=9880 \
+    support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
   if CODING_MODE=sandbox support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: agent configuration refused: CODING_MODE=sandbox is not available in this release" /tmp/result
   if support-agent admin-cli config-check --offline --role cli-runtime > /tmp/result; then exit 1; fi

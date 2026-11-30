@@ -11,6 +11,12 @@
  * The slug is the canonical project path with `/` → `__`. A thread may clone
  * any project the GitLab token can read; identity (numeric ID, canonical
  * path, default branch) always comes from GitLab's `get_project` answer.
+ *
+ * Adaptations: two project paths can share a slug (`a/b__c`, `a__b/c`), so a
+ * slug another project already holds gets the project ID appended. Clones of
+ * one workspace run one at a time, and each clones into `tmp/` first and is
+ * renamed into `checkouts/` complete, so the read tools never see a partial
+ * clone and a concurrent call never removes one.
  */
 
 import fs from 'node:fs';
@@ -52,6 +58,29 @@ export interface CheckoutRecord {
 interface CheckoutsState {
   version: typeof CHECKOUTS_STATE_VERSION;
   checkouts: CheckoutRecord[];
+}
+
+/** Serializes changes to one workspace's checkouts within this process. */
+const workspaceLocks = new Map<string, Promise<unknown>>();
+
+export async function withCheckoutsLock<T>(paths: WorkspacePaths, work: () => Promise<T>) {
+  const previous = workspaceLocks.get(paths.root) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(work);
+  const settled = current.catch(() => {});
+  workspaceLocks.set(paths.root, settled);
+  try {
+    return await current;
+  } finally {
+    if (workspaceLocks.get(paths.root) === settled) workspaceLocks.delete(paths.root);
+  }
+}
+
+/** The project's slug, or with its ID appended when another project holds it. */
+function freeSlug(checkouts: CheckoutRecord[], canonicalPath: string, projectId: number): string {
+  let slug = checkoutSlug(canonicalPath);
+  while (checkouts.some((entry) => entry.slug === slug && entry.projectId !== projectId))
+    slug = `${slug}--${projectId}`;
+  return slug;
 }
 
 export class CheckoutError extends Error {
@@ -157,6 +186,45 @@ export class CheckoutManager {
     writeCheckouts(this.options.paths, all);
   }
 
+  /**
+   * Removes the checkouts whose project the current GitLab binding can no
+   * longer read (`get_project` by ID fails for any reason), before a run's
+   * read tools see them. Returns the removed projects.
+   */
+  prune(): Promise<string[]> {
+    return withCheckoutsLock(this.options.paths, async () => {
+      const kept: CheckoutRecord[] = [];
+      const removed: string[] = [];
+      for (const record of this.list()) {
+        let readable = false;
+        try {
+          const lookup = await this.options.gitlab({
+            kind: 'get_project',
+            project: String(record.projectId),
+          });
+          readable = lookup.ok && (lookup.data as { id?: unknown } | null)?.id === record.projectId;
+        } catch {
+          // Unreadable for this run: removed (it can be cloned again). An
+          // aborted run stops without touching the checkouts.
+          this.options.signal?.throwIfAborted();
+        }
+        if (readable) kept.push(record);
+        else {
+          fs.rmSync(path.join(this.options.paths.checkouts, record.slug), {
+            recursive: true,
+            force: true,
+          });
+          removed.push(record.project);
+        }
+      }
+      if (removed.length > 0) {
+        writeCheckouts(this.options.paths, kept);
+        this.options.log.info(`checkouts pruned count=${removed.length}`);
+      }
+      return removed;
+    });
+  }
+
   resolve(project: unknown): CheckoutRecord {
     return resolveCheckout(this.list(), project);
   }
@@ -165,7 +233,11 @@ export class CheckoutManager {
    * Clones a project (identity from GitLab) onto the task branch. Re-cloning
    * an existing checkout is a no-op that reports its state.
    */
-  async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+  clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+    return withCheckoutsLock(this.options.paths, () => this.cloneLocked(project, ref));
+  }
+
+  private async cloneLocked(project: unknown, ref?: unknown): Promise<CommandOutcome> {
     const reference = parseProjectRef(project, 'clone_repository');
     const lookup = await hintProjectPaths(
       await this.options.gitlab({ kind: 'get_project', project: reference }),
@@ -201,21 +273,26 @@ export class CheckoutManager {
       baseBranch,
       this.options.transportUrl,
     );
-    const slug = checkoutSlug(identity.canonicalPath);
+    const slug = freeSlug(this.list(), identity.canonicalPath, identity.projectId);
     const dir = path.join(this.options.paths.checkouts, slug);
+    const staging = path.join(this.options.paths.tmp, `clone-${slug}`);
     // A directory without a record is an interrupted clone: never retained work.
     fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(staging, { recursive: true, force: true });
     const taskBranch = taskBranchName(this.options.workspaceId);
     let cloned: { baseCommit: string };
     try {
       cloned = await cloneApprovedProject({
         identity,
         token: this.options.gitlabToken,
-        checkoutDir: dir,
+        checkoutDir: staging,
         taskBranch,
         signal: this.options.signal,
       });
+      fs.mkdirSync(this.options.paths.checkouts, { recursive: true });
+      fs.renameSync(staging, dir);
     } catch (err) {
+      fs.rmSync(staging, { recursive: true, force: true });
       fs.rmSync(dir, { recursive: true, force: true });
       const nospace = err instanceof Error && /ENOSPC|No space left/i.test(err.message);
       throw new CheckoutError(

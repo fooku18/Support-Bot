@@ -6,7 +6,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { testSelection } from '../model-fixture.js';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeCoding } from '../../src/application/bindings/coding.js';
@@ -21,6 +21,7 @@ let server: http.Server;
 let base = '';
 let ready = true;
 let secretReads = 0;
+let secretStatus = 200;
 let codingTokens: Array<string | undefined> = [];
 let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
 
@@ -58,6 +59,11 @@ beforeAll(async () => {
     }
     if (url.pathname === `/internal/tool-instances/${INSTANCE}/secret`) {
       secretReads += 1;
+      if (secretStatus !== 200) {
+        res.statusCode = secretStatus;
+        res.end('{}');
+        return;
+      }
       codingTokens.push(req.headers['x-support-agent-coding-token'] as string | undefined);
       res.end(
         JSON.stringify({
@@ -101,6 +107,7 @@ afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 beforeEach(() => {
   ready = true;
   secretReads = 0;
+  secretStatus = 200;
   codingTokens = [];
   runtimeCalls = [];
 });
@@ -196,6 +203,24 @@ it('offers no coding context without an assignment or a ready instance', async (
   ready = false;
   expect(await prepare()).toBeUndefined();
   expect(secretReads).toBe(0);
+});
+
+it('says why a run with a GitLab assignment gets no coding tools, and stays quiet without one', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(await prepare(false)).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    secretStatus = 403;
+    expect(await prepare()).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String(warn.mock.calls[0]![0]);
+    expect(line).toContain(
+      `coding tools unavailable instance=${INSTANCE} reason=admin service answered HTTP 403`,
+    );
+    expect(line).not.toContain(TOKEN);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('stops when the run loses its authorization', async () => {

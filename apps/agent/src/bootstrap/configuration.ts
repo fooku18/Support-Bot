@@ -1,8 +1,9 @@
 /**
- * The agent's startup configuration rules that need no database, network or
- * secret value. Startup runs them before it connects to anything, and
- * `admin-cli config-check --role agent` runs exactly the same function, so a
- * configuration the check accepts is one startup accepts.
+ * The agent's startup configuration rules. Startup runs them before it
+ * connects to anything, and `admin-cli config-check --role agent` runs exactly
+ * the same function (`agentStartupSettings`), so a configuration the check
+ * accepts is one startup accepts. They need no database or network; secret
+ * files are read to validate them, and no value is ever printed.
  *
  * Coding has its own switches, all off by default. An enabling value without
  * its prerequisite, or one whose feature this release doesn't have yet, is a
@@ -11,6 +12,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
+import { readSecret } from '../infrastructure/secret.js';
+import { egressProxyUrlProblem, modelFetch } from '../infrastructure/outbound.js';
+import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
+import { telemetryPoolConfig } from '../infrastructure/storage/telemetry-store.js';
+import { loadModelProviders } from '../integrations/providers/access.js';
+import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
 
 export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
@@ -131,12 +138,12 @@ export function codingConfiguration(
   };
 }
 
-function serviceUrl(value: string) {
+function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new RuntimeConfigurationError('CLI_RUNTIME_URL must be an http(s) origin');
+    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
   }
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -146,8 +153,24 @@ function serviceUrl(value: string) {
     url.hash ||
     url.pathname !== '/'
   )
-    throw new RuntimeConfigurationError('CLI_RUNTIME_URL must be an http(s) origin');
+    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
   return url.origin;
+}
+
+/** A required setting: present and not a placeholder. */
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = setting(env, name);
+  if (value === undefined || PLACEHOLDER.test(value))
+    throw new RuntimeConfigurationError(`${name} required`);
+  return value;
+}
+
+function tcpPort(env: NodeJS.ProcessEnv, name: string): number {
+  const raw = required(env, name);
+  const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(port >= 1 && port <= 65535))
+    throw new RuntimeConfigurationError(`${name} must be a TCP port from 1 to 65535`);
+  return port;
 }
 
 /** The configuration rules startup and `config-check --role agent` share. */
@@ -180,4 +203,50 @@ export function agentConfiguration(
       'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
     );
   return { cli, adminCodingToken, coding };
+}
+
+/** Every setting the agent process validates before it connects to anything. */
+export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?: boolean } = {}) {
+  const base = agentConfiguration(env, options);
+  const token = required(env, 'SERVICE_TOKEN');
+  const adminUrl = serviceUrl(required(env, 'ADMIN_URL'), 'ADMIN_URL');
+  const adminToken = required(env, 'ADMIN_INTERNAL_TOKEN');
+  const adapterUrl = serviceUrl(required(env, 'NATIVE_ADAPTER_URL'), 'NATIVE_ADAPTER_URL');
+  const providers = loadModelProviders(env);
+  const webReader = webReaderFromEnv(env, modelFetch);
+  const webRuntime =
+    !webReader && (env.WEB_RUNTIME_URL || env.WEB_RUNTIME_TOKEN)
+      ? {
+          url: serviceUrl(required(env, 'WEB_RUNTIME_URL'), 'WEB_RUNTIME_URL'),
+          token: required(env, 'WEB_RUNTIME_TOKEN'),
+        }
+      : undefined;
+  const instance = required(env, 'SUPPORT_AGENT_INSTANCE');
+  const pgHost = required(env, 'NATIVE_PG_HOST');
+  const postgres = {
+    host: pgHost,
+    ...postgresTransport(env, pgHost),
+    password: readSecret(env, 'NATIVE_PG_PASSWORD'),
+  };
+  const telemetry = telemetryPoolConfig(env);
+  const proxy = (env.EGRESS_PROXY_URL ?? '').trim();
+  const proxyProblem = egressProxyUrlProblem(proxy);
+  if (proxyProblem !== null)
+    throw new RuntimeConfigurationError(`EGRESS_PROXY_URL ${proxyProblem}`);
+  return {
+    ...base,
+    token,
+    adminUrl,
+    adminToken,
+    adapterUrl,
+    providers,
+    webReader,
+    webRuntime,
+    instance,
+    postgres,
+    telemetry,
+    egressProxyUrl: proxy || undefined,
+    bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
+    port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),
+  };
 }

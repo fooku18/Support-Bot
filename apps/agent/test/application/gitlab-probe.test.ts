@@ -21,7 +21,10 @@ let codingTokens: Array<string | undefined> = [];
 let gitAuth: string[] = [];
 let instances: string[] = [ONE];
 /** How the git endpoint answers, per service. */
-let git: Record<string, 'ok' | 'forbidden' | 'redirect' | 'html' | 'other'> = {};
+let git: Record<
+  string,
+  'ok' | 'forbidden' | 'redirect' | 'html' | 'other' | 'malformed' | 'buried' | 'large'
+> = {};
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -87,7 +90,23 @@ beforeAll(async () => {
         res.setHeader('content-type', `application/x-${service}-advertisement`);
         const advertised = mode === 'other' ? 'git-upload-pack' : service;
         const line = `# service=${advertised}\n`;
-        res.end(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`);
+        const packet = `${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`;
+        if (mode === 'malformed') res.end(`zzzz${line}`);
+        // The service name further in, not as the first packet.
+        else if (mode === 'buried') res.end(`0009junk\n${packet}`);
+        // A large advertisement: the probe reads its first packet only.
+        else if (mode === 'large') {
+          res.write(packet);
+          const chunk = 'x'.repeat(64 * 1024);
+          let sent = 0;
+          const more = () => {
+            while (sent < 256 && res.write(chunk)) sent += 1;
+            if (sent < 256) res.once('drain', more);
+            else res.end();
+          };
+          res.on('error', () => {});
+          more();
+        } else res.end(packet);
       }
       return;
     }
@@ -142,11 +161,20 @@ it.each([
   ['redirect', 'HTTP 302: fail (redirect refused)'],
   ['html', 'HTTP 200: fail (not a git service advertisement)'],
   ['other', 'HTTP 200: fail (advertisement for another service)'],
+  ['malformed', 'HTTP 200: fail (malformed advertisement)'],
+  ['buried', 'HTTP 200: fail (malformed advertisement)'],
 ] as const)('fails on %s', async (mode, result) => {
   git = { 'git-receive-pack': mode };
   const { code, lines } = await probe(['--project', 'group/app', '--service', 'receive-pack']);
   expect(code).toBe(1);
   expect(lines).toEqual([`gitlab-probe: receive-pack group/app on instance ${ONE}: ${result}`]);
+});
+
+it('passes a large advertisement on its first packet', async () => {
+  git = { 'git-upload-pack': 'large' };
+  const { code, lines } = await probe(['--project', 'group/app', '--service', 'upload-pack']);
+  expect(code).toBe(0);
+  expect(lines).toEqual([`gitlab-probe: upload-pack group/app on instance ${ONE}: HTTP 200: pass`]);
 });
 
 it('refuses several ready instances without --instance and selects one with it', async () => {

@@ -685,20 +685,34 @@ The deployment repo owns the template. Its shape:
 
 ## Work
 
-PR **A: explore**
+PR **A: explore** (#66)
 
-- [ ] `CODING_MODE` (`off`, `explore`; `sandbox` refused until B2),
+- [x] CI: T0–T2 and T3 `application` and `tools` on every pull request and
+      push to `main`, with one required `checks` job.
+- [x] `CODING_MODE` (`off`, `explore`; `sandbox` refused until B2),
       `NATIVE_CODING_STORE` readiness, and the switch validation. With
       `off`, the policy hash and tool lists are unchanged.
-- [ ] Restore from `79f4c4a`, only what explore uses:
+- [x] `admin-cli config-check`: every startup setting of the agent role
+      (shared with startup), and the CLI runtime role's rules.
+- [x] Restore from `79f4c4a`, only what explore uses:
   - workspace paths;
-  - the clone parts of the checkout manager, publisher, GitLab policy and
-    guard;
+  - the clone parts of the checkout manager, publisher and GitLab policy;
   - the binding's credential pinning and redaction.
-- [ ] The explore tools, the instructions (discovery, plan-first) and the
-      explore run budget.
-- [ ] Workspace retention.
-- [ ] T3 `application` explore phase; T5 `coding-explore`.
+
+  The guard (template refusals) moves to B1, where the first sandbox
+  template exists. Adaptations: slug collisions get the project ID,
+  clones are serialized per workspace and staged in `tmp/`; checkouts
+  belong to the GitLab instance and credential version that cloned them
+  and are re-checked with `get_project` on every run; the read tools load
+  at most 2 MiB per file.
+
+- [x] `git` in the images and `admin-cli gitlab-probe`.
+- [x] `ADMIN_CODING_SECRET_TOKEN`: the agent reads GitLab credentials, and
+      only those, while `ADMIN_SECRET_TOKEN` stays with the CLI runtime.
+- [x] The explore tools, the instructions (discovery, plan-first) and the
+      explore run budget (per deployment, as in `79f4c4a`).
+- [x] Workspace retention.
+- [x] T3 `application` explore phase; T5 `coding-explore`.
 
 PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 
@@ -709,6 +723,8 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 - [ ] Providers: `fake`, `static` and `kubernetes-pods`.
 - [ ] `apps/egress` sandbox mode and the `egress` runtime role.
 - [ ] `admin-cli sandbox-check`.
+- [ ] The guard from `79f4c4a` (sandbox template refusals), deferred from
+      A.
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
@@ -741,11 +757,21 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
 
 ## Verification
 
-- Deterministic: not run yet.
-- Live: not run yet. Kubernetes acceptance happens downstream, through
-  `sandbox-check` after each deploy and a coding task in a test channel
-  against a test project.
-- Evidence: none yet.
+- **PR A, deterministic:** T0–T2, T3 (`discovery`, `application` with the
+  explore phase, `backup`, `telemetry`, `tools`) and the image test pass;
+  the PR records the head they ran on.
+- **PR A, live (Compose test instance):**
+  - T4 stub suite: all scenarios pass except `cancel`, which fails the same
+    way on `main` (a message after a cancel starts no run).
+  - T5: `coding-explore`, `answer-continuity`, `gitlab-discovery` and
+    `web-search` pass. `service-tools` fails the same way on `main` (a
+    follow-up in the thread starts no run). `web-fetch` is blocked: the
+    test instance has no web runtime.
+  - Both failures shared with `main` are tracked separately from this
+    plan.
+- **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
+  through `sandbox-check` after each deploy and a coding task in a test
+  channel against a test project.
 
 ## Rollout
 

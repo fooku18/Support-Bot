@@ -1,7 +1,8 @@
 /**
- * One case table for the agent's coding switches. Every case runs through
- * startup and through `admin-cli config-check --role agent`, so both always
- * accept and refuse the same configurations with the same reason.
+ * One case table for the agent's startup configuration, the coding switches
+ * first. Every case runs through startup and through `admin-cli config-check
+ * --role agent`, so both always accept and refuse the same configurations
+ * with the same reason. Each case starts from a complete agent environment.
  */
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { startNativeAnswerProcess } from '../../src/bootstrap/application.js';
 import { runConfigCheck } from '../../src/bootstrap/config-check.js';
 import { codingConfiguration } from '../../src/bootstrap/configuration.js';
+import { RuntimeConfigurationError } from '../../src/infrastructure/configuration-error.js';
 
 const root = mkdtempSync(join(tmpdir(), 'coding-config-'));
 const store = join(root, 'store');
@@ -23,6 +25,22 @@ afterAll(() => {
   chmodSync(readonly, 0o700);
   rmSync(root, { recursive: true, force: true });
 });
+
+/** Every other setting startup requires; PostgreSQL on a closed loopback port. */
+const service: Record<string, string> = {
+  SERVICE_TOKEN: 'fixture-service-token',
+  ADMIN_URL: 'http://admin:9883',
+  ADMIN_INTERNAL_TOKEN: 'fixture-admin-token',
+  NATIVE_ADAPTER_URL: 'http://adapter:9881',
+  MODEL_CATALOG: JSON.stringify([{ key: 'primary', route: 'anthropic', model: 'fixture' }]),
+  MODEL_DEFAULT_KEY: 'primary',
+  NATIVE_ANTHROPIC_API_KEY: 'synthetic-key',
+  SUPPORT_AGENT_INSTANCE: 'fixture',
+  NATIVE_PG_HOST: '127.0.0.1',
+  NATIVE_PG_PORT: '1',
+  NATIVE_PG_PASSWORD: 'fixture-password',
+  NATIVE_APPLICATION_PORT: '9880',
+};
 
 const cli = { CLI_RUNTIME_URL: 'http://cli-runtime:9877', CLI_RUNTIME_TOKEN: 'fixture' };
 const explore = { ...cli, CODING_MODE: 'explore', NATIVE_CODING_STORE: store };
@@ -170,6 +188,36 @@ const cases: Case[] = [
     env: { ...cli, CLI_RUNTIME_TOKEN: '<operator: token>' },
     refused: 'CLI_RUNTIME_TOKEN required',
   },
+  ...(
+    [
+      ['SERVICE_TOKEN', '', 'SERVICE_TOKEN required'],
+      ['ADMIN_INTERNAL_TOKEN', '<operator: token>', 'ADMIN_INTERNAL_TOKEN required'],
+      ['ADMIN_URL', 'http://admin:9883/api', 'ADMIN_URL must be an http(s) origin'],
+      ['ADMIN_URL', 'admin', 'ADMIN_URL must be an http(s) origin'],
+      ['NATIVE_ADAPTER_URL', 'ftp://adapter', 'NATIVE_ADAPTER_URL must be an http(s) origin'],
+      ['SUPPORT_AGENT_INSTANCE', '', 'SUPPORT_AGENT_INSTANCE required'],
+      ['NATIVE_PG_HOST', '', 'NATIVE_PG_HOST required'],
+      ['NATIVE_PG_PORT', '70000', 'NATIVE_PG_PORT must be a TCP port'],
+      ['NATIVE_PG_PASSWORD', '', 'NATIVE_PG_PASSWORD or NATIVE_PG_PASSWORD_FILE requires a secret'],
+      ['NATIVE_ANTHROPIC_AUTH_MODE', 'token', 'NATIVE_ANTHROPIC_AUTH_MODE is invalid'],
+      [
+        'NATIVE_APPLICATION_PORT',
+        '65536',
+        'NATIVE_APPLICATION_PORT must be a TCP port from 1 to 65535',
+      ],
+      [
+        'EGRESS_PROXY_URL',
+        'ftp://egress:3128',
+        'EGRESS_PROXY_URL must be an absolute http(s) URL of the egress proxy',
+      ],
+      ['NATIVE_OBSERVABILITY_SOURCE', 'remote', 'invalid native observability source'],
+      ['WEB_RUNTIME_URL', 'http://web-runtime:9878', 'WEB_RUNTIME_TOKEN required'],
+    ] as const
+  ).map(([name, value, refused]) => ({
+    name: `${name}=${JSON.stringify(value)}`,
+    env: { [name]: value },
+    refused,
+  })),
   {
     name: 'a CLI runtime URL with a path',
     env: { ...cli, CLI_RUNTIME_URL: 'http://cli-runtime:9877/api' },
@@ -182,8 +230,10 @@ describe('the coding switches', () => {
     for (const offline of [false, true]) {
       const expected = offline && entry.offline ? entry.offline : entry;
       const lines: string[] = [];
-      const code = runConfigCheck(offline ? ['--offline'] : [], entry.env, (line) =>
-        lines.push(line),
+      const code = runConfigCheck(
+        offline ? ['--offline'] : [],
+        { ...service, ...entry.env },
+        (line) => lines.push(line),
       );
       if (expected.refused !== undefined) {
         expect(code).toBe(1);
@@ -195,11 +245,21 @@ describe('the coding switches', () => {
         ]);
       }
     }
-    // Startup never runs offline. An accepted configuration passes these rules
-    // and stops at the next required setting, before anything connects.
-    await expect(startNativeAnswerProcess(entry.env)).rejects.toThrow(
-      entry.refused ?? 'SERVICE_TOKEN required',
-    );
+    // Startup never runs offline. It refuses exactly what the check refuses;
+    // an accepted configuration gets past every rule and fails only when it
+    // connects to the (closed) database.
+    const started = startNativeAnswerProcess({ ...service, ...entry.env });
+    if (entry.refused !== undefined) {
+      await expect(started).rejects.toThrow(RuntimeConfigurationError);
+      await expect(started).rejects.toThrow(entry.refused);
+    } else {
+      const error = await started.then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(RuntimeConfigurationError);
+    }
   });
 
   it('reports the resolved explore settings', () => {
@@ -217,7 +277,7 @@ describe('the coding switches', () => {
       { ...explore, CLI_RUNTIME_TOKEN: secret, NATIVE_CODING_STORE: `${root}/${secret}` },
     ]) {
       const lines: string[] = [];
-      runConfigCheck([], env, (line) => lines.push(line));
+      runConfigCheck([], { ...service, ...env }, (line) => lines.push(line));
       expect(lines.join('\n')).not.toContain(secret);
     }
   });
@@ -226,8 +286,11 @@ describe('the coding switches', () => {
     const lines: string[] = [];
     expect(runConfigCheck(['--unknown'], {}, (line) => lines.push(line))).toBe(64);
     expect(runConfigCheck(['--role', 'cli-runtime'], {}, (line) => lines.push(line))).toBe(64);
+    expect(
+      runConfigCheck(['--role', 'agent', '--offline'], service, (line) => lines.push(line)),
+    ).toBe(0);
     expect(runConfigCheck(['--role', 'agent', '--offline'], {}, (line) => lines.push(line))).toBe(
-      0,
+      1,
     );
   });
 });

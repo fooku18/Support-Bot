@@ -1,6 +1,6 @@
 /**
  * `admin-cli config-check [--offline] [--role agent]`: runs the agent's startup
- * configuration rules (`agentConfiguration`) on this process's environment and
+ * configuration rules (`agentStartupSettings`) on this process's environment and
  * exits non-zero with the refusal reason, without a database or network.
  * `--offline` skips only the coding store's filesystem check. The image
  * dispatcher routes `--role cli-runtime` to the tool runtime's own check.
@@ -8,7 +8,7 @@
  */
 import { parseArgs } from 'node:util';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
-import { agentConfiguration } from './configuration.js';
+import { agentStartupSettings } from './configuration.js';
 
 export function runConfigCheck(
   argv: string[],
@@ -33,7 +33,7 @@ export function runConfigCheck(
     return 64;
   }
   try {
-    const { coding } = agentConfiguration(env, { offline: values.offline === true });
+    const { coding } = agentStartupSettings(env, { offline: values.offline === true });
     print(`config-check: agent configuration accepted (coding ${coding.mode})`);
     return 0;
   } catch (error) {

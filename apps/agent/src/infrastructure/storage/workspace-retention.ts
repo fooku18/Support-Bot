@@ -42,30 +42,34 @@ function lastUsedMs(dir: string): number {
   return fs.statSync(dir).mtimeMs;
 }
 
-function jsonFiles(dir: string): string[] {
+/** The `.json` records in `dir`; none when it is absent, null when it can't be read. */
+function jsonFiles(dir: string): string[] | null {
   try {
     return fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
-  } catch {
-    return [];
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? [] : null;
   }
 }
 
 /** Why a workspace must stay, or null. Synchronous: it runs right before removal. */
 function keepReason(dir: string): string | null {
+  // Only a record known to be absent lets a workspace go: any other read
+  // error keeps it (an I/O error must never pass for an empty directory).
   const sandbox = path.join(dir, 'sandbox.json');
-  if (fs.existsSync(sandbox)) {
-    try {
-      const record = JSON.parse(fs.readFileSync(sandbox, 'utf8')) as {
-        state?: unknown;
-        intent?: unknown;
-      };
-      if (record.state === 'hot' || record.state === 'suspended' || record.intent != null)
-        return 'sandbox';
-    } catch {
+  try {
+    const record = JSON.parse(fs.readFileSync(sandbox, 'utf8')) as {
+      state?: unknown;
+      intent?: unknown;
+    };
+    if (record.state === 'hot' || record.state === 'suspended' || record.intent != null)
       return 'sandbox';
-    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'sandbox';
   }
-  for (const name of jsonFiles(path.join(dir, 'publication'))) {
+  const publications = jsonFiles(path.join(dir, 'publication'));
+  if (publications === null) return 'unreadable';
+  for (const name of publications) {
     try {
       const state = (
         JSON.parse(fs.readFileSync(path.join(dir, 'publication', name), 'utf8')) as {
@@ -77,7 +81,9 @@ function keepReason(dir: string): string | null {
       return 'publication';
     }
   }
-  if (jsonFiles(path.join(dir, 'watch')).length > 0) return 'watch';
+  const watches = jsonFiles(path.join(dir, 'watch'));
+  if (watches === null) return 'unreadable';
+  if (watches.length > 0) return 'watch';
   return null;
 }
 

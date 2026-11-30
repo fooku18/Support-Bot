@@ -14,6 +14,8 @@ import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retentio
 export interface CodingContext {
   storageDir: string;
   gitlabHost: string;
+  /** The pinned GitLab instance; checkouts belong to it (see createExploreBinding). */
+  binding: { instanceId: string; credentialVersion: number };
   /** Only the Git transport reads it. */
   gitlabToken: string;
   redact(text: string): string;
@@ -59,6 +61,7 @@ export function nativeCoding(options: {
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
+  const logger = createStageLogger('native-coding');
   return {
     version: 'explore-1',
     sweep: (active) =>
@@ -100,16 +103,20 @@ export function nativeCoding(options: {
       let secret;
       try {
         secret = await resolveGitlabCredential(options, pinned, identity.teamId, checkBinding);
-      } catch {
+      } catch (error) {
         // Not ready (or another credential version): no coding tools this run.
+        // The reason names an instance, a status or an HTTP code, never a value.
+        logger.warn(
+          `coding tools unavailable instance=${pinned.instanceId} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+        );
         await checkBinding();
         return;
       }
       const { redact } = secret;
-      const logger = createStageLogger('native-coding');
       return {
         storageDir: options.storageDir,
         gitlabHost: pinned.host,
+        binding: { instanceId: pinned.instanceId, credentialVersion: pinned.credentialVersion },
         gitlabToken: secret.credential,
         redact,
         log: {

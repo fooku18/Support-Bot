@@ -528,6 +528,7 @@ const exploreCoding = {
     return {
       storageDir: `${root}/coding-store`,
       gitlabHost: '127.0.0.1',
+      binding: { instanceId: 'ti_1150000000000001', credentialVersion: 1 },
       gitlabToken: 'synthetic-git-token',
       redact: (text: string) => text,
       log: { info() {}, warn() {}, error() {} },

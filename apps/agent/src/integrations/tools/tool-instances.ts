@@ -90,6 +90,8 @@ export async function fetchToolSecret(
           ...(endpoint.secretToken ? { 'x-support-agent-secret-token': endpoint.secretToken } : {}),
           ...(endpoint.codingToken ? { 'x-support-agent-coding-token': endpoint.codingToken } : {}),
         },
+        // The tokens on this request never follow a redirect to another origin.
+        redirect: 'error',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
     );

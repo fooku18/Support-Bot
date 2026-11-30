@@ -53,8 +53,8 @@ Clones need the GitLab instance's credential in the agent. When the settings ser
 
 `admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It prints setting names and reasons, never values. Run it from the same image and env as the workload, for example as a CI gate before a deploy:
 
-- `["admin-cli", "config-check", "--offline", "--role", "agent"]`: the agent's rules, including the coding switches. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
-- `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules, such as no controller credentials and a `CLI_RUNTIME_TOKEN`.
+- `["admin-cli", "config-check", "--offline", "--role", "agent"]`: every setting the agent validates before it connects: the coding switches, the required service settings and URLs, the model catalog and its credentials, PostgreSQL, telemetry, the web reader, the egress proxy and the listening port. Secret files must be mounted as for the workload; they are read to validate them, never printed. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
+- `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535) and `EGRESS_PROXY_URL`.
 
 `--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check` nor `gitlab-probe`.
 

@@ -28,10 +28,7 @@ import {
   type AdmittedKind,
   type CliRuntimeKind,
 } from './startup-config.js';
-import {
-  configureOutbound,
-  egressProxyUrlFromEnv,
-} from '../../agent/src/infrastructure/outbound.js';
+import { configureOutbound } from '../../agent/src/infrastructure/outbound.js';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
@@ -1280,7 +1277,7 @@ export async function handleSlack(
 
 export async function startCliRuntimeServer(): Promise<void> {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port } = cliRuntimeConfiguration();
+  const { admitted, port, proxyUrl } = cliRuntimeConfiguration();
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1303,7 +1300,6 @@ export async function startCliRuntimeServer(): Promise<void> {
   });
   // Provider calls (fetch) leave through the egress proxy; the admin service
   // stays direct on the internal adminapi network.
-  const proxyUrl = egressProxyUrlFromEnv();
   configureOutbound(proxyUrl);
   console.log(`cli-runtime outbound: ${proxyUrl !== undefined ? 'egress proxy' : 'direct'}`);
   // Instances sync and probe in the background: startup never waits for a

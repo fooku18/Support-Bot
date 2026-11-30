@@ -1,4 +1,3 @@
-import { readSecret } from '../infrastructure/secret.js';
 import {
   telemetryPool,
   checkTelemetryStorage,
@@ -18,36 +17,14 @@ import {
 import { createNativeInputClient } from '../integrations/slack/input-client.js';
 import { createNativeMessageClient } from '../integrations/slack/message-client.js';
 import { assertCodeModeRuntime } from '../mastra/tools/code-mode.js';
-import { loadModelProviders } from '../integrations/providers/access.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
 import { reason } from '../application/agent-support.js';
-import { configureOutbound, modelFetch } from '../infrastructure/outbound.js';
-import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
+import { configureOutbound } from '../infrastructure/outbound.js';
 
-import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
-import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
-import { agentConfiguration, PLACEHOLDER } from './configuration.js';
+import { agentStartupSettings } from './configuration.js';
 import { nativeCoding } from '../application/bindings/coding.js';
 
-function required(env: NodeJS.ProcessEnv, name: string) {
-  const v = env[name]?.trim();
-  if (!v || PLACEHOLDER.test(v)) throw new RuntimeConfigurationError(`${name} required`);
-  return v;
-}
-function serviceUrl(value: string) {
-  const url = new URL(value);
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== '/'
-  )
-    throw new Error('invalid trusted service URL');
-  return url.origin;
-}
 export function watchIdleConnections(pool: Pool, log: StageLogger) {
   pool.on('error', (error) => log.error(`idle database connection failed reason=${reason(error)}`));
 }
@@ -71,24 +48,16 @@ export async function startNativeAnswerProcess(
     options: Parameters<typeof startNativeApplication>[0],
   ) => Promise<{ server: { close(): Promise<void> } }> = startNativeApplication,
 ) {
-  // The rules `admin-cli config-check --role agent` runs too, before anything connects.
-  const { cli, coding, adminCodingToken } = agentConfiguration(env);
+  // Exactly the rules `admin-cli config-check --role agent` runs, before anything connects.
+  const settings = agentStartupSettings(env);
+  const { cli, coding, adminCodingToken, token, adminUrl, adminToken, adapterUrl } = settings;
+  const { providers, webReader, webRuntime, instance } = settings;
   assertCodeModeRuntime();
-  const token = required(env, 'SERVICE_TOKEN');
-  const adminUrl = serviceUrl(required(env, 'ADMIN_URL'));
-  const adminToken = required(env, 'ADMIN_INTERNAL_TOKEN');
-  const adapterUrl = serviceUrl(required(env, 'NATIVE_ADAPTER_URL'));
-  const providers = loadModelProviders(env);
-  const webReader = webReaderFromEnv(env, modelFetch);
-  const instance = required(env, 'SUPPORT_AGENT_INSTANCE');
   const admission = { global: 8, perThread: 1 };
-  const host = required(env, 'NATIVE_PG_HOST');
   const pool = new Pool({
-    host,
-    ...postgresTransport(env, host),
+    ...settings.postgres,
     database: 'native_answer',
     user: 'native_answer',
-    password: readSecret(env, 'NATIVE_PG_PASSWORD'),
     // One singleton lease, bounded task leases, and two connections for native
     // storage/authority work. Task admission reserves this headroom too.
     max: admission.global + 3,
@@ -127,7 +96,7 @@ export async function startNativeAnswerProcess(
   let stage = 'storage';
   try {
     await checkNativeStorage(pool);
-    telemetry = telemetryPool(env);
+    telemetry = telemetryPool(env, settings.telemetry);
     if (telemetry) await checkTelemetryStorage(telemetry);
     stage = 'execution-lease';
     lease = await pool.connect();
@@ -173,7 +142,7 @@ export async function startNativeAnswerProcess(
       baseUrl: `http://127.0.0.1:${memoryProxy.port}`,
       token,
     });
-    configureOutbound(env.EGRESS_PROXY_URL);
+    configureOutbound(settings.egressProxyUrl);
     ledger.start();
     const readiness = async () => {
       stage = 'readiness-storage';
@@ -251,16 +220,7 @@ export async function startNativeAnswerProcess(
           configuration,
           cli,
           messages,
-          ...(webReader
-            ? { web: { reader: webReader } }
-            : env.WEB_RUNTIME_URL || env.WEB_RUNTIME_TOKEN
-              ? {
-                  web: {
-                    url: serviceUrl(required(env, 'WEB_RUNTIME_URL')),
-                    token: required(env, 'WEB_RUNTIME_TOKEN'),
-                  },
-                }
-              : {}),
+          ...(webReader ? { web: { reader: webReader } } : webRuntime ? { web: webRuntime } : {}),
         }),
         authority: async (identity) => {
           await adapter('/native-authority/check', identity);
@@ -270,8 +230,8 @@ export async function startNativeAnswerProcess(
             .rendered,
       },
       transport: {
-        host: env.NATIVE_BIND_HOST ?? '0.0.0.0',
-        port: Number(required(env, 'NATIVE_APPLICATION_PORT')),
+        host: settings.bindHost,
+        port: settings.port,
         token,
         readiness,
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
