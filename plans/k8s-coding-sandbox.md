@@ -621,6 +621,10 @@ A Node HTTP server, PID 1 of the sandbox image:
     digests. One tag write, so readers see the old or the new pair; it is
     the single source of "the current main pair" and moves forward only
     (`git merge-base --is-ancestor`). A failed record write moves nothing.
+    The last arrival takes GitHub's one pending slot, so each promotion
+    reconciles to the newest qualified pair (review B1-R2-11): it fetches
+    `main` and promotes the newest first-parent commit, down to its own,
+    whose `sha-` pair is published in both repositories.
     Both `main` tags then follow it with bounded retries and a check. If
     the second cannot move, the first moves back to its previous digest,
     so the tags stay an older pair; the job fails and names the record and

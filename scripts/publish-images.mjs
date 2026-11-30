@@ -26,8 +26,11 @@
  * runtime manifest whose annotations name the commit
  * (`org.opencontainers.image.revision`) and both digests
  * (`io.github.fooku18.support-bot.<key>.digest`). One tag write replaces
- * it, so a reader sees the old pair or the new one. It moves forward only:
- * to its own commit or one that descends from it. The `main` tags follow
+ * it, so a reader sees the old pair or the new one. It moves forward only,
+ * to the newest qualified pair on `main`: walking origin/main's history
+ * from its head down to this run's commit, the first commit that is the
+ * record's or descends from it and has both `sha-` tags published (a newer
+ * commit's run may have finished first). The `main` tags follow
  * the record; if the second cannot move, the first moves back to the digest
  * it held, so both tags name the previous pair until a re-run or the next
  * promotion. The job then fails and names the record and both tags.
@@ -43,6 +46,7 @@ const MAIN_REF = 'refs/heads/main';
 /** The promotion record's tag in the runtime repository and its annotation namespace. */
 const RECORD_TAG = 'main-pair';
 const RECORD_NAMESPACE = 'io.github.fooku18.support-bot';
+const ORIGIN_MAIN = 'refs/remotes/origin/main';
 const MOVE_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5000;
 
@@ -209,6 +213,51 @@ function isAncestor(ancestor, descendant, git) {
   );
 }
 
+function gitOk(git, args) {
+  const result = git(args);
+  if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+/**
+ * The commits `main` may move to, newest first: origin/main's first-parent
+ * history down to this run's commit, freshly fetched. None when main no
+ * longer contains this commit.
+ */
+function mainSince(sha, git) {
+  gitOk(git, ['fetch', '--no-tags', 'origin', `+refs/heads/main:${ORIGIN_MAIN}`]);
+  if (!isAncestor(sha, ORIGIN_MAIN, git)) return [];
+  const newer = gitOk(git, ['rev-list', '--first-parent', ORIGIN_MAIN, `^${sha}`]);
+  return [...newer.split('\n').filter(Boolean), sha];
+}
+
+/** A commit's published pair: both `sha-` tags, each with its revision label; else null. */
+function publishedPair(plan, commit, run) {
+  const pair = {};
+  for (const item of plan) {
+    const digest = registryDigest(item.image, commit, run);
+    if (!digest || revisionOf(item.image, digest, run) !== commit) return null;
+    pair[item.key] = digest;
+  }
+  return pair;
+}
+
+/**
+ * The newest pair `main` may move to: the first commit, newest first, that
+ * is the record's commit (nothing newer qualifies) or descends from it with
+ * a published pair. This run's own pair is the one its publish job
+ * verified. Null when none qualifies.
+ */
+function newestEligible(plan, sha, own, record, { run, git }) {
+  for (const commit of mainSince(sha, git)) {
+    if (commit === record?.revision) return { revision: commit, pair: record.pair };
+    if (record && !isAncestor(record.revision, commit, git)) continue;
+    const pair = commit === sha ? own : publishedPair(plan, commit, run);
+    if (pair) return { revision: commit, pair };
+  }
+  return null;
+}
+
 /** The annotation that names one image's digest in the promotion record. */
 export function recordKey(key) {
   return `${RECORD_NAMESPACE}.${key}.digest`;
@@ -366,15 +415,18 @@ export function promote(images, context) {
   const home = plan.find((item) => item.key === 'runtime');
   if (!home) throw new Error('PUBLISH_IMAGES names no runtime image for the promotion record');
 
-  // Forward only: the record moves to its own commit or one that descends from it.
+  // Forward only, to the newest qualified pair on main: promotions queue in
+  // one slot that the last arrival takes, whatever its commit.
   const record = readRecord(plan, home, run);
-  if (record && record.revision !== sha && !isAncestor(record.revision, sha, git))
+  const own = Object.fromEntries(plan.map((item) => [item.key, item.digest]));
+  const target = newestEligible(plan, sha, own, record, { run, git });
+  if (!target)
     return {
       ok: true,
       summary: [
         '### `main` not moved',
         '',
-        `Commit \`${sha}\` does not descend from the commit the promotion record names, so nothing moves.`,
+        `No commit from \`${sha}\` to the head of \`main\` is the record's commit or descends from it with a published pair, so nothing moves.`,
         '',
         ...describeRecord(plan, home, record),
         '',
@@ -382,11 +434,12 @@ export function promote(images, context) {
         '',
       ].join('\n'),
     };
-  const target =
-    record?.revision === sha
-      ? { revision: sha, pair: record.pair }
-      : { revision: sha, pair: Object.fromEntries(plan.map((item) => [item.key, item.digest])) };
-  return promoteTo(plan, home, record, target, { run, sleep });
+  const result = promoteTo(plan, home, record, target, { run, sleep });
+  if (target.revision === sha) return result;
+  return {
+    ...result,
+    summary: `${result.summary}\nThis run's commit \`${sha}\` is superseded: \`main\` moves to the newest qualified commit \`${target.revision}\`.\n`,
+  };
 }
 
 /** Writes the record unless it already names `target`, then moves both `main` tags to it. */

@@ -181,11 +181,11 @@ jobs:
 
   # Writes the promotion record, one tag naming the verified pair, then moves
   # both `main` tags to it (scripts/publish-images.mjs). One group for
-  # every main run: promotions queue and never cancel a running one, so the
-  # tags move one commit at a time, and the script moves them forward only.
-  # GitHub keeps one pending job per group: a newer promotion replaces a
-  # waiting older one, and main goes straight to the newer commit. The
-  # replaced run's sha- pair stays published.
+  # every main run: promotions queue and never cancel a running one, so one
+  # promotion runs at a time. GitHub keeps one pending job per group and the
+  # last arrival takes it, even an older commit's run; the script therefore
+  # promotes the newest qualified pair on main, not just its own commit, and
+  # moves forward only. A replaced run's sha- pair stays published.
   promote:
     needs: publish
     if: github.ref == 'refs/heads/main'
@@ -198,8 +198,9 @@ jobs:
       group: publish-runtime-main
       cancel-in-progress: false
     steps:
-      # Full history: the forward-only check runs git merge-base against the
-      # commit each main tag holds.
+      # Full history: the script fetches main again and walks it from its
+      # head down to this commit (git rev-list, git merge-base). The
+      # repository is public, so the fetch needs no credentials.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

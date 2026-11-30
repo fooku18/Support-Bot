@@ -26,8 +26,9 @@ Then pin `ghcr.io/fooku18/support-bot@<runtime digest>` and `ghcr.io/fooku18/sup
 
 The promote job works in this order:
 
-- **Serialized:** every `main` promotion shares one concurrency group. A promotion waits for the running one and never cancels it. GitHub keeps one waiting job per group, so a newer promotion replaces a waiting older one and `main` goes straight to the newer commit. The replaced run's `sha-` pair stays published.
-- **Forward only:** the record moves only to its own commit or to one that descends from it (`git merge-base --is-ancestor`). Otherwise nothing moves and the summary says so.
+- **Serialized:** every `main` promotion shares one concurrency group. A promotion waits for the running one and never cancels it. GitHub keeps one waiting job per group, and the last arrival takes it, even an older commit's run whose qualification finished later.
+- **Newest qualified pair:** so the job does not promote just its own commit. It fetches `main` and walks its first-parent history from the head down to the run's commit, newest first. It promotes the first commit whose `sha-` pair is published in both repositories with matching revision labels. A later promotion of that commit then finds the record already there and writes nothing. A passed-over run's `sha-` pair stays published.
+- **Forward only:** the record moves only to a commit that descends from the one it names (`git merge-base --is-ancestor`). If no such commit qualifies, or `main` no longer contains the run's commit, nothing moves and the summary says so.
 - **Record first:** the job writes the record after both `sha-` tags are verified and before any `main` tag moves. If the write fails after three attempts, no `main` tag moves and the job fails.
 - **Tags follow:** each `main` tag then moves to the record's digest, retried up to three times. Afterwards, both must hold those digests with the record's revision label.
 - **Compensated:** if the second `main` tag cannot move, the job moves the first back to the digest it held before, so both `main` tags name the previous pair while the record already names the new one. The job then fails and its summary names the record and what each `main` tag holds. If moving back fails too, the summary says which tag points where. A re-run of the job or the next promotion moves both tags to the pair the record names.

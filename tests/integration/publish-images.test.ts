@@ -117,12 +117,31 @@ function pair(existing: { runtime?: string; sandbox?: string } = {}) {
   ];
 }
 
-/** `git merge-base --is-ancestor` over HISTORY; unknown commits exit 128. */
-function fakeGit() {
+const ORIGIN_MAIN = 'refs/remotes/origin/main';
+
+/**
+ * git over HISTORY as main's first-parent history, with origin/main at
+ * `head`: fetch, `rev-list --first-parent <ref> ^<commit>` and
+ * `merge-base --is-ancestor`; unknown commits exit 128.
+ */
+function fakeGit({ head = NEWER, fetchError = '' } = {}) {
   const calls: string[][] = [];
+  const at = (name: string) => HISTORY.indexOf(name === ORIGIN_MAIN ? head : name);
   const git = (args: string[]) => {
     calls.push(args);
-    const [ancestor, descendant] = [HISTORY.indexOf(args[2]!), HISTORY.indexOf(args[3]!)];
+    const done = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+    if (args[0] === 'fetch')
+      return fetchError ? { status: 128, stdout: '', stderr: fetchError } : done();
+    if (args[0] === 'rev-list' && args[1] === '--first-parent') {
+      const newer = HISTORY.slice(at(args[3]!.slice(1)) + 1, at(args[2]!) + 1);
+      return done(
+        newer
+          .reverse()
+          .map((commit) => `${commit}\n`)
+          .join(''),
+      );
+    }
+    const [ancestor, descendant] = [at(args[2]!), at(args[3]!)];
     if (args[0] !== 'merge-base' || args[1] !== '--is-ancestor' || ancestor < 0 || descendant < 0)
       return { status: 128, stdout: '', stderr: `fatal: Not a valid commit name ${args[2]}` };
     return { status: ancestor <= descendant ? 0 : 1, stdout: '', stderr: '' };
@@ -303,17 +322,18 @@ describe('promote', () => {
   }
   const at = (commit: string) => ({ record: commit, runtime: commit, sandbox: commit });
 
-  /** Prepares `promote` for SHA's pair on a fake registry. */
-  function promoting(state: Fake) {
+  /** Prepares `promote` for a run of `sha` (default SHA) on a fake registry; main's head is NEWER. */
+  function promoting(state: Fake, { sha = SHA, head = NEWER, fetchError = '' } = {}) {
     const fake = fakeDocker(state);
     const images = [
-      { key: 'runtime', image: RUNTIME, digest: build(RUNTIME, SHA) },
-      { key: 'sandbox', image: SANDBOX, digest: build(SANDBOX, SHA) },
+      { key: 'runtime', image: RUNTIME, digest: build(RUNTIME, sha) },
+      { key: 'sandbox', image: SANDBOX, digest: build(SANDBOX, sha) },
     ];
-    const git = fakeGit();
+    const git = fakeGit({ head, fetchError });
     const sleeps: number[] = [];
     const sleep = (ms: number) => sleeps.push(ms);
-    return { fake, images, git, sleeps, context: { ...main, run: fake.run, git: git.git, sleep } };
+    const context = { ...main, sha, run: fake.run, git: git.git, sleep };
+    return { fake, images, git, sleeps, context };
   }
 
   /** Both main tags hold this commit's pair. */
@@ -349,7 +369,17 @@ describe('promote', () => {
       RECORD,
       `${RUNTIME}@${build(RUNTIME, SHA)}`,
     ]);
-    expect(git.calls).toEqual([['merge-base', '--is-ancestor', OLDER, SHA]]);
+    // Fresh main history from its head (NEWER, unpublished) down to this commit.
+    expect(git.calls).toEqual([
+      ['fetch', '--no-tags', 'origin', `+refs/heads/main:${ORIGIN_MAIN}`],
+      ['merge-base', '--is-ancestor', SHA, ORIGIN_MAIN],
+      ['rev-list', '--first-parent', ORIGIN_MAIN, `^${SHA}`],
+      ['merge-base', '--is-ancestor', OLDER, NEWER],
+      ['merge-base', '--is-ancestor', OLDER, SHA],
+    ]);
+    const lookups = fake.calls.filter((c) => c[5] === '{{json .Manifest}}').map((c) => c[3]);
+    expect(lookups).toContain(shaRef(RUNTIME, NEWER));
+    expect(lookups).not.toContain(shaRef(SANDBOX, NEWER));
     recordAt(state, SHA);
     tagsAt(state, SHA);
     // The check after the moves reads both main tags again.
@@ -375,12 +405,14 @@ describe('promote', () => {
     expect(state.registry[SANDBOX_MAIN]).toBe(outputs['sandbox-digest']);
   });
 
-  it('creates the record and both main tags on the first promotion without asking git', () => {
+  it('creates the record and both main tags on the first promotion without an ancestry check', () => {
     const state = registryAt({});
     const { fake, images, git, context } = promoting(state);
     expect(promote(images, context).ok).toBe(true);
     expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
-    expect(git.calls).toEqual([]);
+    expect(git.calls.filter((c) => c[0] === 'merge-base')).toEqual([
+      ['merge-base', '--is-ancestor', SHA, ORIGIN_MAIN],
+    ]);
     recordAt(state, SHA);
     tagsAt(state, SHA);
   });
@@ -393,7 +425,7 @@ describe('promote', () => {
     expect(moved(fake.calls.slice(calls))).toEqual([]);
   });
 
-  it('moves nothing when the record names a newer commit; the sha- pair stays published', () => {
+  it('writes nothing when the record already names a newer commit', () => {
     const state = registryAt(at(NEWER));
     const before = { ...state.registry };
     const { fake, images, context } = promoting(state);
@@ -401,14 +433,79 @@ describe('promote', () => {
     expect(result.ok).toBe(true);
     expect(moved(fake.calls)).toEqual([]);
     expect(state.registry).toEqual(before);
+    expect(result.summary).toContain(
+      `This run's commit \`${SHA}\` is superseded: \`main\` moves to the newest qualified commit \`${NEWER}\`.`,
+    );
+  });
+
+  it('moves nothing when main no longer contains this commit; its sha- pair stays published', () => {
+    const state = registryAt(at(OLDER));
+    const before = { ...state.registry };
+    const { fake, images, context } = promoting(state, { head: OLDER });
+    const result = promote(images, context);
+    expect(result.ok).toBe(true);
+    expect(moved(fake.calls)).toEqual([]);
+    expect(state.registry).toEqual(before);
     expect(result.summary).toContain('### `main` not moved');
-    expect(result.summary).toContain(`It names commit \`${NEWER}\``);
+    expect(result.summary).toContain(`It names commit \`${OLDER}\``);
     expect(result.summary).toContain('pin it by digest');
   });
 
+  it('completion order A, C, B with A promoted: B promotes the newer qualified C; C then writes nothing', () => {
+    // A (OLDER) holds main; C (NEWER) qualified and published before B (SHA) finished.
+    const state = registryAt(at(OLDER));
+    published(state, NEWER);
+    const b = promoting(state);
+    const result = promote(b.images, b.context);
+    expect(result.ok).toBe(true);
+    expect(moved(b.fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
+    recordAt(state, NEWER);
+    tagsAt(state, NEWER);
+    expect(result.summary).toContain(
+      `This run's commit \`${SHA}\` is superseded: \`main\` moves to the newest qualified commit \`${NEWER}\`.`,
+    );
+
+    // C's own promotion, whenever it runs, finds the record at C.
+    const c = promoting(state, { sha: NEWER });
+    expect(promote(c.images, c.context).ok).toBe(true);
+    expect(moved(c.fake.calls)).toEqual([]);
+    recordAt(state, NEWER);
+    tagsAt(state, NEWER);
+  });
+
+  it('passes over a newer commit with one sha- tag or a foreign label and promotes its own', () => {
+    const halfPublished = (state: Fake) => {
+      state.registry[shaRef(RUNTIME, NEWER)] = build(RUNTIME, NEWER);
+      state.revisions![build(RUNTIME, NEWER)] = NEWER;
+    };
+    const mislabelled = (state: Fake) => {
+      published(state, NEWER);
+      state.revisions![build(SANDBOX, NEWER)] = OLDER;
+    };
+    for (const newer of [halfPublished, mislabelled]) {
+      const state = registryAt(at(OLDER));
+      newer(state);
+      const { images, context } = promoting(state);
+      const result = promote(images, context);
+      expect(result.ok).toBe(true);
+      recordAt(state, SHA);
+      tagsAt(state, SHA);
+      expect(result.summary).not.toContain('superseded');
+    }
+  });
+
+  it('moves nothing when main cannot be fetched', () => {
+    const { fake, images, context } = promoting(registryAt(at(OLDER)), {
+      fetchError: 'fatal: unable to access',
+    });
+    expect(() => promote(images, context)).toThrow('git fetch failed: fatal: unable to access');
+    expect(moved(fake.calls)).toEqual([]);
+  });
+
   it('the record decides: main tags that disagree both follow it', () => {
+    // The sandbox tag holds a commit main's head (SHA) does not contain.
     const state = registryAt({ record: OLDER, runtime: OLDER, sandbox: NEWER });
-    const { fake, images, context } = promoting(state);
+    const { fake, images, context } = promoting(state, { head: SHA });
     expect(promote(images, context).ok).toBe(true);
     expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
     recordAt(state, SHA);
