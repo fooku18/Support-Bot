@@ -328,7 +328,8 @@ migrations.
       version instead of probing `provider_requests`.
 - [x] Settings: `removeUnknownToolKinds` becomes `0003`,
       `dropOptimizelyProjects` becomes `0004`; `run_limits` dropped in `0002`;
-      #83's whitelist default becomes `0005`.
+      #83's whitelist default becomes `0005`, #84's `effort_assignments`
+      table `0006`.
 - [x] Native: migration list with `0001-baseline` adopting `@2`, applied by
       `provision` and `upgrade`, gate in `checkNativeStorage` and a startup
       wait; `exports` dropped in `0002`.
@@ -402,7 +403,8 @@ needed: the bootstrap Job already runs `upgrade` and `provision-postgres` with
 every image. On staging the baselines adopt the existing stores without DDL,
 `0002` drops the empty `run_limits` and `exports`, `0003` finds nothing and
 `0004` finds nothing if #77 already ran there, and `0005` sets the `status`
-default unless #83's bootstrap already did. Take a dump
+default unless #83's bootstrap already did; `0006` creates
+`effort_assignments` unless #84's bootstrap already did. Take a dump
 (`notes/rollout.md`, backup step) before that release. Rollback: pin the
 previous image; it runs on the migrated stores (only empty retired tables
 are gone).

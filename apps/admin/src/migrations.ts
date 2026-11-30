@@ -16,6 +16,17 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   { name: '0003-remove-retired-tool-kinds', up: removeRetiredToolKinds },
   { name: '0004-clear-optimizely-projects', up: clearOptimizelyProjects },
   { name: '0005-retire-installation-status', up: retireInstallationStatus },
+  {
+    name: '0006-effort-assignments',
+    up: (database) =>
+      database.exec(`CREATE TABLE IF NOT EXISTS effort_assignments (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  updated_at ${database.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`),
+  },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
