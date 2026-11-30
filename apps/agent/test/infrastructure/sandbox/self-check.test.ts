@@ -64,8 +64,8 @@ afterEach(async () => {
   await cleanupHarnesses();
 });
 
-async function start(proxy = egress) {
-  cluster = await checkCluster({ proxy, ca: cert.file, dns: DNS });
+async function start(proxy = egress, crash?: { script: string; output: string }) {
+  cluster = await checkCluster({ proxy, ca: cert.file, dns: DNS, crash });
   return cluster;
 }
 
@@ -386,6 +386,25 @@ describe('failures', () => {
       status: 'fail',
       detail: 'pod sandbox-x is still there',
     });
+    expect(step(report, '7').status).toBe('pass');
+    expect(ownObjects(c, report)).toEqual({ pods: [], claims: [] });
+  });
+
+  it('fails a page server that ends before it listens at once, with its output', async () => {
+    const c = await start(egress, {
+      script: 'server.cjs',
+      output: 'Error: listen EADDRINUSE: address already in use',
+    });
+    const report = await check();
+    expect(step(report, '2')).toMatchObject({
+      status: 'fail',
+      detail:
+        'the background process ended (exit 1) before it listened: ' +
+        'Error: listen EADDRINUSE: address already in use',
+    });
+    // No wait for a port nobody opens.
+    expect(step(report, '2').ms).toBeLessThan(5000);
+    expect(c.daemonRequests.some((r) => r.includes('/v1/ports/'))).toBe(false);
     expect(step(report, '7').status).toBe('pass');
     expect(ownObjects(c, report)).toEqual({ pods: [], claims: [] });
   });

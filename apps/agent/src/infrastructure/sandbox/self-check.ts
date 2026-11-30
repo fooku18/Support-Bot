@@ -13,7 +13,7 @@
  * The report names objects, nodes, revisions, durations and `host:port`
  * targets; never the daemon token, the endpoint or a full URL.
  */
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -130,22 +130,30 @@ function message(error: unknown): string {
   return safeText(error instanceof Error ? error.message : String(error), 500);
 }
 
-/** Files of the uploaded checkout: a page server for steps 2 and 6. */
+/**
+ * Files of the uploaded checkout: a page server for steps 2 and 6. It listens
+ * on a port the kernel picks and logs it: a port chosen beforehand can be
+ * taken (any socket, also an outgoing connection's local port, makes the
+ * listen fail with `EADDRINUSE`; another server on it would answer instead).
+ */
 const TREE: Record<string, string> = {
   'README.md': '# sandbox-check\n\nUploaded by `admin-cli sandbox-check`.\n',
   '.gitignore': 'node_modules/\n',
   'server.cjs': [
     "const http = require('node:http');",
-    'const port = Number(process.env.CHECK_PORT);',
-    'http',
-    '  .createServer((req, res) => {',
-    "    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });",
-    "    res.end('<!doctype html><title>sandbox-check</title><h1>sandbox-check</h1>');",
-    '  })',
-    "  .listen(port, '127.0.0.1', () => console.log(`sandbox-check listening on ${port}`));",
+    'const server = http.createServer((req, res) => {',
+    "  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });",
+    "  res.end('<!doctype html><title>sandbox-check</title><h1>sandbox-check</h1>');",
+    '});',
+    "server.listen(0, '127.0.0.1', () =>",
+    '  console.log(`sandbox-check listening on ${server.address().port}`),',
+    ');',
     '',
   ].join('\n'),
 };
+const LISTENING_RE = /sandbox-check listening on (\d+)/;
+/** How long the page server gets to log its port. */
+const SERVER_START_MS = 30_000;
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -246,6 +254,40 @@ export async function runSandboxCheck(
           (result.output.trim() ? `: ${safeText(result.output)}` : ''),
       );
     return result.output;
+  }
+
+  /**
+   * Starts the page server in the background and reads its log until it
+   * names its port. A server that ends first fails at once with its output,
+   * instead of a wait for a port nobody will open.
+   */
+  async function startServer(what: string): Promise<{ id: string; port: number }> {
+    const id = await client().startProcess({ command: 'node server.cjs', cwd: SLUG }, signal);
+    try {
+      const deadline = Date.now() + SERVER_START_MS;
+      let logs = '';
+      let offset = 0;
+      for (;;) {
+        const status = await client().processStatus(id, offset, signal);
+        logs += status.output;
+        offset = status.nextOffset;
+        const port = LISTENING_RE.exec(logs)?.[1];
+        if (port !== undefined) return { id, port: Number(port) };
+        if (!status.running && status.output === '')
+          throw new StepFailure(
+            `${what} ended (exit ${status.exitCode ?? status.signal}) before it listened` +
+              (logs.trim() ? `: ${safeText(logs)}` : ''),
+          );
+        if (Date.now() > deadline)
+          throw new StepFailure(`${what} logged no port within ${SERVER_START_MS / 1000} s`);
+        if (status.running) await new Promise((r) => setTimeout(r, pollMs));
+      }
+    } catch (error) {
+      await client()
+        .stopProcess(id)
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   async function probes(list: Probe[], direct: boolean, retryFirst: boolean): Promise<ProbeOutput> {
@@ -361,25 +403,11 @@ export async function runSandboxCheck(
       const version = (await ok('node --version', 'node --version')).trim();
       if (!/^v\d+\.\d+\.\d+$/.test(version))
         throw new StepFailure(`node --version printed ${safeText(version, 60)}`);
-      const port = randomInt(30_000, 40_000);
-      const id = await client().startProcess(
-        { command: 'node server.cjs', cwd: SLUG, env: { CHECK_PORT: String(port) } },
-        signal,
-      );
-      let logs = '';
-      let offset = 0;
+      const { id, port } = await startServer('the background process');
       try {
-        if (!(await client().waitForPort(port, 30_000, signal)))
-          throw new StepFailure(`the background process did not listen on ${port} within 30 s`);
-        const expected = `sandbox-check listening on ${port}`;
-        for (let i = 0; i < 10 && !logs.includes(expected); i++) {
-          const status = await client().processStatus(id, offset, signal);
-          logs += status.output;
-          offset = status.nextOffset;
-          if (!logs.includes(expected)) await new Promise((r) => setTimeout(r, pollMs));
-        }
-        if (!logs.includes(expected))
-          throw new StepFailure('the background process logged nothing');
+        // It logs once it listens, so the daemon's port check must see it at once.
+        if (!(await client().waitForPort(port, 5_000, signal)))
+          throw new StepFailure(`the daemon does not see the background process's port ${port}`);
       } catch (error) {
         await client()
           .stopProcess(id)
@@ -501,16 +529,10 @@ export async function runSandboxCheck(
       );
       if (left.length > 0) throw new StepFailure(`still running after down: ${left.join(', ')}`);
 
-      const port = randomInt(30_000, 40_000);
-      const id = await client().startProcess(
-        { command: 'node server.cjs', cwd: SLUG, env: { CHECK_PORT: String(port) } },
-        signal,
-      );
+      const { id, port } = await startServer('the page server');
       let png: Buffer;
       let consoleErrors: number;
       try {
-        if (!(await client().waitForPort(port, 30_000, signal)))
-          throw new StepFailure(`the page server did not listen on ${port} within 30 s`);
         const shot = await client().screenshot(
           { url: `http://127.0.0.1:${port}/`, width: 800, height: 600 },
           signal,

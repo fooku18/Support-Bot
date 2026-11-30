@@ -222,16 +222,24 @@ dns.promises.lookup = async function (host, options) {
 /**
  * A `bin` directory for the sandbox's `PATH`: `node` (the real one, with the
  * DNS preload and the test CA). Docker comes from the daemon harness: its
- * command shim and fake engine (`apps/sandbox/test/fakes`).
+ * command shim and fake engine (`apps/sandbox/test/fakes`). `crash` makes
+ * `node <script>` print `output` and exit 1 at once.
  */
-export function fakeBin(options: { dns: DnsMap; ca?: string }): string {
+export function fakeBin(options: {
+  dns: DnsMap;
+  ca?: string;
+  crash?: { script: string; output: string };
+}): string {
   const dir = tempDir('check-bin-');
   fs.writeFileSync(path.join(dir, 'dns.json'), JSON.stringify(options.dns));
   fs.writeFileSync(path.join(dir, 'dns-preload.mjs'), DNS_PRELOAD);
   const ca = options.ca ? `NODE_EXTRA_CA_CERTS=${JSON.stringify(options.ca)} ` : '';
+  const crash = options.crash
+    ? `if [ "$1" = ${JSON.stringify(options.crash.script)} ]; then echo ${JSON.stringify(options.crash.output)} >&2; exit 1; fi\n`
+    : '';
   fs.writeFileSync(
     path.join(dir, 'node'),
-    `#!/bin/sh\n${ca}exec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(path.join(dir, 'dns-preload.mjs'))} "$@"\n`,
+    `#!/bin/sh\n${crash}${ca}exec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(path.join(dir, 'dns-preload.mjs'))} "$@"\n`,
     { mode: 0o755 },
   );
   return dir;

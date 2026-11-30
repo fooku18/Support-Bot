@@ -42,6 +42,8 @@ export async function checkCluster(options: {
   proxy: string;
   ca: string;
   dns: DnsMap;
+  /** `node <script>` in the sandbox fails at once (see `fakeBin`). */
+  crash?: { script: string; output: string };
 }): Promise<CheckCluster> {
   const clock = new FakeClock();
   const kube = await FakeKube.start(clock);
@@ -64,7 +66,7 @@ export async function checkCluster(options: {
       const sandbox = daemonHarness();
       claim = {
         sandbox,
-        bin: fakeBin({ dns: options.dns, ca: options.ca }),
+        bin: fakeBin({ dns: options.dns, ca: options.ca, crash: options.crash }),
         uid: null,
         daemon: null,
       };

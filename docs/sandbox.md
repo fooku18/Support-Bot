@@ -283,8 +283,10 @@ close (pod and claim deletion, up to `SANDBOX_READY_TIMEOUT_SECONDS`).
    time is reported. A lost or unscheduled pod (`scheduleTimeout`,
    `startFailure`, `podLost`, `claimLost`) gets one retry on the kept claim.
 2. **workspace**: upload a small tree, run `node --version`, start a
-   background page server, wait for its port, read its log, stop it, edit a
-   file and see it reported as changed.
+   background page server, read its log for the port the kernel gave it,
+   wait for that port, stop it, edit a file and see it reported as changed.
+   A server that ends before it listens fails the step at once with its
+   output.
 3. **proxy**: through the proxy, the allowed URL answers (tunnel, TLS
    verified for the host, HTTP 2xx or 3xx) and the blocked URL gets the
    proxy's own refusal, `403 Forbidden (egress denied <host>:<port>)`;
