@@ -186,51 +186,6 @@ export async function stubProxy(script: Array<'drop' | { tunnel: number } | stri
   return `http://127.0.0.1:${await track(server)}`;
 }
 
-/**
- * The `docker` CLI as the check uses it, in bash: images (pull, build,
- * inspect, the sentinel run) and Compose projects (up, ps, down), kept in
- * `state` (a directory on the claim, so a resume keeps them and a close
- * loses them). Pulling an image whose name contains `missing` fails.
- */
-function fakeDocker(state: string, sentinel: string): string {
-  return `#!/bin/bash
-state=${JSON.stringify(state)}
-mkdir -p "$state/images" "$state/compose"
-echo "$*" >> "$state/calls.log"
-key() { printf '%s' "$1" | tr '/:@' '___'; }
-touch "$state/images/$(key ${JSON.stringify(sentinel)})"
-case "$1" in
-  pull)
-    case "$2" in *missing*) echo "Error response from daemon: manifest unknown" >&2; exit 1 ;; esac
-    touch "$state/images/$(key "$2")"; echo "pulled $2" ;;
-  build)
-    shift; tag=
-    while [ $# -gt 0 ]; do case "$1" in -t) tag=$2; shift ;; esac; shift; done
-    cat > /dev/null
-    touch "$state/images/$(key "$tag")"; echo "sha256:built" ;;
-  image)
-    [ "$2" = inspect ] && [ -e "$state/images/$(key "$3")" ] || { echo "No such image: $3" >&2; exit 1; } ;;
-  run)
-    shift; while [ "$1" = --rm ]; do shift; done
-    [ "$1" = ${JSON.stringify(sentinel)} ] && [ "$2" = --exit ] && [ -e "$state/images/$(key "$1")" ] || exit 125 ;;
-  compose)
-    shift; project=; file=
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        -p) project=$2; shift ;;
-        -f) file=$2; shift ;;
-        up) grep -E '^  [a-z0-9-]+:$' "$file" | tr -d ' :' > "$state/compose/$project"; exit 0 ;;
-        ps) [ -e "$state/compose/$project" ] && cat "$state/compose/$project"; exit 0 ;;
-        down) rm -f "$state/compose/$project"; exit 0 ;;
-      esac
-      shift
-    done
-    exit 2 ;;
-  *) echo "fake docker: unsupported $1" >&2; exit 2 ;;
-esac
-`;
-}
-
 /** Maps test host names: an address, or null for "does not resolve". */
 export type DnsMap = Record<string, string | null>;
 
@@ -266,14 +221,10 @@ dns.promises.lookup = async function (host, options) {
 
 /**
  * A `bin` directory for the sandbox's `PATH`: `node` (the real one, with the
- * DNS preload and the test CA) and, with `dockerState`, the fake `docker`.
+ * DNS preload and the test CA). Docker comes from the daemon harness: its
+ * command shim and fake engine (`apps/sandbox/test/fakes`).
  */
-export function fakeBin(options: {
-  dns: DnsMap;
-  ca?: string;
-  dockerState?: string;
-  sentinel?: string;
-}): string {
+export function fakeBin(options: { dns: DnsMap; ca?: string }): string {
   const dir = tempDir('check-bin-');
   fs.writeFileSync(path.join(dir, 'dns.json'), JSON.stringify(options.dns));
   fs.writeFileSync(path.join(dir, 'dns-preload.mjs'), DNS_PRELOAD);
@@ -283,12 +234,6 @@ export function fakeBin(options: {
     `#!/bin/sh\n${ca}exec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(path.join(dir, 'dns-preload.mjs'))} "$@"\n`,
     { mode: 0o755 },
   );
-  if (options.dockerState)
-    fs.writeFileSync(
-      path.join(dir, 'docker'),
-      fakeDocker(options.dockerState, options.sentinel ?? 'support-agent/sentinel:1'),
-      { mode: 0o755 },
-    );
   return dir;
 }
 

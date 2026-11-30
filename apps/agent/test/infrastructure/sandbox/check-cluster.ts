@@ -9,7 +9,6 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
 import type { Daemon } from '../../../../sandbox/src/daemon.js';
 import { harness as daemonHarness } from '../../../../sandbox/test/helpers.js';
 import { KubeClient } from '../../../src/infrastructure/sandbox/kube-client.js';
@@ -65,11 +64,7 @@ export async function checkCluster(options: {
       const sandbox = daemonHarness();
       claim = {
         sandbox,
-        bin: fakeBin({
-          dns: options.dns,
-          ca: options.ca,
-          dockerState: path.join(sandbox.workspace, 'docker', 'fake-cli'),
-        }),
+        bin: fakeBin({ dns: options.dns, ca: options.ca }),
         uid: null,
         daemon: null,
       };

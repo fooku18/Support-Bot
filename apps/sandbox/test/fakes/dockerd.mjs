@@ -16,6 +16,9 @@
 // root: every start on it fails with the file's text) and
 // `<data root>/volumes/fake-refuse` (the volume store is refused).
 //
+// Commands in the sandbox may also `pull` (a name with `missing` fails),
+// `build -t`, `run --rm` and `compose -p -f up|ps|down`.
+//
 // Image faults (`fault` of an image in the store): `snapshot` (every create
 // fails with a snapshot error), `flaky` (the first create fails with one),
 // `vanish` (removed by a concurrent prune between the list and the create),
@@ -209,7 +212,46 @@ function create(rest, start) {
   save();
   emit('container', 'create', { id: container.id, name: container.name });
   if (start) emit('container', 'start', { id: container.id, name: container.name });
+  if (start && flags['--rm']) {
+    removeContainer(container);
+    save();
+    return result(0);
+  }
   return result(0, `${container.id}\n`);
+}
+
+/** A pulled or built image under `ref`, replacing that tag elsewhere. */
+function addImage(ref) {
+  for (const image of state.images) image.tags = image.tags.filter((t) => t !== ref);
+  const image = { id: nextId(), tags: [ref], labels: {} };
+  state.images.push(image);
+  save();
+  emit('image', 'pull', { id: image.id, name: ref });
+  return image;
+}
+
+/** `compose -p <project> -f <file> up|ps|down …`: the file's services, kept per project. */
+function compose(rest) {
+  const project = rest[rest.indexOf('-p') + 1];
+  const file = rest[rest.indexOf('-f') + 1];
+  state.compose ??= {};
+  if (rest.includes('up')) {
+    state.compose[project] = fs
+      .readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((line) => /^ {2}[a-z0-9-]+:$/.test(line))
+      .map((line) => line.trim().slice(0, -1));
+    save();
+    return result(0);
+  }
+  if (rest.includes('ps'))
+    return result(0, (state.compose[project] ?? []).map((s) => `${s}\n`).join(''));
+  if (rest.includes('down')) {
+    delete state.compose[project];
+    save();
+    return result(0);
+  }
+  return result(2, '', `fake docker: unsupported: compose ${rest.join(' ')}`);
 }
 
 function exec(argv) {
@@ -223,7 +265,8 @@ function exec(argv) {
     return result(0, state.images.map((image) => `${image.id}\n`).join(''));
   }
   if (cmd === 'image' && sub === 'inspect') {
-    const [, , format, ref] = rest;
+    // `image inspect --format <f> <ref>` (the daemon) or `image inspect <ref>`.
+    const [format, ref] = rest.length === 2 ? [undefined, rest[1]] : [rest[2], rest[3]];
     const image = findImage(ref);
     if (image === undefined) return result(1, '[]\n', `Error: No such image: ${ref}`);
     const out = format === '{{.Id}}' ? image.id : JSON.stringify(image.labels ?? null);
@@ -253,6 +296,18 @@ function exec(argv) {
   }
   if (cmd === 'create') return create(rest, false);
   if (cmd === 'run') return create(rest, true);
+  // What a command in the sandbox runs (sandbox-check): pull, build, Compose.
+  if (cmd === 'pull') {
+    const ref = rest.at(-1);
+    if (ref.includes('missing'))
+      return result(1, '', 'Error response from daemon: manifest unknown');
+    return result(0, `pulled ${addImage(ref).id}\n`);
+  }
+  if (cmd === 'build') {
+    const tag = rest[rest.indexOf('-t') + 1];
+    return result(0, `${addImage(tag).id}\n`);
+  }
+  if (cmd === 'compose') return compose(rest);
   if (cmd === 'container' && sub === 'inspect') {
     const ref = rest[3];
     const container = findContainer(ref);
