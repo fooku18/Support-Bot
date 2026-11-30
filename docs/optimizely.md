@@ -27,8 +27,8 @@ endpoints listed below.
 
 The tool descriptions list the projects with their Optimizely name, ID,
 description and environments. `project` is optional when there is one project.
-Otherwise it is a listed project name or ID; any other project is refused
-before a request.
+Otherwise it is a listed project ID or name (an ID wins; a name two projects
+share is refused); any other project is refused before a request.
 Code Mode scripts call the same tools as `external_optimizely_*`.
 
 The tools cannot bucket a user ID ("which variation does user X get") and do

@@ -68,6 +68,14 @@ describe('Optimizely operations', () => {
     expect(() => resolveOptimizelyProject([SHOP, APP], OTHER_PROJECT)).toThrow('not available');
   });
 
+  it('prefers an exact ID and refuses a name shared by two projects', () => {
+    const numeric = { name: '1002', projectId: '1009' };
+    expect(resolveOptimizelyProject([numeric, APP], '1002')).toEqual(APP);
+    const twin = { name: 'SHOP', projectId: '1005' };
+    expect(() => resolveOptimizelyProject([SHOP, twin], 'shop')).toThrow('more than one');
+    expect(resolveOptimizelyProject([SHOP, twin], '1005')).toEqual(twin);
+  });
+
   it('hides condition values of personal attributes', () => {
     expect(
       audienceConditionText(
@@ -126,6 +134,37 @@ describe('Optimizely provider', () => {
       listing.slice(0, 10).map((p) => p.name),
     );
     expect(provider.state.detail).toContain('(2 more not listed)');
+    const hidden = await ready(
+      fakeOptimizely({
+        '/v2/projects': Response.json(listing),
+        ...environments,
+        '/flags/v1/projects/2000/environments': new Response('', { status: 403 }),
+      }),
+    );
+    expect(hidden.provider.state.projects.map((p) => p.name)).toEqual(
+      listing.slice(1, 11).map((p) => p.name),
+    );
+    expect(hidden.provider.state.detail).toContain('(1 more not listed)');
+  });
+
+  it('says when the project listing filled its only page', async () => {
+    const listing = Array.from({ length: 100 }, (_, i) => ({
+      id: 3000 + i,
+      name: `Q${String(i).padStart(3, '0')}`,
+      status: 'active',
+      is_flags_enabled: i === 0,
+    }));
+    const { provider } = await ready(
+      fakeOptimizely({
+        '/v2/projects': Response.json(listing),
+        '/flags/v1/projects/3000/environments': Response.json({
+          items: [{ key: 'production', archived: false }],
+        }),
+      }),
+    );
+    expect(provider.state.detail).toBe(
+      'read-only API access to Q000 (only the first page of projects read)',
+    );
   });
 
   it('skips a listed project whose flags the token cannot read', async () => {

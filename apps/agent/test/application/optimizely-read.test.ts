@@ -171,7 +171,12 @@ it('offers the four Optimizely tools on an assigned, ready instance and sends va
       timeoutMs: 30000,
       maxOutputBytes: 48000,
       operation: 'flag',
-      operationArgs: { kind: 'flag', flagKey: 'shop_banner', environment: 'production' },
+      operationArgs: {
+        kind: 'flag',
+        flagKey: 'shop_banner',
+        environment: 'production',
+        project: '1001',
+      },
       binding: {
         adapter: OPTIMIZELY_ADAPTER,
         contractVersion: OPTIMIZELY_CONTRACT_VERSION,

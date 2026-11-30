@@ -4,6 +4,7 @@ export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_API_ORIGIN = `https://${OPTIMIZELY_API_HOST}`;
 export const OPTIMIZELY_RESPONSE_MAX_BYTES = 2_000_000;
 export const NUMERIC_ID = /^[0-9]{1,20}$/;
+export const PROJECTS_PER_PAGE = 100;
 const MAX_QUERY_CHARS = 100;
 const MAX_ENTITIES = 4;
 
@@ -64,7 +65,7 @@ export function buildOptimizelyUrl(endpoint: OptimizelyEndpoint): URL {
   switch (endpoint.name) {
     case 'projects':
       url.pathname = '/v2/projects';
-      url.searchParams.set('per_page', '100');
+      url.searchParams.set('per_page', String(PROJECTS_PER_PAGE));
       break;
     case 'environments':
       url.pathname = `/flags/v1/projects/${id(endpoint.projectId, 'project')}/environments`;

@@ -126,13 +126,20 @@ export function resolveOptimizelyProject(
       `name the project: ${projects.map((p) => `${p.name} (${p.projectId})`).join(', ')}`,
     );
   }
+  const byId = projects.find((p) => p.projectId === project);
+  if (byId !== undefined) return byId;
   const wanted = project.toLowerCase();
-  const found = projects.find((p) => p.projectId === project || p.name.toLowerCase() === wanted);
-  if (found === undefined)
+  const byName = projects.filter((p) => p.name.toLowerCase() === wanted);
+  const listing = projects.map((p) => `${p.name} (${p.projectId})`).join(', ');
+  if (byName.length > 1)
     throw new OptimizelyOperationError(
-      `project ${project.slice(0, 64)} is not available; use one of: ${projects.map((p) => `${p.name} (${p.projectId})`).join(', ')}`,
+      `project ${project.slice(0, 64)} names more than one project; use its ID: ${listing}`,
     );
-  return found;
+  if (byName.length === 0)
+    throw new OptimizelyOperationError(
+      `project ${project.slice(0, 64)} is not available; use one of: ${listing}`,
+    );
+  return byName[0]!;
 }
 
 export const OPTIMIZELY_SEARCH_TOOL = 'optimizely_search';

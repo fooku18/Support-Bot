@@ -22,14 +22,22 @@ are.
 
 - **Discovery in the readiness probe.** The probe reads
   `GET /v2/projects?per_page=100` and keeps projects with `status: active` and
-  `is_flags_enabled: true`, sorted by name and then ID, at most 10. It then reads
-  each project's environments as before and skips a project whose environments
-  answer `403` or `404`, or that has no environment. No readable project
-  gives `no_projects`. A larger listing keeps the first 10, and the readiness
-  detail says how many were left out.
+  `is_flags_enabled: true`, sorted by name and then ID (by code unit, so the
+  order does not depend on the locale). It reads each project's environments
+  as before and skips a project whose environments answer `403` or `404`, or
+  that has no environment, until 10 projects are kept. No readable project
+  gives `no_projects`. The readiness detail says how many projects were left
+  out, and says so when the listing filled its single page.
 - **Names and descriptions come from Optimizely.** Control characters and
   runs of whitespace become one space. Names are capped at 64 characters and
-  descriptions at 200. An empty name falls back to the ID.
+  descriptions at 200, counted in code points. An empty name falls back to
+  the ID. A call names a project by ID first, then by name; a name shared by
+  two projects is refused with the list, so the model retries with the ID.
+- **Descriptions reach the tool descriptions.** Whoever can edit a project in
+  Optimizely now writes text the model reads in the tool descriptions, as
+  flag descriptions already reach it in tool results. This is accepted:
+  editing an Optimizely project needs project admin rights in the same
+  organization, and the text is capped at 200 characters per project.
 - **The token decides the scope.** Before, the admin could narrow a token to
   some of its projects. Now the token's user decides: a user with access to
   fewer projects narrows it. The project check on every call stays, against
@@ -38,10 +46,15 @@ are.
 - **Agent side.** The verifier takes the projects from the runtime's
   readiness report (it no longer compares them with the assignment). The tool
   descriptions list name, ID, description and environments. The empty search
-  returns the same listing.
+  returns the same listing. The agent resolves the project against the list
+  it qualified and sends the runtime its ID, so a re-probe in between cannot
+  change which project a call reads.
 - **Settings.** The kind has no settings. The admin clears a stored
   `projects` value once at startup, in one audited transaction
   (`tool.settings.normalize`), as it already removes retired tool kinds.
+  `AGENTS.md` asks to drop compatibility code because the app is not live,
+  but a deployment already runs this kind with a stored list, and the
+  stricter validator would refuse that row.
   The validator still accepts and drops `projects`: the cli-runtime
   validates the admin's instance listing, and an admin pod of the old image
   sends it during the rollout. The compiled document no longer carries
@@ -50,8 +63,8 @@ are.
   Optimizely entry has a field it does not expect, and keeps the last accepted
   one. While the admin and agent pods run different images, the agent keeps
   its previous tool configuration; both run the same image after the rollout.
-- **Out of scope:** pagination past 100 projects, a project hash in the
-  binding, per-project notes.
+- **Out of scope:** reading pages past the first 100 projects, a project
+  hash in the binding, per-project notes.
 
 ## Work
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   NUMERIC_ID,
   OPTIMIZELY_ERROR_TEXT,
+  PROJECTS_PER_PAGE,
   OptimizelyRequestError,
   sendOptimizelyGet,
   type OptimizelyEndpoint,
@@ -264,8 +265,16 @@ export interface OptimizelyInstanceConfig {
 function oneLine(value: string | null, max: number): string {
   // eslint-disable-next-line no-control-regex -- intentional control-character removal
   const flat = (value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+  const chars = Array.from(flat);
+  return chars.length > max
+    ? `${chars
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`
+    : flat;
 }
+
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 function listedProjects(data: unknown): Array<Omit<OptimizelyRuntimeProject, 'environments'>> {
   return arr(data)
@@ -281,7 +290,7 @@ function listedProjects(data: unknown): Array<Omit<OptimizelyRuntimeProject, 'en
       };
     })
     .filter((p) => NUMERIC_ID.test(p.projectId))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.projectId.localeCompare(b.projectId));
+    .sort((a, b) => byCodeUnit(a.name, b.name) || byCodeUnit(a.projectId, b.projectId));
 }
 
 export class OptimizelyApiProvider {
@@ -346,7 +355,12 @@ export class OptimizelyApiProvider {
     if (!listing.ok) return failed(listing.category);
     const listed = listedProjects(listing.data);
     const projects: OptimizelyRuntimeProviderStatus['projects'] = [];
-    for (const project of listed.slice(0, MAX_PROJECTS)) {
+    let left = 0;
+    for (const [index, project] of listed.entries()) {
+      if (projects.length === MAX_PROJECTS) {
+        left = listed.length - index;
+        break;
+      }
       const response = await this.probeGet({ name: 'environments', projectId: project.projectId });
       if (response instanceof OptimizelyRequestError)
         return failed('invalid_config', `project ${project.projectId}: ${response.message}`);
@@ -363,10 +377,15 @@ export class OptimizelyApiProvider {
     }
     if (projects.length === 0)
       return failed('no_projects', 'the token can read no active Optimizely project with flags');
-    const left = listed.length - Math.min(listed.length, MAX_PROJECTS);
+    const notes = [
+      ...(left ? [`${left} more not listed`] : []),
+      ...(arr(listing.data).length >= PROJECTS_PER_PAGE
+        ? ['only the first page of projects read']
+        : []),
+    ];
     return {
       category: null,
-      detail: `read-only API access to ${projects.map((p) => p.name).join(', ')}${left ? ` (${left} more not listed)` : ''}`,
+      detail: `read-only API access to ${projects.map((p) => p.name).join(', ')}${notes.length ? ` (${notes.join('; ')})` : ''}`,
       projects,
     };
   }
