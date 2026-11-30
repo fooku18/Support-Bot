@@ -744,7 +744,7 @@ function modelPanel(
             ? lamp(
                 'live',
                 `Runs use ${view.effective ?? '—'} · ${view.channelEffort ?? view.workspaceEffort ?? 'provider default'} effort`,
-                `from the ${view.source}`,
+                `model from the ${view.source}`,
               )
             : lamp(
                 'off',
