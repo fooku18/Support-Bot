@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 await build({
   entryPoints: {
     'cli-runtime-service': 'src/main.ts',
+    'config-check': 'src/config-check.ts',
     'qualification/cloudflare-api-adapter':
       '../agent/src/integrations/cloudflare/cloudflare-api-adapter.ts',
     'qualification/cloudflare-api-provider':

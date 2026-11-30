@@ -124,6 +124,7 @@ describe('admin app', () => {
       publicUrl: 'https://admin.example.test',
       internalToken: INTERNAL,
       secretToken: null,
+      codingSecretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',
@@ -744,6 +745,54 @@ describe('admin app', () => {
         ]),
       );
       expect((await internalGet('/tool-instances')).status).toBe(200);
+    });
+
+    it('releases only GitLab credentials to the agent on the coding token', async () => {
+      const { gitlab, atlassian } = await setup();
+      config.secretToken = 'secret-read-token-secret-read-token-0001';
+      config.codingSecretToken = 'coding-read-token-coding-read-token-0001';
+      const read = (id: string, caller: string, coding?: string) =>
+        internalGet(`/tool-instances/${id}/secret`, {
+          'x-support-agent-caller': caller,
+          ...(coding === undefined ? {} : { 'x-support-agent-coding-token': coding }),
+        });
+      const ok = await read(gitlab.id, 'runner', config.codingSecretToken);
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { credential: string }).credential).toBe(GITLAB_SECRET);
+      // Not another kind, not another caller, not without or with a wrong token.
+      for (const [id, caller, coding] of [
+        [atlassian.id, 'runner', config.codingSecretToken],
+        [gitlab.id, 'cli-runtime', config.codingSecretToken],
+        [atlassian.id, 'cli-runtime', config.codingSecretToken],
+        [gitlab.id, 'runner', undefined],
+        [gitlab.id, 'runner', 'wrong'.repeat(10)],
+        [gitlab.id, 'runner', config.secretToken],
+      ] as const) {
+        const refused = await read(id, caller, coding);
+        expect(refused.status, `${caller} ${id} ${coding}`).toBe(403);
+        const body = await refused.text();
+        for (const secret of [GITLAB_SECRET, JIRA_SECRET, CONFLUENCE_SECRET])
+          expect(body).not.toContain(secret);
+      }
+      const audit = await store.listAudit(50);
+      expect(
+        audit.filter((row) => row.action === 'tool.secret.read').map((row) => row.detail),
+      ).toEqual([{ credentialVersion: 1, via: 'coding-token' }]);
+      expect(
+        audit.filter((row) => row.action === 'tool.secret.refused').map((row) => row.detail),
+      ).toEqual(
+        expect.arrayContaining([
+          { caller: 'runner' },
+          { caller: 'cli-runtime', secretToken: 'missing' },
+          { caller: 'runner', secretToken: 'missing', codingToken: 'missing' },
+          { caller: 'runner', secretToken: 'missing', codingToken: 'wrong' },
+        ]),
+      );
+      // Without a coding token configured, the header unlocks nothing.
+      config.codingSecretToken = null;
+      expect(
+        (await read(gitlab.id, 'runner', 'coding-read-token-coding-read-token-0001')).status,
+      ).toBe(403);
     });
 
     it('audits every internal secret read and refuses unusable instances', async () => {
@@ -1457,6 +1506,7 @@ describe('admin app', () => {
             publicUrl: 'https://admin.example.test',
             internalToken: INTERNAL,
             secretToken: null,
+            codingSecretToken: null,
             storeKey: Buffer.alloc(32, 1),
             sessionKey: Buffer.alloc(32, 2),
             slackClientId: 'client-id',

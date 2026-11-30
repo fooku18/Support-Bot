@@ -1,0 +1,133 @@
+/**
+ * Retention of the coding store: idle workspaces go after the TTL; a running
+ * thread, a sandbox that may still exist, an unresolved publication intent
+ * and a pipeline watch keep theirs, also across a restart (files only).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import {
+  markWorkspaceUsed,
+  sweepWorkspaces,
+} from '../../src/infrastructure/storage/workspace-retention.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 10, 30);
+let store: string;
+const lines: string[] = [];
+const log = { info: (l: string) => lines.push(l), warn: () => {}, error: () => {} };
+
+const id = (n: number) => n.toString(16).padStart(64, '0');
+
+function workspace(n: number, ageDays: number, extra?: (root: string) => void) {
+  const paths = workspacePaths(store, id(n));
+  fs.mkdirSync(path.join(paths.checkouts, 'group__app'), { recursive: true });
+  fs.writeFileSync(path.join(paths.checkouts, 'group__app', 'README.md'), 'x');
+  markWorkspaceUsed(paths, NOW - ageDays * DAY);
+  extra?.(paths.root);
+  return paths.root;
+}
+
+function json(file: string, value: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+}
+
+const sweep = (active: (id: string) => boolean = () => false, ttlDays = 7) =>
+  sweepWorkspaces({ storageDir: store, ttlDays, active, log, now: NOW });
+
+beforeEach(() => {
+  store = fs.mkdtempSync(path.join(os.tmpdir(), 'retention-'));
+  lines.length = 0;
+});
+afterEach(() => fs.rmSync(store, { recursive: true, force: true }));
+
+it('removes a workspace idle past the TTL and keeps a recent one', async () => {
+  const old = workspace(1, 8);
+  const recent = workspace(2, 6);
+  expect(await sweep()).toEqual([id(1)]);
+  expect(fs.existsSync(old)).toBe(false);
+  expect(fs.existsSync(recent)).toBe(true);
+  expect(lines).toEqual([`workspace removed id=${id(1).slice(0, 16)} idle_days=8`]);
+  expect(fs.readdirSync(path.join(store, 'workspaces'))).toEqual([id(2)]);
+});
+
+it('keeps the workspace of a running thread', async () => {
+  const dir = workspace(1, 30);
+  expect(await sweep((candidate) => candidate === id(1))).toEqual([]);
+  expect(fs.existsSync(dir)).toBe(true);
+});
+
+it.each([
+  ['a hot sandbox', (root: string) => json(path.join(root, 'sandbox.json'), { state: 'hot' })],
+  [
+    'a suspended sandbox',
+    (root: string) => json(path.join(root, 'sandbox.json'), { state: 'suspended' }),
+  ],
+  [
+    'an unfinished sandbox transition',
+    (root: string) => json(path.join(root, 'sandbox.json'), { state: 'closed', intent: 'closing' }),
+  ],
+  [
+    'an unresolved publication intent',
+    (root: string) =>
+      json(path.join(root, 'publication', 'group__app.json'), { state: 'push_outcome_uncertain' }),
+  ],
+  ['a pipeline watch', (root: string) => json(path.join(root, 'watch', 'group__app.json'), {})],
+])('keeps an idle workspace with %s', async (_name, extra) => {
+  const dir = workspace(1, 30, extra);
+  expect(await sweep()).toEqual([]);
+  expect(fs.existsSync(dir)).toBe(true);
+});
+
+it.each(['publication', 'watch'])(
+  'keeps a workspace whose %s records cannot be read',
+  async (name) => {
+    // A file where the directory belongs makes readdir fail with ENOTDIR, an
+    // error other than absence; an I/O error on the volume behaves the same.
+    const dir = workspace(1, 30, (root) => fs.writeFileSync(path.join(root, name), 'x'));
+    expect(await sweep()).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(lines).toEqual([`workspace kept id=${id(1).slice(0, 16)} reason=unreadable`]);
+  },
+);
+
+it('keeps a workspace whose sandbox record cannot be read', async () => {
+  const dir = workspace(1, 30, (root) => fs.mkdirSync(path.join(root, 'sandbox.json')));
+  expect(await sweep()).toEqual([]);
+  expect(fs.existsSync(dir)).toBe(true);
+});
+
+it('removes a workspace whose records are all settled', async () => {
+  const dir = workspace(1, 30, (root) => {
+    json(path.join(root, 'sandbox.json'), { state: 'closed', intent: null });
+    json(path.join(root, 'publication', 'group__app.json'), { state: 'completed' });
+  });
+  expect(await sweep()).toEqual([id(1)]);
+  expect(fs.existsSync(dir)).toBe(false);
+});
+
+it('ignores foreign directories and finishes an interrupted removal', async () => {
+  fs.mkdirSync(path.join(store, 'workspaces', 'not-a-workspace'), { recursive: true });
+  fs.mkdirSync(path.join(store, 'workspaces', `.removing-${id(9)}-1`, 'checkouts'), {
+    recursive: true,
+  });
+  expect(await sweep()).toEqual([]);
+  expect(fs.readdirSync(path.join(store, 'workspaces'))).toEqual(['not-a-workspace']);
+});
+
+it('falls back to the directory time without a last-run record', async () => {
+  const dir = workspace(1, 0);
+  fs.rmSync(path.join(dir, 'last-run'));
+  const old = (NOW - 30 * DAY) / 1000;
+  fs.utimesSync(dir, old, old);
+  expect(await sweep()).toEqual([id(1)]);
+});
+
+it('does nothing without a store', async () => {
+  fs.rmSync(store, { recursive: true });
+  expect(await sweep()).toEqual([]);
+  fs.mkdirSync(store);
+});

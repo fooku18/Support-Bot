@@ -1,4 +1,3 @@
-import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
 /**
  * Isolated credential-owning runtime for the admin-managed tool instances of
  * kind GitLab (typed REST requests), Atlassian (scoped read-only REST),
@@ -23,9 +22,13 @@ import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
  */
 
 import {
-  configureOutbound,
-  egressProxyUrlFromEnv,
-} from '../../agent/src/infrastructure/outbound.js';
+  admittedHostsFromEnv,
+  cliRuntimeConfiguration,
+  type AdmittedHosts,
+  type AdmittedKind,
+  type CliRuntimeKind,
+} from './startup-config.js';
+import { configureOutbound } from '../../agent/src/infrastructure/outbound.js';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
@@ -94,7 +97,6 @@ import {
   type DatadogFetch,
 } from '../../agent/src/integrations/datadog/datadog-mcp-adapter.js';
 import {
-  hostAllowlist,
   probeIntervalMs,
   ToolInstanceSync,
   type SyncedToolInstance,
@@ -127,27 +129,6 @@ export interface ProviderState {
   contractVersion: number;
 }
 
-/**
- * Controller, Slack and model provider credentials must never reach the CLI runtime's
- * environment. (A Slack tool instance's bot token is read per instance from
- * the admin service and held in memory only.)
- */
-const FORBIDDEN_CLI_RUNTIME_ENV = [
-  'SERVICE_TOKEN',
-  'SUPPORT_AGENT_SERVICE_TOKEN',
-  'SLACK_BOT_TOKEN',
-  'SLACK_APP_TOKEN',
-  ...MODEL_SETTING_NAMES,
-  'NATIVE_WEB_FETCH_API_KEY',
-  'NATIVE_WEB_FETCH_API_KEY_FILE',
-  'OPENAI_API_KEY',
-  'GOOGLE_APPLICATION_CREDENTIALS',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_BASE_URL',
-  'EXECUTOR_TOKEN',
-  'CLI_RUNTIME_TOKEN_SENDER',
-];
-
 function cliRuntimeToken(): string {
   return (process.env.CLI_RUNTIME_TOKEN ?? '').trim();
 }
@@ -162,16 +143,6 @@ export function initialGitlabState(host: string): ProviderState {
     host,
     contractVersion: GITLAB_CONTRACT_VERSION,
   };
-}
-
-export function assertCliRuntimeEnvClean(env: NodeJS.ProcessEnv = process.env): void {
-  const present = FORBIDDEN_CLI_RUNTIME_ENV.filter((name) => (env[name] ?? '').length > 0);
-  if (present.length > 0) {
-    throw new Error(`CLI runtime must not receive controller credentials (${present.join(',')})`);
-  }
-  if ((env.CLI_RUNTIME_TOKEN ?? '').trim().length === 0) {
-    throw new Error('CLI_RUNTIME_TOKEN is required');
-  }
 }
 
 function sameToken(given: string, expected: string): boolean {
@@ -246,16 +217,10 @@ export interface CliInstanceEntry {
   optimizely?: OptimizelyApiProvider;
 }
 
-/** Kinds this runtime serves. */
-export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
-
-/** Kinds whose hosts the operator admits through an egress allowlist (Slack's and Optimizely's hosts are fixed). */
-export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
 const FIXED_HOSTS: Partial<Record<CliRuntimeKind, string>> = {
   slack: SLACK_API_HOST,
   optimizely: OPTIMIZELY_API_HOST,
 };
-export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
 
 const ADMITTED_ENV: Record<AdmittedKind, string> = {
   gitlab: 'GITLAB_HOSTS',
@@ -263,15 +228,6 @@ const ADMITTED_ENV: Record<AdmittedKind, string> = {
   datadog: 'DATADOG_SITES',
   cloudflare: 'CLOUDFLARE_HOSTS',
 };
-
-export function admittedHostsFromEnv(env: NodeJS.ProcessEnv = process.env): AdmittedHosts {
-  return {
-    gitlab: hostAllowlist(env.GITLAB_HOSTS),
-    atlassian: hostAllowlist(env.ATLASSIAN_SITES),
-    datadog: hostAllowlist(env.DATADOG_SITES),
-    cloudflare: hostAllowlist(env.CLOUDFLARE_HOSTS),
-  };
-}
 
 export interface CliInstanceRegistryDeps {
   admitted: AdmittedHosts;
@@ -1320,8 +1276,8 @@ export async function handleSlack(
 }
 
 export async function startCliRuntimeServer(): Promise<void> {
-  assertCliRuntimeEnvClean();
-  const admitted = admittedHostsFromEnv();
+  // The rules `admin-cli config-check --role cli-runtime` runs too.
+  const { admitted, port, proxyUrl } = cliRuntimeConfiguration();
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1344,10 +1300,8 @@ export async function startCliRuntimeServer(): Promise<void> {
   });
   // Provider calls (fetch) leave through the egress proxy; the admin service
   // stays direct on the internal adminapi network.
-  const proxyUrl = egressProxyUrlFromEnv();
   configureOutbound(proxyUrl);
   console.log(`cli-runtime outbound: ${proxyUrl !== undefined ? 'egress proxy' : 'direct'}`);
-  const port = Number.parseInt((process.env.CLI_RUNTIME_PORT ?? '9877').trim(), 10) || 9877;
   // Instances sync and probe in the background: startup never waits for a
   // provider, and /readyz always exposes the current sanitized outcome.
   sync.start();

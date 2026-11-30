@@ -1,15 +1,21 @@
 import { createDurableAgent } from '@mastra/core/agent/durable';
-import { Agent } from '@mastra/core/agent';
+import { Agent, type ToolsInput } from '@mastra/core/agent';
+import type { AnyWorkspace } from '@mastra/core/workspace';
 import { ToolSearchProcessor } from '@mastra/core/processors';
 import { nativeAgentConfiguration, type NativeAgentConfiguration } from './shared.js';
 
 export const NATIVE_AGENT_ID = 'coding';
 export const NATIVE_AGENT_VERSION = 1;
 
-/** Assigned reads and Code Mode are discovered on demand. */
+/** Assigned reads and Code Mode are discovered on demand. Coding tools depend on the trusted binding. */
 export function createNativeAgent(
   options: NativeAgentConfiguration & {
     codeMode?: NativeAgentConfiguration['tools'];
+    /** Explore: the thread's workspace (read tools) and clone_repository. */
+    coding?: {
+      workspace: AnyWorkspace;
+      tools: ToolsInput;
+    };
   },
 ) {
   const common = nativeAgentConfiguration(options, 600000);
@@ -24,7 +30,8 @@ export function createNativeAgent(
         beforeToolCall: options.beforeDispatch,
         afterToolCall: options.beforeDispatch,
       },
-      tools: common.tools,
+      workspace: options.coding?.workspace,
+      tools: { ...options.coding?.tools, ...common.tools },
       inputProcessors: [
         new ToolSearchProcessor({
           tools: { ...options.tools, ...options.codeMode },

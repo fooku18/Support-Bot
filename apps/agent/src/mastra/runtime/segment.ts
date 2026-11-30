@@ -1,6 +1,7 @@
 import { webFetchReceipts } from '../tools/web-fetch.js';
 import type { DurableAgentStreamResult } from '@mastra/core/agent/durable';
 import { providerSearchReceipts } from '../tools/provider-search.js';
+import { codingReceipts } from '../tools/coding.js';
 
 /** One framework segment; a question closes only after its native snapshot persists. */
 export async function runNativeSegment(
@@ -31,6 +32,7 @@ export async function runNativeSegment(
       usage: output.usage,
       webSearch: providerSearchReceipts(output.steps),
       webFetch: webFetchReceipts(output.steps),
+      coding: codingReceipts(output.steps),
       uncertain: rejected || failed || !!output.error || output.finishReason === 'error',
       ...(rejected
         ? {

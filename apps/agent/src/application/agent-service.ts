@@ -1,5 +1,6 @@
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
+import { createExploreBinding } from '../mastra/tools/coding.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -31,6 +32,8 @@ import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/deliver
 const FINAL_ANSWER_MS = 90_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
+/** How often the coding store's retention pass runs. */
+const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
@@ -53,8 +56,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const authority = createNativeAgentAuthority(options, receipts);
   const { authorize, definition, inputIdentity, checkInputs } = authority;
   const active = new Map<string, ActiveRun>();
+  /** Threads (workspace IDs) with a registered run; retention never removes them. */
+  const running = new Map<string, number>();
   const pending = new Set<Promise<unknown>>();
   let closing = false;
+  const retention = options.coding?.sweep
+    ? setInterval(() => {
+        void options.coding!.sweep!((id) => running.has(id)).catch((error) =>
+          options.log.warn(`workspace retention failed reason=${reason(error)}`),
+        );
+      }, RETENTION_INTERVAL_MS)
+    : undefined;
+  retention?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     void work.then(
@@ -157,6 +170,30 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
+    // Explore: only for a channel whose GitLab instance is ready for this run.
+    const codingContext = await options.coding?.prepare({
+      identity: r.accepted,
+      signal: signal.signal,
+      authorize: () => guard('gitlab'),
+    });
+    let coding: Awaited<ReturnType<typeof createExploreBinding>> | undefined;
+    if (codingContext) {
+      try {
+        coding = await createExploreBinding({
+          ...codingContext,
+          workspaceId: digest(r.task_key),
+          signal: signal.signal,
+          authorize: () => guard('gitlab'),
+        });
+      } catch (error) {
+        // An unusable coding store (full, read-only, damaged) costs this run
+        // its coding tools, never its answer. A cancelled run still stops.
+        signal.signal.throwIfAborted();
+        options.log.warn(
+          `native coding tools unavailable run_id=${r.run_id} reason=${reason(error)}`,
+        );
+      }
+    }
     const modelBinding = options.bindModel(model, r.accepted, {
       runId: r.run_id,
       runSeq: await sequence(r),
@@ -185,6 +222,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       tools: reads,
       unavailableTools: binding.unavailable.map((u) => u.tool),
       codeMode,
+      coding,
       nativeInputs: !!options.inputs,
       ...options.limits,
       contextTokens: modelBinding.selection.contextTokens,
@@ -360,6 +398,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ],
         );
       }
+      for (const call of result.coding) {
+        await options.pool.query(
+          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+          [r.run_id, `coding:${call.tool}:${call.id}`, r.accepted.userId],
+        );
+      }
       let text = result.text ?? '';
       const withConversationNotice = (answer: string) =>
         conversation.changed
@@ -430,10 +474,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // handle) must join it, not mistake the admitted run for a finished one.
       const handle: ActiveRun = { abort: async () => {} };
       active.set(r.run_id, handle);
+      const workspaceId = digest(r.task_key);
+      running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
         execute(r, input, handle, done).finally(() => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
+          const left = (running.get(workspaceId) ?? 1) - 1;
+          if (left > 0) running.set(workspaceId, left);
+          else running.delete(workspaceId);
           return unlock(lock, r.task_key);
         }),
       );
@@ -695,6 +744,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const match = /^web-citation:([a-f0-9]{64})$/.exec(a.action);
         return match ? [match[1]] : [];
       }),
+      // Only with coding on, so an answer-only inspection is unchanged.
+      ...(options.coding
+        ? {
+            coding: actions.flatMap((a) => {
+              const match = /^coding:([a-z_]{1,64}):([a-f0-9]{64})$/.exec(a.action);
+              return match ? [{ tool: match[1], id: match[2] }] : [];
+            }),
+          }
+        : {}),
       webFetch: actions.flatMap((a) => {
         const match = /^web-fetch:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):(\d+)$/.exec(
           a.action,
@@ -764,6 +822,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     async close() {
       closing = true;
+      clearInterval(retention);
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);

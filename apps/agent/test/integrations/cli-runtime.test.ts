@@ -9,7 +9,6 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import {
-  assertCliRuntimeEnvClean,
   CliInstanceRegistry,
   handleAtlassian,
   handleGitlab,
@@ -24,6 +23,7 @@ import {
   type ProbeResult,
   type ProviderState,
 } from '../../../tool-runtime/src/main.js';
+import { assertCliRuntimeEnvClean } from '../../../tool-runtime/src/startup-config.js';
 import {
   createTextRetainer,
   normalizeGitlabOutput,

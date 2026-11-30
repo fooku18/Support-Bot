@@ -8,6 +8,7 @@ import {
   drain,
   readModelMode,
   writeModelMode,
+  writeCodingMode,
 } from '../deploy/lib/native-deployment.mjs';
 try {
   const { positionals, values } = parseArgs({
@@ -16,16 +17,21 @@ try {
       'instance-dir': { type: 'string' },
       provision: { type: 'boolean' },
       'model-mode': { type: 'string' },
+      'coding-mode': { type: 'string' },
     },
   });
   const action = positionals[0];
   if (positionals.length !== 1 || !['up', 'ps', 'down'].includes(action))
     throw new Error(
-      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--provision]',
+      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore] [--provision]',
     );
   if (values.provision && action !== 'up') throw new Error('provision requires up');
   if (values['model-mode'] !== undefined && action !== 'up')
     throw new Error('--model-mode requires up');
+  if (values['coding-mode'] !== undefined && action !== 'up')
+    throw new Error('--coding-mode requires up');
+  // Every `up` starts the agent in the requested coding mode, `off` by default.
+  const coding = values['coding-mode'] ?? 'off';
   if (!values['instance-dir'])
     throw new Error('--instance-dir is required; configuration lives outside the checkout');
   const dir = path.resolve(values['instance-dir']);
@@ -36,7 +42,10 @@ try {
   const load = () => {
     // The stub accepts only synthetic keys. The env file and the real keys
     // file stay untouched; the overrides apply to this command only.
-    return deployment(path.join(dir, '.env.testing'), { modelMode: mode ?? 'gateway' });
+    return deployment(path.join(dir, '.env.testing'), {
+      modelMode: mode ?? 'gateway',
+      ...(action === 'up' ? { codingMode: coding } : {}),
+    });
   };
   let d = load();
   compose(d, ['config', '--quiet']);
@@ -76,6 +85,7 @@ try {
     // Recorded before the start: containers may carry this mode's configuration
     // even if the start fails.
     writeModelMode(dir, mode);
+    writeCodingMode(dir, coding);
     compose(d, [
       'up',
       '-d',
@@ -92,7 +102,7 @@ try {
       'native-answer',
       'adapter',
     ]);
-    console.log(`Native test services ready (model mode ${mode}).`);
+    console.log(`Native test services ready (model mode ${mode}, coding ${coding}).`);
   }
 } catch (e) {
   console.error(e instanceof Error ? e.message : 'Native test operation refused');

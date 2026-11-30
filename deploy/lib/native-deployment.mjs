@@ -15,6 +15,21 @@ export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 /** The mode of the last test:stack:up. Env files never select stub mode. */
 export const MODEL_MODE_FILE = 'model-mode';
 export const MODEL_MODES = ['gateway', 'stub'];
+/** The coding mode of the last test:stack:up (`off` unless asked for). Env files never select it. */
+export const CODING_MODE_FILE = 'coding-mode';
+export const CODING_MODES = ['off', 'explore'];
+export function readCodingMode(dir) {
+  const file = path.join(dir, CODING_MODE_FILE);
+  if (!fs.existsSync(file)) return 'off';
+  const mode = fs.readFileSync(file, 'utf8').trim();
+  if (!CODING_MODES.includes(mode))
+    throw new Error(`${CODING_MODE_FILE} is invalid; restart with test:stack:up`);
+  return mode;
+}
+export function writeCodingMode(dir, mode) {
+  if (!CODING_MODES.includes(mode)) throw new Error('--coding-mode must be off or explore');
+  fs.writeFileSync(path.join(dir, CODING_MODE_FILE), `${mode}\n`, { mode: 0o644 });
+}
 /** The recorded model mode of a test instance, or null before the first start. */
 export function readModelMode(dir) {
   const file = path.join(dir, MODEL_MODE_FILE);
@@ -35,9 +50,10 @@ const PROVIDER_FILE = {
 };
 
 /** Validate a deployment and select the execution service's secret overlays. */
-export function deployment(file, { modelMode = 'gateway' } = {}) {
+export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } = {}) {
   if (!file) throw new Error('--env-file is required');
   if (!MODEL_MODES.includes(modelMode)) throw new Error('--model-mode must be stub or gateway');
+  if (!CODING_MODES.includes(codingMode)) throw new Error('--coding-mode must be off or explore');
   const envFile = path.resolve(file),
     env = readEnvFile(envFile);
   const socketMode = env.SLACK_SOCKET_MODE?.trim() || 'on';
@@ -128,6 +144,7 @@ export function deployment(file, { modelMode = 'gateway' } = {}) {
         key.startsWith('AI_GATEWAY_') ||
         [
           'NATIVE_MODEL_STUB',
+          'NATIVE_TEST_CODING_MODE',
           'NATIVE_GATEWAY_KEYS_FILE',
           'CLAUDE_MODELS',
           'CLAUDE_DEFAULT_MODEL',
@@ -156,9 +173,14 @@ export function deployment(file, { modelMode = 'gateway' } = {}) {
     env,
     catalog,
     connections,
-    overrides: modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1' } : {},
+    overrides: {
+      ...(modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1' } : {}),
+      // The test stack's coding mode comes from the command, never the env file.
+      ...(codingMode !== 'off' ? { NATIVE_TEST_CODING_MODE: codingMode } : {}),
+    },
     project: env.COMPOSE_PROJECT_NAME,
     modelMode,
+    codingMode,
     socketMode,
   };
 }

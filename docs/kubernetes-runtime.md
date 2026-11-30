@@ -35,6 +35,33 @@ Enable the provision hook only for a fresh install. An existing role or database
 
 For managed PostgreSQL over TCP, set `NATIVE_PG_SSLMODE=verify-full` on the agent and both maintenance workloads. The telemetry reader uses the same port and TLS settings. Both `require` and `verify-full` validate the certificate chain and hostname. Use `verify-ca` only when chain validation without hostname verification is intentional. Set `NATIVE_PG_SSLROOTCERT` to an absolute mounted CA bundle path for private trust, or extend Node's default trust via `NODE_EXTRA_CA_CERTS`. An unset native mode honors `PGSSLMODE`, then defaults to `disable`. Unix socket maintenance uses disabled TLS. Blank secret sources, host and socket settings count as unset, and a blank port defaults to 5432.
 
+## Coding switches
+
+Coding is off by default. Each step has its own switch on the agent, and merged code never turns one on by itself:
+
+| Setting               | Values                      | Default | Turns on                                                            |
+| --------------------- | --------------------------- | ------- | ------------------------------------------------------------------- |
+| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: not yet released |
+| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released          |
+| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released        |
+
+The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
+
+Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
+
+## Configuration check
+
+`admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It prints setting names and reasons, never values. Run it from the same image and env as the workload, for example as a CI gate before a deploy:
+
+- `["admin-cli", "config-check", "--offline", "--role", "agent"]`: every setting the agent validates before it connects: the coding switches, the required service settings and URLs, the model catalog and its credentials, PostgreSQL, telemetry, the web reader, the egress proxy and the listening port. Secret files must be mounted as for the workload; they are read to validate them, never printed. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
+- `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535) and `EGRESS_PROXY_URL`.
+
+`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check` nor `gitlab-probe`.
+
+## GitLab probe
+
+`admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack [--instance <id>]`, run inside the agent container, checks that the bot's GitLab credential can fetch (`upload-pack`) or push (`receive-pack`) a project over Git's smart HTTP, the transport clones use. It gets the credential the way a clone does: through the CLI runtime's readiness and the admin service, which records the secret read in its audit log. It requests `info/refs` without following redirects and passes only on HTTP 200 with the service's advertisement. Without `--instance` it uses the single ready GitLab instance and refuses with `ambiguous` when there are several. It prints the HTTP status and the result, never the credential, and exits non-zero on any failure.
+
 ## Model gateways
 
 Choose the catalog route by the HTTP API the gateway exposes. A Claude model backed by Vertex can use the `anthropic` route when the gateway exposes Anthropic Messages. For example, this agent environment configures Messages and OpenAI Responses on the same gateway using separate mounted Kubernetes Secrets.

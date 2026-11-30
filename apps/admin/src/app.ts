@@ -711,7 +711,16 @@ export function createApp(deps: AppDeps): AdminApp {
       const id = secret[1] as string;
       const caller = String(req.headers['x-support-agent-caller'] ?? '');
       const presented = String(req.headers['x-support-agent-secret-token'] ?? '');
-      const secretTokenOk = config.secretToken === null || safeEqual(presented, config.secretToken);
+      // The coding token stands in for the secret token for the agent (caller
+      // runner) only, whose readable kinds are GitLab alone: coding gets the Git
+      // credential without the other tools' credentials.
+      const coding = String(req.headers['x-support-agent-coding-token'] ?? '');
+      const codingTokenOk =
+        caller === 'runner' &&
+        config.codingSecretToken !== null &&
+        safeEqual(coding, config.codingSecretToken);
+      const secretTokenOk =
+        config.secretToken === null || safeEqual(presented, config.secretToken) || codingTokenOk;
       const result = await store.transaction(async () => {
         const instance = TOOL_INSTANCE_ID.test(id) ? await store.toolInstance(id) : null;
         const workspace = instance === null ? null : await store.installation(instance.teamId);
@@ -728,11 +737,15 @@ export function createApp(deps: AppDeps): AdminApp {
           await store.audit('internal', 'tool.secret.refused', id, {
             caller: caller.slice(0, 32),
             ...(secretTokenOk ? {} : { secretToken: presented === '' ? 'missing' : 'wrong' }),
+            ...(secretTokenOk || caller !== 'runner' || config.codingSecretToken === null
+              ? {}
+              : { codingToken: coding === '' ? 'missing' : 'wrong' }),
           });
           return null;
         }
         await store.audit(caller, 'tool.secret.read', id, {
           credentialVersion: stored.credentialVersion,
+          ...(codingTokenOk && config.secretToken !== null ? { via: 'coding-token' } : {}),
         });
         return { id, kind: instance.kind, teamId: instance.teamId, ...stored };
       });

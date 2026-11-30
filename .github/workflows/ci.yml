@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static:
+    name: T0–T2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: T0 typecheck
+        run: npm run typecheck:all
+      - name: T0 lint
+        run: npm run lint
+      - name: T0 dead code
+        run: npm run knip
+      - name: T0 format
+        run: npm run format:check
+      - name: T1 package tests
+        run: npm run test:packages
+      - name: T2 root tests
+        run: npm test
+
+  integration:
+    name: T3 application and tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IMAGE_TAG: ci-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # T3 `tools` runs the local cli-runtime and egress images; `application`
+      # and `tools` both start the pinned PostgreSQL image.
+      - name: Build the cli-runtime and egress images
+        run: |
+          docker build -f deploy/Dockerfile --target cli-runtime -t "support-agent/cli-runtime:$IMAGE_TAG" .
+          docker build -f deploy/Dockerfile --target egress -t "support-agent/egress:$IMAGE_TAG" .
+      - name: Pull the pinned PostgreSQL image
+        run: docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+      - name: T3 application
+        run: npm run test:native:integration -- --suite application
+      - name: T3 tools
+        run: npm run test:native:integration -- --suite tools --image-tag "$IMAGE_TAG"
+
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    needs: [static, integration]
+    if: always()
+    steps:
+      # A skipped or cancelled job must not count as passed.
+      - name: Require every job to succeed
+        env:
+          STATIC: ${{ needs.static.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+        run: |
+          echo "static=$STATIC integration=$INTEGRATION"
+          test "$STATIC" = success && test "$INTEGRATION" = success
