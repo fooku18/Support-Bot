@@ -136,7 +136,11 @@ export function createNativeAgentAuthority(
       false,
     );
   }
-  async function checkInputs(r: IdentityRow, signal: AbortSignal) {
+  async function checkInputs(
+    r: IdentityRow,
+    signal: AbortSignal,
+    remote: (check: () => Promise<void>) => Promise<void> = (check) => check(),
+  ) {
     if (!options.inputs) return;
     const receipts = await inputReceipts(r);
     if (!receipts.length) return;
@@ -149,7 +153,8 @@ export function createNativeAgentAuthority(
       ...new Map(receipts.map((p) => [JSON.stringify(p.identity), p.identity])).values(),
     ];
     for (const identity of identities) await authorizeInputSource(r, identity);
-    await options.inputs.check(inputIdentity(r.accepted), receipts, signal);
+    const inputs = options.inputs;
+    await remote(() => inputs.check(inputIdentity(r.accepted), receipts, signal));
     await stopped(r);
     // Historical file sources do not establish the current request's continued
     // existence or current installation synchronization (notably on follow-up).
