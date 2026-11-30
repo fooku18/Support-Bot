@@ -20,10 +20,13 @@ try {
     registryConfig: REGISTRY_CONFIG,
     docker: {
       binary: 'dockerd',
+      cli: '/usr/bin/docker',
       ipBinary: 'ip',
       socketPath: '/var/run/docker.sock',
       readyTimeoutMs: 120_000,
       stopTimeoutMs: 20_000,
+      cliTimeoutMs: 120_000,
+      eventsReconnectMs: 1_000,
     },
     keepAliveIntervalMs: 15_000,
     killGraceMs: 5_000,

@@ -16,6 +16,14 @@ export interface Layout {
   digestCache: string;
   cleanStop: string;
   dockerdLog: string;
+  /** Written after the first successful sentinel load; deleted with a `requested` reset record. */
+  dockerInitialized: string;
+  /** An initialized root listed no image at all at a start; only a reset removes it. */
+  storeSuspect: string;
+  /** The persisted data-root reset (`docker-reset.json`). */
+  dockerResetRecord: string;
+  /** `DOCKER_CONFIG` of the daemon's own Docker CLI calls. */
+  dockerCliConfig: string;
   home: string;
   dockerConfig: string;
   tmp: string;
@@ -45,6 +53,10 @@ export function workspaceLayout(root: string): Layout {
     digestCache: path.join(state, 'digest-cache'),
     cleanStop: path.join(state, 'clean-stop'),
     dockerdLog: path.join(state, 'dockerd.log'),
+    dockerInitialized: path.join(state, 'docker-initialized'),
+    storeSuspect: path.join(state, 'store-suspect'),
+    dockerResetRecord: path.join(state, 'docker-reset.json'),
+    dockerCliConfig: path.join(state, 'docker-cli'),
     home,
     dockerConfig: path.join(home, '.docker'),
     tmp: path.join(root, '.tmp'),
@@ -89,6 +101,7 @@ export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
   fs.chmodSync(layout.state, 0o755);
   realDirectory(layout.staging, null, { empty: true });
   realDirectory(layout.checkoutState, null);
+  realDirectory(layout.dockerCliConfig, null);
   let previous: PreviousStop = isNew ? 'new' : 'unclean';
   if (fs.existsSync(layout.cleanStop)) {
     previous = 'clean';

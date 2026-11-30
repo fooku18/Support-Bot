@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Dockerd } from '../src/docker/dockerd.js';
+import { DockerStore } from '../src/docker/store.js';
 import { DockerStartError } from '../src/docker/supervisor.js';
+import { prepareWorkspace, workspaceLayout } from '../src/layout.js';
 import { Processes } from '../src/processes.js';
 import type { WorkspaceReport } from '../src/protocol.js';
 import { call, cleanupHarnesses, harness, run } from './helpers.js';
@@ -90,25 +91,27 @@ describe('docker supervisor', () => {
   it('accepts commands until it stops, and then the process table refuses them', async () => {
     const h = harness();
     const logs: string[] = [];
-    const dockerd = new Dockerd({
-      binary: path.join(h.root, 'dockerd'),
-      ipBinary: path.join(h.root, 'ip'),
-      dataRoot: path.join(h.root, 'data-root'),
-      socketPath: path.join(h.root, 'unit.sock'),
+    const options = h.options();
+    const layout = workspaceLayout(h.workspace);
+    prepareWorkspace(layout, null);
+    const store = new DockerStore({
+      ...options.docker,
       socketGroup: 1000,
       env: { PATH: process.env.PATH ?? '' },
-      logFile: path.join(h.root, 'dockerd.log'),
-      readyTimeoutMs: 3000,
-      stopTimeoutMs: 2000,
+      sentinelTar: options.settings.sentinelTar,
+      layout,
       log: (event) => logs.push(event),
     });
-    await dockerd.start();
+    await store.start('new');
     // As root the socket's group is the command account's, so commands reach dockerd.
     expect(h.starts()[0]?.args.slice(-2)).toEqual(['--group', '1000']);
-    expect(dockerd.acceptsCommands()).toBe(true);
-    expect(await dockerd.stop()).toBe(true);
-    expect(dockerd.acceptsCommands()).toBe(false);
-    expect(logs).toEqual(['dockerd-ready', 'dockerd-stopped']);
+    expect(store.acceptsCommands()).toBe(true);
+    expect(await store.stop()).toBe(true);
+    expect(store.acceptsCommands()).toBe(false);
+    expect(logs.filter((event) => event.startsWith('dockerd'))).toEqual([
+      'dockerd-ready',
+      'dockerd-stopped',
+    ]);
     const processes = new Processes({
       workspace: h.root,
       runAs: null,
@@ -121,7 +124,7 @@ describe('docker supervisor', () => {
         proxy: { http: null, https: null, no: null },
       }),
       killGraceMs: 100,
-      acceptsCommands: () => dockerd.acceptsCommands(),
+      acceptsCommands: () => store.acceptsCommands(),
       log: () => undefined,
     });
     expect(() => processes.start({ command: 'true' })).toThrow(

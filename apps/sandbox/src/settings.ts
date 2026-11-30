@@ -20,6 +20,8 @@ export interface Settings {
   proxy: ProxySettings;
   /** `PATH` of the daemon, the base of every child's `PATH`. */
   path: string;
+  /** `SANDBOX_SENTINEL_TAR`: the sentinel image tar the sandbox image ships. */
+  sentinelTar: string;
 }
 
 export class SettingsError extends Error {
@@ -30,6 +32,7 @@ export class SettingsError extends Error {
 }
 
 const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+const DEFAULT_SENTINEL_TAR = '/usr/local/share/sandbox/sentinel.tar';
 
 function proxyValue(env: NodeJS.ProcessEnv, name: string): string | null {
   const value = env[name.toUpperCase()] ?? env[name.toLowerCase()];
@@ -44,6 +47,10 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
   const workspace = env.SANDBOX_WORKSPACE?.trim() || '/workspace';
   if (!path.isAbsolute(workspace)) {
     throw new SettingsError('SANDBOX_WORKSPACE must be an absolute path');
+  }
+  const sentinelTar = env.SANDBOX_SENTINEL_TAR?.trim();
+  if (sentinelTar && !path.isAbsolute(sentinelTar)) {
+    throw new SettingsError('SANDBOX_SENTINEL_TAR must be an absolute path');
   }
   const rawPort = env.SANDBOX_PORT?.trim() || String(SANDBOX_PORT);
   const port = Number(rawPort);
@@ -61,6 +68,7 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
       no: proxyValue(env, 'no_proxy'),
     },
     path: env.PATH?.trim() || DEFAULT_PATH,
+    sentinelTar: sentinelTar || DEFAULT_SENTINEL_TAR,
   };
 }
 

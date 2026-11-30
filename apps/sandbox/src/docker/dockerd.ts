@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { errorMessage, type Logger } from '../log.js';
-import { DockerStartError, type DockerReport, type DockerSupervisor } from './supervisor.js';
+import { DockerStartError } from './supervisor.js';
 
 /** dockerd output naming the bridge or the network controller (spike r11 Result 1). */
 const NETWORK_ERROR_RE = /docker0|network controller/i;
@@ -46,23 +46,31 @@ function ping(socketPath: string): Promise<boolean> {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Whether dockerd's output names the bridge or the network controller. */
+export function isNetworkError(output: string): boolean {
+  return NETWORK_ERROR_RE.test(output);
+}
+
 /**
  * Runs `dockerd --iptables=false --ip6tables=false` with its data root on
  * the claim. Under gVisor the stored network state breaks the next start
  * (`existing interface docker0 is not a bridge`), so it is moved aside
  * before every start; a `docker0` or network-controller error deletes the
  * bridge and retries once. A network error never touches the data root.
+ * The store's health (sentinel, integrity, reset) is `DockerStore`'s.
  */
-export class Dockerd implements DockerSupervisor {
+export class Dockerd {
   private child: ChildProcess | null = null;
   private exited: Promise<void> = Promise.resolve();
-  private networkStateReset = false;
+  /** The stored network state was moved aside at a start of this daemon. */
+  networkStateReset = false;
   private listening = false;
   private stopping = false;
 
   constructor(private readonly options: DockerdOptions) {}
 
   async start(): Promise<void> {
+    this.stopping = false;
     for (let attempt = 1; ; attempt += 1) {
       this.moveNetworkStateAside();
       const launch = await this.launch();
@@ -71,33 +79,21 @@ export class Dockerd implements DockerSupervisor {
         return;
       }
       this.options.log('dockerd-start-failed', { attempt, reason: launch.reason });
-      if (attempt === 1 && NETWORK_ERROR_RE.test(launch.output)) {
+      if (attempt === 1 && isNetworkError(launch.output)) {
         await this.deleteBridge();
         continue;
       }
-      throw new DockerStartError(`${launch.reason}: ${launch.output.trim().slice(-2000)}`);
+      const output = launch.output.trim().slice(-2000);
+      throw new DockerStartError(`${launch.reason}: ${output}`, output);
     }
   }
 
-  afterListen(): void {
-    // From now on an exit of dockerd is no start failure but an event to log.
+  /** From now on an exit of dockerd is no start failure but an event to log. */
+  markListening(): void {
     this.listening = true;
   }
 
-  report(): DockerReport {
-    return {
-      networkStateReset: this.networkStateReset,
-      dockerStateReset: false,
-      dockerReset: null,
-      volumesReset: false,
-      dockerStoreSuspect: false,
-    };
-  }
-
-  acceptsCommands(): boolean {
-    return !this.stopping;
-  }
-
+  /** Stops dockerd within the bound; true when it exited by itself (a clean stop). */
   async stop(): Promise<boolean> {
     this.stopping = true;
     const child = this.child;

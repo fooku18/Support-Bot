@@ -5,8 +5,8 @@ import packageJson from '../package.json' with { type: 'json' };
 import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
-import { Dockerd } from './docker/dockerd.js';
 import { writeDockerConfig } from './docker/registry.js';
+import { DockerStore } from './docker/store.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { gitRunner } from './git.js';
 import { GitDependencies } from './git-deps.js';
@@ -29,11 +29,16 @@ export interface DaemonOptions {
   /** The mounted registry configuration (`/etc/sandbox/docker/config.json`). */
   registryConfig: string;
   docker: {
+    /** dockerd. */
     binary: string;
+    /** The real Docker CLI (`/usr/bin/docker`). */
+    cli: string;
     ipBinary: string;
     socketPath: string;
     readyTimeoutMs: number;
     stopTimeoutMs: number;
+    cliTimeoutMs: number;
+    eventsReconnectMs: number;
   };
   /** NDJSON keep-alive interval (15 s). */
   keepAliveIntervalMs: number;
@@ -84,19 +89,19 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const git = gitRunner(runAs, { path: settings.path, home: layout.home });
   const gitDeps = new GitDependencies({ layout, runAs, git, log });
   gitDeps.regenerate();
-  const docker: DockerSupervisor = new Dockerd({
+  const docker: DockerSupervisor = new DockerStore({
     ...options.docker,
-    dataRoot: layout.dockerRoot,
     socketGroup: runAs?.gid ?? null,
     env: {
       PATH: settings.path,
       DOCKER_CONFIG: layout.dockerConfig,
       ...proxyVariables(settings.proxy),
     },
-    logFile: layout.dockerdLog,
+    sentinelTar: settings.sentinelTar,
+    layout,
     log,
   });
-  await docker.start();
+  await docker.start(previousStop);
 
   const cache = DigestCache.load(layout.digestCache);
   const checkouts = new Checkouts({ layout, runAs, git, cache, log });

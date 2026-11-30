@@ -1,66 +1,58 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildTreeManifest,
   encodeTreeStream,
   type TreeManifest,
 } from '../../tree-transfer/src/transfer.js';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
-import { SANDBOX_TREE_POLICY, TREE_MEDIA_TYPE } from '../src/protocol.js';
+import {
+  SANDBOX_TREE_POLICY,
+  SENTINEL_IMAGE,
+  SENTINEL_LABEL,
+  TREE_MEDIA_TYPE,
+} from '../src/protocol.js';
 import type { Browser } from '../src/screenshot.js';
 import type { Settings } from '../src/settings.js';
 
 export const TOKEN = 'test-token-0123456789abcdef0123456789';
 
-/**
- * A fake dockerd: records its arguments and environment per start, answers
- * `GET /_ping` on the `--host` socket, writes network state into the data
- * root (as dockerd does) and stops on SIGTERM. Scenarios: `ok`, `slow`
- * (ready after 500 ms), `docker0-once` (the gVisor bridge error on the first
- * start), `docker0-always`, `fail` (an unrelated error), `never-ready`.
- */
-const FAKE_DOCKERD = `
-import fs from 'node:fs';
-import http from 'node:http';
-import path from 'node:path';
-const [recordDir, scenario, ...args] = process.argv.slice(2);
-const arg = (name) => args[args.indexOf(name) + 1];
-const socket = arg('--host').replace('unix://', '');
-const dataRoot = arg('--data-root');
-const n = fs.readdirSync(recordDir).filter((f) => f.startsWith('start-')).length + 1;
-const kvDb = path.join(dataRoot, 'network', 'files', 'local-kv.db');
-fs.writeFileSync(
-  path.join(recordDir, 'start-' + n + '.json'),
-  JSON.stringify({ args, env: process.env, kvDbPresent: fs.existsSync(kvDb) }),
-);
-if ((scenario === 'docker0-once' && n === 1) || scenario === 'docker0-always') {
-  console.error('failed to start daemon: Error initializing network controller: ' +
-    'existing interface docker0 is not a bridge');
-  process.exit(1);
+/** The fake dockerd (with its engine) and the fake Docker CLI; see their headers. */
+const FAKES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes');
+
+/** The image the fake sentinel tar loads (the fake `docker load` reads it as JSON). */
+export const SENTINEL_ID = `sha256:${'5e'.repeat(32)}`;
+
+/** The fake engine's store (`test/fakes/dockerd.mjs`). */
+export interface FakeImage {
+  id: string;
+  tags: string[];
+  labels?: Record<string, string> | null;
+  fault?: 'snapshot' | 'flaky' | 'vanish' | 'enospc' | 'mount' | 'content';
 }
-if (scenario === 'fail') {
-  console.error('failed to start containerd: timeout waiting for containerd to start');
-  process.exit(1);
+export interface FakeContainer {
+  id: string;
+  name: string | null;
+  image: string;
+  restart: string;
+  running: boolean;
+  userStopped: boolean;
+  broken?: boolean;
 }
-if (scenario === 'never-ready') {
-  setInterval(() => undefined, 1000);
-} else {
-  fs.mkdirSync(path.dirname(kvDb), { recursive: true });
-  fs.writeFileSync(kvDb, 'network state');
-  setTimeout(() => {
-    fs.rmSync(socket, { force: true });
-    const server = http.createServer((req, res) => res.end(req.url === '/_ping' ? 'OK' : '{}'));
-    server.listen(socket, () => fs.writeFileSync(path.join(recordDir, 'ready-' + n), String(Date.now())));
-    process.on('SIGTERM', () => {
-      fs.writeFileSync(path.join(recordDir, 'stopped-' + n), 'SIGTERM');
-      server.close();
-      process.exit(0);
-    });
-  }, scenario === 'slow' ? 500 : 0);
+export interface FakeEngine {
+  images: FakeImage[];
+  containers: FakeContainer[];
+  seq: number;
 }
-`;
+
+export type StartOverrides = Partial<Omit<DaemonOptions, 'settings' | 'docker'>> & {
+  settings?: Partial<Settings>;
+  docker?: Partial<DaemonOptions['docker']>;
+};
 
 export interface Harness {
   root: string;
@@ -68,10 +60,28 @@ export interface Harness {
   record: string;
   lines: Array<Record<string, unknown>>;
   /** Starts a daemon on this harness's workspace (again, for a resume). */
-  start(
-    overrides?: Partial<Omit<DaemonOptions, 'settings'>> & { settings?: Partial<Settings> },
-  ): Promise<Daemon>;
-  starts(): Array<{ args: string[]; env: Record<string, string>; kvDbPresent: boolean }>;
+  start(overrides?: StartOverrides): Promise<Daemon>;
+  /** The options `start` passes. */
+  options(overrides?: StartOverrides): DaemonOptions;
+  starts(): Array<{
+    args: string[];
+    env: Record<string, string>;
+    kvDbPresent: boolean;
+    pid: number;
+    dataRootEntries: string[] | null;
+  }>;
+  /** Runs the fake Docker CLI against the running fake dockerd, as a command would. */
+  cli(...args: string[]): { code: number | null; stdout: string; stderr: string };
+  /** The fake engine's store (persisted on every change). */
+  engine(): FakeEngine;
+  /** Edits the store; only while no fake dockerd runs on it. */
+  damage(edit: (engine: FakeEngine) => void): void;
+  /** Every Docker CLI call the fake dockerd answered, with its dockerd start number. */
+  cliCalls(): Array<{ start: number; args: string[] }>;
+  /** Removes the clean-stop marker: the previous daemon "died". */
+  unclean(): void;
+  /** The event names of the daemon's log lines. */
+  events(): string[];
 }
 
 const harnesses: Array<{ root: string; daemons: Daemon[] }> = [];
@@ -96,52 +106,72 @@ export function harness(scenario = 'ok'): Harness {
   const workspace = path.join(root, 'ws');
   const record = path.join(root, 'record');
   fs.mkdirSync(record);
-  const fake = path.join(root, 'fake-dockerd.mjs');
-  fs.writeFileSync(fake, FAKE_DOCKERD);
+  const socket = path.join(root, 'docker.sock');
   const dockerd = path.join(root, 'dockerd');
   fs.writeFileSync(
     dockerd,
-    `#!/bin/sh\nexec "${process.execPath}" "${fake}" "${record}" "${scenario}" "$@"\n`,
+    `#!/bin/sh\nexec "${process.execPath}" "${FAKES}/dockerd.mjs" "${record}" "${scenario}" "$@"\n`,
     { mode: 0o755 },
+  );
+  const dockerCli = path.join(root, 'real-docker');
+  fs.writeFileSync(
+    dockerCli,
+    `#!/bin/sh\nexec "${process.execPath}" "${FAKES}/docker.mjs" "${socket}" "${record}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const sentinelTar = path.join(root, 'sentinel.tar');
+  fs.writeFileSync(
+    sentinelTar,
+    JSON.stringify({ id: SENTINEL_ID, tags: [SENTINEL_IMAGE], labels: { [SENTINEL_LABEL]: '1' } }),
   );
   const ip = path.join(root, 'ip');
   fs.writeFileSync(ip, `#!/bin/sh\necho "$@" >> "${record}/ip.log"\n`, { mode: 0o755 });
+  const engineFile = path.join(workspace, 'docker', 'fake-engine.json');
   const entry = { root, daemons: [] as Daemon[] };
   harnesses.push(entry);
   const lines: Array<Record<string, unknown>> = [];
+  const options = (overrides: StartOverrides = {}): DaemonOptions => {
+    const { settings: settingOverrides, docker: dockerOverrides, ...rest } = overrides;
+    return {
+      settings: {
+        token: TOKEN,
+        workspace,
+        port: 0,
+        revision: 'rev-test',
+        proxy: { http: null, https: null, no: null },
+        path: process.env.PATH ?? '/usr/bin:/bin',
+        sentinelTar,
+        ...settingOverrides,
+      },
+      runAs: null,
+      host: '127.0.0.1',
+      registryConfig: path.join(root, 'registry', 'config.json'),
+      docker: {
+        binary: dockerd,
+        cli: dockerCli,
+        ipBinary: ip,
+        socketPath: socket,
+        readyTimeoutMs: 3000,
+        stopTimeoutMs: 2000,
+        cliTimeoutMs: 10_000,
+        eventsReconnectMs: 100,
+        ...dockerOverrides,
+      },
+      keepAliveIntervalMs: 50,
+      killGraceMs: 300,
+      browser: () => fakeBrowser,
+      log: (event, fields = {}) => lines.push({ event, ...fields }),
+      ...rest,
+    };
+  };
   return {
     root,
     workspace,
     record,
     lines,
+    options,
     async start(overrides = {}) {
-      const { settings: settingOverrides, ...rest } = overrides;
-      const daemon = await startDaemon({
-        settings: {
-          token: TOKEN,
-          workspace,
-          port: 0,
-          revision: 'rev-test',
-          proxy: { http: null, https: null, no: null },
-          path: process.env.PATH ?? '/usr/bin:/bin',
-          ...settingOverrides,
-        },
-        runAs: null,
-        host: '127.0.0.1',
-        registryConfig: path.join(root, 'registry', 'config.json'),
-        docker: {
-          binary: dockerd,
-          ipBinary: ip,
-          socketPath: path.join(root, 'docker.sock'),
-          readyTimeoutMs: 3000,
-          stopTimeoutMs: 2000,
-        },
-        keepAliveIntervalMs: 50,
-        killGraceMs: 300,
-        browser: () => fakeBrowser,
-        log: (event, fields = {}) => lines.push({ event, ...fields }),
-        ...rest,
-      });
+      const daemon = await startDaemon(options(overrides));
       entry.daemons.push(daemon);
       return daemon;
     },
@@ -152,7 +182,50 @@ export function harness(scenario = 'ok'): Harness {
         .sort((a, b) => Number(a.slice(6, -5)) - Number(b.slice(6, -5)))
         .map((name) => JSON.parse(fs.readFileSync(path.join(record, name), 'utf8')));
     },
+    cli(...args) {
+      const result = spawnSync(dockerCli, args, { encoding: 'utf8' });
+      return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+    },
+    engine() {
+      return JSON.parse(fs.readFileSync(engineFile, 'utf8')) as FakeEngine;
+    },
+    damage(edit) {
+      const engine: FakeEngine = fs.existsSync(engineFile)
+        ? (JSON.parse(fs.readFileSync(engineFile, 'utf8')) as FakeEngine)
+        : { images: [], containers: [], seq: 0 };
+      edit(engine);
+      fs.mkdirSync(path.dirname(engineFile), { recursive: true });
+      fs.writeFileSync(engineFile, JSON.stringify(engine, null, 1));
+    },
+    cliCalls() {
+      const file = path.join(record, 'cli.log');
+      if (!fs.existsSync(file)) return [];
+      return fs
+        .readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as { start: number; args: string[] });
+    },
+    unclean() {
+      fs.rmSync(path.join(workspace, '.sandbox', 'clean-stop'), { force: true });
+    },
+    events() {
+      return lines.map((line) => String(line.event));
+    },
   };
+}
+
+/** Polls `check` until it holds (bounded); returns how long it took. */
+export async function eventually(
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 5000,
+): Promise<number> {
+  const started = Date.now();
+  for (;;) {
+    if (await check()) return Date.now() - started;
+    if (Date.now() - started > timeoutMs) throw new Error(`not within ${timeoutMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 export interface Reply {

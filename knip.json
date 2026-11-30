@@ -31,7 +31,7 @@
       "ignoreDependencies": ["@hono/node-server", "@slack/web-api", "mastra"]
     },
     "apps/sandbox": {
-      "entry": ["src/main.ts", "src/protocol.ts"]
+      "entry": ["src/main.ts", "src/protocol.ts", "test/fakes/*.mjs"]
     },
     "apps/slack": {
       "entry": ["test/fixtures/native-command-boundary.ts"]

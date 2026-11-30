@@ -42,6 +42,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `SANDBOX_PORT`                          | Listen port, default 8080                                                                             |
 | `SANDBOX_REVISION`                      | The image's source commit, reported by `/v1/health` (`unknown` when unset)                            |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Either spelling (upper case wins); passed in both spellings to `dockerd`, commands and the Docker CLI |
+| `SANDBOX_SENTINEL_TAR`                  | The sentinel image tar, default `/usr/local/share/sandbox/sentinel.tar`                               |
 
 The mounted registry configuration `/etc/sandbox/docker/config.json`, if
 present, is copied to `/workspace/.home/.docker/config.json` (`DOCKER_CONFIG`,
@@ -116,7 +117,54 @@ commands reach it. Before every start the supervisor moves the stored network
 state (`network/files/local-kv.db`, to `local-kv.db.aside`) aside and reports
 `networkStateReset`; on a `docker0` or network-controller error it deletes
 `docker0` and retries once. A network error never touches the data root.
-`dockerd`'s output goes to `/workspace/.sandbox/dockerd.log`.
+`dockerd`'s output goes to `/workspace/.sandbox/dockerd.log`. The daemon's own
+Docker CLI calls use the real CLI (`/usr/bin/docker`) with the socket named
+explicitly and `DOCKER_CONFIG=/workspace/.sandbox/docker-cli`.
+
+### The sentinel
+
+The sandbox image ships a tiny image as a tar (`SANDBOX_SENTINEL_TAR`). At
+every healthy start (after the integrity check, if one runs) the daemon loads
+it if `support-agent/sentinel:1` with the label `support-agent/sentinel` is
+missing, writes `/workspace/.sandbox/docker-initialized` once it is in the
+store, and starts the container `support-agent-sentinel` from it (`--detach
+--restart unless-stopped --network none`) unless it is running. A container
+that exists but won't start (`RWLayer … is unexpectedly nil`) is removed with
+`docker rm --force` and created again. The running container keeps `docker
+system prune -af` from removing the image, so a healthy store always lists it.
+A sentinel that can't be had (a full volume) is logged and doesn't stop the
+start.
+
+While the daemon listens it watches `docker events` (opened again after every
+dockerd restart, and looked at once whenever the stream opens): when the
+sentinel container dies, stops or is removed, or any image is deleted or
+untagged, it restores the sentinel within a fraction of a second.
+
+**For the image package.** The tar holds one image, tagged
+`support-agent/sentinel:1` (`SENTINEL_IMAGE` in `protocol.ts`) with the label
+`support-agent/sentinel=1` (`SENTINEL_LABEL`), whose entrypoint is one static
+binary that blocks until `SIGTERM` or `SIGINT` and exits 0 at once with
+`--exit` (`sandbox-check` runs `docker run --rm support-agent/sentinel:1
+--exit`). It is PID 1 of its container, which ignores signals it has no
+handler for, so it installs one for both (otherwise `docker stop` waits for
+its timeout and kills it). A way to build it in `deploy/Dockerfile`:
+
+1. a stage from a pinned C toolchain compiles, with `-static -Os`,
+   `static void bye(int s) { _exit(0); }` and
+   `int main(int c, char **v) { if (c > 1 && !strcmp(v[1], "--exit")) return 0; signal(SIGTERM, bye); signal(SIGINT, bye); for (;;) pause(); }`
+   (a Go program with `CGO_ENABLED=0` works as well);
+2. the same stage writes the image tar without Docker (`docker load` reads
+   the `docker save` layout): `layer.tar` with `/sentinel`, a config JSON
+   (`"architecture"`, `"os": "linux"`, `"config": {"Entrypoint": ["/sentinel"], "Labels": {"support-agent/sentinel": "1"}}`,
+   `"rootfs": {"type": "layers", "diff_ids": ["sha256:<sha256 of layer.tar>"]}`)
+   named `<sha256 of the config>.json`, and `manifest.json`
+   (`[{"Config": "<sha>.json", "RepoTags": ["support-agent/sentinel:1"], "Layers": ["layer.tar"]}]`),
+   packed with `tar`; `jq` and `sha256sum` are enough;
+3. the `sandbox` target copies it to `/usr/local/share/sandbox/sentinel.tar`.
+
+The contract test should load it into a throwaway dockerd and run it with
+`--exit` (exit 0) and without (still running after a second, stopped within
+a second by `docker stop`).
 
 `SIGTERM` or `SIGINT` stops the running commands, then `dockerd` (bounded at
 20 s), writes `/workspace/.sandbox/clean-stop` if `dockerd` stopped by itself,
