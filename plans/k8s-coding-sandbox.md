@@ -206,15 +206,27 @@ its own deployment-controlled switch, off by default:
   persistent volume. It's required for `explore` and `sandbox`, and current
   `main` ignores it, so a deployment may mount and set it early.
 - **Sandbox settings:** `sandbox` also needs:
-  - `SANDBOX_PROVIDER`: `kubernetes-pods`, later `kubernetes-claims`;
-  - `SANDBOX_NAMESPACE`, defaulting to the agent's own namespace;
-  - `SANDBOX_TEMPLATE_FILE`;
+  - `SANDBOX_PROVIDER`: `kubernetes-pods` or `static`, later
+    `kubernetes-claims`;
+  - `SANDBOX_NAMESPACE`, defaulting to the agent's own namespace (the
+    service account's `namespace` file);
+  - `SANDBOX_TEMPLATE_FILE` (`pod.yaml`) and `SANDBOX_CLAIM_TEMPLATE_FILE`
+    (`pvc.yaml`);
   - `SANDBOX_IMAGE`, pinned by digest to a build of the agent's commit;
-  - `SANDBOX_MAX`;
+  - `SANDBOX_MAX` (default 5, running pods) and `SANDBOX_MAX_PARKED`
+    (default 5, suspended claims, at least 1);
   - `SANDBOX_READY_TIMEOUT_SECONDS` (default 300);
   - `SANDBOX_IDLE_TTL_SECONDS` (default 1800);
+  - `SANDBOX_PARK_TTL_DAYS` (default 2, at most
+    `CODING_WORKSPACE_TTL_DAYS`);
   - `SANDBOX_COMMAND_TIMEOUT_MS` (default 600000);
   - `CODING_WORKSPACE_TTL_DAYS` (default 7).
+
+  The `static` provider (the Compose test instance, T3) instead needs
+  `SANDBOX_STATIC_URL` (the daemon's http(s) origin) and
+  `SANDBOX_STATIC_TOKEN` (or `SANDBOX_STATIC_TOKEN_FILE`, the daemon's
+  `SANDBOX_TOKEN`). The in-process fake is test code, not a setting value.
+
 - **Owner label:** its value comes from `SUPPORT_AGENT_INSTANCE`.
 - **Pod labels the agent sets:** `support-agent/sandbox: "true"`,
   `support-agent/sandbox-owner` and `support-agent/workspace`. The agent
@@ -435,6 +447,37 @@ the first create and kept until close.
 - **Leaving sandbox mode:** without a provider, retention skips workspaces
   whose sandbox record is hot, suspended or has an intent, until a later start
   in sandbox mode reconciles them.
+
+**Implementation (B1).** `apps/agent/src/infrastructure/sandbox/`:
+`templates.ts` (validation and rendering), `kube-client.ts` (the API calls
+over `node:https`, no client library), `daemon-client.ts` (`/v1/health`,
+`/v1/workspace`), `records.ts` (the record store under a root directory, so
+`sandbox-check` can use a temp dir, and the per-workspace lock),
+`decisions.ts` (the pure rules: reconcile row, Ready-timeout loss case,
+Docker reset count), `kubernetes-pods.ts` and `static-provider.ts`. The
+settings and the provider factory are `bootstrap/sandbox-configuration.ts`.
+Decisions taken while implementing:
+
+- The `support-agent/workspace` label holds `<workspace16>`: a workspace id
+  has 64 characters and a label value at most 63.
+- The record also keeps `intentAt` (for the stale-intent pass), `claimUsed`
+  (whether a lost claim held data) and `loss` (what a closing loss cost; the
+  next acquire reports it once).
+- A foreign object (other owner or workspace) under a deterministic name
+  counts as absent and is never deleted; a create that runs into it fails
+  naming it.
+- A loss that closes during an acquire (the second `scheduleTimeout`, the
+  second Docker reset failure, a lost claim that held data) rebuilds once in
+  the same acquire: a new claim and a new pod. A new claim that never bound
+  closes without a rebuild.
+- A Failed pod before its container started with a kubelet admission reason
+  (`OutOfcpu`, `NodeAffinity`, …) or a 5xx/429 on the pod create is the
+  transient case that gets the one recreate.
+- A suspended record without intent whose pod runs (nothing creates one)
+  has the pod deleted.
+- The `SelfSubjectAccessReview` check asks for `create`, `get`, `list`,
+  `delete` on pods, the same plus `patch` on persistentvolumeclaims, and
+  `list` on events.
 
 ### Agent storage (`NATIVE_CODING_STORE`)
 
@@ -734,8 +777,8 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 - [ ] Providers: `fake`, `static` and `kubernetes-pods`.
 - [ ] `apps/egress` sandbox mode and the `egress` runtime role.
 - [ ] `admin-cli sandbox-check`.
-- [ ] The guard from `79f4c4a` (sandbox template refusals), deferred from
-      A.
+- [ ] The sandbox template refusals, deferred from A (new code: the guard
+      in `79f4c4a` had none).
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
