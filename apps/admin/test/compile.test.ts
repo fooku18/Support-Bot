@@ -124,7 +124,7 @@ describe('compileDocument', () => {
   });
 
   it('never carries bot tokens and publishes the trusted bot sender of whitelisted teams', () => {
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0CHAN1' };
+    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] };
     const document = compileDocument(2, {
       installations: [{ ...installation, trustedBotSender: sender }],
       channels: [],
@@ -340,6 +340,7 @@ describe('compileDocument tool assignments', () => {
       modelKey: null,
       systemPrompt: null,
       autoReplies: true,
+      newThreads: false,
       tools: [],
     });
   });

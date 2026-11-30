@@ -60,7 +60,7 @@ interface DocumentInstallation {
   teamId: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelId: string } | null;
+  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
   /** Last OAuth install: a reinstall (possibly a new bot token) re-keys the team. */
   installedAt: number | null;
 }
@@ -69,6 +69,7 @@ interface ConfigDocument {
   version: number;
   hash: string;
   installations: DocumentInstallation[];
+  newThreads: Set<string>;
 }
 
 const TEAM_ID = /^T[A-Z0-9]+$/;
@@ -88,6 +89,7 @@ export class InstallationRegistry implements InstallationLookup {
   private readonly notices: Throttle;
   /** Teams of the last applied document. */
   private listed = new Map<string, DocumentInstallation>();
+  private newThreads = new Set<string>();
   /** Verified teams; always a subset of `listed`. */
   private readonly ready = new Map<string, { installation: Installation; key: string }>();
   private readonly failed = new Map<string, { key: string; retryAt: number }>();
@@ -123,6 +125,10 @@ export class InstallationRegistry implements InstallationLookup {
 
   get(teamId: string): Installation | undefined {
     return this.ready.get(teamId)?.installation;
+  }
+
+  answersNewThreads(teamId: string, channelId: string): boolean {
+    return this.newThreads.has(`${teamId}/${channelId}`);
   }
 
   /** True when a document was applied and the last successful sync is not stale. */
@@ -296,6 +302,7 @@ export class InstallationRegistry implements InstallationLookup {
     const previous = this.listed;
     const changed = this.version !== document.version;
     this.listed = new Map(document.installations.map((entry) => [entry.teamId, entry]));
+    this.newThreads = document.newThreads;
     this.version = document.version;
     if (changed) {
       this.options.log.info(
@@ -522,7 +529,7 @@ function sameSender(current: TrustedBotSender | undefined, entry: DocumentInstal
   return (
     current.botId === next.botId &&
     current.userId === next.userId &&
-    current.channelId === next.channelId
+    current.channelIds.join() === next.channelIds.join()
   );
 }
 
@@ -564,15 +571,16 @@ function parseDocument(raw: unknown): ConfigDocument | null {
         !BOT_ID.test(sender.botId) ||
         typeof sender.userId !== 'string' ||
         !USER_ID.test(sender.userId) ||
-        typeof sender.channelId !== 'string' ||
-        !CHANNEL_ID.test(sender.channelId)
+        !Array.isArray(sender.channelIds) ||
+        sender.channelIds.length === 0 ||
+        !sender.channelIds.every((id) => typeof id === 'string' && CHANNEL_ID.test(id))
       ) {
         return null;
       }
       trustedBotSender = {
         botId: sender.botId,
         userId: sender.userId,
-        channelId: sender.channelId,
+        channelIds: [...(sender.channelIds as string[])],
       };
     }
     teams.add(row.teamId);
@@ -584,7 +592,17 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       installedAt: typeof row.installedAt === 'number' ? row.installedAt : null,
     });
   }
-  return { version: body.version, hash: body.hash, installations };
+  const newThreads = new Set<string>();
+  for (const item of Array.isArray(body.toolAssignments) ? body.toolAssignments : []) {
+    const row = (item ?? {}) as Record<string, unknown>;
+    if (
+      row.newThreads === true &&
+      typeof row.teamId === 'string' &&
+      typeof row.channelId === 'string'
+    )
+      newThreads.add(`${row.teamId}/${row.channelId}`);
+  }
+  return { version: body.version, hash: body.hash, installations, newThreads };
 }
 
 /** The private answer in a workspace the bot does not serve. */

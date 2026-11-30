@@ -27,7 +27,7 @@ interface TeamEntry {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelId: string } | null;
+  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
 }
 
 const TEAM_A: TeamEntry = {
@@ -42,7 +42,7 @@ const TEAM_B: TeamEntry = {
   teamName: 'Team B',
   botUserId: 'UBOTB',
   botId: 'BBOTB',
-  trustedBotSender: { botId: 'BAUTO', userId: 'UAUTO', channelId: 'CBBB' },
+  trustedBotSender: { botId: 'BAUTO', userId: 'UAUTO', channelIds: ['CBBB'] },
 };
 
 interface Listening {
@@ -86,6 +86,7 @@ function fakeAdmin() {
     /** Paired but not whitelisted teams (served only for the notice). */
     unserved: new Map<string, 'pending' | 'disabled'>(),
     noticeRequests: [] as string[],
+    toolAssignments: [] as unknown[],
   };
   const hash = (): string => `h${state.version}`;
   const handler: http.RequestListener = (req, res) => {
@@ -114,6 +115,7 @@ function fakeAdmin() {
             hash: hash(),
             installations: state.teams,
             authorizationPolicy: { version: 1, bindings: [] },
+            toolAssignments: state.toolAssignments,
           }),
         );
         return;
@@ -319,7 +321,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       teamId: 'TBBB',
       botId: 'BAUTO',
       userId: 'UAUTO',
-      channelId: 'CBBB',
+      channelIds: ['CBBB'],
     });
     expect(reg.get('TBBB')?.slack).toMatchObject({ botUserId: 'UBOTB', botId: 'BBOTB' });
     expect(log.lines).toContain('info admin config synced version=7 installations=2');
@@ -389,12 +391,31 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
   it('refuses a trusted bot sender that is the application itself', async () => {
     reset([
-      { ...TEAM_A, trustedBotSender: { botId: 'BBOTA', userId: 'UOTHER', channelId: 'CAAA' } },
+      { ...TEAM_A, trustedBotSender: { botId: 'BBOTA', userId: 'UOTHER', channelIds: ['CAAA'] } },
     ]);
     const { registry: reg, log, sync } = registry();
     await sync();
     expect(reg.get('TAAA')).toBeUndefined();
     expect(log.lines.some((line) => line.includes('the application itself'))).toBe(true);
+  });
+
+  it('knows the channels that answer new threads from the last applied document', async () => {
+    reset([TEAM_A], 1);
+    admin.state.toolAssignments = [
+      { teamId: 'TAAA', channelId: 'CON', newThreads: true },
+      { teamId: 'TAAA', channelId: 'COFF', newThreads: false },
+      { teamId: 'TAAA', channelId: 'COLD' },
+    ];
+    const { registry: reg, sync } = registry();
+    await sync();
+    expect(reg.answersNewThreads('TAAA', 'CON')).toBe(true);
+    expect(reg.answersNewThreads('TAAA', 'COFF')).toBe(false);
+    expect(reg.answersNewThreads('TAAA', 'COLD')).toBe(false);
+    expect(reg.answersNewThreads('TBBB', 'CON')).toBe(false);
+    admin.state.version = 2;
+    admin.state.toolAssignments = [];
+    await reg.syncOnce();
+    expect(reg.answersNewThreads('TAAA', 'CON')).toBe(false);
   });
 
   it('accepts a document without installations and rejects a malformed one', async () => {

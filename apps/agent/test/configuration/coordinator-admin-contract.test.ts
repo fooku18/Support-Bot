@@ -47,7 +47,7 @@ function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted'
         botUserId: 'UBOT',
         botId: 'BBOT',
         status,
-        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelId: 'CCHAN' },
+        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
       },
     ],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],

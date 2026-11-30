@@ -58,7 +58,7 @@ async function setup(dbPath = ':memory:') {
       session,
       'T1',
       'U1',
-      { model, part1, part2: '', autoReplies: true },
+      { model, part1, part2: '', autoReplies: true, newThreads: false },
       now + 1800,
     );
   return {
@@ -206,6 +206,7 @@ describe('atomic shared configuration', () => {
         part1: ' Answer in pirate ',
         part2: 'language.\r\n ',
         autoReplies: true,
+        newThreads: false,
       };
       const saved = await commands.save(draft.session, 'T1', 'U1', input, Date.now() + 10000);
       expect(saved.changed).toBe(true);
@@ -218,7 +219,7 @@ describe('atomic shared configuration', () => {
         clear.session,
         'T1',
         'U1',
-        { model: null, part1: empty, part2: '', autoReplies: true },
+        { model: null, part1: empty, part2: '', autoReplies: true, newThreads: false },
         Date.now() + 10000,
       );
       expect(cleared.changed).toBe(true);
@@ -239,7 +240,7 @@ describe('atomic shared configuration', () => {
         (await open()).session,
         'T1',
         'U1',
-        { model: null, part1, part2, autoReplies: true },
+        { model: null, part1, part2, autoReplies: true, newThreads: false },
         Date.now() + 10000,
       );
     await save('', 'Continuation only');
@@ -291,7 +292,13 @@ describe('atomic shared configuration', () => {
         draft.session,
         'T1',
         'U1',
-        { model: 'opus', part1: 'x'.repeat(3000), part2: 'x'.repeat(1001), autoReplies: true },
+        {
+          model: 'opus',
+          part1: 'x'.repeat(3000),
+          part2: 'x'.repeat(1001),
+          autoReplies: true,
+          newThreads: false,
+        },
         Date.now() + 10000,
       ),
     ).rejects.toThrow(/4000/);
@@ -301,7 +308,7 @@ describe('atomic shared configuration', () => {
         draft.session,
         'T1',
         'U1',
-        { model: 'opus', part1: '', part2: '', autoReplies: true },
+        { model: 'opus', part1: '', part2: '', autoReplies: true, newThreads: false },
         0,
       ),
     ).rejects.toThrow(/deadline/);
@@ -317,7 +324,7 @@ describe('atomic shared configuration', () => {
     });
     await expect(commands.open(grant, 'T1', 'C1', 'U2')).rejects.toThrow(/requester/);
     const draft = await open();
-    const input = { model: null, part1: '', part2: '', autoReplies: true };
+    const input = { model: null, part1: '', part2: '', autoReplies: true, newThreads: false };
     expect(
       (await commands.save(draft.session, 'T1', 'U1', input, Date.now() + 10000)).changed,
     ).toBe(false);
@@ -378,7 +385,7 @@ it('retains memory tombstones, aliases and settings sessions after reopening the
         draft.session,
         'T1',
         'U1',
-        { model: 'opus', part1: '', part2: '', autoReplies: true },
+        { model: 'opus', part1: '', part2: '', autoReplies: true, newThreads: false },
         Date.now() + 1800,
       )
     ).changed,
@@ -452,7 +459,7 @@ describe('automatic thread replies setting', () => {
       session,
       'T1',
       'U1',
-      { model: null, part1: '', part2: '', autoReplies: false },
+      { model: null, part1: '', part2: '', autoReplies: false, newThreads: false },
       Date.now() + 1800 + 1000,
     );
     expect(saved.changed).toBe(true);
@@ -469,7 +476,7 @@ describe('automatic thread replies setting', () => {
       next.session,
       'T1',
       'U1',
-      { model: 'opus', part1: '', part2: '', autoReplies: false },
+      { model: 'opus', part1: '', part2: '', autoReplies: false, newThreads: false },
       Date.now() + 1800 + 2000,
     );
     expect(await store.autoReplies('T1', 'C1')).toBe(false);
@@ -483,7 +490,7 @@ describe('automatic thread replies setting', () => {
       again.session,
       'T1',
       'U1',
-      { model: 'opus', part1: '', part2: '', autoReplies: true },
+      { model: 'opus', part1: '', part2: '', autoReplies: true, newThreads: false },
       Date.now() + 1800 + 3000,
     );
     expect(await store.autoReplies('T1', 'C1')).toBe(true);
@@ -500,9 +507,58 @@ describe('automatic thread replies setting', () => {
         session,
         'T1',
         'U1',
-        { model: null, part1: '', part2: '', autoReplies: 'yes' },
+        { model: null, part1: '', part2: '', autoReplies: 'yes', newThreads: false },
         Date.now() + 1800 + 1000,
       ),
     ).rejects.toThrow(/Automatic thread replies/);
+  });
+});
+
+describe('answer new threads setting', () => {
+  it('defaults off, saves on, compiles it, audits it and turns it off again', async () => {
+    const { store, commands, open, tick } = await setup();
+    expect((await open()).newThreads).toBe(false);
+    expect((await store.currentDocument())?.toolAssignments[0]?.newThreads ?? false).toBe(false);
+    const saved = await commands.save(
+      (await open()).session,
+      'T1',
+      'U1',
+      { model: null, part1: '', part2: '', autoReplies: true, newThreads: true },
+      Date.now() + 1800 + 1000,
+    );
+    expect(saved.changed).toBe(true);
+    expect((await store.currentDocument())?.toolAssignments[0]).toMatchObject({
+      channelId: 'C1',
+      newThreads: true,
+    });
+    expect((await commands.claimReceipt())?.body).toContain('Answer new threads: On');
+    expect(
+      (await store.all("SELECT detail_json FROM audit WHERE action = 'channel.newThreads'")).length,
+    ).toBe(1);
+    tick(1000);
+    const next = await open();
+    expect(next.newThreads).toBe(true);
+    await commands.save(
+      next.session,
+      'T1',
+      'U1',
+      { model: null, part1: '', part2: '', autoReplies: true, newThreads: false },
+      Date.now() + 1800 + 2000,
+    );
+    expect(await store.listNewThreadChannels()).toEqual([]);
+    expect((await store.currentDocument())?.toolAssignments[0]?.newThreads).toBe(false);
+  });
+
+  it('refuses a value that is not a boolean', async () => {
+    const { commands, open } = await setup();
+    await expect(
+      commands.save(
+        (await open()).session,
+        'T1',
+        'U1',
+        { model: null, part1: '', part2: '', autoReplies: true, newThreads: 'yes' },
+        Date.now() + 1800 + 1000,
+      ),
+    ).rejects.toThrow(/Answer new threads/);
   });
 });

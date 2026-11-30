@@ -529,6 +529,7 @@ export interface ChannelToolAssignment {
    * the channel saved it off; never at channel top level.
    */
   autoReplies: boolean;
+  newThreads: boolean;
   tools: AssignedTool[];
 }
 

@@ -38,11 +38,13 @@ Opening the button creates a private editor valid for 60 minutes. Canceling
 or opening changes no settings.
 
 The editor writes the same model and system-prompt assignments as the admin
-page, plus **Automatic thread replies**: after the
-bot is mentioned in a thread it responds to clear follow-ups there without a
-new mention; it never responds automatically at channel top level. Off stops
-it in every thread of the channel, including joined ones; mentions always
-work ([thread-replies.md](thread-replies.md)). The model's **Inherit** option uses the current workspace/deployment
+page, plus two checkboxes under **Answers without a mention**.
+**Automatic thread replies**: after the bot is mentioned in a thread it
+responds to clear follow-ups there without a new mention. Off stops it in
+every thread of the channel, including joined ones; mentions always work.
+**Answer every new thread** (off by default): each new top-level message
+starts an answer as if the bot was mentioned
+([thread-replies.md](thread-replies.md#new-threads)). The model's **Inherit** option uses the current workspace/deployment
 default. For the prompt, enter text to override the workspace prompt; leave
 both fields empty to inherit it. Clearing previously saved text restores
 inheritance, and whitespace-only text also counts as empty. The two text parts

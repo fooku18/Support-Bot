@@ -13,7 +13,7 @@ function document() {
         botId: 'BBOT',
         status: 'whitelisted',
         installedAt: 100,
-        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelId: 'CCHAN' },
+        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
       },
     ],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
@@ -57,7 +57,7 @@ it('retains every compiled admin section, source identity and exact channel choi
   );
   expect(parsed.policySource).toBe(JSON.stringify(source.authorizationPolicy));
   expect(parsed.trustedEditSenders).toEqual([
-    { teamId: 'TTEAM', botId: 'BTEST', userId: 'UTEST', channelId: 'CCHAN' },
+    { teamId: 'TTEAM', botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
   ]);
   expect(parsed.document.toolAssignments[0]).toMatchObject({
     modelKey: 'small',
@@ -75,7 +75,10 @@ it('refuses malformed or omitted sections even when their document hash is recom
       Reflect.deleteProperty(v, 'toolAssignments');
     },
     (v) => {
-      v.installations[0]!.trustedBotSender!.channelId = '*';
+      v.installations[0]!.trustedBotSender!.channelIds = ['*'];
+    },
+    (v) => {
+      v.installations[0]!.trustedBotSender!.channelIds = [];
     },
     (v) => {
       v.installations.push(v.installations[0]!);

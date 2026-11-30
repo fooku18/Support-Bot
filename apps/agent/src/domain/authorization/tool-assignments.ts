@@ -183,12 +183,15 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     // Absent (a document compiled before this setting existed): the default, on.
     const autoReplies = entry.autoReplies ?? true;
     if (typeof autoReplies !== 'boolean') fail(`${where}.autoReplies must be a boolean`);
+    const newThreads = entry.newThreads ?? false;
+    if (typeof newThreads !== 'boolean') fail(`${where}.newThreads must be a boolean`);
     return {
       teamId: entry.teamId,
       channelId: entry.channelId,
       modelKey,
       systemPrompt,
       autoReplies,
+      newThreads,
       tools,
     };
   });
