@@ -216,7 +216,6 @@ const inputMode = phase.startsWith('inputs');
 const sources: Array<{ ts: string; rootTs?: string; user: string; files: any[] }> = [];
 const inputBytes = new Map<string, Buffer>();
 let member = true;
-let ownerMember = true;
 let shared = false;
 let fileAvailable = true;
 let fileUrlOverride: string | undefined;
@@ -341,7 +340,7 @@ const peer = http.createServer(async (req, res) => {
     res.end(
       JSON.stringify({
         ok: true,
-        members: member ? [...(ownerMember ? ['UOWNER'] : []), 'UOTHER'] : [],
+        members: member ? ['UOWNER', 'UOTHER'] : [],
       }),
     );
     return;
@@ -1192,34 +1191,26 @@ try {
       assert.equal(inspection.delivery, null);
       return { handle: a.handle, inspection };
     });
-    await check(
-      'input-changed-bytes-and-original-requester-revocation-block-followup-and-delivery',
-      async () => {
-        const a = await attach('text/plain', '220003', Buffer.from('DATA_FACT_IMMUTABLE'));
-        const result = (await adapter.result(wireArgs(a.handle))) as any;
-        assert.equal(result.text, 'Attachment facts: DATA_FACT_IMMUTABLE.');
-        const before = gatewayCalls;
-        inputBytes.set(a.file.id, Buffer.from('DATA_FACT_FORGED___'));
-        await assert.rejects(adapter.deliver(wireArgs(a.handle)));
-        await assert.rejects(adapter.inspect(wireArgs(a.handle)));
-        const next = {
-          ...a.input,
-          eventId: a.input.eventId + '-follow',
-          text: 'FOLLOW',
-          canonicalText: 'FOLLOW',
-        };
-        const handle = await service.start(next);
-        await service.result(handle.runId, 'UOWNER', handle.owner).catch(() => {});
-        assert.equal(gatewayCalls, before);
-        inputBytes.set(a.file.id, a.data);
-        ownerMember = false;
-        const recipient = { ...next, eventId: next.eventId + '-recipient', userId: 'UOTHER' };
-        await startAndWait(recipient).catch(() => {});
-        assert.equal(gatewayCalls, before);
-        ownerMember = true;
-        return { before, unchanged: true };
-      },
-    );
+    await check('input-changed-bytes-block-followup-and-delivery', async () => {
+      const a = await attach('text/plain', '220003', Buffer.from('DATA_FACT_IMMUTABLE'));
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.text, 'Attachment facts: DATA_FACT_IMMUTABLE.');
+      const before = gatewayCalls;
+      inputBytes.set(a.file.id, Buffer.from('DATA_FACT_FORGED___'));
+      await assert.rejects(adapter.deliver(wireArgs(a.handle)));
+      await assert.rejects(adapter.inspect(wireArgs(a.handle)));
+      const next = {
+        ...a.input,
+        eventId: a.input.eventId + '-follow',
+        text: 'FOLLOW',
+        canonicalText: 'FOLLOW',
+      };
+      const handle = await service.start(next);
+      await service.result(handle.runId, 'UOWNER', handle.owner).catch(() => {});
+      assert.equal(gatewayCalls, before);
+      inputBytes.set(a.file.id, a.data);
+      return { before, unchanged: true };
+    });
     await check('legacy-retained-answer-rechecks-revoked-input-before-delivery', async () => {
       const a = await attach('text/plain', '260004', Buffer.from('DATA_FACT_LEGACY_DELIVERY'));
       await adapter.result(wireArgs(a.handle));
@@ -1653,40 +1644,32 @@ try {
     // Ported from the retained admin-channel-disable and admin-revocation
     // live scenarios.
     await check('disabled-channel-refuses-start-without-inference', async () => {
-      const refused: Record<string, string> = {};
-      for (const [name, apply, restore] of [
-        ['disabled', () => (channelEnabled = false), () => (channelEnabled = true)],
-      ] as const) {
-        const input = makeInput(
-          `POLICY_${name.toUpperCase()}`,
-          '1794740061.100061',
-          `policy-${name}`,
+      const input = makeInput('POLICY_DISABLED', '1794740061.100061', 'policy-disabled');
+      const calls = gatewayCalls;
+      let disabled = '';
+      channelEnabled = false;
+      try {
+        await assert.rejects(service.start(input), (e: Error) => {
+          disabled = e.message;
+          return /origin_revoked|authorization_revoked/.test(e.message);
+        });
+        assert.equal(gatewayCalls, calls);
+        assert.equal(
+          (
+            await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
+              input.eventId,
+            ])
+          ).rowCount,
+          0,
         );
-        const calls = gatewayCalls;
-        apply();
-        try {
-          await assert.rejects(service.start(input), (e: Error) => {
-            refused[name] = e.message;
-            return /origin_revoked|authorization_revoked/.test(e.message);
-          });
-          assert.equal(gatewayCalls, calls);
-          assert.equal(
-            (
-              await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
-                input.eventId,
-              ])
-            ).rowCount,
-            0,
-          );
-        } finally {
-          restore();
-        }
-        // The same event stays retryable and is served once the change is undone.
-        const served = (await startAndWait(input)) as any;
-        assert.match(served.text, /Native answer/);
-        assert.equal(gatewayCalls, calls + 1);
+      } finally {
+        channelEnabled = true;
       }
-      return refused;
+      // The same event stays retryable and is served once the change is undone.
+      const served = (await startAndWait(input)) as any;
+      assert.match(served.text, /Native answer/);
+      assert.equal(gatewayCalls, calls + 1);
+      return { disabled };
     });
     // Ported from the retained admin-channel-model(-coding), admin-channel-prompt(-coding)
     // and thread-context-rotation-coding live scenarios.
@@ -1935,9 +1918,6 @@ try {
       }
     });
     // Authorization changes apply immediately, also to an admitted run.
-    const revocations = [
-      ['disabled', () => (channelEnabled = false), () => (channelEnabled = true)],
-    ] as const;
     const settle = async (runId: string) => {
       for (let i = 0; (await service.operations()).active.includes(runId); i++) {
         assert(i < 100, 'run did not settle');
@@ -1946,98 +1926,93 @@ try {
     };
     const refusal = /^(origin_revoked|authorization_revoked)$/;
     await check('authorization-change-during-execution-is-refused-visibly', async () => {
-      const refused: Record<string, string> = {};
-      for (const [index, [name, apply, restore]] of revocations.entries()) {
-        const input = makeInput(
-          `REVOKE_DURING_${name.toUpperCase()}`,
-          `179474007${1 + index}.10007${1 + index}`,
-          `revoke-during-${name}`,
+      const input = makeInput(
+        'REVOKE_DURING_DISABLED',
+        '1794740071.100071',
+        'revoke-during-disabled',
+      );
+      duringModel = () => (channelEnabled = false);
+      const warned = warnings.length;
+      try {
+        const h = await service.start(input);
+        const posts = slackBytes.length;
+        await assert.rejects(
+          service.present(h.runId, 'UOWNER', h.owner, nativeAgentSender(slack)),
+          (e: Error) => refusal.test((e as any).code),
         );
-        duringModel = apply;
-        const warned = warnings.length;
-        try {
-          const h = await service.start(input);
-          const posts = slackBytes.length;
-          await assert.rejects(
-            service.present(h.runId, 'UOWNER', h.owner, nativeAgentSender(slack)),
-            (e: Error) => refusal.test((e as any).code),
-          );
-          await settle(h.runId);
-          assert.equal(duringModel, undefined);
-          // Nothing may be posted to a revoked recipient, and nothing retained.
-          assert.equal(slackBytes.length, posts);
-          assert.equal(
-            (await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [h.runId]))
-              .rowCount,
-            0,
-          );
-          const line = warnings
-            .slice(warned)
-            .find((w) => w.startsWith(`native run refused run_id=${h.runId} `));
-          assert(line, JSON.stringify(warnings.slice(warned)));
-          refused[name] = line.split('reason=')[1]!;
-          assert.match(refused[name], refusal);
-        } finally {
-          duringModel = undefined;
-          restore();
-        }
+        await settle(h.runId);
+        assert.equal(duringModel, undefined);
+        // Nothing may be posted to a revoked recipient, and nothing retained.
+        assert.equal(slackBytes.length, posts);
+        assert.equal(
+          (await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [h.runId]))
+            .rowCount,
+          0,
+        );
+        const line = warnings
+          .slice(warned)
+          .find((w) => w.startsWith(`native run refused run_id=${h.runId} `));
+        assert(line, JSON.stringify(warnings.slice(warned)));
+        const disabled = line.split('reason=')[1]!;
+        assert.match(disabled, refusal);
+        return { disabled };
+      } finally {
+        duringModel = undefined;
+        channelEnabled = true;
       }
-      return refused;
     });
     await check('authorization-change-after-the-answer-withholds-it-visibly', async () => {
-      const withheld: Record<string, string> = {};
-      for (const [index, [name, apply, restore]] of revocations.entries()) {
-        const input = makeInput(
-          `REVOKE_AFTER_${name.toUpperCase()}`,
-          `179474007${3 + index}.10007${3 + index}`,
-          `revoke-after-${name}`,
-        );
-        const h = (await startAndWait(input)) as any;
-        assert.match(h.text, /Native answer/);
-        const before = await service.operations();
-        const posts = slackBytes.length;
-        const warned = warnings.length;
-        apply();
-        try {
-          const presented = (await service.present(
-            h.runId,
-            'UOWNER',
-            h.owner,
-            nativeAgentSender(slack),
-          )) as any;
-          assert.equal(presented.outcome, 'withheld', JSON.stringify(presented));
-          assert.match(presented.reason, refusal);
-          withheld[name] = presented.reason;
-          assert.equal(slackBytes.length, posts);
-          assert.equal(
-            (
-              await pool.query('SELECT outcome FROM native_agents.deliveries WHERE run_id=$1', [
-                h.runId,
-              ])
-            ).rows[0].outcome,
-            'withheld',
-          );
-          assert.deepEqual(warnings.slice(warned), [
-            `native presentation result refused run_id=${h.runId} reason=${presented.reason}`,
-            `native delivery withheld run_id=${h.runId} reason=${presented.reason}`,
-          ]);
-          // Terminal: it no longer keeps the instance busy.
-          assert.equal((await service.operations()).undelivered, before.undelivered - 1);
-        } finally {
-          restore();
-        }
-        // Restored authorization does not revive a withheld answer.
-        const again = (await service.present(
+      const input = makeInput(
+        'REVOKE_AFTER_DISABLED',
+        '1794740073.100073',
+        'revoke-after-disabled',
+      );
+      const h = (await startAndWait(input)) as any;
+      assert.match(h.text, /Native answer/);
+      const before = await service.operations();
+      const posts = slackBytes.length;
+      const warned = warnings.length;
+      channelEnabled = false;
+      let disabled: string;
+      try {
+        const presented = (await service.present(
           h.runId,
           'UOWNER',
           h.owner,
           nativeAgentSender(slack),
         )) as any;
-        assert.equal(again.duplicate, true);
-        assert.equal(again.outcome, 'withheld');
+        assert.equal(presented.outcome, 'withheld', JSON.stringify(presented));
+        assert.match(presented.reason, refusal);
+        disabled = presented.reason;
         assert.equal(slackBytes.length, posts);
+        assert.equal(
+          (
+            await pool.query('SELECT outcome FROM native_agents.deliveries WHERE run_id=$1', [
+              h.runId,
+            ])
+          ).rows[0].outcome,
+          'withheld',
+        );
+        assert.deepEqual(warnings.slice(warned), [
+          `native presentation result refused run_id=${h.runId} reason=${presented.reason}`,
+          `native delivery withheld run_id=${h.runId} reason=${presented.reason}`,
+        ]);
+        // Terminal: it no longer keeps the instance busy.
+        assert.equal((await service.operations()).undelivered, before.undelivered - 1);
+      } finally {
+        channelEnabled = true;
       }
-      return withheld;
+      // Restored authorization does not revive a withheld answer.
+      const again = (await service.present(
+        h.runId,
+        'UOWNER',
+        h.owner,
+        nativeAgentSender(slack),
+      )) as any;
+      assert.equal(again.duplicate, true);
+      assert.equal(again.outcome, 'withheld');
+      assert.equal(slackBytes.length, posts);
+      return { disabled };
     });
     // Ported from the retained bounded-admission and fair-admission live scenarios.
     await check('global-capacity-refuses-a-third-thread-and-frees-after-cancel', async () => {

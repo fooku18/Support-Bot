@@ -1987,14 +1987,13 @@ describe('admin app', () => {
       ]);
     });
 
-    it('opens a channel on its tools page with the readiness card, without people or tabs', async () => {
+    it('opens a channel on its tools page, without people, tabs or a readiness card', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
       expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
       expect(channels).not.toMatch(/blocked/i);
       const channel = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(channel).toContain('Readiness');
       expect(channel).toContain('Channel members may use exactly the tools assigned here.');
-      expect(channel).not.toMatch(/blocked|Member access|class="tabs"/i);
+      expect(channel).not.toMatch(/blocked|Member access|class="tabs"|What the bot needs/i);
       for (const retired of ['members', 'people', 'blocked-members'])
         expect(
           (

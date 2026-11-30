@@ -111,7 +111,8 @@ Code review findings and their outcome:
   It now drops only the original requester from the channel membership.
   A mutant that revokes nobody still passes: the second member's start is
   refused as a non-owner of the thread anyway, so this check never isolated
-  the revocation, on `main` either. Left as it was.
+  the revocation, on `main` either. The YAGNI follow-up dropped that half
+  (B119); the check now covers changed input bytes only.
 - Channel commands evaluate the policy after the enabled check, so no test
   showed that the policy result still counts. New test: a stored policy
   that no longer parses refuses commands while the channel is enabled; it
@@ -122,6 +123,22 @@ Code review findings and their outcome:
   retired table in sync.
 - Rollout skew between agent and admin: accepted above; the rollout runbook
   drains first.
+
+## YAGNI follow-up
+
+A YAGNI review of the merged change cut three things in a follow-up PR:
+
+- The original-requester revocation half of the changed-input-bytes vertical
+  check and its `ownerMember` stub flag, which proved nothing (see above).
+  Revocation stays covered by the disabled-channel checks.
+- The **Readiness** card on the channel tools page. The channel list already
+  shows whether the bot is in the channel and the channel is enabled, and the
+  workspace list shows whitelisting. Its CSS and the `x` icon went with it.
+- The single-case `revocations` loops in `durable-answer-vertical.ts`, now
+  straight-line checks with the same records.
+
+Verified: T0 passes; admin `app.test.ts` passes, and its new assertion fails
+against the previous pages; T3 `application` passes with 84 records.
 
 ## Work
 
