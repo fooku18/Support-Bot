@@ -1,7 +1,14 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  buildTreeManifest,
+  encodeTreeStream,
+  type TreeManifest,
+} from '../../tree-transfer/src/transfer.js';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
+import { SANDBOX_TREE_POLICY, TREE_MEDIA_TYPE } from '../src/protocol.js';
 import type { Settings } from '../src/settings.js';
 
 export const TOKEN = 'test-token-0123456789abcdef0123456789';
@@ -121,6 +128,7 @@ export function harness(scenario = 'ok'): Harness {
           readyTimeoutMs: 3000,
           stopTimeoutMs: 2000,
         },
+        keepAliveIntervalMs: 50,
         killGraceMs: 300,
         log: (event, fields = {}) => lines.push({ event, ...fields }),
         ...rest,
@@ -174,6 +182,74 @@ export async function call(
     parsed = null;
   }
   return { status: response.status, body: parsed, text };
+}
+
+/** A request sent as is (no URL normalization, unlike fetch); resolves the status. */
+export function rawStatus(
+  daemon: Daemon,
+  method: string,
+  route: string,
+  body: Buffer,
+  type: string,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: daemon.port,
+        method,
+        path: route,
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': type },
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/** The lines of an NDJSON reply. */
+export function ndjsonLines(reply: Reply): unknown[] {
+  return reply.text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line));
+}
+
+/** The final line of an NDJSON reply. */
+export function finalLine(reply: Reply): {
+  result?: unknown;
+  error?: { code: string; message: string };
+} {
+  const lines = ndjsonLines(reply);
+  return lines[lines.length - 1] as { result?: unknown; error?: { code: string; message: string } };
+}
+
+/** A tree-v2 stream of `dir`, in memory. */
+export async function encodeTree(dir: string): Promise<{ manifest: TreeManifest; bytes: Buffer }> {
+  const manifest = buildTreeManifest(dir, SANDBOX_TREE_POLICY);
+  const chunks: Buffer[] = [];
+  for await (const chunk of encodeTreeStream(manifest, dir)) chunks.push(Buffer.from(chunk));
+  return { manifest, bytes: Buffer.concat(chunks) };
+}
+
+/** Uploads `dir` as checkout `slug`; returns the reply. */
+export async function upload(daemon: Daemon, slug: string, dir: string): Promise<Reply> {
+  const { bytes } = await encodeTree(dir);
+  return call(daemon, 'PUT', `/v1/checkouts/${slug}/tree`, { raw: bytes, type: TREE_MEDIA_TYPE });
+}
+
+/** Writes files (path → content; a `{ link }` value makes a symbolic link) below `dir`. */
+export function writeTree(dir: string, files: Record<string, string | { link: string }>): void {
+  for (const [relative, content] of Object.entries(files)) {
+    const full = path.join(dir, relative);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    if (typeof content === 'string') fs.writeFileSync(full, content);
+    else fs.symlinkSync(content.link, full);
+  }
 }
 
 /** Polls a process until it has ended; returns its whole output and final status. */

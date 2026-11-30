@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Dockerd } from '../src/docker/dockerd.js';
 import { DockerStartError } from '../src/docker/supervisor.js';
 import { Processes } from '../src/processes.js';
+import type { WorkspaceReport } from '../src/protocol.js';
 import { call, cleanupHarnesses, harness, run } from './helpers.js';
 
 afterEach(async () => {
@@ -47,16 +48,18 @@ describe('docker supervisor', () => {
   it('moves the stored network state aside before every start', async () => {
     const h = harness();
     const first = await h.start();
+    let report = (await call(first, 'GET', '/v1/workspace')).body as WorkspaceReport;
+    expect(report.networkStateReset).toBe(false);
     await first.shutdown();
     const second = await h.start();
+    report = (await call(second, 'GET', '/v1/workspace')).body as WorkspaceReport;
+    expect(report.networkStateReset).toBe(true);
     await second.shutdown();
     await h.start();
     // The fake writes the state on every start, like dockerd; it never sees it at start.
     expect(h.starts().map((start) => start.kvDbPresent)).toEqual([false, false, false]);
     const files = path.join(h.workspace, 'docker', 'network', 'files');
     expect(fs.existsSync(path.join(files, 'local-kv.db.aside'))).toBe(true);
-    const moved = h.lines.filter((line) => line.event === 'network-state-moved-aside');
-    expect(moved.length).toBe(2);
   });
 
   it('deletes docker0 and retries once after a bridge error, without touching the data root', async () => {

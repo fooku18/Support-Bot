@@ -1,6 +1,8 @@
 import type http from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { TransferError } from '../../tree-transfer/src/transfer.js';
 import { RequestError } from './errors.js';
+import { GitError } from './git.js';
 import { errorMessage, type Logger } from './log.js';
 import type { ErrorBody } from './protocol.js';
 
@@ -29,6 +31,12 @@ export function errorBody(err: unknown, log: Logger): { status: number; body: Er
   if (err instanceof RequestError) {
     return { status: err.status, body: { error: { code: err.code, message: err.message } } };
   }
+  if (err instanceof TransferError) {
+    return { status: 400, body: { error: { code: 'invalid-tree', message: err.message } } };
+  }
+  if (err instanceof GitError) {
+    return { status: 422, body: { error: { code: 'git-failed', message: err.message } } };
+  }
   log('request-failed', { error: errorMessage(err) });
   return { status: 500, body: { error: { code: 'internal', message: errorMessage(err) } } };
 }
@@ -48,4 +56,38 @@ export async function readJson(req: http.IncomingMessage): Promise<unknown> {
   } catch {
     throw new RequestError(400, 'invalid-json', 'the body is not JSON');
   }
+}
+
+/** Refuses a body whose media type is not `expected` (parameters ignored). */
+export function requireMediaType(req: http.IncomingMessage, expected: string): void {
+  const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
+  if (type !== expected) {
+    throw new RequestError(415, 'unsupported-media-type', `the body must be ${expected}`);
+  }
+}
+
+/**
+ * A synchronous call that may take long: 200 and the headers at once, a
+ * `{}` line every `intervalMs` (the protocol allows at most 15 s; nothing on
+ * the path may see 30 s of silence), then one final line, `{"result": …}`
+ * or `{"error": …}`.
+ */
+export async function ndjson(
+  res: http.ServerResponse,
+  intervalMs: number,
+  log: Logger,
+  work: () => Promise<unknown>,
+): Promise<void> {
+  res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+  res.flushHeaders();
+  const timer = setInterval(() => res.write('{}\n'), intervalMs);
+  let line: unknown;
+  try {
+    line = { result: await work() };
+  } catch (err) {
+    line = errorBody(err, log).body;
+  } finally {
+    clearInterval(timer);
+  }
+  res.end(`${JSON.stringify(line)}\n`);
 }

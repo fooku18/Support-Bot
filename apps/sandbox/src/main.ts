@@ -24,6 +24,7 @@ try {
       readyTimeoutMs: 120_000,
       stopTimeoutMs: 20_000,
     },
+    keepAliveIntervalMs: 15_000,
     killGraceMs: 5_000,
     log,
   });

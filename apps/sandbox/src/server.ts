@@ -1,10 +1,14 @@
 import http from 'node:http';
+import { PassThrough } from 'node:stream';
+import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
+import { validateSlug, type Checkouts } from './checkouts.js';
 import { RequestError } from './errors.js';
-import { authorized, errorBody, readJson, sendJson } from './http.js';
+import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
 import type { Logger } from './log.js';
 import { portOpen } from './ports.js';
 import type { Processes } from './processes.js';
 import type { HealthResponse, PortStatus } from './protocol.js';
+import type { WorkspaceReporter } from './workspace.js';
 
 /** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
 export const KEEP_ALIVE_TIMEOUT_MS = 310_000;
@@ -26,8 +30,28 @@ export interface Route {
 export interface ServerDeps {
   token: string;
   health: HealthResponse;
+  workspace: WorkspaceReporter;
+  checkouts: Checkouts;
   processes: Processes;
+  /** NDJSON keep-alive interval (15 s in production). */
+  keepAliveIntervalMs: number;
   log: Logger;
+}
+
+/**
+ * The request body for a consumer that may stop early: stopping destroys
+ * only this copy, never the request, so the connection survives to carry the
+ * final NDJSON line (the rest of the body is drained). A request that breaks
+ * off fails the copy.
+ */
+function detachedBody(req: http.IncomingMessage): AsyncIterable<Uint8Array> {
+  const body = new PassThrough();
+  req.on('error', (err) => body.destroy(err));
+  req.on('close', () => {
+    if (!req.complete) body.destroy(new RequestError(400, 'aborted', 'the request broke off'));
+  });
+  req.pipe(body);
+  return body;
 }
 
 const json = (status: number, body: () => unknown | Promise<unknown>) => async (ctx: Context) =>
@@ -35,8 +59,31 @@ const json = (status: number, body: () => unknown | Promise<unknown>) => async (
 
 /** The protocol's routes (`protocol.ts`). Paths are matched raw: nothing is decoded. */
 export function sandboxRoutes(deps: ServerDeps): Route[] {
+  const { log, keepAliveIntervalMs: interval } = deps;
   return [
     { method: 'GET', pattern: /^\/v1\/health$/, handle: json(200, () => deps.health) },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/workspace$/,
+      handle: json(200, () => deps.workspace.report()),
+    },
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/checkouts\/([^/]+)\/tree$/,
+      handle: async ({ req, res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        requireMediaType(req, TREE_MEDIA_TYPE);
+        await ndjson(res, interval, log, () => deps.checkouts.upload(slug, detachedBody(req)));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/checkouts\/([^/]+)\/changes$/,
+      handle: async ({ res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        sendJson(res, 200, await deps.checkouts.changes(slug));
+      },
+    },
     {
       method: 'POST',
       pattern: /^\/v1\/processes$/,

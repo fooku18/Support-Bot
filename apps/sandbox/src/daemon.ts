@@ -2,10 +2,13 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import packageJson from '../package.json' with { type: 'json' };
+import { Checkouts } from './checkouts.js';
 import type { CommandEnvironment } from './child-env.js';
+import { DigestCache } from './digest-cache.js';
 import { Dockerd } from './docker/dockerd.js';
 import { writeDockerConfig } from './docker/registry.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
+import { gitRunner } from './git.js';
 import type { RunAs } from './identity.js';
 import { prepareWorkspace, workspaceLayout } from './layout.js';
 import { errorMessage, type Logger } from './log.js';
@@ -13,6 +16,7 @@ import { Processes } from './processes.js';
 import { SANDBOX_PROTOCOL } from './protocol.js';
 import { createSandboxServer, sandboxRoutes } from './server.js';
 import { proxyVariables, type Settings } from './settings.js';
+import { WorkspaceReporter } from './workspace.js';
 
 export interface DaemonOptions {
   settings: Settings;
@@ -29,6 +33,8 @@ export interface DaemonOptions {
     readyTimeoutMs: number;
     stopTimeoutMs: number;
   };
+  /** NDJSON keep-alive interval (15 s). */
+  keepAliveIntervalMs: number;
   /** TERM → KILL grace for a command's process group. */
   killGraceMs: number;
   log: Logger;
@@ -37,13 +43,16 @@ export interface DaemonOptions {
 export interface Daemon {
   server: http.Server;
   port: number;
+  /** Settles when the background digest pass after the start has ended. */
+  digests: Promise<void>;
   /** Stops commands, then dockerd; writes the clean-stop marker if dockerd stopped cleanly. */
   shutdown(): Promise<boolean>;
 }
 
 /**
  * The start sequence: workspace directories, the Docker configuration,
- * dockerd (ready before anything listens), then the server.
+ * dockerd (ready before anything listens), then the server, then the
+ * background work (digests).
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const { settings, runAs, log } = options;
@@ -68,6 +77,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     dockerConfig: layout.dockerConfig,
     proxy: settings.proxy,
   };
+  const git = gitRunner(runAs, { path: settings.path, home: layout.home });
   const docker: DockerSupervisor = new Dockerd({
     ...options.docker,
     dataRoot: layout.dockerRoot,
@@ -82,6 +92,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   });
   await docker.start();
 
+  const cache = DigestCache.load(layout.digestCache);
+  const checkouts = new Checkouts({ layout, runAs, git, cache, log });
+  const workspace = new WorkspaceReporter({
+    root: layout.root,
+    checkouts,
+    cache,
+    docker: () => docker.report(),
+    log,
+  });
   const processes = new Processes({
     workspace: layout.root,
     runAs,
@@ -97,7 +116,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       version: packageJson.version,
       revision: settings.revision,
     },
+    workspace,
+    checkouts,
     processes,
+    keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,
   };
   const server = createSandboxServer(deps, sandboxRoutes(deps));
@@ -116,6 +138,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const port = (server.address() as AddressInfo).port;
   log('listening', { port, revision: settings.revision });
   docker.afterListen();
+  const digests = workspace.computeDigests();
 
   let stopping: Promise<boolean> | null = null;
   const shutdown = (): Promise<boolean> => {
@@ -131,7 +154,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     })();
     return stopping;
   };
-  return { server, port, shutdown };
+  return { server, port, digests, shutdown };
 }
 
 /**

@@ -24,6 +24,15 @@ export interface Layout {
   dockerRoot: string;
 }
 
+/** Top-level names a checkout slug may never take. */
+export const RESERVED_NAMES: readonly string[] = [
+  '.sandbox',
+  '.home',
+  '.tmp',
+  '.git-deps',
+  'docker',
+];
+
 export function workspaceLayout(root: string): Layout {
   const state = path.join(root, '.sandbox');
   const home = path.join(root, '.home');
