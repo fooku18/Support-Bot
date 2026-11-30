@@ -290,9 +290,14 @@ export class Checkouts {
       fs.writeFileSync(temp, canonicalManifestJson(manifest), { mode: 0o644, flag: 'wx' });
       fs.renameSync(temp, this.statePath(slug));
     } catch (err) {
-      await this.restoreMain(dir, parent, indexReplaced).catch((restoreErr: unknown) => {
-        this.deps.log('upload-restore-failed', { slug, error: String(restoreErr) });
-      });
+      // Roll back only in the repository this upload started in: if the
+      // checkout root or its .git was replaced meanwhile, git in `dir` would
+      // act on another repository's refs, so the rollback is skipped.
+      if (this.sameRepository(root)) {
+        await this.restoreMain(dir, parent, indexReplaced).catch((restoreErr: unknown) => {
+          this.deps.log('upload-restore-failed', { slug, error: String(restoreErr) });
+        });
+      } else this.deps.log('upload-restore-skipped', { slug, reason: 'checkout replaced' });
       throw err;
     }
     // In the foreground: a detached gc would outlive the request.
@@ -308,6 +313,16 @@ export class Checkouts {
       removed,
     });
     return { digest, files: manifest.files.length, bytes: manifest.totalBytes, removed };
+  }
+
+  /** The checkout root is still the upload's directory and its `.git` a real directory. */
+  private sameRepository(root: CheckoutRoot): boolean {
+    try {
+      this.checkRoot(root, '.git');
+      return fs.lstatSync(path.join(root.dir, '.git')).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   /** Points `main` (and the index, if it was replaced) back at the previous upload. */

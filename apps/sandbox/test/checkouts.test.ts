@@ -918,6 +918,44 @@ describe('an upload whose checkout a command changes during the removal', () => 
     expect(git(checkout, 'rev-parse', 'main')).toBe(head);
     expect(state()).toEqual(baseline);
   });
+
+  it('never rolls back in a repository that replaced the checkout during a first upload (B1-R4-02)', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const checkout = path.join(h.workspace, 'demo');
+    const chmod = fs.chmodSync;
+    let replacedHead = '';
+    // A build replaces the whole checkout with another repository right
+    // before the first file is placed.
+    vi.spyOn(fs, 'chmodSync').mockImplementation(((target, mode) => {
+      chmod(target, mode);
+      if (replacedHead === '' && fs.existsSync(path.join(checkout, '.git'))) {
+        fs.renameSync(checkout, path.join(h.root, 'moved-demo'));
+        fs.mkdirSync(checkout);
+        git(checkout, 'init', '-q', '-b', 'main');
+        fs.writeFileSync(path.join(checkout, 'other.txt'), 'other\n');
+        git(checkout, 'add', 'other.txt');
+        git(
+          checkout,
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.com',
+          'commit',
+          '-qm',
+          'other',
+        );
+        replacedHead = git(checkout, 'rev-parse', 'main');
+      }
+    }) as typeof fs.chmodSync);
+    const reply = await upload(daemon, 'demo', source(h.root, 'v1', { 'a.txt': 'a\n' }));
+    vi.restoreAllMocks();
+    expect(replacedHead).not.toBe('');
+    expect((finalLine(reply) as { error?: { code: string } }).error?.code).toBe('unsafe-path');
+    // The replacement repository keeps its ref; the rollback was skipped.
+    expect(git(checkout, 'rev-parse', 'main')).toBe(replacedHead);
+    expect(h.lines.some((line) => line.event === 'upload-restore-skipped')).toBe(true);
+  });
 });
 
 describe('the longest checkout name', () => {
