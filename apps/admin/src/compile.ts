@@ -99,6 +99,12 @@ export interface ModelAssignmentRow {
   modelKey: string;
 }
 
+export interface EffortAssignmentRow {
+  teamId: string;
+  channelId: string | null;
+  effort: string;
+}
+
 /** a channel's saved "Automatic thread replies" choice. */
 export interface ReplySettingRow {
   teamId: string;
@@ -120,6 +126,7 @@ export interface CompileRows {
   toolStatuses?: ToolStatusRow[];
   channelTools?: ChannelToolRow[];
   modelAssignments?: ModelAssignmentRow[];
+  effortAssignments?: EffortAssignmentRow[];
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
@@ -183,9 +190,6 @@ export function policyRole(kinds: readonly ToolKind[]): Record<string, unknown> 
   return { grants };
 }
 
-/** A user ID Slack never issues: bindings for it grant nobody anything. */
-const NO_USER = 'U0';
-
 /**
  * The policy contract needs at least one binding. With nothing configured the
  * document binds a workspace ID Slack never issues, so every request still
@@ -194,7 +198,6 @@ const NO_USER = 'U0';
 export const DENY_ALL_BINDING = {
   workspace: 'T0',
   channels: ['C0'],
-  users: [NO_USER],
   roles: [BASE_ROLE],
 };
 
@@ -297,6 +300,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       row.modelKey,
     ]),
   );
+  const efforts = new Map(
+    (rows.effortAssignments ?? []).map((row) => [
+      row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
+      row.effort,
+    ]),
+  );
   // Channel prompt replaces the workspace prompt; neither: null (D1, D2).
   const prompts = new Map(
     (rows.promptAssignments ?? []).map((row) => [
@@ -329,6 +338,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       teamId: row.teamId,
       channelId: row.channelId,
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
+      effort: efforts.get(key) ?? efforts.get(row.teamId) ?? null,
       systemPrompt: prompts.get(key) ?? prompts.get(row.teamId) ?? null,
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
@@ -352,7 +362,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   };
   for (const key of [...enabled].sort()) {
     const [workspace, channel] = key.split('/') as [string, string];
-    bindings.push({ workspace, channels: [channel], users: ['*'], roles: [bindRole(key)] });
+    bindings.push({ workspace, channels: [channel], roles: [bindRole(key)] });
   }
   if (bindings.length > MAX_BINDINGS) {
     throw new CompileError(

@@ -472,6 +472,7 @@ export interface ChannelToolAssignment {
    * The agent pins it at a run's first claim; the runner uses the pinned model.
    */
   modelKey: string | null;
+  effort: string | null;
   /**
    * The channel's effective system prompt (channel prompt, else the
    * workspace prompt); null: the runner's fixed prompt alone. The runner

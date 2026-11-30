@@ -15,8 +15,16 @@ export interface ModelCatalog {
   models: CatalogEntry[];
 }
 
+export const MODEL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ModelEffort = (typeof MODEL_EFFORTS)[number];
+
+export function isModelEffort(value: unknown): value is ModelEffort {
+  return typeof value === 'string' && MODEL_EFFORTS.some((effort) => effort === value);
+}
+
 export interface ResolvedModel extends CatalogEntry {
   connection: string;
+  effort?: ModelEffort;
 }
 
 export type ModelConnection = 'anthropic' | 'openai' | 'vertex';

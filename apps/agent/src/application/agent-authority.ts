@@ -11,6 +11,7 @@ import { NATIVE_AGENT_VERSION } from '../mastra/agents/coding.js';
 import {
   coordinatorAdminSnapshot,
   coordinatorRunConfiguration,
+  resolveChannelModel,
   type CoordinatorConfig,
 } from './configuration/config.js';
 import type { IdentityRow, NativeAgentOptions } from './agent-options.js';
@@ -52,7 +53,6 @@ export function createNativeAgentAuthority(
     const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
       workspace: i.teamId,
       channel: i.channelId,
-      user: i.userId,
       action,
       ...(capability && capability !== 'gitlab'
         ? { resourceType: 'tool' as const, resourceId: capability }
@@ -70,8 +70,7 @@ export function createNativeAgentAuthority(
   }
   async function definition(identity: IntakeRequest, cfg: CoordinatorConfig) {
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
-    const key = current.channel.modelKey ?? cfg.modelPolicy.defaultKey;
-    const model = cfg.modelPolicy.models.find((m) => m.key === key);
+    const model = resolveChannelModel(cfg, identity.teamId, identity.channelId);
     if (!model) fail('model_unavailable');
     const instructions = [
       options.instructions,
@@ -79,12 +78,13 @@ export function createNativeAgentAuthority(
       await options.channelInstructions(identity),
     ].join('\n\n');
     return {
-      key,
+      key: model.key,
       model,
       instructions,
       hash: digest(
         JSON.stringify({
           model: [...modelConversationIdentity(model), model.webSearch],
+          ...(model.effort ? { effort: model.effort } : {}),
           instructions,
           tools: current.tools,
           limits: options.limits,

@@ -35,7 +35,6 @@ function policyOf(document: ReturnType<typeof compileDocument>) {
 
 function allowed(
   document: ReturnType<typeof compileDocument>,
-  user: string,
   action: AuthorizationAction,
   channel = 'C0CHAN1',
   workspace = 'T0TEAM1',
@@ -44,7 +43,6 @@ function allowed(
   return evaluateAuthorization(policyOf(document), {
     workspace,
     channel,
-    user,
     action,
     ...resource,
   }).allowed;
@@ -57,7 +55,7 @@ describe('compileDocument', () => {
     expect(policyOf(document).policyId).toBe('admin-v1');
     // The contract needs one binding; it names IDs Slack never issues.
     expect(policyOf(document).bindings).toEqual([DENY_ALL_BINDING]);
-    expect(allowed(document, 'U0ANY', 'task.start')).toBe(false);
+    expect(allowed(document, 'task.start')).toBe(false);
   });
 
   it('grants the people of a channel only in paired workspaces and enabled channels', () => {
@@ -74,29 +72,27 @@ describe('compileDocument', () => {
     expect(Object.keys(policyOf(document).roles)).toEqual(['user']);
     expect(JSON.stringify(document.authorizationPolicy)).not.toContain('approve');
     expect(policyOf(document).bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], users: ['*'], roles: ['user'] },
+      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], roles: ['user'] },
     ]);
     for (const action of ['task.start', 'task.read', 'task.steer', 'task.cancel'] as const) {
-      expect(allowed(document, 'U0ALICE', action)).toBe(true);
-      expect(allowed(document, 'W0GUEST', action)).toBe(true);
+      expect(allowed(document, action)).toBe(true);
     }
     // Skills for every channel member; tools only when assigned to the channel.
     expect(
-      allowed(document, 'U0ALICE', 'tool.use', undefined, undefined, {
+      allowed(document, 'tool.use', undefined, undefined, {
         resourceType: 'tool',
         resourceId: 'atlassian',
       }),
     ).toBe(false);
     expect(
-      allowed(document, 'U0ALICE', 'skill.use', undefined, undefined, {
+      allowed(document, 'skill.use', undefined, undefined, {
         resourceType: 'skill',
         resourceId: 'mr-workflow',
       }),
     ).toBe(true);
     // Disabled channel, unknown workspace.
-    expect(allowed(document, 'U0ALICE', 'task.start', 'C0OFF')).toBe(false);
-    expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2', 'T0GONE')).toBe(false);
-    expect(allowed(document, 'U0OTHER', 'task.start')).toBe(true);
+    expect(allowed(document, 'task.start', 'C0OFF')).toBe(false);
+    expect(allowed(document, 'task.start', 'C0CHAN2', 'T0GONE')).toBe(false);
   });
 
   it('grants every member of an enabled channel', () => {
@@ -108,9 +104,9 @@ describe('compileDocument', () => {
       ],
     });
     expect(policyOf(document).bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0EMPTY'], users: ['*'], roles: ['user'] },
+      { workspace: 'T0TEAM1', channels: ['C0EMPTY'], roles: ['user'] },
     ]);
-    expect(allowed(document, 'U0SOMEONE', 'task.start', 'C0EMPTY')).toBe(true);
+    expect(allowed(document, 'task.start', 'C0EMPTY')).toBe(true);
   });
 
   it('never carries bot tokens and publishes the trusted bot sender of paired teams', () => {
@@ -241,10 +237,10 @@ describe('compileDocument tool assignments', () => {
       {
         workspace: 'T0TEAM1',
         channels: ['C0CHAN1'],
-        users: ['*'],
+
         roles: ['user-gl-at-cm'],
       },
-      { workspace: 'T0TEAM1', channels: ['C0CHAN2'], users: ['*'], roles: ['user'] },
+      { workspace: 'T0TEAM1', channels: ['C0CHAN2'], roles: ['user'] },
     ]);
     // Every person on the list has the same grants: task actions, skills and the channel's tools.
     expect(document.authorizationPolicy.roles).toMatchObject({
@@ -262,25 +258,15 @@ describe('compileDocument tool assignments', () => {
       },
     });
     for (const kind of ['gitlab', 'atlassian', 'codeMode'])
-      expect(allowed(document, 'U0ALICE', 'tool.use', 'C0CHAN1', undefined, tool(kind))).toBe(true);
-    expect(allowed(document, 'U0ALICE', 'tool.use', 'C0CHAN1', undefined, tool('datadog'))).toBe(
-      false,
-    );
-    expect(allowed(document, 'U0ALICE', 'mcp.use', 'C0CHAN1', undefined, mcp('atlassian'))).toBe(
-      true,
-    );
-    expect(allowed(document, 'U0ALICE', 'mcp.use', 'C0CHAN1', undefined, mcp('gitlab'))).toBe(
-      false,
-    );
-    for (const kind of ['gitlab', 'atlassian', 'codeMode'])
-      expect(allowed(document, 'U0BOB', 'tool.use', 'C0CHAN1', undefined, tool(kind))).toBe(true);
+      expect(allowed(document, 'tool.use', 'C0CHAN1', undefined, tool(kind))).toBe(true);
+    expect(allowed(document, 'tool.use', 'C0CHAN1', undefined, tool('datadog'))).toBe(false);
+    expect(allowed(document, 'mcp.use', 'C0CHAN1', undefined, mcp('atlassian'))).toBe(true);
+    expect(allowed(document, 'mcp.use', 'C0CHAN1', undefined, mcp('gitlab'))).toBe(false);
     // A channel without assignments: task actions and skills, no tool.
-    expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2')).toBe(true);
-    expect(allowed(document, 'U0ALICE', 'tool.use', 'C0CHAN2', undefined, tool('gitlab'))).toBe(
-      false,
-    );
+    expect(allowed(document, 'task.start', 'C0CHAN2')).toBe(true);
+    expect(allowed(document, 'tool.use', 'C0CHAN2', undefined, tool('gitlab'))).toBe(false);
     expect(
-      allowed(document, 'U0ALICE', 'skill.use', 'C0CHAN2', undefined, {
+      allowed(document, 'skill.use', 'C0CHAN2', undefined, {
         resourceType: 'skill',
         resourceId: 'mr-workflow',
       }),
@@ -296,6 +282,7 @@ describe('compileDocument tool assignments', () => {
       teamId: 'T0TEAM1',
       channelId: 'C0CHAN2',
       modelKey: null,
+      effort: null,
       systemPrompt: null,
       autoReplies: true,
       newThreads: false,
@@ -314,7 +301,7 @@ describe('compileDocument tool assignments', () => {
     expect(policy.bindings.find((row) => row.channels[0] === 'C0EMPTY')).toEqual({
       workspace: 'T0TEAM1',
       channels: ['C0EMPTY'],
-      users: ['*'],
+
       roles: ['user-dd'],
     });
   });
@@ -536,8 +523,8 @@ describe('compileDocument tool assignments', () => {
       },
     ]);
     const mcp = { resourceType: 'mcp' as const, resourceId: 'cloudflare' };
-    expect(allowed(document, 'U0ALICE', 'mcp.use', 'C0CHAN1', undefined, mcp)).toBe(true);
-    expect(allowed(document, 'U0ALICE', 'mcp.use', 'C0CHAN2', undefined, mcp)).toBe(false);
+    expect(allowed(document, 'mcp.use', 'C0CHAN1', undefined, mcp)).toBe(true);
+    expect(allowed(document, 'mcp.use', 'C0CHAN2', undefined, mcp)).toBe(false);
   });
 
   it('compiles the effective model key: channel, else workspace default, else null', () => {

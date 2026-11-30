@@ -395,6 +395,8 @@ export function createApp(deps: AppDeps): AdminApp {
           ? [workspace, 'workspace' as const]
           : [deployment, 'deployment' as const];
     const entry = config.models?.entries?.find(({ key }) => key === effective);
+    const channelEffort = settings?.effort ?? null;
+    const workspaceEffort = await store.effortAssignment(teamId, null);
     return {
       fingerprint: settings?.fingerprint ?? null,
       effective,
@@ -402,6 +404,8 @@ export function createApp(deps: AppDeps): AdminApp {
       channel,
       workspace,
       deployment,
+      channelEffort,
+      workspaceEffort,
       // Show missing keys explicitly so an admin can correct the assignment.
       available: effective === null || (config.models?.keys.includes(effective) ?? false),
       keys: config.models?.keys ?? [],
@@ -443,6 +447,13 @@ export function createApp(deps: AppDeps): AdminApp {
   const parseModelKey = (value: unknown): string | null => {
     if (value === null || value === 'inherit' || value === '') return null;
     if (typeof value !== 'string') throw new HttpError(400, 'key must be a model key or null');
+    return value;
+  };
+
+  const parseEffort = (value: unknown): string | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null || value === 'inherit' || value === '') return null;
+    if (typeof value !== 'string') throw new HttpError(400, 'effort must be a level or null');
     return value;
   };
 
@@ -807,6 +818,7 @@ export function createApp(deps: AppDeps): AdminApp {
         teamId,
         parseModelKey(req.body.key),
         config.models?.keys ?? null,
+        parseEffort(req.body.effort),
       );
       json(res, 200, { ...(await modelView(teamId, null)), configVersion: document.version });
       return true;
@@ -867,7 +879,7 @@ export function createApp(deps: AppDeps): AdminApp {
           teamId,
           channelId,
           req.body.fingerprint,
-          { model: parseModelKey(req.body.key) },
+          { model: parseModelKey(req.body.key), effort: parseEffort(req.body.effort) },
           config.models?.keys ?? null,
         )
       ).document;
@@ -1226,6 +1238,7 @@ export function createApp(deps: AppDeps): AdminApp {
               teamId,
               parseModelKey(req.body.key),
               config.models?.keys ?? null,
+              parseEffort(req.body.effort),
             );
             return `Workspace model saved (config v${document.version}).`;
           });
@@ -1338,7 +1351,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 teamId,
                 channelId,
                 req.body.fingerprint,
-                { model: parseModelKey(req.body.key) },
+                { model: parseModelKey(req.body.key), effort: parseEffort(req.body.effort) },
                 config.models?.keys ?? null,
               )
             ).document;
