@@ -1,6 +1,6 @@
 # Drop per-user policy bindings
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -52,4 +52,4 @@ back.
 
 ## Open items
 
-- [ ] Deploy and check the one `config.recompile` row; then Done.
+- [x] Deployed to staging on 2026-11-30 with deployment MR !49 (upstream `927aa3f`), in the same drain as the blocklist removal. The first admin start wrote exactly one `config.recompile` row (v49, no `users`).
