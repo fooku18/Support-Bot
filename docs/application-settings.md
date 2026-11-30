@@ -6,7 +6,7 @@ execution, metrics, traces and logs.
 
 | Task                                                                        | Where                                                             |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Pair a Slack workspace; enable channels and people                          | Application settings                                              |
+| Pair a Slack workspace; enable channels                                     | Application settings                                              |
 | Configure service instances and their credentials                           | Application settings                                              |
 | Assign tools to a channel                                                   | Application settings                                              |
 | Set a channel's model, additional instructions or answers without a mention | Application settings, or `@Support Agent !config` where permitted |

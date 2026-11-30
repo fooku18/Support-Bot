@@ -5,6 +5,15 @@ import { AdminStore } from '../../src/store.js';
 import { ChannelCommands } from '../../src/channel-commands.js';
 import { hashPassword, tokenHash } from '../../src/auth.js';
 
+export const LEGACY_BLOCKED_MEMBERS_TABLE = `CREATE TABLE IF NOT EXISTS blocked_members (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (team_id, channel_id, user_id)
+)`;
+
 export async function createSettingsFixture(file: string, key: Buffer): Promise<void> {
   if (existsSync(file)) throw new Error('Supply a new fixture path.');
   const store = await AdminStore.open({ path: file }, key);
@@ -90,16 +99,7 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       JSON.stringify(runLimits),
       Date.now(),
     );
-    await store.run(
-      `CREATE TABLE IF NOT EXISTS blocked_members (
-        team_id TEXT NOT NULL,
-        channel_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        display_name TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (team_id, channel_id, user_id)
-      )`,
-    );
+    await store.run(LEGACY_BLOCKED_MEMBERS_TABLE);
     await store.run(
       'INSERT INTO blocked_members (team_id, channel_id, user_id, display_name, updated_at) VALUES (?, ?, ?, ?, ?)',
       'T1',

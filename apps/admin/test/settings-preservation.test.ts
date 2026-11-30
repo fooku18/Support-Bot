@@ -12,7 +12,10 @@ import { ChannelCommands } from '../src/channel-commands.js';
 import { loadConfig } from '../src/config.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
-import { createSettingsFixture } from './helpers/create-settings-fixture.js';
+import {
+  createSettingsFixture,
+  LEGACY_BLOCKED_MEMBERS_TABLE,
+} from './helpers/create-settings-fixture.js';
 
 // Hash logical rows, including encrypted fields, so assertion failures cannot
 // print credential material. The fixture contains synthetic credentials only.
@@ -276,7 +279,6 @@ it('recompiles a stored document whose only retired content is the blocked polic
     const current = (await first.currentDocument())!;
     const { version, installations, toolAssignments } = current;
     legacyVersion = version;
-    // The previous release compiled the policy with `blocked` first.
     const authorizationPolicy = {
       version: 2,
       blocked: [{ workspace: 'T1', channel: 'C1', user: 'UBLOCKED' }],
@@ -290,16 +292,7 @@ it('recompiles a stored document whose only retired content is the blocked polic
       hash,
       version,
     );
-    await first.run(
-      `CREATE TABLE IF NOT EXISTS blocked_members (
-        team_id TEXT NOT NULL,
-        channel_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        display_name TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (team_id, channel_id, user_id)
-      )`,
-    );
+    await first.run(LEGACY_BLOCKED_MEMBERS_TABLE);
     await first.run("INSERT INTO blocked_members VALUES ('T1', 'C1', 'UBLOCKED', 'Blocked', 0)");
   } finally {
     await first.close();

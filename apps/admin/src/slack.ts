@@ -270,9 +270,9 @@ export interface Listing<T> {
 
 const DIRECTORY_TTL_MS = 10 * 60_000;
 
-interface Entry<T> {
+interface Entry {
   tokenHash: string;
-  rows: T[] | null;
+  rows: SlackChannel[] | null;
   fetchedAt: number | null;
   error: string | null;
   inflight: Promise<void> | null;
@@ -285,7 +285,7 @@ interface Entry<T> {
  * error. A re-paired workspace (new bot token) starts empty.
  */
 export class SlackDirectory {
-  private readonly entries = new Map<string, Entry<unknown>>();
+  private readonly entries = new Map<string, Entry>();
   private readonly ttlMs: number;
   private readonly now: () => number;
 
@@ -297,28 +297,21 @@ export class SlackDirectory {
     this.now = options.now ?? Date.now;
   }
 
-  channels(teamId: string, botToken: string, refresh = false): Promise<Listing<SlackChannel>> {
-    return this.read(`channels:${teamId}`, botToken, refresh, () =>
-      this.slack.listChannels(botToken),
-    );
-  }
-
   /** Drops a workspace's listing (re-pairing, removal, channel changes). */
   forget(teamId: string): void {
-    this.entries.delete(`channels:${teamId}`);
+    this.entries.delete(teamId);
   }
 
-  private async read<T>(
-    key: string,
+  async channels(
+    teamId: string,
     botToken: string,
-    refresh: boolean,
-    fetchRows: () => Promise<T[]>,
-  ): Promise<Listing<T>> {
+    refresh = false,
+  ): Promise<Listing<SlackChannel>> {
     const tokenHash = hashToken(botToken);
-    let entry = this.entries.get(key) as Entry<T> | undefined;
+    let entry = this.entries.get(teamId);
     if (entry === undefined || entry.tokenHash !== tokenHash) {
       entry = { tokenHash, rows: null, fetchedAt: null, error: null, inflight: null };
-      this.entries.set(key, entry as Entry<unknown>);
+      this.entries.set(teamId, entry);
     }
     const fresh = entry.fetchedAt !== null && this.now() - entry.fetchedAt < this.ttlMs;
     if (fresh && !refresh)
@@ -327,7 +320,7 @@ export class SlackDirectory {
     let error: string | null = null;
     current.inflight ??= (async () => {
       try {
-        current.rows = await fetchRows();
+        current.rows = await this.slack.listChannels(botToken);
         current.error = null;
         current.fetchedAt = this.now();
       } catch (err) {

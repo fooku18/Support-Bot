@@ -428,15 +428,10 @@ export function channelsPage(
 }
 
 /** The channel page header: name and privacy. */
-function channelOptions(
-  installation: Installation,
-  channel: Channel,
-  windowTitle: string,
-): PageOptions {
+function channelOptions(installation: Installation, channel: Channel): PageOptions {
   const channelsPath = `/workspaces/${installation.teamId}/channels`;
   return {
     section: 'workspaces',
-    windowTitle,
     workspace: { installation, page: null },
     crumbs: [
       ['Workspaces', '/workspaces'],
@@ -449,7 +444,7 @@ function channelOptions(
 }
 
 /**
- * The line from a workspace to the people in a channel. The bot answers
+ * The line from a workspace to a channel. The bot answers
  * only when every link holds; the first broken one is where to act.
  */
 function circuit(installation: Installation, channel: Channel): Raw {
@@ -1076,7 +1071,7 @@ export function channelToolsPage(
           }
         </div>
       </section>`,
-    channelOptions(installation, channel, name),
+    channelOptions(installation, channel),
   );
 }
 
