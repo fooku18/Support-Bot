@@ -1,6 +1,6 @@
 # Remove blocked channel members
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -189,4 +189,4 @@ provisioning must run before its admin starts.
 
 ## Open items
 
-- [ ] Deploy with the next digest bump (operator approval) and check the one `config.recompile` row; then Done.
+- [x] Deployed to staging on 2026-11-30 with deployment MR !49 (upstream `927aa3f`). The first admin start wrote exactly one `config.recompile` row (v49, no `blocked`).
