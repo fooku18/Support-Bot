@@ -4,7 +4,9 @@
  * cluster), plus the identity rules, terminating objects and restart
  * re-adoption.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newRecord } from '../../../src/infrastructure/sandbox/records.js';
 import { claimOf, harness, OWNER, podOf, ws, type Harness } from './harness.js';
 
@@ -232,6 +234,54 @@ describe('reconcile table rows', () => {
     expect(h.kube.claims.has(claimOf(4))).toBe(true);
     expect(h.kube.pods.has(podOf(4))).toBe(true);
     expect(h.calls('GET', /pods$/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('an unreadable record store never leads to a reap', () => {
+  it.each(['EACCES', 'EIO'])(
+    'a failed record listing (%s) with own pods and claims deletes nothing',
+    async (code) => {
+      const provider = h.provider();
+      await provider.acquire(ws(W)); // hot
+      await provider.acquire(ws(2));
+      await provider.suspend(ws(2)); // suspended
+      h.seedClaim(3); // own, no record: an orphan only if the inventory is complete
+      h.seedPod(3);
+      h.kube.requests.length = 0;
+      const workspaces = path.join(h.store.root, 'workspaces');
+      const readdir = fs.readdirSync;
+      const spy = vi.spyOn(fs, 'readdirSync').mockImplementation(((
+        target: fs.PathLike,
+        ...rest: unknown[]
+      ) => {
+        if (String(target) === workspaces)
+          throw Object.assign(new Error(`${code}: synthetic, scandir`), { code });
+        return (readdir as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fs.readdirSync);
+      try {
+        await expect(h.provider().reconcile()).rejects.toThrow(code);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(h.calls('DELETE', /./)).toHaveLength(0);
+      expect(h.kube.requests.filter((r) => r.method !== 'GET')).toHaveLength(0);
+      expect(h.kube.pods.has(podOf(W))).toBe(true);
+      expect(h.kube.pods.has(podOf(3))).toBe(true);
+      expect([W, 2, 3].every((n) => h.kube.claims.has(claimOf(n)))).toBe(true);
+      expect(h.logs.some((l) => l.startsWith('error') && l.includes('reconcile skipped'))).toBe(
+        true,
+      );
+    },
+  );
+
+  it('a workspace whose record is unreadable is never reaped', async () => {
+    const provider = h.provider();
+    await provider.acquire(ws(W));
+    fs.writeFileSync(path.join(h.store.root, 'workspaces', ws(W), 'sandbox.json'), '{broken');
+    await h.provider().reconcile();
+    expect(h.calls('DELETE', /./)).toHaveLength(0);
+    expect(h.kube.pods.has(podOf(W))).toBe(true);
+    expect(h.kube.claims.has(claimOf(W))).toBe(true);
   });
 });
 

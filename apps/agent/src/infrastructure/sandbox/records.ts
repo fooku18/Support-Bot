@@ -111,14 +111,22 @@ export class SandboxRecordStore {
     return record;
   }
 
-  /** Every workspace with a record; `unreadable` lists those that failed to parse. */
+  /**
+   * Every workspace with a record; `unreadable` lists those that failed to
+   * parse. A directory that can't be listed throws: an empty inventory would
+   * make every own-owner object look orphaned to the reaper. Only a store
+   * without a `workspaces` directory yet is empty.
+   */
   list(): { records: SandboxRecord[]; unreadable: string[] } {
     const records: SandboxRecord[] = [];
     const unreadable: string[] = [];
     let names: string[];
     try {
       names = fs.readdirSync(path.join(this.root, 'workspaces'));
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // The store root itself must exist (an unmounted store is not empty).
+      if (!fs.statSync(this.root).isDirectory()) throw error;
       return { records, unreadable };
     }
     for (const name of names) {

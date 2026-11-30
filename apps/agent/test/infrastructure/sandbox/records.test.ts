@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   newRecord,
   SandboxRecordStore,
@@ -49,6 +49,26 @@ describe('record store', () => {
     expect(() => store.read(ID)).toThrow();
     expect(store.list()).toEqual({ records: [], unreadable: [ID] });
     expect(() => store.read('../escape')).toThrow('invalid workspace id');
+  });
+
+  it.each(['EACCES', 'EIO'])(
+    'throws when the workspaces directory cannot be listed (%s)',
+    (code) => {
+      store.write(record());
+      const spy = vi.spyOn(fs, 'readdirSync').mockImplementation(() => {
+        throw Object.assign(new Error(`${code}: synthetic`), { code });
+      });
+      try {
+        expect(() => store.list()).toThrow(code);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it('is empty without a workspaces directory, and throws without the store itself', () => {
+    expect(store.list()).toEqual({ records: [], unreadable: [] });
+    expect(() => new SandboxRecordStore(path.join(root, 'unmounted')).list()).toThrow('ENOENT');
   });
 
   it('lists every workspace with a record and skips other directories', () => {

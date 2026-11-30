@@ -215,10 +215,20 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * On start: runs the reconcile table for every own record (adopt, finish
    * transitions, suspend hot pods past the idle TTL), then reaps own-owner
    * objects whose workspace has no record. A workspace whose record can't be
-   * read or reconciled is never reaped.
+   * read or reconciled is never reaped, and a record store that can't be
+   * listed at all ends the pass before anything is touched.
    */
   async reconcile(): Promise<void> {
-    const { records, unreadable } = this.options.records.list();
+    let inventory: ReturnType<SandboxRecordStore['list']>;
+    try {
+      inventory = this.options.records.list();
+    } catch (error) {
+      this.options.log.error(
+        `sandbox reconcile skipped: the record store could not be listed error=${(error as Error).message}`,
+      );
+      throw error;
+    }
+    const { records, unreadable } = inventory;
     const [pods, claims] = await Promise.all([
       this.kube.listPods(this.ownerLabels),
       this.kube.listClaims(this.ownerLabels),
