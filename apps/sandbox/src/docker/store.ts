@@ -3,6 +3,7 @@ import type { Layout, PreviousStop } from '../layout.js';
 import { errorMessage, type Logger } from '../log.js';
 import { DockerCli } from './cli.js';
 import { Dockerd } from './dockerd.js';
+import { checkStore, listImages } from './integrity.js';
 import { Sentinel } from './sentinel.js';
 import type { DockerReport, DockerSupervisor } from './supervisor.js';
 
@@ -32,12 +33,14 @@ export interface DockerStoreOptions {
 }
 
 /**
- * dockerd and the health of its store on the claim: the sentinel at every
+ * dockerd and the health of its store on the claim: the integrity check
+ * after an unclean stop, the empty-store suspicion, the sentinel at every
  * healthy start and its watch while the daemon runs.
  */
 export class DockerStore implements DockerSupervisor {
   private readonly dockerd: Dockerd;
   private readonly sentinel: Sentinel;
+  private readonly cli: DockerCli;
   private stopping = false;
 
   constructor(private readonly options: DockerStoreOptions) {
@@ -54,12 +57,12 @@ export class DockerStore implements DockerSupervisor {
       stopTimeoutMs: options.stopTimeoutMs,
       log,
     });
-    const cli = new DockerCli({
+    const cli = (this.cli = new DockerCli({
       binary: options.cli,
       socketPath: options.socketPath,
       env: { PATH: options.env.PATH ?? '', DOCKER_CONFIG: layout.dockerCliConfig },
       timeoutMs: options.cliTimeoutMs,
-    });
+    }));
     this.sentinel = new Sentinel({
       cli,
       tar: options.sentinelTar,
@@ -69,9 +72,41 @@ export class DockerStore implements DockerSupervisor {
     });
   }
 
-  async start(_previous: PreviousStop): Promise<void> {
+  async start(previous: PreviousStop): Promise<void> {
     await this.dockerd.start();
+    if (fs.existsSync(this.options.layout.dockerInitialized)) {
+      await this.inspectInitializedRoot(previous);
+    }
     await this.ensureSentinel();
+  }
+
+  /**
+   * Before the sentinel load, on a root that held the sentinel before (a
+   * brand-new claim is never looked at): after an unclean stop the
+   * integrity check, and on every start the suspicion of an empty store. A
+   * healthy store always lists the sentinel, which its running container
+   * protects, so an empty list means a total prune or a lost store (a
+   * truncated `meta.db` starts "healthy" with no images). It is only a
+   * suspicion: the marker makes `POST /v1/docker/check` fail, and only a
+   * reset removes it.
+   */
+  private async inspectInitializedRoot(previous: PreviousStop): Promise<void> {
+    const { log, layout } = this.options;
+    let images: string[];
+    try {
+      images = await listImages(this.cli);
+    } catch (err) {
+      log('docker-list-failed', { error: errorMessage(err) });
+      return;
+    }
+    if (previous === 'unclean') {
+      const result = await checkStore(this.cli, log, images);
+      log('docker-check', { ...result, images: images.length, at: 'start' });
+    }
+    if (images.length === 0 && !fs.existsSync(layout.storeSuspect)) {
+      fs.writeFileSync(layout.storeSuspect, `${new Date().toISOString()}\n`);
+      log('docker-store-suspect', {});
+    }
   }
 
   /**

@@ -140,6 +140,37 @@ dockerd restart, and looked at once whenever the stream opens): when the
 sentinel container dies, stops or is removed, or any image is deleted or
 untagged, it restores the sentinel within a fraction of a second.
 
+### Integrity check and the suspect store
+
+The check uses positive evidence only, never an inventory comparison: if the
+sentinel is listed, `docker save` of it to `/dev/null` succeeds (its content
+blobs are readable), and `docker create --pull never --network none
+--entrypoint true <image ID>` followed by `docker rm --volumes --force`
+succeeds for every listed image (`docker image ls --all --quiet --no-trunc`;
+their snapshots exist). A failure counts only when the image is still listed
+afterwards and a second attempt fails with a content-store or snapshot error
+(`… does not exist`, `not found`, `unexpectedly nil` naming a snapshot,
+content, blob, layer or digest), so an image a prune or a build removed in
+between never counts. A full volume (`no space left on device`) or a broken
+mount (`read-only file system`, `input/output error`, a stale or
+disconnected mount) ends the check with the reason `ENOSPC` or `mount`, which
+never resets. Any other failure is inconclusive and logged. The result names
+the reason: `image:<ID>`, `ENOSPC`, `mount` or `store-suspect`.
+
+On a root that held the sentinel before (`docker-initialized`; a brand-new
+claim is never looked at), before the sentinel load:
+
+- after an unclean stop (no `clean-stop` marker), the check runs;
+- on every start, when no image at all is listed, the daemon writes
+  `/workspace/.sandbox/store-suspect` and reports `dockerStoreSuspect: true`
+  (a healthy store always lists the protected sentinel, so an empty list is a
+  total prune or a lost store, like a truncated `meta.db`). The sentinel is
+  then loaded again as usual. Only a reset removes the marker; while it
+  exists `POST /v1/docker/check` fails with `store-suspect`.
+
+The daemon never reads a command's output: only a failed check or a failed
+dockerd start resets the store.
+
 **For the image package.** The tar holds one image, tagged
 `support-agent/sentinel:1` (`SENTINEL_IMAGE` in `protocol.ts`) with the label
 `support-agent/sentinel=1` (`SENTINEL_LABEL`), whose entrypoint is one static
