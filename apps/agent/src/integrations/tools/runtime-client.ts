@@ -7,8 +7,14 @@ import type {
   AtlassianBinding,
   CloudflareQualification,
   DatadogQualification,
+  OptimizelyBinding,
   SlackBinding,
 } from './tool-runtime-readiness.js';
+import type { OptimizelyCallResult } from '../optimizely/optimizely-provider.js';
+import type {
+  OptimizelyOperation,
+  ValidatedOptimizelyArgs,
+} from '../optimizely/optimizely-operations.js';
 import type { DatadogCallResult, DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
 import type {
   CloudflareCallResult,
@@ -169,10 +175,20 @@ export interface SlackTransportRequest extends InstanceRef {
 
 export type SlackTransportResponse = SlackCallResult;
 
+export interface OptimizelyTransportRequest extends InstanceRef {
+  operation: OptimizelyOperation;
+  operationArgs: ValidatedOptimizelyArgs;
+  binding: OptimizelyBinding;
+  timeoutMs: number;
+  maxOutputBytes: number;
+}
+
+export type OptimizelyTransportResponse = OptimizelyCallResult;
+
 /** Methods bound by the application to current authorized service instances. */
 export interface ServiceToolHandlers {
   webFetch(input: { url?: unknown; question?: unknown }): Promise<BrokerToolResult>;
-  optimizely(input: { query?: unknown }): Promise<BrokerToolResult>;
+  optimizely(operation: OptimizelyOperation, args: unknown): Promise<BrokerToolResult>;
   /** `output` is the rendered model text, header included (`renderGitlabResultText`). */
   gitlab(operation: unknown, args: unknown): Promise<BrokerToolResult>;
   atlassian(operation: unknown, args: unknown): Promise<BrokerToolResult>;
@@ -420,6 +436,55 @@ export async function atlassianViaRuntime(
     status: parsed.status as AtlassianTransportResponse['status'],
     output: parsed.output,
     errorCategory: parsed.errorCategory,
+    truncated: parsed.truncated === true,
+    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
+  };
+}
+
+export async function optimizelyViaRuntime(
+  request: OptimizelyTransportRequest,
+  runtimeUrl: string,
+  runtimeToken: string,
+  attemptSignal?: AbortSignal,
+): Promise<OptimizelyTransportResponse> {
+  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
+  exchange.check();
+  let response: globalThis.Response;
+  try {
+    exchange.start();
+    response = await fetch(new URL('/optimizely', runtimeUrl), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: exchange.signal,
+    });
+  } catch {
+    exchange.check();
+    throw new BrokerError('isolated tool runtime request failed; Optimizely read unavailable');
+  }
+  exchange.check();
+  if (response.status === 401 || response.status === 403)
+    throw new BrokerError('isolated tool runtime rejected authentication');
+  if (!response.ok) {
+    const detail = (await runtimeBody(response, exchange, 'text')) as string;
+    throw new BrokerError(
+      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
+    );
+  }
+  const parsed = (await runtimeBody(
+    response,
+    exchange,
+    'json',
+  )) as Partial<OptimizelyTransportResponse>;
+  if (
+    typeof parsed.output !== 'string' ||
+    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
+  )
+    throw new BrokerError('isolated tool runtime returned an invalid Optimizely result');
+  return {
+    status: parsed.status as OptimizelyTransportResponse['status'],
+    output: parsed.output,
+    errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
     truncated: parsed.truncated === true,
     refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
   };

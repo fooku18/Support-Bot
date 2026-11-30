@@ -736,10 +736,14 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
     case 'optimizely': {
       const settings = instance?.settings as OptimizelySettings | undefined;
       return html`<label class="field"
-        >Datafiles (one per line: project name, a space, then the SDK key of one environment)
-        <textarea name="datafiles" rows="5" placeholder="Shop AbCdEf0123456789" required>
-${(settings?.datafiles ?? []).map((d) => `${d.name} ${d.sdkKey}`).join('\n')}</textarea>
-      </label>`;
+          >Projects (one per line: the name people use, a space, then the Optimizely project ID)
+          <textarea name="projects" rows="4" placeholder="Shop 15115760175" required>
+${(settings?.projects ?? []).map((p) => `${p.name} ${p.projectId}`).join('\n')}</textarea>
+        </label>
+        <p class="muted small">
+          Reads only: the agent can search flags and read rules, results and change history of these
+          projects. The token is an Optimizely personal access token; the tool never writes.
+        </p>`;
     }
     case 'webSearch':
       return html`<p class="muted small">

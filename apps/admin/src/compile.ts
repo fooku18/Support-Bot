@@ -280,7 +280,10 @@ function assignedTool(instance: ToolInstanceRow, status: ToolStatusRow | undefin
       break;
     }
     case 'optimizely':
-      tool.datafiles = (instance.settings as OptimizelySettings).datafiles.map((d) => ({ ...d }));
+      {
+        const projects = (instance.settings as Partial<OptimizelySettings>).projects;
+        if (Array.isArray(projects)) tool.projects = projects.map((p) => ({ ...p }));
+      }
       break;
     default:
       break;

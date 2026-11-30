@@ -57,17 +57,17 @@ Create instances in the workspace's **Tools** page, check readiness and
 assign them per channel. The settings and CLI runtime hold credentials
 outside model context.
 
-| Integration                         | Channel configuration                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------------- |
-| [GitLab](gitlab.md)                 | Scope the token to the projects the channel may use; there is no allowlist.  |
-| [Jira and Confluence](atlassian.md) | Set the site and cloud ID and use scoped read-only credentials.              |
-| [Datadog](datadog.md)               | Use a PAT or SAT with `mcp_read` and required read scopes.                   |
-| [Cloudflare](cloudflare.md)         | Use an account or zone-scoped Read token.                                    |
-| [Slack](slack-tool.md)              | Reuse the installed workspace bot token for linked messages and lookup.      |
-| Web search                          | Assign the provider search tool. Requests use the selected model connection. |
-| Web fetch                           | Assign the read tool and enable the isolated web runtime or the page reader. |
-| [Optimizely](optimizely.md)         | List the projects' SDK datafile keys. No credential: datafiles are public.   |
-| Code Mode                           | Assign it next to read tools.                                                |
+| Integration                         | Channel configuration                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------- |
+| [GitLab](gitlab.md)                 | Scope the token to the projects the channel may use; there is no allowlist.            |
+| [Jira and Confluence](atlassian.md) | Set the site and cloud ID and use scoped read-only credentials.                        |
+| [Datadog](datadog.md)               | Use a PAT or SAT with `mcp_read` and required read scopes.                             |
+| [Cloudflare](cloudflare.md)         | Use an account or zone-scoped Read token.                                              |
+| [Slack](slack-tool.md)              | Reuse the installed workspace bot token for linked messages and lookup.                |
+| Web search                          | Assign the provider search tool. Requests use the selected model connection.           |
+| Web fetch                           | Assign the read tool and enable the isolated web runtime or the page reader.           |
+| [Optimizely](optimizely.md)         | List the projects (name and project ID) and enter an Optimizely API token. Reads only. |
+| Code Mode                           | Assign it next to read tools.                                                          |
 
 Service endpoints and allowed names are bounded by the deployment
 configuration. A ready tool in another workspace or channel does not grant

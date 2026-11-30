@@ -1159,22 +1159,24 @@ describe('admin app', () => {
           csrf,
           kind: 'optimizely',
           label: 'Optimizely',
-          datafiles: 'Shop AbCdEf0123456789\r\n\r\nNative app ZyXwVu9876543210\r\n',
+          projects: 'Shop 15115760175\r\n\r\nNative app 27569750524\r\n',
+          credential: '2:optimizely-secret-token-0001',
         },
         cookie,
       );
       expect(
         (await store.listToolInstances('T0TEAM1')).find((row) => row.kind === 'optimizely'),
       ).toMatchObject({
-        host: null,
+        host: 'api.optimizely.com',
         settings: {
-          datafiles: [
-            { name: 'Shop', sdkKey: 'AbCdEf0123456789' },
-            { name: 'Native app', sdkKey: 'ZyXwVu9876543210' },
+          projects: [
+            { name: 'Shop', projectId: '15115760175' },
+            { name: 'Native app', projectId: '27569750524' },
           ],
         },
-        hasCredential: false,
+        hasCredential: true,
       });
+      expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');
       // A validation error comes back as a notice, not a stored instance.
       await form(
         '/workspaces/T0TEAM1/tools',

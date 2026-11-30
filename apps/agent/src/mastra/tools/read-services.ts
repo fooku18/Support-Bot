@@ -12,6 +12,7 @@ import {
 } from '../../integrations/tools/service-catalog.js';
 import type { ServiceToolHandlers } from '../../integrations/tools/runtime-client.js';
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
+import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
 
 /** Reuse typed service contracts, never the broker's execution/state machine.
  * Credential-owning transports stay behind trusted closures. Search requiring
@@ -44,7 +45,7 @@ export function createReadServiceTools(options: {
     'slack_get_user',
     'slack_lookup_user_by_email',
     'web_fetch',
-    'optimizely_lookup',
+    ...Object.values(OPTIMIZELY_TOOLS),
     ...(options.catalog.slackMessages ? ['slack_read_message'] : []),
     ...(options.catalog.slackSearch ? ['slack_search_messages'] : []),
   ]);

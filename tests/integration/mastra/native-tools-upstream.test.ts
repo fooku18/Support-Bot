@@ -31,6 +31,7 @@ const credentials: ToolCredentials = {
   datadog: 'datadog-synthetic-0006',
   cloudflare: 'cloudflare-synthetic-0007',
   slack: 'xoxb-synthetic-0008',
+  optimizely: '2:optimizely-synthetic-0009',
 };
 
 async function upstream() {
