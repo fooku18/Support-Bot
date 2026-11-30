@@ -9,15 +9,15 @@
  * PUBLISH_IMAGES is a JSON list of `{key, image, tags, existing}`: `tags` are
  * the metadata action's newline-separated tags, `existing` the digest
  * `lookup` found (empty when the image was built in this run). GitHub's
- * GITHUB_SHA, GITHUB_REF, GITHUB_REF_TYPE, GITHUB_REF_NAME, GITHUB_OUTPUT
+ * GITHUB_SHA, GITHUB_REF, GITHUB_OUTPUT
  * and GITHUB_STEP_SUMMARY complete the settings.
  *
  * Both or neither: `publish` runs only after both images passed their
  * qualification; it checks both revision labels and every tag before it
  * pushes anything, pushes and verifies both `sha-<commit>` tags, and only
- * then moves any other tag (`main`, release tags). A failure part-way can
+ * then moves `main`. A failure part-way can
  * leave one `sha-` tag that nothing follows; a re-run reuses it. Outside
- * `main` and release tags only `sha-` tags are allowed.
+ * `main` only `sha-` tags are allowed; there are no release tags.
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -83,29 +83,25 @@ export function lookup(images, { sha, run = runDocker, output = () => {} }) {
 }
 
 /** The metadata action's tags, refused unless this ref may move each of them. */
-export function checkedTags(image, tags, { sha, ref, refType }) {
+export function checkedTags(image, tags, { sha, ref }) {
   const list = tags
     .split('\n')
     .map((tag) => tag.trim())
     .filter(Boolean);
   const own = shaRef(image, sha);
   if (!list.includes(own)) throw new Error(`${image}: the tags lack ${own}`);
-  const release = refType === 'tag' && /^refs\/tags\/v/.test(ref);
   for (const tag of list) {
     if (tag === own) continue;
     if (!tag.startsWith(`${image}:`)) throw new Error(`${tag}: not a tag of ${image}`);
     const name = tag.slice(image.length + 1);
-    const allowed =
-      (ref === 'refs/heads/main' && name === 'main') ||
-      (release && (name === 'latest' || /^\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$/.test(name)));
-    if (!allowed) throw new Error(`${tag}: a run for ${ref} publishes only sha- tags`);
+    if (!(ref === 'refs/heads/main' && name === 'main'))
+      throw new Error(`${tag}: a run for ${ref} publishes only sha- tags`);
   }
   return list;
 }
 
 /** The runtime's digest-pinned base reference, as the summary has always shown it. */
-function baseRef(image, digest, { ref, refType, refName }) {
-  if (refType === 'tag' && refName.startsWith('v')) return `${image}:${refName.slice(1)}@${digest}`;
+function baseRef(image, digest, { ref }) {
   if (ref === 'refs/heads/main') return `${image}:main@${digest}`;
   return `${image}@${digest}`;
 }
@@ -200,8 +196,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const context = {
       sha: env.GITHUB_SHA,
       ref: env.GITHUB_REF ?? '',
-      refType: env.GITHUB_REF_TYPE ?? '',
-      refName: env.GITHUB_REF_NAME ?? '',
       output: githubOutput(env.GITHUB_OUTPUT),
     };
     const command = process.argv[2];

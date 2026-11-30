@@ -60,8 +60,8 @@ const labelled = (): Record<string, string> => ({
 });
 const tags = (image: string, ...more: string[]) =>
   [shaRef(image, SHA), ...more.map((tag) => `${image}:${tag}`)].join('\n');
-const main = { sha: SHA, ref: 'refs/heads/main', refType: 'branch', refName: 'main' };
-const branch = { sha: SHA, ref: 'refs/heads/feat/x', refType: 'branch', refName: 'feat/x' };
+const main = { sha: SHA, ref: 'refs/heads/main' };
+const branch = { sha: SHA, ref: 'refs/heads/feat/x' };
 
 function pair(existing: { runtime?: string; sandbox?: string } = {}, extra: string[] = ['main']) {
   return [
@@ -200,11 +200,12 @@ describe('publish', () => {
 });
 
 describe('checkedTags', () => {
-  it('allows release tags only for a v tag and requires the sha- tag', () => {
-    const release = { sha: SHA, ref: 'refs/tags/v1.2.3', refType: 'tag', refName: 'v1.2.3' };
-    expect(
-      checkedTags(RUNTIME, tags(RUNTIME, '1.2.3', '1.2', '1', 'latest'), release),
-    ).toHaveLength(5);
+  it('has no release tags: a tag ref publishes only sha- tags; main needs the sha- tag', () => {
+    const tag = { sha: SHA, ref: 'refs/tags/v1.2.3' };
+    expect(checkedTags(RUNTIME, tags(RUNTIME), tag)).toHaveLength(1);
+    for (const name of ['1.2.3', '1.2', '1', 'latest'])
+      expect(() => checkedTags(RUNTIME, tags(RUNTIME, name), tag)).toThrow(/only sha- tags/);
+    expect(checkedTags(RUNTIME, tags(RUNTIME, 'main'), main)).toHaveLength(2);
     expect(() => checkedTags(RUNTIME, tags(RUNTIME, 'latest'), main)).toThrow(/only sha- tags/);
     expect(() => checkedTags(RUNTIME, `${RUNTIME}:main`, main)).toThrow(/the tags lack/);
     expect(() =>
@@ -216,7 +217,10 @@ describe('checkedTags', () => {
 describe('the publish workflow', () => {
   const file = path.join(REPO_ROOT, '.github/workflows/publish-runtime-image.yml');
   const workflow = parse(readFileSync(file, 'utf8')) as {
-    on: { push: { paths: string[] }; workflow_dispatch: unknown };
+    on: {
+      push: { paths: string[]; branches?: string[]; tags?: string[] };
+      workflow_dispatch: unknown;
+    };
     env: Record<string, string>;
     jobs: Record<
       string,
@@ -252,6 +256,9 @@ describe('the publish workflow', () => {
 
   it('runs on dispatch and on changes to either image', () => {
     expect(workflow.on).toHaveProperty('workflow_dispatch');
+    // No release tags (handover section 2): only main pushes and dispatches.
+    expect(workflow.on.push).toEqual(expect.objectContaining({ branches: ['main'] }));
+    expect(workflow.on.push).not.toHaveProperty('tags');
     expect(workflow.on.push.paths).toEqual(
       expect.arrayContaining([
         'apps/**',

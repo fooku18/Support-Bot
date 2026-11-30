@@ -6,7 +6,6 @@ name: Publish runtime image
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
     paths:
       - .github/workflows/publish-runtime-image.yml
       - .dockerignore
@@ -63,13 +62,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          flavor: latest=auto
+          flavor: latest=false
           tags: |
             type=sha,format=long
             type=raw,value=main,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
           labels: |
             org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
             org.opencontainers.image.revision=${{ github.sha }}
@@ -81,13 +77,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.SANDBOX_IMAGE }}
-          flavor: latest=auto
+          flavor: latest=false
           tags: |
             type=sha,format=long
             type=raw,value=main,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
           labels: |
             org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
             org.opencontainers.image.revision=${{ github.sha }}
