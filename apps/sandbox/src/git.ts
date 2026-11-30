@@ -2,6 +2,12 @@ import { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { spawnIdentity, type RunAs } from './identity.js';
 
+/**
+ * Bytes of stdout the daemon keeps from one git call (`ls-files` of a tree at
+ * the upload bound is a few MiB); git is stopped beyond it, not buffered.
+ */
+const MAX_STDOUT_BYTES = 64 * 1024 ** 2;
+
 export class GitError extends Error {
   constructor(message: string) {
     super(message);
@@ -47,7 +53,11 @@ export function writeChunk(stdin: Writable, chunk: Buffer | string): Promise<voi
  * so git's ownership check passes), with a fixed environment that ignores
  * the system and global configuration a command may have changed.
  */
-export function gitRunner(runAs: RunAs, base: { path: string; home: string }): Git {
+export function gitRunner(
+  runAs: RunAs,
+  base: { path: string; home: string; maxStdoutBytes?: number },
+): Git {
+  const maxStdout = base.maxStdoutBytes ?? MAX_STDOUT_BYTES;
   const start = (
     args: readonly string[],
     options: GitOptions,
@@ -70,9 +80,16 @@ export function gitRunner(runAs: RunAs, base: { path: string; home: string }): G
       });
       const out: Buffer[] = [];
       const err: Buffer[] = [];
+      let outBytes = 0;
       let errBytes = 0;
       let writeError: unknown = null;
-      child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+      let overflow = false;
+      child.stdout.on('data', (chunk: Buffer) => {
+        outBytes += chunk.length;
+        if (outBytes <= maxStdout) return void out.push(chunk);
+        if (!overflow) child.kill('SIGKILL');
+        overflow = true;
+      });
       child.stderr.on('data', (chunk: Buffer) => {
         if (errBytes < 64 * 1024) err.push(chunk);
         errBytes += chunk.length;
@@ -87,6 +104,9 @@ export function gitRunner(runAs: RunAs, base: { path: string; home: string }): G
         },
       );
       child.on('close', (code) => {
+        if (overflow) {
+          return reject(new GitError(`git ${args[0] ?? ''} wrote more than ${maxStdout} bytes`));
+        }
         if (code === 0 && writeError === null) return resolve(Buffer.concat(out));
         const message = Buffer.concat(err).toString('utf8').trim().slice(0, 2000);
         if (writeError !== null && message === '') return reject(writeError);

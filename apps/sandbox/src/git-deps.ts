@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { RequestError } from './errors.js';
+import { lstatIfPresent, readdirIfPresent } from './files.js';
 import type { Git } from './git.js';
 import { ownPath, type RunAs } from './identity.js';
 import type { Layout } from './layout.js';
@@ -50,14 +51,6 @@ function spellings(dep: Dependency): string[] {
   ];
 }
 
-function lstatOrNull(target: string): fs.Stats | null {
-  try {
-    return fs.lstatSync(target);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Git dependencies the repositories' tooling clones (decision 68): each
  * arrives as a `git bundle`, is unpacked with `git clone --bare` (so no
@@ -76,18 +69,16 @@ export class GitDependencies {
     return path.join(this.deps.layout.gitDeps, dep.host, `${dep.path}.git`);
   }
 
-  /** The provided repositories, from the directory tree (sorted). */
+  /**
+   * The provided repositories, from the directory tree (sorted). A
+   * directory that can't be read throws: a configuration without its
+   * repositories would send their URLs to the network.
+   */
   list(): Dependency[] {
     const found: Dependency[] = [];
     const walk = (host: string, relative: string[], depth: number) => {
       const dir = path.join(this.deps.layout.gitDeps, host, ...relative);
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
+      for (const entry of readdirIfPresent(dir)) {
         if (!entry.isDirectory() || !SEGMENT_RE.test(entry.name)) continue;
         if (entry.name.endsWith('.git')) {
           found.push({ host, path: [...relative, entry.name.slice(0, -4)].join('/') });
@@ -96,13 +87,7 @@ export class GitDependencies {
         }
       }
     };
-    let hosts: fs.Dirent[];
-    try {
-      hosts = fs.readdirSync(this.deps.layout.gitDeps, { withFileTypes: true });
-    } catch {
-      hosts = [];
-    }
-    for (const host of hosts) {
+    for (const host of readdirIfPresent(this.deps.layout.gitDeps)) {
       if (host.isDirectory() && HOST_RE.test(host.name)) walk(host.name, [], 1);
     }
     return found
@@ -139,7 +124,7 @@ export class GitDependencies {
     let current = this.deps.layout.gitDeps;
     for (const part of [dep.host, ...dep.path.split('/').slice(0, -1)]) {
       current = path.join(current, part);
-      const stat = lstatOrNull(current);
+      const stat = lstatIfPresent(current);
       if (stat === null) {
         fs.mkdirSync(current, { mode: 0o755 });
         ownPath(current, this.deps.runAs);
@@ -178,7 +163,7 @@ export class GitDependencies {
         await git.run(['clone', '--bare', '--quiet', bundle, incoming], { cwd: parent });
         // The bundle's path is the clone's origin; nothing points back at it.
         await git.run(['remote', 'remove', 'origin'], { cwd: incoming });
-        const old = lstatOrNull(final);
+        const old = lstatIfPresent(final);
         const aside = path.join(parent, `.old-${randomBytes(6).toString('hex')}.git`);
         if (old?.isDirectory() === true) fs.renameSync(final, aside);
         else if (old !== null) fs.rmSync(final, { force: true });

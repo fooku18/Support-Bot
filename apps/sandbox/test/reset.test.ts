@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Daemon } from '../src/daemon.js';
 import { asideRoots, nodeResetFs, type ResetFs, type ResetRecord } from '../src/docker/reset.js';
 import { DockerResetFailedError } from '../src/docker/store.js';
@@ -429,5 +429,29 @@ describe('kills and the delete', () => {
     expect((await workspace(daemon)).dockerReset).toBeNull();
     writeTree(path.join(h.root, 'src'), { 'a.txt': 'a' });
     expect((await upload(daemon, 'docker.aside-x', path.join(h.root, 'src'))).status).toBe(400);
+  });
+
+  it('a reset record that exists but cannot be read fails the start, never resets or is forgotten', async () => {
+    const h = harness();
+    await initializedRoot(h);
+    const record = recordFile(h);
+    fs.writeFileSync(record, '{}');
+    const read = fs.readFileSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((
+      target: fs.PathOrFileDescriptor,
+      options: { encoding: BufferEncoding },
+    ) => {
+      if (target === record) {
+        throw Object.assign(new Error(`EIO: i/o error, open '${record}'`), { code: 'EIO' });
+      }
+      return read(target, options);
+    }) as typeof fs.readFileSync);
+    try {
+      await expect(h.start()).rejects.toThrow(/EIO/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(count(h, 'docker-reset-requested')).toBe(0);
+    expect(fs.readFileSync(record, 'utf8')).toBe('{}');
   });
 });

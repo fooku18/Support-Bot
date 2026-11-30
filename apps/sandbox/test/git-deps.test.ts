@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { gitRunner } from '../src/git.js';
 import { GIT_BUNDLE_MEDIA_TYPE, type GitDependencyResult } from '../src/protocol.js';
 import { call, cleanupHarnesses, finalLine, harness, rawStatus, run } from './helpers.js';
 
@@ -177,5 +178,52 @@ describe('git dependencies', () => {
       ).status,
     ).toBe(415);
     expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
+  });
+
+  it('fail instead of dropping a provided repository whose directory cannot be read', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const route = (repo: string) => `/v1/git-deps/gitlab.example.com/group/${repo}`;
+    const put = (repo: string) =>
+      call(daemon, 'PUT', route(repo), {
+        raw: bundle(h.root, repo, `${repo}\n`),
+        type: GIT_BUNDLE_MEDIA_TYPE,
+      });
+    expect(finalLine(await put('api')).result).toBeDefined();
+    const gitconfig = path.join(h.workspace, '.git-deps', 'gitconfig');
+    const before = fs.readFileSync(gitconfig, 'utf8');
+    const group = path.join(h.workspace, '.git-deps', 'gitlab.example.com', 'group');
+    const readdir = fs.readdirSync;
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((target, options) => {
+      if (target === group) {
+        throw Object.assign(new Error(`EIO: i/o error, scandir '${group}'`), { code: 'EIO' });
+      }
+      return readdir(target, options as { withFileTypes: true });
+    }) as typeof fs.readdirSync);
+    const reply = await put('web');
+    vi.restoreAllMocks();
+    expect(finalLine(reply).error?.message).toMatch(/EIO/);
+    // The configuration still rewrites the repository it could not list.
+    expect(fs.readFileSync(gitconfig, 'utf8')).toBe(before);
+    expect(before).toContain('git@gitlab.example.com:group/api.git');
+  });
+
+  it('stop git and fail when it writes more than the output bound', async () => {
+    const h = harness();
+    const repo = path.join(h.root, 'many');
+    fs.mkdirSync(repo);
+    git(repo, 'init', '--quiet', '--initial-branch=main');
+    for (let i = 0; i < 50; i += 1) fs.writeFileSync(path.join(repo, `file-${i}.txt`), 'x');
+    const bounded = gitRunner(null, {
+      path: process.env.PATH ?? '',
+      home: h.root,
+      maxStdoutBytes: 64,
+    });
+    await expect(bounded.run(['ls-files', '--others', '-z'], { cwd: repo })).rejects.toThrow(
+      'git ls-files wrote more than 64 bytes',
+    );
+    const enough = gitRunner(null, { path: process.env.PATH ?? '', home: h.root });
+    const out = await enough.run(['ls-files', '--others', '-z'], { cwd: repo });
+    expect(out.toString('utf8').split('\0').filter(Boolean)).toHaveLength(50);
   });
 });

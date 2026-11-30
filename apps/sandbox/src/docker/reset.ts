@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { absentError } from '../files.js';
 import { errorMessage, type Logger } from '../log.js';
 import type { DockerResetPhase } from '../protocol.js';
 
@@ -70,16 +71,19 @@ export function asideRoots(root: string): string[] {
 }
 
 /**
- * Reads the record. A record that can't be read (or names a path that is no
- * aside root) still means a reset was in flight: it becomes a `requested`
- * one with a new aside path.
+ * Reads the record; null when there is none. A record that can't be parsed
+ * (or names a path that is no aside root) still means a reset was in
+ * flight: it becomes a `requested` one with a new aside path. A record file
+ * that exists but can't be read (`EIO`: a broken mount) throws, so the start
+ * fails instead of resetting or forgetting the reset.
  */
 export function readRecord(file: string, root: string, log: Logger): ResetRecord | null {
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
+  } catch (err) {
+    if (absentError(err)) return null;
+    throw err;
   }
   try {
     const raw = JSON.parse(text) as Partial<ResetRecord>;

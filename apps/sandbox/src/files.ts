@@ -22,6 +22,19 @@ export function lstatIfPresent(target: string): fs.Stats | null {
 }
 
 /**
+ * The directory's entries; empty only when it does not exist (any other
+ * failure throws).
+ */
+export function readdirIfPresent(dir: string): fs.Dirent[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (absentError(err)) return [];
+    throw err;
+  }
+}
+
+/**
  * Gives the event loop a turn after every `sliceMs` of synchronous work, so
  * a long loop of synchronous file system calls (or of cache hits, which
  * resolve without I/O) never keeps a timer, such as a request's deadline,

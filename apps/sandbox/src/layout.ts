@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { lstatIfPresent } from './files.js';
 import { ownPath, type RunAs } from './identity.js';
 
 /**
@@ -74,12 +75,7 @@ export type PreviousStop = 'new' | 'clean' | 'unclean';
  * never writes through a link a command planted), optionally emptied.
  */
 export function realDirectory(dir: string, runAs: RunAs, options: { empty?: boolean } = {}): void {
-  let stat: fs.Stats | null;
-  try {
-    stat = fs.lstatSync(dir);
-  } catch {
-    stat = null;
-  }
+  let stat = lstatIfPresent(dir);
   if (stat !== null && (!stat.isDirectory() || options.empty === true)) {
     fs.rmSync(dir, { recursive: true, force: true });
     stat = null;
