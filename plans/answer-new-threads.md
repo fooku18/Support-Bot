@@ -23,8 +23,9 @@ never started stay quiet.
 - **Setting:** `newThreads` next to `autoReplies` in the channel settings
   (Slack `!config` editor, channel API `PUT …/replies`), stored as a row in
   `channel_new_threads`, compiled into `toolAssignments[].newThreads`,
-  audited as `channel.newThreads`. No admin page toggle, as for
-  `autoReplies`.
+  audited as `channel.newThreads`. The admin channel page has a form with
+  both checkboxes (added on request after the first merge; `autoReplies` had
+  no page toggle before).
 - **Adapter:** the `message` handler treats an unmentioned top-level
   message (no `thread_ts` or `thread_ts == ts`; plain, `file_share` or
   `bot_message`) that passes the mention identity checks as a new request
@@ -53,12 +54,13 @@ never started stay quiet.
   one stored test sender refuses the whole configuration document in the
   agent and the adapter and breaks the Workspaces page. Staging has none.
 - **Not done (YAGNI):** a decider gate for new threads, per-channel bot
-  lists, an admin page toggle.
+  lists.
 
 ## Work
 
 - [x] Agent: `newThreads` channel setting, admission check, sender channel list
 - [x] Admin: storage, compile, audit, channel API, `!config` editor, sender form
+- [x] Admin channel page: "Answers without a mention" form for both settings
 - [x] Adapter: top-level message intake, silent refusals, sender channel list
 - [x] Live harness: sender channel list
 - [x] Docs: channel commands, thread replies, live-test setup
@@ -82,6 +84,10 @@ to be less than 1000`) while an image build loaded the machine; it passed
   trusted sender, no mention): with the setting on, a top-level question got
   the answer in its thread after 29 s; with it off, another got no reply
   within 60 s. Earlier stub runs on `2babf05` behaved the same.
+
+- Admin page form (follow-up PR): T0 green, admin tests (152) and T1/T2
+  pass in the Linux container. T3 to T5 not run: the change is an admin page
+  form over the existing channel settings write, covered by `app.test.ts`.
 
 ## Rollout
 

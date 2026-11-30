@@ -37,8 +37,9 @@ messages can disappear on reload or fail to arrive; invoke the command again.
 Opening the button creates a private editor valid for 60 minutes. Canceling
 or opening changes no settings.
 
-The editor writes the same model and system-prompt assignments as the admin
-page, plus two checkboxes under **Answers without a mention**.
+The editor writes the same settings as the channel page of the admin UI: the
+model and system-prompt assignments, plus two checkboxes under **Answers
+without a mention**.
 **Automatic thread replies**: after the bot is mentioned in a thread it
 responds to clear follow-ups there without a new mention. Off stops it in
 every thread of the channel, including joined ones; mentions always work.
@@ -55,7 +56,7 @@ Admin forms, API clients and Slack editors use a fingerprint of the channel's
 own overrides. A concurrent channel edit makes an older editor conflict;
 reopen it. A workspace-default change does not stale an inherited draft.
 API clients read the fingerprint from the channel `/tools` response and
-include `fingerprint` with every channel `/model` or `/prompt` PUT. An omitted
+include `fingerprint` with every channel `/model`, `/prompt` or `/replies` PUT. An omitted
 fingerprint is refused; single-field writes preserve the other field.
 
 The save commits before the modal success acknowledgement. A timeout can mean

@@ -1293,6 +1293,28 @@ describe('admin app', () => {
       expect(channelPage).toContain('&quot;modelKey&quot;: &quot;sonnet&quot;');
       expect(channelPage).not.toContain('maxToolCalls');
       expect(channelPage).toContain('GitLab (renamed)');
+      expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
+      await form(
+        '/workspaces/T0TEAM1/channels/C0GENERAL/replies',
+        {
+          csrf,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          newThreads: 'on',
+        },
+        cookie,
+      );
+      expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        autoReplies: false,
+        newThreads: true,
+      });
+      expect(
+        (await store.currentDocument())?.toolAssignments.find(
+          (row) => row.channelId === 'C0GENERAL',
+        ),
+      ).toMatchObject({ autoReplies: false, newThreads: true });
+      const repliesPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
+      expect(repliesPage).toContain('Answers without a mention saved');
+      expect(repliesPage).toMatch(/name="autoReplies"\s+\/>[\s\S]*name="newThreads"\s+checked/);
       expectNoSecret(channelPage);
       expect(channelPage).toContain('No channel prompt');
 

@@ -1162,6 +1162,25 @@ export function channelToolsPage(
         <div>${modelPanel(context, `${base}/model`, view.model, 'channel')}</div>
         <div>${promptPanel(context, `${base}/prompt`, view.prompt, 'channel')}</div>
       </div>
+      <form class="card" method="post" action="${base}/replies" id="replies">
+        <div class="card-h">
+          <h2>${icon('bot')}Answers without a mention</h2>
+          <p>Mentions always work. Both settings apply to later messages.</p>
+        </div>
+        <div class="card-b stack">
+          <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
+          ${csrfField(context.csrf)}
+          <label
+            ><input type="checkbox" name="autoReplies" ${view.autoReplies ? 'checked' : ''} />
+            Automatic thread replies: after a mention, answer clear follow-ups in that thread</label
+          >
+          <label
+            ><input type="checkbox" name="newThreads" ${view.newThreads ? 'checked' : ''} /> Answer
+            every new thread: each new top-level message starts an answer</label
+          >
+        </div>
+        <div class="card-f"><button type="submit">${icon('save')}Save</button></div>
+      </form>
       <section class="card">
         <div class="card-h"><h2>${icon('shield')}What the agent enforces</h2></div>
         <div class="card-b">
