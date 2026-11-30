@@ -4,13 +4,33 @@ GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/s
 
 The workflow qualifies both images before it publishes either: the runtime smoke test and the sandbox contract test under runc and gVisor. It publishes both or neither. Both carry the same `sha-<full-commit>` tag and the same `org.opencontainers.image.revision` label. An image already published for the commit is reused, each image on its own. Pin the two images by digest to builds of the same commit: the publish job's summary lists both pinned references (`image@sha256:…`). The runtime image reports its commit to `sandbox-check` as `SUPPORT_AGENT_REVISION`.
 
-On `main`, a separate promote job then moves both `main` tags to the pair the publish job pushed and verified:
+On `main`, a separate promote job then records the pair and moves both `main` tags to it.
+
+**Consumers pin both images by digest.** The deployment pins builds of one commit and its `pins:check` compares the two revision labels. To find the current `main` pair, read the promotion record; never deploy the `main` tags themselves.
+
+**The promotion record** is the single source of the current `main` pair. It is the tag `main-pair` in the runtime repository: an OCI image index that references the runtime manifest and carries three annotations:
+
+| Annotation                                     | Value                                         |
+| ---------------------------------------------- | --------------------------------------------- |
+| `org.opencontainers.image.revision`            | The full commit of the pair                   |
+| `io.github.fooku18.support-bot.runtime.digest` | The runtime manifest's `sha256:` digest       |
+| `io.github.fooku18.support-bot.sandbox.digest` | The sandbox image manifest's `sha256:` digest |
+
+GHCR cannot update two repositories in one write, but the record is one tag in one repository, so a reader sees either the previous pair or the new one. Read it with:
+
+```sh
+docker buildx imagetools inspect ghcr.io/fooku18/support-bot:main-pair --raw | jq .annotations
+```
+
+Then pin `ghcr.io/fooku18/support-bot@<runtime digest>` and `ghcr.io/fooku18/support-bot-sandbox@<sandbox digest>`. Both digests are also that commit's `sha-<full-commit>` tags.
+
+The promote job works in this order:
 
 - **Serialized:** every `main` promotion shares one concurrency group. A promotion waits for the running one and never cancels it. GitHub keeps one waiting job per group, so a newer promotion replaces a waiting older one and `main` goes straight to the newer commit. The replaced run's `sha-` pair stays published.
-- **Forward only:** the job reads the revision label behind each `main` tag. It moves both tags only when the commit is that revision or descends from it (`git merge-base --is-ancestor`). If either tag already holds a newer commit, it moves neither and says so in its summary.
-- **Checked:** each move is retried up to three times. Afterwards, both `main` tags must hold the verified digests with the same revision label.
-
-GHCR cannot update two repositories in one write. If the second move still fails, the two `main` tags hold different commits until the next `main` promotion. The job then fails and its summary names what each `main` tag holds and the consistent `sha-` pair. That residual is why consumers pin by digest and never deploy the `main` tags: a `sha-` pair is always consistent.
+- **Forward only:** the record moves only to its own commit or to one that descends from it (`git merge-base --is-ancestor`). Otherwise nothing moves and the summary says so.
+- **Record first:** the job writes the record after both `sha-` tags are verified and before any `main` tag moves. If the write fails after three attempts, no `main` tag moves and the job fails.
+- **Tags follow:** each `main` tag then moves to the record's digest, retried up to three times. Afterwards, both must hold those digests with the record's revision label.
+- **Compensated:** if the second `main` tag cannot move, the job moves the first back to the digest it held before, so both `main` tags name the previous pair while the record already names the new one. The job then fails and its summary names the record and what each `main` tag holds. If moving back fails too, the summary says which tag points where. A re-run of the job or the next promotion moves both tags to the pair the record names.
 
 After a successful run, copy the `FROM` line from the publish job's summary into your downstream deployment Dockerfile if you build a wrapper image. The digest pins the exact single-platform manifest that passed the runtime smoke test.
 
@@ -18,7 +38,7 @@ After a successful run, copy the `FROM` line from the publish job's summary into
 FROM ghcr.io/fooku18/support-bot:sha-<full-commit>@sha256:<digest>
 ```
 
-Each package publishes a `sha-<full-commit>` tag on every build and a `main` tag for default-branch publishes; there are no release or `latest` tags. For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
+Each package publishes a `sha-<full-commit>` tag on every build and a `main` tag for default-branch publishes; the runtime package also holds the `main-pair` record. There are no release or `latest` tags. For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
 
 Use the published image (or a downstream wrapper image built from it) as the container image for each workload. Keep the image entrypoint and select each process with the container's `args`.
 

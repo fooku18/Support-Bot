@@ -5,7 +5,7 @@
  *
  *   node scripts/publish-images.mjs lookup    reuse an existing sha- build, per image
  *   node scripts/publish-images.mjs publish   push and verify both sha- tags
- *   node scripts/publish-images.mjs promote   move both main tags to the verified pair
+ *   node scripts/publish-images.mjs promote   record the pair, then move both main tags to it
  *
  * PUBLISH_IMAGES is a JSON list of `{key, image, existing}` for `publish`
  * (`existing` is the digest `lookup` found, empty when the image was built
@@ -20,12 +20,17 @@
  * tags.
  *
  * `promote` runs only for `main`, after `publish`, serialized across commits
- * by the workflow. It moves `main` forward only: when either `main` tag
- * already holds a commit this one does not descend from, it moves neither.
- * Two registry repositories cannot change atomically, so a failure between
- * the two moves (after bounded retries) leaves the `main` tags on different
- * commits; the job then fails and names the pair. The `sha-` pair is always
- * consistent, which is why consumers pin by digest.
+ * by the workflow. Two registry repositories cannot change atomically, so
+ * the authority for "the current main pair" is one record in one
+ * repository: the tag `<runtime image>:main-pair`, an image index of the
+ * runtime manifest whose annotations name the commit
+ * (`org.opencontainers.image.revision`) and both digests
+ * (`io.github.fooku18.support-bot.<key>.digest`). One tag write replaces
+ * it, so a reader sees the old pair or the new one. It moves forward only:
+ * to its own commit or one that descends from it. The `main` tags follow
+ * the record; if the second cannot move, the first moves back to the digest
+ * it held, so both tags name the previous pair until a re-run or the next
+ * promotion. The job then fails and names the record and both tags.
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -35,6 +40,9 @@ const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const COMMIT_RE = /^[0-9a-f]{40}$/;
 const REVISION_LABEL = 'org.opencontainers.image.revision';
 const MAIN_REF = 'refs/heads/main';
+/** The promotion record's tag in the runtime repository and its annotation namespace. */
+const RECORD_TAG = 'main-pair';
+const RECORD_NAMESPACE = 'io.github.fooku18.support-bot';
 const MOVE_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5000;
 
@@ -201,40 +209,148 @@ function isAncestor(ancestor, descendant, git) {
   );
 }
 
-function describeState(item, state) {
-  if (state instanceof Error) return `\`${item.image}:main\`: unknown (${state.message})`;
-  if (!state) return `\`${item.image}:main\`: no tag`;
-  return `\`${item.image}:main\` → commit \`${state.revision || '(none)'}\` (\`${item.image}@${state.digest}\`)`;
+/** The annotation that names one image's digest in the promotion record. */
+export function recordKey(key) {
+  return `${RECORD_NAMESPACE}.${key}.digest`;
 }
 
-function mismatch(plan, sha, run, reason) {
-  const states = plan.map((item) => {
-    try {
-      return describeState(item, mainState(item.image, run));
-    } catch (error) {
-      return describeState(item, error instanceof Error ? error : new Error(String(error)));
-    }
-  });
+/**
+ * The promotion record `<runtime image>:main-pair`: `{digest, revision,
+ * pair}` with `pair` mapping each image key to its digest, or null before
+ * the first promotion. A record without a commit or a digest per image
+ * fails: nothing moves until an operator repairs it.
+ */
+function readRecord(plan, home, run) {
+  const ref = `${home.image}:${RECORD_TAG}`;
+  const digest = tagDigest(ref, run);
+  if (!digest) return null;
+  const index = JSON.parse(
+    ok(run, ['buildx', 'imagetools', 'inspect', `${home.image}@${digest}`, '--raw']),
+  );
+  const annotations = index?.annotations ?? {};
+  const revision = annotations[REVISION_LABEL];
+  if (typeof revision !== 'string' || !COMMIT_RE.test(revision))
+    throw new Error(`${ref}: the ${REVISION_LABEL} annotation is not a commit`);
+  const pair = {};
+  for (const item of plan) {
+    const value = annotations[recordKey(item.key)];
+    if (typeof value !== 'string' || !DIGEST_RE.test(value))
+      throw new Error(`${ref}: the ${recordKey(item.key)} annotation is not a digest`);
+    pair[item.key] = value;
+  }
+  return { digest, revision, pair };
+}
+
+/** Runs one registry write up to MOVE_ATTEMPTS times; returns '' or the last failure. */
+function retried(run, args, sleep) {
+  let failure = '';
+  for (let attempt = 1; attempt <= MOVE_ATTEMPTS; attempt += 1) {
+    const result = run(args);
+    failure = result.status === 0 ? '' : result.stderr.trim() || `exit ${result.status}`;
+    if (!failure) break;
+    if (attempt < MOVE_ATTEMPTS) sleep(RETRY_DELAY_MS * attempt);
+  }
+  return failure;
+}
+
+/**
+ * Writes the record with one tag write: an image index of the runtime
+ * manifest whose annotations name the commit and both digests.
+ */
+function writeRecord(plan, home, target, run, sleep) {
+  const annotations = [
+    `${REVISION_LABEL}=${target.revision}`,
+    ...plan.map((item) => `${recordKey(item.key)}=${target.pair[item.key]}`),
+  ];
+  return retried(
+    run,
+    [
+      'buildx',
+      'imagetools',
+      'create',
+      ...annotations.flatMap((value) => ['--annotation', `index:${value}`]),
+      '-t',
+      `${home.image}:${RECORD_TAG}`,
+      `${home.image}@${target.pair[home.key]}`,
+    ],
+    sleep,
+  );
+}
+
+function moveTag(item, digest, run, sleep) {
+  return retried(
+    run,
+    [
+      'buildx',
+      'imagetools',
+      'create',
+      '--prefer-index=false',
+      '-t',
+      item.tag,
+      `${item.image}@${digest}`,
+    ],
+    sleep,
+  );
+}
+
+function describeState(item, state) {
+  if (state instanceof Error) return `\`${item.tag}\`: unknown (${state.message})`;
+  if (!state) return `\`${item.tag}\`: no tag`;
+  return `\`${item.tag}\` → commit \`${state.revision || '(none)'}\` (\`${item.image}@${state.digest}\`)`;
+}
+
+/** The value `read` returns, or the error it throws. */
+function attempted(read) {
+  try {
+    return read();
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
+function describeRecord(plan, home, record) {
+  const ref = `\`${home.image}:${RECORD_TAG}\``;
+  if (record instanceof Error) return [`The promotion record ${ref} is unknown: ${record.message}`];
+  if (!record) return [`There is no promotion record ${ref} yet.`];
+  return [
+    `The promotion record ${ref} is authoritative. It names commit \`${record.revision}\`:`,
+    '',
+    ...plan.map((item) => `- \`${item.image}@${record.pair[item.key]}\``),
+  ];
+}
+
+/** The failure summary: the reason, then what the record and each `main` tag hold now. */
+function failed(plan, home, run, reason) {
+  const record = attempted(() => readRecord(plan, home, run));
   return [
     '### `main` promotion failed',
     '',
     reason,
     '',
-    ...states.map((line) => `- ${line}`),
+    ...describeRecord(plan, home, record),
     '',
-    `Consumers must pin by digest. The \`sha-\` pair of \`${sha}\` is consistent:`,
+    'The `main` tags hold:',
     '',
-    ...plan.map((item) => `- \`${item.image}@${item.digest}\``),
+    ...plan.map(
+      (item) =>
+        `- ${describeState(
+          item,
+          attempted(() => mainState(item.image, run)),
+        )}`,
+    ),
     '',
-    'The next `main` publish moves both `main` tags again.',
+    'Consumers pin by digest and take the current `main` pair from the record. A re-run of this',
+    'job, or the next `main` promotion, moves both `main` tags to the pair the record names.',
     '',
   ].join('\n');
 }
 
 /**
- * Moves both `main` tags to the verified pair, forward only; returns
- * `{ok, summary}`. `ok` is false when a move or its check failed: the job
- * fails, and the summary names what each `main` tag holds.
+ * Promotes a verified pair; returns `{ok, summary}`. First the promotion
+ * record, one atomic write that moves forward only; then both `main` tags
+ * follow it. When the second tag cannot move, the first moves back to the
+ * digest it held before, so the tags stay an (older) pair. `ok` is false
+ * whenever the record or the tags do not end on the target pair.
  */
 export function promote(images, context) {
   const { sha, ref, run = runDocker, git = runGit, sleep = sleepSync } = context;
@@ -245,76 +361,98 @@ export function promote(images, context) {
     const revision = revisionOf(image, digest, run);
     if (revision !== sha)
       throw new Error(`${image}@${digest}: revision label ${revision || '(none)'}`);
-    return { key, image, digest, tag: `${image}:main`, current: mainState(image, run) };
+    return { key, image, digest, tag: `${image}:main` };
   });
+  const home = plan.find((item) => item.key === 'runtime');
+  if (!home) throw new Error('PUBLISH_IMAGES names no runtime image for the promotion record');
 
-  // Forward only: this commit must descend from (or be) what each main tag holds.
-  const newer = [];
-  for (const item of plan) {
-    const revision = item.current?.revision;
-    if (revision === undefined || revision === sha) continue;
-    if (!COMMIT_RE.test(revision))
-      throw new Error(`${item.tag}: revision label ${revision || '(none)'} is not a commit`);
-    if (!isAncestor(revision, sha, git)) newer.push(item);
-  }
-  if (newer.length > 0)
+  // Forward only: the record moves to its own commit or one that descends from it.
+  const record = readRecord(plan, home, run);
+  if (record && record.revision !== sha && !isAncestor(record.revision, sha, git))
     return {
       ok: true,
       summary: [
-        '### `main` tags not moved',
+        '### `main` not moved',
         '',
-        `Commit \`${sha}\` does not descend from the commit \`main\` already holds, so neither \`main\` tag moves:`,
+        `Commit \`${sha}\` does not descend from the commit the promotion record names, so nothing moves.`,
         '',
-        ...newer.map((item) => `- ${describeState(item, item.current)}`),
+        ...describeRecord(plan, home, record),
         '',
         `The \`sha-\` pair of \`${sha}\` is published; pin it by digest.`,
         '',
       ].join('\n'),
     };
+  const target =
+    record?.revision === sha
+      ? { revision: sha, pair: record.pair }
+      : { revision: sha, pair: Object.fromEntries(plan.map((item) => [item.key, item.digest])) };
+  return promoteTo(plan, home, record, target, { run, sleep });
+}
 
-  // Bounded retries per move; the second move never starts unless the first landed.
-  for (const item of plan) {
-    if (item.current?.digest === item.digest) continue;
-    const args = ['buildx', 'imagetools', 'create', '--prefer-index=false', '-t', item.tag];
-    let failure = '';
-    for (let attempt = 1; attempt <= MOVE_ATTEMPTS; attempt += 1) {
-      const result = run([...args, `${item.image}@${item.digest}`]);
-      failure = result.status === 0 ? '' : result.stderr.trim() || `exit ${result.status}`;
-      if (!failure) break;
-      if (attempt < MOVE_ATTEMPTS) sleep(RETRY_DELAY_MS * attempt);
-    }
-    if (failure)
+/** Writes the record unless it already names `target`, then moves both `main` tags to it. */
+function promoteTo(plan, home, record, target, { run, sleep }) {
+  const samePair = (pair) => plan.every((item) => pair?.[item.key] === target.pair[item.key]);
+  // Remembered before anything moves: compensation restores these digests.
+  const before = plan.map((item) => mainState(item.image, run));
+
+  if (record?.revision !== target.revision) {
+    const failure = writeRecord(plan, home, target, run, sleep);
+    const written = failure ? null : attempted(() => readRecord(plan, home, run));
+    if (failure || written?.revision !== target.revision || !samePair(written?.pair))
       return {
         ok: false,
-        summary: mismatch(
+        summary: failed(
           plan,
-          sha,
+          home,
           run,
-          `Moving \`${item.tag}\` failed ${MOVE_ATTEMPTS} times: ${failure}`,
+          failure
+            ? `Writing the promotion record failed ${MOVE_ATTEMPTS} times: ${failure}. No \`main\` tag moved.`
+            : `The promotion record does not name commit \`${target.revision}\` after its write. No \`main\` tag moved.`,
         ),
       };
   }
 
-  // Both main tags must now hold this pair: the same revision and the verified digests.
-  let reason = 'After the moves, the `main` tags do not hold this pair.';
+  // The tags follow the record, one after the other.
+  const moves = plan.filter((item, i) => before[i]?.digest !== target.pair[item.key]);
+  for (const [n, item] of moves.entries()) {
+    const failure = moveTag(item, target.pair[item.key], run, sleep);
+    if (!failure) continue;
+    const reason = [`Moving \`${item.tag}\` failed ${MOVE_ATTEMPTS} times: ${failure}.`];
+    for (const earlier of moves.slice(0, n)) {
+      const was = before[plan.indexOf(earlier)];
+      const undo = was
+        ? moveTag(earlier, was.digest, run, sleep)
+        : 'it had no `main` tag before, and a tag cannot be removed this way';
+      reason.push(
+        undo
+          ? `Moving \`${earlier.tag}\` back failed too: ${undo}. The \`main\` tags disagree; the record is authoritative.`
+          : `\`${earlier.tag}\` moved back to \`${earlier.image}@${was.digest}\`, so both \`main\` tags hold the previous pair again.`,
+      );
+    }
+    return { ok: false, summary: failed(plan, home, run, reason.join(' ')) };
+  }
+
+  // Both main tags must now hold the record's pair with its revision.
+  let reason = 'After the moves, the `main` tags do not hold the pair the record names.';
   let consistent = false;
   try {
     const after = plan.map((item) => mainState(item.image, run));
     consistent = plan.every(
-      (item, i) => after[i]?.digest === item.digest && after[i]?.revision === sha,
+      (item, i) =>
+        after[i]?.digest === target.pair[item.key] && after[i]?.revision === target.revision,
     );
   } catch (error) {
     reason = `Verifying the \`main\` tags failed: ${error instanceof Error ? error.message : String(error)}`;
   }
-  if (!consistent) return { ok: false, summary: mismatch(plan, sha, run, reason) };
+  if (!consistent) return { ok: false, summary: failed(plan, home, run, reason) };
   return {
     ok: true,
     summary: [
-      '### `main` tags',
+      '### `main` promotion',
       '',
-      `Both \`main\` tags hold commit \`${sha}\`:`,
+      `The promotion record \`${home.image}:${RECORD_TAG}\` and both \`main\` tags hold commit \`${target.revision}\`:`,
       '',
-      ...plan.map((item) => `- \`${item.tag}\` = \`${item.image}@${item.digest}\``),
+      ...plan.map((item) => `- \`${item.tag}\` = \`${item.image}@${target.pair[item.key]}\``),
       '',
     ].join('\n'),
   };
@@ -347,7 +485,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     else if (command === 'promote') {
       const result = promote(images, context);
       report(result.summary);
-      if (!result.ok) throw new Error('the main tags may disagree; see the summary');
+      if (!result.ok) throw new Error('the main promotion failed; see the summary');
     } else throw new Error('usage: publish-images.mjs lookup|publish|promote');
   } catch (error) {
     console.error(`publish-images: ${error instanceof Error ? error.message : String(error)}`);

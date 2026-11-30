@@ -614,13 +614,17 @@ A Node HTTP server, PID 1 of the sandbox image:
   - **Same commit:** both images carry the same
     `org.opencontainers.image.revision` label and the same
     `sha-<full commit>` tag.
-  - **`main` tags** (review B1-R1-11): a separate promote job moves both,
-    serialized across commits by one concurrency group, forward only
-    (`git merge-base --is-ancestor` against each tag's revision label),
-    with bounded retries and a check afterwards. Two GHCR repositories
-    cannot change in one write, so a failed second move leaves the `main`
-    tags on different commits until the next promotion; the job fails and
-    names both. The `sha-` pair stays consistent, so consumers pin by digest.
+  - **`main` tags** (reviews B1-R1-11, B1-R2-10): a separate promote job,
+    serialized across commits by one concurrency group. It first writes
+    the promotion record, the runtime repository's tag `main-pair`: an
+    image index of the runtime manifest annotated with the commit and both
+    digests. One tag write, so readers see the old or the new pair; it is
+    the single source of "the current main pair" and moves forward only
+    (`git merge-base --is-ancestor`). A failed record write moves nothing.
+    Both `main` tags then follow it with bounded retries and a check. If
+    the second cannot move, the first moves back to its previous digest,
+    so the tags stay an older pair; the job fails and names the record and
+    both tags. Consumers pin by digest.
 - **Deployment pin:** a deployment script pins both images by digest to
   builds of the same commit. The deployment's pins check compares the two
   revision labels.

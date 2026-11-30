@@ -3,13 +3,14 @@
  * docker, and the publish workflow's shape. Publishing for real is the
  * workflow's dispatch run (docs/sandbox.md).
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 // @ts-expect-error operational JavaScript
-import { lookup, promote, publish, shaRef } from '../../scripts/publish-images.mjs';
+import { lookup, promote, publish, recordKey, shaRef } from '../../scripts/publish-images.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -19,8 +20,8 @@ const NEWER = 'b'.repeat(40);
 const HISTORY = [OLDER, SHA, NEWER];
 const RUNTIME = 'ghcr.io/example/runtime';
 const SANDBOX = 'ghcr.io/example/sandbox';
-const digestOf = (name: string) =>
-  `sha256:${Buffer.from(name).toString('hex').padEnd(64, '0').slice(0, 64)}`;
+const REVISION = 'org.opencontainers.image.revision';
+const digestOf = (name: string) => `sha256:${createHash('sha256').update(name).digest('hex')}`;
 
 interface Fake {
   /** tag → digest */
@@ -29,15 +30,19 @@ interface Fake {
   labels: Record<string, string>;
   /** digest → revision label of the published manifest */
   revisions?: Record<string, string>;
+  /** digest → raw manifest of an image index (the promotion record) */
+  indexes?: Record<string, string>;
   failPush?: string;
   lookupError?: string;
-  /** tag → how many `imagetools create` attempts for it fail */
+  /** tag, or `tag=digest` for one target, → how many `imagetools create` attempts fail */
   failCreate?: Record<string, number>;
 }
 
 function fakeDocker(state: Fake) {
   const calls: string[][] = [];
   const revisions = (state.revisions ??= {});
+  const indexes = (state.indexes ??= {});
+  const failCreate = (state.failCreate ??= {});
   const run = (args: string[]) => {
     calls.push(args);
     const done = (stdout = '') => ({ status: 0, stdout, stderr: '' });
@@ -51,19 +56,36 @@ function fakeDocker(state: Fake) {
     if (args[0] === 'buildx' && args[2] === 'inspect' && args[5] === '{{json .Image}}') {
       const revision = revisions[args[3]!.split('@')[1]!];
       if (revision === undefined) return fail(`ERROR: ${args[3]}: not found`);
-      const config = { config: { Labels: { 'org.opencontainers.image.revision': revision } } };
+      const config = { config: { Labels: { [REVISION]: revision } } };
       return done(JSON.stringify(config));
     }
     if (args[0] === 'buildx' && args[2] === 'inspect' && args[4] === '--raw')
-      return done(JSON.stringify({ schemaVersion: 2, config: {}, layers: [] }));
+      return done(
+        indexes[args[3]!.split('@')[1]!] ??
+          JSON.stringify({ schemaVersion: 2, config: {}, layers: [] }),
+      );
     if (args[0] === 'buildx' && args[2] === 'create') {
-      const tag = args[5]!;
-      const failures = state.failCreate?.[tag] ?? 0;
-      if (failures > 0) {
-        state.failCreate![tag] = failures - 1;
+      const tag = args[args.indexOf('-t') + 1]!;
+      const source = args.at(-1)!.split('@')[1]!;
+      const key = [`${tag}=${source}`, tag].find((k) => (failCreate[k] ?? 0) > 0);
+      if (key) {
+        failCreate[key]! -= 1;
         return fail('ERROR: 502 Bad Gateway');
       }
-      state.registry[tag] = args[6]!.split('@')[1]!;
+      const annotations = args.flatMap((arg, i) =>
+        args[i - 1] === '--annotation' ? [arg.replace(/^index:/, '').split('=')] : [],
+      );
+      if (annotations.length === 0) state.registry[tag] = source;
+      else {
+        const index = JSON.stringify({
+          schemaVersion: 2,
+          mediaType: 'application/vnd.oci.image.index.v1+json',
+          manifests: [{ digest: source }],
+          annotations: Object.fromEntries(annotations),
+        });
+        state.registry[tag] = digestOf(index);
+        indexes[digestOf(index)] = index;
+      }
       return done();
     }
     if (args[0] === 'image' && args[1] === 'inspect')
@@ -110,7 +132,7 @@ function fakeGit() {
 
 const pushes = (calls: string[][]) => calls.filter((c) => c[0] === 'push').map((c) => c.at(-1));
 const moved = (calls: string[][]) =>
-  calls.filter((c) => c[0] === 'buildx' && c[2] === 'create').map((c) => c[5]);
+  calls.filter((c) => c[0] === 'buildx' && c[2] === 'create').map((c) => c[c.indexOf('-t') + 1]);
 
 describe('lookup', () => {
   it('reuses each image independently: only the one that exists is pulled', () => {
@@ -234,34 +256,59 @@ describe('publish', () => {
 describe('promote', () => {
   const RUNTIME_MAIN = `${RUNTIME}:main`;
   const SANDBOX_MAIN = `${SANDBOX}:main`;
+  const RECORD = `${RUNTIME}:main-pair`;
+  /** The digest of an image's `sha-` build of a commit. */
+  const build = (image: string, commit: string) => digestOf(`${image}-${commit}`);
 
-  /** A registry whose main tags hold the given commits (none: no main tag yet). */
-  function registryAt(runtime?: string, sandbox?: string): Fake {
-    const state = { registry: {}, labels: labelled(), revisions: {} } satisfies Fake;
-    for (const [tag, revision] of [
-      [RUNTIME_MAIN, runtime],
-      [SANDBOX_MAIN, sandbox],
-    ] as const) {
-      if (!revision) continue;
-      const digest = digestOf(`${tag}-${revision}`);
-      (state.registry as Record<string, string>)[tag] = digest;
-      (state.revisions as Record<string, string>)[digest] = revision;
+  /** Publishes both `sha-` builds of a commit on a fake registry. */
+  function published(state: Fake, commit: string) {
+    for (const image of [RUNTIME, SANDBOX]) {
+      state.registry[shaRef(image, commit)] = build(image, commit);
+      state.revisions![build(image, commit)] = commit;
     }
-    return state;
   }
 
-  /** Publishes SHA on a fake registry and prepares `promote` for the pair it offers. */
+  /** A promotion record naming a commit's pair, as the script writes it. */
+  function recordOf(state: Fake, commit: string) {
+    const index = JSON.stringify({
+      schemaVersion: 2,
+      mediaType: 'application/vnd.oci.image.index.v1+json',
+      manifests: [{ digest: build(RUNTIME, commit) }],
+      annotations: {
+        [REVISION]: commit,
+        [recordKey('runtime')]: build(RUNTIME, commit),
+        [recordKey('sandbox')]: build(SANDBOX, commit),
+      },
+    });
+    state.registry[RECORD] = digestOf(index);
+    state.indexes![digestOf(index)] = index;
+  }
+
+  /** What the record names now: its annotations. */
+  const recordIn = (state: Fake) =>
+    JSON.parse(state.indexes![state.registry[RECORD]!]!).annotations as Record<string, string>;
+
+  /**
+   * A registry where SHA is published, the record names `record` and the
+   * main tags hold the given commits (none: no such tag yet).
+   */
+  function registryAt(at: { record?: string; runtime?: string; sandbox?: string }): Fake {
+    const state: Fake = { registry: {}, labels: labelled(), revisions: {}, indexes: {} };
+    for (const commit of new Set([SHA, at.record, at.runtime, at.sandbox]))
+      if (commit) published(state, commit);
+    if (at.record) recordOf(state, at.record);
+    if (at.runtime) state.registry[RUNTIME_MAIN] = build(RUNTIME, at.runtime);
+    if (at.sandbox) state.registry[SANDBOX_MAIN] = build(SANDBOX, at.sandbox);
+    return state;
+  }
+  const at = (commit: string) => ({ record: commit, runtime: commit, sandbox: commit });
+
+  /** Prepares `promote` for SHA's pair on a fake registry. */
   function promoting(state: Fake) {
     const fake = fakeDocker(state);
-    const outputs: Record<string, string> = {};
-    publish(pair(), {
-      ...main,
-      run: fake.run,
-      output: (name: string, value: string) => (outputs[name] = value),
-    });
     const images = [
-      { key: 'runtime', image: RUNTIME, digest: outputs['runtime-digest']! },
-      { key: 'sandbox', image: SANDBOX, digest: outputs['sandbox-digest']! },
+      { key: 'runtime', image: RUNTIME, digest: build(RUNTIME, SHA) },
+      { key: 'sandbox', image: SANDBOX, digest: build(SANDBOX, SHA) },
     ];
     const git = fakeGit();
     const sleeps: number[] = [];
@@ -269,130 +316,244 @@ describe('promote', () => {
     return { fake, images, git, sleeps, context: { ...main, run: fake.run, git: git.git, sleep } };
   }
 
-  it('moves both main tags forward from an older commit and verifies they hold the pair', () => {
-    const state = registryAt(OLDER, OLDER);
-    const { fake, images, git, context } = promoting(state);
+  /** Both main tags hold this commit's pair. */
+  const tagsAt = (state: Fake, commit: string) => {
+    expect(state.registry[RUNTIME_MAIN]).toBe(build(RUNTIME, commit));
+    expect(state.registry[SANDBOX_MAIN]).toBe(build(SANDBOX, commit));
+  };
+  const recordAt = (state: Fake, commit: string) =>
+    expect(recordIn(state)).toEqual({
+      [REVISION]: commit,
+      [recordKey('runtime')]: build(RUNTIME, commit),
+      [recordKey('sandbox')]: build(SANDBOX, commit),
+    });
+
+  it('writes the record in one write, then moves both main tags forward and verifies them', () => {
+    const state = registryAt(at(OLDER));
+    const { fake, git, images, context } = promoting(state);
     const result = promote(images, context);
     expect(result.ok).toBe(true);
-    expect(moved(fake.calls)).toEqual([RUNTIME_MAIN, SANDBOX_MAIN]);
-    expect(git.calls).toEqual([
-      ['merge-base', '--is-ancestor', OLDER, SHA],
-      ['merge-base', '--is-ancestor', OLDER, SHA],
+    expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
+    // The record: an index of the runtime manifest, annotated with the commit and both digests.
+    expect(fake.calls.find((c) => c[2] === 'create')).toEqual([
+      'buildx',
+      'imagetools',
+      'create',
+      '--annotation',
+      `index:${REVISION}=${SHA}`,
+      '--annotation',
+      `index:${recordKey('runtime')}=${build(RUNTIME, SHA)}`,
+      '--annotation',
+      `index:${recordKey('sandbox')}=${build(SANDBOX, SHA)}`,
+      '-t',
+      RECORD,
+      `${RUNTIME}@${build(RUNTIME, SHA)}`,
     ]);
-    expect(state.registry[RUNTIME_MAIN]).toBe(images[0]!.digest);
-    expect(state.registry[SANDBOX_MAIN]).toBe(images[1]!.digest);
+    expect(git.calls).toEqual([['merge-base', '--is-ancestor', OLDER, SHA]]);
+    recordAt(state, SHA);
+    tagsAt(state, SHA);
     // The check after the moves reads both main tags again.
     const lastMove = fake.calls.findLastIndex((c) => c[2] === 'create');
     const reads = fake.calls.slice(lastMove).filter((c) => /:main$/.test(c[3] ?? ''));
     expect(reads.map((c) => c[3])).toEqual([RUNTIME_MAIN, SANDBOX_MAIN]);
-    expect(result.summary).toContain(`Both \`main\` tags hold commit \`${SHA}\``);
+    expect(result.summary).toContain(`\`${RECORD}\` and both \`main\` tags hold commit \`${SHA}\``);
     expect(result.summary).toContain(`\`${RUNTIME_MAIN}\` = \`${RUNTIME}@${images[0]!.digest}\``);
   });
 
-  it('creates both main tags on the first publish without asking git', () => {
-    const { fake, images, git, context } = promoting(registryAt());
-    expect(promote(images, context).ok).toBe(true);
-    expect(moved(fake.calls)).toEqual([RUNTIME_MAIN, SANDBOX_MAIN]);
-    expect(git.calls).toEqual([]);
+  it('promotes the pair the publish job verified', () => {
+    const state: Fake = { registry: {}, labels: labelled() };
+    const fake = fakeDocker(state);
+    const outputs: Record<string, string> = {};
+    publish(pair(), { ...main, run: fake.run, output: (k: string, v: string) => (outputs[k] = v) });
+    const images = [
+      { key: 'runtime', image: RUNTIME, digest: outputs['runtime-digest']! },
+      { key: 'sandbox', image: SANDBOX, digest: outputs['sandbox-digest']! },
+    ];
+    const result = promote(images, { ...main, run: fake.run, git: fakeGit().git });
+    expect(result.ok).toBe(true);
+    expect(recordIn(state)[recordKey('sandbox')]).toBe(outputs['sandbox-digest']);
+    expect(state.registry[SANDBOX_MAIN]).toBe(outputs['sandbox-digest']);
   });
 
-  it('writes nothing on a re-run for the commit main already holds', () => {
-    const { fake, images, context } = promoting(registryAt(OLDER, OLDER));
+  it('creates the record and both main tags on the first promotion without asking git', () => {
+    const state = registryAt({});
+    const { fake, images, git, context } = promoting(state);
+    expect(promote(images, context).ok).toBe(true);
+    expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
+    expect(git.calls).toEqual([]);
+    recordAt(state, SHA);
+    tagsAt(state, SHA);
+  });
+
+  it('writes nothing on a re-run for the commit the record names', () => {
+    const { fake, images, context } = promoting(registryAt(at(OLDER)));
     expect(promote(images, context).ok).toBe(true);
     const calls = fake.calls.length;
     expect(promote(images, context).ok).toBe(true);
     expect(moved(fake.calls.slice(calls))).toEqual([]);
   });
 
-  it('an older commit leaves main at the newer revision; its sha- pair stays published', () => {
-    const state = registryAt(NEWER, NEWER);
+  it('moves nothing when the record names a newer commit; the sha- pair stays published', () => {
+    const state = registryAt(at(NEWER));
     const before = { ...state.registry };
     const { fake, images, context } = promoting(state);
     const result = promote(images, context);
     expect(result.ok).toBe(true);
     expect(moved(fake.calls)).toEqual([]);
-    expect(state.registry[RUNTIME_MAIN]).toBe(before[RUNTIME_MAIN]);
-    expect(state.registry[SANDBOX_MAIN]).toBe(before[SANDBOX_MAIN]);
-    expect(state.registry[shaRef(RUNTIME, SHA)]).toBe(images[0]!.digest);
-    expect(state.registry[shaRef(SANDBOX, SHA)]).toBe(images[1]!.digest);
-    expect(result.summary).toContain('### `main` tags not moved');
-    expect(result.summary).toContain(`\`${RUNTIME_MAIN}\` → commit \`${NEWER}\``);
+    expect(state.registry).toEqual(before);
+    expect(result.summary).toContain('### `main` not moved');
+    expect(result.summary).toContain(`It names commit \`${NEWER}\``);
     expect(result.summary).toContain('pin it by digest');
   });
 
-  it('moves neither main tag when only one of them already holds a newer commit', () => {
-    const { fake, images, context } = promoting(registryAt(OLDER, NEWER));
-    const result = promote(images, context);
-    expect(result.ok).toBe(true);
-    expect(moved(fake.calls)).toEqual([]);
-    expect(result.summary).toContain(`\`${SANDBOX_MAIN}\` → commit \`${NEWER}\``);
-    expect(result.summary).not.toContain(`\`${RUNTIME_MAIN}\` → commit`);
+  it('the record decides: main tags that disagree both follow it', () => {
+    const state = registryAt({ record: OLDER, runtime: OLDER, sandbox: NEWER });
+    const { fake, images, context } = promoting(state);
+    expect(promote(images, context).ok).toBe(true);
+    expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
+    recordAt(state, SHA);
+    tagsAt(state, SHA);
   });
 
   it('retries a transient failure of the second move, then verifies the pair', () => {
     const { fake, images, sleeps, context } = promoting({
-      ...registryAt(OLDER, OLDER),
+      ...registryAt(at(OLDER)),
       failCreate: { [SANDBOX_MAIN]: 2 },
     });
     expect(promote(images, context).ok).toBe(true);
-    expect(moved(fake.calls)).toEqual([RUNTIME_MAIN, SANDBOX_MAIN, SANDBOX_MAIN, SANDBOX_MAIN]);
+    expect(moved(fake.calls)).toEqual([
+      RECORD,
+      RUNTIME_MAIN,
+      SANDBOX_MAIN,
+      SANDBOX_MAIN,
+      SANDBOX_MAIN,
+    ]);
     expect(sleeps).toEqual([5000, 10000]);
   });
 
-  it('fails loudly naming both main tags when the second move keeps failing', () => {
-    const { fake, images, sleeps, context } = promoting({
-      ...registryAt(OLDER, OLDER),
-      failCreate: { [SANDBOX_MAIN]: 99 },
-    });
+  it('moves the first main tag back when the second keeps failing: tags old, record new, job fails', () => {
+    const state = { ...registryAt(at(OLDER)), failCreate: { [SANDBOX_MAIN]: 3 } };
+    const { fake, images, sleeps, context } = promoting(state);
     const result = promote(images, context);
     expect(result.ok).toBe(false);
-    expect(moved(fake.calls)).toEqual([RUNTIME_MAIN, SANDBOX_MAIN, SANDBOX_MAIN, SANDBOX_MAIN]);
+    expect(moved(fake.calls)).toEqual([
+      RECORD,
+      RUNTIME_MAIN,
+      SANDBOX_MAIN,
+      SANDBOX_MAIN,
+      SANDBOX_MAIN,
+      RUNTIME_MAIN,
+    ]);
+    expect(fake.calls.findLast((c) => c[2] === 'create')?.at(-1)).toBe(
+      `${RUNTIME}@${build(RUNTIME, OLDER)}`,
+    );
     expect(sleeps).toEqual([5000, 10000]);
+    recordAt(state, SHA);
+    tagsAt(state, OLDER);
     expect(result.summary).toContain('### `main` promotion failed');
     expect(result.summary).toContain(`Moving \`${SANDBOX_MAIN}\` failed 3 times: ERROR: 502`);
     expect(result.summary).toContain(
-      `\`${RUNTIME_MAIN}\` → commit \`${SHA}\` (\`${RUNTIME}@${images[0]!.digest}\`)`,
+      `\`${RUNTIME_MAIN}\` moved back to \`${RUNTIME}@${build(RUNTIME, OLDER)}\`, so both \`main\` tags hold the previous pair again.`,
     );
+    expect(result.summary).toContain(
+      `The promotion record \`${RECORD}\` is authoritative. It names commit \`${SHA}\`:`,
+    );
+    expect(result.summary).toContain(`- \`${SANDBOX}@${build(SANDBOX, SHA)}\``);
+    expect(result.summary).toContain(`\`${RUNTIME_MAIN}\` → commit \`${OLDER}\``);
     expect(result.summary).toContain(`\`${SANDBOX_MAIN}\` → commit \`${OLDER}\``);
-    expect(result.summary).toContain('Consumers must pin by digest');
-    expect(result.summary).toContain(`- \`${RUNTIME}@${images[0]!.digest}\``);
-    expect(result.summary).toContain(`- \`${SANDBOX}@${images[1]!.digest}\``);
+
+    // A re-run moves both tags to the pair the record names and leaves the record alone.
+    const calls = fake.calls.length;
+    expect(promote(images, context).ok).toBe(true);
+    expect(moved(fake.calls.slice(calls))).toEqual([RUNTIME_MAIN, SANDBOX_MAIN]);
+    tagsAt(state, SHA);
+  });
+
+  it('names every tag and the authoritative record when moving the first tag back fails too', () => {
+    const state = {
+      ...registryAt(at(OLDER)),
+      failCreate: { [SANDBOX_MAIN]: 3, [`${RUNTIME_MAIN}=${build(RUNTIME, OLDER)}`]: 3 },
+    };
+    const { fake, images, context } = promoting(state);
+    const result = promote(images, context);
+    expect(result.ok).toBe(false);
+    expect(moved(fake.calls).slice(-3)).toEqual([RUNTIME_MAIN, RUNTIME_MAIN, RUNTIME_MAIN]);
+    recordAt(state, SHA);
+    expect(state.registry[RUNTIME_MAIN]).toBe(build(RUNTIME, SHA));
+    expect(state.registry[SANDBOX_MAIN]).toBe(build(SANDBOX, OLDER));
+    expect(result.summary).toContain(
+      `Moving \`${RUNTIME_MAIN}\` back failed too: ERROR: 502 Bad Gateway. The \`main\` tags disagree; the record is authoritative.`,
+    );
+    expect(result.summary).toContain(
+      `\`${RUNTIME_MAIN}\` → commit \`${SHA}\` (\`${RUNTIME}@${build(RUNTIME, SHA)}\`)`,
+    );
+    expect(result.summary).toContain(
+      `\`${SANDBOX_MAIN}\` → commit \`${OLDER}\` (\`${SANDBOX}@${build(SANDBOX, OLDER)}\`)`,
+    );
+    expect(result.summary).toContain(`It names commit \`${SHA}\``);
+  });
+
+  it('says a first main tag cannot be moved back when it did not exist before', () => {
+    const state = { ...registryAt({}), failCreate: { [SANDBOX_MAIN]: 3 } };
+    const { images, context } = promoting(state);
+    const result = promote(images, context);
+    expect(result.ok).toBe(false);
+    expect(result.summary).toContain(
+      `Moving \`${RUNTIME_MAIN}\` back failed too: it had no \`main\` tag before`,
+    );
+    expect(result.summary).toContain(`\`${SANDBOX_MAIN}\`: no tag`);
+  });
+
+  it('moves no main tag when the record write keeps failing', () => {
+    const state = { ...registryAt(at(OLDER)), failCreate: { [RECORD]: 3 } };
+    const { fake, images, context } = promoting(state);
+    const result = promote(images, context);
+    expect(result.ok).toBe(false);
+    expect(moved(fake.calls)).toEqual([RECORD, RECORD, RECORD]);
+    recordAt(state, OLDER);
+    tagsAt(state, OLDER);
+    expect(result.summary).toContain(
+      'Writing the promotion record failed 3 times: ERROR: 502 Bad Gateway. No `main` tag moved.',
+    );
+    expect(result.summary).toContain(`It names commit \`${OLDER}\``);
   });
 
   it('never starts the second move when the first keeps failing', () => {
-    const { fake, images, context } = promoting({
-      ...registryAt(OLDER, OLDER),
-      failCreate: { [RUNTIME_MAIN]: 99 },
-    });
+    const state = { ...registryAt(at(OLDER)), failCreate: { [RUNTIME_MAIN]: 3 } };
+    const { fake, images, context } = promoting(state);
     const result = promote(images, context);
     expect(result.ok).toBe(false);
-    expect(moved(fake.calls)).toEqual([RUNTIME_MAIN, RUNTIME_MAIN, RUNTIME_MAIN]);
+    expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, RUNTIME_MAIN, RUNTIME_MAIN]);
+    recordAt(state, SHA);
+    tagsAt(state, OLDER);
     expect(result.summary).toContain(`\`${SANDBOX_MAIN}\` → commit \`${OLDER}\``);
   });
 
   it('fails when a main tag does not hold the pair after the moves', () => {
-    const state = registryAt(OLDER, OLDER);
+    const state = registryAt(at(OLDER));
     const { fake, images, context } = promoting(state);
     const older = state.registry[SANDBOX_MAIN]!;
     // Another writer puts the sandbox tag back right after this run's move.
     const run = (args: string[]) => {
       const result = fake.run(args);
-      if (args[2] === 'create' && args[5] === SANDBOX_MAIN) state.registry[SANDBOX_MAIN] = older;
+      if (args[2] === 'create' && args.includes(SANDBOX_MAIN)) state.registry[SANDBOX_MAIN] = older;
       return result;
     };
     const result = promote(images, { ...context, run });
     expect(result.ok).toBe(false);
-    expect(result.summary).toContain('After the moves, the `main` tags do not hold this pair.');
+    expect(result.summary).toContain(
+      'After the moves, the `main` tags do not hold the pair the record names.',
+    );
     expect(result.summary).toContain(`\`${SANDBOX_MAIN}\` → commit \`${OLDER}\``);
   });
 
-  it('refuses before any move: a branch, a digest of another commit, an unknown main commit', () => {
-    const onBranch = promoting(registryAt(OLDER, OLDER));
+  it('refuses before any write: a branch, a foreign digest, an unknown or broken record', () => {
+    const onBranch = promoting(registryAt(at(OLDER)));
     expect(() => promote(onBranch.images, { ...onBranch.context, ...branch })).toThrow(
       /refs\/heads\/feat\/x publishes only sha- tags/,
     );
 
-    const state = registryAt(OLDER, OLDER);
+    const state = registryAt(at(OLDER));
     const foreign = promoting(state);
     const other = digestOf('sandbox-older-build');
     state.revisions![other] = OLDER;
@@ -401,10 +562,20 @@ describe('promote', () => {
       new RegExp(`${SANDBOX}@${other}: revision label ${OLDER}`),
     );
 
-    const unknown = promoting(registryAt('c'.repeat(40), OLDER));
+    const unknown = promoting(registryAt(at('c'.repeat(40))));
     expect(() => promote(unknown.images, unknown.context)).toThrow(/Not a valid commit name/);
 
-    for (const { fake } of [onBranch, foreign, unknown]) expect(moved(fake.calls)).toEqual([]);
+    const brokenState = registryAt(at(OLDER));
+    const index = JSON.stringify({ schemaVersion: 2, annotations: { [REVISION]: OLDER } });
+    brokenState.registry[RECORD] = digestOf(index);
+    brokenState.indexes![digestOf(index)] = index;
+    const broken = promoting(brokenState);
+    expect(() => promote(broken.images, broken.context)).toThrow(
+      `${RECORD}: the ${recordKey('runtime')} annotation is not a digest`,
+    );
+
+    for (const { fake } of [onBranch, foreign, unknown, broken])
+      expect(moved(fake.calls)).toEqual([]);
   });
 });
 

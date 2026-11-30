@@ -3,7 +3,8 @@ name: Publish runtime image
 # Builds, qualifies and publishes the runtime image and the sandbox image as
 # a pair: both or neither, with the same sha-<commit> tag and revision label.
 # A branch dispatch publishes only sha- tags; on main, the promote job then
-# moves both `main` tags, forward only and one commit at a time.
+# writes the promotion record (runtime image tag `main-pair`) and moves both
+# `main` tags to the pair it names, forward only and one commit at a time.
 on:
   push:
     branches: [main]
@@ -178,7 +179,8 @@ jobs:
               "existing": "${{ steps.lookup.outputs.sandbox-digest }}"}]
         run: node scripts/publish-images.mjs publish
 
-  # Moves both `main` tags to the pair the publish job verified. One group for
+  # Writes the promotion record, one tag naming the verified pair, then moves
+  # both `main` tags to it (scripts/publish-images.mjs). One group for
   # every main run: promotions queue and never cancel a running one, so the
   # tags move one commit at a time, and the script moves them forward only.
   # GitHub keeps one pending job per group: a newer promotion replaces a
@@ -211,7 +213,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Move both main tags forward
+      - name: Record the pair and move both main tags
         env:
           PUBLISH_IMAGES: >-
             [{"key": "runtime", "image": "${{ env.IMAGE }}",
