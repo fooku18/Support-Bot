@@ -8,7 +8,7 @@ import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
 
 const receiver = vi.hoisted(() => ({ deps: undefined as ReceiverDeps | undefined }));
-const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
+const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, newThreads: false }));
 vi.mock('../src/receiver.js', async (original) => ({
   ...(await original<typeof import('../src/receiver.js')>()),
   createSocketModeReceiver: (deps: ReceiverDeps) => {
@@ -21,6 +21,9 @@ vi.mock('../src/installations.js', () => ({
     synced = true;
     get() {
       return fixtures.installation;
+    }
+    answersNewThreads() {
+      return fixtures.newThreads;
     }
     async syncOnce() {}
     async settled() {}
@@ -51,6 +54,7 @@ async function setup(env: Record<string, string> = {}) {
     },
   );
   fixtures.installation = installation;
+  fixtures.newThreads = false;
   const calls: Array<{ path: string; body: unknown }> = [];
   const responses = new Map<string, () => Response | Promise<Response>>();
   vi.stubGlobal(
@@ -397,6 +401,30 @@ describe('native startup command routing at the Socket Mode call site', () => {
     responses.set('/agents/followup', () => new Response('unavailable', { status: 503 }));
     await send('and for yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
     expect(postEphemeral).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts an unmentioned top-level message only in a channel that answers new threads, silently on refusal', async () => {
+    const { send, calls, responses, postEphemeral, ack } = await setup();
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+    expect(ack).toHaveBeenCalledOnce();
+    fixtures.newThreads = true;
+    await send('cancel', { type: 'message' });
+    expect(calls.find((c) => c.path === '/agents/start')?.body).toMatchObject({
+      newThread: true,
+      rootTs: '1792940000.123456',
+      messageTs: '1792940000.123456',
+    });
+    expect(calls.filter((c) => c.path === '/agents/cancel')).toEqual([]);
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'new_threads_disabled' }, { status: 409 }),
+    );
+    await send('checkout is down', { type: 'message' });
+    responses.set('/agents/start', () => new Response('unavailable', { status: 503 }));
+    await send('checkout is down', { type: 'message' });
+    expect(postEphemeral).not.toHaveBeenCalled();
+    await send('<@UBOT> checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
   });
 
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {

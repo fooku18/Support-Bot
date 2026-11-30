@@ -32,12 +32,13 @@ never started stay quiet.
   `app_mention` path; both share the event ID, so the agent deduplicates.
   Unmentioned `!` commands start nothing; `cancel`/`status`/`continue` at
   top level are questions, not controls.
+- **Channel filter:** the adapter reads the channels with the setting on
+  from the configuration document it already pulls, so top-level messages
+  in other channels never reach the agent (the review found that a call
+  per message also refreshed the agent's configuration from the admin).
 - **Agent:** `/agents/start` with `newThread` refuses `new_threads_disabled`
-  unless the channel has the setting on and the message is the root. It
-  checks the cached configuration before any Slack read, then again on the
-  admission configuration. The adapter calls the agent for every top-level
-  message in channels the bot is in; with the setting off that costs one
-  configuration read. No adapter-side channel list (YAGNI).
+  unless the message is the root and the admission configuration has the
+  setting on. This is the authoritative check.
 - **Refusals stay silent:** the poster never asked, so a refused or failed
   new thread posts no ephemeral notice. The adapter logs
   `new thread not started reason=…` except for `new_threads_disabled`.

@@ -24,21 +24,11 @@ export function nativeThreadReply(event: MentionEvent, identity: BotIdentity): M
     (event.subtype && !['file_share', 'bot_message', 'thread_broadcast'].includes(event.subtype))
   )
     return null;
-  const normalized = { ...event, type: 'app_mention' };
-  const decision = decideMention(normalized, identity);
-  if (
-    decision.kind !== 'accept' ||
-    flattenMessageContent(event, Infinity).includes(`<@${identity.botUserId}>`) ||
-    // Reserved channel commands require a direct mention. Never turn an
-    // unmentioned command or typo into an automatic model follow-up.
-    /^\s*!/.test(decision.request.canonicalText)
-  )
-    return null;
-  return normalized;
+  return unmentionedRequest(event, identity);
 }
 
 /** An unmentioned top-level message, for channels that answer every new
- * thread. The agent checks the channel setting; a mention takes the
+ * thread. The caller checks the channel setting; a mention takes the
  * app_mention path instead. */
 export function nativeNewThread(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
   if (
@@ -47,11 +37,17 @@ export function nativeNewThread(event: MentionEvent, identity: BotIdentity): Men
     (event.subtype && !['file_share', 'bot_message'].includes(event.subtype))
   )
     return null;
+  return unmentionedRequest(event, identity);
+}
+
+function unmentionedRequest(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
   const normalized = { ...event, type: 'app_mention' };
   const decision = decideMention(normalized, identity);
   if (
     decision.kind !== 'accept' ||
     flattenMessageContent(event, Infinity).includes(`<@${identity.botUserId}>`) ||
+    // Reserved channel commands require a direct mention. Never turn an
+    // unmentioned command or typo into an automatic model request.
     /^\s*!/.test(decision.request.canonicalText)
   )
     return null;

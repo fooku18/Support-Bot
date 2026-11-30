@@ -1209,12 +1209,18 @@ export class AdminStore {
           autoReplies ? 1 : 0,
           Date.now(),
         );
-      if (newThreads !== before.newThreads)
+      if (newThreads && !before.newThreads)
         await this.run(
-          newThreads
-            ? 'INSERT INTO channel_new_threads (team_id, channel_id, updated_at) VALUES (?, ?, ?)'
-            : 'DELETE FROM channel_new_threads WHERE team_id = ? AND channel_id = ?',
-          ...(newThreads ? [teamId, channelId, Date.now()] : [teamId, channelId]),
+          'INSERT INTO channel_new_threads (team_id, channel_id, updated_at) VALUES (?, ?, ?)',
+          teamId,
+          channelId,
+          Date.now(),
+        );
+      if (!newThreads && before.newThreads)
+        await this.run(
+          'DELETE FROM channel_new_threads WHERE team_id = ? AND channel_id = ?',
+          teamId,
+          channelId,
         );
       const document = await this.recompile(actor);
       if (newThreads !== before.newThreads)

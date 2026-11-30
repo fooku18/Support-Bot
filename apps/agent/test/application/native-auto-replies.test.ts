@@ -132,10 +132,10 @@ describe('native new-thread admission reads current channel settings', () => {
     eventId: 'EvRoot',
   });
 
-  it('refuses an unmentioned new thread while the channel setting is off, before any Slack read', async () => {
+  it('refuses an unmentioned new thread while the channel setting is off, before a task lease', async () => {
     const { service, input, connect, authority } = setup();
     await expect(service.start(root(input), true)).rejects.toThrow('new_threads_disabled');
-    expect(authority).not.toHaveBeenCalled();
+    expect(authority).toHaveBeenCalledOnce();
     expect(connect).not.toHaveBeenCalled();
     await service.close();
   });

@@ -441,7 +441,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           track(
             (async () => {
               if (!eventId) return;
-              const root = nativeNewThread(event, installation.identity);
+              const root = installations.answersNewThreads(
+                installation.identity.teamId,
+                event.channel,
+              )
+                ? nativeNewThread(event, installation.identity)
+                : null;
               if (root)
                 return void (await intake(root, eventId, installation, undefined, false, true));
               const normalized = nativeThreadReply(event, installation.identity);
@@ -803,11 +808,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       }
     } catch (error) {
       if (newThread) {
-        const code = error instanceof NativeAgentRefusal ? error.code : 'unavailable';
-        if (code !== 'new_threads_disabled')
-          log.info(
-            `new thread not started reason=${code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
-          );
+        log.info(
+          `new thread not started reason=${error instanceof NativeAgentRefusal ? error.code : 'unavailable'} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+        );
         return;
       }
       if (expectedOwner && !REQUEST_CONTROL.test(command) && error instanceof NativeAgentRefusal) {

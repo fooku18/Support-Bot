@@ -86,6 +86,7 @@ function fakeAdmin() {
     /** Paired but not whitelisted teams (served only for the notice). */
     unserved: new Map<string, 'pending' | 'disabled'>(),
     noticeRequests: [] as string[],
+    toolAssignments: [] as unknown[],
   };
   const hash = (): string => `h${state.version}`;
   const handler: http.RequestListener = (req, res) => {
@@ -114,6 +115,7 @@ function fakeAdmin() {
             hash: hash(),
             installations: state.teams,
             authorizationPolicy: { version: 1, bindings: [] },
+            toolAssignments: state.toolAssignments,
           }),
         );
         return;
@@ -395,6 +397,25 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     await sync();
     expect(reg.get('TAAA')).toBeUndefined();
     expect(log.lines.some((line) => line.includes('the application itself'))).toBe(true);
+  });
+
+  it('knows the channels that answer new threads from the last applied document', async () => {
+    reset([TEAM_A], 1);
+    admin.state.toolAssignments = [
+      { teamId: 'TAAA', channelId: 'CON', newThreads: true },
+      { teamId: 'TAAA', channelId: 'COFF', newThreads: false },
+      { teamId: 'TAAA', channelId: 'COLD' },
+    ];
+    const { registry: reg, sync } = registry();
+    await sync();
+    expect(reg.answersNewThreads('TAAA', 'CON')).toBe(true);
+    expect(reg.answersNewThreads('TAAA', 'COFF')).toBe(false);
+    expect(reg.answersNewThreads('TAAA', 'COLD')).toBe(false);
+    expect(reg.answersNewThreads('TBBB', 'CON')).toBe(false);
+    admin.state.version = 2;
+    admin.state.toolAssignments = [];
+    await reg.syncOnce();
+    expect(reg.answersNewThreads('TAAA', 'CON')).toBe(false);
   });
 
   it('accepts a document without installations and rejects a malformed one', async () => {

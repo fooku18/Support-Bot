@@ -82,6 +82,10 @@ const NEW_THREADS_OPTION = {
   value: 'new_threads',
 };
 export function configureModal(draft: Draft): unknown {
+  const checked = [
+    ...(draft.autoReplies ? [AUTO_REPLIES_OPTION] : []),
+    ...(draft.newThreads ? [NEW_THREADS_OPTION] : []),
+  ];
   const [first, second] = splitPrompt(draft.prompt ?? '');
   const option = (value: string, text = value) => ({ text: plain(text), value });
   const keys =
@@ -118,14 +122,7 @@ export function configureModal(draft: Draft): unknown {
           type: 'checkboxes',
           action_id: 'value',
           options: [AUTO_REPLIES_OPTION, NEW_THREADS_OPTION],
-          ...(draft.autoReplies || draft.newThreads
-            ? {
-                initial_options: [
-                  ...(draft.autoReplies ? [AUTO_REPLIES_OPTION] : []),
-                  ...(draft.newThreads ? [NEW_THREADS_OPTION] : []),
-                ],
-              }
-            : {}),
+          ...(checked.length ? { initial_options: checked } : {}),
         },
         true,
       ),
@@ -286,6 +283,9 @@ export class ChannelCommandHandler {
     if (submission) {
       const fields = b.view?.state?.values;
       const selected = (name: string) => fields?.[name]?.value?.selected_option?.value;
+      const checked = new Set(
+        (fields?.replies?.value?.selected_options ?? []).map((option) => option.value),
+      );
       try {
         await this.client.request(
           'save',
@@ -296,12 +296,8 @@ export class ChannelCommandHandler {
             model: selected('model') === 'inherit' ? null : selected('model'),
             part1: fields?.part1?.value?.value ?? '',
             part2: fields?.part2?.value?.value ?? '',
-            autoReplies: (fields?.replies?.value?.selected_options ?? []).some(
-              (option) => option.value === 'on',
-            ),
-            newThreads: (fields?.replies?.value?.selected_options ?? []).some(
-              (option) => option.value === 'new_threads',
-            ),
+            autoReplies: checked.has('on'),
+            newThreads: checked.has('new_threads'),
             deadline: Date.now() + 1800,
           },
           2200,

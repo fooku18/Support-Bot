@@ -36,10 +36,10 @@ the author of the message, and the thread then follows the rules above.
 Edits, joins, other bots, thread replies, unmentioned `!` commands and
 messages that mention the bot (they take the mention path) start nothing.
 `cancel`, `status` and `continue …` at top level count as questions. The
-agent reads the setting at admission, so a channel with the setting off
-costs no Slack read. A refused or failed new thread stays silent; the
-adapter logs `new thread not started reason=…`, except for channels with
-the setting off. Off by default; configure it with
+adapter passes top-level messages on only for channels with the setting on
+in its configuration; the agent checks the setting again at admission. A
+refused or failed new thread stays silent; the adapter logs
+`new thread not started reason=…`. Off by default; configure it with
 [`!config`](channel-commands.md#configure) or the channel API
 (`PUT …/channels/<id>/replies` with `newThreads`).
 

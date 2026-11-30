@@ -905,19 +905,18 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     if (section === 'replies' && kind === undefined && req.method === 'PUT') {
-      if (
-        (req.body.autoReplies !== undefined && typeof req.body.autoReplies !== 'boolean') ||
-        (req.body.newThreads !== undefined && typeof req.body.newThreads !== 'boolean') ||
-        (req.body.autoReplies === undefined && req.body.newThreads === undefined)
-      )
-        throw new HttpError(400, 'autoReplies and newThreads must be true or false');
+      if (req.body.autoReplies === undefined && req.body.newThreads === undefined)
+        throw new HttpError(400, 'set autoReplies or newThreads to true or false');
       const document = (
         await store.setChannelSettings(
           actor,
           teamId,
           channelId,
           req.body.fingerprint,
-          { autoReplies: req.body.autoReplies, newThreads: req.body.newThreads },
+          {
+            autoReplies: req.body.autoReplies as boolean | undefined,
+            newThreads: req.body.newThreads as boolean | undefined,
+          },
           config.models?.keys ?? null,
         )
       ).document;

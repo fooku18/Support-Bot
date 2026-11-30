@@ -504,16 +504,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     anyParticipant = false,
     newThread = false,
   ) {
-    if (
-      newThread &&
-      (accepted.rootTs !== accepted.messageTs ||
-        !coordinatorRunConfiguration(
-          await options.configuration(),
-          accepted.teamId,
-          accepted.channelId,
-        ).channel.newThreads)
-    )
-      fail('new_threads_disabled');
+    if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
       fail('native_files_unavailable');
     let files;
@@ -555,16 +546,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     )
       fail('invalid_input');
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
-    if (
-      expectedOwner &&
-      !coordinatorRunConfiguration(admissionConfig, safe.teamId, safe.channelId).channel.autoReplies
-    )
-      fail('automatic_replies_disabled');
-    if (
-      newThread &&
-      !coordinatorRunConfiguration(admissionConfig, safe.teamId, safe.channelId).channel.newThreads
-    )
-      fail('new_threads_disabled');
+    const channel = coordinatorRunConfiguration(
+      admissionConfig,
+      safe.teamId,
+      safe.channelId,
+    ).channel;
+    if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
+    if (newThread && !channel.newThreads) fail('new_threads_disabled');
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
