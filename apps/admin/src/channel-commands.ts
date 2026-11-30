@@ -37,6 +37,8 @@ export interface SettingsDraft {
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
+  /** "Answer new threads" (default off). */
+  newThreads: boolean;
   keys: readonly string[];
   workspaceModel: string | null;
   workspacePrompt: string | null;
@@ -495,6 +497,7 @@ export class ChannelCommands {
         model: settings.model,
         prompt: settings.prompt,
         autoReplies: settings.autoReplies,
+        newThreads: settings.newThreads,
         keys: this.models() ?? [],
         workspaceModel: await this.store.modelAssignment(team, null),
         workspacePrompt: await this.store.promptAssignment(team, null),
@@ -505,7 +508,13 @@ export class ChannelCommands {
     sessionId: string,
     team: string,
     actor: string,
-    input: { model: unknown; part1: unknown; part2: unknown; autoReplies: unknown },
+    input: {
+      model: unknown;
+      part1: unknown;
+      part2: unknown;
+      autoReplies: unknown;
+      newThreads: unknown;
+    },
     deadline: number,
   ): Promise<{ changed: boolean; configVersion: number }> {
     return await this.store.transaction(async () => {
@@ -535,7 +544,10 @@ export class ChannelCommands {
       if (typeof input.autoReplies !== 'boolean')
         throw new StoreError('Automatic thread replies must be on or off.');
       const autoReplies = input.autoReplies;
-      const payloadHash = hash(JSON.stringify([input.model, prompt, autoReplies]));
+      if (typeof input.newThreads !== 'boolean')
+        throw new StoreError('Answer new threads must be on or off.');
+      const newThreads = input.newThreads;
+      const payloadHash = hash(JSON.stringify([input.model, prompt, autoReplies, newThreads]));
       if (session.result_json !== null) {
         if (session.payload_hash !== payloadHash)
           throw new StoreError('This form already saved; reopen for another edit.', 409);
@@ -554,7 +566,7 @@ export class ChannelCommands {
         team,
         channel,
         session.fingerprint,
-        { model: input.model as string | null, prompt, autoReplies },
+        { model: input.model as string | null, prompt, autoReplies, newThreads },
         this.models(),
       );
       const outcome = { changed: result.changed, configVersion: result.document.version };
@@ -570,7 +582,7 @@ export class ChannelCommands {
           team,
           channel,
           String(session.thread_ts),
-          `${actor} saved channel settings.\nModel: ${input.model ?? `Inherit (${(await this.store.modelAssignment(team, null)) ?? 'deployment default'})`}\nAutomatic thread replies: ${(await this.store.autoReplies(team, channel)) ? 'On' : 'Off'}\nPrompt: ${prompt === null ? 'Inherit' : `Override\n${prompt}`}`,
+          `${actor} saved channel settings.\nModel: ${input.model ?? `Inherit (${(await this.store.modelAssignment(team, null)) ?? 'deployment default'})`}\nAutomatic thread replies: ${(await this.store.autoReplies(team, channel)) ? 'On' : 'Off'}\nAnswer new threads: ${newThreads ? 'On' : 'Off'}\nPrompt: ${prompt === null ? 'Inherit' : `Override\n${prompt}`}`,
         );
       if (deadline <= this.now())
         throw new StoreError('Save deadline expired; retry this form.', 503);

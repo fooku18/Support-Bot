@@ -8,7 +8,7 @@ interface Installation {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelId: string } | null;
+  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
   installedAt: number | null;
 }
 
@@ -64,10 +64,11 @@ export function parseCoordinatorAdminDocument(value: unknown) {
         fail();
       if (row.trustedBotSender !== null) {
         const sender = object(row.trustedBotSender);
-        keys(sender, ['botId', 'userId', 'channelId']);
+        keys(sender, ['botId', 'userId', 'channelIds']);
         id(sender.botId, /^B[A-Z0-9]{1,31}$/);
         id(sender.userId, /^U[A-Z0-9]{1,31}$/);
-        id(sender.channelId, /^[CG][A-Z0-9]{1,31}$/);
+        if (!Array.isArray(sender.channelIds) || sender.channelIds.length === 0) fail();
+        for (const channel of sender.channelIds as unknown[]) id(channel, /^[CG][A-Z0-9]{1,31}$/);
         if (sender.botId === row.botId || sender.userId === row.botUserId) fail();
       }
       return row as unknown as Installation;

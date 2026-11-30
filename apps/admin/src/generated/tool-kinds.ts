@@ -536,6 +536,11 @@ export interface ChannelToolAssignment {
    * the channel saved it off; never at channel top level.
    */
   autoReplies: boolean;
+  /**
+   * "Answer new threads": every new top-level message of a person (or of the
+   * trusted bot sender) starts a run without a mention. Off unless saved on.
+   */
+  newThreads: boolean;
   tools: AssignedTool[];
 }
 

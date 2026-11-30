@@ -498,7 +498,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended.toolCallId : undefined;
   }
-  async function start(accepted: NativeAgentInput, expectedOwner?: string, anyParticipant = false) {
+  async function start(
+    accepted: NativeAgentInput,
+    expectedOwner?: string,
+    anyParticipant = false,
+    newThread = false,
+  ) {
+    if (
+      newThread &&
+      (accepted.rootTs !== accepted.messageTs ||
+        !coordinatorRunConfiguration(
+          await options.configuration(),
+          accepted.teamId,
+          accepted.channelId,
+        ).channel.newThreads)
+    )
+      fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
       fail('native_files_unavailable');
     let files;
@@ -545,6 +560,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !coordinatorRunConfiguration(admissionConfig, safe.teamId, safe.channelId).channel.autoReplies
     )
       fail('automatic_replies_disabled');
+    if (
+      newThread &&
+      !coordinatorRunConfiguration(admissionConfig, safe.teamId, safe.channelId).channel.newThreads
+    )
+      fail('new_threads_disabled');
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
@@ -736,8 +756,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         state: () => ({ admitted: pending.size, accepting: !closing }),
       });
     },
-    start(accepted: NativeAgentInput) {
-      return accept(() => start(accepted));
+    start(accepted: NativeAgentInput, newThread = false) {
+      return accept(() => start(accepted, undefined, false, newThread));
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

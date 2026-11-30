@@ -260,12 +260,26 @@ export function createApp(deps: AppDeps): AdminApp {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
     const userId = String(body.userId ?? '').trim();
-    const channelId = String(body.channelId ?? '').trim();
-    if (!botId && !userId && !channelId) return null;
-    if (!BOT_ID.test(botId) || !USER_ID.test(userId) || !CHANNEL_ID.test(channelId)) {
-      throw new HttpError(400, 'a trusted bot sender needs a bot ID, a user ID and a channel ID');
+    const channelIds = [
+      ...new Set(
+        (Array.isArray(body.channelIds)
+          ? body.channelIds
+          : String(body.channelIds ?? '').split(/[\s,]+/)
+        )
+          .map((id) => String(id).trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (!botId && !userId && channelIds.length === 0) return null;
+    if (
+      !BOT_ID.test(botId) ||
+      !USER_ID.test(userId) ||
+      channelIds.length === 0 ||
+      !channelIds.every((id) => CHANNEL_ID.test(id))
+    ) {
+      throw new HttpError(400, 'a trusted bot sender needs a bot ID, a user ID and channel IDs');
     }
-    return { botId, userId, channelId };
+    return { botId, userId, channelIds };
   };
 
   const installationView = (row: Installation): Record<string, unknown> => ({
@@ -363,6 +377,7 @@ export function createApp(deps: AppDeps): AdminApp {
       model: await modelView(teamId, settings),
       prompt: await promptView(teamId, settings),
       autoReplies: settings.autoReplies,
+      newThreads: settings.newThreads,
       tools,
       compiled,
     };
@@ -563,6 +578,7 @@ export function createApp(deps: AppDeps): AdminApp {
               part1: b.part1,
               part2: b.part2,
               autoReplies: b.autoReplies,
+              newThreads: b.newThreads,
             },
             Math.min(Number(b.deadline), Date.now() + 1800),
           );
@@ -889,15 +905,19 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     if (section === 'replies' && kind === undefined && req.method === 'PUT') {
-      if (typeof req.body.autoReplies !== 'boolean')
-        throw new HttpError(400, 'autoReplies must be true or false');
+      if (
+        (req.body.autoReplies !== undefined && typeof req.body.autoReplies !== 'boolean') ||
+        (req.body.newThreads !== undefined && typeof req.body.newThreads !== 'boolean') ||
+        (req.body.autoReplies === undefined && req.body.newThreads === undefined)
+      )
+        throw new HttpError(400, 'autoReplies and newThreads must be true or false');
       const document = (
         await store.setChannelSettings(
           actor,
           teamId,
           channelId,
           req.body.fingerprint,
-          { autoReplies: req.body.autoReplies },
+          { autoReplies: req.body.autoReplies, newThreads: req.body.newThreads },
           config.models?.keys ?? null,
         )
       ).document;

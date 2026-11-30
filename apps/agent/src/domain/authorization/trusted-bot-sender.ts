@@ -1,11 +1,11 @@
 /**
  * Trusted bot sender of one installation (configured in the admin service),
- * shared by intake and context retrieval: exactly one bot/user pair in one
- * channel of that workspace. Undefined means disabled.
+ * shared by intake and context retrieval: exactly one bot/user pair in the
+ * listed channels of that workspace. Undefined means disabled.
  */
 export interface TrustedBotSender {
   teamId: string;
-  channelId: string;
+  channelIds: string[];
   botId: string;
   userId: string;
 }
@@ -19,7 +19,7 @@ export function matchesTrustedBotSender(
   return (
     sender !== undefined &&
     teamId === sender.teamId &&
-    channelId === sender.channelId &&
+    sender.channelIds.includes(channelId) &&
     message.bot_id === sender.botId &&
     message.user === sender.userId
   );

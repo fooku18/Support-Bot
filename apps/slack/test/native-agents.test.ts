@@ -167,7 +167,12 @@ it('routes only eligible unmentioned thread messages through the existing sender
     expect(nativeThreadReply({ ...message, ...changed }, identity)).toBeNull();
   const trusted = {
     ...identity,
-    trustedBotSender: { teamId: 'TTEST', userId: 'UACTOR', botId: 'BTRUSTED', channelId: 'CTEST' },
+    trustedBotSender: {
+      teamId: 'TTEST',
+      userId: 'UACTOR',
+      botId: 'BTRUSTED',
+      channelIds: ['CTEST'],
+    },
   };
   expect(
     nativeThreadReply({ ...message, bot_id: 'BTRUSTED', subtype: 'bot_message' }, trusted),
@@ -232,4 +237,64 @@ it('ignores the message copy of a mention made in a section block or an attachme
       identity,
     ),
   ).toBeNull();
+});
+
+it('turns an unmentioned top-level message into a new-thread request', async () => {
+  const { nativeNewThread } = await import('../src/native-agents.js');
+  const message = {
+    type: 'message',
+    channel: 'CTEST',
+    user: 'UACTOR',
+    ts: '1794740000.1',
+    text: 'Checkout is down',
+  };
+  expect(nativeNewThread(message, identity)?.type).toBe('app_mention');
+  expect(nativeNewThread({ ...message, thread_ts: message.ts }, identity)).not.toBeNull();
+  expect(nativeNewThread({ ...message, subtype: 'file_share' }, identity)).not.toBeNull();
+  for (const changed of [
+    { thread_ts: '1794739999.1' },
+    { user: 'UBOT' },
+    { bot_id: 'BOTHER', subtype: 'bot_message' },
+    { subtype: 'channel_join' },
+    { subtype: 'message_changed' },
+    { subtype: 'thread_broadcast', thread_ts: '1794739999.1' },
+    { text: '<@UBOT> explicitly mentioned' },
+    { text: '!help' },
+    { channel: 'D123' },
+    { type: 'app_mention' },
+  ])
+    expect(nativeNewThread({ ...message, ...changed }, identity)).toBeNull();
+  const trusted = {
+    ...identity,
+    trustedBotSender: {
+      teamId: 'TTEST',
+      userId: 'UINCIDENT',
+      botId: 'BINCIDENT',
+      channelIds: ['CRED', 'CTEST'],
+    },
+  };
+  const card = { ...message, user: 'UINCIDENT', bot_id: 'BINCIDENT', subtype: 'bot_message' };
+  expect(nativeNewThread(card, trusted)).not.toBeNull();
+  expect(nativeNewThread({ ...card, channel: 'COTHER' }, trusted)).toBeNull();
+});
+
+it('asks the agent to start a new thread with the newThread flag and surfaces its refusal code', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ error: 'new_threads_disabled' }, { status: 409 }));
+  const { NativeAgentRefusal } = await import('../src/native-agents.js');
+  const error = await adapter()
+    .mention(
+      { type: 'app_mention', channel: 'CTEST', user: 'UACTOR', ts: '1794740000.1', text: 'Hi' },
+      'EV2',
+      undefined,
+      false,
+      true,
+    )
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(NativeAgentRefusal);
+  expect((error as InstanceType<typeof NativeAgentRefusal>).code).toBe('new_threads_disabled');
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe('http://native.internal/agents/start');
+  expect(JSON.parse(String(init?.body))).toMatchObject({ newThread: true });
 });

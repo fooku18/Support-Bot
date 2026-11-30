@@ -27,7 +27,7 @@ interface TeamEntry {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelId: string } | null;
+  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
 }
 
 const TEAM_A: TeamEntry = {
@@ -42,7 +42,7 @@ const TEAM_B: TeamEntry = {
   teamName: 'Team B',
   botUserId: 'UBOTB',
   botId: 'BBOTB',
-  trustedBotSender: { botId: 'BAUTO', userId: 'UAUTO', channelId: 'CBBB' },
+  trustedBotSender: { botId: 'BAUTO', userId: 'UAUTO', channelIds: ['CBBB'] },
 };
 
 interface Listening {
@@ -319,7 +319,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       teamId: 'TBBB',
       botId: 'BAUTO',
       userId: 'UAUTO',
-      channelId: 'CBBB',
+      channelIds: ['CBBB'],
     });
     expect(reg.get('TBBB')?.slack).toMatchObject({ botUserId: 'UBOTB', botId: 'BBOTB' });
     expect(log.lines).toContain('info admin config synced version=7 installations=2');
@@ -389,7 +389,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
   it('refuses a trusted bot sender that is the application itself', async () => {
     reset([
-      { ...TEAM_A, trustedBotSender: { botId: 'BBOTA', userId: 'UOTHER', channelId: 'CAAA' } },
+      { ...TEAM_A, trustedBotSender: { botId: 'BBOTA', userId: 'UOTHER', channelIds: ['CAAA'] } },
     ]);
     const { registry: reg, log, sync } = registry();
     await sync();

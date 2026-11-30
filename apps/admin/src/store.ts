@@ -324,6 +324,7 @@ export class AdminStore {
       modelAssignments: await this.listModelAssignments(),
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
+      newThreadChannels: await this.listNewThreadChannels(),
     };
     const candidate = compileDocument((current?.version ?? 0) + 1, rows);
     const hash = contentHash(candidate);
@@ -539,6 +540,7 @@ export class AdminStore {
         await this.run('DELETE FROM model_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
         await this.run(
           'DELETE FROM tool_instance_status WHERE instance_id IN (SELECT id FROM tool_instances WHERE team_id = ?)',
           teamId,
@@ -1119,13 +1121,17 @@ export class AdminStore {
     model: string | null;
     prompt: string | null;
     autoReplies: boolean;
+    newThreads: boolean;
     fingerprint: string;
   }> {
     const row = await this.get(
       `SELECT
         (SELECT model_key FROM model_assignments WHERE team_id = ? AND channel_id = ?) AS model,
         (SELECT text FROM prompt_assignments WHERE team_id = ? AND channel_id = ?) AS prompt,
-        (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies`,
+        (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies,
+        (SELECT COUNT(*) FROM channel_new_threads WHERE team_id = ? AND channel_id = ?) AS threads`,
+      teamId,
+      channelId,
       teamId,
       channelId,
       teamId,
@@ -1136,12 +1142,14 @@ export class AdminStore {
     const model = typeof row?.model === 'string' ? row.model : null;
     const prompt = typeof row?.prompt === 'string' ? row.prompt : null;
     const autoReplies = row?.replies == null ? true : row.replies === 1;
+    const newThreads = Number(row?.threads ?? 0) > 0;
     return {
       model,
       prompt,
       autoReplies,
+      newThreads,
       fingerprint: createHash('sha256')
-        .update(JSON.stringify([model, prompt, autoReplies]))
+        .update(JSON.stringify([model, prompt, autoReplies, newThreads]))
         .digest('hex'),
     };
   }
@@ -1152,7 +1160,12 @@ export class AdminStore {
     teamId: string,
     channelId: string,
     expected: unknown,
-    change: { model?: string | null; prompt?: unknown; autoReplies?: boolean },
+    change: {
+      model?: string | null;
+      prompt?: unknown;
+      autoReplies?: boolean;
+      newThreads?: boolean;
+    },
     allowed: readonly string[] | null,
   ): Promise<{ document: CompiledDocument; changed: boolean }> {
     return await this.transaction(async () => {
@@ -1171,8 +1184,16 @@ export class AdminStore {
       const autoReplies = change.autoReplies ?? before.autoReplies;
       if (typeof autoReplies !== 'boolean')
         throw new StoreError('Automatic thread replies must be on or off.');
+      const newThreads = change.newThreads ?? before.newThreads;
+      if (typeof newThreads !== 'boolean')
+        throw new StoreError('Answer new threads must be on or off.');
       if (model !== before.model) checkModelKey(model, allowed);
-      if (model === before.model && prompt === before.prompt && autoReplies === before.autoReplies)
+      if (
+        model === before.model &&
+        prompt === before.prompt &&
+        autoReplies === before.autoReplies &&
+        newThreads === before.newThreads
+      )
         return { document: (await this.currentDocument())!, changed: false };
       if (model !== before.model) await this.storeModelAssignment(teamId, channelId, model);
       if (prompt !== before.prompt) await this.storePromptAssignment(teamId, channelId, prompt);
@@ -1188,7 +1209,22 @@ export class AdminStore {
           autoReplies ? 1 : 0,
           Date.now(),
         );
+      if (newThreads !== before.newThreads)
+        await this.run(
+          newThreads
+            ? 'INSERT INTO channel_new_threads (team_id, channel_id, updated_at) VALUES (?, ?, ?)'
+            : 'DELETE FROM channel_new_threads WHERE team_id = ? AND channel_id = ?',
+          ...(newThreads ? [teamId, channelId, Date.now()] : [teamId, channelId]),
+        );
       const document = await this.recompile(actor);
+      if (newThreads !== before.newThreads)
+        await this.audit(
+          actor,
+          'channel.newThreads',
+          `${teamId}/${channelId}`,
+          { newThreads },
+          document.version,
+        );
       if (autoReplies !== before.autoReplies)
         await this.audit(
           actor,
@@ -1258,6 +1294,15 @@ export class AdminStore {
       channelId: String(row.channel_id),
       autoReplies: Number(row.auto_replies) === 1,
     }));
+  }
+
+  /** Channels with "Answer new threads" on. */
+  async listNewThreadChannels(): Promise<Array<{ teamId: string; channelId: string }>> {
+    return (
+      await this.all(
+        'SELECT team_id, channel_id FROM channel_new_threads ORDER BY team_id, channel_id',
+      )
+    ).map((row) => ({ teamId: String(row.team_id), channelId: String(row.channel_id) }));
   }
 
   /** The channel's "Automatic thread replies" setting (default on). */

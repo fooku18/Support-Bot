@@ -32,7 +32,7 @@ import {
 export interface TrustedBotSender {
   botId: string;
   userId: string;
-  channelId: string;
+  channelIds: string[];
 }
 
 export interface InstallationRow {
@@ -133,6 +133,8 @@ export interface CompileRows {
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
+  /** channels with "Answer new threads" on (absent: off). */
+  newThreadChannels?: Array<{ teamId: string; channelId: string }>;
 }
 
 export interface CompiledDocument {
@@ -324,6 +326,9 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   const replies = new Map(
     (rows.replySettings ?? []).map((row) => [`${row.teamId}/${row.channelId}`, row.autoReplies]),
   );
+  const newThreads = new Set(
+    (rows.newThreadChannels ?? []).map((row) => `${row.teamId}/${row.channelId}`),
+  );
   const assigned = new Map<string, ToolInstanceRow[]>();
   for (const row of rows.channelTools ?? []) {
     const key = `${row.teamId}/${row.channelId}`;
@@ -345,6 +350,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
       systemPrompt: prompts.get(key) ?? prompts.get(row.teamId) ?? null,
       autoReplies: replies.get(key) ?? true,
+      newThreads: newThreads.has(key),
       tools,
     };
   });

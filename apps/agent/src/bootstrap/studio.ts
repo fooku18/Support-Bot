@@ -31,7 +31,7 @@ const application = await startNativeAnswerProcess(env, async (setup) => {
     (i) => i.teamId === env.STUDIO_TEAM_ID,
   );
   const sender = installation?.trustedBotSender;
-  if (!installation || !sender || sender.channelId !== env.STUDIO_CHANNEL_ID)
+  if (!installation || !sender || !sender.channelIds.includes(env.STUDIO_CHANNEL_ID ?? ''))
     throw new Error('designated test sender unavailable');
   const studio = await createNativeStudio({
     service: {

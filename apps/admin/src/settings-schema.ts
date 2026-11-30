@@ -125,6 +125,12 @@ CREATE TABLE IF NOT EXISTS channel_reply_settings (
   updated_at ${integer} NOT NULL,
   PRIMARY KEY (team_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS channel_new_threads (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  updated_at ${integer} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+);
 CREATE TABLE IF NOT EXISTS prompt_assignments (
   team_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,

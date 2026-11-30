@@ -25,6 +25,24 @@ current request, if their own authorization allows the control
 Without a mention, controls from people other than the requester need a
 reply decider, like every other unmentioned message.
 
+## New threads
+
+With **Answer every new thread** on, every new top-level message in the
+channel starts a run as if the bot was mentioned: a person's message, a
+file share, or a message of the installation's trusted bot sender in one
+of its channels (for example an incident bot's card). The run belongs to
+the author of the message, and the thread then follows the rules above.
+
+Edits, joins, other bots, thread replies, unmentioned `!` commands and
+messages that mention the bot (they take the mention path) start nothing.
+`cancel`, `status` and `continue …` at top level count as questions. The
+agent reads the setting at admission, so a channel with the setting off
+costs no Slack read. A refused or failed new thread stays silent; the
+adapter logs `new thread not started reason=…`, except for channels with
+the setting off. Off by default; configure it with
+[`!config`](channel-commands.md#configure) or the channel API
+(`PUT …/channels/<id>/replies` with `newThreads`).
+
 The [Slack app manifest](../deploy/slack-app-settings.json) includes the
 public and private channel message events used by this feature. See the
 [setup guide](slack-app-setup.md) for installation and reinstallation.

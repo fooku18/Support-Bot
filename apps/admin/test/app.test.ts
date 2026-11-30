@@ -408,11 +408,11 @@ describe('admin app', () => {
     await pair();
     const refused = await api('/installations/T0TEAM1', 'PATCH', {
       status: 'whitelisted',
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelId: 'C0GENERAL' },
+      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
     });
     expect(refused.status).toBe(400);
     expect((await store.installation('T0TEAM1'))?.status).toBe('pending');
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' };
+    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
     const both = await api('/installations/T0TEAM1', 'PATCH', {
       status: 'whitelisted',
       trustedBotSender: sender,
@@ -459,10 +459,10 @@ describe('admin app', () => {
   it('validates the trusted bot sender and records events from unknown teams as pending', async () => {
     await pair();
     const self = await api('/installations/T0TEAM1', 'PATCH', {
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelId: 'C0GENERAL' },
+      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
     });
     expect(self.status).toBe(400);
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' };
+    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
     ).toBe(200);

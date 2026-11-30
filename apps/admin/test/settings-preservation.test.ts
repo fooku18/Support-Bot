@@ -80,7 +80,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect(await store.installation('T1')).toMatchObject({
       status: 'whitelisted',
       hasToken: true,
-      trustedBotSender: { userId: 'UTEST', botId: 'BTEST', channelId: 'C1' },
+      trustedBotSender: { userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] },
     });
     expect(await store.channel('T1', 'C1')).toMatchObject({ enabled: true, botMember: true });
     expect((await store.listBlockedMembers('T1', 'C1')).map((row) => row.userId)).toEqual([
