@@ -279,7 +279,7 @@ describe('MCP instances in the tool runtime', () => {
   it('serves the allowlisted catalog and runs a bound read with the token redacted', async () => {
     const { reg, reports, calls, binding } = await ready();
     expect(reports.at(-1)).toMatchObject({ state: 'ready', toolsCount: 1, credentialVersion: 3 });
-    const catalog = mcpCatalogReport({ instanceId: ID, teamId: TEAM });
+    const catalog = mcpCatalogReport('mcp', { instanceId: ID, teamId: TEAM });
     expect(catalog.tools).toHaveLength(1);
     expect(catalog.excludedTools).toEqual(['delete_everything']);
     const result = await handleMcp({
@@ -327,7 +327,7 @@ describe('MCP instances in the tool runtime', () => {
     };
     const runtime = { url: 'http://cli-runtime:9877', token: 'cli' };
     const fromRuntime: typeof fetchMcpCatalog = async (_runtime, instance) =>
-      mcpCatalogReport(instance);
+      mcpCatalogReport('mcp', instance);
     const qualified = await verifyMcpInstance(status, tool, TEAM, runtime, fromRuntime);
     expect(qualified.binding.endpoint).toBe(ENDPOINT);
     expect(qualified.tools.map((t) => t.name)).toEqual(['org_chart_lookup']);

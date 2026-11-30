@@ -495,10 +495,7 @@ export function fetchMcpCatalog(
   return fetchRuntimeCatalog('/mcp/catalog', runtime, instance, timeoutMs);
 }
 
-function isCatalogTool(
-  value: unknown,
-  namePattern: RegExp = DATADOG_UPSTREAM_NAME_PATTERN,
-): value is McpCatalogTool {
+function isCatalogTool(value: unknown, namePattern: RegExp): value is McpCatalogTool {
   const entry = value as Partial<McpCatalogTool> | null;
   return (
     entry !== null &&
@@ -511,6 +508,60 @@ function isCatalogTool(
     !Array.isArray(entry.inputSchema) &&
     (entry.inputSchema as { type?: unknown }).type === 'object'
   );
+}
+
+async function qualifyPinnedCatalog(
+  label: string,
+  ready: RuntimeInstanceReadiness,
+  state: {
+    endpoint: string | null;
+    adapter: string;
+    contractVersion: string;
+    toolCatalogHash: string | null;
+    credentialFingerprint: string | null;
+  },
+  expected: {
+    endpoint: string | null;
+    adapter: string;
+    contractVersion: string;
+    namePattern: RegExp;
+  },
+  tool: EffectiveTool,
+  teamId: string,
+  runtime: { url: string; token: string },
+  catalogFetch: typeof fetchDatadogCatalog,
+): Promise<{ tools: McpCatalogTool[]; excludedTools: string[] }> {
+  if (
+    expected.endpoint === null ||
+    state.endpoint !== expected.endpoint ||
+    state.adapter !== expected.adapter ||
+    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '') ||
+    !/^[a-f0-9]{32}$/.test(state.toolCatalogHash ?? '')
+  )
+    throw new Error(
+      `the tool runtime did not report ${label === 'Datadog' ? 'a site/endpoint' : 'an endpoint'}/catalog/credential binding`,
+    );
+  if (state.contractVersion !== expected.contractVersion)
+    throw new Error(
+      `${label} contract ${state.contractVersion} is not supported by this runner (expected ${expected.contractVersion})`,
+    );
+  if (ready.credentialVersion !== tool.credentialVersion)
+    throw new Error('the tool runtime holds another credential version; retry shortly');
+  const catalog = await catalogFetch(runtime, { instanceId: tool.instanceId, teamId });
+  const excluded = catalog.excludedTools;
+  if (
+    !Array.isArray(catalog.tools) ||
+    !catalog.tools.every((entry) => isCatalogTool(entry, expected.namePattern)) ||
+    !Array.isArray(excluded) ||
+    !excluded.every((name) => typeof name === 'string') ||
+    catalog.toolCatalogHash !== state.toolCatalogHash ||
+    mcpCatalogHash({ tools: catalog.tools, excludedTools: excluded as string[] }) !==
+      state.toolCatalogHash
+  )
+    throw new Error(
+      `the ${label} catalog changed during qualification (it does not match the readiness hash); retry the request`,
+    );
+  return { tools: catalog.tools, excludedTools: excluded as string[] };
 }
 
 /**
@@ -534,41 +585,26 @@ export async function verifyDatadogInstance(
   } catch {
     endpoint = null;
   }
-  if (
-    endpoint === null ||
-    state.endpoint !== endpoint ||
-    state.adapter !== DATADOG_ADAPTER ||
-    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '') ||
-    !/^[a-f0-9]{32}$/.test(state.toolCatalogHash ?? '')
-  )
-    throw new Error('the tool runtime did not report a site/endpoint/catalog/credential binding');
-  if (state.contractVersion !== DATADOG_CONTRACT_VERSION)
-    throw new Error(
-      `Datadog contract ${state.contractVersion} is not supported by this runner (expected ${DATADOG_CONTRACT_VERSION})`,
-    );
-  if (ready.credentialVersion !== tool.credentialVersion)
-    throw new Error('the tool runtime holds another credential version; retry shortly');
-  const catalog = await catalogFetch(runtime, { instanceId: tool.instanceId, teamId });
-  const excludedByRuntime = catalog.excludedTools;
-  if (
-    !Array.isArray(catalog.tools) ||
-    !catalog.tools.every((entry) => isCatalogTool(entry)) ||
-    !Array.isArray(excludedByRuntime) ||
-    !excludedByRuntime.every((name) => typeof name === 'string') ||
-    catalog.toolCatalogHash !== state.toolCatalogHash ||
-    mcpCatalogHash({
-      tools: catalog.tools,
-      excludedTools: excludedByRuntime as string[],
-    }) !== state.toolCatalogHash
-  )
-    throw new Error(
-      'the Datadog catalog changed during qualification (it does not match the readiness hash); retry the request',
-    );
+  const catalog = await qualifyPinnedCatalog(
+    'Datadog',
+    ready,
+    state,
+    {
+      endpoint,
+      adapter: DATADOG_ADAPTER,
+      contractVersion: DATADOG_CONTRACT_VERSION,
+      namePattern: DATADOG_UPSTREAM_NAME_PATTERN,
+    },
+    tool,
+    teamId,
+    runtime,
+    catalogFetch,
+  );
   const deny = new Set(tool.denyTools ?? []);
   return {
     binding: {
       site: state.site!,
-      endpoint,
+      endpoint: endpoint!,
       adapter: DATADOG_ADAPTER,
       contractVersion: DATADOG_CONTRACT_VERSION,
       toolCatalogHash: state.toolCatalogHash!,
@@ -577,7 +613,7 @@ export async function verifyDatadogInstance(
     tools: catalog.tools.filter((entry) => !deny.has(entry.name)),
     excludedTools: [
       ...new Set([
-        ...(excludedByRuntime as string[]),
+        ...catalog.excludedTools,
         ...catalog.tools.filter((entry) => deny.has(entry.name)).map((entry) => entry.name),
       ]),
     ].sort(),
@@ -756,37 +792,24 @@ export async function verifyMcpInstance(
   } catch {
     endpoint = null;
   }
-  if (
-    endpoint === null ||
-    state.endpoint !== endpoint ||
-    state.adapter !== MCP_ADAPTER ||
-    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '') ||
-    !/^[a-f0-9]{32}$/.test(state.toolCatalogHash ?? '')
-  )
-    throw new Error('the tool runtime did not report an endpoint/catalog/credential binding');
-  if (state.contractVersion !== MCP_CONTRACT_VERSION)
-    throw new Error(
-      `MCP contract ${state.contractVersion} is not supported by this runner (expected ${MCP_CONTRACT_VERSION})`,
-    );
-  if (ready.credentialVersion !== tool.credentialVersion)
-    throw new Error('the tool runtime holds another credential version; retry shortly');
-  const catalog = await catalogFetch(runtime, { instanceId: tool.instanceId, teamId });
-  const excluded = catalog.excludedTools;
-  if (
-    !Array.isArray(catalog.tools) ||
-    !catalog.tools.every((entry) => isCatalogTool(entry, MCP_TOOL_NAME)) ||
-    !Array.isArray(excluded) ||
-    !excluded.every((name) => typeof name === 'string') ||
-    catalog.toolCatalogHash !== state.toolCatalogHash ||
-    mcpCatalogHash({ tools: catalog.tools, excludedTools: excluded as string[] }) !==
-      state.toolCatalogHash
-  )
-    throw new Error(
-      'the MCP catalog changed during qualification (it does not match the readiness hash); retry the request',
-    );
+  const catalog = await qualifyPinnedCatalog(
+    'MCP',
+    ready,
+    state,
+    {
+      endpoint,
+      adapter: MCP_ADAPTER,
+      contractVersion: MCP_CONTRACT_VERSION,
+      namePattern: MCP_TOOL_NAME,
+    },
+    tool,
+    teamId,
+    runtime,
+    catalogFetch,
+  );
   return {
     binding: {
-      endpoint,
+      endpoint: endpoint!,
       adapter: MCP_ADAPTER,
       contractVersion: MCP_CONTRACT_VERSION,
       toolCatalogHash: state.toolCatalogHash!,

@@ -307,10 +307,18 @@ export class CliInstanceRegistry {
 
   private async prepare(instance: SyncedToolInstance): Promise<CliInstanceEntry> {
     const kind = instance.kind as CliRuntimeKind;
-    if (kind === 'mcp') return this.prepareMcp(instance);
     const host = instance.host ?? '';
     const fixed = FIXED_HOSTS[kind];
-    if (fixed !== undefined && host !== fixed)
+    const endpoint = (instance.settings as { endpoint?: string }).endpoint ?? '';
+    if (kind === 'mcp' && !(this.deps.mcpEndpoints ?? new Set()).has(endpoint))
+      return {
+        instance,
+        unusable: {
+          state: 'blocked',
+          detail: `endpoint not admitted: ${endpoint.slice(0, 200)} is not in MCP_ENDPOINTS`,
+        },
+      };
+    if (kind !== 'mcp' && fixed !== undefined && host !== fixed)
       return {
         instance,
         unusable: {
@@ -320,6 +328,7 @@ export class CliInstanceRegistry {
       };
     // The allowlists name host names; a GitLab host may carry a port.
     if (
+      kind !== 'mcp' &&
       fixed === undefined &&
       !this.deps.admitted[kind as AdmittedKind].has(host.split(':')[0] ?? '')
     )
@@ -402,6 +411,19 @@ export class CliInstanceRegistry {
         ),
       };
     }
+    if (kind === 'mcp') {
+      const settings = instance.settings as { tools?: string[] };
+      return {
+        instance: bound,
+        unusable: null,
+        mcp: new McpServerProvider(
+          { endpoint, tools: settings.tools ?? [], token: secret.credential },
+          this.deps.mcpFetch,
+          undefined,
+          this.deps.readinessRetry,
+        ),
+      };
+    }
     if (kind === 'cloudflare') {
       const settings = instance.settings as { accountId: string | null; zones: string[] | null };
       return {
@@ -422,44 +444,6 @@ export class CliInstanceRegistry {
       datadog: new DatadogMcpProvider(
         { site: host, toolsets: settings.toolsets, token: secret.credential },
         this.deps.datadogFetch,
-        undefined,
-        this.deps.readinessRetry,
-      ),
-    };
-  }
-
-  private async prepareMcp(instance: SyncedToolInstance): Promise<CliInstanceEntry> {
-    const settings = instance.settings as { endpoint?: string; tools?: string[] };
-    const endpoint = settings.endpoint ?? '';
-    if (!(this.deps.mcpEndpoints ?? new Set()).has(endpoint))
-      return {
-        instance,
-        unusable: {
-          state: 'blocked',
-          detail: `endpoint not admitted: ${endpoint.slice(0, 200)} is not in MCP_ENDPOINTS`,
-        },
-      };
-    if (!instance.hasCredential || this.deps.secret === undefined)
-      return { instance, unusable: { state: 'error', detail: 'no credential' } };
-    let secret: { credential: string; credentialVersion: number };
-    try {
-      secret = await this.deps.secret(instance.id);
-    } catch (err) {
-      return {
-        instance,
-        unusable: {
-          state: 'error',
-          detail: `credential unavailable: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`,
-          retry: true,
-        },
-      };
-    }
-    return {
-      instance: { ...instance, credentialVersion: secret.credentialVersion },
-      unusable: null,
-      mcp: new McpServerProvider(
-        { endpoint, tools: settings.tools ?? [], token: secret.credential },
-        this.deps.mcpFetch,
         undefined,
         this.deps.readinessRetry,
       ),
@@ -1056,127 +1040,73 @@ export async function handleOptimizely(
   }
 }
 
-/** The pinned read catalog (names, descriptions, schemas) of one Datadog instance. */
-export function datadogCatalogReport(query: { instanceId: string; teamId: string }): {
+type McpCallKind = 'datadog' | 'mcp';
+
+function mcpProviderOf(entry: CliInstanceEntry, kind: McpCallKind) {
+  return kind === 'datadog' ? entry.datadog! : entry.mcp!;
+}
+
+/** The pinned read catalog (names, descriptions, schemas) of one Datadog or MCP server instance. */
+export function mcpCatalogReport(
+  kind: McpCallKind,
+  query: { instanceId: string; teamId: string },
+): {
   tools: unknown[];
   excludedTools: string[];
   toolCatalogHash: string | null;
   refused?: string;
 } {
-  const resolved = resolveInstance(query, 'datadog');
+  const resolved = resolveInstance(query, kind);
   if ('refused' in resolved)
     return { tools: [], excludedTools: [], toolCatalogHash: null, refused: resolved.refused };
-  const provider = resolved.entry.datadog!;
+  const provider = mcpProviderOf(resolved.entry, kind);
   if (!provider.state.ready) return { tools: [], excludedTools: [], toolCatalogHash: null };
   return provider.snapshotCatalog();
 }
 
-const DATADOG_BINDING_KEYS = [
-  'site',
-  'endpoint',
-  'adapter',
-  'contractVersion',
-  'toolCatalogHash',
-  'credentialFingerprint',
-];
+const MCP_CALL_BINDINGS: Record<
+  McpCallKind,
+  { label: string; keys: string[]; expected(entry: CliInstanceEntry): Record<string, unknown> }
+> = {
+  datadog: {
+    label: 'Datadog site/catalog/credential',
+    keys: [
+      'site',
+      'endpoint',
+      'adapter',
+      'contractVersion',
+      'toolCatalogHash',
+      'credentialFingerprint',
+    ],
+    expected: (entry) => ({
+      site: entry.datadog!.state.site,
+      endpoint: entry.datadog!.state.endpoint,
+      adapter: DATADOG_ADAPTER,
+      contractVersion: DATADOG_CONTRACT_VERSION,
+      toolCatalogHash: entry.datadog!.state.toolCatalogHash,
+      credentialFingerprint: entry.datadog!.state.credentialFingerprint,
+    }),
+  },
+  mcp: {
+    label: 'MCP endpoint/catalog/credential',
+    keys: ['endpoint', 'adapter', 'contractVersion', 'toolCatalogHash', 'credentialFingerprint'],
+    expected: (entry) => ({
+      endpoint: entry.mcp!.state.endpoint,
+      adapter: MCP_ADAPTER,
+      contractVersion: MCP_CONTRACT_VERSION,
+      toolCatalogHash: entry.mcp!.state.toolCatalogHash,
+      credentialFingerprint: entry.mcp!.state.credentialFingerprint,
+    }),
+  },
+};
 export type DatadogRuntimeResponse = McpCallResult;
 
-/** One read-only Datadog MCP call against the named instance's pinned catalog. */
-export async function handleDatadog(
+/** One read-only MCP call against the named Datadog or MCP server instance's pinned catalog. */
+async function handleMcpCall(
+  kind: McpCallKind,
   body: unknown,
   signal?: AbortSignal,
-): Promise<DatadogRuntimeResponse> {
-  const refuse = (refused: string): DatadogRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'tool',
-          'arguments',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
-  const resolved = resolveInstance(parsed, 'datadog');
-  if ('refused' in resolved) return refuse(resolved.refused);
-  const provider = resolved.entry.datadog!;
-  const state = provider.state;
-  if (!state.ready) return refuse(`datadog not ready: ${state.status}`);
-  const tool = typeof parsed.tool === 'string' ? parsed.tool : '';
-  if (!state.tools.includes(tool)) return refuse('tool not in the pinned read catalog');
-  const binding = parsed.binding as Record<string, unknown> | null;
-  if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((key) => !DATADOG_BINDING_KEYS.includes(key)) ||
-    binding.site !== state.site ||
-    binding.endpoint !== state.endpoint ||
-    binding.adapter !== DATADOG_ADAPTER ||
-    binding.contractVersion !== DATADOG_CONTRACT_VERSION ||
-    binding.toolCatalogHash !== state.toolCatalogHash ||
-    binding.credentialFingerprint !== state.credentialFingerprint
-  )
-    return refuse('Datadog site/catalog/credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 60000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 1 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
-  try {
-    const result = await provider.call(tool, parsed.arguments, {
-      timeoutMs,
-      maxOutputBytes,
-      signal,
-    });
-    return { ...result, output: redactRuntimeOutput(result.output) };
-  } catch {
-    return refuse('Datadog request unavailable');
-  }
-}
-
-export function mcpCatalogReport(query: { instanceId: string; teamId: string }): {
-  tools: unknown[];
-  excludedTools: string[];
-  toolCatalogHash: string | null;
-  refused?: string;
-} {
-  const resolved = resolveInstance(query, 'mcp');
-  if ('refused' in resolved)
-    return { tools: [], excludedTools: [], toolCatalogHash: null, refused: resolved.refused };
-  const provider = resolved.entry.mcp!;
-  if (!provider.state.ready) return { tools: [], excludedTools: [], toolCatalogHash: null };
-  return provider.snapshotCatalog();
-}
-
-const MCP_BINDING_KEYS = [
-  'endpoint',
-  'adapter',
-  'contractVersion',
-  'toolCatalogHash',
-  'credentialFingerprint',
-];
-
-export async function handleMcp(body: unknown, signal?: AbortSignal): Promise<McpCallResult> {
+): Promise<McpCallResult> {
   const refuse = (refused: string): McpCallResult => ({
     status: 'not_run',
     output: refused,
@@ -1199,26 +1129,24 @@ export async function handleMcp(body: unknown, signal?: AbortSignal): Promise<Mc
     )
   )
     return refuse('unknown transport field');
-  const resolved = resolveInstance(parsed, 'mcp');
+  const resolved = resolveInstance(parsed, kind);
   if ('refused' in resolved) return refuse(resolved.refused);
-  const provider = resolved.entry.mcp!;
+  const provider = mcpProviderOf(resolved.entry, kind);
   const state = provider.state;
-  if (!state.ready) return refuse(`mcp not ready: ${state.status}`);
+  if (!state.ready) return refuse(`${kind} not ready: ${state.status}`);
   const tool = typeof parsed.tool === 'string' ? parsed.tool : '';
   if (!state.tools.includes(tool)) return refuse('tool not in the pinned read catalog');
+  const rules = MCP_CALL_BINDINGS[kind];
+  const expected = rules.expected(resolved.entry);
   const binding = parsed.binding as Record<string, unknown> | null;
   if (
     !binding ||
     typeof binding !== 'object' ||
     Array.isArray(binding) ||
-    Object.keys(binding).some((key) => !MCP_BINDING_KEYS.includes(key)) ||
-    binding.endpoint !== state.endpoint ||
-    binding.adapter !== MCP_ADAPTER ||
-    binding.contractVersion !== MCP_CONTRACT_VERSION ||
-    binding.toolCatalogHash !== state.toolCatalogHash ||
-    binding.credentialFingerprint !== state.credentialFingerprint
+    Object.keys(binding).some((key) => !rules.keys.includes(key)) ||
+    rules.keys.some((key) => binding[key] !== expected[key])
   )
-    return refuse('MCP endpoint/catalog/credential binding mismatch');
+    return refuse(`${rules.label} binding mismatch`);
   const timeoutMs = parsed.timeoutMs ?? 60000;
   const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
   if (
@@ -1240,9 +1168,16 @@ export async function handleMcp(body: unknown, signal?: AbortSignal): Promise<Mc
     });
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
-    return refuse('MCP request unavailable');
+    return refuse(`${kind === 'datadog' ? 'Datadog' : 'MCP'} request unavailable`);
   }
 }
+
+export const handleDatadog = (body: unknown, signal?: AbortSignal) =>
+  handleMcpCall('datadog', body, signal);
+export const handleMcp = (body: unknown, signal?: AbortSignal) =>
+  handleMcpCall('mcp', body, signal);
+export const datadogCatalogReport = (query: { instanceId: string; teamId: string }) =>
+  mcpCatalogReport('datadog', query);
 
 const CLOUDFLARE_BINDING_KEYS = [
   'endpoint',
@@ -1489,22 +1424,13 @@ export async function startCliRuntimeServer(): Promise<void> {
         json(res, 200, readinessReport());
         return;
       }
-      if (req.method === 'GET' && url.pathname === '/datadog/catalog') {
+      const catalogKind = { '/datadog/catalog': 'datadog', '/mcp/catalog': 'mcp' }[url.pathname] as
+        McpCallKind | undefined;
+      if (req.method === 'GET' && catalogKind !== undefined) {
         json(
           res,
           200,
-          datadogCatalogReport({
-            instanceId: url.searchParams.get('instanceId') ?? '',
-            teamId: url.searchParams.get('teamId') ?? '',
-          }),
-        );
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/mcp/catalog') {
-        json(
-          res,
-          200,
-          mcpCatalogReport({
+          mcpCatalogReport(catalogKind, {
             instanceId: url.searchParams.get('instanceId') ?? '',
             teamId: url.searchParams.get('teamId') ?? '',
           }),
