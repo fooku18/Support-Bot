@@ -130,7 +130,8 @@ export interface StartProcessRequest {
   /**
    * Run with `bash -c` (not a login shell: no profile is read, so the fixed
    * `PATH` with the docker shim first holds) as uid 1000 in its own process
-   * group.
+   * group. The command ends with the group: when the leader exits, members
+   * it left behind get TERM, then KILL after 5 s (`running` until then).
    */
   command: string;
   /** Relative to `/workspace`; default `/workspace`. */

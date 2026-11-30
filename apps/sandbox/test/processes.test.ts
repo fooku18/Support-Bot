@@ -1,8 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ProcessStatus } from '../src/protocol.js';
-import { call, cleanupHarnesses, harness, run, waitProcess } from './helpers.js';
+import type { DockerResetStatus, ProcessStatus } from '../src/protocol.js';
+import {
+  call,
+  cleanupHarnesses,
+  eventually,
+  harness,
+  run,
+  waitProcess,
+  type Harness,
+} from './helpers.js';
 
 const PROXY = {
   http: 'http://proxy.example.com:3128',
@@ -35,6 +43,30 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+async function fileText(file: string): Promise<string> {
+  await eventually(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').endsWith('\n'));
+  return fs.readFileSync(file, 'utf8');
+}
+
+/** Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits for that exit. */
+async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
+  const started = await call(daemon, 'POST', '/v1/processes', {
+    json: { command: "(trap '' TERM; sleep 30) & echo $! > child; exit 0" },
+  });
+  const id = (started.body as { id: string }).id;
+  const child = Number(await fileText(path.join(h.workspace, 'child')));
+  const leader = h.lines.find((line) => line.event === 'process-started' && line.id === id)
+    ?.pid as number;
+  await eventually(() => !alive(leader));
+  // Longer than the output drain after an exit: only the group keeps the command running.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(alive(child)).toBe(true);
+  expect(((await call(daemon, 'GET', `/v1/processes/${id}`)).body as ProcessStatus).running).toBe(
+    true,
+  );
+  return { id, child };
 }
 
 describe('processes', () => {
@@ -76,6 +108,72 @@ describe('processes', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(alive(grandchild)).toBe(false);
+  });
+
+  it('end the group a leader leaves behind when it exits, by the deadline', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const started = Date.now();
+    const done = await run(daemon, {
+      command: 'sleep 30 & echo $! > child; echo leader done',
+      timeoutMs: 5_000,
+    });
+    // The leader's exit ends the command: its leftover got TERM and is gone.
+    expect(done.status).toMatchObject({
+      running: false,
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+    });
+    expect(done.output).toBe('leader done\n');
+    expect(alive(Number(fs.readFileSync(path.join(h.workspace, 'child'), 'utf8')))).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(h.lines.find((line) => line.event === 'process-ended')).toMatchObject({
+      exitCode: 0,
+      leftovers: true,
+    });
+
+    // One that ignores TERM gets KILL after the grace period (300 ms in tests).
+    const stubborn = await run(daemon, {
+      command: "(trap '' TERM; sleep 30) & echo $! > stubborn; exit 0",
+      timeoutMs: 5_000,
+    });
+    expect(stubborn.status).toMatchObject({ running: false, exitCode: 0, timedOut: false });
+    expect(alive(Number(fs.readFileSync(path.join(h.workspace, 'stubborn'), 'utf8')))).toBe(false);
+
+    // A command without leftovers ends as before.
+    expect(h.lines.filter((line) => line.event === 'process-ended')).toHaveLength(2);
+    await run(daemon, { command: 'true' });
+    expect(h.lines.filter((line) => line.event === 'process-ended').at(-1)).toMatchObject({
+      leftovers: false,
+    });
+  });
+
+  it('a Docker reset after a leader exit leaves no member of its group alive', async () => {
+    const h = harness();
+    // A long grace: the reset comes while the leftover still ignores its TERM.
+    const daemon = await h.start({ killGraceMs: 3_000 });
+    const { id, child } = await leaveChild(h, daemon);
+    expect((await call(daemon, 'POST', '/v1/docker/reset')).status).toBe(200);
+    await eventually(async () => {
+      const status = (await call(daemon, 'GET', '/v1/docker/reset')).body as DockerResetStatus;
+      return !status.running;
+    }, 15_000);
+    expect(alive(child)).toBe(false);
+    expect((await call(daemon, 'GET', `/v1/processes/${id}`)).body).toMatchObject({
+      running: false,
+      exitCode: 0,
+    });
+    const events = h.events();
+    expect(events.indexOf('process-ended')).toBeLessThan(events.indexOf('docker-reset-requested'));
+  });
+
+  it('the shutdown after a leader exit leaves no member of its group alive', async () => {
+    const h = harness();
+    const daemon = await h.start({ killGraceMs: 3_000 });
+    const { child } = await leaveChild(h, daemon);
+    await daemon.shutdown();
+    expect(alive(child)).toBe(false);
   });
 
   it('stop a process group on DELETE', async () => {

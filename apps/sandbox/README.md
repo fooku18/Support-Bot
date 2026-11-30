@@ -113,7 +113,14 @@ directory (below) followed by the daemon's own. The environment is fixed: `PATH`
 `NODE_USE_ENV_PROXY=1`, `GIT_CONFIG_GLOBAL`, `DOCKER_CONFIG`, plus the request's
 `env` (no fixed or `SANDBOX_` name). `noProxy: true` leaves the proxy variables
 out for that command. A timeout or `DELETE` sends TERM to the group and KILL
-after 5 s. Output is kept up to 4 MiB per command and returned in pieces of at
+after 5 s. A command has ended only once its whole group has: when the
+`bash -c` leader exits, whatever it left in its group (a helper started with
+`&`) gets TERM, then KILL after 5 s, also for a command without a timeout;
+until the group is empty the command is `running` and the timeout, `DELETE`
+and the stop of all commands (shutdown, Docker reset) still apply to it. The
+exit code is the leader's. A helper that must keep running is a command of
+its own whose leader doesn't exit: `POST /v1/processes` without `timeoutMs`
+(for example `exec npm run dev`), stopped with `DELETE`. Output is kept up to 4 MiB per command and returned in pieces of at
 most 256 KiB, never splitting a UTF-8 character.
 
 **Git dependencies.** A bundle is unpacked with `git clone --bare` into

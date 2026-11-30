@@ -16,8 +16,10 @@ const MAX_RUNNING = 64;
 const MAX_FINISHED_KEPT = 100;
 const MAX_COMMAND_BYTES = 128 * 1024;
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
-/** After the leader exits, output still in the pipes is read this long. */
+/** After the group has ended, output still in the pipes is read this long. */
 const EXIT_DRAIN_MS = 200;
+/** After the leader exits, the group is checked for members this often. */
+const GROUP_POLL_MS = 50;
 
 /** Bytes of `buffer` up to the last complete UTF-8 character. */
 function completeUtf8(buffer: Buffer): number {
@@ -30,6 +32,14 @@ function completeUtf8(buffer: Buffer): number {
   return buffer.length;
 }
 
+/**
+ * One command: its `bash -c` leader and the process group it leads. The
+ * command has ended only once the whole group has: when the leader exits,
+ * whatever it left in its group (a helper started with `&`) gets TERM, then
+ * KILL after the grace period, and the timeout, `DELETE` and `stopAll()`
+ * keep applying to the group until it is empty. The exit code is the
+ * leader's.
+ */
 class ManagedProcess {
   private readonly chunks: Buffer[] = [];
   private retained = 0;
@@ -39,8 +49,13 @@ class ManagedProcess {
   signal: string | null = null;
   timedOut = false;
   running = true;
+  /** The leader left members of its group behind, which were terminated. */
+  leftovers = false;
+  private groupEmpty = false;
+  private pipesClosed = false;
   private killTimer: NodeJS.Timeout | null = null;
   private timeoutTimer: NodeJS.Timeout | null = null;
+  private groupTimer: NodeJS.Timeout | null = null;
   readonly finished: Promise<void>;
   private markFinished!: () => void;
 
@@ -56,14 +71,22 @@ class ManagedProcess {
     child.stderr?.on('data', append);
     child.on('error', (err) => {
       this.append(Buffer.from(`failed to start: ${err.message}\n`));
+      this.groupEmpty = true;
       this.finish();
     });
     child.on('exit', (code, signal) => {
       this.exitCode = code;
       this.signal = signal;
-      setTimeout(() => this.finish(), EXIT_DRAIN_MS).unref();
+      if (this.groupAlive()) {
+        this.leftovers = true;
+        this.terminate();
+      }
+      this.watchGroup();
     });
-    child.on('close', () => this.finish());
+    child.on('close', () => {
+      this.pipesClosed = true;
+      if (this.groupEmpty) this.finish();
+    });
     if (timeoutMs > 0) {
       this.timeoutTimer = setTimeout(() => {
         this.timedOut = true;
@@ -90,15 +113,42 @@ class ManagedProcess {
     }
   }
 
+  /** Whether any process of the group is left (the leader included until it is reaped). */
+  private groupAlive(): boolean {
+    if (this.child.pid === undefined) return false;
+    try {
+      process.kill(-this.child.pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+  }
+
+  /** After the leader's exit: waits until the group is empty, then for the pipes (bounded). */
+  private watchGroup(): void {
+    if (this.groupAlive()) {
+      this.groupTimer = setTimeout(() => this.watchGroup(), GROUP_POLL_MS);
+      return;
+    }
+    this.groupTimer = null;
+    this.groupEmpty = true;
+    // No signal may reach the group ID once it is free: another group could get it.
+    if (this.killTimer !== null) clearTimeout(this.killTimer);
+    if (this.pipesClosed) this.finish();
+    else setTimeout(() => this.finish(), EXIT_DRAIN_MS).unref();
+  }
+
   private finish(): void {
     if (!this.running) return;
     this.running = false;
-    if (this.timeoutTimer !== null) clearTimeout(this.timeoutTimer);
+    for (const timer of [this.timeoutTimer, this.killTimer, this.groupTimer]) {
+      if (timer !== null) clearTimeout(timer);
+    }
     this.markFinished();
   }
 
   private signalGroup(signal: NodeJS.Signals): void {
-    if (this.child.pid === undefined) return;
+    if (this.child.pid === undefined || this.groupEmpty) return;
     try {
       process.kill(-this.child.pid, signal);
     } catch {
@@ -237,6 +287,7 @@ export class Processes {
         exitCode: managed.exitCode,
         signal: managed.signal,
         timedOut: managed.timedOut,
+        leftovers: managed.leftovers,
       });
     });
     return { id };
@@ -270,7 +321,10 @@ export class Processes {
     return managed.status(0);
   }
 
-  /** Ends every running process group (shutdown): TERM, then KILL to every group left. */
+  /**
+   * Ends every process group that isn't empty yet (shutdown, Docker reset),
+   * also one whose leader has exited: TERM, then KILL to every group left.
+   */
   async stopAll(): Promise<void> {
     const running = [...this.table.values()].filter((entry) => entry.running);
     await this.end(running);
