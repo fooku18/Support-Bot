@@ -127,6 +127,15 @@ export function createNativeAgentAuthority(
       authorBotId: i.authorBotId ?? null,
     };
   }
+  async function authorizeInputSource(r: IdentityRow, identity: NativeInputIdentity) {
+    await authorize(
+      { ...r, accepted: { ...r.accepted, ...identity } },
+      'task.start',
+      undefined,
+      false,
+      false,
+    );
+  }
   async function checkInputs(r: IdentityRow, signal: AbortSignal) {
     if (!options.inputs) return;
     const receipts = await inputReceipts(r);
@@ -139,28 +148,22 @@ export function createNativeAgentAuthority(
     const identities = [
       ...new Map(receipts.map((p) => [JSON.stringify(p.identity), p.identity])).values(),
     ];
-    for (const identity of identities)
-      await authorize(
-        { ...r, accepted: { ...r.accepted, ...identity } },
-        'task.start',
-        undefined,
-        false,
-        false,
-      );
+    for (const identity of identities) await authorizeInputSource(r, identity);
     await options.inputs.check(inputIdentity(r.accepted), receipts, signal);
     await stopped(r);
     // Historical file sources do not establish the current request's continued
     // existence or current installation synchronization (notably on follow-up).
     await authorize(r, 'task.read');
-    for (const identity of identities)
-      await authorize(
-        { ...r, accepted: { ...r.accepted, ...identity } },
-        'task.start',
-        undefined,
-        false,
-        false,
-      );
+    for (const identity of identities) await authorizeInputSource(r, identity);
     signal.throwIfAborted();
   }
-  return { authorize, definition, recipient, policyCurrent, inputIdentity, checkInputs };
+  return {
+    authorize,
+    authorizeInputSource,
+    definition,
+    recipient,
+    policyCurrent,
+    inputIdentity,
+    checkInputs,
+  };
 }

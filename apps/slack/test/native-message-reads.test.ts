@@ -150,30 +150,61 @@ async function setup(
 }
 
 describe('linked message reads', () => {
-  it('includes a root screenshot from another author in the initial origin context', async () => {
+  it('returns the attachments of every earlier message, the first message first, then newest', async () => {
+    const hosted = (id: string, user: string, name: string, mimetype: string) => ({
+      id,
+      user,
+      name,
+      mimetype,
+      size: 100,
+      mode: 'hosted',
+      is_external: false,
+    });
+    const firstReply = '1792940000.200001';
+    const secondReply = '1792940000.300001';
+    const ownReply = '1792940000.400001';
     const { thread } = await setup({
       origin: [
+        { ts: rootTs, user: 'U2', files: [hosted('F1', 'U2', 'bug.png', 'image/png')] },
+        { ts: firstReply, user: 'U3', files: [hosted('F2', 'U3', 'clip.mp4', 'video/mp4')] },
         {
-          ts: rootTs,
-          user: 'U2',
-          files: [
-            {
-              id: 'F123',
-              user: 'U2',
-              name: 'bug.png',
-              mimetype: 'image/png',
-              size: 100,
-              mode: 'hosted',
-              is_external: false,
-            },
-          ],
+          ts: secondReply,
+          user: 'U4',
+          text: 'log',
+          files: [hosted('F3', 'U4', 'log.txt', 'text/plain')],
         },
-        { ts: mentionTs, user: 'U1' },
+        {
+          ts: '1792940000.350001',
+          user: 'U5',
+          subtype: 'bot_message',
+          files: [hosted('F6', 'U5', 'card.png', 'image/png')],
+        },
+        {
+          ts: ownReply,
+          user: 'UBOT',
+          bot_id: 'B1',
+          files: [hosted('F4', 'UBOT', 'answer.md', 'text/markdown')],
+        },
+        { ts: mentionTs, user: 'U1', files: [hosted('F5', 'U1', 'own.png', 'image/png')] },
       ],
     });
-    expect(await (await thread()).json()).toMatchObject({
-      rootImages: { userId: 'U2', files: [{ id: 'F123', sourceTs: rootTs }] },
-    });
+    type Attachments = {
+      attachments: Array<{
+        userId: string;
+        ts: string;
+        files: Array<{ id: string; sourceTs: string }>;
+      }>;
+    };
+    const { attachments } = (await (await thread()).json()) as Attachments;
+    expect(
+      attachments.map((a) => [a.userId, a.ts, a.files.map((f) => `${f.id}@${f.sourceTs}`)]),
+    ).toEqual([
+      ['U2', rootTs, [`F1@${rootTs}`]],
+      ['U4', secondReply, [`F3@${secondReply}`]],
+      ['U3', firstReply, [`F2@${firstReply}`]],
+    ]);
+    const later = (await (await thread(firstReply)).json()) as Attachments;
+    expect(later.attachments.map((a) => a.ts)).toEqual([secondReply]);
   });
   it('returns an alert built from attachments with its thread, the linked message marked', async () => {
     const { linked } = await setup({

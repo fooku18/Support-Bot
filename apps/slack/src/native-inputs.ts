@@ -44,11 +44,7 @@ export function nativeInputHandler(options: { token: string; installations: Inst
       const identity = body.identity as NativeInputIdentity;
       const installation = resolve(identity);
       const source: NativeInputIdentity = body.source ?? identity;
-      if (
-        body.source &&
-        source.messageTs !== identity.messageTs &&
-        source.messageTs !== identity.rootTs
-      )
+      if (body.source && source.messageTs > identity.messageTs)
         throw new Error('invalid input source');
       const receipts: NativeInputReceipt[] = req.url?.endsWith('/acquire')
         ? [
