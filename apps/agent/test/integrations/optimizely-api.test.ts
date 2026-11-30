@@ -9,6 +9,7 @@ import {
 const TOKEN = '2:optimizely-test-token';
 
 const ENDPOINTS: Array<[OptimizelyEndpoint, string]> = [
+  [{ name: 'projects' }, '/v2/projects?per_page=100'],
   [{ name: 'environments', projectId: '1001' }, '/flags/v1/projects/1001/environments'],
   [
     { name: 'flags', projectId: '1001', query: 'pdp banner', archived: true },

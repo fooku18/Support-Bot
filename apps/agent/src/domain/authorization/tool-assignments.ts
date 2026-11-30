@@ -13,7 +13,6 @@ import {
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
   MAX_LABEL_CHARS,
-  normalizeOptimizelyProjects,
   TOOL_INSTANCE_ID,
   TOOL_KINDS,
   type ChannelToolAssignment,
@@ -119,13 +118,6 @@ function parseTool(value: unknown, where: string): ChannelToolDto {
           fail(`${where}.zones has an invalid zone name`);
         return entry;
       });
-    }
-  }
-  if (input.projects !== undefined) {
-    try {
-      tool.projects = normalizeOptimizelyProjects(input.projects);
-    } catch {
-      fail(`${where}.projects is not a valid project list`);
     }
   }
   if (kind === 'gitlab' && tool.host === undefined) fail(`${where}.host is required for gitlab`);

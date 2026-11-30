@@ -31,7 +31,6 @@ import {
   type ChannelToolAssignment,
   type CloudflareSettings,
   type DatadogSettings,
-  type OptimizelySettings,
   type ToolKind,
 } from '../generated/tool-kinds.js';
 import {
@@ -734,18 +733,12 @@ function settingsFields(kind: ToolKind, instance: ToolInstance | null): Raw {
 ${(settings?.zones ?? []).join('\n')}</textarea>
         </label>`;
     }
-    case 'optimizely': {
-      const settings = instance?.settings as OptimizelySettings | undefined;
-      return html`<label class="field"
-          >Projects (one per line: the name people use, a space, then the Optimizely project ID)
-          <textarea name="projects" rows="4" placeholder="Shop 15115760175" required>
-${(settings?.projects ?? []).map((p) => `${p.name} ${p.projectId}`).join('\n')}</textarea>
-        </label>
-        <p class="muted small">
-          Reads only: the agent can search flags and read rules, results and change history of these
-          projects. The token is an Optimizely personal access token; the tool never writes.
-        </p>`;
-    }
+    case 'optimizely':
+      return html`<p class="muted small">
+        Reads only: the agent can search flags and read rules, results and change history of every
+        active Feature Experimentation project the token can read (at most 10, by name). The token
+        is an Optimizely personal access token; the tool never writes.
+      </p>`;
     case 'webSearch':
       return html`<p class="muted small">
         The selected model provider runs hosted search on supported models (Claude Code's

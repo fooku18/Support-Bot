@@ -18,15 +18,17 @@ endpoints listed below.
 
 ## Model tools
 
-| Tool                                                                | What it does                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `optimizely_search({ query, project?, archived? })`                 | Flags whose key, name or description contain the text (first 100). Each flag comes with its status and rules per environment, running experiments first. `archived` searches archived flags. If more flags match, the answer says "partial" and asks for a narrower query. An empty query lists the configured projects and their environments. |
-| `optimizely_flag({ flagKey, project?, environment? })`              | One flag: description, owner, variables with defaults, and one line per other environment. For one environment (default `production`), the rules in order with type, status, audiences and conditions, traffic per variation, variable values, metrics, hypothesis, times, the results page URL and the number of allow-listed users.           |
-| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | Results of an experiment rule. Per metric (primary first) and variation: samples, value, lift with confidence interval and significance, as Optimizely last calculated them. Also the reach and whether the results are stale. The experiment is taken from the rule; the model never passes an experiment ID.                                  |
-| `optimizely_changes({ flagKey, project? })`                         | The last 25 changes of the flag and its rulesets: time, environment, summary, source, author e-mail, and before and after for plain settings (enabled, status, traffic, variation percentages).                                                                                                                                                 |
+| Tool                                                                | What it does                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `optimizely_search({ query, project?, archived? })`                 | Flags whose key, name or description contain the text (first 100). Each flag comes with its status and rules per environment, running experiments first. `archived` searches archived flags. If more flags match, the answer says "partial" and asks for a narrower query. An empty query lists the projects and their environments.  |
+| `optimizely_flag({ flagKey, project?, environment? })`              | One flag: description, owner, variables with defaults, and one line per other environment. For one environment (default `production`), the rules in order with type, status, audiences and conditions, traffic per variation, variable values, metrics, hypothesis, times, the results page URL and the number of allow-listed users. |
+| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | Results of an experiment rule. Per metric (primary first) and variation: samples, value, lift with confidence interval and significance, as Optimizely last calculated them. Also the reach and whether the results are stale. The experiment is taken from the rule; the model never passes an experiment ID.                        |
+| `optimizely_changes({ flagKey, project? })`                         | The last 25 changes of the flag and its rulesets: time, environment, summary, source, author e-mail, and before and after for plain settings (enabled, status, traffic, variation percentages).                                                                                                                                       |
 
-`project` is optional when one project is configured. Otherwise it is a
-configured project name or ID; any other project is refused before a request.
+The tool descriptions list the projects with their Optimizely name, ID,
+description and environments. `project` is optional when there is one project.
+Otherwise it is a listed project ID or name (an ID wins; a name two projects
+share is refused); any other project is refused before a request.
 Code Mode scripts call the same tools as `external_optimizely_*`.
 
 The tools cannot bucket a user ID ("which variation does user X get") and do
@@ -41,7 +43,7 @@ user can, including writes. So the read-only guarantee is in code:
   method, header or URL comes from the model.
 - **Two checks.** The agent and the CLI runtime both validate each call:
   - keys and IDs against fixed patterns;
-  - the project against the instance's allowlist;
+  - the project against the projects the runtime listed;
   - the instance, workspace and credential binding.
 - **One sender.**
   [`optimizely-api.ts`](../apps/agent/src/integrations/optimizely/optimizely-api.ts)
@@ -59,6 +61,7 @@ user can, including writes. So the read-only guarantee is in code:
 
 | Endpoint                                                                           | Used for                                  |
 | ---------------------------------------------------------------------------------- | ----------------------------------------- |
+| `GET /v2/projects?per_page=100`                                                    | Readiness probe, project list             |
 | `GET /flags/v1/projects/{project}/environments`                                    | Readiness probe, environment list         |
 | `GET /flags/v1/projects/{project}/flags?per_page=100&query=…[&archived=true]`      | Search                                    |
 | `GET /flags/v1/projects/{project}/flags/{flag}`                                    | Flag details                              |
@@ -87,20 +90,23 @@ Answers are built from typed fields; no API object is passed through.
 ## Set up
 
 1. In the workspace's **Tools** page, add an **Optimizely** instance.
-2. Under **Projects**, list one line per project: the name people use, a space,
-   and the project ID (from the project URL in Optimizely, for example
-   `Shop 15115760175`).
-3. Enter an Optimizely API token
+2. Enter an Optimizely API token
    ([personal access token](https://docs.developers.optimizely.com/feature-experimentation/docs/personal-access-tokens)).
-   lumi reads with that user's access, so assign the tool only to channels
-   whose members may see what that user sees.
-4. Assign the instance to the channels that may use it.
+   The agent reads with that user's access, so assign the tool only to
+   channels whose members may see what that user sees.
+3. Assign the instance to the channels that may use it.
 
-The CLI runtime probes the environments of every configured project. The
-instance is ready once each project is readable:
+There is no project setting. The CLI runtime lists the projects the token can
+read and keeps the active ones with flags (Feature Experimentation), at most
+10 by name. It then probes their environments and skips a project whose flags
+the token cannot read. The token's user decides which projects the agent sees:
+use a user with access to only those projects to narrow it. Name and describe
+the projects in Optimizely; the agent reads both.
+
+The instance is ready once at least one project is readable:
 
 - a rejected token reads `invalid_auth`;
-- a project the token cannot read reads `project_not_visible`.
+- a token with no readable flag project reads `no_projects`.
 
 ## Network
 
@@ -111,9 +117,9 @@ runtime pod to `api.optimizely.com:443`.
 
 ## Troubleshooting
 
-| Status                | Meaning                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------ |
-| `invalid_auth`        | The token was rejected: renew it in Optimizely and enter it again.                               |
-| `project_not_visible` | The token's user has no access to the named project, or the project ID is wrong.                 |
-| `rate_limit`          | Optimizely throttled the token. Readiness is kept for a while; answers say to try again shortly. |
-| `redirect_refused`    | Optimizely answered with a redirect, which the sender never follows.                             |
+| Status             | Meaning                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `invalid_auth`     | The token was rejected: renew it in Optimizely and enter it again.                               |
+| `no_projects`      | The token's user can read no active project with flags.                                          |
+| `rate_limit`       | Optimizely throttled the token. Readiness is kept for a while; answers say to try again shortly. |
+| `redirect_refused` | Optimizely answered with a redirect, which the sender never follows.                             |

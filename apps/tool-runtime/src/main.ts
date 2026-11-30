@@ -375,14 +375,11 @@ export class CliInstanceRegistry {
       };
     }
     if (kind === 'optimizely') {
-      const settings = instance.settings as {
-        projects?: Array<{ name: string; projectId: string }>;
-      };
       return {
         instance: bound,
         unusable: null,
         optimizely: new OptimizelyApiProvider(
-          { projects: settings.projects ?? [], token: secret.credential },
+          { token: secret.credential },
           this.deps.optimizelyFetch,
           undefined,
           this.deps.readinessRetry,

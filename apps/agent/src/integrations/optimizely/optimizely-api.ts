@@ -3,13 +3,15 @@ import { OPTIMIZELY_KEY } from '../../contracts/tool-kinds.js';
 export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_API_ORIGIN = `https://${OPTIMIZELY_API_HOST}`;
 export const OPTIMIZELY_RESPONSE_MAX_BYTES = 2_000_000;
-const NUMERIC_ID = /^[0-9]{1,20}$/;
+export const NUMERIC_ID = /^[0-9]{1,20}$/;
+export const PROJECTS_PER_PAGE = 100;
 const MAX_QUERY_CHARS = 100;
 const MAX_ENTITIES = 4;
 
 export type OptimizelyEntity = { type: 'flag' | 'ruleset'; id: string };
 
 export type OptimizelyEndpoint =
+  | { name: 'projects' }
   | { name: 'environments'; projectId: string }
   | { name: 'flags'; projectId: string; query: string; archived: boolean }
   | { name: 'flag'; projectId: string; flagKey: string }
@@ -20,6 +22,7 @@ export type OptimizelyEndpoint =
   | { name: 'changes'; projectId: string; entities: OptimizelyEntity[] };
 
 const TEMPLATES: Record<OptimizelyEndpoint['name'], RegExp> = {
+  projects: /^\/v2\/projects$/,
   environments: /^\/flags\/v1\/projects\/[0-9]{1,20}\/environments$/,
   flags: /^\/flags\/v1\/projects\/[0-9]{1,20}\/flags$/,
   flag: /^\/flags\/v1\/projects\/[0-9]{1,20}\/flags\/[A-Za-z0-9_-]{1,64}$/,
@@ -32,6 +35,7 @@ const TEMPLATES: Record<OptimizelyEndpoint['name'], RegExp> = {
 };
 
 const QUERY_KEYS: Record<OptimizelyEndpoint['name'], readonly string[]> = {
+  projects: ['per_page'],
   environments: [],
   flags: ['per_page', 'query', 'archived'],
   flag: [],
@@ -59,6 +63,10 @@ export function buildOptimizelyUrl(endpoint: OptimizelyEndpoint): URL {
   const url = new URL(OPTIMIZELY_API_ORIGIN);
   const flags = (projectId: string) => `/flags/v1/projects/${id(projectId, 'project')}/flags`;
   switch (endpoint.name) {
+    case 'projects':
+      url.pathname = '/v2/projects';
+      url.searchParams.set('per_page', String(PROJECTS_PER_PAGE));
+      break;
     case 'environments':
       url.pathname = `/flags/v1/projects/${id(endpoint.projectId, 'project')}/environments`;
       break;
