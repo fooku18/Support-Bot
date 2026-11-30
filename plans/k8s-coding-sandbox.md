@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: Proposed
+Status: In progress (PR A merged as `26031c9`; PR B1 in progress)
 
 ## Summary
 
@@ -823,17 +823,22 @@ PR **A: explore** (#66)
 
 PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 
-- [ ] `apps/tree-transfer`, restored, with the golden test.
-- [ ] `apps/sandbox` daemon.
-- [ ] The `sandbox` image target, the two-image publish and the contract
+- [x] The live runner's environment lock (PR A review D-01 and E-01, also
+      on `main`): taken before the modes are read, released on every path.
+- [x] `apps/tree-transfer`, restored, with the golden test.
+- [x] `apps/sandbox` daemon, with the Docker store handling and the
+      `docker` shim.
+- [x] The `sandbox` image target, the two-image publish and the contract
       test. Local: the contract test passes under runc (20 of 20 checks);
       gVisor runs only in the publish workflow, pending its first branch
       dispatch.
-- [ ] Providers: `fake`, `static` and `kubernetes-pods`.
-- [ ] `apps/egress` sandbox mode and the `egress` runtime role.
-- [ ] `admin-cli sandbox-check`.
-- [ ] The sandbox template refusals, deferred from A (new code: the guard
-      in `79f4c4a` had none).
+- [x] Providers: `static` and `kubernetes-pods`; the fake provider is test
+      code.
+- [x] `apps/egress` sandbox mode and the `egress` runtime role.
+- [x] `admin-cli sandbox-check`.
+- [x] The sandbox template refusals, deferred from A (new code: the guard
+      in `79f4c4a` had none; its path containment, `resolveWithin`, returns
+      with B2's remote file tools).
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
