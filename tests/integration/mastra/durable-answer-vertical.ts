@@ -10,6 +10,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 const fixtureSdkToken = randomBytes(24).toString('hex');
 const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
@@ -397,6 +398,23 @@ const peer = http.createServer(async (req, res) => {
         discoveryState.assigned = false;
       }
     }
+  } else if (phase === 'explore' && prompt.includes('EXPLORE_PLAIN')) {
+    content = [{ type: 'text', text: 'PLAIN_ANSWER_115' }];
+  } else if (phase === 'explore' && prompt.includes('EXPLORE_REPO')) {
+    const fact = prompt.match(/REPO_FACT_[a-z0-9_]+/)?.[0];
+    if (fact) content = [{ type: 'text', text: `The repository says ${fact}.` }];
+    else {
+      const cloned = prompt.includes('cloned synthetic/explore');
+      content = [
+        {
+          type: 'tool_use',
+          id: `explore-115-${gatewayCalls}`,
+          name: cloned ? 'mastra_workspace_read_file' : 'clone_repository',
+          input: cloned ? { path: 'synthetic__explore/FACT.md' } : { project: 'synthetic/explore' },
+        },
+      ];
+      reason = 'tool_use';
+    }
   } else if (prompt.includes('ASK_TARGET') && !prompt.includes('ANSWER_TARGET')) {
     content = [
       {
@@ -489,7 +507,55 @@ const nativeInputs = nativeInputHandler({
 const unavailable = async () => {
   throw new Error('Unavailable scoped service');
 };
+// Explore: a coding binding over a local Git remote (file://, loopback host).
+const exploreRemote = `${root}/explore-remote.git`;
+if (phase === 'explore') {
+  const git = (cwd: string, ...args: string[]) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const seed = `${root}/explore-seed`;
+  await fs.mkdir(seed, { recursive: true });
+  git(root, 'init', '-q', '--bare', '--initial-branch=main', exploreRemote);
+  git(seed, 'init', '-q', '--initial-branch=main');
+  await fs.writeFile(`${seed}/FACT.md`, 'REPO_FACT_amber_115\n');
+  git(seed, 'add', 'FACT.md');
+  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@local', 'commit', '-qm', 'seed');
+  git(seed, 'push', '-q', exploreRemote, 'main');
+}
+/** When set, the coding store is a file: every explore setup fails. */
+let exploreStoreBroken = false;
+const exploreCoding = {
+  version: 'explore-1',
+  async prepare({ authorize }: { authorize(): Promise<void> }) {
+    await authorize();
+    return {
+      storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: 'synthetic-git-token',
+      redact: (text: string) => text,
+      log: { info() {}, warn() {}, error() {} },
+      gitlab: async (validated: { kind: string }) =>
+        ({
+          ok: true,
+          operation: validated.kind,
+          project: 'synthetic/explore',
+          data: {
+            id: 7115,
+            path_with_namespace: 'synthetic/explore',
+            default_branch: 'main',
+            web_url: null,
+          },
+          pagination: {},
+          truncated: false,
+          warnings: [],
+        }) as never,
+      transportUrl: () => `file://${exploreRemote}`,
+    };
+  },
+};
 const service = createNativeAgentService({
+  ...(phase === 'explore' ? { coding: exploreCoding } : {}),
   ...(inputMode
     ? {
         inputs: createNativeInputClient({
@@ -758,6 +824,77 @@ try {
         channelPolicy = 'TRUSTED_CHANNEL_115.';
       },
       present: (r: any) => service.present(r.runId, 'UOWNER', r.owner, nativeAgentSender(slack)),
+    });
+  } else if (phase === 'explore') {
+    await check('explore-clones-and-reads-in-the-thread-workspace', async () => {
+      const h = await service.start(
+        makeInput('EXPLORE_REPO what does the repository say?', '1794740000.300115', 'explore-115'),
+      );
+      const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.equal(result.text, 'The repository says REPO_FACT_amber_115.');
+      const offered = ((recorded[0] as any).tools ?? []).map((t: any) => t.name);
+      assert(offered.includes('clone_repository'), JSON.stringify(offered));
+      assert(offered.includes('mastra_workspace_read_file'), JSON.stringify(offered));
+      for (const name of ['mastra_workspace_write_file', 'mastra_workspace_execute_command'])
+        assert(!offered.includes(name), name);
+      const called = recorded.flatMap((body: any) =>
+        body.messages.flatMap((m: any) =>
+          Array.isArray(m.content)
+            ? m.content.filter((p: any) => p.type === 'tool_use').map((p: any) => p.name)
+            : [],
+        ),
+      );
+      assert.deepEqual([...new Set(called)], ['clone_repository', 'mastra_workspace_read_file']);
+      const workspaces = await fs.readdir(`${root}/coding-store/workspaces`);
+      assert.equal(workspaces.length, 1);
+      const dir = `${root}/coding-store/workspaces/${workspaces[0]}`;
+      const records = JSON.parse(await fs.readFile(`${dir}/explore/checkouts.json`, 'utf8'));
+      assert.deepEqual(
+        records.checkouts.map((c: any) => [c.project, c.slug]),
+        [['synthetic/explore', 'synthetic__explore']],
+      );
+      assert.equal(
+        await fs.readFile(`${dir}/explore/checkouts/synthetic__explore/FACT.md`, 'utf8'),
+        'REPO_FACT_amber_115\n',
+      );
+      await fs.access(`${dir}/last-run`);
+      // The run records each successful explore call, hashed, for the live evidence.
+      const recordedCalls = (
+        await pool.query(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'coding:%' ORDER BY action",
+          [h.runId],
+        )
+      ).rows.map((row: { action: string }) => row.action.split(':')[1]);
+      assert.deepEqual([...new Set(recordedCalls)].sort(), [
+        'clone_repository',
+        'mastra_workspace_read_file',
+      ]);
+      const inspected = (await service.inspect(h.runId, 'UOWNER', h.owner)) as any;
+      assert.deepEqual([...new Set(inspected.coding.map((c: any) => c.tool))].sort(), [
+        'clone_repository',
+        'mastra_workspace_read_file',
+      ]);
+      return { tools: offered.length, called };
+    });
+    await check('explore-unusable-store-still-answers-without-coding-tools', async () => {
+      await fs.writeFile(`${root}/coding-store-file`, 'not a directory');
+      exploreStoreBroken = true;
+      try {
+        const before = recorded.length;
+        const h = await service.start(
+          makeInput('EXPLORE_PLAIN a plain question', '1794740000.310115', 'explore-plain-115'),
+        );
+        const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert.equal(result.text, 'PLAIN_ANSWER_115');
+        const offered = ((recorded[before] as any).tools ?? []).map((t: any) => t.name);
+        assert(!offered.includes('clone_repository'), JSON.stringify(offered));
+        assert(!offered.some((n: string) => n.startsWith('mastra_workspace_')));
+        return { tools: offered.length };
+      } finally {
+        exploreStoreBroken = false;
+      }
     });
   } else if (phase === 'inputs-corrections') {
     await check('input-context-tripwire-is-explicit-failure-without-delivery', async () => {

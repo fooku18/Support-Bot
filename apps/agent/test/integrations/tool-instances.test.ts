@@ -391,6 +391,62 @@ describe('fetchToolSecret', () => {
     expect(admin.seen[0]!.headers.get('x-support-agent-secret-token')).toBe(secretToken);
   });
 
+  it('never follows a redirect with its tokens', async () => {
+    const http = await import('node:http');
+    const seen: string[] = [];
+    const listen = (handler: Parameters<typeof http.createServer>[1]) =>
+      new Promise<import('node:http').Server>((resolve) => {
+        const server = http.createServer(handler);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      });
+    const port = (server: import('node:http').Server) =>
+      (server.address() as import('node:net').AddressInfo).port;
+    const elsewhere = await listen((req, res) => {
+      seen.push(String(req.headers['x-support-agent-coding-token'] ?? 'none'));
+      res.end('{}');
+    });
+    const admin = await listen((_req, res) => {
+      res.statusCode = 307;
+      res.setHeader('location', `http://127.0.0.1:${port(elsewhere)}/secret`);
+      res.end();
+    });
+    try {
+      await expect(
+        fetchToolSecret(
+          {
+            adminUrl: `http://127.0.0.1:${port(admin)}`,
+            adminToken: ADMIN_TOKEN,
+            caller: 'runner',
+            secretToken: 's'.repeat(40),
+            codingToken: 'c'.repeat(40),
+          },
+          GITLAB.id,
+        ),
+      ).rejects.toThrow(/admin service unreachable/);
+      expect(seen).toEqual([]);
+    } finally {
+      await Promise.all([admin, elsewhere].map((s) => new Promise((resolve) => s.close(resolve))));
+    }
+  });
+
+  it('sends the coding token only when one is set', async () => {
+    const admin = fakeAdmin(() =>
+      Response.json({
+        id: GITLAB.id,
+        credential: 'glpat-synthetic-secret',
+        credentialVersion: 3,
+        teamId: 'T0TEAM1',
+        kind: 'gitlab',
+      }),
+    );
+    await fetchToolSecret(endpoint(admin.fetchImpl), GITLAB.id);
+    await fetchToolSecret({ ...endpoint(admin.fetchImpl), codingToken: 'c'.repeat(40) }, GITLAB.id);
+    expect(admin.seen.map((r) => r.headers.get('x-support-agent-coding-token'))).toEqual([
+      null,
+      'c'.repeat(40),
+    ]);
+  });
+
   it('refuses an invalid instance ID before any request', async () => {
     const admin = fakeAdmin(() => Response.json({}));
     for (const id of ['../status', 'ti_0123', `${GITLAB.id}/../x`, ''])

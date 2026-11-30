@@ -40,6 +40,12 @@ The default is `gateway`. One instance runs both modes.
   uses no tool instance, so it needs only Docker and the Slack test app.
   Replies are scripted and deterministic, and they cost nothing.
 
+`--coding-mode explore` starts the agent with `CODING_MODE=explore` and its
+store on the `native-coding` volume; without the flag every `up` starts it
+with coding `off`. `up` records it in `$D/coding-mode`. Only the explore
+scenario needs it, and the driver's `--switch-mode` switches it for that
+scenario and back.
+
 `up` records the mode in `$D/model-mode`. Stub startup selects the
 fixed synthetic connection through a process-scoped override. To switch,
 run `test:stack:down`, then `test:stack:up` with the other flag.
@@ -89,6 +95,7 @@ Keep the instance outside the checkout. Every `test:stack:*` and
 ├── secrets/          runtime password and model provider credentials (step 5)
 ├── admin-store/      settings SQLite store (step 5)
 ├── model-mode        mode of the last test:stack:up (written by it)
+├── coding-mode       coding mode of the last test:stack:up (written by it)
 └── artifacts/        reports written by the driver
 ```
 
@@ -460,6 +467,10 @@ missing is BLOCKED (`missing_E2E_GITLAB_*`). The host must be in `GITLAB_HOSTS` 
 channel's GitLab instance. The project ID is on the project's overview page.
 
 The discovery scenario expects the target branch to be the project’s default branch. Each fixture marker line must begin with `trace-marker`.
+
+`coding-explore.json` clones the same project with the instance's GitLab
+credential, so the token needs `read_repository` (or `api`) as well as
+`read_api`; without it the clone fails and the scenario fails.
 
 ## The egress proxy
 

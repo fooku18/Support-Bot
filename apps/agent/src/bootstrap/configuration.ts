@@ -1,0 +1,252 @@
+/**
+ * The agent's startup configuration rules. Startup runs them before it
+ * connects to anything, and `admin-cli config-check --role agent` runs exactly
+ * the same function (`agentStartupSettings`), so a configuration the check
+ * accepts is one startup accepts. They need no database or network; secret
+ * files are read to validate them, and no value is ever printed.
+ *
+ * Coding has its own switches, all off by default. An enabling value without
+ * its prerequisite, or one whose feature this release doesn't have yet, is a
+ * configuration error. Plain coding settings are ignored while coding is off.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
+import { readSecret } from '../infrastructure/secret.js';
+import { egressProxyUrlProblem, modelFetch } from '../infrastructure/outbound.js';
+import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
+import { telemetryPoolConfig } from '../infrastructure/storage/telemetry-store.js';
+import { loadModelProviders } from '../integrations/providers/access.js';
+import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
+
+export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
+export type CodingMode = (typeof CODING_MODES)[number];
+
+/** Features this release does not have yet (sandbox B2, publish B3, babysit C). */
+const UNAVAILABLE = {
+  sandbox: 'CODING_MODE=sandbox is not available in this release',
+  publish: 'CODING_PUBLISH=on is not available in this release',
+  ciFix: 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release',
+} as const;
+
+export const DEFAULT_WORKSPACE_TTL_DAYS = 7;
+
+/** A value startup treats as unset (`required()` in application.ts). */
+export const PLACEHOLDER = /^(<|placeholder|change-?me)/i;
+
+export type CodingConfiguration =
+  | { mode: 'off' }
+  | {
+      mode: 'explore';
+      /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
+      storageDir: string;
+      workspaceTtlDays: number;
+    };
+
+export interface AgentConfiguration {
+  /** CLI runtime service, required for coding; both or neither. */
+  cli: { url: string; token: string } | undefined;
+  /**
+   * `ADMIN_CODING_SECRET_TOKEN`: sent on the agent's GitLab credential reads,
+   * so the admin service can release GitLab credentials (and only those) to
+   * the agent while it requires `ADMIN_SECRET_TOKEN` for tool secrets.
+   */
+  adminCodingToken: string | undefined;
+  coding: CodingConfiguration;
+}
+
+function setting(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const value = env[name]?.trim();
+  return value ? value : undefined;
+}
+
+function choice<T extends string>(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  values: readonly T[],
+  fallback: T,
+): T {
+  const value = setting(env, name);
+  if (value === undefined) return fallback;
+  if (!(values as readonly string[]).includes(value))
+    throw new RuntimeConfigurationError(`${name} must be one of ${values.join(', ')}`);
+  return value as T;
+}
+
+function integer(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  const value = setting(env, name);
+  if (value === undefined) return fallback;
+  const parsed = /^\d{1,4}$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max)
+    throw new RuntimeConfigurationError(`${name} must be an integer from ${min} to ${max}`);
+  return parsed;
+}
+
+/** `NATIVE_CODING_STORE`: absolute; online also an existing, writable, real directory. */
+function codingStore(env: NodeJS.ProcessEnv, mode: CodingMode, offline: boolean): string {
+  const dir = setting(env, 'NATIVE_CODING_STORE');
+  if (dir === undefined)
+    throw new RuntimeConfigurationError(`CODING_MODE=${mode} requires NATIVE_CODING_STORE`);
+  if (!path.isAbsolute(dir))
+    throw new RuntimeConfigurationError('NATIVE_CODING_STORE must be an absolute path');
+  if (offline) return dir;
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(dir);
+    fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+  } catch {
+    throw new RuntimeConfigurationError('NATIVE_CODING_STORE must be a writable directory');
+  }
+  if (!stat.isDirectory())
+    throw new RuntimeConfigurationError('NATIVE_CODING_STORE must be a writable directory');
+  return dir;
+}
+
+/**
+ * Validates the coding switches and their prerequisites. `offline` skips only
+ * the store's filesystem check (for `config-check --offline`).
+ */
+export function codingConfiguration(
+  env: NodeJS.ProcessEnv,
+  options: { offline?: boolean; cli?: boolean } = {},
+): CodingConfiguration {
+  const mode = choice(env, 'CODING_MODE', CODING_MODES, 'off');
+  const publish = choice(env, 'CODING_PUBLISH', ['off', 'on'] as const, 'off');
+  const ciFix = integer(env, 'CI_FIX_MAX_ATTEMPTS', 0, 10, 0);
+  if (publish === 'on' && mode !== 'sandbox')
+    throw new RuntimeConfigurationError('CODING_PUBLISH=on requires CODING_MODE=sandbox');
+  if (ciFix > 0 && publish !== 'on')
+    throw new RuntimeConfigurationError('CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on');
+  if (mode === 'sandbox') throw new RuntimeConfigurationError(UNAVAILABLE.sandbox);
+  if (publish === 'on') throw new RuntimeConfigurationError(UNAVAILABLE.publish);
+  if (ciFix > 0) throw new RuntimeConfigurationError(UNAVAILABLE.ciFix);
+  if (mode === 'off') return { mode };
+  if (!options.cli)
+    throw new RuntimeConfigurationError(
+      `CODING_MODE=${mode} requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN`,
+    );
+  return {
+    mode,
+    storageDir: codingStore(env, mode, options.offline === true),
+    workspaceTtlDays: integer(env, 'CODING_WORKSPACE_TTL_DAYS', 1, 365, DEFAULT_WORKSPACE_TTL_DAYS),
+  };
+}
+
+function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
+  }
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== '/'
+  )
+    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
+  return url.origin;
+}
+
+/** A required setting: present and not a placeholder. */
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = setting(env, name);
+  if (value === undefined || PLACEHOLDER.test(value))
+    throw new RuntimeConfigurationError(`${name} required`);
+  return value;
+}
+
+function tcpPort(env: NodeJS.ProcessEnv, name: string): number {
+  const raw = required(env, name);
+  const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(port >= 1 && port <= 65535))
+    throw new RuntimeConfigurationError(`${name} must be a TCP port from 1 to 65535`);
+  return port;
+}
+
+/** The configuration rules startup and `config-check --role agent` share. */
+export function agentConfiguration(
+  env: NodeJS.ProcessEnv,
+  options: { offline?: boolean } = {},
+): AgentConfiguration {
+  const url = setting(env, 'CLI_RUNTIME_URL');
+  const token = setting(env, 'CLI_RUNTIME_TOKEN');
+  if (Boolean(url) !== Boolean(token))
+    throw new RuntimeConfigurationError(
+      'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
+    );
+  // Same placeholder rule as every other required startup value.
+  for (const [name, value] of [
+    ['CLI_RUNTIME_URL', url],
+    ['CLI_RUNTIME_TOKEN', token],
+  ] as const)
+    if (value !== undefined && PLACEHOLDER.test(value))
+      throw new RuntimeConfigurationError(`${name} required`);
+  const adminCodingToken = setting(env, 'ADMIN_CODING_SECRET_TOKEN');
+  if (adminCodingToken !== undefined && PLACEHOLDER.test(adminCodingToken))
+    throw new RuntimeConfigurationError('ADMIN_CODING_SECRET_TOKEN required');
+  const cli = url && token ? { url: serviceUrl(url), token } : undefined;
+  const coding = codingConfiguration(env, { ...options, cli: cli !== undefined });
+  // ADMIN_SECRET_TOKEN unlocks every tool credential; it stays with the CLI
+  // runtime. A coding agent that holds it would bypass the GitLab-only rule.
+  if (coding.mode !== 'off' && setting(env, 'ADMIN_SECRET_TOKEN') !== undefined)
+    throw new RuntimeConfigurationError(
+      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+    );
+  return { cli, adminCodingToken, coding };
+}
+
+/** Every setting the agent process validates before it connects to anything. */
+export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?: boolean } = {}) {
+  const base = agentConfiguration(env, options);
+  const token = required(env, 'SERVICE_TOKEN');
+  const adminUrl = serviceUrl(required(env, 'ADMIN_URL'), 'ADMIN_URL');
+  const adminToken = required(env, 'ADMIN_INTERNAL_TOKEN');
+  const adapterUrl = serviceUrl(required(env, 'NATIVE_ADAPTER_URL'), 'NATIVE_ADAPTER_URL');
+  const providers = loadModelProviders(env);
+  const webReader = webReaderFromEnv(env, modelFetch);
+  const webRuntime =
+    !webReader && (env.WEB_RUNTIME_URL || env.WEB_RUNTIME_TOKEN)
+      ? {
+          url: serviceUrl(required(env, 'WEB_RUNTIME_URL'), 'WEB_RUNTIME_URL'),
+          token: required(env, 'WEB_RUNTIME_TOKEN'),
+        }
+      : undefined;
+  const instance = required(env, 'SUPPORT_AGENT_INSTANCE');
+  const pgHost = required(env, 'NATIVE_PG_HOST');
+  const postgres = {
+    host: pgHost,
+    ...postgresTransport(env, pgHost),
+    password: readSecret(env, 'NATIVE_PG_PASSWORD'),
+  };
+  const telemetry = telemetryPoolConfig(env);
+  const proxy = (env.EGRESS_PROXY_URL ?? '').trim();
+  const proxyProblem = egressProxyUrlProblem(proxy);
+  if (proxyProblem !== null)
+    throw new RuntimeConfigurationError(`EGRESS_PROXY_URL ${proxyProblem}`);
+  return {
+    ...base,
+    token,
+    adminUrl,
+    adminToken,
+    adapterUrl,
+    providers,
+    webReader,
+    webRuntime,
+    instance,
+    postgres,
+    telemetry,
+    egressProxyUrl: proxy || undefined,
+    bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
+    port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),
+  };
+}

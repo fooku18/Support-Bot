@@ -6,11 +6,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CliInstanceRegistry,
-  admittedHostsFromEnv,
   handleCloudflare,
   redactRuntimeOutput,
   setInstanceRegistry,
 } from '../../../tool-runtime/src/main.js';
+import { admittedHostsFromEnv } from '../../../tool-runtime/src/startup-config.js';
 import {
   CLOUDFLARE_ENDPOINT,
   cloudflareCredentialFingerprint,

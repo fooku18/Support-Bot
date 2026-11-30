@@ -54,7 +54,13 @@ services:
       NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
       NATIVE_ANTHROPIC_BASE_URL: ${NATIVE_ANTHROPIC_BASE_URL:-}
       SUPPORT_AGENT_INSTANCE: ${SUPPORT_AGENT_INSTANCE:?instance required}
+      # Off unless test:stack:up --coding-mode asks for it; the store is ignored while off.
+      CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
+      ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
+      NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]
+    volumes:
+      - native-coding:/var/lib/native-coding
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     mem_limit: 768m
@@ -190,6 +196,7 @@ services:
       ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:?public HTTPS origin of the settings service required}
       ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
       ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
+      ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       ADMIN_STORE_KEY: ${ADMIN_STORE_KEY:?settings credential encryption key required}
       ADMIN_SESSION_KEY: ${ADMIN_SESSION_KEY:?settings session key required}
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:?Slack OAuth client ID required}
@@ -312,6 +319,8 @@ networks:
 volumes:
   native-pg-data: {}
   native-pg-socket: {}
+  # Explore checkouts of the test stack (test:stack:up --coding-mode explore).
+  native-coding: {}
 secrets:
   native_runtime_password:
     file: ${NATIVE_RUNTIME_PASSWORD_FILE:?fresh native runtime secret path required}

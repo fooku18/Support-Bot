@@ -167,6 +167,9 @@ FROM agent-source AS native-answer-build
 RUN npm run build:native --workspace @support-agent/agent
 
 FROM base AS native-answer
+# Explore mode clones repositories with the system git over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 # isolated-vm (Code Mode) crashes on Node 20+ without this flag.
 ENV NODE_OPTIONS=--no-node-snapshot
@@ -175,6 +178,8 @@ COPY --from=agent-deps /build/node_modules ./node_modules
 COPY --from=agent-deps /build/apps/agent ./apps/agent
 COPY --from=native-answer-build /build/apps/agent/dist/native ./apps/agent/dist/native
 COPY --chmod=755 deploy/docker/native-answer-entrypoint.sh /usr/local/bin/
+# The Compose stack's coding store (NATIVE_CODING_STORE); a new volume takes this owner.
+RUN install -d -o node -g node /var/lib/native-coding
 USER node
 ENTRYPOINT ["/usr/local/bin/native-answer-entrypoint.sh"]
 
@@ -187,6 +192,9 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --include-workspace-r
     && rm -rf node_modules/isolated-vm
 
 FROM base AS runtime
+# Explore mode clones repositories with the system git over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV NODE_OPTIONS=--no-node-snapshot
 WORKDIR /app

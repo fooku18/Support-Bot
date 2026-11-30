@@ -267,7 +267,13 @@ describe('native deployment conversion', () => {
     expect(stub.ports).toBeUndefined();
     expect(stub.secrets).toBeUndefined();
     expect(JSON.stringify(stub.healthcheck.test)).toContain('/healthz');
-    expect(c.services['native-answer'].environment).not.toHaveProperty('NATIVE_CODING_STORE');
+    // Coding is off unless test:stack:up --coding-mode asks for it; env files can't select it.
+    expect(c.services['native-answer'].environment.CODING_MODE).toBe(
+      '${NATIVE_TEST_CODING_MODE:-off}',
+    );
+    expect(c.services['native-answer'].environment.NATIVE_CODING_STORE).toBe(
+      '/var/lib/native-coding',
+    );
     expect(c.services['native-answer'].environment).not.toHaveProperty('NATIVE_TEMPLATE');
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
@@ -308,7 +314,7 @@ describe('native deployment conversion', () => {
     expect(f.calls()).toEqual([]);
     expect(fs.existsSync(f.marker)).toBe(false);
   });
-  it('runs the agent from the unprivileged native-answer image without a workspace', () => {
+  it('runs the agent from the unprivileged native-answer image with only the coding store', () => {
     const f = fixture();
     const r = f.run('deploy-preflight.mjs', ['--env-file', path.join(f.dir, '.env.testing')]);
     expect(r.status, r.stderr).toBe(0);
@@ -326,7 +332,9 @@ describe('native deployment conversion', () => {
     expect(agent.user).toBeUndefined();
     expect(agent.privileged).toBeUndefined();
     expect(agent.security_opt).toEqual(['no-new-privileges:true']);
-    expect(agent.volumes).toBeUndefined();
+    // Only the coding store: no workspace or socket mounts.
+    expect(agent.volumes).toEqual(['native-coding:/var/lib/native-coding']);
+    expect(agent.read_only).toBe(true);
   });
   it('writes a native drain marker only for authenticated idle status', () => {
     const f = fixture(),

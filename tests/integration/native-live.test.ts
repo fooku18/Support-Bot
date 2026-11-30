@@ -7,6 +7,12 @@ import {
   assertAnswer,
   assertWebSearch,
   assertWebFetch,
+  assertExplore,
+  inCodingMode,
+  inModelMode,
+  holdEnvironment,
+  acquireEnvironmentLock,
+  environmentLockPath,
   validateScenario,
   resolveScenarioFixtures,
   slackClient,
@@ -253,6 +259,8 @@ function mockModelRead(
   };
   if (op === 'model') return model;
   if (op === 'identity') return identity;
+  // The agent's effective coding mode, read in its container.
+  if (op === 'coding') return { mode: (deployment as { codingMode?: string }).codingMode ?? 'off' };
   const runIds = body?.runIds ?? [];
   return {
     requests: runIds.length * requestsPerRun,
@@ -2847,6 +2855,98 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       error.mockRestore();
     }
   });
+
+  it('keeps the coding mode when it switches and restores the model mode', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'model-coding-'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      fs.writeFileSync(path.join(dir, 'coding-mode'), 'explore\n');
+      const calls: string[] = [];
+      let failRestore = false;
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: !(failRestore && action === 'up' && model === 'gateway'), message: 'x' };
+      };
+      let state: Record<string, unknown> | undefined;
+      const run = () =>
+        inModelMode(
+          {
+            root: dir,
+            needed: 'stub',
+            values: { 'switch-mode': true },
+            deps: {
+              testStack,
+              composeProject: `native-switch-${path.basename(dir).toLowerCase()}`,
+            },
+            record: (s: never) => (state = s),
+          },
+          async () => 1,
+        );
+      await run();
+      expect(calls).toEqual(['down', 'up stub explore', 'down', 'up gateway explore']);
+      expect(state).toMatchObject({ restored: true, restoredMode: 'gateway' });
+      failRestore = true;
+      await run();
+      expect(state?.restoreByHand).toEqual([
+        `npm run test:stack:down -- --instance-dir ${dir}`,
+        `npm run test:stack:up -- --instance-dir ${dir} --model-mode gateway --coding-mode explore`,
+      ]);
+    } finally {
+      error.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails the suite and runs nothing more when the coding mode is not restored', async () => {
+    const s = stackFixture();
+    s.setMode('stub');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const folder = `${s.root}/repo/tests/live/scenarios/stub`;
+      const a = JSON.parse(fs.readFileSync(`${folder}/a.json`, 'utf8'));
+      fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'explore' }));
+      let coding = 'off';
+      const stack: string[] = [];
+      const deps = {
+        ...s.deps,
+        // Switching to explore works; the way back fails at `down`.
+        testStack: async (action: string, _root: string, _model?: string, to?: string) => {
+          stack.push([action, to].filter(Boolean).join(' '));
+          if (action === 'up' && to) coding = to;
+          return action === 'down' && coding === 'explore' && stack.length > 2
+            ? { ok: false, message: 'cannot drain' }
+            : { ok: true, message: 'done' };
+        },
+        nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+          op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+      };
+      const args = ['--instance-dir', s.root, '--suite', 'stub', '--run', '--switch-mode'];
+      expect(await main(args, deps)).toBe(1);
+      expect(stack).toEqual(['down', 'up explore', 'down']);
+      const summary = s.summary();
+      expect(summary).toMatchObject({
+        outcome: 'failed',
+        reason: 'coding_mode_not_restored',
+        codingModeNotRestored: true,
+      });
+      // Scenario b never ran.
+      expect(summary.scenarios).toHaveLength(1);
+      expect(summary.scenarios[0].codingModeSwitch).toMatchObject({
+        from: 'off',
+        to: 'explore',
+        switched: true,
+        restored: false,
+      });
+      const report = JSON.parse(fs.readFileSync(summary.scenarios[0].report, 'utf8'));
+      expect(report.codingModeSwitch).toMatchObject({ restored: false });
+      expect(error.mock.calls.flat().join('\n')).toContain('CODING MODE NOT RESTORED');
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
 });
 
 describe('step correlation and the idle wait', () => {
@@ -3077,5 +3177,149 @@ describe('step correlation and the idle wait', () => {
     expect(first.idleWaitMs).toBe(IDLE_WAIT_MS);
     expect(first.before).toMatchObject({ idle: false, admitted: 1 });
     expect(waits.filter((ms) => ms === 5000)).toHaveLength((IDLE_WAIT_MS / 5000) * 2);
+  });
+});
+
+describe('explore scenarios', () => {
+  const scenario = () =>
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-explore.json', 'utf8'));
+
+  it('validates the shipped explore scenario and its coding rules', () => {
+    expect(validateScenario(scenario())).toEqual(scenario());
+    for (const change of [
+      { coding: 'sandbox' },
+      { coding: 'explore', mode: 'answer', isolation: true },
+      { coding: 'explore', requires: [] },
+    ])
+      expect(() => validateScenario({ ...scenario(), ...change })).toThrow(
+        'invalid_native_scenario',
+      );
+    // An explore step belongs to an explore scenario.
+    const plain = scenario();
+    delete plain.coding;
+    expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
+  });
+
+  it('accepts a run only with a recorded clone and read, never from the wording', () => {
+    const id = (n: number) => String(n).repeat(64);
+    expect(
+      assertExplore({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_read_file', id: id(2) },
+          { tool: 'mastra_workspace_grep', id: id(3) },
+        ],
+      }),
+    ).toEqual({ clones: 1, calls: 3 });
+    // Explore off: no coding tools ran, so the step fails whatever the answer says.
+    expect(() => assertExplore({ coding: [] })).toThrow('explore_clone_missing');
+    expect(() => assertExplore({})).toThrow('explore_tool_evidence_missing');
+    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: id(1) }] })).toThrow(
+      'explore_read_missing',
+    );
+    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: 'x' }] })).toThrow(
+      'explore_tool_evidence_missing',
+    );
+  });
+
+  it('switches the coding mode for the scenario and always restores off', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'coding-mode-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      const calls: string[] = [];
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: true, message: 'done' };
+      };
+      let state: Record<string, unknown> | undefined;
+      const values = { 'switch-mode': true };
+      const composeProject = `native-switch-${path.basename(dir).toLowerCase()}`;
+      await expect(
+        inCodingMode(
+          {
+            root: dir,
+            needed: 'explore',
+            values,
+            deps: { testStack, composeProject },
+            record: (s: never) => (state = s),
+          },
+          async () => {
+            throw new Error('scenario failed');
+          },
+        ),
+      ).rejects.toThrow('scenario failed');
+      expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'explore', switched: true, restored: true });
+      // The hold ends with the restore: the lock is free again.
+      expect(
+        fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
+      ).toBe(false);
+      // Another holder of the instance: no stack command at all.
+      calls.length = 0;
+      const other = acquireEnvironmentLock({
+        id: 'other-runner',
+        composeProject,
+        dockerHost: process.env.DOCKER_HOST,
+      });
+      try {
+        await expect(
+          inCodingMode(
+            { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+            async () => 9,
+          ),
+        ).rejects.toThrow('designated_environment_locked');
+        await expect(
+          inModelMode(
+            {
+              root: dir,
+              needed: 'stub',
+              values,
+              deps: { testStack, composeProject },
+            },
+            async () => 9,
+          ),
+        ).rejects.toThrow('designated_environment_locked');
+        expect(calls).toEqual([]);
+      } finally {
+        other();
+      }
+      // A scenario's own hold joins the switch's hold instead of refusing.
+      let joined = false;
+      await inCodingMode(
+        { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+        async () => {
+          const release = holdEnvironment({
+            id: 'scenario',
+            composeProject,
+            onHeld: () => {
+              throw new Error('refused');
+            },
+          });
+          joined = true;
+          release();
+        },
+      );
+      expect(joined).toBe(true);
+      expect(
+        fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
+      ).toBe(false);
+      // Without --switch-mode, or when the mode already matches, nothing changes.
+      calls.length = 0;
+      expect(
+        await inCodingMode(
+          { root: dir, needed: 'explore', values: {}, deps: { testStack } },
+          async () => 7,
+        ),
+      ).toBe(7);
+      expect(
+        await inCodingMode(
+          { root: dir, needed: 'off', values, deps: { testStack } },
+          async () => 8,
+        ),
+      ).toBe(8);
+      expect(calls).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -306,6 +306,7 @@ async function inProcessSuite() {
           'inspect-interrupted',
           'suspend',
           'resume',
+          'explore',
         ]
       : []),
   ];

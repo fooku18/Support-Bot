@@ -199,6 +199,7 @@ try {
     publicUrl: 'https://admin.example.test',
     internalToken: internal,
     secretToken: null,
+    codingSecretToken: null,
     storeKey: Buffer.alloc(32, 1),
     sessionKey: Buffer.alloc(32, 2),
     slackClientId: 'synthetic',
