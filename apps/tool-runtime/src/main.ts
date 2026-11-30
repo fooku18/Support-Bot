@@ -3,8 +3,8 @@ import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
  * Isolated credential-owning runtime for the admin-managed tool instances of
  * kind GitLab (typed REST requests), Atlassian (scoped read-only REST),
  * Datadog (read-only remote MCP), Cloudflare (read-only REST and GraphQL
- * Analytics API) and Slack (read-only user lookups and public-channel message
- * search with the workspace's bot token).
+ * Analytics API), Slack (read-only user lookups and public-channel message
+ * search with the workspace's bot token) and Optimizely (read-only REST GETs).
  *
  * Instances come from the admin service (`GET /internal/tool-instances`,
  * polled, D7); each instance's credential is fetched when its credential
@@ -14,7 +14,8 @@ import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
  * instances. An instance whose host is not in the static egress allowlist
  * (GITLAB_HOSTS, ATLASSIAN_SITES, DATADOG_SITES, CLOUDFLARE_HOSTS, D8) is
  * reported `blocked` and never probed; a Slack instance's only legal host
- * is the fixed `slack.com`. Readiness outcomes go back to the admin service.
+ * is the fixed `slack.com`, an Optimizely instance's the fixed
+ * `api.optimizely.com`. Readiness outcomes go back to the admin service.
  *
  * Egress: the runtime sits on internal networks only. Its provider calls
  * (fetch) tunnel through the instance's egress proxy (EGRESS_PROXY_URL),
@@ -248,6 +249,7 @@ export interface CliInstanceEntry {
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 
+/** Kinds whose hosts the operator admits through an egress allowlist (Slack's and Optimizely's hosts are fixed). */
 export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
 const FIXED_HOSTS: Partial<Record<CliRuntimeKind, string>> = {
   slack: SLACK_API_HOST,

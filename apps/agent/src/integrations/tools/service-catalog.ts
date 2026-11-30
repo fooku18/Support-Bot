@@ -655,9 +655,7 @@ export function createServiceToolDefinitions(
       .string()
       .max(64)
       .optional()
-      .describe(
-        'Environment key, default production (kaufland-pp.de testers usually use development)',
-      );
+      .describe('Environment key, default production');
     const call = (operation: OptimizelyOperation) => async (args: Record<string, unknown>) => {
       const result = await broker.optimizely(operation, args);
       return { result, content: [{ type: 'text' as const, text: result.output }] };

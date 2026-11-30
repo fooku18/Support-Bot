@@ -88,6 +88,7 @@ export interface DatadogRuntimeProviderStatus {
   tools: string[];
   /** Upstream names filtered out as mutating (or unregistrable). */
   excludedTools: string[];
+  /** Stable token identity; changes only when the token is rotated. */
   credentialFingerprint: string | null;
   checkedAt: string | null;
 }
@@ -118,6 +119,7 @@ export interface CloudflareRuntimeProviderStatus {
   zones: CloudflareZone[];
   /** Hash of the exposed zone set (`id:name` pairs). */
   zoneSetHash: string | null;
+  /** Stable token identity; changes only when the token is rotated. */
   credentialFingerprint: string | null;
   checkedAt: string | null;
 }
@@ -661,6 +663,12 @@ export function verifyOptimizelyInstance(
     );
   if (ready.credentialVersion !== tool.credentialVersion)
     throw new Error('the tool runtime holds another credential version; retry shortly');
+  const pairs = (list: ReadonlyArray<{ projectId: string; name: string }>) =>
+    JSON.stringify(list.map((p) => `${p.projectId}:${p.name}`).sort());
+  if (pairs(tool.projects ?? []) !== pairs(state.projects))
+    throw new Error(
+      'the tool runtime serves other Optimizely projects for this instance; retry shortly',
+    );
   return {
     binding: {
       adapter: OPTIMIZELY_ADAPTER,

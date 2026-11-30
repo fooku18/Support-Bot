@@ -128,6 +128,18 @@ describe('Optimizely provider', () => {
     expect(api.seen.length).toBe(before);
   });
 
+  it('lists every configured project for an empty search without naming one', async () => {
+    const { provider, api } = await ready();
+    const before = api.seen.length;
+    const result = await read(provider, { kind: 'search', query: '', archived: false });
+    expect(result.status).toBe('completed');
+    expect(result.data.projects.map((p: { projectId: string }) => p.projectId)).toEqual([
+      SHOP.projectId,
+      APP.projectId,
+    ]);
+    expect(api.seen.length).toBe(before);
+  });
+
   it('searches flags with running experiments first and marks a partial page', async () => {
     const { provider } = await ready();
     const { data } = await read(provider, {
@@ -227,6 +239,7 @@ describe('Optimizely provider', () => {
       BOUNDS,
     );
     expect(missing).toMatchObject({ status: 'failed' });
+    expect(missing.output).toContain('nope is not an experiment rule');
     expect(missing.output).toContain('banner_test');
   });
 

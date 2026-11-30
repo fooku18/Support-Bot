@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { OptimizelyProject } from '../../contracts/tool-kinds.js';
 import {
   OPTIMIZELY_ERROR_TEXT,
+  OptimizelyRequestError,
   sendOptimizelyGet,
   type OptimizelyEndpoint,
   type OptimizelyErrorCategory,
@@ -308,7 +309,16 @@ export class OptimizelyApiProvider {
         { name: 'environments', projectId: project.projectId },
         this.token,
         { timeoutMs: PROBE_TIMEOUT_MS, fetchImpl: this.fetchImpl },
-      ).catch(() => ({ ok: false as const, httpStatus: null, category: 'network' as const }));
+      ).catch((err: unknown) => {
+        if (err instanceof OptimizelyRequestError) return err;
+        return { ok: false as const, httpStatus: null, category: 'network' as const };
+      });
+      if (response instanceof OptimizelyRequestError)
+        return {
+          category: 'invalid_config',
+          detail: `project ${project.name} (${project.projectId}): ${response.message}`,
+          projects: [],
+        };
       if (!response.ok) {
         if (response.category === 'forbidden' || response.category === 'not_found')
           return {
@@ -380,6 +390,8 @@ export class OptimizelyApiProvider {
   ): Promise<OptimizelyCallResult> {
     if (!this.state.ready)
       return { status: 'not_run', output: 'Optimizely is not ready', refused: 'not ready' };
+    if (args.kind === 'search' && !args.query && args.project === undefined)
+      return fit({ projects: this.projectListing() }, [], bounds.maxOutputBytes);
     let project: OptimizelyProject;
     try {
       project = resolveOptimizelyProject(this.projects, args.project);
@@ -434,6 +446,14 @@ export class OptimizelyApiProvider {
     }
   }
 
+  private projectListing(): Json[] {
+    return this.state.projects.map((p) => ({
+      project: p.name,
+      projectId: p.projectId,
+      environments: p.environments,
+    }));
+  }
+
   private environmentsOf(project: OptimizelyProject): string[] {
     return this.state.projects.find((p) => p.projectId === project.projectId)?.environments ?? [];
   }
@@ -445,18 +465,7 @@ export class OptimizelyApiProvider {
     get: (e: OptimizelyEndpoint, what: string) => Promise<unknown>,
     maxBytes: number,
   ): Promise<OptimizelyCallResult> {
-    if (!args.query)
-      return fit(
-        {
-          projects: this.state.projects.map((p) => ({
-            project: p.name,
-            projectId: p.projectId,
-            environments: p.environments,
-          })),
-        },
-        [],
-        maxBytes,
-      );
+    if (!args.query) return fit({ projects: this.projectListing() }, [], maxBytes);
     const listed = obj(
       await get(
         {
@@ -557,7 +566,7 @@ export class OptimizelyApiProvider {
       throw err;
     }
     const environments = obj(flag.environments);
-    if (!(args.environment in environments))
+    if (!Object.hasOwn(environments, args.environment))
       return fit(
         {
           ...where,
@@ -589,7 +598,7 @@ export class OptimizelyApiProvider {
     const rules = obj(ruleset.rules);
     const order = arr(ruleset.rule_priorities)
       .map(str)
-      .filter((k): k is string => k !== null && k in rules);
+      .filter((k): k is string => k !== null && Object.hasOwn(rules, k));
     for (const ruleKey of Object.keys(rules)) if (!order.includes(ruleKey)) order.push(ruleKey);
     const ids = [...new Set(order.flatMap((k) => audienceIds(obj(rules[k]))))];
     const audiences = new Map<string, { name: string; conditions: string }>();
@@ -716,12 +725,16 @@ export class OptimizelyApiProvider {
         : experiments.length === 1
           ? experiments[0]
           : undefined;
-    if (chosen === undefined)
+    if (chosen === undefined) {
+      const valid = experiments.map(([key]) => key).join(', ');
       throw new OptimizelyOperationError(
-        experiments.length === 0
-          ? `${args.flagKey} has no experiment rule in ${args.environment}`
-          : `name the rule: ${experiments.map(([key]) => key).join(', ')}`,
+        args.ruleKey !== undefined
+          ? `${args.ruleKey} is not an experiment rule of ${args.flagKey} in ${args.environment}; experiment rules: ${valid || 'none'}`
+          : experiments.length === 0
+            ? `${args.flagKey} has no experiment rule in ${args.environment}`
+            : `name the rule: ${valid}`,
       );
+    }
     const [ruleKey, rawRule] = chosen;
     const rule = obj(rawRule);
     const experimentId = str(rule.layer_experiment_id)!;
@@ -809,9 +822,11 @@ export class OptimizelyApiProvider {
       { type: 'flag', id: flagId },
     ];
     const known = this.environmentsOf(project);
-    const environments = Object.keys(obj(flag.environments))
+    const all = Object.keys(obj(flag.environments))
       .filter((key) => known.length === 0 || known.includes(key))
-      .slice(0, 3);
+      .sort((a, b) => Number(b === 'production') - Number(a === 'production'));
+    const environments = all.slice(0, 3);
+    const notCovered = all.slice(3);
     for (const environment of environments) {
       const ruleset = obj(
         await get(
@@ -835,6 +850,7 @@ export class OptimizelyApiProvider {
         ...where,
         flag: args.flagKey,
         environments,
+        ...(notCovered.length > 0 ? { rulesetChangesNotRead: notCovered } : {}),
         changes,
         note: 'The last 25 changes, newest first. Audience, allow-list and variable values are not shown.',
       },
