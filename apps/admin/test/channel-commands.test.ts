@@ -166,6 +166,20 @@ describe('persistent explicit memory', () => {
     await commands.execute(src);
     expect(await commands.claimReceipt()).toBeNull();
   });
+  it('refuses commands while the stored policy does not parse, though the channel is enabled', async () => {
+    const { commands, source, store } = await setup();
+    const document = (await store.currentDocument())!;
+    await store.run(
+      'UPDATE config_versions SET compiled_json = ? WHERE version = ?',
+      JSON.stringify({
+        ...document,
+        authorizationPolicy: { ...document.authorizationPolicy, blocked: [] },
+      }),
+      document.version,
+    );
+    expect((await store.channel('T1', 'C1'))?.enabled).toBe(true);
+    await expect(commands.execute(source('!memory remember note'))).rejects.toThrow(/access/);
+  });
   it('reconciles expired posting leases and cascades workspace deletion', async () => {
     const { commands, source, tick, store } = await setup();
     await commands.execute(source('!memory remember note'));

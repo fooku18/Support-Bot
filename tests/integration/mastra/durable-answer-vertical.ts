@@ -216,6 +216,7 @@ const inputMode = phase.startsWith('inputs');
 const sources: Array<{ ts: string; rootTs?: string; user: string; files: any[] }> = [];
 const inputBytes = new Map<string, Buffer>();
 let member = true;
+let ownerMember = true;
 let shared = false;
 let fileAvailable = true;
 let fileUrlOverride: string | undefined;
@@ -337,7 +338,12 @@ const peer = http.createServer(async (req, res) => {
   }
   if (req.url?.includes('conversations.members')) {
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ ok: true, members: member ? ['UOWNER', 'UOTHER'] : [] }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        members: member ? [...(ownerMember ? ['UOWNER'] : []), 'UOTHER'] : [],
+      }),
+    );
     return;
   }
   if (req.url?.includes('chat.postMessage')) {
@@ -1206,11 +1212,11 @@ try {
         await service.result(handle.runId, 'UOWNER', handle.owner).catch(() => {});
         assert.equal(gatewayCalls, before);
         inputBytes.set(a.file.id, a.data);
-        channelEnabled = false;
+        ownerMember = false;
         const recipient = { ...next, eventId: next.eventId + '-recipient', userId: 'UOTHER' };
         await startAndWait(recipient).catch(() => {});
         assert.equal(gatewayCalls, before);
-        channelEnabled = true;
+        ownerMember = true;
         return { before, unchanged: true };
       },
     );

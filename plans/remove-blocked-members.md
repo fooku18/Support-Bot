@@ -94,6 +94,35 @@ tests passing `blockedMembers`, `docs/authorization.md`,
 trap, the rollback qualification and the image and tools suites in the
 verification. All folded in.
 
+### Code review
+
+Simplify pass: the Slack directory caches only the channel listing, the
+channel header loses its window title, the user icons and count badge CSS
+go, tests share the legacy table DDL and revoke through the existing
+channel flag. Skipped as out of scope: the tools page reads its channel
+twice (pre-existing), `compile.ts` writes the policy version as a literal,
+and `bindings[].users` now only ever holds `*` (a contract change for a
+later item).
+
+Code review findings and their outcome:
+
+- The vertical check `input-changed-bytes-and-original-requester-revocation-…`
+  revoked by disabling the channel, which also refuses the second member.
+  It now drops only the original requester from the channel membership.
+  A mutant that revokes nobody still passes: the second member's start is
+  refused as a non-owner of the thread anyway, so this check never isolated
+  the revocation, on `main` either. Left as it was.
+- Channel commands evaluate the policy after the enabled check, so no test
+  showed that the policy result still counts. New test: a stored policy
+  that no longer parses refuses commands while the channel is enabled; it
+  fails with `!allowed` removed.
+- Workspace removal no longer deletes `blocked_members` rows. A rollback
+  after removing and re-pairing a workspace would bring its old rows back.
+  Not changed: staging has no blocklist entries, and no code keeps the
+  retired table in sync.
+- Rollout skew between agent and admin: accepted above; the rollout runbook
+  drains first.
+
 ## Work
 
 - [x] Agent policy: drop `blocked` (type, parse, evaluate, reason); regenerate the admin copy.
@@ -107,10 +136,10 @@ verification. All folded in.
 ## Verification
 
 - T0 (2026-11-30): `typecheck:all`, `lint`, `knip`, `format:check` pass.
-- T1/T2 (Linux container): all pass except `coding-config.test.ts`
+- T1/T2 (Linux container, after the review fixes too): all pass except `coding-config.test.ts`
   "explore with a read-only store", which also fails on `origin/main`: the
   container runs as root, so the read-only directory stays writable.
-- T3 `application`: passed, 84 records. T3 `backup` (native-image-vertical):
+- T3 `application`: passed, 84 records (also after the review fixes). T3 `backup` (native-image-vertical):
   passed, 18 records. T3 `tools`: 20 records passed with the first readiness
   check waiting for cli-runtime (the unmerged test fix `22f101c` on
   `feat/mcp-tool-kind`, applied locally and not committed here). Without it
