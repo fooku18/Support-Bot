@@ -166,6 +166,25 @@ describe('limits, readiness and the protocol check', () => {
     await provider.acquire(ws(3));
   });
 
+  it('two concurrent first acquires compete for the last running slot: exactly one pod, the other busy', async () => {
+    const provider = h.provider({ max: 1 });
+    const results = await Promise.allSettled([provider.acquire(ws(1)), provider.acquire(ws(2))]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ kind: 'busy' });
+    expect(h.calls('POST', /pods$/)).toHaveLength(1);
+    expect(h.calls('POST', /persistentvolumeclaims$/)).toHaveLength(1);
+    expect(h.kube.pods.size).toBe(1);
+  });
+
+  it('a running slot is released when its acquire fails', async () => {
+    const provider = h.provider({ max: 1 });
+    h.kube.inject({ method: 'POST', path: /persistentvolumeclaims$/, status: 403 });
+    await expect(provider.acquire(ws(1))).rejects.toMatchObject({ kind: 'claimRefused' });
+    await provider.acquire(ws(2));
+    expect(h.kube.pods.has(podOf(2))).toBe(true);
+  });
+
   it('a readiness timeout (SANDBOX_READY_TIMEOUT_SECONDS) deletes the pod and keeps the claim', async () => {
     h.daemon.defaults = { healthStatus: 503 };
     const provider = h.provider({ readyTimeoutSeconds: 40 });

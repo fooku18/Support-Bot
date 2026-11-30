@@ -424,12 +424,18 @@ the first create and kept until close.
   closes before it deletes), or the parked limit (`SANDBOX_MAX_PARKED`, least
   recently used first).
 - **Limits:** `SANDBOX_MAX` counts running pods; beyond it the task answers
-  that all sandboxes are busy.
+  that all sandboxes are busy. Both limits also count the slots other
+  workspaces reserved in the process: an acquire reserves a running slot
+  before it creates its claim and pod (until it ends), a suspend a parked
+  slot before it deletes the pod (until it ends; with only suspends in
+  flight over the limit, it waits for them and then closes the least
+  recently used), so concurrent workspaces can't both take the last slot.
 - **Serialization:** one lifecycle lock per workspace covers acquire, suspend
   and close; a run holds it for its whole duration. Sweepers only try-lock and
   skip a busy workspace.
 - **Identity:** an existing pod or claim is used only if its owner and
-  workspace labels equal the record's. Deletes carry the recorded UID as a
+  workspace labels equal the record's; a record of another owner is refused
+  before any mutation. Deletes carry the recorded UID as a
   precondition.
 - **Reconcile** (on start, before each acquire, and for stale intents): the
   record and the objects found by their names decide the action. An intent

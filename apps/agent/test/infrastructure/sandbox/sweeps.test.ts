@@ -63,6 +63,30 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(deletes).toEqual([claimOf(1), podOf(3)]);
   });
 
+  it('two concurrent suspends competing for the last parked slot: the limit holds', async () => {
+    const provider = h.provider({ maxParked: 1 });
+    for (const n of [1, 2]) {
+      await provider.acquire(ws(n));
+      h.clock.t += 60_000;
+    }
+    await Promise.all([provider.suspend(ws(1)), provider.suspend(ws(2))]);
+    // The later suspend waited for the first, then closed it as the least recently used.
+    expect([1, 2].map((n) => h.record(n)?.state)).toEqual(['closed', 'suspended']);
+    expect([...h.kube.claims.keys()]).toEqual([claimOf(2)]);
+    expect(h.kube.pods.size).toBe(0);
+  });
+
+  it('a suspend racing the idle sweep for the last parked slot: the limit holds', async () => {
+    const provider = h.provider({ maxParked: 1, idleTtlSeconds: 600 });
+    await provider.acquire(ws(1));
+    h.clock.t += 700_000; // workspace 1 is idle
+    await provider.acquire(ws(2));
+    await Promise.all([provider.sweepIdle(), provider.suspend(ws(2))]);
+    const states = [1, 2].map((n) => h.record(n)?.state);
+    expect(states.filter((s) => s === 'suspended')).toHaveLength(1);
+    expect(h.kube.claims.size).toBe(1);
+  });
+
   it('the sweep entry point closes parked sandboxes beyond the limit', async () => {
     const wide = h.provider({ maxParked: 3 });
     for (const n of [1, 2, 3]) {

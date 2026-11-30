@@ -107,6 +107,17 @@ export class KubernetesPodsProvider implements SandboxProvider {
   readonly locks: WorkspaceLocks;
   private readonly pollMs: number;
   private readonly forceWaitMs: number;
+  /**
+   * Running slots taken in this process: the pod names of acquires between
+   * their capacity check and their end. The cluster's pod list can't show a
+   * pod that another acquire is about to create, so admission counts both.
+   */
+  private readonly starting = new Set<string>();
+  /**
+   * Parked slots taken in this process: workspaces suspending now, each with
+   * a promise that settles when its suspend ended and the slot was released.
+   */
+  private readonly parking = new Map<string, Promise<void>>();
 
   constructor(private readonly options: KubernetesPodsOptions) {
     this.clock = options.clock ?? systemClock;
@@ -173,17 +184,25 @@ export class KubernetesPodsProvider implements SandboxProvider {
     try {
       return await this.acquireLocked(workspaceId, signal);
     } finally {
+      // A pod this acquire created now counts itself in the pod list.
+      this.starting.delete(podName(workspace16(workspaceId)));
       release();
     }
   }
 
   async suspend(workspaceId: string): Promise<void> {
-    if (this.loadOwn(workspaceId).state === 'hot') await this.enforceParkedLimit(workspaceId);
+    this.loadOwn(workspaceId);
     const release = await this.locks.lock(workspaceId);
+    let releaseSlot = () => {};
     try {
+      if (this.loadOwn(workspaceId).state === 'hot')
+        releaseSlot = await this.reserveParked(workspaceId);
       await this.suspendLocked(workspaceId);
     } finally {
+      // The lock first: a suspend waiting for this slot may close this
+      // workspace as the least recently used, which needs its lock.
       release();
+      releaseSlot();
     }
   }
 
@@ -335,11 +354,15 @@ export class KubernetesPodsProvider implements SandboxProvider {
       due.push(r.workspaceId);
     });
     for (const workspaceId of due) {
-      await this.enforceParkedLimit(workspaceId);
-      await this.forEachDue(
-        (r) => r.workspaceId === workspaceId && idle(r),
-        (r) => this.suspendLocked(r.workspaceId),
-      );
+      const releaseSlot = await this.reserveParked(workspaceId);
+      try {
+        await this.forEachDue(
+          (r) => r.workspaceId === workspaceId && idle(r),
+          (r) => this.suspendLocked(r.workspaceId),
+        );
+      } finally {
+        releaseSlot();
+      }
     }
   }
 
@@ -356,12 +379,29 @@ export class KubernetesPodsProvider implements SandboxProvider {
     );
   }
 
+  /** Keeps the suspended claims within `SANDBOX_MAX_PARKED` (least recently used closed first). */
+  async enforceParkedLimit(): Promise<void> {
+    await this.makeParkedRoom();
+  }
+
   /**
-   * Keeps the suspended claims within `SANDBOX_MAX_PARKED` by closing the
-   * least recently used. With `making`, room is made for that workspace's
-   * own suspend first.
+   * Reserves a parked slot for a workspace about to be suspended, closing
+   * the least recently used parked sandbox first when the limit is reached.
+   * Returns the release, called once the suspend ended.
    */
-  async enforceParkedLimit(making?: string): Promise<void> {
+  private async reserveParked(workspaceId: string): Promise<() => void> {
+    return (await this.makeParkedRoom(workspaceId))!;
+  }
+
+  /**
+   * Parked sandboxes plus the suspends in flight in this process stay within
+   * `SANDBOX_MAX_PARKED`. Closes the least recently used parked sandbox (a
+   * busy one is skipped) while over the limit. With `making`, room is made
+   * for that workspace's own suspend: when the only excess is other suspends
+   * in flight, it waits for them and looks again, and the count and the
+   * reservation happen in one synchronous step.
+   */
+  private async makeParkedRoom(making?: string): Promise<(() => void) | null> {
     const parked = () =>
       this.options.records
         .list()
@@ -378,20 +418,51 @@ export class KubernetesPodsProvider implements SandboxProvider {
     const limit = this.options.limits.maxParked - (making === undefined ? 0 : 1);
     const skipped = new Set<string>();
     for (;;) {
+      const own = making === undefined ? undefined : this.parking.get(making);
+      if (own) {
+        // Another suspend of the same workspace holds its slot: wait for it.
+        await own;
+        continue;
+      }
       const candidates = parked();
-      if (candidates.length <= limit) return;
-      const victim = candidates.find((r) => !skipped.has(r.workspaceId));
-      if (!victim) return;
-      skipped.add(victim.workspaceId);
-      await this.forEachDue(
-        (r) => r.workspaceId === victim.workspaceId && r.state === 'suspended' && r.intent === null,
-        async (r) => {
-          this.options.log.info(
-            `sandbox parked limit closes workspace=${workspace16(r.workspaceId)}`,
-          );
-          await this.closeLocked(r, null);
-        },
+      const inFlight = [...this.parking].filter(([id]) => id !== making);
+      const count = new Set([
+        ...candidates.map((r) => r.workspaceId),
+        ...inFlight.map(([id]) => id),
+      ]).size;
+      const victim = candidates.find(
+        (r) => !skipped.has(r.workspaceId) && !this.parking.has(r.workspaceId),
       );
+      if (count > limit && victim) {
+        skipped.add(victim.workspaceId);
+        await this.forEachDue(
+          (r) =>
+            r.workspaceId === victim.workspaceId && r.state === 'suspended' && r.intent === null,
+          async (r) => {
+            this.options.log.info(
+              `sandbox parked limit closes workspace=${workspace16(r.workspaceId)}`,
+            );
+            await this.closeLocked(r, null);
+          },
+        );
+        continue;
+      }
+      if (count > limit && making !== undefined && inFlight.length > 0) {
+        await Promise.race(inFlight.map(([, done]) => done));
+        continue;
+      }
+      if (making === undefined) return null;
+      let done!: () => void;
+      const slot = new Promise<void>((resolve) => (done = resolve));
+      this.parking.set(making, slot);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        // Deleted before it settles, so a waiter that wakes sees it gone.
+        if (this.parking.get(making) === slot) this.parking.delete(making);
+        done();
+      };
     }
   }
 
@@ -684,16 +755,29 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   // ---- acquire --------------------------------------------------------------
 
-  private async checkCapacity(record: SandboxRecord) {
+  /**
+   * Takes a running slot for the workspace before its claim or pod is
+   * created: live own pods plus the other acquires between this check and
+   * their end. The count and the reservation are one synchronous step after
+   * the list, so two acquires can't both take the last slot. `acquire`
+   * releases it when it ends; a pod it created then counts itself.
+   */
+  private async reserveRunning(record: SandboxRecord) {
     const pods = await this.kube.listPods(this.ownerLabels);
-    const running = pods
-      .map(podView)
-      .filter((p) => podIsLive(p) && !p.terminating && p.name !== record.podName).length;
-    if (running >= this.options.limits.max)
+    const running = new Set(
+      pods
+        .map(podView)
+        .filter((p) => podIsLive(p) && !p.terminating)
+        .map((p) => p.name),
+    );
+    for (const name of this.starting) running.add(name);
+    running.delete(record.podName);
+    if (running.size >= this.options.limits.max)
       throw new SandboxError(
         'busy',
         `all ${this.options.limits.max} sandboxes are busy; try again when a task finishes`,
       );
+    this.starting.add(record.podName);
   }
 
   /** Creates the claim with its last-used annotation; a found own claim is used. */
@@ -964,7 +1048,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
         const cause = record.dockerResetFailures >= 2 ? 'dockerResetFailed' : 'scheduleTimeout';
         record = await this.closeLocked(record, { cause, dataLost: record.claimUsed });
       }
-      await this.checkCapacity(record);
+      await this.reserveRunning(record);
       record = this.save(record, {
         intent: 'acquiring',
         intentAt: this.clock.now(),
