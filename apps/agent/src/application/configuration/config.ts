@@ -4,6 +4,7 @@ import {
   MIN_CONTEXT_TOKENS,
   isModelRoute,
   validModelKey,
+  type ModelEffort,
   type ResolvedModel,
 } from '../../contracts/model-catalog.js';
 import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
@@ -131,6 +132,7 @@ export interface CoordinatorRunConfiguration {
   nativeSession?: { id: string; resumed: boolean };
   channel: {
     modelKey: string | null;
+    effort: ModelEffort | null;
     systemPrompt: string | null;
     autoReplies: boolean;
     newThreads: boolean;
@@ -150,6 +152,7 @@ export function coordinatorRunConfiguration(
     config: { version: config.version, hash: config.hash, adminHash: snapshot.hash },
     channel: {
       modelKey: channel?.modelKey ?? null,
+      effort: (channel?.effort ?? null) as ModelEffort | null,
       systemPrompt: channel?.systemPrompt ?? null,
       autoReplies: channel?.autoReplies ?? false,
       newThreads: channel?.newThreads ?? false,
@@ -159,9 +162,14 @@ export function coordinatorRunConfiguration(
   };
 }
 
-export function resolveChannelModel(config: CoordinatorConfig, teamId: string, channelId: string) {
+export function resolveChannelModel(
+  config: CoordinatorConfig,
+  teamId: string,
+  channelId: string,
+): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
-  return config.modelPolicy.models.find(
+  const model = config.modelPolicy.models.find(
     ({ key }) => key === (channel.modelKey ?? config.modelPolicy.defaultKey),
   );
+  return model && channel.effort ? { ...model, effort: channel.effort } : model;
 }

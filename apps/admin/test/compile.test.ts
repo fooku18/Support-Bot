@@ -296,6 +296,7 @@ describe('compileDocument tool assignments', () => {
       teamId: 'T0TEAM1',
       channelId: 'C0CHAN2',
       modelKey: null,
+      effort: null,
       systemPrompt: null,
       autoReplies: true,
       newThreads: false,

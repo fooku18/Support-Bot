@@ -108,6 +108,13 @@ CREATE TABLE IF NOT EXISTS model_assignments (
   updated_at ${integer} NOT NULL,
   PRIMARY KEY (team_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS effort_assignments (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  updated_at ${integer} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+);
 CREATE TABLE IF NOT EXISTS channel_reply_settings (
   team_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,

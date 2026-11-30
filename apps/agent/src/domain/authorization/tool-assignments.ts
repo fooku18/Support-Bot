@@ -9,6 +9,7 @@
 
 import type { ChannelToolDto } from '../../contracts/dto.js';
 import { MAX_CHANNEL_PROMPT_CHARS, MODEL_KEY_PATTERN } from '../../contracts/protocol.js';
+import { isModelEffort } from '../../contracts/model-catalog.js';
 import {
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
@@ -160,6 +161,9 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       (typeof modelKey !== 'string' || !MODEL_KEY_PATTERN.test(modelKey) || modelKey === 'default')
     )
       fail(`${where}.modelKey must be null or a model key`);
+    const effort = entry.effort ?? null;
+    if (effort !== null && !isModelEffort(effort))
+      fail(`${where}.effort must be null or a model effort`);
     // Missing in a document compiled before the admin knew about prompts: none.
     const systemPrompt = entry.systemPrompt ?? null;
     if (
@@ -181,6 +185,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       teamId: entry.teamId,
       channelId: entry.channelId,
       modelKey,
+      effort,
       systemPrompt,
       autoReplies,
       newThreads,
