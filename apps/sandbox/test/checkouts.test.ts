@@ -21,6 +21,7 @@ import {
   eventually,
   finalLine,
   harness,
+  ndjsonLines,
   rawStatus,
   upload,
   writeTree,
@@ -309,8 +310,8 @@ describe('changes', () => {
     const daemon = await h.start();
     await upload(daemon, 'demo', source(h.root));
     const checkout = path.join(h.workspace, 'demo');
-    const none = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
-    expect(none.body).toEqual({
+    const none = await changesReply(daemon);
+    expect(none.result).toEqual({
       files: [],
       deleted: [],
       complete: true,
@@ -323,8 +324,7 @@ describe('changes', () => {
     fs.writeFileSync(path.join(checkout, 'tool.sh'), '#!/bin/sh\n', { mode: 0o755 });
     fs.symlinkSync('tool.sh', path.join(checkout, 'tool-link'));
     writeTree(checkout, { '.env': 'ignored\n' });
-    const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
-    const changes = validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+    const changes = await changesOf(daemon);
     expect(changes.deleted).toEqual(['docs/readme.md']);
     expect(changes.files.map((entry) => entry.path).sort()).toEqual([
       'src/index.ts',
@@ -342,7 +342,26 @@ describe('changes', () => {
       mode: '120000',
       target: 'tool.sh',
     });
-    expect((await call(daemon, 'GET', '/v1/checkouts/missing/changes')).status).toBe(404);
+    expect((await changesReply(daemon, 'missing')).error?.code).toBe('no-checkout');
+  });
+
+  it('keeps the connection alive while a slow walk and read run, then sends the result', async () => {
+    const h = harness();
+    const daemon = await h.start(); // keep-alive lines every 50 ms
+    await upload(daemon, 'demo', source(h.root));
+    const edited = path.join(h.workspace, 'demo', 'src/index.ts');
+    fs.writeFileSync(edited, 'export const answer = 43;\n');
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
+      if (target === edited) await new Promise((resolve) => setTimeout(resolve, 300));
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
+    const lines = ndjsonLines(reply);
+    expect(lines.slice(0, -1).length).toBeGreaterThan(2);
+    expect(lines.slice(0, -1).every((line) => JSON.stringify(line) === '{}')).toBe(true);
+    const changes = validateWorkChanges(finalLine(reply).result, SANDBOX_CHANGE_BOUNDS);
+    expect(changes.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
   });
 
   it('comes back incomplete, with a reason, when a change cannot be returned', async () => {
@@ -350,8 +369,7 @@ describe('changes', () => {
     const daemon = await h.start();
     await upload(daemon, 'demo', source(h.root));
     fs.symlinkSync('/etc/passwd', path.join(h.workspace, 'demo', 'absolute'));
-    const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
-    const changes = validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+    const changes = await changesOf(daemon);
     expect(changes).toMatchObject({ complete: false, files: [], deleted: [] });
     expect(changes.reason).toMatch(/absolute symbolic link/);
   });
@@ -371,8 +389,7 @@ describe('changes', () => {
       if (target === broken) throw eio('lstat');
       return lstat(target, options);
     }) as typeof fs.lstatSync);
-    const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
-    const changes = validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+    const changes = await changesOf(daemon);
     expect(changes).toMatchObject({ complete: false, files: [], deleted: [] });
     expect(changes.reason).toBe('could not read src/index.ts: EIO');
     expect(changes.omitted).toEqual(['src/index.ts']);
@@ -393,18 +410,14 @@ describe('changes', () => {
       if (target === broken) return Promise.reject(eio('open'));
       return open(target, ...rest);
     }) as typeof fs.promises.open);
-    const unread = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
-    expect(validateWorkChanges(unread.body, SANDBOX_CHANGE_BOUNDS)).toMatchObject({
+    expect(await changesOf(daemon)).toMatchObject({
       complete: false,
       deleted: [],
       reason: 'could not read src/index.ts: EIO',
     });
     expect((await workspace(daemon)).checkouts).toEqual({ demo: { digest: null } });
     vi.restoreAllMocks();
-    const readable = validateWorkChanges(
-      (await call(daemon, 'GET', '/v1/checkouts/demo/changes')).body,
-      SANDBOX_CHANGE_BOUNDS,
-    );
+    const readable = await changesOf(daemon);
     expect(readable).toMatchObject({ complete: true, deleted: [] });
     expect(readable.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
   });
@@ -415,11 +428,16 @@ function fsError(code: string, call: string, target: string): NodeJS.ErrnoExcept
   return Object.assign(new Error(`${code}: ${call} '${target}'`), { code });
 }
 
-/** The changes of `slug`, validated as the agent validates them. */
-async function changesOf(daemon: Parameters<typeof call>[0], slug = 'demo') {
+/** The final line of `slug`'s changes answer (NDJSON). */
+async function changesReply(daemon: Parameters<typeof call>[0], slug = 'demo') {
   const reply = await call(daemon, 'GET', `/v1/checkouts/${slug}/changes`);
   expect(reply.status).toBe(200);
-  return validateWorkChanges(reply.body, SANDBOX_CHANGE_BOUNDS);
+  return finalLine(reply);
+}
+
+/** The changes of `slug`, validated as the agent validates them. */
+async function changesOf(daemon: Parameters<typeof call>[0], slug = 'demo') {
+  return validateWorkChanges((await changesReply(daemon, slug)).result, SANDBOX_CHANGE_BOUNDS);
 }
 
 /** The digest the mirror computes for `files` (the transfer module's own walk). */
@@ -801,7 +819,7 @@ describe('a checkout that cannot be inspected', () => {
     const report = await workspace(daemon);
     expect(report.checkouts).toEqual({ demo: { digest: null } });
     expect(report.digestsPending).toBe(false);
-    expect((await call(daemon, 'GET', '/v1/checkouts/demo/changes')).status).toBe(500);
+    expect((await changesReply(daemon)).error?.code).toBe('internal');
   });
 });
 

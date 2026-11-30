@@ -25,7 +25,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                             |
 | `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                            |
 | `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                            |
-| `GET /v1/checkouts/<slug>/changes`  | The transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS`                                                   |
+| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)             |
 | `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                      |
 | `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                |
 | `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                            |

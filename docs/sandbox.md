@@ -29,7 +29,8 @@ endpoints, the workspace layout and the Docker supervisor are described in
 [the daemon's README](../apps/sandbox/README.md).
 
 No request is silent for 30 s or more: long work is start-then-poll, and long
-synchronous calls (an upload, a screenshot) stream NDJSON keep-alive lines.
+synchronous calls (an upload, a checkout's changes, a screenshot) stream NDJSON
+keep-alive lines.
 The agent's client gives up on a connection that stays silent for 30 s.
 
 ## The sandbox image

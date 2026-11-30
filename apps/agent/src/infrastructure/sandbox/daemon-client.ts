@@ -7,9 +7,10 @@
  * static provider, a service name.
  *
  * No call can hang: plain JSON calls have a total bound; NDJSON calls (the
- * upload, the screenshot) and every other request end when the connection is
- * silent for `IDLE_TIMEOUT_MS` (the daemon sends a keep-alive line at least
- * every 15 s); a command is start-then-poll and polled with offsets.
+ * upload, the changes, the screenshot) and every other request end when the
+ * connection is silent for `IDLE_TIMEOUT_MS` (the daemon sends a keep-alive
+ * line at least every 15 s); a command is start-then-poll and polled with
+ * offsets.
  */
 import http from 'node:http';
 import https from 'node:https';
@@ -288,9 +289,12 @@ export class DaemonClient {
     });
   }
 
-  /** The checkout's changes since its last upload, validated against the bounds. */
+  /**
+   * The checkout's changes since its last upload (NDJSON: a cold walk of a
+   * large checkout may take long), validated against the bounds.
+   */
   async changes(slug: string, signal?: AbortSignal): Promise<ChangesResponse> {
-    const raw = await this.json<unknown>({
+    const raw = await this.ndjson<unknown>({
       method: 'GET',
       path: `v1/checkouts/${encodeURIComponent(slug)}/changes`,
       signal,

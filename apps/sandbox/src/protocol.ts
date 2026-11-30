@@ -6,11 +6,12 @@
  * `GET /v1/health`; anything else is 401. Sidecar headers such as
  * `x-envoy-*` are ignored. No request is silent for 30 s or more: long work
  * is start-then-poll (`POST` returns an id at once, `GET` polls), and a
- * synchronous call that may take longer (a tree upload, a git bundle, a
- * screenshot, a Docker check) answers 200 at once with an NDJSON body: `{}` keep-alive lines
- * at most 15 s apart, then exactly one final line, `{"result": …}` or
- * `{"error": {"code", "message"}}`. Errors of plain JSON endpoints are
- * `{"error": {"code", "message"}}` with a 4xx or 5xx status.
+ * synchronous call that may take longer (a tree upload, a checkout's
+ * changes, a git bundle, a screenshot, a Docker check) answers 200 at once
+ * with an NDJSON body: `{}` keep-alive lines at most 15 s apart, then
+ * exactly one final line, `{"result": …}` or `{"error": {"code",
+ * "message"}}`. Errors of plain JSON endpoints are `{"error": {"code",
+ * "message"}}` with a 4xx or 5xx status.
  */
 
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
@@ -115,7 +116,12 @@ export interface UploadResult {
   removed: number;
 }
 
-/** `GET /v1/checkouts/<slug>/changes`: the transfer module's `WorkChanges`. */
+/**
+ * Final result of `GET /v1/checkouts/<slug>/changes` (NDJSON: the walk and
+ * the content reads of a large checkout may take long): the transfer
+ * module's `WorkChanges`. A missing checkout is the final line's error
+ * `no-checkout`.
+ */
 export type { WorkChanges as ChangesResponse } from '../../tree-transfer/src/transfer.js';
 
 /** Final result of `PUT /v1/git-deps/<host>/<path>`. */

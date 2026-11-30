@@ -87,7 +87,7 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       pattern: /^\/v1\/checkouts\/([^/]+)\/changes$/,
       handle: async ({ res, params }) => {
         const slug = validateSlug(params[0] ?? '');
-        sendJson(res, 200, await deps.checkouts.changes(slug));
+        await ndjson(res, interval, log, () => deps.checkouts.changes(slug));
       },
     },
     {

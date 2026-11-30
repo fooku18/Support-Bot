@@ -9,7 +9,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTreeManifest, manifestDigest } from '../../../../tree-transfer/src/transfer.js';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
@@ -18,6 +18,7 @@ import { DaemonClient, DaemonError } from '../../../src/infrastructure/sandbox/d
 const dirs: string[] = [];
 const servers: http.Server[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cleanupHarnesses();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
@@ -75,6 +76,40 @@ describe('against the daemon', () => {
     expect(changes.files.map((f) => f.path)).toEqual(['README.md']);
     const report = await client.workspace();
     expect(report.checkouts.demo?.digest).not.toBe(result.digest);
+  });
+
+  it('reads the changes of a walk slower than its idle bound, kept alive by NDJSON lines', async () => {
+    const started = await harness().start(); // keep-alive lines every 50 ms
+    const client = new DaemonClient(`http://127.0.0.1:${started.port}/`, TOKEN, {
+      pollMs: 50,
+      idleMs: 300,
+    });
+    await client.uploadTree('demo', tree({ 'README.md': 'check\n' }));
+    const edit = await client.exec({
+      command: 'printf "edited\\n" >> README.md',
+      cwd: 'demo',
+      timeoutMs: 10_000,
+    });
+    expect(edit.exitCode).toBe(0);
+    // The walk and the content read each wait 700 ms on the edited file: no byte of a
+    // plain JSON answer would come within the 300 ms idle bound.
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
+      if (String(target).endsWith(`${path.sep}demo${path.sep}README.md`)) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      return open(target, ...rest);
+    }) as typeof fs.promises.open);
+    const changes = await client.changes('demo');
+    expect(changes.complete).toBe(true);
+    expect(changes.files).toEqual([
+      {
+        kind: 'file',
+        path: 'README.md',
+        mode: '100644',
+        contentB64: Buffer.from('check\nedited\n').toString('base64'),
+      },
+    ]);
   });
 
   it('runs a command to its end, reading the output with offsets past one poll', async () => {
