@@ -490,7 +490,9 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * (one that is busy is passed over; while another close of a parked
    * sandbox runs, nothing more is closed, as that close frees a slot),
    * waits for other suspends in flight (they end parked, so closable), and
-   * else looks again every poll until `waitMs` passed. Null: no room.
+   * else looks again every poll until `waitMs` passed. Every wait ends by
+   * that deadline: with `waitMs = 0` (the idle sweep) nothing is waited for
+   * (review B1-R3-05). Null: no room.
    */
   private async makeParkedRoom(
     making: string | undefined,
@@ -504,7 +506,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
       const own = making === undefined ? undefined : this.parking.get(making);
       if (own) {
         // Another suspend of the same workspace holds its slot: wait for it.
-        await own;
+        if (!(await this.waitWithin(own, deadline))) return null;
         continue;
       }
       const parked = this.parkedClaims(making);
@@ -553,13 +555,32 @@ export class KubernetesPodsProvider implements SandboxProvider {
         continue;
       }
       if (making !== undefined && inFlight.length > 0) {
-        await Promise.race(inFlight.map(([, done]) => done));
+        if (!(await this.waitWithin(Promise.race(inFlight.map(([, done]) => done)), deadline)))
+          return null;
         continue;
       }
-      if (making === undefined || this.clock.now() >= deadline) return null;
-      await this.clock.sleep(this.pollMs);
+      if (making === undefined || !(await this.waitWithin(null, deadline))) return null;
       tried.clear();
     }
+  }
+
+  /**
+   * Waits until `event` settles, one poll interval or `deadline`, whichever
+   * comes first. False, without waiting, once the deadline has passed.
+   */
+  private async waitWithin(event: Promise<void> | null, deadline: number): Promise<boolean> {
+    const remaining = deadline - this.clock.now();
+    if (remaining <= 0) return false;
+    const stop = new AbortController();
+    const pause = this.clock
+      .sleep(Math.min(this.pollMs, remaining), stop.signal)
+      .catch(() => undefined);
+    try {
+      await (event ? Promise.race([event, pause]) : pause);
+    } finally {
+      stop.abort();
+    }
+    return true;
   }
 
   // ---- transitions (lock held) ---------------------------------------------

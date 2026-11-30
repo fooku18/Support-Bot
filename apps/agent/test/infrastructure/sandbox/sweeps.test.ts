@@ -272,6 +272,56 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(parkedMax()).toBe(1);
   });
 
+  it('the idle sweep never waits for a suspend in flight: it lets the workspace go at once (B1-R3-05)', async () => {
+    const provider = h.provider({ maxParked: 1, idleTtlSeconds: 600 });
+    await provider.acquire(ws(1));
+    h.clock.t += 60_000;
+    await provider.acquire(ws(2));
+    h.clock.t += 700_000; // both idle
+    const podDelete = h.kube.hold({
+      method: 'DELETE',
+      path: new RegExp(`/pods/${podOf(1)}$`),
+      stage: 'response',
+    });
+    const suspending = provider.suspend(ws(1)); // takes the only parked slot
+    await podDelete.arrived;
+    let swept = false;
+    void provider.sweepIdle().then(() => (swept = true));
+    for (let i = 0; i < 20 && !swept; i++) await new Promise((resolve) => setImmediate(resolve));
+    // Before the delete's answer: the sweep has ended and let workspace 2 go.
+    expect(swept).toBe(true);
+    expect(provider.locks.held(ws(2))).toBe(false);
+    expect(
+      h.logs.some((l) => l.includes(`idle suspend deferred workspace=${podOf(2).slice(8)}`)),
+    ).toBe(true);
+    const handle = await provider.acquire(ws(2));
+    expect(handle).toMatchObject({ adopted: true });
+    podDelete.release();
+    await suspending;
+    expect(h.record(1)).toMatchObject({ state: 'suspended', intent: null });
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+  });
+
+  it('an explicit suspend waits for a suspend in flight no longer than its admission wait (B1-R3-05)', async () => {
+    const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60 });
+    await provider.acquire(ws(1));
+    await provider.acquire(ws(2));
+    const podDelete = h.kube.hold({
+      method: 'DELETE',
+      path: new RegExp(`/pods/${podOf(1)}$`),
+      stage: 'response',
+    });
+    const suspending = provider.suspend(ws(1));
+    await podDelete.arrived;
+    const started = h.clock.now();
+    await expect(provider.suspend(ws(2))).rejects.toMatchObject({ kind: 'busy' });
+    expect(h.clock.now() - started).toBe(60_000);
+    expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
+    podDelete.release();
+    await suspending;
+    expect(h.record(1)).toMatchObject({ state: 'suspended', intent: null });
+  });
+
   it('the sweep entry point closes parked sandboxes beyond the limit', async () => {
     const wide = h.provider({ maxParked: 3 });
     for (const n of [1, 2, 3]) {

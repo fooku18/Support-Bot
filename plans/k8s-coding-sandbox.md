@@ -454,7 +454,10 @@ SANDBOX_MAX_PARKED` (its claim counts under `SANDBOX_MAX`, and the pod's
   4 h deadline bounds the hot period). The idle sweep doesn't wait: it
   takes the longest idle first, locks it and checks it is still idle before
   it closes anything for it, and without room leaves it hot until its next
-  pass. A hot pod past its idle TTL found on start is parked the same way.
+  pass; not even a suspend in flight is waited for (review B1-R3-05). An
+  explicit suspend's waits, for suspends in flight too, end by its
+  admission deadline. A hot pod past its idle TTL found on start is parked
+  the same way.
   A loss that leaves a kept claim (a failed acquire, a dead pod) is marked
   suspended without this admission, as section 8b requires; the periodic
   parked-limit pass closes any excess.
