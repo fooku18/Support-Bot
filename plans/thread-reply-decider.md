@@ -149,6 +149,22 @@ A stricter criteria wording was worse on both sets (14/18, 40/43).
     (409 with a code); the adapter logs the code. Outages and other
     failures still post the notice. Slack package: 171 tests pass, the new
     one fails before the change.
+  - A mentioned control (`status`, `cancel`, `continue`) from anyone but
+    the requester got "Request refused or unavailable", and the agent
+    logged `native ingress failed route=/agents/thread reason=Error`.
+    `/agents/thread` authorized the speaker with the request's message
+    timestamp, and the adapter's Slack authority check confirms that the
+    named message is the speaker's, so it refused with "source author
+    changed". The speaker is now authorized from their own control
+    message, which must be a Slack timestamp (`control_message_required`
+    otherwise, since a missing timestamp skips the author check).
+    `native-thread-controls.test.ts`: the participant cases fail before
+    the change. Live on the Compose test instance with the fix's images,
+    decider unset: in a thread started by the test sender and answered,
+    another member's mentioned `status` got no refusal notice and no
+    error in either log (the answer was already delivered, so `status`
+    has nothing to present). The same message on the earlier images got
+    the refusal notice and the ingress error.
 - Deterministic, Windows 11, Node 26.13.1, Docker Desktop 29.9.3:
   - T0 on `1b33a18`: pass.
   - T1 and T2 on `1b33a18`: the Slack package (163 tests, 19 new) and
