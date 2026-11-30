@@ -32,7 +32,7 @@ let cert: Certificate;
 let egress: string;
 let clusterPort: number;
 let forbiddenPort: number;
-let cluster: CheckCluster;
+let cluster: CheckCluster | undefined;
 
 const DNS = {
   // Direct, these do not connect: the "network policy".
@@ -60,6 +60,7 @@ afterAll(cleanupFixtures);
 
 afterEach(async () => {
   await cluster?.stop();
+  cluster = undefined;
   await cleanupHarnesses();
 });
 
@@ -87,7 +88,7 @@ function settings(overrides: Partial<CheckSettings> = {}): CheckSettings {
 async function check(
   overrides: Partial<CheckSettings> = {},
   options: Parameters<typeof runSandboxCheck>[2] = {},
-  provider: CheckProvider = cluster.provider(overrides.owner ?? settings().owner),
+  provider: CheckProvider = cluster!.provider(overrides.owner ?? settings().owner),
 ) {
   return runSandboxCheck(provider, settings(overrides), {
     connectTimeoutMs: 300,
@@ -397,6 +398,58 @@ describe('failures', () => {
       status: 'fail',
       detail: 'the service account may not delete persistentvolumeclaims',
     });
+  });
+});
+
+describe('the node of a pod that never became Ready', () => {
+  /** Two failing acquires; each pod is seen once by the check's describe before it fails. */
+  function failingTwice(nodes: Array<string | null>): CheckProvider {
+    let attempt = -1;
+    // The pod exists only while its acquire waits; the provider deletes it on failure.
+    let pod: { node: string | null; seen: () => void } | null = null;
+    return {
+      async acquire() {
+        attempt += 1;
+        await new Promise<void>((seen) => (pod = { node: nodes[attempt] ?? null, seen }));
+        pod = null;
+        throw new SandboxError(attempt === 0 ? 'podLost' : 'scheduleTimeout', `attempt ${attempt}`);
+      },
+      async describe() {
+        const current = pod as { node: string | null; seen: () => void } | null;
+        if (current) setTimeout(current.seen, 0);
+        return {
+          pod: current && {
+            name: 'sandbox-x',
+            uid: `pod-${attempt}`,
+            phase: 'Pending',
+            nodeName: current.node,
+          },
+          claim: null,
+        };
+      },
+      async suspend() {},
+      async close() {},
+    };
+  }
+
+  it('names the final pod: its node, captured before it was deleted', async () => {
+    const report = await runSandboxCheck(failingTwice(['node-x', 'node-y']), settings(), {
+      watchMs: 5,
+    });
+    expect(step(report, '1')).toMatchObject({
+      status: 'fail',
+      attempts: 2,
+      detail: 'attempt 0; then: attempt 1',
+    });
+    expect(report.nodeName).toBe('node-y');
+  });
+
+  it('is null when the final pod never scheduled', async () => {
+    const report = await runSandboxCheck(failingTwice(['node-x', null]), settings(), {
+      watchMs: 5,
+    });
+    expect(step(report, '1').attempts).toBe(2);
+    expect(report.nodeName).toBeNull();
   });
 });
 
