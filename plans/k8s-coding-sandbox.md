@@ -996,3 +996,11 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **T5:** the test instance needs the sandbox container. Docker inside
       it needs the capabilities above on the test host.
 - [ ] **Later:** check which Node versions the target repos require.
+- [ ] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
+      the native store's upgrade path with versioned migrations
+      (`native-migrations.ts`, umzug). B3-3 (`publications` through the
+      `upgrade` role with `CREATE TABLE IF NOT EXISTS`, the unchanged seal,
+      the exact `publications: ensured` line), the handover's section 8
+      "Publication store (B3)" row and the deployment's evidence before D5
+      assumed the old path and must be re-planned as a migration. B1 does
+      not touch the database.
