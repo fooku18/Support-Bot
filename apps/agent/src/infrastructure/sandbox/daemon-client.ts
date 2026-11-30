@@ -1,26 +1,100 @@
 /**
- * The provider's view of a sandbox daemon: `GET /v1/health` (the protocol
- * check) and `GET /v1/workspace` (the resume wait). Both carry the bearer
- * token. Direct `node:http(s)`, never the egress proxy: the daemon is a pod
- * IP or, for the static provider, a service name.
+ * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`):
+ * health and the workspace report (the providers), and the tree upload,
+ * processes, ports, screenshots and changes (`sandbox-check`, later B2's
+ * tools). Every request carries the bearer token and goes over direct
+ * `node:http(s)`, never the egress proxy: the daemon is a pod IP or, for the
+ * static provider, a service name.
+ *
+ * No call can hang: plain JSON calls have a total bound; NDJSON calls (the
+ * upload, the screenshot) and every other request end when the connection is
+ * silent for `IDLE_TIMEOUT_MS` (the daemon sends a keep-alive line at least
+ * every 15 s); a command is start-then-poll and polled with offsets.
  */
 import http from 'node:http';
 import https from 'node:https';
-import type { HealthResponse, WorkspaceReport } from '../../../../sandbox/src/protocol.js';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import {
+  buildTreeManifest,
+  encodeTreeStream,
+  validateWorkChanges,
+} from '../../../../tree-transfer/src/transfer.js';
+import {
+  SANDBOX_CHANGE_BOUNDS,
+  SANDBOX_TREE_POLICY,
+  TREE_MEDIA_TYPE,
+  type ChangesResponse,
+  type HealthResponse,
+  type PortStatus,
+  type ProcessStatus,
+  type ScreenshotRequest,
+  type ScreenshotResult,
+  type StartProcessRequest,
+  type UploadResult,
+  type WorkspaceReport,
+} from '../../../../sandbox/src/protocol.js';
 
-export type { HealthResponse, WorkspaceReport };
+export type { ChangesResponse, HealthResponse, StartProcessRequest, UploadResult, WorkspaceReport };
 
-const REQUEST_TIMEOUT_MS = 10_000;
+/** Health and the workspace report: the providers' Ready poll. */
+const STATUS_TIMEOUT_MS = 10_000;
+/** Any other plain JSON call. */
+const JSON_TIMEOUT_MS = 60_000;
+/** No request may be silent this long (the protocol's keep-alives come every 15 s). */
+const IDLE_TIMEOUT_MS = 30_000;
+/** A changes answer is at most 32 MiB of content, base64 in JSON. */
+const MAX_RESPONSE_BYTES = 64 * 1024 ** 2;
+const DEFAULT_POLL_MS = 1000;
 
 /** A daemon answer other than 200; `status` 0 means no answer at all. */
 export class DaemonError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The protocol's error code, when the daemon sent one. */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = 'DaemonError';
   }
+}
+
+interface RequestOptions {
+  method: string;
+  path: string;
+  json?: unknown;
+  /** A streamed body (the tree upload). */
+  stream?: AsyncIterable<Uint8Array>;
+  contentType?: string;
+  /** Total bound; absent: only the idle bound. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** A finished command (`exec`): the whole output, bounded by the daemon. */
+export interface ExecResult {
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  output: string;
+  outputTruncated: boolean;
+}
+
+/** The daemon's `{"error": {code, message}}`, or null. */
+function errorOf(value: unknown): { code: string; message: string } | null {
+  if (value === null || typeof value !== 'object') return null;
+  const error = (value as { error?: unknown }).error;
+  if (error === null || typeof error !== 'object') return null;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return {
+    code: typeof code === 'string' ? code.slice(0, 100) : 'unknown',
+    message: typeof message === 'string' ? message.slice(0, 500) : '',
+  };
+}
+
+function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('aborted');
 }
 
 export class DaemonClient {
@@ -28,55 +102,308 @@ export class DaemonClient {
     /** Base URL, e.g. `http://10.0.0.5:8080/`. */
     readonly endpoint: string,
     private readonly token: string,
+    private readonly options: {
+      /** How often a command or a port is polled. */
+      pollMs?: number;
+      /** Silence after which a request is given up. */
+      idleMs?: number;
+    } = {},
   ) {}
 
-  private async get<T>(pathname: string): Promise<T> {
+  private get pollMs() {
+    return this.options.pollMs ?? DEFAULT_POLL_MS;
+  }
+
+  /**
+   * One request. Resolves with the status and, for NDJSON, the final line;
+   * otherwise the whole body. Rejects with `DaemonError(0)` when no answer
+   * came (refused, reset, idle, total timeout, abort).
+   */
+  private request(
+    options: RequestOptions,
+    onLine?: (line: unknown) => void,
+  ): Promise<{ status: number; text: string }> {
     const base = this.endpoint.endsWith('/') ? this.endpoint : `${this.endpoint}/`;
-    const url = new URL(pathname, base);
+    const url = new URL(options.path, base);
     const transport = url.protocol === 'https:' ? https : http;
-    const { status, text } = await new Promise<{ status: number; text: string }>(
-      (resolve, reject) => {
-        const request = transport.request(
-          url,
-          {
-            method: 'GET',
-            headers: { accept: 'application/json', authorization: `Bearer ${this.token}` },
-            agent: false,
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          },
-          (response) => {
-            const chunks: Buffer[] = [];
-            response.on('data', (chunk: Buffer) => chunks.push(chunk));
-            response.on('end', () =>
-              resolve({
-                status: response.statusCode ?? 0,
-                text: Buffer.concat(chunks).toString('utf8'),
-              }),
-            );
-            response.on('error', reject);
-          },
+    const signals = [options.signal, options.timeoutMs && AbortSignal.timeout(options.timeoutMs)];
+    const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => !!s));
+    const body = options.json === undefined ? undefined : Buffer.from(JSON.stringify(options.json));
+    const headers: Record<string, string> = {
+      accept: 'application/json, application/x-ndjson',
+      authorization: `Bearer ${this.token}`,
+    };
+    if (body) headers['content-type'] = 'application/json';
+    if (options.stream) headers['content-type'] = options.contentType ?? 'application/octet-stream';
+    return new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const request = transport.request(
+        url,
+        { method: options.method, headers, agent: false, signal },
+        (response) => {
+          const status = response.statusCode ?? 0;
+          const ndjson =
+            onLine !== undefined &&
+            status === 200 &&
+            (response.headers['content-type'] ?? '').startsWith('application/x-ndjson');
+          const chunks: Buffer[] = [];
+          let size = 0;
+          let pending = '';
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_RESPONSE_BYTES) {
+              request.destroy(new Error('the answer is too large'));
+              return;
+            }
+            if (!ndjson) {
+              chunks.push(chunk);
+              return;
+            }
+            pending += chunk.toString('utf8');
+            let newline = pending.indexOf('\n');
+            while (newline >= 0) {
+              const line = pending.slice(0, newline).trim();
+              pending = pending.slice(newline + 1);
+              if (line.length > 0) {
+                try {
+                  onLine(JSON.parse(line));
+                } catch {
+                  onLine(undefined);
+                }
+              }
+              newline = pending.indexOf('\n');
+            }
+          });
+          response.on('end', () =>
+            resolve({ status, text: ndjson ? pending : Buffer.concat(chunks).toString('utf8') }),
+          );
+          response.on('error', reject);
+        },
+      );
+      const idleMs = this.options.idleMs ?? IDLE_TIMEOUT_MS;
+      request.setTimeout(idleMs, () => request.destroy(new Error(`no data for ${idleMs} ms`)));
+      request.on('error', reject);
+      if (options.stream) {
+        pipeline(Readable.from(options.stream), request).catch((error: unknown) =>
+          request.destroy(error as Error),
         );
-        request.on('error', reject);
-        request.end();
-      },
-    ).catch((error: unknown) => {
-      throw new DaemonError(0, `sandbox daemon unreachable: ${(error as Error).message}`);
+      } else {
+        request.end(body);
+      }
+    }).catch((error: unknown) => {
+      const reason = signal.aborted ? abortError(signal) : (error as Error);
+      throw new DaemonError(0, `sandbox daemon unreachable: ${reason.message}`);
     });
-    if (status !== 200) throw new DaemonError(status, `sandbox daemon answered ${status}`);
+  }
+
+  private async json<T>(options: RequestOptions): Promise<T> {
+    const { status, text } = await this.request({ timeoutMs: JSON_TIMEOUT_MS, ...options });
+    let parsed: unknown;
     try {
-      return JSON.parse(text) as T;
+      parsed = JSON.parse(text);
     } catch {
+      if (status !== 200) throw new DaemonError(status, `sandbox daemon answered ${status}`);
       throw new DaemonError(status, 'sandbox daemon answered invalid JSON');
     }
+    if (status !== 200) {
+      const error = errorOf(parsed);
+      throw new DaemonError(
+        status,
+        `sandbox daemon answered ${status}${error ? ` ${error.code}: ${error.message}` : ''}`,
+        error?.code ?? null,
+      );
+    }
+    return parsed as T;
+  }
+
+  /** An NDJSON call: `{}` keep-alives, then one `{"result"}` or `{"error"}` line. */
+  private async ndjson<T>(options: RequestOptions): Promise<T> {
+    let final: unknown;
+    const { status, text } = await this.request(options, (line) => {
+      if (line === undefined) final = { error: { code: 'invalid', message: 'not JSON' } };
+      else if (line !== null && typeof line === 'object' && Object.keys(line).length > 0)
+        final = line;
+    });
+    if (status !== 200) {
+      let error: { code: string; message: string } | null = null;
+      try {
+        error = errorOf(JSON.parse(text));
+      } catch {
+        // a non-JSON error body: the status says enough
+      }
+      throw new DaemonError(
+        status,
+        `sandbox daemon answered ${status}${error ? ` ${error.code}: ${error.message}` : ''}`,
+        error?.code ?? null,
+      );
+    }
+    if (final === undefined)
+      throw new DaemonError(status, 'sandbox daemon ended the stream without a result');
+    const error = errorOf(final);
+    if (error)
+      throw new DaemonError(status, `sandbox daemon: ${error.code}: ${error.message}`, error.code);
+    if (!('result' in (final as object)))
+      throw new DaemonError(status, 'sandbox daemon sent an unexpected final line');
+    return (final as { result: T }).result;
   }
 
   health() {
-    return this.get<HealthResponse>('v1/health');
+    return this.json<HealthResponse>({
+      method: 'GET',
+      path: 'v1/health',
+      timeoutMs: STATUS_TIMEOUT_MS,
+    });
   }
 
-  workspace() {
-    return this.get<WorkspaceReport>('v1/workspace');
+  workspace(signal?: AbortSignal) {
+    return this.json<WorkspaceReport>({
+      method: 'GET',
+      path: 'v1/workspace',
+      timeoutMs: STATUS_TIMEOUT_MS,
+      signal,
+    });
   }
+
+  /**
+   * Uploads `dir` as checkout `slug` (tree v2, `SANDBOX_TREE_POLICY`): the
+   * manifest is built first, so a tree the daemon would refuse never leaves.
+   */
+  uploadTree(slug: string, dir: string, signal?: AbortSignal): Promise<UploadResult> {
+    const manifest = buildTreeManifest(dir, SANDBOX_TREE_POLICY);
+    return this.ndjson<UploadResult>({
+      method: 'PUT',
+      path: `v1/checkouts/${encodeURIComponent(slug)}/tree`,
+      stream: encodeTreeStream(manifest, dir),
+      contentType: TREE_MEDIA_TYPE,
+      signal,
+    });
+  }
+
+  /** The checkout's changes since its last upload, validated against the bounds. */
+  async changes(slug: string, signal?: AbortSignal): Promise<ChangesResponse> {
+    const raw = await this.json<unknown>({
+      method: 'GET',
+      path: `v1/checkouts/${encodeURIComponent(slug)}/changes`,
+      signal,
+    });
+    try {
+      return validateWorkChanges(raw, SANDBOX_CHANGE_BOUNDS);
+    } catch (error) {
+      throw new DaemonError(
+        200,
+        `sandbox daemon sent invalid changes: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  async startProcess(request: StartProcessRequest, signal?: AbortSignal): Promise<string> {
+    const { id } = await this.json<{ id: string }>({
+      method: 'POST',
+      path: 'v1/processes',
+      json: request,
+      signal,
+    });
+    return id;
+  }
+
+  processStatus(id: string, offset = 0, signal?: AbortSignal) {
+    return this.json<ProcessStatus>({
+      method: 'GET',
+      path: `v1/processes/${encodeURIComponent(id)}?offset=${offset}`,
+      signal,
+    });
+  }
+
+  /** Kills the process group; the daemon answers once the command has ended. */
+  stopProcess(id: string) {
+    return this.json<ProcessStatus>({
+      method: 'DELETE',
+      path: `v1/processes/${encodeURIComponent(id)}`,
+    });
+  }
+
+  /**
+   * Runs a command to its end: start, then poll with offsets. `timeoutMs` is
+   * the daemon's kill timer; an abort (or a poll that fails twice in a row)
+   * stops the process before the error is thrown, so nothing keeps running.
+   */
+  async exec(
+    request: StartProcessRequest & { timeoutMs: number },
+    signal?: AbortSignal,
+  ): Promise<ExecResult> {
+    const id = await this.startProcess(request, signal);
+    let output = '';
+    let offset = 0;
+    let truncated = false;
+    let failures = 0;
+    try {
+      for (;;) {
+        signal?.throwIfAborted();
+        let status: ProcessStatus;
+        try {
+          status = await this.processStatus(id, offset, signal);
+          failures = 0;
+        } catch (error) {
+          if (signal?.aborted || ++failures >= 2) throw error;
+          continue;
+        }
+        output += status.output;
+        offset = status.nextOffset;
+        truncated ||= status.outputTruncated;
+        // A finished command may still have output beyond one poll's piece.
+        if (!status.running && status.output.length === 0)
+          return {
+            exitCode: status.exitCode,
+            signal: status.signal,
+            timedOut: status.timedOut,
+            output,
+            outputTruncated: truncated,
+          };
+        if (status.running) await sleep(this.pollMs, signal);
+      }
+    } catch (error) {
+      await this.stopProcess(id).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async portOpen(port: number, signal?: AbortSignal): Promise<boolean> {
+    const status = await this.json<PortStatus>({ method: 'GET', path: `v1/ports/${port}`, signal });
+    return status.open === true;
+  }
+
+  /** Polls the port until something accepts TCP on it or `timeoutMs` passed. */
+  async waitForPort(port: number, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (await this.portOpen(port, signal)) return true;
+      if (Date.now() + this.pollMs > deadline) return false;
+      await sleep(this.pollMs, signal);
+    }
+  }
+
+  screenshot(request: ScreenshotRequest, signal?: AbortSignal) {
+    return this.ndjson<ScreenshotResult>({
+      method: 'POST',
+      path: 'v1/screenshot',
+      json: request,
+      signal,
+    });
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError(signal));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal!));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /**
