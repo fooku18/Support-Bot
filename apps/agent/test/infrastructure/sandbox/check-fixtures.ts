@@ -110,14 +110,21 @@ export function tcpListener(): Promise<number> {
   return track(net.createServer(() => undefined));
 }
 
-/** A port nothing listens on (bound once, then released). */
+/**
+ * A port nothing listens on, and nothing can until the test's cleanup: the
+ * local port of an open loopback connection. A connect to it is refused (no
+ * listener), and a listen on it fails with `EADDRINUSE`, so no server any
+ * process starts meanwhile can take it, unlike a port bound once and released.
+ */
 export async function closedPort(): Promise<number> {
-  const server = net.createServer();
-  const port = await new Promise<number>((resolve) =>
-    server.listen(0, '127.0.0.1', () => resolve((server.address() as net.AddressInfo).port)),
-  );
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  const listener = await track(net.createServer());
+  const holder = net.connect({ host: '127.0.0.1', port: listener });
+  cleanups.push(() => void holder.destroy());
+  await new Promise<void>((resolve, reject) => {
+    holder.once('connect', resolve);
+    holder.once('error', reject);
+  });
+  return holder.localPort!;
 }
 
 /**
