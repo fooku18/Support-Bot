@@ -1,3 +1,4 @@
+import type { RequestError } from '../errors.js';
 import type { PreviousStop } from '../layout.js';
 import type { WorkspaceReport } from '../protocol.js';
 
@@ -23,7 +24,7 @@ export class DockerStartError extends Error {
  * What the daemon needs from Docker. The daemon calls `start` before it
  * listens (the pod's TCP probe relies on that: listening means dockerd is
  * ready), `afterListen` once it listens, `report` per `GET /v1/workspace`,
- * `acceptsCommands` before each command and `stop` on SIGTERM.
+ * `commandRefusal` before each command and `stop` on SIGTERM.
  */
 export interface DockerSupervisor {
   /**
@@ -35,8 +36,8 @@ export interface DockerSupervisor {
   /** Work that must wait until the daemon answers requests. */
   afterListen(): void;
   report(): DockerReport;
-  /** Whether a command may start now. */
-  acceptsCommands(): boolean;
+  /** Why no command may start now (a 503), or null when one may. */
+  commandRefusal(): RequestError | null;
   /** Stops dockerd within the bound; true when it exited by itself (a clean stop). */
   stop(): Promise<boolean>;
 }

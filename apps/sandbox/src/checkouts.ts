@@ -19,7 +19,7 @@ import type { DigestCache } from './digest-cache.js';
 import { RequestError } from './errors.js';
 import { writeChunk, type Git } from './git.js';
 import { ownPath, type RunAs } from './identity.js';
-import { RESERVED_NAMES, type Layout } from './layout.js';
+import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
 import {
   SANDBOX_CHANGE_BOUNDS,
@@ -36,7 +36,7 @@ const MAX_OMITTED = 50;
 
 /** A checkout name: one plain path component, never a reserved name. */
 export function validateSlug(raw: string): string {
-  if (!SLUG_RE.test(raw) || RESERVED_NAMES.includes(raw.toLowerCase())) {
+  if (!SLUG_RE.test(raw) || reservedName(raw)) {
     throw new RequestError(400, 'invalid-slug', 'invalid checkout name');
   }
   return raw;

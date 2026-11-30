@@ -4,6 +4,7 @@
  */
 import { installShutdown, startDaemon } from './daemon.js';
 import { REGISTRY_CONFIG } from './docker/registry.js';
+import { LEFTOVER_PROCESS_NAMES, nodeResetFs } from './docker/reset.js';
 import { commandIdentity } from './identity.js';
 import { errorMessage, stdoutLogger as log } from './log.js';
 import { playwrightBrowser } from './screenshot.js';
@@ -27,6 +28,12 @@ try {
       stopTimeoutMs: 20_000,
       cliTimeoutMs: 120_000,
       eventsReconnectMs: 1_000,
+      terminationLog: '/dev/termination-log',
+      mountInfo: '/proc/self/mountinfo',
+      umount: 'umount',
+      leftoverNames: LEFTOVER_PROCESS_NAMES,
+      deleteRetryDelayMs: 2_000,
+      resetFs: nodeResetFs,
     },
     keepAliveIntervalMs: 15_000,
     killGraceMs: 5_000,

@@ -162,7 +162,8 @@ export class Processes {
       runAs: RunAs;
       environment: () => CommandEnvironment;
       killGraceMs: number;
-      acceptsCommands: () => boolean;
+      /** Why no command may start now, or null. */
+      commandRefusal: () => RequestError | null;
       log: Logger;
     },
   ) {}
@@ -211,9 +212,8 @@ export class Processes {
     }
     const env = validateRequestEnv(request.env);
     const cwd = this.cwd(request.cwd);
-    if (!this.deps.acceptsCommands()) {
-      throw new RequestError(503, 'commands-refused', 'the sandbox does not accept commands now');
-    }
+    const refusal = this.deps.commandRefusal();
+    if (refusal !== null) throw refusal;
     const running = [...this.table.values()].filter((entry) => entry.running).length;
     if (running >= MAX_RUNNING) {
       throw new RequestError(429, 'too-many-processes', `${MAX_RUNNING} processes are running`);

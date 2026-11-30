@@ -76,15 +76,19 @@ describe('docker supervisor', () => {
     expect((await call(daemon, 'GET', '/v1/health')).status).toBe(200);
   });
 
-  it('gives up after one retry, and never retries an unrelated error', async () => {
+  it('gives up after one retry without moving the root, and never retries an unrelated error as a network one', async () => {
     const bridge = harness('docker0-always');
     await expect(bridge.start()).rejects.toThrow(DockerStartError);
     expect(bridge.starts().length).toBe(2);
-    expect(bridge.lines.map((line) => line.event)).not.toContain('listening');
+    expect(bridge.events()).not.toContain('listening');
+    // A network error never resets the data root.
+    expect(bridge.events()).not.toContain('docker-reset-requested');
+    expect(fs.existsSync(path.join(bridge.workspace, '.sandbox', 'docker-reset.json'))).toBe(false);
 
+    // An unrelated error is no bridge problem (it resets the root instead; see reset.test.ts).
     const other = harness('fail');
     await expect(other.start()).rejects.toThrow(/containerd/);
-    expect(other.starts().length).toBe(1);
+    expect(other.events()).toContain('docker-reset-requested');
     expect(fs.existsSync(path.join(other.record, 'ip.log'))).toBe(false);
   });
 
@@ -105,9 +109,9 @@ describe('docker supervisor', () => {
     await store.start('new');
     // As root the socket's group is the command account's, so commands reach dockerd.
     expect(h.starts()[0]?.args.slice(-2)).toEqual(['--group', '1000']);
-    expect(store.acceptsCommands()).toBe(true);
+    expect(store.commandRefusal()).toBeNull();
     expect(await store.stop()).toBe(true);
-    expect(store.acceptsCommands()).toBe(false);
+    expect(store.commandRefusal()).toMatchObject({ status: 503, code: 'stopping' });
     expect(logs.filter((event) => event.startsWith('dockerd'))).toEqual([
       'dockerd-ready',
       'dockerd-stopped',
@@ -124,11 +128,11 @@ describe('docker supervisor', () => {
         proxy: { http: null, https: null, no: null },
       }),
       killGraceMs: 100,
-      acceptsCommands: () => store.acceptsCommands(),
+      commandRefusal: () => store.commandRefusal(),
       log: () => undefined,
     });
     expect(() => processes.start({ command: 'true' })).toThrow(
-      expect.objectContaining({ status: 503, code: 'commands-refused' }),
+      expect.objectContaining({ status: 503, code: 'stopping' }),
     );
   });
 });

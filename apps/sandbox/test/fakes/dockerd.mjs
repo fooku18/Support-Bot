@@ -11,7 +11,7 @@
 //
 // Scenarios: `ok`, `slow` (ready after 500 ms), `docker0-once` (the gVisor
 // bridge error on the first start), `docker0-always`, `fail` (a containerd
-// timeout), `never-ready`. Start failures by file: `<record>/start-errors.json`
+// timeout), `never-ready`. Start failures by file: `<record>/fail-starts.json`
 // ({"<start number>": "message"}), `<data root>/fake-start-error` (a damaged
 // root: every start on it fails with the file's text) and
 // `<data root>/volumes/fake-refuse` (the volume store is refused).
@@ -63,7 +63,7 @@ if ((scenario === 'docker0-once' && n === 1) || scenario === 'docker0-always') {
 }
 if (scenario === 'fail')
   fail('failed to start containerd: timeout waiting for containerd to start');
-const scripted = readJson(path.join(recordDir, 'start-errors.json'), {})[n];
+const scripted = readJson(path.join(recordDir, 'fail-starts.json'), {})[n];
 if (scripted) fail(scripted);
 const rootError = path.join(dataRoot, 'fake-start-error');
 if (fs.existsSync(rootError)) fail(fs.readFileSync(rootError, 'utf8'));

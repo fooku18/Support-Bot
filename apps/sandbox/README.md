@@ -51,16 +51,17 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 
 ## The workspace
 
-| Path                   | Owner          | Content                                                                                     |
-| ---------------------- | -------------- | ------------------------------------------------------------------------------------------- |
-| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                              |
-| `/workspace/.sandbox`  | the daemon     | State and logs: last upload manifests, `digest-cache`, `dockerd.log`, staging, `clean-stop` |
-| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                        |
-| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands (`/tmp` is memory under gVisor); emptied on every start                |
-| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)                 |
-| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                        |
+| Path                   | Owner          | Content                                                                                   |
+| ---------------------- | -------------- | ----------------------------------------------------------------------------------------- |
+| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                            |
+| `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers (below) |
+| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
+| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands (`/tmp` is memory under gVisor); emptied on every start              |
+| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
+| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
 
-A slug is one plain name component; the names above are reserved.
+A slug is one plain name component; the names above and `docker.aside-*` (a
+Docker data root being deleted after a reset) are reserved.
 
 **Checkouts.** Each checkout is a remote-less git repository at
 `/workspace/<slug>/.git` (owned by uid 1000), so repository tooling sees a
@@ -170,6 +171,54 @@ claim is never looked at), before the sentinel load:
 
 The daemon never reads a command's output: only a failed check or a failed
 dockerd start resets the store.
+
+### Data-root reset
+
+A reset runs when dockerd fails to start for a reason other than a network
+error, a full volume or a broken mount, when the integrity check at start
+fails with `image:<ID>`, and on `POST /v1/docker/reset`. It is a persisted
+transition in `/workspace/.sandbox/docker-reset.json` (`phase`, `aside`,
+`volumesRefused`, `asideBytes`, `reason`, `requestedAt`; written atomically):
+
+1. the `requested` record is written, then `docker-initialized` and
+   `store-suspect` are deleted (the record guards a reset in flight);
+2. dockerd is stopped, leftover `containerd` and `containerd-shim*`
+   processes (by argv[0]) are killed, every mount at or under the root is
+   unmounted with `umount -l` (deepest first, from `/proc/self/mountinfo`),
+   and the root is renamed to `/workspace/docker.aside-<time>-<random>`;
+   the rename is checked (the root gone, the aside there), never assumed;
+3. the aside root's `volumes/` is renamed back into the fresh root and
+   checked the same way; if that fails the reset goes on without them
+   (`volumesRefused`, reported as `volumesReset: true`);
+4. the record becomes `moved` and dockerd starts on the fresh root; only if
+   its error names the volume store are the kept volumes moved back under
+   the aside root (`volumesRefused`) and dockerd started again; any other
+   failure leaves them in place and fails the reset;
+5. the sentinel is loaded (rewriting `docker-initialized`), the daemon
+   listens, and the aside root is deleted in the background: phase
+   `deleting`, then the record is removed, or after the first try and three
+   retries the phase becomes `deleteFailed` with the bytes left
+   (`asideBytes`). Stray `docker.aside-*` roots are deleted the same way.
+
+Named volumes (`node_modules`) therefore survive a reset unless
+`volumesReset` says otherwise; images, containers and build cache don't.
+Commands are refused (`503`, code `docker-reset`) while the phase is
+`requested`, `moved` or `deleting`, and accepted with no record or
+`deleteFailed`, which ends the agent's wait (a failed delete is no failed
+reset; the next start tries again). Checkout names `docker.aside-*` are
+reserved.
+
+Every start finishes an existing record first: `requested` or `moved` before
+listening (a `requested` one whose aside root exists continues after the
+rename instead of renaming again; kept volumes still under the aside root are
+moved back unless `volumesRefused`), and the delete of a later phase after
+listening. A reset that fails (the rename, the volumes' fallback or the fresh
+start) is never retried on that root in that start: the record goes back to
+`requested`, `docker-reset-failed: <reason>` is written to the termination
+message (`/dev/termination-log`, at most 4000 bytes) and the daemon exits
+without listening, so the provider counts it and the next start retries it
+before listening. A full volume or a broken mount is reported (the start
+fails, or the check names it) and never resets.
 
 **For the image package.** The tar holds one image, tagged
 `support-agent/sentinel:1` (`SENTINEL_IMAGE` in `protocol.ts`) with the label

@@ -6,6 +6,7 @@ import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
 import { writeDockerConfig } from './docker/registry.js';
+import type { ResetFs } from './docker/reset.js';
 import { DockerStore } from './docker/store.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { gitRunner } from './git.js';
@@ -39,6 +40,15 @@ export interface DaemonOptions {
     stopTimeoutMs: number;
     cliTimeoutMs: number;
     eventsReconnectMs: number;
+    /** The container's termination message (`/dev/termination-log`). */
+    terminationLog: string;
+    /** `/proc/self/mountinfo`. */
+    mountInfo: string;
+    umount: string;
+    /** argv[0] names of what a killed dockerd leaves running. */
+    leftoverNames: readonly string[];
+    deleteRetryDelayMs: number;
+    resetFs: ResetFs;
   };
   /** NDJSON keep-alive interval (15 s). */
   keepAliveIntervalMs: number;
@@ -117,7 +127,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runAs,
     environment: () => environment,
     killGraceMs: options.killGraceMs,
-    acceptsCommands: () => docker.acceptsCommands(),
+    commandRefusal: () => docker.commandRefusal(),
     log,
   });
   const deps = {

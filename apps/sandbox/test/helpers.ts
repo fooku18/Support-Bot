@@ -10,6 +10,7 @@ import {
   type TreeManifest,
 } from '../../tree-transfer/src/transfer.js';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
+import { nodeResetFs } from '../src/docker/reset.js';
 import {
   SANDBOX_TREE_POLICY,
   SENTINEL_IMAGE,
@@ -58,6 +59,12 @@ export interface Harness {
   root: string;
   workspace: string;
   record: string;
+  /** The fake mount table the reset reads (empty unless a test fills it). */
+  mountInfo: string;
+  /** argv[0] of a "leftover containerd" the reset kills. */
+  leftoverName: string;
+  /** The container's termination message. */
+  terminationLog: string;
   lines: Array<Record<string, unknown>>;
   /** Starts a daemon on this harness's workspace (again, for a resume). */
   start(overrides?: StartOverrides): Promise<Daemon>;
@@ -127,6 +134,17 @@ export function harness(scenario = 'ok'): Harness {
   const ip = path.join(root, 'ip');
   fs.writeFileSync(ip, `#!/bin/sh\necho "$@" >> "${record}/ip.log"\n`, { mode: 0o755 });
   const engineFile = path.join(workspace, 'docker', 'fake-engine.json');
+  // The reset's view of the system: an empty mount table and a umount that drops the line.
+  const mountInfo = path.join(root, 'mountinfo');
+  fs.writeFileSync(mountInfo, '');
+  const umount = path.join(root, 'umount');
+  fs.writeFileSync(
+    umount,
+    `#!/bin/sh\necho "$@" >> "${record}/umount.log"\n` +
+      `awk -v mp="$2" '$5 != mp' "${mountInfo}" > "${mountInfo}.new" && mv "${mountInfo}.new" "${mountInfo}"\n`,
+    { mode: 0o755 },
+  );
+  const leftoverName = `fake-containerd-${path.basename(root)}`;
   const entry = { root, daemons: [] as Daemon[] };
   harnesses.push(entry);
   const lines: Array<Record<string, unknown>> = [];
@@ -155,6 +173,12 @@ export function harness(scenario = 'ok'): Harness {
         stopTimeoutMs: 2000,
         cliTimeoutMs: 10_000,
         eventsReconnectMs: 100,
+        terminationLog: path.join(root, 'termination-log'),
+        mountInfo,
+        umount,
+        leftoverNames: [leftoverName],
+        deleteRetryDelayMs: 20,
+        resetFs: nodeResetFs,
         ...dockerOverrides,
       },
       keepAliveIntervalMs: 50,
@@ -168,6 +192,9 @@ export function harness(scenario = 'ok'): Harness {
     root,
     workspace,
     record,
+    mountInfo,
+    leftoverName,
+    terminationLog: path.join(root, 'termination-log'),
     lines,
     options,
     async start(overrides = {}) {
