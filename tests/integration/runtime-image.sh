@@ -20,13 +20,14 @@ run --entrypoint sh "$image" -ec '
   printf "%s\n" "#!/bin/sh" "test -f \"\$1\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
   chmod +x /tmp/node
   export PATH=/tmp:$PATH
-  for role in agent provision upgrade telemetry admin admin-cli adapter cli-runtime; do
+  for role in agent provision upgrade telemetry admin admin-cli adapter egress cli-runtime; do
     case "$role" in
       agent) expected=/app/apps/agent/dist/native/main.mjs ;;
       provision|upgrade|telemetry) expected=/app/apps/agent/dist/native/$role.mjs ;;
       admin) expected=/app/apps/admin/dist/index.js ;;
       admin-cli) expected=/app/apps/admin/dist/cli.js ;;
       adapter) expected=/app/apps/slack/dist/index.js ;;
+      egress) expected=/app/apps/egress/dist/index.js ;;
       cli-runtime) expected=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
     esac
     test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
@@ -93,6 +94,61 @@ run --env CLI_RUNTIME_TOKEN=synthetic --entrypoint sh "$image" -ec '
   child=$!
   trap "kill $child" EXIT
   node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9877/healthz\");if((await r.json()).ok)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
+'
+# The egress role in sandbox mode: refuses a bad configuration, then listens
+# on 3128 and decides by its one allowlist. Without a network the admitted
+# hosts cannot resolve, so they get past the policy to a 502 (an upstream
+# failure); refused targets get the policy's 403 naming them.
+run --entrypoint sh "$image" -ec '
+  test "$(id -u)" = 1000
+  if EGRESS_MODE=bogus support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "egress startup refused: EGRESS_MODE: unknown mode \"bogus\"; expected sandbox or unset" /tmp/result
+  if EGRESS_MODE=sandbox support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fq "egress startup refused: EGRESS_MODE=sandbox needs at least one host" /tmp/result
+  EGRESS_MODE=sandbox EXECUTOR_EGRESS_HOSTS=registry.npmjs.org \
+    EXECUTOR_EGRESS_RUNTIME_HOSTS=shop.example.com support-agent egress > /tmp/egress.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node --input-type=module <<"JS"
+    import net from "node:net";
+    import assert from "node:assert/strict";
+    const ask = (request) => new Promise((resolve, reject) => {
+      const socket = net.connect(3128, "127.0.0.1", () => socket.write(request));
+      let data = "";
+      socket.setEncoding("latin1");
+      socket.on("data", (chunk) => { data += chunk; });
+      socket.on("close", () => resolve(data));
+      socket.on("error", reject);
+      socket.setTimeout(20000, () => socket.destroy(new Error("no answer to " + request)));
+    });
+    const connect = (target) => ask("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n");
+    for (let i = 0; ; i += 1) {
+      try {
+        await new Promise((ok, fail) => net.connect(3128, "127.0.0.1").on("connect", function () { this.destroy(); ok(); }).on("error", fail));
+        break;
+      } catch (error) {
+        if (i >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    for (const target of ["registry.npmjs.org:443", "shop.example.com:443"]) {
+      const answer = await connect(target);
+      assert.match(answer, /^HTTP\/1\.1 50[24] [^\r]* \(egress failed /, target);
+      assert.match(answer, /the host (does not resolve|is unreachable)\n$/, target);
+    }
+    const denied = await connect("blocked.example.org:443");
+    assert.match(denied, /^HTTP\/1\.1 403 Forbidden \(egress denied blocked\.example\.org:443\)\r\n/);
+    assert.match(denied, /egress denied: blocked\.example\.org:443: the host is not on the sandbox egress allowlist\n$/);
+    const port80 = await connect("registry.npmjs.org:80");
+    assert.match(port80, /^HTTP\/1\.1 403 Forbidden \(egress denied registry\.npmjs\.org:80\)\r\n[^]*only port 443 is allowed\n$/);
+    const plain = await ask("GET http://shop.example.com/ HTTP/1.1\r\nHost: shop.example.com\r\nConnection: close\r\n\r\n");
+    assert.match(plain, /^HTTP\/1\.1 405 [^]*plain HTTP is not forwarded \(shop\.example\.com:80\)/);
+JS
+  grep -q "\"event\":\"listening\",\"mode\":\"sandbox\",\"port\":3128," /tmp/egress.log
+  grep -q "\"event\":\"allowed\",\"source\":\"sandbox\",\"host\":\"registry.npmjs.org\",\"port\":443,\"list\":\"build\"" /tmp/egress.log
+  grep -q "\"event\":\"allowed\",\"source\":\"sandbox\",\"host\":\"shop.example.com\",\"port\":443,\"list\":\"runtime\"" /tmp/egress.log
+  grep -q "\"event\":\"denied\",\"status\":403,\"source\":\"sandbox\",\"reason\":\"host\",\"host\":\"blocked.example.org\",\"port\":443,\"client\"" /tmp/egress.log
+  grep -q "\"reason\":\"port\",\"host\":\"registry.npmjs.org\",\"port\":80," /tmp/egress.log
 '
 # Explore clones with the image's own git over HTTPS: a real checkout as UID
 # 1000 on the read-only root into a writable store, from a smart-HTTP fixture

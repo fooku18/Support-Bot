@@ -208,6 +208,9 @@ COPY --from=native-answer-build /build/apps/agent/dist/native ./apps/agent/dist/
 COPY --from=admin-build /build/apps/admin/dist ./apps/admin/dist
 COPY --from=adapter-build /build/apps/slack/dist ./apps/slack/dist
 COPY --from=tools-build /build/apps/tool-runtime/dist ./apps/tool-runtime/dist
+# The egress role (the sandboxes' proxy) has no runtime dependencies.
+COPY apps/egress/package.json ./apps/egress/package.json
+COPY --from=egress-build /build/apps/egress/dist ./apps/egress/dist
 COPY --chmod=755 deploy/docker/support-agent /usr/local/bin/support-agent
 RUN install -d -o node -g node /var/lib/support-agent-admin
 USER node

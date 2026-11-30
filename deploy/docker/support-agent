@@ -36,7 +36,8 @@ case "$role" in
     ;;
   adapter) script=/app/apps/slack/dist/index.js ;;
   cli-runtime) script=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
-  *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter or cli-runtime.' >&2; exit 64 ;;
+  egress) script=/app/apps/egress/dist/index.js ;;
+  *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter, cli-runtime or egress.' >&2; exit 64 ;;
 esac
 shift "$consumed"
 if [ "$#" -eq 0 ]; then

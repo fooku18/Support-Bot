@@ -22,6 +22,7 @@ Use the published image (or a downstream wrapper image built from it) as the con
 | Upgrade Job             | `["upgrade"]`        | Framework schema changes on an existing store. Run it with each new image before the agent starts.      |
 | Telemetry Deployment    | `["telemetry"]`      | Optional long-running partition maintenance.                                                            |
 | Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                    |
+| Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).     |
 
 Use `runAsNonRoot: true`, `runAsUser: 1000`, a read-only root filesystem, dropped capabilities and a writable `emptyDir` at `/tmp`. Set volume ownership for UID/GID 1000. Configure agent probes to send its service bearer token to `/healthz` and `/readyz` (for example via an exec probe reading the container environment). Set each workload's own env and service ports using [the Compose roles](../deploy/compose.yaml) as a reference. Omit `EGRESS_PROXY_URL` when cluster policy handles outbound traffic. Restrict ingress, egress and Secret references per role.
 
@@ -48,6 +49,28 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
 
 Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
+
+## Sandbox egress proxy
+
+The coding sandboxes reach the internet only through the egress proxy. Run it from the same image with container args `["egress"]` and these settings:
+
+| Setting                         | Value                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `EGRESS_MODE`                   | `sandbox` (required; without it the proxy applies the Compose stack's subnet policy)                     |
+| `EXECUTOR_EGRESS_HOSTS`         | Comma-separated host names builds fetch from, such as package and container registries: the `build` list |
+| `EXECUTOR_EGRESS_RUNTIME_HOSTS` | Comma-separated host names the target project's running apps need: the `runtime` list                    |
+| `EGRESS_PROXY_PORT`             | Listen port, default `3128`                                                                              |
+
+Every client gets the same allowlist, the union of both lists, by exact host name and on port 443 only. A NetworkPolicy decides which pods may reach the proxy. The proxy refuses to start with an unknown `EGRESS_MODE`, an entry that is not a host name, no host in either list, an invalid port or any `EGRESS_FORWARDS`, and prints `egress startup refused: <reason>`. An admitted host may resolve to a cluster-private address; loopback, link-local and cloud metadata addresses are refused. Plain HTTP requests are not forwarded (405). Use a `tcpSocket` probe on the proxy port; the status port listens on loopback only.
+
+A refusal names the target, in the status line and in the body: `HTTP/1.1 403 Forbidden (egress denied example.org:443)`. An admitted host that does not resolve or answer gets 502 or 504 with `egress failed` instead, so an upstream failure stays apart from a policy refusal. Each decision logs one JSON line with the host, the port and, for an admitted host, the list that matched:
+
+```json
+{"ts":"…","event":"allowed","source":"sandbox","host":"registry.npmjs.org","port":443,"list":"build","client":"10.0.4.17"}
+{"ts":"…","event":"denied","status":403,"source":"sandbox","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
+```
+
+The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP refusal logs the request's host and port, never its path or query. See [the egress workspace](../apps/egress/README.md#sandbox-mode) for the details.
 
 ## Configuration check
 
