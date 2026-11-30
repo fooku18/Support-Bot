@@ -46,6 +46,12 @@ const IDLE_TIMEOUT_MS = 30_000;
 /** A changes answer is at most 32 MiB of content, base64 in JSON. */
 const MAX_RESPONSE_BYTES = 64 * 1024 ** 2;
 const DEFAULT_POLL_MS = 1000;
+/**
+ * Output `exec` keeps: the last 4 MiB, the daemon's own window per process
+ * (`MAX_RETAINED_BYTES` in `apps/sandbox/src/processes.ts`), so a long, noisy
+ * command costs the agent no more than it costs the daemon.
+ */
+const EXEC_OUTPUT_MAX_BYTES = 4 * 1024 ** 2;
 
 /** A daemon answer other than 200; `status` 0 means no answer at all. */
 export class DaemonError extends Error {
@@ -72,7 +78,11 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-/** A finished command (`exec`): the whole output, bounded by the daemon. */
+/**
+ * A finished command (`exec`): its output, at most the last
+ * `EXEC_OUTPUT_MAX_BYTES`; `outputTruncated` when anything older was dropped
+ * (by the daemon or the client).
+ */
 export interface ExecResult {
   exitCode: number | null;
   signal: string | null;
@@ -349,6 +359,13 @@ export class DaemonClient {
         output += status.output;
         offset = status.nextOffset;
         truncated ||= status.outputTruncated;
+        if (output.length > EXEC_OUTPUT_MAX_BYTES / 4) {
+          const kept = tailUtf8(output, EXEC_OUTPUT_MAX_BYTES);
+          if (kept.length < output.length) {
+            output = kept;
+            truncated = true;
+          }
+        }
         // A finished command may still have output beyond one poll's piece.
         if (!status.running && status.output.length === 0)
           return {
@@ -389,6 +406,15 @@ export class DaemonClient {
       signal,
     });
   }
+}
+
+/** The last at most `maxBytes` of `text` in UTF-8, starting at a whole character. */
+function tailUtf8(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= maxBytes) return text;
+  let start = bytes.length - maxBytes;
+  while (start < bytes.length && ((bytes[start] as number) & 0xc0) === 0x80) start += 1;
+  return bytes.subarray(start).toString('utf8');
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

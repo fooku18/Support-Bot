@@ -183,6 +183,44 @@ describe('protocol edges', () => {
     );
   });
 
+  it('keeps only the last 4 MiB of a long command’s output, still advancing the offset', async () => {
+    const MiB = 1024 ** 2;
+    // The 4 MiB window starts inside the two-byte "é" that ends the first piece.
+    const pieces = ['a'.repeat(2 * MiB - 1) + 'é', 'b'.repeat(2 * MiB), 'c'.repeat(2 * MiB - 1)];
+    const offsets: number[] = [];
+    let polls = 0;
+    let nextOffset = 0;
+    const url = await stub((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.method === 'POST') return void res.end('{"id":"p1"}');
+      offsets.push(Number(new URL(req.url ?? '', 'http://x').searchParams.get('offset')));
+      const output = pieces[polls] ?? '';
+      polls += 1;
+      nextOffset += Buffer.byteLength(output);
+      res.end(
+        JSON.stringify({
+          id: 'p1',
+          running: polls <= pieces.length,
+          exitCode: polls <= pieces.length ? null : 0,
+          signal: null,
+          timedOut: false,
+          output,
+          nextOffset,
+          outputTruncated: false,
+        }),
+      );
+    });
+    const result = await new DaemonClient(url, 'token', { pollMs: 5 }).exec({
+      command: 'noisy',
+      timeoutMs: 60_000,
+    });
+    expect(offsets).toEqual([0, 2 * MiB + 1, 4 * MiB + 1, 6 * MiB]);
+    expect(result.exitCode).toBe(0);
+    expect(result.outputTruncated).toBe(true);
+    expect(Buffer.byteLength(result.output)).toBe(4 * MiB - 1);
+    expect(result.output === pieces[1]! + pieces[2]!).toBe(true);
+  });
+
   it('names the error code of a plain JSON refusal', async () => {
     const url = await stub((_req, res) => {
       res.writeHead(400, { 'content-type': 'application/json' });
