@@ -9,6 +9,7 @@ import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey } from '../contracts/protocol.js';
+import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import {
   nativeInputFiles,
   NATIVE_INPUT_VERSION,
@@ -461,18 +462,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       (found.accepted.authorBotId ?? null) === (identity.authorBotId ?? null);
     if (!requester && !anyParticipant) fail('thread_owner_required');
     const cfg = await authorize(found, 'task.read');
-    if (!requester && control)
+    // Another participant's control is authorized as that participant, from
+    // their own control message: Slack authority confirms the author of the
+    // message it names, and the request's message has the requester as author.
+    if (!requester && control) {
+      if (typeof identity.messageTs !== 'string' || !SLACK_TS_PATTERN.test(identity.messageTs))
+        fail('control_message_required');
       await authorize(
         {
           ...found,
           accepted: {
             ...found.accepted,
+            messageTs: identity.messageTs,
             userId: identity.userId,
             authorBotId: identity.authorBotId ?? null,
           },
         },
         control,
       );
+    }
     const delivered = await options.pool.query(
       "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'",
       [found.run_id],
