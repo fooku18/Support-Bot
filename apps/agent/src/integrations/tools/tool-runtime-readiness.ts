@@ -44,6 +44,10 @@ import {
   SLACK_TEAM_ID,
   SLACK_USER_ID,
 } from '../slack/slack-api-adapter.js';
+import {
+  OPTIMIZELY_ADAPTER,
+  OPTIMIZELY_CONTRACT_VERSION,
+} from '../optimizely/optimizely-operations.js';
 
 export interface AtlassianRuntimeProviderStatus {
   tool: 'atlassian';
@@ -142,6 +146,19 @@ export interface SlackRuntimeProviderStatus {
   checkedAt: string | null;
 }
 
+export interface OptimizelyRuntimeProviderStatus {
+  tool: 'optimizely';
+  enabled: boolean;
+  ready: boolean;
+  status: string;
+  detail: string;
+  adapter: string;
+  contractVersion: string;
+  projects: Array<{ name: string; projectId: string; environments: string[] }>;
+  credentialFingerprint: string | null;
+  checkedAt: string | null;
+}
+
 /** One instance on the tool runtime's /readyz (sanitized; see cli-runtime-service.ts). */
 export interface RuntimeInstanceReadiness {
   instanceId: string;
@@ -162,6 +179,7 @@ export interface RuntimeInstanceReadiness {
   datadog?: DatadogRuntimeProviderStatus;
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
+  optimizely?: OptimizelyRuntimeProviderStatus;
 }
 
 export interface CliRuntimeReadiness {
@@ -233,6 +251,17 @@ export interface SlackBinding {
   teamId: string;
   botUserId: string;
   credentialFingerprint: string;
+}
+
+export interface OptimizelyBinding {
+  adapter: string;
+  contractVersion: string;
+  credentialFingerprint: string;
+}
+
+export interface OptimizelyQualification {
+  binding: OptimizelyBinding;
+  projects: Array<{ name: string; projectId: string; environments: string[] }>;
 }
 
 const READINESS_TIMEOUT_MS = 10_000;
@@ -610,5 +639,46 @@ export function verifySlackInstance(
     teamId,
     botUserId: state.botUserId!,
     credentialFingerprint: state.credentialFingerprint!,
+  };
+}
+
+export function verifyOptimizelyInstance(
+  status: RuntimeInstanceReadiness | undefined,
+  tool: EffectiveTool,
+  teamId: string,
+): OptimizelyQualification {
+  const ready = requireReady(status, 'optimizely', teamId);
+  const state = ready.optimizely;
+  if (state === undefined || !state.ready) throw new Error('Optimizely readiness is missing');
+  if (
+    state.adapter !== OPTIMIZELY_ADAPTER ||
+    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '') ||
+    !Array.isArray(state.projects) ||
+    state.projects.length === 0
+  )
+    throw new Error('the tool runtime did not report an Optimizely credential binding');
+  if (state.contractVersion !== OPTIMIZELY_CONTRACT_VERSION)
+    throw new Error(
+      `Optimizely contract ${state.contractVersion} is not supported by this runner (expected ${OPTIMIZELY_CONTRACT_VERSION})`,
+    );
+  if (ready.credentialVersion !== tool.credentialVersion)
+    throw new Error('the tool runtime holds another credential version; retry shortly');
+  const pairs = (list: ReadonlyArray<{ projectId: string; name: string }>) =>
+    JSON.stringify(list.map((p) => `${p.projectId}:${p.name}`).sort());
+  if (pairs(tool.projects ?? []) !== pairs(state.projects))
+    throw new Error(
+      'the tool runtime serves other Optimizely projects for this instance; retry shortly',
+    );
+  return {
+    binding: {
+      adapter: OPTIMIZELY_ADAPTER,
+      contractVersion: OPTIMIZELY_CONTRACT_VERSION,
+      credentialFingerprint: state.credentialFingerprint!,
+    },
+    projects: state.projects.map((p) => ({
+      name: p.name,
+      projectId: p.projectId,
+      environments: [...p.environments],
+    })),
   };
 }

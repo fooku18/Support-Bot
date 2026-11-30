@@ -13,7 +13,7 @@ import {
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
   MAX_LABEL_CHARS,
-  normalizeOptimizelyDatafiles,
+  normalizeOptimizelyProjects,
   TOOL_INSTANCE_ID,
   TOOL_KINDS,
   type ChannelToolAssignment,
@@ -121,11 +121,11 @@ function parseTool(value: unknown, where: string): ChannelToolDto {
       });
     }
   }
-  if (input.datafiles !== undefined) {
+  if (input.projects !== undefined) {
     try {
-      tool.datafiles = normalizeOptimizelyDatafiles(input.datafiles);
+      tool.projects = normalizeOptimizelyProjects(input.projects);
     } catch {
-      fail(`${where}.datafiles is not a valid datafile list`);
+      fail(`${where}.projects is not a valid project list`);
     }
   }
   if (kind === 'gitlab' && tool.host === undefined) fail(`${where}.host is required for gitlab`);
@@ -183,12 +183,15 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     // Absent (a document compiled before this setting existed): the default, on.
     const autoReplies = entry.autoReplies ?? true;
     if (typeof autoReplies !== 'boolean') fail(`${where}.autoReplies must be a boolean`);
+    const newThreads = entry.newThreads ?? false;
+    if (typeof newThreads !== 'boolean') fail(`${where}.newThreads must be a boolean`);
     return {
       teamId: entry.teamId,
       channelId: entry.channelId,
       modelKey,
       systemPrompt,
       autoReplies,
+      newThreads,
       tools,
     };
   });

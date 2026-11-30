@@ -1198,6 +1198,7 @@ export async function runScenario({
   scenario,
   slack,
   identity,
+  channelId,
   inspect,
   files,
   report,
@@ -1238,7 +1239,7 @@ export async function runScenario({
     auth.user_id === identity.installation.botUserId
   )
     fail('sender_identity_not_designated');
-  const channel = trusted.channelId;
+  const channel = channelId ?? trusted.channelIds[0];
   const bot = identity.installation.botUserId;
   /** Kind → instance ID of an assignment view. */
   const ids = (view) =>
@@ -2095,13 +2096,14 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const identity = read(d, 'identity', { teamId, channelId });
     const manageTools = !!env.E2E_ADMIN_TOKEN?.trim();
     report.toolsManaged = manageTools;
-    if (identity.installation.trustedBotSender?.channelId !== channelId)
+    if (!identity.installation.trustedBotSender?.channelIds.includes(channelId))
       fail('designated_channel_not_trusted');
     await (deps.runScenario ?? runScenario)({
       scenario,
       slack: slackClient(env.E2E_SLACK_SENDER_TOKEN),
       files: liveFileTransport(env.E2E_SLACK_SENDER_TOKEN),
       identity,
+      channelId,
       report,
       save,
       models: Object.fromEntries(catalog.models.map(({ key, model }) => [key, model])),

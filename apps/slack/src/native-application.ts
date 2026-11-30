@@ -8,6 +8,7 @@ import { decideMention, type MentionEvent } from './intake.js';
 import {
   createNativeAgentAdapter,
   nativeAgentSender,
+  nativeNewThread,
   nativeThreadReply,
   NativeAgentRefusal,
 } from './native-agents.js';
@@ -439,8 +440,17 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         reply: (event, eventId, installation) =>
           track(
             (async () => {
+              if (!eventId) return;
+              const answersNewThreads = installations.answersNewThreads(
+                installation.identity.teamId,
+                event.channel,
+              );
+              const root = answersNewThreads ? nativeNewThread(event, installation.identity) : null;
+              if (root)
+                return void (await intake(root, eventId, installation, undefined, false, true));
+              if (answersNewThreads && event.bot_id) return;
               const normalized = nativeThreadReply(event, installation.identity);
-              if (!normalized || !eventId) return;
+              if (!normalized) return;
               const decision = decideMention(normalized, installation.identity);
               if (decision.kind !== 'accept') return;
               // Silence unrelated threads and other participants. The service rechecks
@@ -734,6 +744,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     installation: Installation,
     expectedOwner?: string,
     anyParticipant = false,
+    newThread = false,
   ) {
     if (stopping || !eventId) throw new Error('native intake unavailable');
     const decision = decideMention(event, installation.identity);
@@ -748,7 +759,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       .replace(new RegExp(`<@${installation.identity.botUserId}>`, 'g'), '')
       .trim();
     try {
-      if (REQUEST_CONTROL.test(command)) {
+      if (!newThread && REQUEST_CONTROL.test(command)) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
         const current = (await transport('/agents/thread', {
           ...decision.request,
@@ -778,7 +789,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           /^continue/i.test(command) ? { event, installation } : undefined,
         );
       } else {
-        const accepted = (await adapter.mention(event, eventId, expectedOwner, anyParticipant)) as {
+        const accepted = (await adapter.mention(
+          event,
+          eventId,
+          expectedOwner,
+          anyParticipant,
+          newThread,
+        )) as {
           runId: string;
           owner: string;
           duplicate?: boolean;
@@ -790,6 +807,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         void present(accepted, decision.request.userId, { event, installation });
       }
     } catch (error) {
+      if (newThread) {
+        if (!(error instanceof NativeAgentRefusal)) throw error;
+        log.info(
+          `new thread not started reason=${error.code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+        );
+        return;
+      }
       if (expectedOwner && !REQUEST_CONTROL.test(command) && error instanceof NativeAgentRefusal) {
         log.info(
           `automatic reply refused reason=${error.code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,

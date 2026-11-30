@@ -53,7 +53,7 @@ describe('decideMention', () => {
 
 const trustedBotSender = {
   teamId: identity.teamId,
-  channelId: 'CTEST',
+  channelIds: ['CTEST', 'CSECOND'],
   botId: 'BTEST',
   userId: 'UTEST',
 };
@@ -71,6 +71,9 @@ describe('configured trusted bot sender', () => {
     const configured = { ...identity, trustedBotSender };
     expect(decideMention(automationMention, configured).kind).toBe('accept');
     expect(decideMention(automationMention, identity).kind).toBe('ignore');
+    expect(decideMention({ ...automationMention, channel: 'CSECOND' }, configured).kind).toBe(
+      'accept',
+    );
     for (const change of [
       { bot_id: 'BOTHER' },
       { user: 'UOTHER' },

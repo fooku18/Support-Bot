@@ -10,6 +10,7 @@ import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey } from '../contracts/protocol.js';
+import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import {
   nativeInputFiles,
   NATIVE_INPUT_VERSION,
@@ -500,18 +501,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       (found.accepted.authorBotId ?? null) === (identity.authorBotId ?? null);
     if (!requester && !anyParticipant) fail('thread_owner_required');
     const cfg = await authorize(found, 'task.read');
-    if (!requester && control)
+    // Another participant's control is authorized as that participant, from
+    // their own control message: Slack authority confirms the author of the
+    // message it names, and the request's message has the requester as author.
+    if (!requester && control) {
+      if (typeof identity.messageTs !== 'string' || !SLACK_TS_PATTERN.test(identity.messageTs))
+        fail('control_message_required');
       await authorize(
         {
           ...found,
           accepted: {
             ...found.accepted,
+            messageTs: identity.messageTs,
             userId: identity.userId,
             authorBotId: identity.authorBotId ?? null,
           },
         },
         control,
       );
+    }
     const delivered = await options.pool.query(
       "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'",
       [found.run_id],
@@ -537,7 +545,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended.toolCallId : undefined;
   }
-  async function start(accepted: NativeAgentInput, expectedOwner?: string, anyParticipant = false) {
+  async function start(
+    accepted: NativeAgentInput,
+    expectedOwner?: string,
+    anyParticipant = false,
+    newThread = false,
+  ) {
+    if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
       fail('native_files_unavailable');
     let files;
@@ -579,11 +593,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     )
       fail('invalid_input');
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
-    if (
-      expectedOwner &&
-      !coordinatorRunConfiguration(admissionConfig, safe.teamId, safe.channelId).channel.autoReplies
-    )
-      fail('automatic_replies_disabled');
+    const channel = coordinatorRunConfiguration(
+      admissionConfig,
+      safe.teamId,
+      safe.channelId,
+    ).channel;
+    if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
+    if (newThread && !channel.newThreads) fail('new_threads_disabled');
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
@@ -779,8 +795,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         state: () => ({ admitted: pending.size, accepting: !closing }),
       });
     },
-    start(accepted: NativeAgentInput) {
-      return accept(() => start(accepted));
+    start(accepted: NativeAgentInput, newThread = false) {
+      return accept(() => start(accepted, undefined, false, newThread));
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

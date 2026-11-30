@@ -796,6 +796,7 @@ const TOOLS_UPSTREAM_HOSTS = [
   'mcp.datadoghq.eu',
   'api.cloudflare.com',
   'slack.com',
+  'api.optimizely.com',
 ];
 /** Synthetic tool credentials of one run: random, shaped like no real token. */
 let toolCredentials = null;
@@ -855,6 +856,7 @@ async function toolsSuite() {
     cloudflare: random(),
     // The Slack provider accepts only a bot-token shape.
     slack: `xoxb-${random()}`,
+    optimizely: `2:${random()}`,
   };
   const credentialFile = path.join(privateDir, 'credentials.json');
   fs.writeFileSync(credentialFile, JSON.stringify(toolCredentials), { mode: 0o600 });

@@ -10,8 +10,8 @@ import { CLI_RUNTIME_KINDS } from '../../agent/src/contracts/tool-kinds.js';
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 
-/** Kinds whose hosts the operator admits through an egress allowlist (Slack's host is fixed). */
-export type AdmittedKind = Exclude<CliRuntimeKind, 'slack'>;
+/** Kinds whose hosts the operator admits through an egress allowlist (Slack's and Optimizely's hosts are fixed). */
+export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
 export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
 
 /**

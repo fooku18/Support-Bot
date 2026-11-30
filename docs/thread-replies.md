@@ -3,7 +3,7 @@
 Mention the bot in an enabled Slack channel to start a conversation.
 After a confirmed answer, the same requester can continue in the
 original thread without another mention when **Automatic thread replies**
-is enabled. Configure the setting in the admin UI or with
+is enabled. Configure the setting on the channel page of the admin UI or with
 [`!config`](channel-commands.md#configure). Changes apply at admission,
 including to existing threads. Already admitted work continues.
 
@@ -24,6 +24,24 @@ current request, if their own authorization allows the control
 (`task.cancel`, `task.steer` for `continue`, `task.read` for `status`).
 Without a mention, controls from people other than the requester need a
 reply decider, like every other unmentioned message.
+
+## New threads
+
+With **Answer every new thread** on, every new top-level message in the
+channel starts a run as if the bot was mentioned: a person's message, a
+file share, or a message of the installation's trusted bot sender in one
+of its channels (for example an incident bot's card). The run belongs to
+the author of the message, and the thread then follows the rules above.
+
+Edits, joins, other bots, thread replies, unmentioned `!` commands and
+messages that mention the bot (they take the mention path) start nothing.
+`cancel`, `status` and `continue …` at top level count as questions. The
+adapter passes top-level messages on only for channels with the setting on
+in its configuration; the agent checks the setting again at admission. A
+refused or failed new thread stays silent; the adapter logs
+`new thread not started reason=…`. Off by default; configure it on the
+channel page of the admin UI, with [`!config`](channel-commands.md#configure)
+or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
 
 The [Slack app manifest](../deploy/slack-app-settings.json) includes the
 public and private channel message events used by this feature. See the

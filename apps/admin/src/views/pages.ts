@@ -233,7 +233,8 @@ export function workspacesPage(
               >User ID <input name="userId" value="${row.trustedBotSender?.userId ?? ''}"
             /></label>
             <label class="field"
-              >Channel ID <input name="channelId" value="${row.trustedBotSender?.channelId ?? ''}"
+              >Channel IDs, comma-separated
+              <input name="channelIds" value="${row.trustedBotSender?.channelIds.join(', ') ?? ''}"
             /></label>
             <button type="submit" class="quiet">${icon('save')}Save test sender</button>
           </form>
@@ -736,10 +737,14 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
     case 'optimizely': {
       const settings = instance?.settings as OptimizelySettings | undefined;
       return html`<label class="field"
-        >Datafiles (one per line: project name, a space, then the SDK key of one environment)
-        <textarea name="datafiles" rows="5" placeholder="Shop AbCdEf0123456789" required>
-${(settings?.datafiles ?? []).map((d) => `${d.name} ${d.sdkKey}`).join('\n')}</textarea>
-      </label>`;
+          >Projects (one per line: the name people use, a space, then the Optimizely project ID)
+          <textarea name="projects" rows="4" placeholder="Shop 15115760175" required>
+${(settings?.projects ?? []).map((p) => `${p.name} ${p.projectId}`).join('\n')}</textarea>
+        </label>
+        <p class="muted small">
+          Reads only: the agent can search flags and read rules, results and change history of these
+          projects. The token is an Optimizely personal access token; the tool never writes.
+        </p>`;
     }
     case 'webSearch':
       return html`<p class="muted small">
@@ -1072,6 +1077,7 @@ export interface ChannelToolsView {
   prompt: PromptView;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
+  newThreads: boolean;
   tools: Array<{
     kind: ToolKind;
     instanceId: string;
@@ -1156,6 +1162,25 @@ export function channelToolsPage(
         <div>${modelPanel(context, `${base}/model`, view.model, 'channel')}</div>
         <div>${promptPanel(context, `${base}/prompt`, view.prompt, 'channel')}</div>
       </div>
+      <form class="card" method="post" action="${base}/replies" id="replies">
+        <div class="card-h">
+          <h2>${icon('bot')}Answers without a mention</h2>
+          <p>Mentions always work. Both settings apply to later messages.</p>
+        </div>
+        <div class="card-b stack">
+          <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
+          ${csrfField(context.csrf)}
+          <label
+            ><input type="checkbox" name="autoReplies" ${view.autoReplies ? 'checked' : ''} />
+            Automatic thread replies: after a mention, answer clear follow-ups in that thread</label
+          >
+          <label
+            ><input type="checkbox" name="newThreads" ${view.newThreads ? 'checked' : ''} /> Answer
+            every new thread: each new top-level message starts an answer</label
+          >
+        </div>
+        <div class="card-f"><button type="submit">${icon('save')}Save</button></div>
+      </form>
       <section class="card">
         <div class="card-h"><h2>${icon('shield')}What the agent enforces</h2></div>
         <div class="card-b">

@@ -100,9 +100,11 @@ const BOT_ID = /^B[A-Z0-9]{1,31}$/;
 /**
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
- * caller, not an isolation boundary: each process reads only the kinds it
- * serves (the runner: GitLab, for git transport). A Slack instance's
- * credential is its workspace's bot token.
+ * caller: each process reads only the kinds it serves (the runner: GitLab,
+ * for git transport). The isolation boundary is ADMIN_SECRET_TOKEN: once
+ * set, only processes that hold it (the cli-runtime) read credentials, and a
+ * runner without it reads none. A Slack instance's credential is its
+ * workspace's bot token.
  */
 const SECRET_KINDS_BY_CALLER: Record<string, readonly string[]> = {
   runner: ['gitlab'],
@@ -260,12 +262,26 @@ export function createApp(deps: AppDeps): AdminApp {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
     const userId = String(body.userId ?? '').trim();
-    const channelId = String(body.channelId ?? '').trim();
-    if (!botId && !userId && !channelId) return null;
-    if (!BOT_ID.test(botId) || !USER_ID.test(userId) || !CHANNEL_ID.test(channelId)) {
-      throw new HttpError(400, 'a trusted bot sender needs a bot ID, a user ID and a channel ID');
+    const channelIds = [
+      ...new Set(
+        (Array.isArray(body.channelIds)
+          ? body.channelIds
+          : String(body.channelIds ?? '').split(/[\s,]+/)
+        )
+          .map((id) => String(id).trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (!botId && !userId && channelIds.length === 0) return null;
+    if (
+      !BOT_ID.test(botId) ||
+      !USER_ID.test(userId) ||
+      channelIds.length === 0 ||
+      !channelIds.every((id) => CHANNEL_ID.test(id))
+    ) {
+      throw new HttpError(400, 'a trusted bot sender needs a bot ID, a user ID and channel IDs');
     }
-    return { botId, userId, channelId };
+    return { botId, userId, channelIds };
   };
 
   const installationView = (row: Installation): Record<string, unknown> => ({
@@ -363,6 +379,7 @@ export function createApp(deps: AppDeps): AdminApp {
       model: await modelView(teamId, settings),
       prompt: await promptView(teamId, settings),
       autoReplies: settings.autoReplies,
+      newThreads: settings.newThreads,
       tools,
       compiled,
     };
@@ -563,6 +580,7 @@ export function createApp(deps: AppDeps): AdminApp {
               part1: b.part1,
               part2: b.part2,
               autoReplies: b.autoReplies,
+              newThreads: b.newThreads,
             },
             Math.min(Number(b.deadline), Date.now() + 1800),
           );
@@ -692,6 +710,8 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && secret !== null) {
       const id = secret[1] as string;
       const caller = String(req.headers['x-support-agent-caller'] ?? '');
+      const presented = String(req.headers['x-support-agent-secret-token'] ?? '');
+      const secretTokenOk = config.secretToken === null || safeEqual(presented, config.secretToken);
       const result = await store.transaction(async () => {
         const instance = TOOL_INSTANCE_ID.test(id) ? await store.toolInstance(id) : null;
         const workspace = instance === null ? null : await store.installation(instance.teamId);
@@ -704,8 +724,11 @@ export function createApp(deps: AppDeps): AdminApp {
             404,
             instance?.kind === 'slack' ? 'no whitelisted installation' : 'no usable credential',
           );
-        if (!(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
-          await store.audit('internal', 'tool.secret.refused', id, { caller: caller.slice(0, 32) });
+        if (!secretTokenOk || !(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
+          await store.audit('internal', 'tool.secret.refused', id, {
+            caller: caller.slice(0, 32),
+            ...(secretTokenOk ? {} : { secretToken: presented === '' ? 'missing' : 'wrong' }),
+          });
           return null;
         }
         await store.audit(caller, 'tool.secret.read', id, {
@@ -889,15 +912,22 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     if (section === 'replies' && kind === undefined && req.method === 'PUT') {
-      if (typeof req.body.autoReplies !== 'boolean')
-        throw new HttpError(400, 'autoReplies must be true or false');
+      const flags = [req.body.autoReplies, req.body.newThreads];
+      if (
+        flags.every((flag) => flag === undefined) ||
+        flags.some((flag) => flag !== undefined && typeof flag !== 'boolean')
+      )
+        throw new HttpError(400, 'set autoReplies or newThreads to true or false');
       const document = (
         await store.setChannelSettings(
           actor,
           teamId,
           channelId,
           req.body.fingerprint,
-          { autoReplies: req.body.autoReplies },
+          {
+            autoReplies: req.body.autoReplies as boolean | undefined,
+            newThreads: req.body.newThreads as boolean | undefined,
+          },
           config.models?.keys ?? null,
         )
       ).document;
@@ -1348,7 +1378,10 @@ export function createApp(deps: AppDeps): AdminApp {
         parts[2] === 'channels' &&
         channelId !== undefined &&
         CHANNEL_ID.test(channelId) &&
-        (parts[4] === 'tools' || parts[4] === 'model' || parts[4] === 'prompt')
+        (parts[4] === 'tools' ||
+          parts[4] === 'model' ||
+          parts[4] === 'prompt' ||
+          parts[4] === 'replies')
       ) {
         await requireChannel(teamId, channelId);
         const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
@@ -1415,6 +1448,25 @@ export function createApp(deps: AppDeps): AdminApp {
               )
             ).document;
             return `Prompt saved (config v${document.version}).`;
+          });
+          return;
+        }
+        if (req.method === 'POST' && parts[4] === 'replies' && parts.length === 5) {
+          await toolForm(channelToolsPath, async () => {
+            const result = await store.setChannelSettings(
+              actor,
+              teamId,
+              channelId,
+              req.body.fingerprint,
+              {
+                autoReplies: req.body.autoReplies === 'on',
+                newThreads: req.body.newThreads === 'on',
+              },
+              config.models?.keys ?? null,
+            );
+            return result.changed
+              ? `Answers without a mention saved (config v${result.document.version}).`
+              : 'No change.';
           });
           return;
         }
@@ -1856,15 +1908,15 @@ function settingsFromForm(kind: ToolKind, body: Record<string, unknown>): Record
       };
     case 'optimizely':
       return {
-        datafiles: field('datafiles')
+        projects: field('projects')
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter((line) => line.length > 0)
           .map((line) => {
             const split = line.lastIndexOf(' ');
             return split < 0
-              ? { name: '', sdkKey: line }
-              : { name: line.slice(0, split).trim(), sdkKey: line.slice(split + 1) };
+              ? { name: '', projectId: line }
+              : { name: line.slice(0, split).trim(), projectId: line.slice(split + 1) };
           }),
       };
     default:

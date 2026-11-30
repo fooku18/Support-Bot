@@ -339,8 +339,9 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
 3. **Register the harness sender:** on **Workspaces**, open **Test sender for
    <workspace>** and enter the sender's bot ID (`B…`), user ID (`U…`) and the
    test channel ID from step 3. The application then accepts that one bot in
-   that one channel as if it were a person. The app's own bot is refused.
-   Leave this empty in production.
+   the listed channels as if it were a person. The app's own bot is refused.
+   Leave this empty in production unless a bot should open threads there
+   ([new threads](thread-replies.md#new-threads)).
 4. **Create tool instances (gateway suite only)** on the workspace's
    **Tools** page, one test instance per kind you want to test, with test
    credentials. The stub suite needs none. Use [gitlab.md](gitlab.md) for the

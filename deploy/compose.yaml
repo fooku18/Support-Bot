@@ -151,6 +151,7 @@ services:
       CLI_RUNTIME_TOKEN: ${CLI_RUNTIME_TOKEN:?tool runtime transport token required}
       ADMIN_URL: http://admin:9883
       ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
+      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
       EGRESS_PROXY_URL: http://egress-tools:3128
       GITLAB_HOSTS: ${GITLAB_HOSTS:?approved GitLab hosts required}
       ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
@@ -193,6 +194,7 @@ services:
     environment:
       ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:?public HTTPS origin of the settings service required}
       ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
+      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
       ADMIN_STORE_KEY: ${ADMIN_STORE_KEY:?settings credential encryption key required}
       ADMIN_SESSION_KEY: ${ADMIN_SESSION_KEY:?settings session key required}
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:?Slack OAuth client ID required}

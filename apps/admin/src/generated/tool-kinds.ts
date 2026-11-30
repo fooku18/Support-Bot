@@ -66,6 +66,7 @@ export const CREDENTIAL_KINDS: readonly ToolKind[] = [
   'atlassian',
   'datadog',
   'cloudflare',
+  'optimizely',
 ];
 
 /** Kinds served by the credential-owning cli-runtime (the others need no runtime or use the web runtime). */
@@ -75,6 +76,7 @@ export const CLI_RUNTIME_KINDS = [
   'datadog',
   'cloudflare',
   'slack',
+  'optimizely',
 ] as const satisfies readonly ToolKind[];
 /**
  * Hosted search runs inside the selected model provider.
@@ -137,8 +139,10 @@ export const CLOUDFLARE_ID = /^[0-9a-f]{32}$/;
 export const CLOUDFLARE_ZONE_NAME =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 export const MAX_CLOUDFLARE_ZONES = 200;
-export const OPTIMIZELY_SDK_KEY = /^[A-Za-z0-9]{10,64}$/;
-export const MAX_OPTIMIZELY_DATAFILES = 10;
+export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
+export const OPTIMIZELY_PROJECT_ID = /^[0-9]{1,20}$/;
+export const OPTIMIZELY_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+export const MAX_OPTIMIZELY_PROJECTS = 10;
 export const MAX_OPTIMIZELY_NAME_CHARS = 64;
 /** The Slack Web API host: the only legal host of a Slack instance. */
 export const SLACK_API_HOST = 'slack.com';
@@ -172,12 +176,12 @@ export interface CloudflareSettings {
   /** Zone names the instance exposes (sorted); null = every zone the token can see. */
   zones: string[] | null;
 }
-export interface OptimizelyDatafile {
+export interface OptimizelyProject {
   name: string;
-  sdkKey: string;
+  projectId: string;
 }
 export interface OptimizelySettings {
-  datafiles: OptimizelyDatafile[];
+  projects: OptimizelyProject[];
 }
 export type EmptySettings = Record<string, never>;
 
@@ -198,8 +202,8 @@ export interface ToolInstanceInput {
   kind: ToolKind;
   label: string;
   /**
-   * GitLab host, Atlassian site, Datadog site, the Cloudflare or Slack API
-   * host; null for the other kinds.
+   * GitLab host, Atlassian site, Datadog site, the Cloudflare, Slack or
+   * Optimizely API host; null for the other kinds.
    */
   host: string | null;
   settings: ToolSettings;
@@ -295,16 +299,17 @@ export function normalizeCloudflareZones(value: unknown): string[] | null {
   return seen.size === 0 ? null : [...seen].sort();
 }
 
-export function normalizeOptimizelyDatafiles(value: unknown): OptimizelyDatafile[] {
+export function normalizeOptimizelyProjects(value: unknown): OptimizelyProject[] {
   if (!Array.isArray(value) || value.length === 0)
-    throw new ToolKindError('settings.datafiles must list at least one datafile');
-  if (value.length > MAX_OPTIMIZELY_DATAFILES)
-    throw new ToolKindError(`settings.datafiles may list at most ${MAX_OPTIMIZELY_DATAFILES}`);
-  const keys = new Set<string>();
+    throw new ToolKindError('settings.projects must list at least one project');
+  if (value.length > MAX_OPTIMIZELY_PROJECTS)
+    throw new ToolKindError(`settings.projects may list at most ${MAX_OPTIMIZELY_PROJECTS}`);
+  const ids = new Set<string>();
+  const names = new Set<string>();
   return value.map((entry, index) => {
-    const where = `settings.datafiles[${index}]`;
+    const where = `settings.projects[${index}]`;
     const item = record(entry, where);
-    noUnknown(item, ['name', 'sdkKey'], where);
+    noUnknown(item, ['name', 'projectId'], where);
     const name = text(item.name ?? '', `${where}.name`);
     // eslint-disable-next-line no-control-regex -- intentional control-character rejection
     const control = /[\u0000-\u001f\u007f-\u009f]/.test(name);
@@ -312,14 +317,14 @@ export function normalizeOptimizelyDatafiles(value: unknown): OptimizelyDatafile
       throw new ToolKindError(
         `${where}.name must be 1 to ${MAX_OPTIMIZELY_NAME_CHARS} printable characters`,
       );
-    const sdkKey = text(item.sdkKey ?? '', `${where}.sdkKey`);
-    if (!OPTIMIZELY_SDK_KEY.test(sdkKey))
-      throw new ToolKindError(
-        `${where}.sdkKey must be an Optimizely SDK key (10 to 64 letters and digits)`,
-      );
-    if (keys.has(sdkKey)) throw new ToolKindError(`${where}.sdkKey is listed twice`);
-    keys.add(sdkKey);
-    return { name, sdkKey };
+    const projectId = text(item.projectId ?? '', `${where}.projectId`);
+    if (!OPTIMIZELY_PROJECT_ID.test(projectId))
+      throw new ToolKindError(`${where}.projectId must be an Optimizely project ID (digits)`);
+    if (ids.has(projectId)) throw new ToolKindError(`${where}.projectId is listed twice`);
+    if (names.has(name.toLowerCase())) throw new ToolKindError(`${where}.name is listed twice`);
+    ids.add(projectId);
+    names.add(name.toLowerCase());
+    return { name, projectId };
   });
 }
 
@@ -412,12 +417,14 @@ export function validateToolInstance(input: {
       return { kind, label, host: SLACK_API_HOST, settings: {} };
     }
     case 'optimizely':
-      noUnknown(settings, ['datafiles'], 'settings');
+      noUnknown(settings, ['projects'], 'settings');
+      if (hostRaw.length > 0 && hostRaw !== OPTIMIZELY_API_HOST)
+        throw new ToolKindError(`host must be ${OPTIMIZELY_API_HOST} (or be omitted)`);
       return {
         kind,
         label,
-        host: noHost(),
-        settings: { datafiles: normalizeOptimizelyDatafiles(settings.datafiles) },
+        host: OPTIMIZELY_API_HOST,
+        settings: { projects: normalizeOptimizelyProjects(settings.projects) },
       };
     case 'webSearch':
     case 'webFetch':
@@ -505,7 +512,7 @@ export interface AssignedTool {
   accountId?: string | null;
   /** Cloudflare only: the zone names exposed (null: every zone the token sees). */
   zones?: string[] | null;
-  datafiles?: OptimizelyDatafile[];
+  projects?: OptimizelyProject[];
 }
 
 export interface ChannelToolAssignment {
@@ -529,6 +536,7 @@ export interface ChannelToolAssignment {
    * the channel saved it off; never at channel top level.
    */
   autoReplies: boolean;
+  newThreads: boolean;
   tools: AssignedTool[];
 }
 

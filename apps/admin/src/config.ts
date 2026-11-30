@@ -11,6 +11,8 @@ export interface AdminConfig {
   publicUrl: string;
   /** Bearer credential for /internal/* (the agent and the adapter). */
   internalToken: string;
+  /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
+  secretToken: string | null;
   /** 32-byte AES-256-GCM key for stored Slack bot tokens. */
   storeKey: Buffer;
   /** HMAC key for session cookies and OAuth state. */
@@ -79,6 +81,11 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   if (internalToken.length > 0 && internalToken.length < 32) {
     problems.push('- ADMIN_INTERNAL_TOKEN: must have at least 32 characters');
   }
+  const secretToken = (getValue('ADMIN_SECRET_TOKEN') ?? '').trim() || null;
+  if (secretToken !== null && (secretToken.length < 32 || PLACEHOLDER.test(secretToken)))
+    problems.push('- ADMIN_SECRET_TOKEN: must have at least 32 characters');
+  if (secretToken !== null && secretToken === internalToken)
+    problems.push('- ADMIN_SECRET_TOKEN: must differ from ADMIN_INTERNAL_TOKEN');
   const hexKey = (name: string): Buffer => {
     const raw = value(name);
     if (raw.length > 0 && !/^[0-9a-fA-F]{64}$/.test(raw)) {
@@ -181,6 +188,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   return {
     publicUrl,
     internalToken,
+    secretToken,
     storeKey,
     sessionKey,
     slackClientId,

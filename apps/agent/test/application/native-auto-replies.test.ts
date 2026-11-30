@@ -8,6 +8,7 @@ import { deriveCoordinatorConfig } from '../../src/application/configuration/con
 
 function setup() {
   let autoReplies = false;
+  let newThreads = false;
   let blocked = false;
   let version = 0;
   const connect = vi.fn().mockRejectedValue(new Error('admission reached'));
@@ -36,6 +37,7 @@ function setup() {
         toolInstances: [],
         channelTools: [],
         replySettings: [{ teamId: 'T1', channelId: 'C1', autoReplies }],
+        newThreadChannels: newThreads ? [{ teamId: 'T1', channelId: 'C1' }] : [],
       }),
       {
         modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
@@ -76,6 +78,9 @@ function setup() {
     setEnabled: (enabled: boolean) => {
       autoReplies = enabled;
     },
+    setNewThreads: (enabled: boolean) => {
+      newThreads = enabled;
+    },
     block: () => {
       blocked = true;
     },
@@ -115,6 +120,42 @@ describe('native automatic reply admission reads current channel settings', () =
     await expect(service.followup(input, 'previous-owner')).rejects.toThrow(
       'authorization_revoked',
     );
+    expect(connect).not.toHaveBeenCalled();
+    await service.close();
+  });
+});
+
+describe('native new-thread admission reads current channel settings', () => {
+  const root = <T extends { messageTs: string }>(input: T) => ({
+    ...input,
+    rootTs: input.messageTs,
+    eventId: 'EvRoot',
+  });
+
+  it('refuses an unmentioned new thread while the channel setting is off, before a task lease', async () => {
+    const { service, input, connect, authority } = setup();
+    await expect(service.start(root(input), true)).rejects.toThrow('new_threads_disabled');
+    expect(authority).toHaveBeenCalledOnce();
+    expect(connect).not.toHaveBeenCalled();
+    await service.close();
+  });
+
+  it('admits a top-level message once the setting is on, never a thread reply', async () => {
+    const { service, input, connect, setNewThreads } = setup();
+    setNewThreads(true);
+    await expect(service.start(root(input), true)).rejects.toThrow('admission reached');
+    await expect(service.start({ ...input, eventId: 'EvReply2' }, true)).rejects.toThrow(
+      'new_threads_disabled',
+    );
+    expect(connect).toHaveBeenCalledOnce();
+    await service.close();
+  });
+
+  it('keeps current policy checks for new threads', async () => {
+    const { service, input, connect, setNewThreads, block } = setup();
+    setNewThreads(true);
+    block();
+    await expect(service.start(root(input), true)).rejects.toThrow('authorization_revoked');
     expect(connect).not.toHaveBeenCalled();
     await service.close();
   });

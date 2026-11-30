@@ -17,6 +17,7 @@ interface Draft {
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
+  newThreads: boolean;
   keys: string[];
   workspaceModel: string | null;
   workspacePrompt: string | null;
@@ -71,12 +72,19 @@ const AUTO_REPLIES_OPTION = {
   // Slack limits an option description to 150 characters (views.open
   // refuses the whole modal otherwise); the full explanation is in the
   // modal's section text.
-  description: plain(
-    'Never at channel top level. Off also stops joined threads; mentions always work.',
-  ),
+  description: plain('Off also stops joined threads; mentions always work.'),
   value: 'on',
 };
+const NEW_THREADS_OPTION = {
+  text: plain('Answer every new thread in this channel'),
+  description: plain('Each new top-level message starts an answer without a mention.'),
+  value: 'new_threads',
+};
 export function configureModal(draft: Draft): unknown {
+  const checked = [
+    ...(draft.autoReplies ? [AUTO_REPLIES_OPTION] : []),
+    ...(draft.newThreads ? [NEW_THREADS_OPTION] : []),
+  ];
   const [first, second] = splitPrompt(draft.prompt ?? '');
   const option = (value: string, text = value) => ({ text: plain(text), value });
   const keys =
@@ -103,17 +111,17 @@ export function configureModal(draft: Draft): unknown {
       {
         type: 'section',
         text: plain(
-          `Changes apply to later runs. Inherited model: ${draft.workspaceModel ?? 'deployment default'}. Enter a prompt to override the workspace prompt. Leave both prompt fields empty to inherit it. The two text parts are joined exactly (4,000 units combined). Automatic thread replies: after someone mentions me in a thread, I answer clear follow-ups there without a new mention and stay quiet during discussion.`,
+          `Changes apply to later runs. Inherited model: ${draft.workspaceModel ?? 'deployment default'}. Enter a prompt to override the workspace prompt. Leave both prompt fields empty to inherit it. The two text parts are joined exactly (4,000 units combined). Automatic thread replies: after someone mentions me in a thread, I answer clear follow-ups there without a new mention and stay quiet during discussion. Answer every new thread: I answer each new top-level message in this channel as if I was mentioned.`,
         ),
       },
       field(
         'replies',
-        'Automatic thread replies',
+        'Answers without a mention',
         {
           type: 'checkboxes',
           action_id: 'value',
-          options: [AUTO_REPLIES_OPTION],
-          ...(draft.autoReplies ? { initial_options: [AUTO_REPLIES_OPTION] } : {}),
+          options: [AUTO_REPLIES_OPTION, NEW_THREADS_OPTION],
+          ...(checked.length ? { initial_options: checked } : {}),
         },
         true,
       ),
@@ -274,6 +282,9 @@ export class ChannelCommandHandler {
     if (submission) {
       const fields = b.view?.state?.values;
       const selected = (name: string) => fields?.[name]?.value?.selected_option?.value;
+      const checked = new Set(
+        (fields?.replies?.value?.selected_options ?? []).map((option) => option.value),
+      );
       try {
         await this.client.request(
           'save',
@@ -284,9 +295,8 @@ export class ChannelCommandHandler {
             model: selected('model') === 'inherit' ? null : selected('model'),
             part1: fields?.part1?.value?.value ?? '',
             part2: fields?.part2?.value?.value ?? '',
-            autoReplies: (fields?.replies?.value?.selected_options ?? []).some(
-              (option) => option.value === 'on',
-            ),
+            autoReplies: checked.has('on'),
+            newThreads: checked.has('new_threads'),
             deadline: Date.now() + 1800,
           },
           2200,

@@ -116,12 +116,14 @@ describe('admin app', () => {
   let base: string;
   let server: http.Server;
   let apiToken: string;
+  let config: AdminConfig;
 
   beforeEach(async () => {
     slack = await fakeSlack();
-    const config: AdminConfig = {
+    config = {
       publicUrl: 'https://admin.example.test',
       internalToken: INTERNAL,
+      secretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',
@@ -408,11 +410,11 @@ describe('admin app', () => {
     await pair();
     const refused = await api('/installations/T0TEAM1', 'PATCH', {
       status: 'whitelisted',
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelId: 'C0GENERAL' },
+      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
     });
     expect(refused.status).toBe(400);
     expect((await store.installation('T0TEAM1'))?.status).toBe('pending');
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' };
+    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
     const both = await api('/installations/T0TEAM1', 'PATCH', {
       status: 'whitelisted',
       trustedBotSender: sender,
@@ -459,10 +461,10 @@ describe('admin app', () => {
   it('validates the trusted bot sender and records events from unknown teams as pending', async () => {
     await pair();
     const self = await api('/installations/T0TEAM1', 'PATCH', {
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelId: 'C0GENERAL' },
+      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
     });
     expect(self.status).toBe(400);
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' };
+    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
     ).toBe(200);
@@ -714,6 +716,34 @@ describe('admin app', () => {
       expect(none.instances).toEqual([]);
       // Proxied or unauthenticated callers get nothing.
       expect((await fetch(`${base}/internal/tool-instances`)).status).toBe(401);
+    });
+
+    it('requires the secret token on secret reads once one is configured', async () => {
+      const { gitlab } = await setup();
+      config.secretToken = 'secret-read-token-secret-read-token-0001';
+      const read = (token?: string) =>
+        internalGet(`/tool-instances/${gitlab.id}/secret`, {
+          'x-support-agent-caller': 'cli-runtime',
+          ...(token === undefined ? {} : { 'x-support-agent-secret-token': token }),
+        });
+      for (const token of [undefined, INTERNAL, 'wrong'.repeat(10)]) {
+        const refused = await read(token);
+        expect(refused.status, token).toBe(403);
+        expect(await refused.text()).not.toContain(GITLAB_SECRET);
+      }
+      const ok = await read(config.secretToken);
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { credential: string }).credential).toBe(GITLAB_SECRET);
+      const refusals = (await store.listAudit(50)).filter(
+        (row) => row.action === 'tool.secret.refused',
+      );
+      expect(refusals.map((row) => row.detail)).toEqual(
+        expect.arrayContaining([
+          { caller: 'cli-runtime', secretToken: 'missing' },
+          { caller: 'cli-runtime', secretToken: 'wrong' },
+        ]),
+      );
+      expect((await internalGet('/tool-instances')).status).toBe(200);
     });
 
     it('audits every internal secret read and refuses unusable instances', async () => {
@@ -1159,22 +1189,24 @@ describe('admin app', () => {
           csrf,
           kind: 'optimizely',
           label: 'Optimizely',
-          datafiles: 'Shop AbCdEf0123456789\r\n\r\nNative app ZyXwVu9876543210\r\n',
+          projects: 'Shop 15115760175\r\n\r\nNative app 27569750524\r\n',
+          credential: '2:optimizely-secret-token-0001',
         },
         cookie,
       );
       expect(
         (await store.listToolInstances('T0TEAM1')).find((row) => row.kind === 'optimizely'),
       ).toMatchObject({
-        host: null,
+        host: 'api.optimizely.com',
         settings: {
-          datafiles: [
-            { name: 'Shop', sdkKey: 'AbCdEf0123456789' },
-            { name: 'Native app', sdkKey: 'ZyXwVu9876543210' },
+          projects: [
+            { name: 'Shop', projectId: '15115760175' },
+            { name: 'Native app', projectId: '27569750524' },
           ],
         },
-        hasCredential: false,
+        hasCredential: true,
       });
+      expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');
       // A validation error comes back as a notice, not a stored instance.
       await form(
         '/workspaces/T0TEAM1/tools',
@@ -1261,6 +1293,28 @@ describe('admin app', () => {
       expect(channelPage).toContain('&quot;modelKey&quot;: &quot;sonnet&quot;');
       expect(channelPage).not.toContain('maxToolCalls');
       expect(channelPage).toContain('GitLab (renamed)');
+      expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
+      await form(
+        '/workspaces/T0TEAM1/channels/C0GENERAL/replies',
+        {
+          csrf,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          newThreads: 'on',
+        },
+        cookie,
+      );
+      expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        autoReplies: false,
+        newThreads: true,
+      });
+      expect(
+        (await store.currentDocument())?.toolAssignments.find(
+          (row) => row.channelId === 'C0GENERAL',
+        ),
+      ).toMatchObject({ autoReplies: false, newThreads: true });
+      const repliesPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
+      expect(repliesPage).toContain('Answers without a mention saved');
+      expect(repliesPage).toMatch(/name="autoReplies"\s+\/>[\s\S]*name="newThreads"\s+checked/);
       expectNoSecret(channelPage);
       expect(channelPage).toContain('No channel prompt');
 
@@ -1402,6 +1456,7 @@ describe('admin app', () => {
           config: {
             publicUrl: 'https://admin.example.test',
             internalToken: INTERNAL,
+            secretToken: null,
             storeKey: Buffer.alloc(32, 1),
             sessionKey: Buffer.alloc(32, 2),
             slackClientId: 'client-id',
@@ -1435,6 +1490,35 @@ describe('admin app', () => {
       } finally {
         await new Promise<void>((resolve) => trimmed.server.close(() => resolve()));
       }
+    });
+
+    it('saves answer new threads through the channel API and refuses non-boolean values', async () => {
+      const replies = async (body: Record<string, unknown>): Promise<Response> =>
+        await api('/installations/T0TEAM1/channels/C0GENERAL/replies', 'PUT', {
+          ...body,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        });
+      expect((await replies({ newThreads: null })).status).toBe(400);
+      expect((await replies({})).status).toBe(400);
+      const saved = await replies({ newThreads: true });
+      expect(saved.status).toBe(200);
+      expect(((await saved.json()) as { newThreads: boolean }).newThreads).toBe(true);
+      expect(await store.listNewThreadChannels()).toEqual([
+        { teamId: 'T0TEAM1', channelId: 'C0GENERAL' },
+      ]);
+    });
+
+    it('reads a stored trusted bot sender with a single channel as a channel list', async () => {
+      await store.run(
+        'UPDATE installations SET trusted_bot_sender_json = ? WHERE team_id = ?',
+        JSON.stringify({ botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' }),
+        'T0TEAM1',
+      );
+      expect((await store.installation('T0TEAM1'))?.trustedBotSender).toEqual({
+        botId: 'B0SENDER',
+        userId: 'U0SENDER',
+        channelIds: ['C0GENERAL'],
+      });
     });
 
     it('removes model choices with the workspace', async () => {

@@ -24,13 +24,27 @@ export function nativeThreadReply(event: MentionEvent, identity: BotIdentity): M
     (event.subtype && !['file_share', 'bot_message', 'thread_broadcast'].includes(event.subtype))
   )
     return null;
+  return unmentionedRequest(event, identity);
+}
+
+export function nativeNewThread(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
+  if (
+    event.type !== 'message' ||
+    (event.thread_ts !== undefined && event.thread_ts !== event.ts) ||
+    (event.subtype && !['file_share', 'bot_message'].includes(event.subtype))
+  )
+    return null;
+  return unmentionedRequest(event, identity);
+}
+
+function unmentionedRequest(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
   const normalized = { ...event, type: 'app_mention' };
   const decision = decideMention(normalized, identity);
   if (
     decision.kind !== 'accept' ||
     flattenMessageContent(event, Infinity).includes(`<@${identity.botUserId}>`) ||
     // Reserved channel commands require a direct mention. Never turn an
-    // unmentioned command or typo into an automatic model follow-up.
+    // unmentioned command or typo into an automatic model request.
     /^\s*!/.test(decision.request.canonicalText)
   )
     return null;
@@ -53,7 +67,7 @@ export function createNativeAgentAdapter(options: {
       signal: AbortSignal.timeout(120000),
     });
     if (!response.ok) {
-      if (operation === 'followup' && response.status === 409) {
+      if ((operation === 'followup' || operation === 'start') && response.status === 409) {
         const refusal = (await response.json().catch(() => ({}))) as { error?: unknown };
         if (typeof refusal.error === 'string' && /^[a-z_]{1,64}$/.test(refusal.error))
           throw new NativeAgentRefusal(operation, refusal.error);
@@ -68,6 +82,7 @@ export function createNativeAgentAdapter(options: {
       eventId: string,
       expectedOwner?: string,
       anyParticipant = false,
+      newThread = false,
     ) {
       const decision = decideMention(event, options.identity);
       if (decision.kind !== 'accept') throw new Error('Mention identity refused');
@@ -82,6 +97,7 @@ export function createNativeAgentAdapter(options: {
         ...(files.length ? { files } : {}),
         ...(expectedOwner ? { expectedOwner } : {}),
         ...(expectedOwner && anyParticipant ? { anyParticipant } : {}),
+        ...(!expectedOwner && newThread ? { newThread } : {}),
       });
     },
     resume(input: {
