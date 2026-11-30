@@ -1,6 +1,6 @@
 # Optimizely through the REST API, read-only
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -276,8 +276,13 @@ service first.
    - recreate the datafile instance from the snapshot, and restore the
      assignment and the prompt.
 
+Done 2026-11-30 on staging: merged as #67, deployed with a digest bump, legacy
+instance deleted first, REST instance Ready and assigned to the test channel,
+workspace prompt updated. The live check in the test channel answered a
+rollout and change-history question correctly in 36 s.
+
 ## Open items
 
-- [ ] Separate item: a cli-runtime secret-read credential in admin.
+- [x] Separate item: a cli-runtime secret-read credential in admin (#69).
 - [ ] Optional: a Viewer-role Optimizely user for lumi.
 - [ ] Bucketing and the reverse metric lookup, if requests grow.
