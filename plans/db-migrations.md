@@ -1,6 +1,6 @@
 # Database migrations
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -325,18 +325,46 @@ migrations.
 
 ## Verification
 
-- Deterministic: not started.
-- Live: not started. Proof on staging is the bootstrap Job log listing the
-  applied baseline and both admin and agent starting without restarts.
-- Evidence: staging catalog read on 2026-11-30 (table lists, row counts of the
-  orphan tables, seal, system audit actions, pod and Job start times); no
-  data values were read.
+- Deterministic, on `ef72990` (rebased on `main` `1ac7eec`), Linux container
+  (`node:26.13.1-bookworm`, running as root):
+  - T0: `typecheck:all`, `lint`, `knip`, `format:check` pass.
+  - T1: admin 162 passed (2 skipped: the PostgreSQL tests without fixture
+    URLs); agent 820 passed, 1 failed:
+    `coding-config.test.ts` "explore with a read-only store". It fails the
+    same way on `main` `26031c9` in the same container: root can write to the
+    read-only directory. Not caused by this change.
+  - T2: 129 passed.
+  - T3: `settings` 2 records (provision, rerun, an admin waiting while the
+    owner migrates a store from before migrations, equal `information_schema`
+    and indexes), `application` 84 (fresh store migrated, a store from before
+    migrations adopted with `exports` dropped, rerun applies nothing),
+    `discovery` 13, `backup` 18 and `telemetry` 8 with image
+    `support-agent/native-answer:dbmig` built from the commit. All passed.
+  - T4 stub suite on the local test instance, images from the commit: 7 of 8
+    passed (`suite-33d50cc9`). `stub-cancel-control-stops-a-held-run` failed
+    with `expected_answer_fact_missing`, the known failure that every `main`
+    revision has shown since 2026-11-27. The instance's long-lived stores
+    migrated on start: settings applied `0001` to `0004`, the native store
+    adopted `0001` and dropped `exports` (`publications` stays).
+- Live: not run. The change touches storage startup, not Slack intake,
+  delivery or inference; T5 does not apply. Proof on staging is the first
+  deployment: the bootstrap Job completes and admin and agent start without
+  restarts.
+- Evidence: T3 run folders under `artifacts/native/` and the T4 summary in
+  the test instance (local, not retained in Git); staging catalog read on
+  2026-11-30 (table lists, row counts of the orphan tables, seal, system audit
+  actions, pod and Job start times; no data values).
 
 ## Rollout
 
-The runner change deploys like any image. On staging the baseline adopts the
-existing stores without DDL; the first contract migrations (`run_limits`,
-`exports`) drop empty tables. Take a dump before that release.
+The runner change deploys like any image; no deployment repository change is
+needed: the bootstrap Job already runs `upgrade` and `provision-postgres` with
+every image. On staging the baselines adopt the existing stores without DDL,
+`0002` drops the empty `run_limits` and `exports`, `0003` finds nothing and
+`0004` finds nothing if #77 already ran there. Take a dump
+(`notes/rollout.md`, backup step) before that release. Rollback: pin the
+previous image; it runs on the migrated stores (only empty retired tables
+are gone).
 
 ## Open items
 
