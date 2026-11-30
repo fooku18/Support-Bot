@@ -14,7 +14,7 @@ import {
 import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
 import { createAdminConfigSync } from '../../src/application/configuration/admin-sync.js';
 
-function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted') {
+function fixture(version = 7, paired = true) {
   const instances: ToolInstanceRow[] = TOOL_KINDS.map((kind, i): ToolInstanceRow => ({
     id: `ti_${String(i + 1).padStart(16, '0')}`,
     teamId: 'TTEAM',
@@ -38,16 +38,17 @@ function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted'
     status: 'enabled',
   }));
   const rows: CompileRows = {
-    installations: [
-      {
-        teamId: 'TTEAM',
-        teamName: 'Synthetic',
-        botUserId: 'UBOT',
-        botId: 'BBOT',
-        status,
-        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
-      },
-    ],
+    installations: paired
+      ? [
+          {
+            teamId: 'TTEAM',
+            teamName: 'Synthetic',
+            botUserId: 'UBOT',
+            botId: 'BBOT',
+            trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
+          },
+        ]
+      : [],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
     toolInstances: instances,
     channelTools: instances.map((t) => ({
@@ -97,17 +98,17 @@ it('refuses settings belonging to another tool kind', () => {
   );
 });
 
-it('synchronizes disabled-workspace revocation', async () => {
+it('synchronizes removed-workspace revocation', async () => {
   const enabled = fixture();
-  const disabled = fixture(8, 'disabled');
-  expect(disabled.installations).toEqual([]);
-  expect(disabled.toolAssignments).toEqual([]);
+  const removed = fixture(8, false);
+  expect(removed.installations).toEqual([]);
+  expect(removed.toolAssignments).toEqual([]);
   const etags: unknown[] = [];
   const applied: ReturnType<typeof fixture>[] = [];
   const server = http.createServer((req, res) => {
     etags.push(req.headers['if-none-match']);
     if (etags.length === 3) res.writeHead(304).end();
-    else res.end(JSON.stringify(etags.length === 1 ? enabled : disabled));
+    else res.end(JSON.stringify(etags.length === 1 ? enabled : removed));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
@@ -122,15 +123,15 @@ it('synchronizes disabled-workspace revocation', async () => {
     expect(await sync.refresh()).toEqual({
       status: 'applied',
       version: 8,
-      adminHash: disabled.hash,
+      adminHash: removed.hash,
     });
     expect(await sync.refresh()).toEqual({
       status: 'unchanged',
       version: 8,
-      adminHash: disabled.hash,
+      adminHash: removed.hash,
     });
-    expect(applied).toEqual([enabled, disabled]);
-    expect(etags).toEqual([undefined, `"${enabled.hash}"`, `"${disabled.hash}"`]);
+    expect(applied).toEqual([enabled, removed]);
+    expect(etags).toEqual([undefined, `"${enabled.hash}"`, `"${removed.hash}"`]);
     const snapshot = parseCoordinatorAdminDocument(applied[1]);
     expect(snapshot.trustedEditSenders).toEqual([]);
     expect(

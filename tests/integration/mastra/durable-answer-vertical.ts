@@ -35,6 +35,7 @@ import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gi
 import { nativeInputHandler } from '../../../apps/slack/src/native-inputs.js';
 import { createNativeInputClient } from '../../../apps/agent/src/integrations/slack/input-client.js';
 import { fileDescriptors } from '../../../apps/slack/src/file-descriptors.js';
+import { NATIVE_INPUT_COUNT } from '../../../apps/agent/src/domain/files/native-inputs.js';
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { discoveryScenario, discoveryState, discoveryReply } from './native-discovery-scenario.js';
 
@@ -122,7 +123,6 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
       {
@@ -130,7 +130,6 @@ function configuration() {
         teamName: 'Other synthetic',
         botUserId: 'UBOT2',
         botId: 'BBOT2',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
     ],
@@ -207,6 +206,7 @@ const warnings: string[] = [];
 const infos: string[] = [];
 let appClosed = false;
 const threadReads: Array<string | null> = [];
+const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
 let revokeOnSend = false;
 let revokeOnRead = false;
@@ -563,6 +563,18 @@ const service = createNativeAgentService({
           baseUrl: `http://127.0.0.1:${port}`,
           token: 'synthetic-input-private',
         }),
+      }
+    : {}),
+  ...(inputMode
+    ? {
+        messages: {
+          thread: async (i: { rootTs: string }) => ({
+            messages: [],
+            omitted: 0,
+            truncated: false,
+            attachments: threadAttachments.get(i.rootTs) ?? [],
+          }),
+        },
       }
     : {}),
   ...(phase === 'boundary-policy'
@@ -994,6 +1006,65 @@ try {
       const result = await inputAnswer(a, 'Attachment facts: DATA_FACT_RECEIVER.');
       return { handle: a.handle, ...result, receiverAcked: true };
     });
+    await check('input-from-an-earlier-thread-reply-reaches-the-model', async () => {
+      const data = await fs.readFile(`${root}/source-fixtures/input.png`);
+      const thread = makeInput('', '1794740000.290000', '').rootTs;
+      const reply = makeInput('', '1794740000.290001', '').messageTs;
+      const hosted = (id: string, name: string, mimetype: string, bytes: Buffer) => {
+        inputBytes.set(id, bytes);
+        return {
+          id,
+          name,
+          mimetype,
+          size: bytes.length,
+          updated: 1,
+          created: 1,
+          user: 'UOWNER',
+          mode: 'hosted',
+          is_external: false,
+          url_private_download: `https://files.slack.com/files/${id}`,
+        };
+      };
+      const image = hosted(`F290001${caseId}`, 'earlier-reply', 'image/png', data);
+      const bom = hosted(
+        `F290002${caseId}`,
+        'excel-export',
+        'text/csv',
+        Buffer.from('﻿DATA_FACT_BOM\n'),
+      );
+      for (const f of [image, bom])
+        await fs.writeFile(`${root}/source-fixtures/${f.id}.bin`, inputBytes.get(f.id)!);
+      sources.push({ ts: reply, rootTs: thread, user: 'UOTHER', files: [image, bom] });
+      threadAttachments.set(thread, [
+        { userId: 'UOTHER', botId: null, ts: reply, files: fileDescriptors([image, bom], reply) },
+      ]);
+      const input = {
+        ...makeInput('READ_INPUT', '1794740000.290002', 'thread-reply-input'),
+        rootTs: thread,
+      };
+      sourceAuthor = 'UOTHER';
+      let result: any;
+      try {
+        result = await startAndWait(input);
+      } finally {
+        sourceAuthor = 'UOWNER';
+      }
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.equal(
+        result.text,
+        `Attachment facts: image/png:${createHash('sha256').update(data).digest('hex')}.`,
+      );
+      const prompt = JSON.stringify(recorded.at(-1));
+      assert.match(prompt, /UOTHER/);
+      assert.match(prompt, /were not loaded[^]*excel-export[^]*could not be read/);
+      const row = (
+        await pool.query('SELECT input_receipts FROM native_agents.requests WHERE event_id=$1', [
+          input.eventId,
+        ])
+      ).rows[0];
+      assert.deepEqual(row.input_receipts, []);
+      return { skipped: 'excel-export' };
+    });
     await check('input-thread-and-resource-isolation', async () => {
       const input = makeInput('ISOLATED_INPUT', '1794740000.200010', 'isolated-input');
       await startAndWait(input);
@@ -1050,9 +1121,9 @@ try {
       );
       return { handle, reacquired: false };
     });
-    await check('input-thread-count-bound-before-fifth-download', async () => {
+    await check('input-thread-count-bound-before-over-limit-download', async () => {
       let thread: string | undefined;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < NATIVE_INPUT_COUNT; i++) {
         const a = await attach(
           'text/plain',
           `23000${i}`,
@@ -1066,11 +1137,11 @@ try {
       }
       const calls = gatewayCalls,
         downloads = downloadCount;
-      const fifth = await attach('text/plain', '230004', Buffer.from('DATA_FACT_TOO_MANY'), thread);
+      const fifth = await attach('text/plain', '230010', Buffer.from('DATA_FACT_TOO_MANY'), thread);
       await adapter.result(wireArgs(fifth.handle)).catch(() => {});
       assert.equal(gatewayCalls, calls);
-      assert(downloadCount >= downloads + 4);
-      assert(!downloadedIds.includes(fifth.file.id), 'fifth bytes must not download');
+      assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
+      assert(!downloadedIds.includes(fifth.file.id), 'over-limit bytes must not download');
       assert.equal(
         (
           await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
@@ -1236,12 +1307,12 @@ try {
       return { retained: true, revokedSourceRefused: true };
     });
     await check('file-admission-remains-task-bounded-across-model-changes', async () => {
-      const first = await attach('text/plain', '260071', Buffer.from('DATA_FACT_FIRST'));
+      const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
       await adapter.result(wireArgs(first.handle));
-      for (let i = 2; i <= 4; i++) {
+      for (let i = 1; i < NATIVE_INPUT_COUNT; i++) {
         const next = await attach(
           'text/plain',
-          `26007${i}`,
+          `2601${String(i).padStart(2, '0')}`,
           Buffer.from(`DATA_FACT_${i}`),
           first.input.rootTs,
         );
@@ -1253,14 +1324,14 @@ try {
         const downloads = downloadCount;
         const excess = await attach(
           'text/plain',
-          '260075',
+          '260150',
           Buffer.from('DATA_FACT_EXCESS'),
           first.input.rootTs,
         );
         await service.result(excess.handle.runId, 'UOWNER', excess.handle.owner).catch(() => {});
         assert.equal(gatewayCalls, calls);
-        assert(downloadCount >= downloads + 4);
-        assert(!downloadedIds.includes(excess.file.id), 'fifth bytes must not download');
+        assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
+        assert(!downloadedIds.includes(excess.file.id), 'over-limit bytes must not download');
         const rejected = await pool.query(
           'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
           [excess.handle.runId],

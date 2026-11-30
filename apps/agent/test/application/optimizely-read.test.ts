@@ -88,7 +88,6 @@ function config(assigned: boolean) {
           teamName: 'Synthetic',
           botUserId: 'UBOT',
           botId: 'BBOT',
-          status: 'whitelisted',
           trustedBotSender: null,
         },
       ],

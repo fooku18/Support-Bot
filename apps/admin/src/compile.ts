@@ -39,7 +39,6 @@ export interface InstallationRow {
   teamName: string;
   botUserId: string;
   botId: string;
-  status: 'pending' | 'whitelisted' | 'disabled';
   trustedBotSender: TrustedBotSender | null;
   /** Last OAuth install; a reinstall (new bot token) changes the document. */
   installedAt?: number | null;
@@ -278,10 +277,8 @@ function assignedTool(instance: ToolInstanceRow, status: ToolStatusRow | undefin
 }
 
 export function compileDocument(version: number, rows: CompileRows): CompiledDocument {
-  const whitelisted = rows.installations
-    .filter((row) => row.status === 'whitelisted')
-    .sort((a, b) => a.teamId.localeCompare(b.teamId));
-  const teams = new Set(whitelisted.map((row) => row.teamId));
+  const paired = [...rows.installations].sort((a, b) => a.teamId.localeCompare(b.teamId));
+  const teams = new Set(paired.map((row) => row.teamId));
   const enabledChannels = rows.channels
     .filter((row) => row.enabled && teams.has(row.teamId))
     .sort((a, b) => a.teamId.localeCompare(b.teamId) || a.channelId.localeCompare(b.channelId));
@@ -393,7 +390,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     }
     throw err;
   }
-  const installations: CompiledInstallation[] = whitelisted.map((row) => ({
+  const installations: CompiledInstallation[] = paired.map((row) => ({
     teamId: row.teamId,
     teamName: row.teamName,
     botUserId: row.botUserId,

@@ -38,7 +38,6 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       botToken: 'xoxb-synthetic-fixture',
       scopes: 'app_mentions:read,chat:write',
     });
-    await store.updateInstallation('fixture', 'T1', { status: 'whitelisted' });
     await store.setTrustedBotSender('fixture', 'T1', {
       userId: 'UTEST',
       botId: 'BTEST',

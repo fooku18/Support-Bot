@@ -1,6 +1,5 @@
 import type { Installation } from './installations.js';
 import { fileDescriptors } from './file-descriptors.js';
-import { NATIVE_IMAGE_TYPES, nativeInputFiles } from './generated/native-inputs.js';
 import { isChannelMember } from './membership.js';
 import { fetchRepliesPage, SlackPostError, type ReplyPage } from './slackclient.js';
 import { flattenMessageContent, flattenOwnAnswer } from './generated/slack-message-content.js';
@@ -165,27 +164,35 @@ export async function readThreadContext(
     kept.add(message.ts);
   }
   const messages = earlier.flatMap(({ message }) => (kept.has(message.ts) ? [message] : []));
-  const root = after === null ? thread.find((reply) => reply.ts === origin.rootTs) : undefined;
-  const files =
-    root?.user && !root.bot_id && root.subtype !== 'tombstone'
-      ? fileDescriptors(
-          root.files?.filter(
-            (f) =>
-              f &&
-              typeof f === 'object' &&
-              'mimetype' in f &&
-              NATIVE_IMAGE_TYPES.includes(String(f.mimetype)),
-          ),
-          root.ts,
-        )
-      : [];
+  const shared = thread.filter(
+    (reply) =>
+      reply.files?.length &&
+      reply.user &&
+      reply.subtype !== 'tombstone' &&
+      (reply.subtype !== 'bot_message' || reply.bot_id) &&
+      !own(reply) &&
+      reply.ts < origin.messageTs &&
+      (after === null || reply.ts > after),
+  );
+  let listed = 0;
+  const attachments = [
+    ...shared.filter((reply) => reply.ts === origin.rootTs),
+    ...shared.filter((reply) => reply.ts !== origin.rootTs).reverse(),
+  ]
+    .flatMap((reply) => {
+      try {
+        const files = fileDescriptors(reply.files, reply.ts);
+        return [{ userId: reply.user!, botId: reply.bot_id ?? null, ts: reply.ts, files }];
+      } catch {
+        return [];
+      }
+    })
+    .filter(({ files }) => (listed += files.length) <= SLACK_READ_MESSAGES);
   return {
     messages,
     omitted: earlier.length - messages.length,
     truncated,
-    ...(root?.user && files.length
-      ? { rootImages: { userId: root.user, files: nativeInputFiles(files, root.ts) } }
-      : {}),
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 

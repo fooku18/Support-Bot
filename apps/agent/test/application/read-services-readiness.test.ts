@@ -76,7 +76,6 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        status: 'whitelisted',
         trustedBotSender: null,
       },
     ],

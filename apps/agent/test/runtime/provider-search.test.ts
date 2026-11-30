@@ -25,7 +25,6 @@ it('requires a ready assignment and an actor grant before exposing hosted search
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            status: 'whitelisted',
             trustedBotSender: null,
           },
         ],

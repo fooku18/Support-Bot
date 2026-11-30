@@ -181,7 +181,6 @@ try {
     botToken: 'xoxb-synthetic-only',
     scopes: '',
   });
-  await store.updateInstallation('fixture', 'T1', { status: 'whitelisted' });
   await store.setChannel('fixture', {
     teamId: 'T1',
     channelId: 'C1',

@@ -57,8 +57,6 @@ export interface Installation extends InstallationRow {
   scopes: string;
   installedBy: string;
   installedAt: number | null;
-  lastSeenAt: number | null;
-  hasToken: boolean;
 }
 
 export interface Channel extends ChannelRow {
@@ -394,7 +392,7 @@ export class AdminStore {
     return row === undefined ? null : installationFromRow(row);
   }
 
-  /** Stores (or refreshes) a paired installation; a new one starts pending (D7). */
+  /** Stores (or refreshes) a paired installation. */
   async saveInstallation(
     actor: string,
     install: {
@@ -418,8 +416,8 @@ export class AdminStore {
         if (existing === null) {
           await this.run(
             `INSERT INTO installations (team_id, team_name, bot_user_id, bot_id, bot_token_enc, scopes,
-             installed_by, installed_at, status, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+             installed_by, installed_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             install.teamId,
             install.teamName,
             install.botUserId,
@@ -431,8 +429,7 @@ export class AdminStore {
             now,
           );
         } else {
-          // A reinstall replaces the token and identity, never the admin's
-          // whitelisting decision.
+          // A reinstall replaces the token and identity.
           await this.run(
             `UPDATE installations SET team_name = ?, bot_user_id = ?, bot_id = ?, bot_token_enc = ?,
              scopes = ?, installed_by = ?, installed_at = ?, updated_at = ? WHERE team_id = ?`,
@@ -452,97 +449,26 @@ export class AdminStore {
     return (await this.installation(install.teamId)) as Installation;
   }
 
-  /** The adapter saw an event from a team that is not whitelisted. */
-  async recordSeen(teamId: string): Promise<void> {
-    await this.transaction(async () => {
-      const now = Date.now();
-      const existing = await this.installation(teamId);
-      if (existing === null) {
-        await this.mutate('adapter', 'installation.seen', teamId, {}, async () => {
-          await this.run(
-            `INSERT INTO installations (team_id, status, last_seen_at, updated_at)
-             VALUES (?, 'pending', ?, ?)`,
-            teamId,
-            now,
-            now,
-          );
-        });
-        return;
-      }
-      await this.run(
-        'UPDATE installations SET last_seen_at = ?, updated_at = ? WHERE team_id = ?',
-        now,
-        now,
-        teamId,
-      );
-    });
-  }
-
-  async setInstallationStatus(
-    actor: string,
-    teamId: string,
-    status: Installation['status'],
-  ): Promise<CompiledDocument> {
-    return await this.updateInstallation(actor, teamId, { status });
-  }
-
   async setTrustedBotSender(
     actor: string,
     teamId: string,
     sender: TrustedBotSender | null,
   ): Promise<CompiledDocument> {
-    return await this.updateInstallation(actor, teamId, { trustedBotSender: sender });
-  }
-
-  /**
-   * Changes an installation's status and/or trusted bot sender in one
-   * audited transaction: either every requested change is stored or none.
-   */
-  async updateInstallation(
-    actor: string,
-    teamId: string,
-    change: { status?: Installation['status']; trustedBotSender?: TrustedBotSender | null },
-  ): Promise<CompiledDocument> {
-    const action =
-      change.status !== undefined && change.trustedBotSender !== undefined
-        ? 'installation.update'
-        : change.status !== undefined
-          ? 'installation.status'
-          : 'installation.trustedBotSender';
-    const detail = {
-      ...(change.status === undefined ? {} : { status: change.status }),
-      ...(change.trustedBotSender === undefined ? {} : { sender: change.trustedBotSender }),
-    };
     return (
-      await this.mutate(actor, action, teamId, detail, async () => {
+      await this.mutate(actor, 'installation.trustedBotSender', teamId, { sender }, async () => {
         const existing = await this.requireInstallation(teamId);
-        const { status, trustedBotSender: sender } = change;
-        if (status === 'whitelisted' && !existing.hasToken) {
-          throw new StoreError('the workspace has not completed pairing (no bot token)', 409);
-        }
         if (
-          sender !== undefined &&
           sender !== null &&
           (sender.botId === existing.botId || sender.userId === existing.botUserId)
         ) {
           throw new StoreError('the trusted bot sender must not be the application itself');
         }
-        if (status !== undefined) {
-          await this.run(
-            'UPDATE installations SET status = ?, updated_at = ? WHERE team_id = ?',
-            status,
-            Date.now(),
-            teamId,
-          );
-        }
-        if (sender !== undefined) {
-          await this.run(
-            'UPDATE installations SET trusted_bot_sender_json = ?, updated_at = ? WHERE team_id = ?',
-            sender === null ? null : JSON.stringify(sender),
-            Date.now(),
-            teamId,
-          );
-        }
+        await this.run(
+          'UPDATE installations SET trusted_bot_sender_json = ?, updated_at = ? WHERE team_id = ?',
+          sender === null ? null : JSON.stringify(sender),
+          Date.now(),
+          teamId,
+        );
       })
     ).document;
   }
@@ -1920,7 +1846,6 @@ function installationFromRow(row: Row): Installation {
     teamName: String(row.team_name),
     botUserId: String(row.bot_user_id),
     botId: String(row.bot_id),
-    status: String(row.status) as Installation['status'],
     trustedBotSender:
       row.trusted_bot_sender_json === null
         ? null
@@ -1928,8 +1853,6 @@ function installationFromRow(row: Row): Installation {
     scopes: String(row.scopes),
     installedBy: String(row.installed_by),
     installedAt: row.installed_at === null ? null : Number(row.installed_at),
-    lastSeenAt: row.last_seen_at === null ? null : Number(row.last_seen_at),
-    hasToken: row.bot_token_enc !== null,
   };
 }
 
@@ -1949,7 +1872,7 @@ function channelFromRow(row: Row): Channel {
  * credential is the workspace's bot token, so its presence and version come
  * from the installation (a reinstall rotates the token and bumps the version).
  */
-const TOOL_INSTANCE_SELECT = `SELECT t.*, i.status AS ws_status, i.bot_token_enc AS ws_token_enc,
+const TOOL_INSTANCE_SELECT = `SELECT t.*, i.bot_token_enc AS ws_token_enc,
   i.installed_at AS ws_installed_at
   FROM tool_instances t LEFT JOIN installations i ON i.team_id = t.team_id`;
 
@@ -1964,9 +1887,7 @@ function toolInstanceFromRow(row: Row): ToolInstance {
     host: row.host === null ? null : String(row.host),
     settings: JSON.parse(String(row.settings_json)) as ToolSettings,
     hasCredential: slack
-      ? row.ws_status === 'whitelisted' &&
-        row.ws_token_enc !== null &&
-        row.ws_token_enc !== undefined
+      ? row.ws_token_enc !== null && row.ws_token_enc !== undefined
       : row.credential_enc !== null,
     credentialVersion: slack
       ? row.ws_installed_at === null || row.ws_installed_at === undefined

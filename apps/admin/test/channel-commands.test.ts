@@ -20,7 +20,6 @@ async function setup(dbPath = ':memory:') {
     botToken: 'xoxb-fake',
     scopes: '',
   });
-  await store.updateInstallation('test', 'T1', { status: 'whitelisted' });
   await store.setChannel('test', {
     teamId: 'T1',
     channelId: 'C1',
@@ -154,10 +153,24 @@ describe('persistent explicit memory', () => {
     const { commands, source, store } = await setup();
     const src = source('!memory remember secret note');
     await commands.execute(src);
-    await store.updateInstallation('test', 'T1', { status: 'disabled' });
+    await store.setChannel('test', {
+      teamId: 'T1',
+      channelId: 'C1',
+      name: 'test',
+      isPrivate: false,
+      botMember: true,
+      enabled: false,
+    });
     await expect(commands.execute(src)).rejects.toThrow(/access/);
     expect(await commands.claimReceipt()).toBeNull();
-    await store.updateInstallation('test', 'T1', { status: 'whitelisted' });
+    await store.setChannel('test', {
+      teamId: 'T1',
+      channelId: 'C1',
+      name: 'test',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
     const receipt = (await commands.claimReceipt())!;
     expect(receipt.reconcile).toBe(false);
     await commands.reportReceipt(receipt.id, receipt.lease, 'delivered', '1792940000.123456');
