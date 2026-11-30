@@ -1,0 +1,34 @@
+/**
+ * The sandbox daemon's entry point (`node apps/sandbox/dist/main.js`), PID 1
+ * of the sandbox image under an init that reaps orphans.
+ */
+import { installShutdown, startDaemon } from './daemon.js';
+import { REGISTRY_CONFIG } from './docker/registry.js';
+import { commandIdentity } from './identity.js';
+import { errorMessage, stdoutLogger as log } from './log.js';
+import { loadSettings } from './settings.js';
+
+try {
+  const settings = loadSettings(process.env);
+  // No child may inherit it, whatever environment it is given.
+  delete process.env.SANDBOX_TOKEN;
+  const daemon = await startDaemon({
+    settings,
+    runAs: commandIdentity(process.getuid?.() ?? -1),
+    host: '0.0.0.0',
+    registryConfig: REGISTRY_CONFIG,
+    docker: {
+      binary: 'dockerd',
+      ipBinary: 'ip',
+      socketPath: '/var/run/docker.sock',
+      readyTimeoutMs: 120_000,
+      stopTimeoutMs: 20_000,
+    },
+    killGraceMs: 5_000,
+    log,
+  });
+  installShutdown(daemon, process, (code) => process.exit(code), log);
+} catch (err) {
+  log('start-failed', { error: errorMessage(err) });
+  process.exit(1);
+}

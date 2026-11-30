@@ -1,0 +1,92 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { ownPath, type RunAs } from './identity.js';
+
+/**
+ * The claim at `/workspace`. Checkouts are `/workspace/<slug>`; everything
+ * else at the top level is reserved. `.sandbox` belongs to the daemon (state,
+ * logs, staging) and holds nothing a command needs; `.home`, `.tmp` and
+ * `.git-deps` belong to the command account.
+ */
+export interface Layout {
+  root: string;
+  state: string;
+  staging: string;
+  checkoutState: string;
+  digestCache: string;
+  cleanStop: string;
+  dockerdLog: string;
+  home: string;
+  dockerConfig: string;
+  tmp: string;
+  gitDeps: string;
+  gitConfig: string;
+  dockerRoot: string;
+}
+
+export function workspaceLayout(root: string): Layout {
+  const state = path.join(root, '.sandbox');
+  const home = path.join(root, '.home');
+  const gitDeps = path.join(root, '.git-deps');
+  return {
+    root,
+    state,
+    staging: path.join(state, 'staging'),
+    checkoutState: path.join(state, 'checkouts'),
+    digestCache: path.join(state, 'digest-cache'),
+    cleanStop: path.join(state, 'clean-stop'),
+    dockerdLog: path.join(state, 'dockerd.log'),
+    home,
+    dockerConfig: path.join(home, '.docker'),
+    tmp: path.join(root, '.tmp'),
+    gitDeps,
+    gitConfig: path.join(gitDeps, 'gitconfig'),
+    dockerRoot: path.join(root, 'docker'),
+  };
+}
+
+/** How the previous daemon on this claim ended. */
+export type PreviousStop = 'new' | 'clean' | 'unclean';
+
+/**
+ * A real directory at `dir` (a link or file there is replaced; the daemon
+ * never writes through a link a command planted), optionally emptied.
+ */
+export function realDirectory(dir: string, runAs: RunAs, options: { empty?: boolean } = {}): void {
+  let stat: fs.Stats | null;
+  try {
+    stat = fs.lstatSync(dir);
+  } catch {
+    stat = null;
+  }
+  if (stat !== null && (!stat.isDirectory() || options.empty === true)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    stat = null;
+  }
+  if (stat === null) fs.mkdirSync(dir, { mode: 0o755 });
+  ownPath(dir, runAs);
+}
+
+/**
+ * The start sequence's file system part: the daemon's state directory, the
+ * command account's home, an empty `.tmp` (`/tmp` is memory under gVisor) and
+ * the git dependency directory. Removes the clean-stop marker and says
+ * whether it was there.
+ */
+export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
+  fs.mkdirSync(layout.root, { recursive: true });
+  const isNew = !fs.existsSync(layout.state);
+  realDirectory(layout.state, null);
+  fs.chmodSync(layout.state, 0o755);
+  realDirectory(layout.staging, null, { empty: true });
+  realDirectory(layout.checkoutState, null);
+  let previous: PreviousStop = isNew ? 'new' : 'unclean';
+  if (fs.existsSync(layout.cleanStop)) {
+    previous = 'clean';
+    fs.rmSync(layout.cleanStop, { force: true });
+  }
+  realDirectory(layout.home, runAs);
+  realDirectory(layout.tmp, runAs, { empty: true });
+  realDirectory(layout.gitDeps, runAs);
+  return previous;
+}
