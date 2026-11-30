@@ -72,6 +72,9 @@ describe('mcp kind settings', () => {
       'https://user:pw@tools.example.test/mcp',
       'https://tools.example.test/mcp?x=1',
       'https://tools.example.test/mcp#a',
+      'https://tools.example.test:8443/mcp',
+      'http://[fd00::12]:9875/mcp',
+      'http://10.0.0.1:9875/mcp',
       'ftp://tools.example.test/mcp',
       'tools.example.test/mcp',
       '',
@@ -187,6 +190,26 @@ describe('MCP server provider', () => {
     const ok = await provider.call('org_chart_lookup', { query: 'Ada' }, bounds());
     expect(ok).toMatchObject({ status: 'completed' });
     expect(calls).toEqual(['org_chart_lookup']);
+  });
+
+  it('leaves out an allowed tool whose argument schema is too large for the call description', async () => {
+    const big = {
+      name: 'big_tool',
+      description: 'Too large.',
+      inputSchema: {
+        type: 'object',
+        properties: Object.fromEntries(
+          Array.from({ length: 200 }, (_, i) => [`field_${i}`, { type: 'string' }]),
+        ),
+      },
+    };
+    const provider = new McpServerProvider(
+      { endpoint: ENDPOINT, tools: ['big_tool', 'org_chart_lookup'], token: TOKEN },
+      fakeDatadog({ tools: [...SERVER_TOOLS, big] }).fetchImpl,
+    );
+    await provider.refresh();
+    expect(provider.state.tools).toEqual(['org_chart_lookup']);
+    expect(provider.state.excludedTools).toContain('big_tool');
   });
 
   it('is not ready when the server serves none of the allowlisted tools', async () => {

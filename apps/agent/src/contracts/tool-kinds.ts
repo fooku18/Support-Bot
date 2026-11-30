@@ -360,10 +360,12 @@ export function normalizeMcpEndpoint(value: unknown): string {
     raw.includes('#')
   )
     throw new ToolKindError('settings.endpoint must not carry user info, a query or a fragment');
-  if (url.protocol === 'http:' && url.hostname.includes('.'))
+  if (url.protocol === 'http:' && /[.:[]/.test(url.hostname))
     throw new ToolKindError(
       'settings.endpoint may use http only for a service name without dots (in-cluster); use https',
     );
+  if (url.protocol === 'https:' && url.port !== '')
+    throw new ToolKindError('settings.endpoint must use https on the default port 443');
   if (url.href.length > MAX_MCP_ENDPOINT_CHARS)
     throw new ToolKindError(
       `settings.endpoint must be at most ${MAX_MCP_ENDPOINT_CHARS} characters`,

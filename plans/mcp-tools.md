@@ -63,8 +63,9 @@ redirects, caps bodies, validates arguments, and pins the catalog per run.
   pins it per run.
 - One model tool, `mcp_call` (capability `mcp`, Code Mode
   `external_mcp_call`). Its description names the instance label and lists
-  each allowed tool with its description and argument schema (up to 500 and
-  1,500 characters, so ten tools stay under about 20 KB per model request).
+  each allowed tool with the first 500 characters of its description and its
+  full argument schema. Tools whose schema exceeds 4,000 bytes are left out of
+  the catalog, so ten tools stay under about 45 KB per model request.
 - Results are untrusted data: bounded text (48 KB), non-text content named
   not inlined, tool descriptions capped at 2,000 characters, the server's
   errors as fixed sentences, the token redacted.

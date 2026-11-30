@@ -30,6 +30,7 @@ export function toolStatus(toolName: string, args: unknown): string | undefined 
   }
   if (/confluence/i.test(toolName)) return 'Reading Confluence…';
   if (toolName.startsWith('datadog_')) return 'Checking Datadog…';
+  if (toolName === 'mcp_call') return 'Checking internal tools…';
   if (toolName.startsWith('cloudflare_')) return 'Checking Cloudflare…';
   if (toolName === 'slack_search_messages') return 'Searching Slack…';
   if (toolName.startsWith('slack_')) return 'Reading Slack…';

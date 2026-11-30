@@ -13,6 +13,7 @@ import type { McpRuntimeProviderStatus } from '../tools/tool-runtime-readiness.j
 import type { ReadinessRetryOptions } from '../tools/readiness-grace.js';
 
 export const MCP_READINESS_REFRESH_MS = 60_000;
+export const MCP_MAX_SCHEMA_BYTES = 4_000;
 
 const MCP_ERROR_TEXT: Record<McpErrorCategory, string> = {
   invalid_auth: 'The MCP server rejected the bot token (wrong, expired or revoked).',
@@ -106,6 +107,7 @@ export class McpServerProvider extends McpProvider<McpRuntimeProviderStatus> {
           partitionMcpCatalog(raw, {
             namePattern: MCP_TOOL_NAME,
             exclude: (name) => !allowed.has(name),
+            maxSchemaBytes: MCP_MAX_SCHEMA_BYTES,
           }),
         readyDetail: (current) => {
           const missing = [...allowed].filter((name) => !current.tools.includes(name));

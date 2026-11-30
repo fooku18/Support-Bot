@@ -49,7 +49,6 @@ import {
 export const DATADOG_DESCRIBE_TOOL = 'datadog_describe_tools';
 export const DATADOG_CALL_TOOL = 'datadog_call';
 export const MCP_CALL_TOOL = 'mcp_call';
-const MAX_MCP_SCHEMA_CHARS = 1500;
 const MAX_MCP_DESCRIPTION_CHARS = 500;
 
 export interface BrokerToolCatalogOptions {
@@ -504,14 +503,10 @@ export function createServiceToolDefinitions(
   if (enabled.has('mcp') && (options.mcpServer?.tools ?? []).length > 0) {
     const server = options.mcpServer!;
     const listing = server.tools
-      .map((entry) => {
-        const schema = JSON.stringify(entry.inputSchema);
-        const shown =
-          schema.length > MAX_MCP_SCHEMA_CHARS
-            ? `${schema.slice(0, MAX_MCP_SCHEMA_CHARS)}…`
-            : schema;
-        return `- ${entry.name}: ${entry.description.slice(0, MAX_MCP_DESCRIPTION_CHARS) || '(no description)'} Arguments: ${shown}`;
-      })
+      .map(
+        (entry) =>
+          `- ${entry.name}: ${entry.description.slice(0, MAX_MCP_DESCRIPTION_CHARS) || '(no description)'} Arguments: ${JSON.stringify(entry.inputSchema)}`,
+      )
       .join('\n');
     definitions.push(
       tool(

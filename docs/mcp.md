@@ -10,9 +10,9 @@ The agent never sees the token or the endpoint.
 
 ## Model tool
 
-| Tool                            | What it does                                                                                                                                                                                                                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mcp_call({ tool, arguments })` | Calls one allowed tool of the channel's MCP server. The tool description names the instance label and lists every allowed tool with its description (first 500 characters) and argument schema (first 1,500 characters), so the model needs no describe step. Results are untrusted data. |
+| Tool                            | What it does                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mcp_call({ tool, arguments })` | Calls one allowed tool of the channel's MCP server. The tool description names the instance label and lists every allowed tool with its description (first 500 characters) and full argument schema, so the model needs no describe step. Tools whose argument schema exceeds 4,000 bytes are left out of the catalog. Results are untrusted data. |
 
 Code Mode scripts call it as `external_mcp_call`.
 

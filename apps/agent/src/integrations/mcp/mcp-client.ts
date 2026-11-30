@@ -222,7 +222,11 @@ function record(value: unknown): Record<string, unknown> | null {
  */
 export function partitionMcpCatalog(
   rawTools: readonly unknown[],
-  rules: { namePattern: RegExp; exclude(name: string, readOnly: boolean): boolean },
+  rules: {
+    namePattern: RegExp;
+    exclude(name: string, readOnly: boolean): boolean;
+    maxSchemaBytes?: number;
+  },
 ): McpCatalog {
   const tools: McpCatalogTool[] = [];
   const excluded = new Set<string>();
@@ -238,7 +242,7 @@ export function partitionMcpCatalog(
       seen.has(name) ||
       !schema ||
       schema.type !== 'object' ||
-      Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES ||
+      Buffer.byteLength(JSON.stringify(schema)) > (rules.maxSchemaBytes ?? MAX_SCHEMA_BYTES) ||
       rules.exclude(name, readOnly)
     ) {
       excluded.add(label);
