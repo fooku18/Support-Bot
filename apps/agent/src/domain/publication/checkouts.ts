@@ -5,8 +5,11 @@
  *
  * Layout (inside the thread's storage allocation):
  *
- *   workspaces/<id>/checkouts/<project-slug>/   one clone per project (task branch)
- *   workspaces/<id>/checkouts.json              checkout records (this module)
+ *   <root>/checkouts/<project-slug>/   one clone per project (task branch)
+ *   <root>/checkouts.json              checkout records (this module)
+ *
+ * `<root>` is the thread workspace `workspaces/<id>/`; explore uses its own
+ * `workspaces/<id>/explore/` (`explorePaths` in mastra/tools/coding.ts).
  *
  * The slug is the canonical project path with `/` → `__`. A thread may clone
  * any project the GitLab token can read; identity (numeric ID, canonical

@@ -223,7 +223,23 @@ describe('inert durable inspection', () => {
   });
 });
 
-function serviceFixture() {
+/** The inspection keys of an answer-only run, as on main before coding. */
+const ANSWER_ONLY_INSPECTION_KEYS = [
+  'runId',
+  'messageTs',
+  'native',
+  'suspended',
+  'actions',
+  'webSearch',
+  'webCitations',
+  'webFetch',
+  'delivery',
+  'answerFile',
+  'active',
+  'receipt',
+];
+
+function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
   const identity = {
     installationId: 'UBOT',
     teamId: 'TTEAM',
@@ -294,6 +310,7 @@ function serviceFixture() {
     services,
     channelInstructions: async () => '',
     limits: { outputTokens: 100, maxSteps: 1, timeoutMs: 1000 },
+    ...extra,
   };
   return {
     service: createNativeAgentService(options),
@@ -334,6 +351,15 @@ describe('inspection application boundaries', () => {
     );
     expect(f.read).not.toHaveBeenCalled();
     expect(f.services).not.toHaveBeenCalled();
+  });
+
+  it('adds the coding receipts to an inspection only when coding is on', async () => {
+    const off = await serviceFixture().service.inspect(runId, 'UOWNER', owner);
+    // The answer-only projection, key for key, as on main.
+    expect(Object.keys(off)).toEqual(ANSWER_ONLY_INSPECTION_KEYS);
+    const coding = { version: 'explore-1', prepare: async () => undefined };
+    const on = await serviceFixture({ coding }).service.inspect(runId, 'UOWNER', owner);
+    expect(on).toMatchObject({ coding: [] });
   });
 
   it('refuses a former owner and current external authority refusal before framework reads', async () => {

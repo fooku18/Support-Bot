@@ -398,6 +398,8 @@ const peer = http.createServer(async (req, res) => {
         discoveryState.assigned = false;
       }
     }
+  } else if (phase === 'explore' && prompt.includes('EXPLORE_PLAIN')) {
+    content = [{ type: 'text', text: 'PLAIN_ANSWER_115' }];
   } else if (phase === 'explore' && prompt.includes('EXPLORE_REPO')) {
     const fact = prompt.match(/REPO_FACT_[a-z0-9_]+/)?.[0];
     if (fact) content = [{ type: 'text', text: `The repository says ${fact}.` }];
@@ -521,12 +523,14 @@ if (phase === 'explore') {
   git(seed, '-c', 'user.name=t', '-c', 'user.email=t@local', 'commit', '-qm', 'seed');
   git(seed, 'push', '-q', exploreRemote, 'main');
 }
+/** When set, the coding store is a file: every explore setup fails. */
+let exploreStoreBroken = false;
 const exploreCoding = {
   version: 'explore-1',
   async prepare({ authorize }: { authorize(): Promise<void> }) {
     await authorize();
     return {
-      storageDir: `${root}/coding-store`,
+      storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
       gitlabHost: '127.0.0.1',
       gitlabToken: 'synthetic-git-token',
       redact: (text: string) => text,
@@ -845,13 +849,13 @@ try {
       const workspaces = await fs.readdir(`${root}/coding-store/workspaces`);
       assert.equal(workspaces.length, 1);
       const dir = `${root}/coding-store/workspaces/${workspaces[0]}`;
-      const records = JSON.parse(await fs.readFile(`${dir}/checkouts.json`, 'utf8'));
+      const records = JSON.parse(await fs.readFile(`${dir}/explore/checkouts.json`, 'utf8'));
       assert.deepEqual(
         records.checkouts.map((c: any) => [c.project, c.slug]),
         [['synthetic/explore', 'synthetic__explore']],
       );
       assert.equal(
-        await fs.readFile(`${dir}/checkouts/synthetic__explore/FACT.md`, 'utf8'),
+        await fs.readFile(`${dir}/explore/checkouts/synthetic__explore/FACT.md`, 'utf8'),
         'REPO_FACT_amber_115\n',
       );
       await fs.access(`${dir}/last-run`);
@@ -872,6 +876,25 @@ try {
         'mastra_workspace_read_file',
       ]);
       return { tools: offered.length, called };
+    });
+    await check('explore-unusable-store-still-answers-without-coding-tools', async () => {
+      await fs.writeFile(`${root}/coding-store-file`, 'not a directory');
+      exploreStoreBroken = true;
+      try {
+        const before = recorded.length;
+        const h = await service.start(
+          makeInput('EXPLORE_PLAIN a plain question', '1794740000.310115', 'explore-plain-115'),
+        );
+        const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert.equal(result.text, 'PLAIN_ANSWER_115');
+        const offered = ((recorded[before] as any).tools ?? []).map((t: any) => t.name);
+        assert(!offered.includes('clone_repository'), JSON.stringify(offered));
+        assert(!offered.some((n: string) => n.startsWith('mastra_workspace_')));
+        return { tools: offered.length };
+      } finally {
+        exploreStoreBroken = false;
+      }
     });
   } else if (phase === 'inputs-corrections') {
     await check('input-context-tripwire-is-explicit-failure-without-delivery', async () => {

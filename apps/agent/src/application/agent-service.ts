@@ -176,14 +176,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       signal: signal.signal,
       authorize: () => guard('gitlab'),
     });
-    const coding = codingContext
-      ? await createExploreBinding({
+    let coding: Awaited<ReturnType<typeof createExploreBinding>> | undefined;
+    if (codingContext) {
+      try {
+        coding = await createExploreBinding({
           ...codingContext,
           workspaceId: digest(r.task_key),
           signal: signal.signal,
           authorize: () => guard('gitlab'),
-        })
-      : undefined;
+        });
+      } catch (error) {
+        // An unusable coding store (full, read-only, damaged) costs this run
+        // its coding tools, never its answer. A cancelled run still stops.
+        signal.signal.throwIfAborted();
+        options.log.warn(
+          `native coding tools unavailable run_id=${r.run_id} reason=${reason(error)}`,
+        );
+      }
+    }
     const modelBinding = options.bindModel(model, r.accepted, {
       runId: r.run_id,
       runSeq: await sequence(r),
@@ -734,10 +744,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const match = /^web-citation:([a-f0-9]{64})$/.exec(a.action);
         return match ? [match[1]] : [];
       }),
-      coding: actions.flatMap((a) => {
-        const match = /^coding:([a-z_]{1,64}):([a-f0-9]{64})$/.exec(a.action);
-        return match ? [{ tool: match[1], id: match[2] }] : [];
-      }),
+      // Only with coding on, so an answer-only inspection is unchanged.
+      ...(options.coding
+        ? {
+            coding: actions.flatMap((a) => {
+              const match = /^coding:([a-z_]{1,64}):([a-f0-9]{64})$/.exec(a.action);
+              return match ? [{ tool: match[1], id: match[2] }] : [];
+            }),
+          }
+        : {}),
       webFetch: actions.flatMap((a) => {
         const match = /^web-fetch:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):(\d+)$/.exec(
           a.action,

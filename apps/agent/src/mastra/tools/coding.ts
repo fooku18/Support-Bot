@@ -45,17 +45,25 @@ class BoundedFilesystem extends LocalFilesystem {
 }
 
 /**
+ * Explore's own part of the thread workspace (`workspaces/<id>/explore/`):
+ * its checkouts, records and staging. A sandbox's mirror (`checkouts/` at the
+ * thread root, from B2) is never touched by explore and never visible to it.
+ */
+export function explorePaths(thread: WorkspacePaths): WorkspacePaths {
+  const root = path.join(thread.root, 'explore');
+  return { root, checkouts: path.join(root, 'checkouts'), tmp: path.join(root, 'tmp') };
+}
+
+/**
  * Explore clones last for one run: every run starts with no checkouts, so a
  * run never reads a clone made with another GitLab instance, an earlier
  * credential or access the user has since lost, and an interrupted clone or
  * a damaged record can't expose anything. Explore never edits a clone, so
- * cloning again in a later run loses nothing.
+ * cloning again in a later run loses nothing. Only explore's subtree is reset.
  */
 async function resetCheckouts(paths: WorkspacePaths): Promise<void> {
   await withCheckoutsLock(paths, async () => {
-    await fs.rm(path.join(paths.root, 'checkouts.json'), { force: true });
-    await fs.rm(paths.checkouts, { recursive: true, force: true });
-    await fs.rm(paths.tmp, { recursive: true, force: true });
+    await fs.rm(paths.root, { recursive: true, force: true });
     await fs.mkdir(paths.checkouts, { recursive: true });
   });
 }
@@ -76,8 +84,9 @@ export async function createExploreBinding(
 ): Promise<ExploreBinding> {
   if (!/^[a-f0-9]{32,64}$/.test(context.workspaceId))
     throw new Error('Trusted native workspace identity required');
-  const paths = workspacePaths(context.storageDir, context.workspaceId);
-  markWorkspaceUsed(paths);
+  const thread = workspacePaths(context.storageDir, context.workspaceId);
+  markWorkspaceUsed(thread);
+  const paths = explorePaths(thread);
   await resetCheckouts(paths);
   const checkouts = new CheckoutManager({
     paths,

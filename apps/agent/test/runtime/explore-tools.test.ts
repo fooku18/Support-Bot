@@ -123,7 +123,10 @@ it('clones into the thread workspace and reads, but never through an escaping li
   expect(await grep('outside-the-workspace')).toContain('0 matches');
 });
 
-const checkoutsDir = () => path.join(root, 'store', 'workspaces', WORKSPACE, 'checkouts');
+const threadDir = () => path.join(root, 'store', 'workspaces', WORKSPACE);
+/** Explore's own subtree of the thread workspace. */
+const exploreDir = () => path.join(threadDir(), 'explore');
+const checkoutsDir = () => path.join(exploreDir(), 'checkouts');
 const clone = (explore: Awaited<ReturnType<typeof binding>>['explore'], project: string) =>
   (explore.tools.clone_repository as unknown as Executable).execute({ project }, {}) as Promise<{
     output: string;
@@ -146,12 +149,12 @@ it('runs concurrent clones of one project one at a time and keeps the clone', as
   expect(
     fs.readFileSync(path.join(checkoutsDir(), 'group__app', 'src', 'pricing.ts'), 'utf8'),
   ).toBe('export const vat = 0.19;\n');
-  expect(fs.readdirSync(path.join(root, 'store', 'workspaces', WORKSPACE, 'tmp'))).toEqual([]);
+  expect(fs.readdirSync(path.join(exploreDir(), 'tmp'))).toEqual([]);
 });
 
 it('starts every run with no checkouts, whatever an earlier run left', async () => {
   const bare = remote();
-  const workspaceRoot = path.join(root, 'store', 'workspaces', WORKSPACE);
+  const workspaceRoot = exploreDir();
   await clone((await binding(bare)).explore, 'group/app');
   expect(fs.readdirSync(checkoutsDir())).toEqual(['group__app']);
   // An unrecorded clone (a crash after the rename), a damaged record and a
@@ -171,9 +174,35 @@ it('starts every run with no checkouts, whatever an earlier run left', async () 
   expect((await clone(next.explore, 'group/app')).output).toContain('cloned group/app');
 });
 
+it("never touches or shows a sandbox's mirror in the thread workspace", async () => {
+  // A suspended sandbox with unpublished edits: its mirror and records sit
+  // at the thread root (B2). Explore must keep them and must not see them.
+  const thread = threadDir();
+  fs.mkdirSync(path.join(thread, 'checkouts', 'group__app'), { recursive: true });
+  fs.writeFileSync(path.join(thread, 'checkouts', 'group__app', 'EDITED.md'), 'unpublished\n');
+  fs.writeFileSync(path.join(thread, 'checkouts.json'), '{"version":1,"checkouts":[]}');
+  fs.writeFileSync(path.join(thread, 'sandbox.json'), '{"state":"suspended"}');
+  const bare = remote();
+  const { explore } = await binding(bare);
+  await clone(explore, 'group/app');
+  await binding(bare);
+  expect(fs.readFileSync(path.join(thread, 'checkouts', 'group__app', 'EDITED.md'), 'utf8')).toBe(
+    'unpublished\n',
+  );
+  expect(fs.readFileSync(path.join(thread, 'checkouts.json'), 'utf8')).toContain('"version":1');
+  expect(fs.existsSync(path.join(thread, 'sandbox.json'))).toBe(true);
+  const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;
+  for (const target of ['../../checkouts/group__app/EDITED.md', '../../sandbox.json'])
+    await expect(tools.mastra_workspace_read_file!.execute({ path: target }, {})).rejects.toThrow();
+  const grep = JSON.stringify(
+    await tools.mastra_workspace_grep!.execute({ pattern: 'unpublished' }, {}),
+  );
+  expect(grep).toContain('0 matches');
+});
+
 it('removes a clone whose record cannot be written', async () => {
   const { explore } = await binding();
-  const workspaceRoot = path.join(root, 'store', 'workspaces', WORKSPACE);
+  const workspaceRoot = exploreDir();
   // A directory where the record file goes makes the record write fail.
   fs.mkdirSync(path.join(workspaceRoot, 'checkouts.json.writing'));
   await expect(clone(explore, 'group/app')).rejects.toThrow('could not be recorded');

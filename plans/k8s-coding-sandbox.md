@@ -442,7 +442,9 @@ Each Slack thread has one workspace (`workspaces/<id>/`, the id derived
 from the task key). It holds:
 
 - the mirror checkouts and `checkouts.json`, the checkout and verification
-  records (in explore, the checkouts last for one run; see PR A);
+  records;
+- explore's own clones under `explore/`, which last for one run and never
+  touch or show the mirror (PR A);
 - the publication intents (`publication/<slug>.json`), which must survive
   restarts: an uncertain publication is reconciled from its intent and
   never replayed.
@@ -703,8 +705,10 @@ PR **A: explore** (#66)
   template exists. Adaptations: slug collisions get the project ID,
   clones are serialized per workspace and staged in `tmp/`, and a clone
   without a record is removed; explore clones last for one run (every run
-  starts with no checkouts, so no run reads a clone its current access
-  might not allow); the read tools load at most 2 MiB per file. B2, whose
+  starts with no checkouts in its own `explore/` subtree, so no run reads
+  a clone its current access might not allow, and a sandbox's mirror stays
+  untouched); an unusable coding store costs a run its coding tools, not
+  its answer; the read tools load at most 2 MiB per file. B2, whose
   checkouts carry edits across runs, needs its own access re-check.
 
 - [x] `git` in the images and `admin-cli gitlab-probe`.
