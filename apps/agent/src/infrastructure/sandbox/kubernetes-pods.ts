@@ -1,0 +1,1095 @@
+/**
+ * The `kubernetes-pods` provider (handover section 8b): one claim
+ * `sandbox-ws-<workspace16>` and one pod `sandbox-<workspace16>` per
+ * workspace, created from the deployment's templates, with the lease record
+ * `workspaces/<id>/sandbox.json` as the agent's memory across restarts.
+ *
+ * Every transition persists its intent before its first mutation and clears
+ * it after its last. The reconcile table (`decisions.ts`) runs on start,
+ * before each acquire and for stale intents, so an interrupted transition is
+ * finished by whoever looks next. Deletes carry the recorded UID, and every
+ * wait for an object to go is bounded by `SANDBOX_READY_TIMEOUT_SECONDS`
+ * (then one grace-period-0 delete for a pod; still there, the operation fails
+ * and keeps its intent for the sweeper).
+ */
+import { randomBytes } from 'node:crypto';
+import { SANDBOX_PORT, SANDBOX_PROTOCOL } from '../../../../sandbox/src/protocol.js';
+import type { StageLogger } from '../logger.js';
+import { systemClock, type Clock } from './clock.js';
+import { DaemonClient, DaemonError, workspaceSettled } from './daemon-client.js';
+import type { HealthResponse, WorkspaceReport } from './daemon-client.js';
+import {
+  claimView,
+  classifyReadyTimeout,
+  countResetFailure,
+  DOCKER_RESET_FAILED,
+  ownedBy,
+  podIsLive,
+  podView,
+  reconcileRow,
+  transientStartFailure,
+  type ClaimView,
+  type PodView,
+} from './decisions.js';
+import { KubeApiError, SANDBOX_ACCESS, type AccessCheck, type KubeClient } from './kube-client.js';
+import type { SandboxHandle, SandboxLimits, SandboxProvider } from './provider.js';
+import { SandboxError } from './provider.js';
+import {
+  newRecord,
+  workspace16,
+  WorkspaceLocks,
+  type SandboxLoss,
+  type SandboxRecord,
+  type SandboxRecordStore,
+} from './records.js';
+import {
+  ANNOTATION_LAST_USED,
+  claimName,
+  LABEL_OWNER,
+  LABEL_SANDBOX,
+  LABEL_WORKSPACE,
+  podName,
+  renderClaim,
+  renderPod,
+  type SandboxTemplates,
+} from './templates.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface KubernetesPodsOptions {
+  owner: string;
+  image: string;
+  templates: SandboxTemplates;
+  limits: SandboxLimits;
+  kube: KubeClient;
+  records: SandboxRecordStore;
+  log: StageLogger;
+  clock?: Clock;
+  locks?: WorkspaceLocks;
+  /** The agent's source commit; a different daemon revision is only logged. */
+  agentRevision?: string | null;
+  /** Daemon base URL of a pod; default `http://<pod IP>:8080/`. */
+  daemonEndpoint?: (pod: PodView) => string;
+  /** Poll interval of the waits. */
+  pollMs?: number;
+  /** How long a pod may take to go after its grace-period-0 delete. */
+  forceWaitMs?: number;
+}
+
+/** What `sandbox-check` inspects between steps. */
+export interface SandboxObjects {
+  pod: { name: string; uid: string; phase: string; nodeName: string | null } | null;
+  claim: { name: string; uid: string; bound: boolean; terminating: boolean } | null;
+}
+
+type ReadyOutcome =
+  | { ok: true; pod: PodView; health: HealthResponse; workspace: WorkspaceReport }
+  | { ok: false; kind: 'transient' | 'unauthorized' | 'aborted'; pod: PodView; detail: string }
+  | { ok: false; kind: 'protocolMismatch'; pod: PodView; detail: string }
+  | {
+      ok: false;
+      kind: 'claimLost' | 'scheduleTimeout' | 'startFailure' | 'podLost';
+      pod: PodView | null;
+      dataLost: boolean;
+      detail: string;
+    };
+
+/** The claim is gone or terminating: the acquire goes on as `claimLost`. */
+class ClaimGone extends Error {}
+
+const transient = (error: unknown) =>
+  !(error instanceof SandboxError) &&
+  (!(error instanceof KubeApiError) || error.status >= 500 || error.status === 429);
+
+export class KubernetesPodsProvider implements SandboxProvider {
+  readonly kind = 'kubernetes-pods' as const;
+  private readonly clock: Clock;
+  readonly locks: WorkspaceLocks;
+  private readonly pollMs: number;
+  private readonly forceWaitMs: number;
+
+  constructor(private readonly options: KubernetesPodsOptions) {
+    this.clock = options.clock ?? systemClock;
+    this.locks = options.locks ?? new WorkspaceLocks();
+    this.pollMs = options.pollMs ?? 2000;
+    this.forceWaitMs = options.forceWaitMs ?? 30_000;
+  }
+
+  private get kube() {
+    return this.options.kube;
+  }
+
+  private get timeoutMs() {
+    return this.options.limits.readyTimeoutSeconds * 1000;
+  }
+
+  private get ownerLabels() {
+    return { [LABEL_SANDBOX]: 'true', [LABEL_OWNER]: this.options.owner };
+  }
+
+  private identity(record: SandboxRecord) {
+    return { owner: record.owner, workspace16: workspace16(record.workspaceId) };
+  }
+
+  private load(workspaceId: string): SandboxRecord {
+    const ws = workspace16(workspaceId);
+    return (
+      this.options.records.read(workspaceId) ??
+      newRecord(workspaceId, this.options.owner, { podName: podName(ws), claimName: claimName(ws) })
+    );
+  }
+
+  private save(record: SandboxRecord, patch: Partial<SandboxRecord> = {}): SandboxRecord {
+    return this.options.records.write({ ...record, ...patch });
+  }
+
+  private endpoint(pod: PodView): string {
+    if (this.options.daemonEndpoint) return this.options.daemonEndpoint(pod);
+    const ip = pod.ip ?? '';
+    return `http://${ip.includes(':') ? `[${ip}]` : ip}:${SANDBOX_PORT}/`;
+  }
+
+  // ---- public API ---------------------------------------------------------
+
+  async acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
+    const release = await this.locks.lock(workspaceId);
+    try {
+      return await this.acquireLocked(workspaceId, signal);
+    } finally {
+      release();
+    }
+  }
+
+  async suspend(workspaceId: string): Promise<void> {
+    if (this.options.records.read(workspaceId)?.state === 'hot')
+      await this.enforceParkedLimit(workspaceId);
+    const release = await this.locks.lock(workspaceId);
+    try {
+      await this.suspendLocked(workspaceId);
+    } finally {
+      release();
+    }
+  }
+
+  async close(workspaceId: string): Promise<void> {
+    const release = await this.locks.lock(workspaceId);
+    try {
+      await this.closeLocked(this.load(workspaceId), null);
+    } finally {
+      release();
+    }
+  }
+
+  /** The `SelfSubjectAccessReview` readiness check; returns what is missing. */
+  deniedAccess(): Promise<AccessCheck[]> {
+    return this.kube.deniedAccess(SANDBOX_ACCESS);
+  }
+
+  /** The workspace's own pod and claim as they are now. */
+  async describe(workspaceId: string): Promise<SandboxObjects> {
+    const record = this.load(workspaceId);
+    const ws = workspace16(workspaceId);
+    const [pod, claim] = await Promise.all([
+      this.kube.getPod(record.podName),
+      this.kube.getClaim(record.claimName),
+    ]);
+    const ownPod = pod && ownedBy(pod.metadata, record.owner, ws) ? podView(pod) : null;
+    const ownClaim = claim && ownedBy(claim.metadata, record.owner, ws) ? claimView(claim) : null;
+    return {
+      pod: ownPod && {
+        name: ownPod.name,
+        uid: ownPod.uid,
+        phase: ownPod.phase,
+        nodeName: ownPod.nodeName,
+      },
+      claim: ownClaim && {
+        name: ownClaim.name,
+        uid: ownClaim.uid,
+        bound: ownClaim.bound,
+        terminating: ownClaim.terminating,
+      },
+    };
+  }
+
+  /**
+   * On start: runs the reconcile table for every own record (adopt, finish
+   * transitions, suspend hot pods past the idle TTL), then reaps own-owner
+   * objects whose workspace has no record. A workspace whose record can't be
+   * read or reconciled is never reaped.
+   */
+  async reconcile(): Promise<void> {
+    const { records, unreadable } = this.options.records.list();
+    const [pods, claims] = await Promise.all([
+      this.kube.listPods(this.ownerLabels),
+      this.kube.listClaims(this.ownerLabels),
+    ]);
+    const known = new Set(unreadable.map(workspace16));
+    for (const record of records) {
+      known.add(workspace16(record.workspaceId));
+      if (record.owner !== this.options.owner) continue;
+      const release = this.locks.tryLock(record.workspaceId);
+      if (!release) continue;
+      try {
+        await this.reconcileRecord(record, 'start');
+      } catch (error) {
+        this.options.log.warn(
+          `sandbox reconcile failed workspace=${workspace16(record.workspaceId)} error=${(error as Error).message}`,
+        );
+      } finally {
+        release();
+      }
+    }
+    // Own objects of a workspace without a record: pods first, so the claim
+    // protection lets the claims go.
+    const orphans = [
+      ...pods.map((object) => ({ kind: 'pod' as const, object })),
+      ...claims.map((object) => ({ kind: 'claim' as const, object })),
+    ].filter(({ object }) => !known.has(object.metadata.labels?.[LABEL_WORKSPACE] ?? ''));
+    for (const { kind, object } of orphans) {
+      const { name, uid } = object.metadata;
+      this.options.log.info(`sandbox reap ${kind}=${name}`);
+      try {
+        if (kind === 'pod') await this.kube.deletePod(name, uid);
+        else await this.kube.deleteClaim(name, uid);
+      } catch (error) {
+        this.options.log.warn(
+          `sandbox reap failed ${kind}=${name} error=${(error as Error).message}`,
+        );
+      }
+    }
+  }
+
+  async sweep(): Promise<void> {
+    await this.reconcileStale();
+    await this.sweepIdle();
+    await this.sweepParkTtl();
+    await this.enforceParkedLimit();
+  }
+
+  /** Each own record that passes `due` under its try-lock, re-read under the lock. */
+  private async forEachDue(
+    due: (record: SandboxRecord) => boolean,
+    action: (record: SandboxRecord) => Promise<void>,
+  ): Promise<void> {
+    for (const candidate of this.options.records.list().records) {
+      if (candidate.owner !== this.options.owner || !due(candidate)) continue;
+      const release = this.locks.tryLock(candidate.workspaceId);
+      if (!release) continue;
+      try {
+        const record = this.options.records.read(candidate.workspaceId);
+        if (record && due(record)) await action(record);
+      } catch (error) {
+        this.options.log.warn(
+          `sandbox sweep failed workspace=${workspace16(candidate.workspaceId)} error=${(error as Error).message}`,
+        );
+      } finally {
+        release();
+      }
+    }
+  }
+
+  /** Records whose intent is older than the ready timeout: finish the transition. */
+  reconcileStale(): Promise<void> {
+    return this.forEachDue(
+      (r) => r.intent !== null && (r.intentAt ?? 0) + this.timeoutMs <= this.clock.now(),
+      async (r) => {
+        await this.reconcileRecord(r, 'sweep');
+      },
+    );
+  }
+
+  /** Hot sandboxes without a step for `SANDBOX_IDLE_TTL_SECONDS` are suspended. */
+  async sweepIdle(): Promise<void> {
+    const idle = (r: SandboxRecord) =>
+      r.state === 'hot' &&
+      r.intent === null &&
+      (r.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
+    const due: string[] = [];
+    await this.forEachDue(idle, async (r) => {
+      due.push(r.workspaceId);
+    });
+    for (const workspaceId of due) {
+      await this.enforceParkedLimit(workspaceId);
+      await this.forEachDue(
+        (r) => r.workspaceId === workspaceId && idle(r),
+        (r) => this.suspendLocked(r.workspaceId),
+      );
+    }
+  }
+
+  /** Suspended sandboxes past `SANDBOX_PARK_TTL_DAYS` are closed. */
+  sweepParkTtl(): Promise<void> {
+    return this.forEachDue(
+      (r) =>
+        r.state === 'suspended' &&
+        r.intent === null &&
+        (r.suspendedAt ?? 0) + this.options.limits.parkTtlDays * DAY_MS <= this.clock.now(),
+      async (r) => {
+        await this.closeLocked(r, null);
+      },
+    );
+  }
+
+  /**
+   * Keeps the suspended claims within `SANDBOX_MAX_PARKED` by closing the
+   * least recently used. With `making`, room is made for that workspace's
+   * own suspend first.
+   */
+  async enforceParkedLimit(making?: string): Promise<void> {
+    const parked = () =>
+      this.options.records
+        .list()
+        .records.filter(
+          (r) =>
+            r.owner === this.options.owner &&
+            r.state === 'suspended' &&
+            r.intent === null &&
+            r.workspaceId !== making,
+        )
+        .sort(
+          (a, b) => (a.lastStepAt ?? a.suspendedAt ?? 0) - (b.lastStepAt ?? b.suspendedAt ?? 0),
+        );
+    const limit = this.options.limits.maxParked - (making === undefined ? 0 : 1);
+    const skipped = new Set<string>();
+    for (;;) {
+      const candidates = parked();
+      if (candidates.length <= limit) return;
+      const victim = candidates.find((r) => !skipped.has(r.workspaceId));
+      if (!victim) return;
+      skipped.add(victim.workspaceId);
+      await this.forEachDue(
+        (r) => r.workspaceId === victim.workspaceId && r.state === 'suspended' && r.intent === null,
+        async (r) => {
+          this.options.log.info(
+            `sandbox parked limit closes workspace=${workspace16(r.workspaceId)}`,
+          );
+          await this.closeLocked(r, null);
+        },
+      );
+    }
+  }
+
+  // ---- transitions (lock held) ---------------------------------------------
+
+  private async suspendLocked(workspaceId: string): Promise<void> {
+    const record = this.load(workspaceId);
+    if (record.state !== 'hot' && record.intent === null) return;
+    await this.reconcileRecord(
+      this.save(record, { intent: 'suspending', intentAt: this.clock.now() }),
+      'sweep',
+    );
+  }
+
+  private async closeLocked(record: SandboxRecord, loss: SandboxLoss | null) {
+    return (
+      await this.reconcileRecord(
+        this.save(record, {
+          intent: 'closing',
+          intentAt: this.clock.now(),
+          loss: loss ?? record.loss,
+        }),
+        'sweep',
+      )
+    ).record;
+  }
+
+  private async markSuspended(record: SandboxRecord): Promise<SandboxRecord> {
+    await this.touchAfterSuspend(record);
+    return this.save(record, {
+      state: 'suspended',
+      intent: null,
+      intentAt: null,
+      podUid: null,
+      suspendedAt: record.suspendedAt ?? this.clock.now(),
+    });
+  }
+
+  private markClosed(record: SandboxRecord): SandboxRecord {
+    return this.save(record, {
+      state: 'closed',
+      intent: null,
+      intentAt: null,
+      podUid: null,
+      claimUid: null,
+      token: null,
+      suspendedAt: null,
+      scheduleTimeouts: 0,
+      dockerResetFailures: 0,
+      lastCountedPodUid: null,
+      claimUsed: false,
+    });
+  }
+
+  /** The suspend's last-used update; a failure is only logged (backstop: 7 days). */
+  private async touchAfterSuspend(record: SandboxRecord) {
+    try {
+      await this.kube.patchClaim(record.claimName, {
+        metadata: { annotations: { [ANNOTATION_LAST_USED]: this.isoNow() } },
+      });
+    } catch (error) {
+      this.options.log.warn(
+        `sandbox last-used update failed claim=${record.claimName} error=${(error as Error).message}`,
+      );
+    }
+  }
+
+  private isoNow() {
+    return new Date(this.clock.now()).toISOString();
+  }
+
+  // ---- observation and waits -------------------------------------------------
+
+  private async waitPodGone(name: string, uid: string): Promise<void> {
+    const gone = async () => {
+      const pod = await this.kube.getPod(name);
+      return pod === null || pod.metadata.uid !== uid;
+    };
+    const deadline = this.clock.now() + this.timeoutMs;
+    while (!(await gone())) {
+      if (this.clock.now() >= deadline) {
+        this.options.log.warn(
+          `sandbox pod ${name} still terminating; deleting with grace period 0`,
+        );
+        await this.kube.deletePod(name, uid, 0);
+        const forced = this.clock.now() + this.forceWaitMs;
+        while (!(await gone())) {
+          if (this.clock.now() >= forced)
+            throw new SandboxError('stuck', `pod ${name} is still there after a forced delete`);
+          await this.clock.sleep(this.pollMs);
+        }
+        return;
+      }
+      await this.clock.sleep(this.pollMs);
+    }
+  }
+
+  private async waitClaimGone(name: string, uid: string): Promise<void> {
+    const deadline = this.clock.now() + this.timeoutMs;
+    for (;;) {
+      const claim = await this.kube.getClaim(name);
+      if (claim === null || claim.metadata.uid !== uid) return;
+      if (this.clock.now() >= deadline)
+        throw new SandboxError('stuck', `claim ${name} is still there after the timeout`);
+      await this.clock.sleep(this.pollMs);
+    }
+  }
+
+  /** Counts a `docker-reset-failed` pod (once per UID) before anything deletes it. */
+  private countFailure(record: SandboxRecord, pod: PodView | null): SandboxRecord {
+    if (!pod) return record;
+    const counted = countResetFailure(record, pod, this.clock.now());
+    if (!counted) return record;
+    this.options.log.warn(
+      `sandbox docker reset failed workspace=${workspace16(record.workspaceId)} count=${counted.dockerResetFailures}`,
+    );
+    return this.save(counted);
+  }
+
+  private async deletePod(record: SandboxRecord, pod: PodView): Promise<SandboxRecord> {
+    const counted = this.countFailure(record, pod);
+    if ((await this.kube.deletePod(pod.name, pod.uid)) === 'deleting')
+      await this.waitPodGone(pod.name, pod.uid);
+    return counted;
+  }
+
+  private async deleteClaim(claim: ClaimView): Promise<void> {
+    if ((await this.kube.deleteClaim(claim.name, claim.uid)) === 'deleting')
+      await this.waitClaimGone(claim.name, claim.uid);
+  }
+
+  /**
+   * The workspace's objects as the reconcile table sees them: foreign objects
+   * (other owner or workspace) count as absent and are never touched; a claim
+   * whose UID differs from the recorded one is a stray (ours is gone); a
+   * terminating claim is let go pod first, a terminating pod waited for.
+   */
+  private async observe(record: SandboxRecord) {
+    const ws = workspace16(record.workspaceId);
+    const [podObject, claimObject] = await Promise.all([
+      this.kube.getPod(record.podName),
+      this.kube.getClaim(record.claimName),
+    ]);
+    let pod =
+      podObject && ownedBy(podObject.metadata, record.owner, ws) ? podView(podObject) : null;
+    let claim =
+      claimObject && ownedBy(claimObject.metadata, record.owner, ws)
+        ? claimView(claimObject)
+        : null;
+    let stray: ClaimView | null = null;
+    if (claim && record.claimUid !== null && claim.uid !== record.claimUid) {
+      stray = claim;
+      claim = null;
+    }
+    if (claim?.terminating || stray?.terminating) {
+      if (pod) record = await this.deletePod(record, pod);
+      pod = null;
+      const terminating = (claim ?? stray)!;
+      await this.waitClaimGone(terminating.name, terminating.uid);
+      if (claim) claim = null;
+      else stray = null;
+    }
+    if (pod?.terminating) {
+      record = this.countFailure(record, pod);
+      await this.waitPodGone(pod.name, pod.uid);
+      pod = null;
+    }
+    if (pod && !podIsLive(pod)) record = this.countFailure(record, pod);
+    return { record, pod, claim, stray };
+  }
+
+  /**
+   * One row of the reconcile table. In the `acquire` context a live pod is
+   * returned for the caller's Ready wait instead of being adopted here.
+   */
+  private async reconcileRecord(
+    initial: SandboxRecord,
+    context: 'start' | 'sweep' | 'acquire',
+  ): Promise<{ record: SandboxRecord; live: PodView | null }> {
+    const observed = await this.observe(initial);
+    let { record } = observed;
+    const { pod, claim, stray } = observed;
+    // A create that succeeded before its UID was saved: record what was found.
+    const leased =
+      record.state === 'hot' || record.state === 'suspended' || record.intent === 'acquiring';
+    if (leased && claim && record.claimUid === null)
+      record = this.save(record, { claimUid: claim.uid });
+    if (leased && pod && podIsLive(pod) && record.podUid !== pod.uid)
+      record = this.save(record, { podUid: pod.uid });
+    const row = reconcileRow(record, pod, claim);
+    const ws = workspace16(record.workspaceId);
+    if (row !== 'steady')
+      this.options.log.info(`sandbox reconcile workspace=${ws} row=${row} context=${context}`);
+    switch (row) {
+      case 'closing': {
+        if (pod) record = await this.deletePod(record, pod);
+        if (claim) await this.deleteClaim(claim);
+        if (stray) await this.deleteClaim(stray);
+        return { record: this.markClosed(record), live: null };
+      }
+      case 'suspending': {
+        if (pod) record = await this.deletePod(record, pod);
+        return { record: await this.markSuspended(record), live: null };
+      }
+      case 'acquiringWithoutClaim': {
+        if (pod) record = await this.deletePod(record, pod);
+        if (stray) await this.deleteClaim(stray);
+        return {
+          record: this.save(record, { intent: null, intentAt: null, podUid: null }),
+          live: null,
+        };
+      }
+      case 'claimLost': {
+        if (pod) record = await this.deletePod(record, pod);
+        if (stray) await this.deleteClaim(stray);
+        const loss: SandboxLoss = {
+          cause: 'claimLost',
+          dataLost: record.claimUsed || record.state === 'hot',
+        };
+        return { record: this.markClosed(this.save(record, { loss })), live: null };
+      }
+      case 'acquiringWithClaim':
+      case 'deadPod': {
+        if (pod) record = await this.deletePod(record, pod);
+        if (record.intent === 'closing') return this.reconcileRecord(record, context);
+        return { record: await this.markSuspended(record), live: null };
+      }
+      case 'hotWithoutPod':
+        return { record: await this.markSuspended(record), live: null };
+      case 'adopt': {
+        if (context === 'acquire') return { record, live: pod };
+        const idle =
+          (record.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
+        if (idle) {
+          record = this.save(record, { intent: 'suspending', intentAt: this.clock.now() });
+          return this.reconcileRecord(record, context);
+        }
+        if (pod!.ready) {
+          try {
+            await new DaemonClient(this.endpoint(pod!), record.token ?? '').health();
+          } catch (error) {
+            if (error instanceof DaemonError && error.status === 401) {
+              record = await this.deletePod(record, pod!);
+              return { record: await this.markSuspended(record), live: null };
+            }
+          }
+        }
+        return {
+          record: this.save(record, {
+            state: 'hot',
+            intent: null,
+            intentAt: null,
+            podUid: pod!.uid,
+            claimUid: claim!.uid,
+          }),
+          live: null,
+        };
+      }
+      case 'reap': {
+        // Own objects that no lease names. Before an acquire they must be
+        // gone; on start the deletes are not waited for.
+        for (const target of [pod, claim, stray]) {
+          if (!target) continue;
+          this.options.log.info(
+            `sandbox reap ${'phase' in target ? 'pod' : 'claim'}=${target.name}`,
+          );
+          if (context !== 'acquire') {
+            if ('phase' in target) await this.kube.deletePod(target.name, target.uid);
+            else await this.kube.deleteClaim(target.name, target.uid);
+          } else if ('phase' in target) await this.deletePod(record, target);
+          else await this.deleteClaim(target);
+        }
+        if (record.intent !== null) record = this.save(record, { intent: null, intentAt: null });
+        return { record, live: null };
+      }
+      case 'strayPod': {
+        record = await this.deletePod(record, pod!);
+        return { record: this.save(record, { podUid: null }), live: null };
+      }
+      case 'steady': {
+        if (stray) {
+          if (context === 'acquire') await this.deleteClaim(stray);
+          else await this.kube.deleteClaim(stray.name, stray.uid);
+        }
+        if (record.intent !== null) record = this.save(record, { intent: null, intentAt: null });
+        return { record, live: null };
+      }
+    }
+  }
+
+  // ---- acquire --------------------------------------------------------------
+
+  private async checkCapacity(record: SandboxRecord) {
+    const pods = await this.kube.listPods(this.ownerLabels);
+    const running = pods
+      .map(podView)
+      .filter((p) => podIsLive(p) && !p.terminating && p.name !== record.podName).length;
+    if (running >= this.options.limits.max)
+      throw new SandboxError(
+        'busy',
+        `all ${this.options.limits.max} sandboxes are busy; try again when a task finishes`,
+      );
+  }
+
+  /** Creates the claim with its last-used annotation; a found own claim is used. */
+  private async createClaim(record: SandboxRecord): Promise<ClaimView> {
+    const body = renderClaim(this.options.templates, {
+      namespace: this.kube.namespace,
+      identity: this.identity(record),
+      lastUsed: this.isoNow(),
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return claimView(await this.kube.createClaim(body));
+      } catch (error) {
+        if (error instanceof KubeApiError && error.status === 403)
+          throw new SandboxError('claimRefused', `claim create refused: ${error.message}`);
+        if (!(error instanceof KubeApiError) || error.status !== 409) throw error;
+      }
+      const existing = await this.kube.getClaim(record.claimName);
+      if (!existing) continue;
+      if (!ownedBy(existing.metadata, record.owner, workspace16(record.workspaceId)))
+        throw this.foreign('claim', record.claimName);
+      const view = claimView(existing);
+      if (!view.terminating) return this.touchClaim(this.save(record, { claimUid: view.uid }));
+      await this.waitClaimGone(view.name, view.uid);
+    }
+    throw new SandboxError('unavailable', `claim ${record.claimName} could not be created`);
+  }
+
+  /**
+   * The acquire's last-used update: the first mutation on an existing claim,
+   * before any pod create. 404 or a terminating claim is `claimLost`; any
+   * other failure ends the acquire before it mutated anything.
+   */
+  private async touchClaim(record: SandboxRecord): Promise<ClaimView> {
+    let claim;
+    try {
+      claim = await this.kube.patchClaim(record.claimName, {
+        metadata: { annotations: { [ANNOTATION_LAST_USED]: this.isoNow() } },
+      });
+    } catch (error) {
+      if (error instanceof KubeApiError && error.status === 404) throw new ClaimGone();
+      throw new SandboxError(
+        'unavailable',
+        `claim ${record.claimName} last-used update failed: ${(error as Error).message}`,
+      );
+    }
+    if (!ownedBy(claim.metadata, record.owner, workspace16(record.workspaceId)))
+      throw this.foreign('claim', record.claimName);
+    const view = claimView(claim);
+    if (record.claimUid !== null && view.uid !== record.claimUid) throw new ClaimGone();
+    if (view.terminating) {
+      await this.waitClaimGone(view.name, view.uid);
+      throw new ClaimGone();
+    }
+    return view;
+  }
+
+  private foreign(kind: 'pod' | 'claim', name: string) {
+    return new SandboxError(
+      'foreign',
+      `${kind} ${name} belongs to another owner or workspace; it is never used or deleted`,
+    );
+  }
+
+  /** Creates the pod; a 409 on an own dead pod deletes and recreates it once. */
+  private async createPod(record: SandboxRecord): Promise<{ record: SandboxRecord; pod: PodView }> {
+    const body = renderPod(this.options.templates, {
+      namespace: this.kube.namespace,
+      identity: this.identity(record),
+      image: this.options.image,
+      token: record.token!,
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return { record, pod: podView(await this.kube.createPod(body)) };
+      } catch (error) {
+        if (!(error instanceof KubeApiError) || error.status !== 409) throw error;
+      }
+      const existing = await this.kube.getPod(record.podName);
+      if (!existing) continue;
+      if (!ownedBy(existing.metadata, record.owner, workspace16(record.workspaceId)))
+        throw this.foreign('pod', record.podName);
+      const view = podView(existing);
+      if (podIsLive(view) && !view.terminating) return { record, pod: view };
+      if (view.terminating) await this.waitPodGone(view.name, view.uid);
+      else record = await this.deletePod(record, view);
+      if (record.intent === 'closing') return { record, pod: view };
+    }
+    throw new SandboxError('unavailable', `pod ${record.podName} could not be created`);
+  }
+
+  private async waitReady(
+    record: SandboxRecord,
+    initial: PodView,
+    claimNew: boolean,
+    signal: AbortSignal | undefined,
+  ): Promise<ReadyOutcome> {
+    let deadline = this.clock.now() + this.timeoutMs;
+    let pod = initial;
+    let started = pod.started;
+    let health: HealthResponse | null = null;
+    for (;;) {
+      if (signal?.aborted) return { ok: false, kind: 'aborted', pod, detail: 'acquire cancelled' };
+      const [podObject, claimObject] = await Promise.all([
+        this.kube.getPod(record.podName),
+        this.kube.getClaim(record.claimName),
+      ]);
+      if (!podObject || podObject.metadata.uid !== pod.uid)
+        return {
+          ok: false,
+          kind: 'podLost',
+          pod: null,
+          dataLost: false,
+          detail: `pod ${record.podName} was deleted`,
+        };
+      pod = podView(podObject);
+      started ||= pod.started;
+      const claimLost = (detail: string): ReadyOutcome => ({
+        ok: false,
+        kind: 'claimLost',
+        pod,
+        dataLost: !claimNew || started,
+        detail,
+      });
+      if (!claimObject || claimObject.metadata.uid !== record.claimUid)
+        return claimLost(`claim ${record.claimName} is gone`);
+      const claim = claimView(claimObject);
+      if (claim.terminating) return claimLost(`claim ${record.claimName} is being deleted`);
+      if (!podIsLive(pod)) {
+        if (transientStartFailure(pod))
+          return { ok: false, kind: 'transient', pod, detail: pod.statusReason ?? 'Failed' };
+        if (started || pod.terminationMessage || pod.phase === 'Unknown')
+          return {
+            ok: false,
+            kind: 'podLost',
+            pod,
+            dataLost: false,
+            detail: pod.terminationMessage?.startsWith(DOCKER_RESET_FAILED)
+              ? `the sandbox stopped: ${pod.terminationMessage.slice(0, 300)}`
+              : `pod ${pod.name} ${pod.phase === 'Unknown' ? 'is unreachable' : 'failed'}${pod.statusReason ? ` (${pod.statusReason})` : ''}`,
+          };
+        return {
+          ok: false,
+          kind: 'startFailure',
+          pod,
+          dataLost: false,
+          detail: `pod ${pod.name} failed before its container started${pod.statusReason ? ` (${pod.statusReason})` : ''}`,
+        };
+      }
+      if (pod.ready && pod.ip) {
+        const daemon = new DaemonClient(this.endpoint(pod), record.token!);
+        try {
+          if (!health) {
+            const answer = await daemon.health();
+            if (answer.protocol !== SANDBOX_PROTOCOL)
+              return {
+                ok: false,
+                kind: 'protocolMismatch',
+                pod,
+                detail: `sandbox protocol ${answer.protocol} does not match the agent's protocol ${SANDBOX_PROTOCOL}`,
+              };
+            const expected = this.options.agentRevision;
+            if (expected && answer.revision !== expected)
+              this.options.log.warn(
+                `sandbox revision ${answer.revision.slice(0, 40)} differs from the agent's ${expected.slice(0, 40)}`,
+              );
+            health = answer;
+            // The start work (digests, a Docker reset's delete) gets its own window.
+            deadline = this.clock.now() + this.timeoutMs;
+          }
+          const report = await daemon.workspace();
+          if (workspaceSettled(report)) return { ok: true, pod, health, workspace: report };
+        } catch (error) {
+          if (error instanceof DaemonError && error.status === 401)
+            return { ok: false, kind: 'unauthorized', pod, detail: 'the daemon refused the token' };
+        }
+      }
+      if (this.clock.now() >= deadline) {
+        if (health)
+          return {
+            ok: false,
+            kind: 'podLost',
+            pod,
+            dataLost: false,
+            detail: 'the sandbox daemon did not finish its start work within the timeout',
+          };
+        const events = await this.kube.listEvents(pod.uid);
+        const verdict = classifyReadyTimeout({ pod: { ...pod, started }, claim, claimNew, events });
+        return {
+          ok: false,
+          kind: verdict.cause,
+          pod,
+          dataLost: verdict.dataLost,
+          detail: verdict.detail,
+        };
+      }
+      try {
+        await this.clock.sleep(this.pollMs, signal);
+      } catch {
+        // Aborted: the loop reports it.
+      }
+    }
+  }
+
+  private handle(
+    record: SandboxRecord,
+    outcome: Extract<ReadyOutcome, { ok: true }>,
+    details: { resumed: boolean; adopted: boolean; startedAt: number },
+  ): SandboxHandle {
+    const loss = record.loss;
+    const hot = this.save(record, {
+      state: 'hot',
+      intent: null,
+      intentAt: null,
+      podUid: outcome.pod.uid,
+      suspendedAt: null,
+      lastStepAt: this.clock.now(),
+      scheduleTimeouts: 0,
+      dockerResetFailures: 0,
+      claimUsed: true,
+      loss: null,
+    });
+    return {
+      workspaceId: hot.workspaceId,
+      endpoint: this.endpoint(outcome.pod),
+      token: hot.token!,
+      podName: hot.podName,
+      podUid: outcome.pod.uid,
+      claimName: hot.claimName,
+      claimUid: hot.claimUid,
+      nodeName: outcome.pod.nodeName,
+      health: outcome.health,
+      workspace: outcome.workspace,
+      resumed: details.resumed,
+      adopted: details.adopted,
+      readyMs: this.clock.now() - details.startedAt,
+      loss,
+    };
+  }
+
+  private async acquireLocked(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
+    const startedAt = this.clock.now();
+    const reconciled = await this.reconcileRecord(this.load(workspaceId), 'acquire');
+    let record = reconciled.record;
+    let rebuilt = false;
+    if (reconciled.live) {
+      // A hot sandbox (or an interrupted acquire's live pod): adopt it.
+      record = this.save(record, { lastStepAt: this.clock.now() });
+      const outcome = await this.waitReady(record, reconciled.live, false, signal);
+      if (outcome.ok)
+        return this.handle(record, outcome, { resumed: false, adopted: true, startedAt });
+      if (outcome.kind === 'unauthorized') {
+        // Not our daemon token: replace the pod and resume on the claim.
+        record = await this.markSuspended(await this.deletePod(record, outcome.pod));
+      } else {
+        // A pod that ran and then failed is terminal; the next step resumes.
+        const next = await this.afterFailure(record, outcome, { recreated: true, rebuilt });
+        record = next.record;
+        if (next.then === 'throw') throw next.error;
+        rebuilt = true;
+      }
+    }
+    for (;;) {
+      if (
+        record.state === 'suspended' &&
+        (record.dockerResetFailures >= 2 || record.scheduleTimeouts >= 2)
+      ) {
+        const cause = record.dockerResetFailures >= 2 ? 'dockerResetFailed' : 'scheduleTimeout';
+        record = await this.closeLocked(record, { cause, dataLost: record.claimUsed });
+      }
+      await this.checkCapacity(record);
+      record = this.save(record, {
+        intent: 'acquiring',
+        intentAt: this.clock.now(),
+        token: record.token ?? randomBytes(32).toString('hex'),
+        lastStepAt: this.clock.now(),
+      });
+      const claimNew = record.state !== 'suspended';
+      let claim: ClaimView;
+      try {
+        claim = claimNew ? await this.createClaim(record) : await this.touchClaim(record);
+      } catch (error) {
+        if (error instanceof ClaimGone) {
+          record = await this.closeLocked(record, {
+            cause: 'claimLost',
+            dataLost: record.claimUsed || record.state !== 'none',
+          });
+          if (rebuilt)
+            throw new SandboxError('claimLost', `claim ${record.claimName} was lost twice`);
+          rebuilt = true;
+          continue;
+        }
+        // Nothing was mutated: the state and the recorded UIDs stay.
+        this.save(record, { intent: null, intentAt: null });
+        throw error;
+      }
+      record = this.save(record, { claimUid: claim.uid });
+      let recreated = false;
+      for (;;) {
+        let pod: PodView;
+        try {
+          const created = await this.createPod(record);
+          record = created.record;
+          pod = created.pod;
+        } catch (error) {
+          if (transient(error) && !recreated) {
+            this.options.log.warn(
+              `sandbox pod create failed; recreating once: ${(error as Error).message}`,
+            );
+            recreated = true;
+            continue;
+          }
+          // A kept claim is never left to the reaper.
+          if (record.intent !== 'closing') await this.markSuspended(record);
+          throw error;
+        }
+        if (record.intent === 'closing') {
+          // The dead pod in the way was the second Docker reset failure.
+          record = await this.closeLocked(record, record.loss);
+          if (rebuilt) throw new SandboxError('podLost', `pod ${record.podName} failed again`);
+          rebuilt = true;
+          break;
+        }
+        record = this.save(record, { podUid: pod.uid });
+        const outcome = await this.waitReady(record, pod, claimNew, signal);
+        if (outcome.ok)
+          return this.handle(record, outcome, { resumed: !claimNew, adopted: false, startedAt });
+        const next = await this.afterFailure(record, outcome, { recreated, rebuilt });
+        record = next.record;
+        if (next.then === 'recreate') {
+          recreated = true;
+          continue;
+        }
+        if (next.then === 'rebuild') {
+          rebuilt = true;
+          break;
+        }
+        throw next.error;
+      }
+    }
+  }
+
+  /**
+   * Ends a failed Ready wait by its outcome: the pod is deleted, a kept claim
+   * leaves the record suspended, and a loss that closes (second schedule
+   * timeout, second Docker reset failure, a lost claim that held data) is
+   * rebuilt once within the same acquire.
+   */
+  private async afterFailure(
+    initial: SandboxRecord,
+    outcome: Exclude<ReadyOutcome, { ok: true }>,
+    attempt: { recreated: boolean; rebuilt: boolean },
+  ): Promise<{ record: SandboxRecord; then: 'recreate' | 'rebuild' | 'throw'; error: Error }> {
+    let record = initial;
+    const ws = workspace16(record.workspaceId);
+    this.options.log.warn(`sandbox acquire failed workspace=${ws} cause=${outcome.kind}`);
+    const rebuildOr = (error: SandboxError) => ({
+      record,
+      then: attempt.rebuilt ? ('throw' as const) : ('rebuild' as const),
+      error,
+    });
+    if (outcome.pod?.started) record = this.save(record, { claimUsed: true });
+    switch (outcome.kind) {
+      case 'transient': {
+        record = await this.deletePod(record, outcome.pod);
+        if (!attempt.recreated)
+          return { record, then: 'recreate', error: new Error(outcome.detail) };
+        record = await this.markSuspended(record);
+        return {
+          record,
+          then: 'throw',
+          error: new SandboxError(
+            'startFailure',
+            `pod ${record.podName} failed twice before it started (${outcome.detail})`,
+          ),
+        };
+      }
+      case 'claimLost': {
+        if (outcome.pod) record = await this.deletePod(record, outcome.pod);
+        record = await this.closeLocked(record, { cause: 'claimLost', dataLost: outcome.dataLost });
+        const error = new SandboxError('claimLost', outcome.detail);
+        // A new claim that never bound held nothing; rebuilding would repeat it.
+        return outcome.dataLost ? rebuildOr(error) : { record, then: 'throw', error };
+      }
+      case 'scheduleTimeout': {
+        if (outcome.pod) record = await this.deletePod(record, outcome.pod);
+        const timeouts = record.scheduleTimeouts + 1;
+        const error = new SandboxError('scheduleTimeout', outcome.detail);
+        if (timeouts >= 2) {
+          record = await this.closeLocked(this.save(record, { scheduleTimeouts: timeouts }), {
+            cause: 'scheduleTimeout',
+            dataLost: record.claimUsed,
+          });
+          return rebuildOr(error);
+        }
+        record = await this.markSuspended(this.save(record, { scheduleTimeouts: timeouts }));
+        return { record, then: 'throw', error };
+      }
+      case 'podLost': {
+        if (outcome.pod) record = this.countFailure(record, outcome.pod);
+        const error = new SandboxError('podLost', outcome.detail);
+        if (record.intent === 'closing') {
+          record = await this.closeLocked(record, record.loss);
+          return rebuildOr(error);
+        }
+        if (outcome.pod) record = await this.deletePod(record, outcome.pod);
+        record = await this.markSuspended(record);
+        return { record, then: 'throw', error };
+      }
+      case 'startFailure':
+      case 'protocolMismatch':
+      case 'unauthorized':
+      case 'aborted': {
+        if (outcome.pod) record = await this.deletePod(record, outcome.pod);
+        record = await this.markSuspended(record);
+        const kind = outcome.kind === 'unauthorized' ? 'podLost' : outcome.kind;
+        const error =
+          kind === 'aborted'
+            ? new SandboxError('unavailable', 'sandbox acquire cancelled')
+            : new SandboxError(kind, outcome.detail);
+        return { record, then: 'throw', error };
+      }
+    }
+  }
+}

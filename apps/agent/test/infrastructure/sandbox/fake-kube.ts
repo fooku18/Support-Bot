@@ -46,6 +46,10 @@ export interface PodScript {
 }
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+/** A created object as the tests see it. */
+export type FakeObjectBody = Json & {
+  metadata: Json & { name: string; uid: string; resourceVersion: string };
+};
 
 interface FakeObject {
   object: Json;
@@ -91,6 +95,8 @@ export class FakeKube {
   claimTerminationMs = 1000;
   expectedToken = SA_TOKEN;
   readonly denied = new Set<string>();
+  /** Runs before each request is answered (an outside actor racing the provider). */
+  beforeRequest: ((method: string, path: string) => void) | undefined;
   private readonly injections: Injection[] = [];
   private readonly timers: { at: number; run: () => void }[] = [];
   private counter = 0;
@@ -139,7 +145,7 @@ export class FakeKube {
 
   // ---- seeding and outside actors ---------------------------------------------
 
-  addClaim(object: Json, options: { binding?: FakeClaim['binding'] } = {}) {
+  addClaim(object: Json, options: { binding?: FakeClaim['binding'] } = {}): FakeObjectBody {
     const metadata = {
       namespace: NAMESPACE,
       uid: this.uid('claim'),
@@ -158,10 +164,13 @@ export class FakeKube {
     if (claim.binding === 'immediate')
       claim.object.spec = { ...claim.object.spec, volumeName: `pvc-${metadata.uid}` };
     this.claims.set(metadata.name, claim);
-    return claim.object;
+    return claim.object as FakeObjectBody;
   }
 
-  addPod(object: Json, script: PodScript = this.podScripts.shift() ?? this.defaultScript) {
+  addPod(
+    object: Json,
+    script: PodScript = this.podScripts.shift() ?? this.defaultScript,
+  ): FakeObjectBody {
     const metadata = {
       namespace: NAMESPACE,
       uid: this.uid('pod'),
@@ -184,7 +193,7 @@ export class FakeKube {
     };
     this.pods.set(metadata.name, pod);
     this.refresh();
-    return pod.object;
+    return pod.object as FakeObjectBody;
   }
 
   /** Someone else deletes the claim (it waits for its pods). */
@@ -369,6 +378,7 @@ export class FakeKube {
       this.tokens.push(token);
       if (token !== this.expectedToken) return this.error(res, 401, 'Unauthorized', 'Unauthorized');
       this.refresh();
+      this.beforeRequest?.(method, url.pathname);
       const injection = this.injections.find(
         (i) => i.times > 0 && i.method === method && i.path.test(url.pathname),
       );

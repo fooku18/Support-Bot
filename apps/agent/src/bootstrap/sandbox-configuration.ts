@@ -15,6 +15,16 @@ import {
   TemplateError,
   type SandboxTemplates,
 } from '../infrastructure/sandbox/templates.js';
+import type { SandboxLimits } from '../infrastructure/sandbox/provider.js';
+import type { StageLogger } from '../infrastructure/logger.js';
+import {
+  inClusterConnection,
+  KubeClient,
+  type KubeConnection,
+} from '../infrastructure/sandbox/kube-client.js';
+import { KubernetesPodsProvider } from '../infrastructure/sandbox/kubernetes-pods.js';
+import { SandboxRecordStore } from '../infrastructure/sandbox/records.js';
+import { StaticSandboxProvider } from '../infrastructure/sandbox/static-provider.js';
 import {
   choice,
   DEFAULT_WORKSPACE_TTL_DAYS,
@@ -29,17 +39,6 @@ export const SANDBOX_PROVIDERS = ['kubernetes-pods', 'static'] as const;
 
 /** Where Kubernetes mounts the pod's service account. */
 export const SERVICE_ACCOUNT_DIR = '/var/run/secrets/kubernetes.io/serviceaccount';
-
-export interface SandboxLimits {
-  /** `SANDBOX_MAX`: running pods per owner. */
-  max: number;
-  /** `SANDBOX_MAX_PARKED`: suspended claims per owner. */
-  maxParked: number;
-  idleTtlSeconds: number;
-  parkTtlDays: number;
-  readyTimeoutSeconds: number;
-  commandTimeoutMs: number;
-}
 
 export type SandboxConfiguration = {
   /** Value of the `support-agent/sandbox-owner` label. */
@@ -153,4 +152,42 @@ export function sandboxConfiguration(
     image,
     templates: { pod, claim },
   };
+}
+
+/**
+ * The provider for a validated configuration. The Kubernetes provider talks
+ * to the API with the pod's service account unless `connection` is given
+ * (tests); `storageDir` holds the lease records (a temp dir for sandbox-check).
+ */
+export function createSandboxProvider(
+  config: SandboxConfiguration,
+  deps: {
+    storageDir: string;
+    log: StageLogger;
+    env?: NodeJS.ProcessEnv;
+    serviceAccountDir?: string;
+    connection?: KubeConnection;
+    agentRevision?: string | null;
+  },
+): KubernetesPodsProvider | StaticSandboxProvider {
+  if (config.provider === 'static')
+    return new StaticSandboxProvider({
+      url: config.url,
+      token: config.token,
+      readyTimeoutSeconds: config.limits.readyTimeoutSeconds,
+      log: deps.log,
+    });
+  const connection =
+    deps.connection ??
+    inClusterConnection(deps.env ?? process.env, deps.serviceAccountDir ?? SERVICE_ACCOUNT_DIR);
+  return new KubernetesPodsProvider({
+    owner: config.owner,
+    image: config.image,
+    templates: config.templates,
+    limits: config.limits,
+    kube: new KubeClient(connection, config.namespace),
+    records: new SandboxRecordStore(deps.storageDir),
+    log: deps.log,
+    agentRevision: deps.agentRevision ?? null,
+  });
 }
