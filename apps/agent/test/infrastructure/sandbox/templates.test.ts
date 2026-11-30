@@ -74,6 +74,24 @@ describe('pod template refusals', () => {
       '    support-agent/sandbox: true\n',
       'support-agent/sandbox: "true"',
     ],
+    [
+      'automountServiceAccountToken: true',
+      '  automountServiceAccountToken: false\n',
+      '  automountServiceAccountToken: true\n',
+      'automountServiceAccountToken',
+    ],
+    [
+      'a non-boolean automountServiceAccountToken',
+      '  automountServiceAccountToken: false\n',
+      '  automountServiceAccountToken: "false"\n',
+      'automountServiceAccountToken',
+    ],
+    [
+      'a projected service account token',
+      '  volumes:\n',
+      '  volumes:\n    - name: api-token\n      projected:\n        sources:\n          - configMap:\n              name: ca\n          - serviceAccountToken:\n              path: token\n              expirationSeconds: 3600\n',
+      'service account token',
+    ],
     ['an opening templating marker', 'gvisor', '{{ .Values.runtime }}', 'templating marker'],
     ['a closing templating marker in a comment', '# Synthetic', '# }} Synthetic', 'templating'],
     ['another kind', 'kind: Pod', 'kind: Deployment', 'kind Pod'],
@@ -94,6 +112,15 @@ describe('pod template refusals', () => {
 
   it('accepts the reference shape', () => {
     expect(parsePodTemplate(POD_YAML).kind).toBe('Pod');
+  });
+
+  it('accepts a projected volume without a service account token', () => {
+    const projected = replace(
+      POD_YAML,
+      '  volumes:\n',
+      '  volumes:\n    - name: bundle\n      projected:\n        sources:\n          - configMap:\n              name: ca\n',
+    );
+    expect(parsePodTemplate(projected).kind).toBe('Pod');
   });
 });
 
@@ -167,6 +194,19 @@ describe('rendering', () => {
     });
     // The parsed template itself is untouched.
     expect(JSON.stringify(templates.pod)).not.toContain('fixture-token');
+  });
+
+  it('renders automountServiceAccountToken: false whether the template omits it or sets it false', () => {
+    const render = (text: string) =>
+      renderPod(
+        { pod: parsePodTemplate(text), claim: templates.claim },
+        { namespace: 'sandboxes', identity, image: 'registry.example.com/x', token: 't' },
+      ) as { spec: Record<string, unknown> };
+    const omitted = replace(POD_YAML, '  automountServiceAccountToken: false\n', '');
+    expect(parsePodTemplate(omitted).spec).not.toHaveProperty('automountServiceAccountToken');
+    expect(render(omitted).spec.automountServiceAccountToken).toBe(false);
+    expect(parsePodTemplate(POD_YAML).spec).toMatchObject({ automountServiceAccountToken: false });
+    expect(render(POD_YAML).spec.automountServiceAccountToken).toBe(false);
   });
 
   it('sets the name, labels and the last-used annotation on the claim', () => {

@@ -234,7 +234,11 @@ its own deployment-controlled switch, off by default:
   `sandbox`.
 - **Rejected templates:** the agent refuses a template with
   `hostNetwork`, `hostPID`, `hostIPC`, a privileged container, no
-  `runtimeClassName`, or no container named `sandbox`.
+  `runtimeClassName`, no container named `sandbox`,
+  `automountServiceAccountToken` set to anything but `false`, or a
+  projected `serviceAccountToken` source in any volume (PR B1 review
+  B1-R1-02). It renders `automountServiceAccountToken: false` on every
+  pod, because Kubernetes mounts a token when the template omits it.
 - **Proxy:** the template carries `HTTPS_PROXY`, `HTTP_PROXY` and
   `NO_PROXY`. The daemon passes them unchanged to commands, to dockerd, to
   builds, and to Compose services through the generated override.

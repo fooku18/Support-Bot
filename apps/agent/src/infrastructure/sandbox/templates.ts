@@ -2,9 +2,10 @@
  * The deployment's sandbox manifests (`pod.yaml`, `pvc.yaml`). The deployment
  * owns them; the agent only validates them, then fills in what is per
  * workspace: the names (dropping `generateName`), the three labels on Pod and
- * claim, the claim on the volume `workspace`, and the image and
- * `SANDBOX_TOKEN` on the container `sandbox`. A template that would weaken
- * the sandbox boundary or that still carries templating markers is refused.
+ * claim, the claim on the volume `workspace`, the image and `SANDBOX_TOKEN`
+ * on the container `sandbox`, and `automountServiceAccountToken: false` on
+ * the pod. A template that would weaken the sandbox boundary or that still
+ * carries templating markers is refused.
  */
 import { parseAllDocuments } from 'yaml';
 
@@ -83,7 +84,21 @@ export function parsePodTemplate(text: string): Json {
     throw new TemplateError('must set runtimeClassName');
   if (!list(spec.containers).some((c) => c.name === SANDBOX_CONTAINER))
     throw new TemplateError(`must have a container named ${SANDBOX_CONTAINER}`);
+  // A service-account token would be readable by every sandbox command. The
+  // agent renders `automountServiceAccountToken: false`; a template may only
+  // agree with it.
+  if (
+    spec.automountServiceAccountToken !== undefined &&
+    spec.automountServiceAccountToken !== false
+  )
+    throw new TemplateError('must not set automountServiceAccountToken to anything but false');
   const volumes = list(spec.volumes);
+  if (
+    volumes.some((v) =>
+      list(record(v.projected).sources).some((s) => s.serviceAccountToken !== undefined),
+    )
+  )
+    throw new TemplateError('must not project a service account token into a volume');
   if (volumes.some((v) => v.ephemeral !== undefined))
     throw new TemplateError('must not use an ephemeral volume');
   const workspace = volumes.filter((v) => v.name === WORKSPACE_VOLUME);
@@ -167,6 +182,8 @@ export function renderPod(
     options.identity,
   );
   const spec = record(pod.spec);
+  // Kubernetes mounts a token by default when the template omits this.
+  spec.automountServiceAccountToken = false;
   for (const volume of list(spec.volumes))
     if (volume.name === WORKSPACE_VOLUME)
       volume.persistentVolumeClaim = {

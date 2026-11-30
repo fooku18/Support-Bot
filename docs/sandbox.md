@@ -195,12 +195,16 @@ The agent fills in, per workspace:
 - the labels `support-agent/sandbox: "true"`, `support-agent/sandbox-owner`
   and `support-agent/workspace` on the pod and the claim;
 - `claimName` on the pod volume named `workspace`;
-- the image and `SANDBOX_TOKEN` on the container named `sandbox`.
+- the image and `SANDBOX_TOKEN` on the container named `sandbox`;
+- `automountServiceAccountToken: false` on the pod, so no service-account
+  token reaches the sandbox's commands even when the template omits it.
 
 It refuses a template with `hostNetwork`, `hostPID` or `hostIPC`, a privileged
-container, no `runtimeClassName`, no `sandbox` container, a `workspace`
-volume that is not a `persistentVolumeClaim`, any `ephemeral` volume, a claim
-without `storageClassName` or a storage size, a missing
+container, no `runtimeClassName`, no `sandbox` container,
+`automountServiceAccountToken` set to anything but `false`, a projected
+`serviceAccountToken` source in any volume, a `workspace` volume that is not
+a `persistentVolumeClaim`, any `ephemeral` volume, a claim without
+`storageClassName` or a storage size, a missing
 `support-agent/sandbox: "true"` label on the pod or the claim, or a `{{` or
 `}}` anywhere. The template carries the proxy variables (`HTTPS_PROXY`,
 `HTTP_PROXY`, `NO_PROXY`, both cases); the agent injects none.
