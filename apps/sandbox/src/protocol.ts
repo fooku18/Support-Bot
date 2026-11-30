@@ -21,6 +21,18 @@ export const SANDBOX_PROTOCOL = 1;
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */
 export { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
+/**
+ * The sentinel the daemon keeps loaded and running in the sandbox's Docker
+ * store: one static binary that blocks by default and exits 0 with `--exit`.
+ * Its running container protects the image from `docker system prune -af`,
+ * so a healthy store always lists it; `sandbox-check` runs it with `--exit`
+ * after a resume.
+ */
+export const SENTINEL_IMAGE = 'support-agent/sentinel:1';
+/** Label every sentinel image carries. */
+export const SENTINEL_LABEL = 'support-agent/sentinel';
+/** Name of the blocking sentinel container (`--restart unless-stopped`). */
+export const SENTINEL_CONTAINER = 'support-agent-sentinel';
 /** Media type of a git bundle upload (`PUT /v1/git-deps/<host>/<path>`). */
 export const GIT_BUNDLE_MEDIA_TYPE = 'application/x-git-bundle';
 
