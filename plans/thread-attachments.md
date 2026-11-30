@@ -57,8 +57,26 @@ bounds, and the names of those it could not load.
 
 ## Verification
 
-- Deterministic: pending.
-- Live: pending.
+- Deterministic, on `b740d90` (Linux container, Node 26.13.1):
+  - T0: `typecheck:all`, `lint`, `knip`, `format:check` pass.
+  - T1: Slack 227 pass. Agent 816 pass, 1 fails:
+    `coding-config.test.ts` "explore with a read-only store", which fails the
+    same way on `main` `3338328` in the same container.
+  - T2: 129 pass.
+  - T3 `application`: 85 records pass (`8205ea75`), including
+    `input-from-an-earlier-thread-reply-reaches-the-model` (another author's
+    screenshot in a reply reaches the model, a BOM CSV beside it is named as
+    not loaded, no input receipt) and the input-limit checks moved to 10 files.
+- Reviews: YAGNI and simplify passes, then an Opus review (unreadable thread
+  bytes, third-party revocation and one bad descriptor failing the thread:
+  fixed by the receipt-free design) and an Astra review (bot posts without a
+  bot ID, author revoked during download, fixed token allowance, response
+  size: fixed). Accepted from Astra: thread attachments of earlier requests do
+  not count against the per-request limits; a candidate that fails still takes
+  a slot; a malformed descriptor drops that message's files.
+- Live: T5 BLOCKED. The designated test instance (`main`) is held by another
+  session. Live check after rollout instead, as for [thread
+  context](thread-context.md).
 
 ## Rollout
 
