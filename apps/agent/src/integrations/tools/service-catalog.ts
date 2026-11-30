@@ -39,6 +39,12 @@ import {
 } from '../slack/slack-api-adapter.js';
 import { SLACK_READ_MESSAGE_TOOL } from '../slack/message-client.js';
 import { MAX_SLACK_LINK_CHARS } from '../../contracts/slack-messages.js';
+import {
+  MAX_OPTIMIZELY_QUERY_CHARS,
+  OPTIMIZELY_DESCRIPTIONS,
+  OPTIMIZELY_TOOLS,
+  type OptimizelyOperation,
+} from '../optimizely/optimizely-operations.js';
 
 export const DATADOG_DESCRIBE_TOOL = 'datadog_describe_tools';
 export const DATADOG_CALL_TOOL = 'datadog_call';
@@ -50,6 +56,7 @@ export interface BrokerToolCatalogOptions {
   slackSearch?: boolean;
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;
+  optimizelyProjects?: ReadonlyArray<{ name: string; projectId: string; environments: string[] }>;
 }
 
 export interface BrokerToolReply {
@@ -634,22 +641,70 @@ export function createServiceToolDefinitions(
     );
   }
   if (enabled.has('optimizely')) {
+    const projects = options.optimizelyProjects ?? [];
+    const projectNote = projects.length
+      ? ` Projects: ${projects.map((p) => `${p.name} (${p.projectId}; environments ${p.environments.join(', ')})`).join('; ')}.${projects.length > 1 ? ' Name the project when it is not obvious.' : ''}`
+      : '';
+    const project = z
+      .string()
+      .max(64)
+      .optional()
+      .describe('Configured project name or ID; optional when only one project is configured');
+    const flagKey = z.string().max(64).describe('Exact flag key');
+    const environment = z
+      .string()
+      .max(64)
+      .optional()
+      .describe('Environment key, default production');
+    const call = (operation: OptimizelyOperation) => async (args: Record<string, unknown>) => {
+      const result = await broker.optimizely(operation, args);
+      return { result, content: [{ type: 'text' as const, text: result.output }] };
+    };
     definitions.push(
       tool(
-        'optimizely_lookup',
-        'Read the Optimizely feature flags and A/B tests of the configured projects from their current SDK datafiles, one per project environment (read-only, refreshed every 5 minutes). An exact flag key, rule key, experiment or variation ID returns each matching flag per environment: variables with defaults, rules in evaluation order (running experiments first, then delivery rules, the last one applies to everyone else) with audience logic and conditions, traffic per variation in percent, variable overrides per variation (a variation with featureEnabled false gets the defaults) and the number of whitelisted users. Any other text searches the keys of experiments (listed first with their status, running ones first), flags, delivery rules, audiences and events, at most 50 matches with the total; an empty query lists the datafiles. The datafile has no results, metrics, change history, start dates, or paused, concluded or archived rules: say so instead of guessing.',
+        OPTIMIZELY_TOOLS.search,
+        `${OPTIMIZELY_DESCRIPTIONS.search}${projectNote}`,
         {
           query: z
             .string()
-            .max(200)
+            .max(MAX_OPTIMIZELY_QUERY_CHARS)
+            .describe('Text in the flag key, name or description; empty lists the projects'),
+          project,
+          archived: z
+            .boolean()
+            .optional()
+            .describe('Search archived flags instead (default false)'),
+        },
+        call('search'),
+      ),
+      tool(
+        OPTIMIZELY_TOOLS.flag,
+        `${OPTIMIZELY_DESCRIPTIONS.flag}${projectNote}`,
+        { flagKey, project, environment },
+        call('flag'),
+      ),
+      tool(
+        OPTIMIZELY_TOOLS.results,
+        `${OPTIMIZELY_DESCRIPTIONS.results}${projectNote}`,
+        {
+          flagKey,
+          project,
+          environment,
+          ruleKey: z
+            .string()
+            .max(64)
+            .optional()
             .describe(
-              'A flag key, rule key, experiment or variation ID, or words to search for; empty lists the datafiles',
+              'Experiment rule key; needed only when the flag has several experiment rules',
             ),
         },
-        async (args) => {
-          const result = await broker.optimizely(args);
-          return { result, content: [{ type: 'text' as const, text: result.output }] };
-        },
+        call('results'),
+      ),
+      tool(
+        OPTIMIZELY_TOOLS.changes,
+        `${OPTIMIZELY_DESCRIPTIONS.changes}${projectNote}`,
+        { flagKey, project },
+        call('changes'),
       ),
     );
   }

@@ -7,6 +7,7 @@ import {
   verifyAtlassianInstance,
   verifyDatadogInstance,
   verifyGitlabInstance,
+  verifyOptimizelyInstance,
   type RuntimeInstanceReadiness,
 } from '../../src/integrations/tools/tool-runtime-readiness.js';
 import { datadogCatalogHash } from '../../src/integrations/datadog/datadog-mcp-adapter.js';
@@ -462,6 +463,54 @@ describe('tool runtime Datadog readiness', () => {
     expect(url.searchParams.get('teamId')).toBe(TEAM);
     expect(new Headers(fetchMock.mock.calls[0]![1]?.headers).get('authorization')).toBe(
       'Bearer runtime-token',
+    );
+  });
+});
+
+describe('tool runtime Optimizely readiness', () => {
+  const OPTIMIZELY_ID = 'ti_0000000000000008';
+  const shop = { name: 'Shop', projectId: '1001' };
+  const tool = (projects = [shop]): EffectiveTool => ({
+    name: 'optimizely',
+    instanceId: OPTIMIZELY_ID,
+    label: 'Optimizely (test)',
+    credentialVersion: 1,
+    adapter: 'optimizely-rest-v1',
+    contractVersion: 'optimizely-read-v1',
+    projects,
+  });
+  const status = (projects = [shop]): RuntimeInstanceReadiness => ({
+    instanceId: OPTIMIZELY_ID,
+    teamId: TEAM,
+    kind: 'optimizely',
+    label: 'Optimizely (test)',
+    credentialVersion: 1,
+    state: 'ready',
+    detail: 'ready',
+    optimizely: {
+      tool: 'optimizely',
+      enabled: true,
+      ready: true,
+      status: 'ready',
+      detail: 'ready',
+      adapter: 'optimizely-rest-v1',
+      contractVersion: 'optimizely-read-v1',
+      projects: projects.map((p) => ({ ...p, environments: ['production'] })),
+      credentialFingerprint: '0123456789abcdef',
+      checkedAt: '2026-11-30T10:00:00.000Z',
+    },
+  });
+
+  it('qualifies the instance when the runtime serves the assigned projects', () => {
+    expect(verifyOptimizelyInstance(status(), tool(), TEAM).projects).toEqual([
+      { ...shop, environments: ['production'] },
+    ]);
+  });
+
+  it('refuses when the runtime serves other projects than the assignment', () => {
+    const app = { name: 'App', projectId: '1002' };
+    expect(() => verifyOptimizelyInstance(status([shop, app]), tool([shop]), TEAM)).toThrow(
+      /other Optimizely projects/,
     );
   });
 });

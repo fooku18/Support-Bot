@@ -12,6 +12,7 @@ import {
   verifyDatadogInstance,
   verifyCloudflareInstance,
   verifySlackInstance,
+  verifyOptimizelyInstance,
 } from '../../integrations/tools/tool-runtime-readiness.js';
 import {
   gitlabViaRuntime,
@@ -20,6 +21,7 @@ import {
   describeDatadogCatalog,
   cloudflareViaRuntime,
   slackViaRuntime,
+  optimizelyViaRuntime,
   webViaRuntime,
   type BrokerToolResult,
 } from '../../integrations/tools/runtime-client.js';
@@ -46,7 +48,10 @@ import {
   type NativeMessageClient,
 } from '../../integrations/slack/message-client.js';
 import { publicWebUrl, readWebPage, type WebReader } from '../../integrations/web/gemini-reader.js';
-import { DatafileReader, readOptimizely } from '../../integrations/optimizely/datafile.js';
+import {
+  resolveOptimizelyProject,
+  validateOptimizelyOperation,
+} from '../../integrations/optimizely/optimizely-operations.js';
 
 function webQuestion(value: unknown): string {
   const question = typeof value === 'string' ? value.trim() : '';
@@ -66,7 +71,6 @@ export function nativeReadServices(options: {
   /** Linked message reads; offered with an assigned, ready Slack instance. */
   messages?: NativeMessageClient;
 }): NativeAgentOptions['services'] {
-  const datafiles = new DatafileReader();
   return async (identity, signal) => {
     const config = await options.configuration();
     const current = coordinatorRunConfiguration(config, identity.teamId, identity.channelId);
@@ -81,16 +85,19 @@ export function nativeReadServices(options: {
     const { cli } = options;
     const find = (kind: EffectiveToolName) => profile.tools.find((t) => t.name === kind);
     const webFetch = options.web ? find('webFetch') : undefined;
-    const optimizely = find('optimizely');
     const at = find('atlassian'),
       dd = find('datadog'),
       cf = find('cloudflare'),
-      sl = find('slack');
+      sl = find('slack'),
+      op = find('optimizely');
     const gl = profile.gitlab;
     const leftOut: Array<{ tool: string; reason: string }> = [];
     const reason = (error: unknown) =>
       (error instanceof Error ? error.message : String(error)).slice(0, 200);
-    const assigned = [...(gl ? ['gitlab'] : []), ...[at, dd, cf, sl].flatMap((t) => t?.name ?? [])];
+    const assigned = [
+      ...(gl ? ['gitlab'] : []),
+      ...[at, dd, cf, sl, op].flatMap((t) => t?.name ?? []),
+    ];
     let readiness: CliRuntimeReadiness | undefined;
     if (cli && assigned.length > 0) {
       const runtime = await fetchCliRuntimeReadiness(cli.url, cli.token).catch(reason);
@@ -132,6 +139,10 @@ export function nativeReadServices(options: {
       'slack',
       sl && (() => verifySlackInstance(status(sl.instanceId), sl, identity.teamId)),
     );
+    const optimizely = await qualify(
+      'optimizely',
+      op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
+    );
     const limits = { timeoutMs: 30000, maxOutputBytes: 48000 };
     const ref = (instanceId: string | undefined) => {
       signal.throwIfAborted();
@@ -163,7 +174,7 @@ export function nativeReadServices(options: {
         ...(cloudflare ? ['cloudflare' as const] : []),
         ...(slack ? ['slack' as const] : []),
         ...(webFetch ? ['webFetch' as const] : []),
-        ...(optimizely?.datafiles?.length ? ['optimizely' as const] : []),
+        ...(optimizely ? ['optimizely' as const] : []),
       ]),
       catalog: {
         gitlab: !!gitlab,
@@ -171,12 +182,27 @@ export function nativeReadServices(options: {
         datadogTools: datadog?.tools,
         slackSearch: false,
         slackMessages: !!slack && !!options.messages,
+        optimizelyProjects: optimizely?.projects,
       },
       services: {
-        async optimizely(input) {
-          if (!optimizely?.datafiles?.length) return unavailable();
-          const result = await readOptimizely(datafiles, optimizely.datafiles, input.query, signal);
-          return { ok: true, ...result, operationId: 'native-optimizely' };
+        async optimizely(operation, args) {
+          if (!cli || !optimizely) return unavailable();
+          const validated = validateOptimizelyOperation(operation, args);
+          if (validated.kind !== 'search' || validated.query || validated.project !== undefined)
+            resolveOptimizelyProject(optimizely.projects, validated.project);
+          return reply(
+            await optimizelyViaRuntime(
+              {
+                ...ref(op?.instanceId),
+                operation: validated.kind,
+                operationArgs: validated,
+                binding: optimizely.binding,
+              },
+              cli.url,
+              cli.token,
+              signal,
+            ),
+          );
         },
         async webFetch(input) {
           if (!webFetch || !options.web) return unavailable();

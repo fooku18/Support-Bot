@@ -174,57 +174,71 @@ describe('Code Mode tool kind', () => {
 });
 
 describe('Optimizely tool kind', () => {
-  it('is a credential-free kind without a runtime probe that lists datafiles', () => {
-    expect(CREDENTIAL_KINDS).not.toContain('optimizely');
-    expect(CLI_RUNTIME_KINDS).not.toContain('optimizely');
+  it('is a credential kind of the cli-runtime with a fixed host that lists projects', () => {
+    expect(CREDENTIAL_KINDS).toContain('optimizely');
+    expect(CLI_RUNTIME_KINDS).toContain('optimizely');
     expect(MCP_KINDS).not.toContain('optimizely');
-    expect(kindNeedsProbe('optimizely')).toBe(false);
+    expect(kindNeedsProbe('optimizely')).toBe(true);
     expect(TOOL_KIND_CODES.optimizely).toBe('op');
-    const datafiles = [
-      { name: ' Shop ', sdkKey: 'AbCdEf0123456789' },
-      { name: 'Native app', sdkKey: 'ZyXwVu9876543210' },
+    const projects = [
+      { name: ' Shop ', projectId: '1001' },
+      { name: 'Native app', projectId: '1002' },
     ];
     expect(
-      validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { datafiles } }),
+      validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { projects } }),
     ).toEqual({
       kind: 'optimizely',
       label: 'Optimizely',
-      host: null,
+      host: 'api.optimizely.com',
       settings: {
-        datafiles: [
-          { name: 'Shop', sdkKey: 'AbCdEf0123456789' },
-          { name: 'Native app', sdkKey: 'ZyXwVu9876543210' },
+        projects: [
+          { name: 'Shop', projectId: '1001' },
+          { name: 'Native app', projectId: '1002' },
         ],
       },
     });
   });
 
-  it('refuses missing, malformed, duplicate and unknown datafile entries', () => {
+  it('refuses missing, malformed, duplicate and unknown project entries and other hosts', () => {
     const cases: Array<[unknown, RegExp]> = [
-      [undefined, /at least one datafile/],
-      [[], /at least one datafile/],
-      [[{ name: 'Shop', sdkKey: '../evil' }], /sdkKey must be an Optimizely SDK key/],
-      [[{ name: '', sdkKey: 'AbCdEf0123456789' }], /name must be 1 to 64/],
+      [undefined, /at least one project/],
+      [[], /at least one project/],
+      [[{ name: 'Shop', projectId: '../evil' }], /projectId must be an Optimizely project ID/],
+      [[{ name: '', projectId: '1001' }], /name must be 1 to 64/],
       [
         [
-          { name: 'A', sdkKey: 'AbCdEf0123456789' },
-          { name: 'B', sdkKey: 'AbCdEf0123456789' },
+          { name: 'A', projectId: '1001' },
+          { name: 'B', projectId: '1001' },
         ],
         /listed twice/,
       ],
-      [[{ name: 'A', sdkKey: 'AbCdEf0123456789', url: 'x' }], /unknown field/],
+      [
+        [
+          { name: 'Shop', projectId: '1001' },
+          { name: 'shop', projectId: '1002' },
+        ],
+        /listed twice/,
+      ],
+      [[{ name: 'A', projectId: '1001', url: 'x' }], /unknown field/],
     ];
-    for (const [datafiles, error] of cases)
+    for (const [projects, error] of cases)
       expect(() =>
-        validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { datafiles } }),
+        validateToolInstance({ kind: 'optimizely', label: 'Optimizely', settings: { projects } }),
       ).toThrow(error);
     expect(() =>
       validateToolInstance({
         kind: 'optimizely',
         label: 'Optimizely',
-        host: 'cdn.optimizely.com',
         settings: { datafiles: [{ name: 'A', sdkKey: 'AbCdEf0123456789' }] },
       }),
-    ).toThrow('a optimizely instance takes no host');
+    ).toThrow('unknown field settings.datafiles');
+    expect(() =>
+      validateToolInstance({
+        kind: 'optimizely',
+        label: 'Optimizely',
+        host: 'cdn.optimizely.com',
+        settings: { projects: [{ name: 'A', projectId: '1001' }] },
+      }),
+    ).toThrow('host must be api.optimizely.com');
   });
 });

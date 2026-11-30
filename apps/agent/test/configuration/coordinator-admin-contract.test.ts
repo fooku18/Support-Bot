@@ -33,7 +33,7 @@ function fixture(version = 7, status: 'whitelisted' | 'disabled' = 'whitelisted'
           : kind === 'cloudflare'
             ? { accountId: 'a'.repeat(32), zones: ['fixture.example.test'] }
             : kind === 'optimizely'
-              ? { datafiles: [{ name: 'Shop', sdkKey: 'AbCdEf0123456789' }] }
+              ? { projects: [{ name: 'Shop', projectId: '1001' }] }
               : {},
     hasCredential: true,
     credentialVersion: 1,
@@ -80,7 +80,7 @@ it.each([
   ['datadog', 'denyTools'],
   ['cloudflare', 'accountId'],
   ['cloudflare', 'zones'],
-  ['optimizely', 'datafiles'],
+  ['optimizely', 'projects'],
 ])('refuses omitted %s.%s even with a valid recomputed hash', (kind, field) => {
   const source = fixture();
   Reflect.deleteProperty(

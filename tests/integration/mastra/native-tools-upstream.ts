@@ -23,6 +23,8 @@ export const DATADOG_SITE = 'datadoghq.eu';
 export const SLACK_BOT_USER = 'UBOTTOOLS';
 export const SLACK_FIXTURE_USER = 'U0FIXTURE1';
 export const CLOUDFLARE_ZONE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+export const OPTIMIZELY_PROJECT_ID = '1001';
+export const OPTIMIZELY_FLAG = 'tools_flag';
 /** The GitLab fixture project and the branch and file its reads name. */
 export const GITLAB_PROJECT = 'fixture/project';
 export const GITLAB_RELEASE_BRANCH = 'release/2026.11';
@@ -47,6 +49,7 @@ export interface ToolCredentials {
   datadog: string;
   cloudflare: string;
   slack: string;
+  optimizely: string;
 }
 
 /** The host (and, for Atlassian, the path prefix) each credential belongs to. */
@@ -59,6 +62,7 @@ export const CREDENTIAL_OWNERS: Record<keyof ToolCredentials, { host: string; pa
   datadog: { host: `mcp.${DATADOG_SITE}` },
   cloudflare: { host: 'api.cloudflare.com' },
   slack: { host: 'slack.com' },
+  optimizely: { host: 'api.optimizely.com' },
 };
 
 /** Every encoding a credential may travel or leak in (raw, base64, Basic `email:token`). */
@@ -314,6 +318,42 @@ async function answer(
         result: { id: 'tools-fixture-token', status: 'active' },
       });
     return send(res, 404, { success: false, errors: [{ code: 7003, message: 'not found' }] });
+  }
+  if (host === 'api.optimizely.com') {
+    if (method !== 'GET') return send(res, 405, { message: 'read-only fixture' });
+    const flag = `/flags/v1/projects/${OPTIMIZELY_PROJECT_ID}/flags/${OPTIMIZELY_FLAG}`;
+    if (path === `/flags/v1/projects/${OPTIMIZELY_PROJECT_ID}/environments`)
+      return send(res, 200, { items: [{ key: 'production', archived: false }] });
+    if (path === flag)
+      return send(res, 200, {
+        id: 501,
+        key: OPTIMIZELY_FLAG,
+        name: 'TOOLS_FACT_optimizely flag',
+        archived: false,
+        variable_definitions: {},
+        environments: { production: { enabled: true, status: 'running', rules_detail: [] } },
+      });
+    if (path === `${flag}/environments/production/ruleset`)
+      return send(res, 200, {
+        id: 9001,
+        enabled: true,
+        rule_priorities: ['everyone'],
+        rules: {
+          everyone: {
+            key: 'everyone',
+            type: 'targeted_delivery',
+            status: 'running',
+            enabled: true,
+            audience_conditions: [],
+            audience_ids: [],
+            percentage_included: 10000,
+            variations: { on: { key: 'on', percentage_included: 10000 } },
+          },
+        },
+      });
+    if (path === `${flag}/variations`)
+      return send(res, 200, { items: [{ key: 'on', name: 'On', enabled: true, variables: {} }] });
+    return send(res, 404, { message: 'not found' });
   }
   if (host === 'slack.com' && method === 'GET') {
     if (path === '/api/auth.test')
