@@ -1492,6 +1492,37 @@ describe('admin app', () => {
       }
     });
 
+    it('logs the route and cause code of an internal error, never its message', async () => {
+      const logs: string[] = [];
+      const broken = Object.create(store) as AdminStore;
+      broken.listInstallations = () =>
+        Promise.reject(
+          new Error('secret detail', {
+            cause: Object.assign(new Error('socket detail'), { code: 'ECONNRESET' }),
+          }),
+        );
+      const started = await listen(
+        createApp({
+          config,
+          store: broken,
+          slack: new SlackApi({ apiUrl: slack.url }),
+          log: (line: string) => logs.push(line),
+        }),
+      );
+      try {
+        const response = await fetch(`${started.url}/api/installations`, {
+          headers: { 'x-forwarded-proto': 'https', authorization: `Bearer ${apiToken}` },
+        });
+        expect(response.status).toBe(500);
+        expect(logs).toContain(
+          'request failed path=/api/installations reason=Error cause=Error:ECONNRESET',
+        );
+        expect(logs.join('\n')).not.toContain('detail');
+      } finally {
+        await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      }
+    });
+
     it('saves answer new threads through the channel API and refuses non-boolean values', async () => {
       const replies = async (body: Record<string, unknown>): Promise<Response> =>
         await api('/installations/T0TEAM1/channels/C0GENERAL/replies', 'PUT', {

@@ -38,6 +38,40 @@ it('logs the route and error class of an unexpected failure, never its message',
   expect(errors).toEqual(['native ingress failed route=/agents/thread reason=TypeError']);
 });
 
+it('logs the failing readiness stage and the cause code, never a message', async () => {
+  const errors: string[] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      operations: async () => ({}),
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    readiness: async () => {
+      throw Object.assign(
+        new Error('readiness failed', {
+          cause: Object.assign(new Error('current admin configuration unavailable'), {
+            code: 'CONFIG_TIMEOUT',
+          }),
+        }),
+        { name: 'ReadinessError', stage: 'readiness-configuration' },
+      );
+    },
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: (m) => errors.push(m) },
+  });
+  servers.push(app);
+  await app.ready;
+  const response = await fetch(`http://127.0.0.1:${app.port}/readyz`, {
+    headers: { authorization: 'Bearer synthetic' },
+  });
+  expect(response.status).toBe(503);
+  expect(errors).toEqual([
+    'native ingress failed route=/readyz reason=stage=readiness-configuration ReadinessError cause=Error:CONFIG_TIMEOUT',
+  ]);
+});
+
 it('answers a malformed body with 400 invalid_body', async () => {
   const { post, errors } = await serve(async () => ({}));
   const response = await post('{"runId":');

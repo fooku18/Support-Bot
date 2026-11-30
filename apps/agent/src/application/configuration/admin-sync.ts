@@ -1,8 +1,13 @@
+import { failureCode } from '../agent-support.js';
 import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
 
 export type ConfigSyncResult =
   | { status: 'applied' | 'unchanged'; version: number; adminHash: string }
-  | { status: 'unavailable'; reason: 'fetch' | 'response' | 'document' | 'apply' };
+  | {
+      status: 'unavailable';
+      reason: 'fetch' | 'timeout' | 'response' | 'document' | 'apply';
+      code?: string;
+    };
 
 /** Trusted maintenance-side transport. The sink must acknowledge the validated
  * document's durable configuration commit. This transport
@@ -47,16 +52,17 @@ export function createAdminConfigSync(options: {
         },
         signal,
       });
-    } catch {
-      return { status: 'unavailable', reason: 'fetch' };
+    } catch (error) {
+      const code = failureCode(error);
+      return { status: 'unavailable', reason: code === 'TIMEOUT' ? 'timeout' : 'fetch', code };
     }
     if (response.status === 304)
       return accepted
         ? { status: 'unchanged', ...accepted }
-        : { status: 'unavailable', reason: 'response' };
+        : { status: 'unavailable', reason: 'response', code: 'HTTP_304' };
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => {});
-      return { status: 'unavailable', reason: 'response' };
+      return { status: 'unavailable', reason: 'response', code: `HTTP_${response.status}` };
     }
     let document: CoordinatorAdminDocument;
     try {
