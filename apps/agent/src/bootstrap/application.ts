@@ -96,7 +96,7 @@ export async function startNativeAnswerProcess(
     })());
   let stage = 'storage';
   try {
-    await awaitNativeMigrations(pool, 300_000, (line) => log.info(line));
+    await awaitNativeMigrations(pool, 90_000, (line) => log.info(line));
     await checkNativeStorage(pool);
     telemetry = telemetryPool(env, settings.telemetry);
     if (telemetry) await checkTelemetryStorage(telemetry);

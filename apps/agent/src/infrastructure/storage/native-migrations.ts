@@ -14,7 +14,9 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
   {
     name: '0001-baseline',
     up: (client) =>
-      client.query(`
+      client
+        .query(
+          `
         CREATE TABLE IF NOT EXISTS native_agents.tasks (task_key text PRIMARY KEY, owner uuid NOT NULL);
         CREATE TABLE IF NOT EXISTS native_agents.requests (
           run_id uuid PRIMARY KEY, task_key text NOT NULL, event_id text NOT NULL,
@@ -28,13 +30,43 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
         CREATE TABLE IF NOT EXISTS native_agents.deliveries (
           run_id uuid PRIMARY KEY REFERENCES native_agents.requests,
           operation_id uuid NOT NULL UNIQUE, text text NOT NULL, sha256 text NOT NULL,
-          bytes integer NOT NULL, outcome text NOT NULL, slack_ts text);`),
+          bytes integer NOT NULL, outcome text NOT NULL, slack_ts text);`,
+        )
+        .then(() => requireColumns(client)),
   },
   {
     name: '0002-drop-exports',
     up: (client) => client.query('DROP TABLE IF EXISTS native_agents.exports'),
   },
 ];
+
+const BASELINE_COLUMNS: Record<string, string[]> = {
+  tasks: ['task_key', 'owner'],
+  requests: [
+    'run_id',
+    'task_key',
+    'event_id',
+    'owner',
+    'accepted',
+    'execution_policy_hash',
+    'input_receipts',
+  ],
+  actions: ['run_id', 'action', 'actor', 'answer_hash', 'created_at'],
+  deliveries: ['run_id', 'operation_id', 'text', 'sha256', 'bytes', 'outcome', 'slack_ts'],
+};
+
+async function requireColumns(client: PoolClient): Promise<void> {
+  const { rows } = await client.query<{ table_name: string; column_name: string }>(
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'native_agents'",
+  );
+  for (const [table, columns] of Object.entries(BASELINE_COLUMNS)) {
+    const missing = columns.filter(
+      (column) => !rows.some((row) => row.table_name === table && row.column_name === column),
+    );
+    if (missing.length)
+      throw new Error(`native_agents.${table} lacks ${missing.join(', ')}; restore or repair it`);
+  }
+}
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);
 
@@ -94,8 +126,18 @@ export async function migrateNative(pool: Pool): Promise<string[]> {
 }
 
 export async function pendingNativeMigrations(pool: Pool): Promise<string[]> {
-  return migrationStatus('native', KNOWN, await appliedOrNone(() => appliedMigrations(pool)))
-    .pending;
+  const { pending } = migrationStatus(
+    'native',
+    KNOWN,
+    await appliedOrNone(() => appliedMigrations(pool)),
+  );
+  if (pending.length) return pending;
+  const { rows } = await pool.query<{ missing: number }>(
+    `SELECT count(*)::int AS missing FROM pg_class c
+     WHERE c.relnamespace = 'native_agents'::regnamespace AND c.relkind = 'r'
+       AND NOT has_table_privilege(c.oid, 'SELECT')`,
+  );
+  return rows[0]?.missing ? ['runtime grants'] : [];
 }
 
 export function awaitNativeMigrations(

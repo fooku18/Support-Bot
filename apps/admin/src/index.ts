@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const config = loadConfig((name) => process.env[name]);
   configureOutbound(config.egressProxyUrl);
   const store = await AdminStore.open(config.database, config.storeKey, {
-    schemaWaitMs: 300_000,
+    schemaWaitMs: 90_000,
   });
   const feed = new LiveFeed();
   const slack = new SlackApi({ apiUrl: config.slackApiUrl });

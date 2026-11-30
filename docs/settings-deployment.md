@@ -78,8 +78,8 @@ node apps/admin/dist/cli.js provision-postgres
 
 The command applies the release's pending [migrations](database-migrations.md)
 and can be rerun. Run it with every new image: back up the database first when
-the release adds migrations. The settings process waits up to 5 minutes for
-the migrations of its image, then exits. Apply the following grants as the
+the release adds migrations. The settings process waits up to 90 seconds for
+the migrations of its image and the runtime grants, then exits. Apply the following grants as the
 owner after each run, substituting your runtime role for `settings_runtime`.
 
 ```sql

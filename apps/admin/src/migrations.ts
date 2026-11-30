@@ -325,6 +325,24 @@ function status(applied: string[]): { pending: string[]; ahead: string[] } {
   }
 }
 
+async function missingRuntimeGrants(database: SettingsDatabase): Promise<boolean> {
+  if (database.backend !== 'postgres') return false;
+  const row = (
+    await database.query(
+      `SELECT count(*) AS missing FROM pg_class c
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+         AND NOT has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE')`,
+    )
+  ).rows[0];
+  return Number(row?.missing) > 0;
+}
+
+async function pendingSettings(database: SettingsDatabase): Promise<string[]> {
+  const { pending } = status(await appliedOrNone(() => appliedMigrations(database)));
+  if (pending.length) return pending;
+  return (await missingRuntimeGrants(database)) ? ['runtime grants'] : [];
+}
+
 export async function migrateSettings(database: SettingsDatabase): Promise<string[]> {
   const { Umzug } = await import('umzug');
   const integer = database.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
@@ -335,6 +353,7 @@ export async function migrateSettings(database: SettingsDatabase): Promise<strin
   );
   const { ahead } = status(await appliedMigrations(database));
   if (ahead.length) console.log(`settings store ahead of this image: ${ahead.join(', ')}`);
+  const applied: string[] = [];
   const umzug = new Umzug({
     migrations: SETTINGS_MIGRATIONS.map((migration) => ({
       name: migration.name,
@@ -347,6 +366,7 @@ export async function migrateSettings(database: SettingsDatabase): Promise<strin
             migration.name,
             Date.now(),
           );
+          applied.push(migration.name);
         }),
     })),
     storage: {
@@ -358,7 +378,7 @@ export async function migrateSettings(database: SettingsDatabase): Promise<strin
     },
     logger: undefined,
   });
-  const applied = (await umzug.up()).map((migration) => migration.name);
+  await umzug.up();
   if (applied.length) console.log(`settings migrations applied: ${applied.join(', ')}`);
   return applied;
 }
@@ -366,12 +386,12 @@ export async function migrateSettings(database: SettingsDatabase): Promise<strin
 export function awaitSettingsMigrations(database: SettingsDatabase, waitMs: number): Promise<void> {
   return awaitMigrations(
     'settings',
-    async () => status(await appliedOrNone(() => appliedMigrations(database))).pending,
+    () => pendingSettings(database),
     waitMs,
     (line) => console.log(line),
     (pending) =>
       new ConfigError(
-        `Settings schema lacks migrations ${pending.join(', ')}. Run provision-postgres and grant the settings runtime access to its tables.`,
+        `Settings store not ready: ${pending.join(', ')}. Run provision-postgres and grant the settings runtime access to its tables.`,
       ),
   );
 }

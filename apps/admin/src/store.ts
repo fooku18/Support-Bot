@@ -521,13 +521,13 @@ export class AdminStore {
             `${TOOL_INSTANCE_SELECT} WHERE t.team_id = ? ORDER BY t.kind, t.label, t.id`,
             teamId,
           );
-    return rows.map(toolInstanceFromRow);
+    return rows.filter((row) => isToolKind(row.kind)).map(toolInstanceFromRow);
   }
 
   async toolInstance(id: string): Promise<ToolInstance | null> {
     if (!TOOL_INSTANCE_ID.test(id)) return null;
     const row = await this.get(`${TOOL_INSTANCE_SELECT} WHERE t.id = ?`, id);
-    return row === undefined ? null : toolInstanceFromRow(row);
+    return row === undefined || !isToolKind(row.kind) ? null : toolInstanceFromRow(row);
   }
 
   async listToolStatuses(): Promise<ToolStatus[]> {
@@ -555,12 +555,14 @@ export class AdminStore {
               teamId,
               channelId,
             );
-    return rows.map((row) => ({
-      teamId: String(row.team_id),
-      channelId: String(row.channel_id),
-      kind: String(row.kind) as ToolKind,
-      instanceId: String(row.instance_id),
-    }));
+    return rows
+      .filter((row) => isToolKind(row.kind))
+      .map((row) => ({
+        teamId: String(row.team_id),
+        channelId: String(row.channel_id),
+        kind: String(row.kind) as ToolKind,
+        instanceId: String(row.instance_id),
+      }));
   }
 
   async createToolInstance(
@@ -1252,7 +1254,7 @@ export class AdminStore {
   async toolSecret(id: string): Promise<{ credential: string; credentialVersion: number } | null> {
     if (!TOOL_INSTANCE_ID.test(id)) return null;
     const row = await this.get(`${TOOL_INSTANCE_SELECT} WHERE t.id = ?`, id);
-    if (row === undefined || row.status !== 'enabled') return null;
+    if (row === undefined || row.status !== 'enabled' || !isToolKind(row.kind)) return null;
     // A Slack instance reads its workspace's bot token (never a stored credential).
     if (row.kind === 'slack') {
       const instance = toolInstanceFromRow(row);

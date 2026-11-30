@@ -206,7 +206,7 @@ runtime roles get `SELECT` only.
 `CREATE … IF NOT EXISTS`, so an existing store adopts it with no change: the
 runner creates `schema_migrations`, runs `0001` (a no-op on staging) and
 records it. For the native store, `0001` adopts a store sealed
-`coding-application@2` after checking its four tables; fresh `provision`
+`coding-application@2` after checking the columns of its four tables; fresh `provision`
 creates the baseline and then applies the rest. The seal stays as the store's
 identity marker and is no longer bumped; the version lives in
 `schema_migrations`.
@@ -217,14 +217,21 @@ Mastra's; our list never touches `framework` or `native_observability`.
 
 **Runtime gate.** Each image knows the last migration ID of its list.
 
-- The admin on PostgreSQL replaces the `provider_requests` probe: it waits
-  until `schema_migrations` holds every known ID (poll every 2 s, up to 5 min,
-  then exit with "run provision-postgres"). This also ends the restart loop of
-  lumi B112.
-- `checkNativeStorage` replaces the seal-version comparison with the same
-  check. At start the agent waits like the admin; in readiness a store that is
-  behind fails `readiness-storage`.
-- A store ahead of the image (rollback) passes.
+- The admin service on PostgreSQL replaces the `provider_requests` probe:
+  it waits until `schema_migrations` holds every known ID and the runtime may
+  use every table (poll every 2 s, up to 90 s, then exit with "run
+  provision-postgres"). 90 s stays inside the liveness budget of the
+  Deployment (about 100 s), so a slow bootstrap Job costs at most one restart
+  instead of the restart loop of lumi B112. `admin-cli` commands check once
+  and refuse a store that is behind.
+- `checkNativeStorage` checks the same for the native store (migrations, and
+  `SELECT` on every `native_agents` table) and drops the seal-independent
+  column probes. At start the agent waits like the admin; in readiness a
+  store that is behind fails `readiness-storage`. Grants are applied after the
+  migrations commit, so the gate waits for both.
+- A store ahead of the image (rollback) passes. Tool instances and
+  assignments of a kind the image does not know (added by a later image) are
+  ignored when listing and compiling, not deleted.
 
 **Expand and contract.** Because a rollback runs older code on a newer
 schema, a release only adds: new tables, new nullable or defaulted columns,

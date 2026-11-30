@@ -9,10 +9,13 @@ import {
 
 const names = NATIVE_MIGRATIONS.map((migration) => migration.name);
 
+let grantsMissing = 0;
+
 function storeWith(...states: Array<string[] | { code: string }>) {
   const calls: string[] = [];
   const pool = {
     query: async (sql: string) => {
+      if (sql.includes('has_table_privilege')) return { rows: [{ missing: grantsMissing }] };
       calls.push(sql);
       const state = states.length > 1 ? states.shift()! : states[0]!;
       if (!Array.isArray(state)) throw Object.assign(new Error('refused'), state);
@@ -41,6 +44,16 @@ describe('native migrations', () => {
     await expect(pendingNativeMigrations(storeWith(names.slice(1)).pool)).rejects.toThrow(
       'native migrations out of order',
     );
+  });
+
+  it('stays pending until the runtime may read every application table', async () => {
+    grantsMissing = 1;
+    try {
+      expect(await pendingNativeMigrations(storeWith(names).pool)).toEqual(['runtime grants']);
+    } finally {
+      grantsMissing = 0;
+    }
+    expect(await pendingNativeMigrations(storeWith(names).pool)).toEqual([]);
   });
 
   it('waits until the maintenance run has applied every migration', async () => {

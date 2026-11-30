@@ -150,6 +150,30 @@ describe('settings migrations', () => {
     }
   });
 
+  it('ignores, without deleting, tool kinds a later image added', async () => {
+    const target = file();
+    await (await AdminStore.open({ path: target }, KEY)).close();
+    const db = new DatabaseSync(target);
+    db.exec(`INSERT INTO tool_instances (id, team_id, kind, label, host, settings_json,
+        credential_enc, credential_ver, status, created_at, updated_at)
+        VALUES ('ti_00000000000000ff', 'T1', 'laterKind', 'Later', NULL, '{}', NULL, 0, 'enabled', 1, 1);
+      INSERT INTO channel_tools VALUES ('T1', 'C1', 'laterKind', 'ti_00000000000000ff', 1);
+      INSERT INTO schema_migrations VALUES ('9999-from-a-later-image', 1);`);
+    db.close();
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await store.listToolInstances('T1')).toEqual([]);
+      expect(await store.listChannelTools('T1')).toEqual([]);
+      expect(await store.toolInstance('ti_00000000000000ff')).toBeNull();
+      expect(JSON.stringify(await store.currentDocument())).not.toContain('laterKind');
+      expect(await store.all("SELECT id FROM tool_instances WHERE kind = 'laterKind'")).toEqual([
+        { id: 'ti_00000000000000ff' },
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
+
   it('opens a store ahead of the image and refuses one with a gap', async () => {
     const ahead = file();
     await (await AdminStore.open({ path: ahead }, KEY)).close();

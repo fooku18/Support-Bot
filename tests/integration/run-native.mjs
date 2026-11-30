@@ -279,6 +279,9 @@ async function inProcessSuite() {
       CREATE TABLE native_agents.exports (id text PRIMARY KEY,
         run_id uuid NOT NULL REFERENCES native_agents.requests);
       GRANT SELECT ON native_agents.exports TO native_answer`);
+    sql('ALTER TABLE native_agents.deliveries RENAME COLUMN outcome TO outcome_old');
+    assert.equal(upgrade().status, 1, 'refuse to adopt a store whose tables lack baseline columns');
+    sql('ALTER TABLE native_agents.deliveries RENAME COLUMN outcome_old TO outcome');
     sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
     sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
     const upgraded = upgrade();
@@ -1138,15 +1141,15 @@ async function toolsSuite() {
   if (post.some((t) => t.status !== 'pass')) throw new Error('tools post-checks failed');
 }
 
-// --- settings: the admin's PostgreSQL store, from the owner and runtime roles -
-
 async function settingsSuite() {
   const password = randomBytes(32).toString('hex');
   const owner = randomBytes(32).toString('hex');
   const runtime = randomBytes(32).toString('hex');
   const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
-  psql('postgres', `CREATE ROLE settings_test_owner LOGIN PASSWORD '${owner}'`);
-  psql('postgres', `CREATE ROLE settings_test_runtime LOGIN PASSWORD '${runtime}'`);
+  run('docker', ['exec', '-i', `${prefix}-pg`, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
+    input: `CREATE ROLE settings_test_owner LOGIN PASSWORD '${owner}';
+      CREATE ROLE settings_test_runtime LOGIN PASSWORD '${runtime}';`,
+  });
   psql('postgres', 'CREATE DATABASE support_agent_settings_test OWNER settings_test_owner');
   psql('support_agent_settings_test', 'REVOKE CREATE ON SCHEMA public FROM PUBLIC');
   const url = (user, secret) =>
