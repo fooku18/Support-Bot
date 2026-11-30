@@ -31,6 +31,19 @@ describe('settings database configuration', () => {
   });
 });
 
+describe('secret read token', () => {
+  it('is optional, at least 32 characters and differs from the internal token', () => {
+    const load = (value: string | undefined) =>
+      loadConfig((name) => (name === 'ADMIN_SECRET_TOKEN' ? value : settings[name])).secretToken;
+    expect(load(undefined)).toBeNull();
+    expect(load('  ')).toBeNull();
+    expect(load(` ${'s'.repeat(32)} `)).toBe('s'.repeat(32));
+    expect(() => load('short')).toThrow(/ADMIN_SECRET_TOKEN/);
+    expect(() => load('placeholder')).toThrow(/ADMIN_SECRET_TOKEN/);
+    expect(() => load('i'.repeat(32))).toThrow(/differ from ADMIN_INTERNAL_TOKEN/);
+  });
+});
+
 describe('optional Mastra Studio navigation', () => {
   it('keeps empty/default configuration', () => {
     for (const value of [undefined, '', '  ']) {

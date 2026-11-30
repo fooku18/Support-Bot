@@ -1325,6 +1325,7 @@ export async function startCliRuntimeServer(): Promise<void> {
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
+    secretToken: (process.env.ADMIN_SECRET_TOKEN ?? '').trim() || undefined,
     caller: 'cli-runtime',
     kinds: [...CLI_RUNTIME_KINDS],
     log: (line) => console.log(line),

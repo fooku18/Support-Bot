@@ -47,6 +47,8 @@ export interface AdminEndpoint {
   adminUrl: string;
   adminToken: string;
   caller: ToolInstanceCaller;
+  /** ADMIN_SECRET_TOKEN, sent only on secret reads. */
+  secretToken?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -80,7 +82,13 @@ export async function fetchToolSecret(
   try {
     response = await (endpoint.fetchImpl ?? fetch)(
       `${base(endpoint)}/internal/tool-instances/${instanceId}/secret`,
-      { headers: headers(endpoint), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      {
+        headers: {
+          ...headers(endpoint),
+          ...(endpoint.secretToken ? { 'x-support-agent-secret-token': endpoint.secretToken } : {}),
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
     );
   } catch (err) {
     throw new ToolInstanceError(

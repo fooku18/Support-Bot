@@ -100,9 +100,10 @@ const BOT_ID = /^B[A-Z0-9]{1,31}$/;
 /**
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
- * caller, not an isolation boundary: each process reads only the kinds it
- * serves (the runner: GitLab, for git transport). A Slack instance's
- * credential is its workspace's bot token.
+ * caller: each process reads only the kinds it serves (the runner: GitLab,
+ * for git transport). The isolation boundary is ADMIN_SECRET_TOKEN, which
+ * only the cli-runtime holds. A Slack instance's credential is its
+ * workspace's bot token.
  */
 const SECRET_KINDS_BY_CALLER: Record<string, readonly string[]> = {
   runner: ['gitlab'],
@@ -708,6 +709,8 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && secret !== null) {
       const id = secret[1] as string;
       const caller = String(req.headers['x-support-agent-caller'] ?? '');
+      const presented = String(req.headers['x-support-agent-secret-token'] ?? '');
+      const secretTokenOk = config.secretToken === null || safeEqual(presented, config.secretToken);
       const result = await store.transaction(async () => {
         const instance = TOOL_INSTANCE_ID.test(id) ? await store.toolInstance(id) : null;
         const workspace = instance === null ? null : await store.installation(instance.teamId);
@@ -720,8 +723,11 @@ export function createApp(deps: AppDeps): AdminApp {
             404,
             instance?.kind === 'slack' ? 'no whitelisted installation' : 'no usable credential',
           );
-        if (!(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
-          await store.audit('internal', 'tool.secret.refused', id, { caller: caller.slice(0, 32) });
+        if (!secretTokenOk || !(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
+          await store.audit('internal', 'tool.secret.refused', id, {
+            caller: caller.slice(0, 32),
+            ...(secretTokenOk ? {} : { secretToken: presented === '' ? 'missing' : 'wrong' }),
+          });
           return null;
         }
         await store.audit(caller, 'tool.secret.read', id, {
