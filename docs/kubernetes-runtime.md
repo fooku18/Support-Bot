@@ -2,12 +2,20 @@
 
 GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/support-bot`, together with the [coding sandbox image](sandbox.md#the-sandbox-image) `ghcr.io/fooku18/support-bot-sandbox`. A push to `main` that changes either image's build inputs or the publish checks triggers the workflow. For an on-demand publish, select **Actions → Publish runtime image → Run workflow** and choose the ref to publish; a run on any ref other than `main` publishes only `sha-<full-commit>` tags. There are no release tags.
 
-The workflow qualifies both images before it publishes either: the runtime smoke test and the sandbox contract test under runc and gVisor. It publishes both or neither. Both carry the same `sha-<full-commit>` tag and the same `org.opencontainers.image.revision` label; `main` moves on both only after both `sha-` tags are pushed and verified. An image already published for the commit is reused, each image on its own. Pin the two images by digest to builds of the same commit: the job summary lists both pinned references (`image@sha256:…`). The runtime image reports its commit to `sandbox-check` as `SUPPORT_AGENT_REVISION`.
+The workflow qualifies both images before it publishes either: the runtime smoke test and the sandbox contract test under runc and gVisor. It publishes both or neither. Both carry the same `sha-<full-commit>` tag and the same `org.opencontainers.image.revision` label. An image already published for the commit is reused, each image on its own. Pin the two images by digest to builds of the same commit: the publish job's summary lists both pinned references (`image@sha256:…`). The runtime image reports its commit to `sandbox-check` as `SUPPORT_AGENT_REVISION`.
 
-After a successful run, copy the `FROM` line from the job summary into your downstream deployment Dockerfile if you build a wrapper image (or let Renovate track the tag and update the pinned digest automatically). The digest pins the exact single-platform manifest that passed the runtime smoke test.
+On `main`, a separate promote job then moves both `main` tags to the pair the publish job pushed and verified:
+
+- **Serialized:** every `main` promotion shares one concurrency group. A promotion waits for the running one and never cancels it. GitHub keeps one waiting job per group, so a newer promotion replaces a waiting older one and `main` goes straight to the newer commit. The replaced run's `sha-` pair stays published.
+- **Forward only:** the job reads the revision label behind each `main` tag. It moves both tags only when the commit is that revision or descends from it (`git merge-base --is-ancestor`). If either tag already holds a newer commit, it moves neither and says so in its summary.
+- **Checked:** each move is retried up to three times. Afterwards, both `main` tags must hold the verified digests with the same revision label.
+
+GHCR cannot update two repositories in one write. If the second move still fails, the two `main` tags hold different commits until the next `main` promotion. The job then fails and its summary names what each `main` tag holds and the consistent `sha-` pair. That residual is why consumers pin by digest and never deploy the `main` tags: a `sha-` pair is always consistent.
+
+After a successful run, copy the `FROM` line from the publish job's summary into your downstream deployment Dockerfile if you build a wrapper image. The digest pins the exact single-platform manifest that passed the runtime smoke test.
 
 ```dockerfile
-FROM ghcr.io/fooku18/support-bot:1.2.3@sha256:<digest>
+FROM ghcr.io/fooku18/support-bot:sha-<full-commit>@sha256:<digest>
 ```
 
 Each package publishes a `sha-<full-commit>` tag on every build and a `main` tag for default-branch publishes; there are no release or `latest` tags. For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.

@@ -2,7 +2,8 @@ name: Publish runtime image
 
 # Builds, qualifies and publishes the runtime image and the sandbox image as
 # a pair: both or neither, with the same sha-<commit> tag and revision label.
-# A branch dispatch publishes only sha- tags; main pushes also move `main`.
+# A branch dispatch publishes only sha- tags; on main, the promote job then
+# moves both `main` tags, forward only and one commit at a time.
 on:
   push:
     branches: [main]
@@ -37,9 +38,13 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # One build per commit at a time, so two runs never push the same sha- tag.
     concurrency:
       group: publish-runtime-${{ github.sha }}
       cancel-in-progress: false
+    outputs:
+      runtime-digest: ${{ steps.publish.outputs.runtime-digest }}
+      sandbox-digest: ${{ steps.publish.outputs.sandbox-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,9 +68,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
-          tags: |
-            type=sha,format=long
-            type=raw,value=main,enable={{is_default_branch}}
+          tags: type=sha,format=long
           labels: |
             org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
             org.opencontainers.image.revision=${{ github.sha }}
@@ -78,9 +81,7 @@ jobs:
         with:
           images: ${{ env.SANDBOX_IMAGE }}
           flavor: latest=false
-          tags: |
-            type=sha,format=long
-            type=raw,value=main,enable={{is_default_branch}}
+          tags: type=sha,format=long
           labels: |
             org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
             org.opencontainers.image.revision=${{ github.sha }}
@@ -168,10 +169,53 @@ jobs:
           format: table
 
       - name: Publish both qualified manifests
+        id: publish
         env:
           PUBLISH_IMAGES: >-
-            [{"key": "runtime", "image": "${{ env.IMAGE }}", "tags": ${{ toJSON(steps.meta.outputs.tags) }},
+            [{"key": "runtime", "image": "${{ env.IMAGE }}",
               "existing": "${{ steps.lookup.outputs.runtime-digest }}"},
-             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}", "tags": ${{ toJSON(steps.sandbox-meta.outputs.tags) }},
+             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}",
               "existing": "${{ steps.lookup.outputs.sandbox-digest }}"}]
         run: node scripts/publish-images.mjs publish
+
+  # Moves both `main` tags to the pair the publish job verified. One group for
+  # every main run: promotions queue and never cancel a running one, so the
+  # tags move one commit at a time, and the script moves them forward only.
+  # GitHub keeps one pending job per group: a newer promotion replaces a
+  # waiting older one, and main goes straight to the newer commit. The
+  # replaced run's sha- pair stays published.
+  promote:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-runtime-main
+      cancel-in-progress: false
+    steps:
+      # Full history: the forward-only check runs git merge-base against the
+      # commit each main tag holds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move both main tags forward
+        env:
+          PUBLISH_IMAGES: >-
+            [{"key": "runtime", "image": "${{ env.IMAGE }}",
+              "digest": "${{ needs.publish.outputs.runtime-digest }}"},
+             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}",
+              "digest": "${{ needs.publish.outputs.sandbox-digest }}"}]
+        run: node scripts/publish-images.mjs promote
