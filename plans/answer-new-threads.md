@@ -56,12 +56,21 @@ never started stay quiet.
 - [x] Adapter: top-level message intake, silent refusals, sender channel list
 - [x] Live harness: sender channel list
 - [x] Docs: channel commands, thread replies, live-test setup
-- [ ] Live check in a dedicated test channel
+- [x] Live check on the test instance
+- [ ] Live check in production after deployment
 
 ## Verification
 
-- Deterministic: T0 to T2 and T3 on the PR revision (see the PR).
-- Live: pending.
+- Deterministic (`2babf05`): T0 green; T1 69 files / 640 tests and T2 pass
+  in the Linux container; T3 `application` passed (82 records). T4 stub
+  suite 8 of 9; the failure is `stub-cancel-control-stops-a-held-run`
+  (`expected_answer_fact_missing`), which fails on every revision of the
+  test instance since 2026-11-27 and does not touch this change.
+- Test instance (`2babf05`, 2026-11-30, model stub): with the setting on, two
+  unmentioned top-level messages of the trusted test sender each got the
+  stub answer in their thread within 4 s. With the setting off, a third got
+  no reply within 60 s. The stored test sender had to be saved again in the
+  `channelIds` shape before the agent accepted the configuration.
 
 ## Rollout
 
