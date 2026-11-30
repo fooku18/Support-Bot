@@ -37,7 +37,6 @@ export interface AuthorizationRole {
 export interface AuthorizationBinding {
   workspace: string;
   channels: string[];
-  users: string[];
   roles: string[];
 }
 
@@ -54,7 +53,6 @@ export interface AuthorizationPolicy {
 export interface AuthorizationRequest {
   workspace: string;
   channel: string;
-  user: string;
   action: AuthorizationAction;
   resourceType?: AuthorizationResourceType;
   resourceId?: string;
@@ -212,7 +210,7 @@ export function parseAuthorizationPolicy(source: string): AuthorizationPolicy {
   for (let index = 0; index < root.bindings.length; index += 1) {
     const where = `bindings[${index}]`;
     const rawBinding = record(root.bindings[index], where);
-    noUnknown(rawBinding, ['workspace', 'channels', 'users', 'roles'], where);
+    noUnknown(rawBinding, ['workspace', 'channels', 'roles'], where);
     if (
       typeof rawBinding.workspace !== 'string' ||
       !/^(?:\*|T[A-Z0-9]+)$/.test(rawBinding.workspace)
@@ -225,14 +223,13 @@ export function parseAuthorizationPolicy(source: string): AuthorizationPolicy {
       /^(?:\*|[CG][A-Z0-9]+)$/,
       64,
     );
-    const users = stringArray(rawBinding.users, `${where}.users`, /^(?:\*|[UW][A-Z0-9]+)$/, 256);
     const bindingRoles = stringArray(rawBinding.roles, `${where}.roles`, ROLE_PATTERN, 32);
     for (const roleName of bindingRoles) {
       if (roles[roleName] === undefined) {
         throw new AuthorizationPolicyError(`${where}.roles references unknown role ${roleName}`);
       }
     }
-    bindings.push({ workspace: rawBinding.workspace, channels, users, roles: bindingRoles });
+    bindings.push({ workspace: rawBinding.workspace, channels, roles: bindingRoles });
   }
 
   return {
@@ -263,8 +260,7 @@ export function evaluateAuthorization(
   const matchingBindings = policy.bindings.filter(
     (binding) =>
       (binding.workspace === '*' || binding.workspace === request.workspace) &&
-      (binding.channels.includes('*') || binding.channels.includes(request.channel)) &&
-      (binding.users.includes('*') || binding.users.includes(request.user)),
+      (binding.channels.includes('*') || binding.channels.includes(request.channel)),
   );
   if (matchingBindings.length === 0) {
     return { allowed: false, reason: 'no_matching_binding', roles: [] };

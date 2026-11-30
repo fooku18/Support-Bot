@@ -250,7 +250,7 @@ it('recompiles a stored document whose only retired section is runLimits', async
   }
 });
 
-it('recompiles a stored document whose only retired content is the blocked policy list', async () => {
+it('recompiles a stored document whose only retired content is the blocked list and per-user bindings', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'settings-blocked-'));
   const file = join(dir, 'admin.sqlite');
   const key = randomBytes(32);
@@ -280,6 +280,10 @@ it('recompiles a stored document whose only retired content is the blocked polic
       version: 2,
       blocked: [{ workspace: 'T1', channel: 'C1', user: 'UBLOCKED' }],
       ...current.authorizationPolicy,
+      bindings: (current.authorizationPolicy.bindings as object[]).map((row) => ({
+        ...row,
+        users: ['*'],
+      })),
     };
     const body = { version, installations, authorizationPolicy, toolAssignments };
     const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
@@ -301,9 +305,9 @@ it('recompiles a stored document whose only retired content is the blocked polic
     recompiled = (await reopened.currentDocument())!;
     expect(recompiled.version).toBe(legacyVersion + 1);
     expect(recompiled.authorizationPolicy).not.toHaveProperty('blocked');
-    expect(JSON.stringify(recompiled)).not.toContain('UBLOCKED');
+    expect(JSON.stringify(recompiled)).not.toMatch(/UBLOCKED|"users"/);
     expect(recompiled.authorizationPolicy.bindings).toEqual([
-      { workspace: 'T1', channels: ['C1'], users: ['*'], roles: ['user'] },
+      { workspace: 'T1', channels: ['C1'], roles: ['user'] },
     ]);
     expect((await reopened.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });
     expect(await reopened.all('SELECT user_id FROM blocked_members')).toEqual([

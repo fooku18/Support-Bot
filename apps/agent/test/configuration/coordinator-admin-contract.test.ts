@@ -138,7 +138,6 @@ it('synchronizes removed-workspace revocation', async () => {
       evaluateAuthorization(parseAuthorizationPolicy(snapshot.policySource), {
         workspace: 'TTEAM',
         channel: 'CCHAN',
-        user: 'UHUMAN',
         action: 'task.start',
       }).allowed,
     ).toBe(false);

@@ -279,7 +279,7 @@ describe('admin app', () => {
     const policy = parseAuthorizationPolicy(JSON.stringify(document.authorizationPolicy));
     expect(policy.policyId).toBe(`admin-v${configVersion}`);
     expect(policy.bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0GENERAL'], users: ['*'], roles: ['user'] },
+      { workspace: 'T0TEAM1', channels: ['C0GENERAL'], roles: ['user'] },
     ]);
     expect(Object.keys(policy.roles)).toEqual(['user']);
     // The retired routes are gone.
@@ -829,7 +829,7 @@ describe('admin app', () => {
       expect(document.version).toBe(view.configVersion);
       const policy = parseAuthorizationPolicy(JSON.stringify(document.authorizationPolicy));
       expect(policy.bindings).toEqual([
-        { workspace: 'T0TEAM1', channels: ['C0GENERAL'], users: ['*'], roles: ['user-gl'] },
+        { workspace: 'T0TEAM1', channels: ['C0GENERAL'], roles: ['user-gl'] },
       ]);
 
       // A second GitLab instance replaces the first (D3).
