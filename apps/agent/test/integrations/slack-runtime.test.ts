@@ -141,7 +141,7 @@ describe('cli-runtime Slack admission and readiness', () => {
     expect(h.reports.at(-1)!.detail).toMatch(/^missing_scope users:read /);
   });
 
-  it('reports an instance without a bot token (workspace not whitelisted) as error', async () => {
+  it('reports an instance without a bot token (workspace not paired) as error', async () => {
     const h = harness();
     await h.registry.apply(new Map([[SLACK_ID, slackInstance({ hasCredential: false })]]));
     expect(h.secretCalls).toEqual([]);

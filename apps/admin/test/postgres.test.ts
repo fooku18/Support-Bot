@@ -38,8 +38,31 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       await expect(open()).rejects.toThrow(
         'Run provision-postgres and grant the settings runtime access',
       );
+      await owner.query(`
+        CREATE TABLE installations (
+          team_id TEXT PRIMARY KEY,
+          team_name TEXT NOT NULL DEFAULT '',
+          bot_user_id TEXT NOT NULL DEFAULT '',
+          bot_id TEXT NOT NULL DEFAULT '',
+          bot_token_enc TEXT,
+          scopes TEXT NOT NULL DEFAULT '',
+          installed_by TEXT NOT NULL DEFAULT '',
+          installed_at BIGINT,
+          status TEXT NOT NULL CHECK (status IN ('pending', 'whitelisted', 'disabled')),
+          trusted_bot_sender_json TEXT,
+          last_seen_at BIGINT,
+          updated_at BIGINT NOT NULL
+        )
+      `);
       await provisionSettingsDatabase(fixtureUrl(ownerUrl));
       await provisionSettingsDatabase(fixtureUrl(ownerUrl));
+      expect(
+        (
+          await owner.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'installations' AND column_name IN ('status', 'last_seen_at')",
+          )
+        ).rows,
+      ).toEqual([]);
       await owner.query(`
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO settings_test_runtime;
         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO settings_test_runtime;
@@ -61,9 +84,10 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         botToken: 'xoxb-settings-fixture',
         scopes: '',
       };
-      await Promise.all([store.recordSeen(teamId), peer.recordSeen(teamId)]);
-      await store.saveInstallation(actor, installation);
-      await store.updateInstallation(actor, teamId, { status: 'whitelisted' });
+      await Promise.all([
+        store.saveInstallation(actor, installation),
+        peer.saveInstallation(actor, installation),
+      ]);
       await store.setChannel(actor, {
         teamId,
         channelId,

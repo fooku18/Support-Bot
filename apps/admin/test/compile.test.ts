@@ -26,7 +26,6 @@ const installation = {
   teamName: 'Team',
   botUserId: 'U0BOT1',
   botId: 'B0BOT1',
-  status: 'whitelisted' as const,
   trustedBotSender: null,
 };
 
@@ -61,13 +60,13 @@ describe('compileDocument', () => {
     expect(allowed(document, 'U0ANY', 'task.start')).toBe(false);
   });
 
-  it('grants the people of a channel only in whitelisted workspaces and enabled channels', () => {
+  it('grants the people of a channel only in paired workspaces and enabled channels', () => {
     const document = compileDocument(7, {
-      installations: [installation, { ...installation, teamId: 'T0PENDING', status: 'pending' }],
+      installations: [installation],
       channels: [
         { teamId: 'T0TEAM1', channelId: 'C0CHAN1', enabled: true },
         { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
-        { teamId: 'T0PENDING', channelId: 'C0CHAN2', enabled: true },
+        { teamId: 'T0GONE', channelId: 'C0CHAN2', enabled: true },
       ],
     });
     expect(document.installations.map((row) => row.teamId)).toEqual(['T0TEAM1']);
@@ -81,7 +80,7 @@ describe('compileDocument', () => {
       expect(allowed(document, 'U0ALICE', action)).toBe(true);
       expect(allowed(document, 'W0GUEST', action)).toBe(true);
     }
-    // Skills for every whitelisted user; tools only when assigned to the channel.
+    // Skills for every channel member; tools only when assigned to the channel.
     expect(
       allowed(document, 'U0ALICE', 'tool.use', undefined, undefined, {
         resourceType: 'tool',
@@ -94,7 +93,7 @@ describe('compileDocument', () => {
         resourceId: 'mr-workflow',
       }),
     ).toBe(true);
-    // Disabled channel, pending workspace.
+    // Disabled channel, unknown workspace.
     expect(allowed(document, 'U0ALICE', 'task.start', 'C0OFF')).toBe(false);
     expect(allowed(document, 'U0ALICE', 'task.start', 'C0CHAN2', 'T0PENDING')).toBe(false);
     expect(allowed(document, 'U0OTHER', 'task.start')).toBe(true);
@@ -114,7 +113,7 @@ describe('compileDocument', () => {
     expect(allowed(document, 'U0SOMEONE', 'task.start', 'C0EMPTY')).toBe(true);
   });
 
-  it('never carries bot tokens and publishes the trusted bot sender of whitelisted teams', () => {
+  it('never carries bot tokens and publishes the trusted bot sender of paired teams', () => {
     const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] };
     const document = compileDocument(2, {
       installations: [{ ...installation, trustedBotSender: sender }],
@@ -286,7 +285,7 @@ describe('compileDocument tool assignments', () => {
         resourceId: 'mr-workflow',
       }),
     ).toBe(true);
-    // Assignments cover every enabled channel of whitelisted workspaces, disabled channels none.
+    // Assignments cover every enabled channel of paired workspaces, disabled channels none.
     expect(document.toolAssignments.map((row) => row.channelId)).toEqual(['C0CHAN1', 'C0CHAN2']);
     expect(document.toolAssignments[0]?.tools.map((row) => row.kind)).toEqual([
       'gitlab',

@@ -219,37 +219,19 @@ describe('admin app', () => {
     expect((await call('/api/installations')).status).toBe(401);
   });
 
-  it('pairs a workspace as pending, whitelists it, and hands the token to the adapter only then', async () => {
+  it('serves a paired workspace and hands its token to the adapter', async () => {
     await pair();
-    let installations = (await (await api('/installations')).json()) as {
+    const installations = (await (await api('/installations')).json()) as {
       installations: Array<Record<string, unknown>>;
     };
     expect(installations.installations[0]).toMatchObject({
       teamId: 'T0TEAM1',
-      status: 'pending',
       botUserId: 'U0BOTUSER',
       botId: 'B0BOT',
-      paired: true,
     });
+    expect(Object.keys(installations.installations[0]!)).not.toContain('status');
     expect(JSON.stringify(installations)).not.toContain(BOT_TOKEN);
-    const tokenUrl = `${base}/internal/installations/T0TEAM1/token`;
-    const headers = { authorization: `Bearer ${INTERNAL}` };
-    expect((await fetch(tokenUrl, { headers })).status).toBe(404);
-    // Not served, but the adapter may post the "not enabled" notice.
-    const noticeUrl = `${base}/internal/installations/T0TEAM1/notice-token`;
-    const noticeToken = await fetch(noticeUrl, { headers });
-    expect(noticeToken.status).toBe(200);
-    expect(await noticeToken.json()).toMatchObject({
-      status: 'pending',
-      botUserId: 'U0BOTUSER',
-      botToken: BOT_TOKEN,
-    });
-    let document = (await (await internalConfig()).json()) as CompiledDocument;
-    expect(document.installations).toEqual([]);
-
-    const whitelisted = await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
-    expect(whitelisted.status).toBe(200);
-    document = (await (await internalConfig()).json()) as CompiledDocument;
+    const document = (await (await internalConfig()).json()) as CompiledDocument;
     expect(document.installations).toEqual([
       {
         teamId: 'T0TEAM1',
@@ -261,32 +243,30 @@ describe('admin app', () => {
       },
     ]);
     expect(JSON.stringify(document)).not.toContain(BOT_TOKEN);
-    const token = (await (await fetch(tokenUrl, { headers })).json()) as { botToken: string };
+    const headers = { authorization: `Bearer ${INTERNAL}` };
+    const token = (await (
+      await fetch(`${base}/internal/installations/T0TEAM1/token`, { headers })
+    ).json()) as { botToken: string };
+    expect(token.botToken).toBe(BOT_TOKEN);
+    expect((await fetch(`${base}/internal/installations/T0OTHER/token`, { headers })).status).toBe(
+      404,
+    );
     expect(
       (await fetch(`${base}/internal/installations/T0TEAM1/notice-token`, { headers })).status,
     ).toBe(404);
-    expect(token.botToken).toBe(BOT_TOKEN);
     // Stored encrypted, never in clear text.
     const stored = (await store.get('SELECT bot_token_enc FROM installations')) as {
       bot_token_enc: string;
     };
     expect(stored.bot_token_enc).not.toContain(BOT_TOKEN);
-
-    installations = (await (await api('/installations')).json()) as typeof installations;
-    expect(installations.installations[0]?.status).toBe('whitelisted');
     const audit = (await (await api('/audit')).json()) as { entries: Array<{ action: string }> };
     expect(audit.entries.map((entry) => entry.action)).toEqual(
-      expect.arrayContaining([
-        'installation.paired',
-        'installation.status',
-        'installation.token.read',
-      ]),
+      expect.arrayContaining(['installation.paired', 'installation.token.read']),
     );
   });
 
   it('enables only channels the bot is in and compiles every channel member into the policy', async () => {
     await pair();
-    await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
     const refused = await api('/installations/T0TEAM1/channels/C0OTHER', 'PUT', { enabled: true });
     expect(refused.status).toBe(409);
     const enabled = await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', {
@@ -316,32 +296,6 @@ describe('admin app', () => {
           (await api(`/installations/T0TEAM1/channels/C0GENERAL/${retired}/U0ALICE`, method))
             .status,
         ).toBe(404);
-    // Disabling the workspace drops it from the document.
-    await api('/installations/T0TEAM1', 'PATCH', { status: 'disabled' });
-    const current = (await (await internalConfig()).json()) as CompiledDocument;
-    expect(current.installations).toEqual([]);
-  });
-
-  it('applies a status and trusted sender change together or not at all', async () => {
-    await pair();
-    const refused = await api('/installations/T0TEAM1', 'PATCH', {
-      status: 'whitelisted',
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
-    });
-    expect(refused.status).toBe(400);
-    expect((await store.installation('T0TEAM1'))?.status).toBe('pending');
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
-    const both = await api('/installations/T0TEAM1', 'PATCH', {
-      status: 'whitelisted',
-      trustedBotSender: sender,
-    });
-    expect(both.status).toBe(200);
-    expect(await store.installation('T0TEAM1')).toMatchObject({
-      status: 'whitelisted',
-      trustedBotSender: sender,
-    });
-    const audit = (await store.listAudit(5)).map((entry) => entry.action);
-    expect(audit[0]).toBe('installation.update');
   });
 
   it('holds the login lock against parallel attempts and bounds the audit rows', async () => {
@@ -374,7 +328,7 @@ describe('admin app', () => {
     expect(await locked.text()).toContain('Too many failed sign-ins');
   });
 
-  it('validates the trusted bot sender and records events from unknown teams as pending', async () => {
+  it('validates the trusted bot sender', async () => {
     await pair();
     const self = await api('/installations/T0TEAM1', 'PATCH', {
       trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
@@ -384,23 +338,14 @@ describe('admin app', () => {
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
     ).toBe(200);
+    expect(await store.installation('T0TEAM1')).toMatchObject({ trustedBotSender: sender });
     const seen = await fetch(`${base}/internal/installations/seen`, {
       method: 'POST',
       headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
       body: JSON.stringify({ teamId: 'T0STRANGER' }),
     });
-    expect(seen.status).toBe(204);
-    const installations = (await (await api('/installations')).json()) as {
-      installations: Array<{ teamId: string; status: string; paired: boolean }>;
-    };
-    expect(installations.installations.find((row) => row.teamId === 'T0STRANGER')).toMatchObject({
-      status: 'pending',
-      paired: false,
-    });
-    // An unpaired team cannot be whitelisted.
-    expect(
-      (await api('/installations/T0STRANGER', 'PATCH', { status: 'whitelisted' })).status,
-    ).toBe(409);
+    expect(seen.status).toBe(404);
+    expect(await store.installation('T0STRANGER')).toBeNull();
   });
 
   it('signs admins in with a session cookie, checks CSRF, escapes Slack names and locks after failures', async () => {
@@ -445,21 +390,22 @@ describe('admin app', () => {
     ).text();
     expect(channels).toContain('&lt;script&gt;x&lt;/script&gt;');
     expect(channels).not.toContain('<script>x</script>');
-    expect(channels).toContain('Waiting for workspace');
+    expect(channels).toContain('Answering');
 
+    const senderForm = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: 'C0GENERAL' };
     const forged = await fetch(
-      `${base}/workspaces/T0TEAM1/status`,
-      form({ status: 'whitelisted', csrf: 'forged' }, cookie),
+      `${base}/workspaces/T0TEAM1/trusted-sender`,
+      form({ ...senderForm, csrf: 'forged' }, cookie),
     );
     expect(forged.status).toBe(403);
-    const whitelist = await fetch(
-      `${base}/workspaces/T0TEAM1/status`,
-      form({ status: 'whitelisted', csrf }, cookie),
+    const saved = await fetch(
+      `${base}/workspaces/T0TEAM1/trusted-sender`,
+      form({ ...senderForm, csrf }, cookie),
     );
-    expect(whitelist.status).toBe(303);
-    expect((await store.installation('T0TEAM1'))?.status).toBe('whitelisted');
+    expect(saved.status).toBe(303);
+    expect((await store.installation('T0TEAM1'))?.trustedBotSender?.botId).toBe('B0SENDER');
     const audit = (await store.listAudit(20)).find(
-      (entry) => entry.action === 'installation.status',
+      (entry) => entry.action === 'installation.trustedBotSender',
     );
     expect(audit?.actor).toBe('alice');
 
@@ -503,7 +449,6 @@ describe('admin app', () => {
 
     async function setup(): Promise<{ gitlab: View; atlassian: View }> {
       await pair();
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
       const gitlab = await api('/installations/T0TEAM1/tools', 'POST', {
         kind: 'gitlab',
@@ -587,7 +532,7 @@ describe('admin app', () => {
       await expect(store.toolSecret(gitlab.id)).rejects.toThrow();
     });
 
-    it('serves enabled instances of whitelisted workspaces to the runtimes with ETag revalidation', async () => {
+    it('serves enabled instances to the runtimes with ETag revalidation', async () => {
       const { gitlab, atlassian } = await setup();
       const first = await internalGet('/tool-instances');
       expect(first.status).toBe(200);
@@ -614,7 +559,7 @@ describe('admin app', () => {
       expect(changed.status).toBe(200);
       const after = (await changed.json()) as { instances: Array<{ id: string }> };
       expect(after.instances.map((row) => row.id)).toEqual([atlassian.id]);
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'disabled' });
+      await api('/installations/T0TEAM1', 'DELETE');
       const none = (await (await internalGet('/tool-instances')).json()) as {
         instances: unknown[];
       };
@@ -745,9 +690,6 @@ describe('admin app', () => {
       expect((await internalGet(`/tool-instances/${codeId}/secret`)).status).toBe(404);
       await api(`/installations/T0TEAM1/tools/${gitlab.id}`, 'PUT', { status: 'disabled' });
       expect((await internalGet(`/tool-instances/${gitlab.id}/secret`)).status).toBe(404);
-      await api(`/installations/T0TEAM1/tools/${gitlab.id}`, 'PUT', { status: 'enabled' });
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'pending' });
-      expect((await internalGet(`/tool-instances/${gitlab.id}/secret`)).status).toBe(404);
       expect(
         (await store.listAudit(50)).filter((row) => row.action === 'tool.secret.read'),
       ).toHaveLength(2);
@@ -780,7 +722,7 @@ describe('admin app', () => {
         credential: 'xoxb-other-token-0001',
       });
       expect(refusedPut.status).toBe(400);
-      // Whitelisted with a token: the cli-runtime reads it, audited.
+      // Paired with a token: the cli-runtime reads it, audited.
       const read = await internalGet(`/tool-instances/${slackView.id}/secret`, {
         'x-support-agent-caller': 'cli-runtime',
       });
@@ -837,16 +779,6 @@ describe('admin app', () => {
         (await currentDocument()).toolAssignments?.[0]?.tools.find((tool) => tool.kind === 'slack')
           ?.credentialVersion,
       ).toBe(reinstalledAt);
-      // Pending or disabled workspaces serve no token.
-      for (const status of ['pending', 'disabled']) {
-        await api('/installations/T0TEAM1', 'PATCH', { status });
-        const refused = await internalGet(`/tool-instances/${slackView.id}/secret`, {
-          'x-support-agent-caller': 'cli-runtime',
-        });
-        expect(refused.status, status).toBe(404);
-        expect(await refused.text()).toContain('no whitelisted installation');
-        expect((await store.toolInstance(slackView.id))?.hasCredential).toBe(false);
-      }
     });
 
     it('reports a slack instance without a stored bot token as having no credential', async () => {
@@ -935,7 +867,14 @@ describe('admin app', () => {
         ).status,
       ).toBe(409);
       // Another workspace's instance cannot be assigned or edited through this one.
-      await store.recordSeen('T0OTHER');
+      await store.saveInstallation('test', {
+        teamId: 'T0OTHER',
+        teamName: 'Other',
+        botUserId: 'U0OTHERBOT',
+        botId: 'B0OTHERBOT',
+        botToken: 'xoxb-other',
+        scopes: '',
+      });
       const foreign = (
         await store.createToolInstance('test', 'T0OTHER', {
           kind: 'codeMode',
@@ -1336,7 +1275,6 @@ describe('admin app', () => {
 
     beforeEach(async () => {
       await pair();
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
     });
 
@@ -1532,7 +1470,6 @@ describe('admin app', () => {
 
     beforeEach(async () => {
       await pair();
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
     });
 
@@ -1795,10 +1732,10 @@ describe('admin app', () => {
       const huge = JSON.stringify({ requests: [], pad: 'x'.repeat(300 * 1024) });
       expect((await postCosts(huge)).status).toBe(413);
       // Other internal routes keep the small limit.
-      const big = await fetch(`${base}/internal/installations/seen`, {
+      const big = await fetch(`${base}/internal/tool-instances/status`, {
         method: 'POST',
         headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ teamId: 'T0TEAM1', pad: 'x'.repeat(100 * 1024) }),
+        body: JSON.stringify({ reports: [], pad: 'x'.repeat(100 * 1024) }),
       });
       expect(big.status).toBe(413);
     });
@@ -1937,7 +1874,6 @@ describe('admin app', () => {
     beforeEach(async () => {
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
       await pair();
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
       const login = await fetch(`${base}/login`, {
         method: 'POST',
@@ -2072,24 +2008,22 @@ describe('admin app', () => {
       await pair();
       const { cookie, location } = await signIn();
       expect(location).toBe('/');
-      const pending = await (await call('/', { headers: { cookie } })).text();
-      expect(pending).toContain('<h1>Overview</h1>');
-      expect(pending).toMatch(/<a\s+href="\/"\s+aria-current="page"/);
-      expect(pending).toContain('<script src="/assets/admin.js"></script>');
-      expect(pending).not.toMatch(/<script>/);
-      expect(pending).toContain('Team &lt;One&gt; is pending');
-      expect(pending).not.toContain('Team <One>');
+      const first = await (await call('/', { headers: { cookie } })).text();
+      expect(first).toContain('<h1>Overview</h1>');
+      expect(first).toMatch(/<a\s+href="\/"\s+aria-current="page"/);
+      expect(first).toContain('<script src="/assets/admin.js"></script>');
+      expect(first).not.toMatch(/<script>/);
+      expect(first).toContain('Team &lt;One&gt;');
+      expect(first).not.toContain('Team <One>');
       // Every page has the workspace switcher.
       const workspaces = await (await call('/workspaces', { headers: { cookie } })).text();
       expect(workspaces).toContain('href="/workspaces/T0TEAM1/channels"');
 
-      await api('/installations/T0TEAM1', 'PATCH', { status: 'whitelisted' });
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
       const live = await (await call('/', { headers: { cookie } })).text();
-      expect(live).not.toContain('is pending');
       expect(live).toContain('Nothing needs attention.');
       expect(live.replace(/\s+/g, ' ')).toContain('1<small> / 1</small>');
-      expect(live).toMatch(/in 1 whitelisted workspace\s*</);
+      expect(live).toMatch(/in 1 workspace\s*</);
     });
 
     it('gives the command palette every workspace and channel page', async () => {

@@ -5,7 +5,7 @@ import { installationDownload } from './file-download.js';
  * One Socket Mode app serves every paired workspace; which workspaces the
  * adapter may act in is decided by the admin service. The registry polls the
  * compiled configuration document (`GET /internal/config`, ETag
- * revalidation) and keeps one verified Slack client per whitelisted team:
+ * revalidation) and keeps one verified Slack client per paired team:
  * the team's bot token is fetched from the admin service only when the team
  * is new, its bot identity changed or it was reinstalled, and `auth.test` must report exactly
  * the document's team, bot user and bot. A team that fails verification
@@ -19,10 +19,10 @@ import { installationDownload } from './file-download.js';
 import type { Dispatcher } from 'undici';
 import type { BotIdentity } from './intake.js';
 import type { StageLogger } from './logger.js';
-import { createSlackClient, postEphemeral, type SlackDeps } from './slackclient.js';
+import { createSlackClient, type SlackDeps } from './slackclient.js';
 import { isApplicationIdentity, type TrustedBotSender } from './generated/trusted-bot-sender.js';
 
-/** A whitelisted, verified workspace: its bot identity and Slack client. */
+/** A paired, verified workspace: its bot identity and Slack client. */
 export interface Installation {
   identity: BotIdentity;
   slack: SlackDeps;
@@ -49,10 +49,6 @@ export interface InstallationRegistryOptions {
   requestTimeoutMs?: number;
   /** Back-off before a failed team setup is retried (default 30 s). */
   setupRetryMs?: number;
-  /** Minimum interval between `seen` reports per team (default 60 s). */
-  seenIntervalMs?: number;
-  /** Minimum interval between "not enabled" notices per team and user (default 10 min). */
-  noticeIntervalMs?: number;
   now?: () => number;
 }
 
@@ -85,8 +81,6 @@ export function adminStaleAfterMs(pollIntervalMs: number): number {
 export class InstallationRegistry implements InstallationLookup {
   private readonly options: InstallationRegistryOptions;
   private readonly now: () => number;
-  private readonly seen: Throttle;
-  private readonly notices: Throttle;
   /** Teams of the last applied document. */
   private listed = new Map<string, DocumentInstallation>();
   private newThreads = new Set<string>();
@@ -106,8 +100,6 @@ export class InstallationRegistry implements InstallationLookup {
   constructor(options: InstallationRegistryOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
-    this.seen = new Throttle(options.seenIntervalMs ?? 60_000, this.now);
-    this.notices = new Throttle(options.noticeIntervalMs ?? 600_000, this.now);
     this.firstSyncPromise = new Promise((resolve) => {
       this.resolveFirstSync = resolve;
     });
@@ -228,73 +220,6 @@ export class InstallationRegistry implements InstallationLookup {
   async settled(): Promise<void> {
     while (this.inFlight.size > 0) {
       await Promise.allSettled([...this.inFlight.values()]);
-    }
-  }
-
-  /**
-   * Reports an event from a team that is not in the document so the admin
-   * service lists it as pending. At most once per team per interval; teams
-   * already in the document (whitelisted, not yet verified) are not
-   * reported. Never rejects: failures are logged and ignored.
-   */
-  async reportSeen(teamId: string): Promise<void> {
-    if (!TEAM_ID.test(teamId) || this.listed.has(teamId) || !this.seen.allow(teamId)) return;
-    try {
-      const response = await this.adminFetch('/internal/installations/seen', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ teamId }),
-      });
-      if (response.status !== 204) {
-        this.options.log.warn(`seen report rejected team=${teamId} status=${response.status}`);
-      }
-    } catch (err) {
-      this.options.log.warn(`seen report failed team=${teamId}: ${summary(err)}`);
-    }
-  }
-
-  /**
-   * Tells the person who mentioned the bot in a paired but not whitelisted
-   * (pending or disabled) workspace, privately, why the bot does not answer.
-   * The admin service hands out that workspace's token for this notice only;
-   * nothing else is done with it. At most once per team and user per
-   * interval; unknown (never paired) teams get nothing. Never rejects.
-   */
-  async notifyUnusable(
-    teamId: string,
-    mention: { channel: string; user: string; threadTs: string },
-  ): Promise<void> {
-    if (!TEAM_ID.test(teamId) || this.listed.has(teamId)) return;
-    if (!this.notices.allow(`${teamId}:${mention.user}`)) return;
-    try {
-      const response = await this.adminFetch(`/internal/installations/${teamId}/notice-token`, {});
-      if (response.status === 404) return;
-      if (response.status !== 200) {
-        throw new AdminRequestError(`notice token request answered HTTP ${response.status}`);
-      }
-      const body = (await response.json()) as Record<string, unknown>;
-      if (
-        body.teamId !== teamId ||
-        typeof body.botToken !== 'string' ||
-        !body.botToken.startsWith('xoxb-') ||
-        (body.status !== 'pending' && body.status !== 'disabled')
-      ) {
-        throw new AdminRequestError('notice token response is malformed');
-      }
-      if (mention.user === body.botUserId) return;
-      const webClient = createSlackClient(body.botToken, {
-        slackApiUrl: this.options.slackApiUrl,
-        dispatcher: this.options.dispatcher,
-      });
-      await postEphemeral(
-        { webClient, botUserId: String(body.botUserId ?? ''), botId: String(body.botId ?? '') },
-        { ...mention, thread_ts: mention.threadTs, text: unusableNotice(body.status) },
-      );
-      this.options.log.info(
-        `not-enabled notice sent team=${teamId} user=${safeId(mention.user)} status=${body.status}`,
-      );
-    } catch (err) {
-      this.options.log.warn(`not-enabled notice failed team=${teamId}: ${summary(err)}`);
     }
   }
 
@@ -457,35 +382,6 @@ export class InstallationRegistry implements InstallationLookup {
   }
 }
 
-/**
- * In-memory per-key rate limit. The key set is bounded: when full and no
- * entry has expired, further keys are refused (never unbounded growth from
- * arbitrary team IDs).
- */
-export class Throttle {
-  private readonly last = new Map<string, number>();
-
-  constructor(
-    private readonly windowMs: number,
-    private readonly now: () => number = Date.now,
-    private readonly maxKeys = 1_000,
-  ) {}
-
-  allow(key: string): boolean {
-    const now = this.now();
-    const last = this.last.get(key);
-    if (last !== undefined && now - last < this.windowMs) return false;
-    if (last === undefined && this.last.size >= this.maxKeys) {
-      for (const [other, at] of this.last) {
-        if (now - at >= this.windowMs) this.last.delete(other);
-      }
-      if (this.last.size >= this.maxKeys) return false;
-    }
-    this.last.set(key, now);
-    return true;
-  }
-}
-
 export class InstallationSetupError extends Error {
   constructor(message: string) {
     super(message);
@@ -603,13 +499,6 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       newThreads.add(`${row.teamId}/${row.channelId}`);
   }
   return { version: body.version, hash: body.hash, installations, newThreads };
-}
-
-/** The private answer in a workspace the bot does not serve. */
-export function unusableNotice(status: 'pending' | 'disabled'): string {
-  return status === 'pending'
-    ? 'The bot is not enabled in this workspace yet: an administrator has to approve the workspace first. Your message was not processed.'
-    : 'The bot is disabled in this workspace. Ask an administrator to enable it. Your message was not processed.';
 }
 
 function safeId(value: string | undefined): string {

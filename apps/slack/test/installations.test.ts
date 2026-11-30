@@ -12,7 +12,6 @@ import { decideMention } from '../src/intake.js';
 import {
   adminStaleAfterMs,
   InstallationRegistry,
-  Throttle,
   type InstallationRegistryOptions,
 } from '../src/installations.js';
 import type { StageLogger } from '../src/logger.js';
@@ -82,16 +81,12 @@ function fakeAdmin() {
     available: true,
     configRequests: [] as Array<{ ifNoneMatch: string | undefined; status: number }>,
     tokenRequests: [] as string[],
-    seen: [] as string[],
-    /** Paired but not whitelisted teams (served only for the notice). */
-    unserved: new Map<string, 'pending' | 'disabled'>(),
-    noticeRequests: [] as string[],
     toolAssignments: [] as unknown[],
   };
   const hash = (): string => `h${state.version}`;
   const handler: http.RequestListener = (req, res) => {
     void (async () => {
-      const body = await readBody(req);
+      await readBody(req);
       if (!state.available) {
         res.writeHead(503).end();
         return;
@@ -133,32 +128,6 @@ function fakeAdmin() {
         res
           .writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify({ teamId, botToken }));
-        return;
-      }
-      const notice = /^\/internal\/installations\/([A-Z0-9]+)\/notice-token$/.exec(req.url ?? '');
-      if (req.method === 'GET' && notice !== null) {
-        const teamId = notice[1] as string;
-        state.noticeRequests.push(teamId);
-        const status = state.unserved.get(teamId);
-        const team = [TEAM_A, TEAM_B].find((row) => row.teamId === teamId);
-        if (status === undefined || team === undefined) {
-          res.writeHead(404).end();
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            teamId,
-            status,
-            botUserId: team.botUserId,
-            botId: team.botId,
-            botToken: state.tokens.get(teamId),
-          }),
-        );
-        return;
-      }
-      if (req.method === 'POST' && req.url === '/internal/installations/seen') {
-        state.seen.push(String((JSON.parse(body) as { teamId?: unknown }).teamId));
-        res.writeHead(204).end();
         return;
       }
       res.writeHead(404).end();
@@ -452,10 +421,9 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(reg.synced).toBe(true);
   });
 
-  it('acks events from a non-whitelisted team, reports it once per window, never intakes', async () => {
+  it('acks events from an unknown team and never intakes them', async () => {
     reset([TEAM_A], 1);
-    let now = 5_000_000;
-    const { registry: reg, sync } = registry({ now: () => now });
+    const { registry: reg, sync } = registry();
     await sync();
     const intake = vi.fn(async () => undefined);
     const interaction = vi.fn(async () => undefined);
@@ -463,7 +431,6 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     const deps = {
       appToken: 'unused',
       installations: reg,
-      reportSeen: (teamId: string) => void reg.reportSeen(teamId),
       intake,
       interaction,
       log: { info() {}, warn() {}, error() {} },
@@ -484,89 +451,20 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       },
     });
     await handleEnvelope(mention('TUNKNOWN', 'Ev1'), deps);
-    await handleEnvelope(mention('TUNKNOWN', 'Ev2'), deps);
     await handleEnvelope(
       { type: 'interactive', ack, body: { type: 'block_actions', team: { id: 'TUNKNOWN' } } },
       deps,
     );
-    await vi.waitFor(() => expect(admin.state.seen).toEqual(['TUNKNOWN']));
-    expect(ack).toHaveBeenCalledTimes(3);
+    expect(ack).toHaveBeenCalledTimes(2);
     expect(intake).not.toHaveBeenCalled();
     expect(interaction).not.toHaveBeenCalled();
-
-    // After the rate-limit window the team is reported again.
-    now += 60_000;
-    await handleEnvelope(mention('TUNKNOWN', 'Ev3'), deps);
-    await vi.waitFor(() => expect(admin.state.seen).toEqual(['TUNKNOWN', 'TUNKNOWN']));
-    // A whitelisted team is never reported and reaches intake.
-    await handleEnvelope(mention('TAAA', 'Ev4'), deps);
+    expect(slack.calls.filter((call) => call.method === 'chat.postEphemeral')).toEqual([]);
+    // A paired team reaches intake.
+    await handleEnvelope(mention('TAAA', 'Ev2'), deps);
     expect(intake).toHaveBeenCalledOnce();
-    expect(admin.state.seen).toEqual(['TUNKNOWN', 'TUNKNOWN']);
   });
 
-  it('tells a person privately why the bot does not answer in a paired, non-whitelisted workspace', async () => {
-    reset([TEAM_A], 1);
-    admin.state.unserved.set(TEAM_B.teamId, 'pending');
-    let now = 7_000_000;
-    const { registry: reg, sync, log } = registry({ now: () => now });
-    await sync();
-    const ack = vi.fn(async () => undefined);
-    const intake = vi.fn(async () => undefined);
-    const deps = {
-      appToken: 'unused',
-      installations: reg,
-      notifyUnusable: (
-        teamId: string,
-        mention: { channel: string; user: string; threadTs: string },
-      ) => void reg.notifyUnusable(teamId, mention),
-      intake,
-      log: { info() {}, warn() {}, error() {} },
-    };
-    const mention = (teamId: string, event: Record<string, unknown>) => ({
-      type: 'events_api',
-      ack,
-      body: {
-        type: 'event_callback',
-        team_id: teamId,
-        event_id: `Ev-${Math.random()}`,
-        event: { type: 'app_mention', channel: 'CBBB', ts: '1716234567.222222', ...event },
-      },
-    });
-    const ephemerals = () => slack.calls.filter((call) => call.method === 'chat.postEphemeral');
-
-    await handleEnvelope(
-      mention(TEAM_B.teamId, { user: 'UHUMAN1', thread_ts: '1716234567.1' }),
-      deps,
-    );
-    await vi.waitFor(() => expect(ephemerals()).toHaveLength(1));
-    const [notice] = ephemerals();
-    expect(notice?.team).toBe(TEAM_B.teamId);
-    expect(notice?.params.get('user')).toBe('UHUMAN1');
-    expect(notice?.params.get('channel')).toBe('CBBB');
-    expect(notice?.params.get('thread_ts')).toBe('1716234567.1');
-    expect(notice?.params.get('text')).toContain('not enabled in this workspace yet');
-    expect(intake).not.toHaveBeenCalled();
-
-    // Once per user per window; bots and never-paired teams get nothing.
-    await handleEnvelope(mention(TEAM_B.teamId, { user: 'UHUMAN1' }), deps);
-    await handleEnvelope(mention(TEAM_B.teamId, { user: 'UAUTO', bot_id: 'BAUTO' }), deps);
-    await handleEnvelope(mention('TNEVER', { user: 'UHUMAN1' }), deps);
-    await vi.waitFor(() => expect(admin.state.noticeRequests).toContain('TNEVER'));
-    expect(ephemerals()).toHaveLength(1);
-
-    // A disabled workspace says so, after the window.
-    admin.state.unserved.set(TEAM_B.teamId, 'disabled');
-    now += 600_000;
-    await handleEnvelope(mention(TEAM_B.teamId, { user: 'UHUMAN1' }), deps);
-    await vi.waitFor(() => expect(ephemerals()).toHaveLength(2));
-    expect(ephemerals()[1]?.params.get('text')).toContain('disabled in this workspace');
-    // A whitelisted team never asks for a notice token.
-    await handleEnvelope(mention(TEAM_A.teamId, { user: 'UHUMAN1', channel: 'CAAA' }), deps);
-    expect(admin.state.noticeRequests).not.toContain(TEAM_A.teamId);
-    allLogs.push(...log.lines);
-  });
-
-  it('routes two whitelisted teams to their own identities and Slack clients', async () => {
+  it('routes two paired teams to their own identities and Slack clients', async () => {
     reset([TEAM_A, TEAM_B], 1);
     const { registry: reg, sync } = registry();
     await sync();
@@ -632,20 +530,5 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       teamId: 'TAAA',
       userId: 'WEXTERNAL',
     });
-  });
-});
-
-describe('Throttle', () => {
-  it('allows a key once per window and bounds the key set', () => {
-    let now = 0;
-    const throttle = new Throttle(1_000, () => now, 2);
-    expect(throttle.allow('A')).toBe(true);
-    expect(throttle.allow('A')).toBe(false);
-    expect(throttle.allow('B')).toBe(true);
-    // Full and nothing expired: new keys are refused.
-    expect(throttle.allow('C')).toBe(false);
-    now = 1_000;
-    expect(throttle.allow('C')).toBe(true);
-    expect(throttle.allow('A')).toBe(true);
   });
 });

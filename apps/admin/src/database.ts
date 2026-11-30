@@ -158,6 +158,9 @@ export async function provisionSettingsDatabase(connectionString: string): Promi
   try {
     await beginSettingsTransaction(client);
     await client.query(settingsSchema('postgres'));
+    await client.query(
+      'ALTER TABLE installations DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS last_seen_at',
+    );
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

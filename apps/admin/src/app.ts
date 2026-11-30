@@ -285,14 +285,11 @@ export function createApp(deps: AppDeps): AdminApp {
   const installationView = (row: Installation): Record<string, unknown> => ({
     teamId: row.teamId,
     teamName: row.teamName,
-    status: row.status,
-    paired: row.hasToken,
     botUserId: row.botUserId,
     botId: row.botId,
     scopes: row.scopes,
     installedBy: row.installedBy,
     installedAt: row.installedAt,
-    lastSeenAt: row.lastSeenAt,
     trustedBotSender: row.trustedBotSender,
   });
 
@@ -512,11 +509,8 @@ export function createApp(deps: AppDeps): AdminApp {
       );
       return;
     }
-    log(`workspace paired team=${installation.teamId} status=${installation.status}`);
-    const text =
-      installation.status === 'whitelisted'
-        ? `Workspace ${installation.teamName} reinstalled; it stays whitelisted.`
-        : `Workspace ${installation.teamName} installed. It stays unusable until an admin whitelists it.`;
+    log(`workspace paired team=${installation.teamId}`);
+    const text = `Workspace ${installation.teamName} installed.`;
     if (session !== null) {
       flash(session, 'ok', text);
       redirect(res, '/workspaces');
@@ -640,43 +634,20 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && token !== null) {
       const teamId = token[1] as string;
       const botToken = await store.transaction(async () => {
-        const row = TEAM_ID.test(teamId) ? await store.installation(teamId) : null;
-        const token = row?.status === 'whitelisted' ? await store.botToken(teamId) : null;
-        if (token === null) throw new HttpError(404, 'no whitelisted installation');
+        const token = TEAM_ID.test(teamId) ? await store.botToken(teamId) : null;
+        if (token === null) throw new HttpError(404, 'no paired installation');
         await store.audit('adapter', 'installation.token.read', teamId);
         return token;
       });
       json(res, 200, { teamId, botToken });
       return;
     }
-    const notice = /^\/internal\/installations\/([A-Z0-9]+)\/notice-token$/.exec(req.path);
-    if (req.method === 'GET' && notice !== null) {
-      // A paired workspace that is not whitelisted is not served, but the
-      // adapter may tell the person who mentioned the bot why: this token is
-      // used for that private notice only.
-      const teamId = notice[1] as string;
-      const result = await store.transaction(async () => {
-        const row = TEAM_ID.test(teamId) ? await store.installation(teamId) : null;
-        const botToken =
-          row !== null && row.status !== 'whitelisted' ? await store.botToken(teamId) : null;
-        if (row === null || botToken === null) throw new HttpError(404, 'no paired installation');
-        await store.audit('adapter', 'installation.notice.token.read', teamId);
-        return { teamId, status: row.status, botUserId: row.botUserId, botId: row.botId, botToken };
-      });
-      json(res, 200, result);
-      return;
-    }
     if (req.method === 'GET' && req.path === '/internal/tool-instances') {
-      // Enabled instances of whitelisted workspaces, with every non-secret
-      // setting the runtimes need; never a credential.
+      // Enabled instances, with every non-secret setting the runtimes need;
+      // never a credential.
       const body = await store.transaction(async () => {
-        const whitelisted = new Set(
-          (await store.listInstallations())
-            .filter((row) => row.status === 'whitelisted')
-            .map((row) => row.teamId),
-        );
         const instances = (await store.listToolInstances())
-          .filter((row) => row.status === 'enabled' && whitelisted.has(row.teamId))
+          .filter((row) => row.status === 'enabled')
           .sort((a, b) => a.id.localeCompare(b.id))
           .map((row) => ({
             id: row.id,
@@ -721,16 +692,8 @@ export function createApp(deps: AppDeps): AdminApp {
         config.secretToken === null || safeEqual(presented, config.secretToken) || codingTokenOk;
       const result = await store.transaction(async () => {
         const instance = TOOL_INSTANCE_ID.test(id) ? await store.toolInstance(id) : null;
-        const workspace = instance === null ? null : await store.installation(instance.teamId);
-        const stored =
-          instance !== null && workspace?.status === 'whitelisted'
-            ? await store.toolSecret(id)
-            : null;
-        if (instance === null || stored === null)
-          throw new HttpError(
-            404,
-            instance?.kind === 'slack' ? 'no whitelisted installation' : 'no usable credential',
-          );
+        const stored = instance === null ? null : await store.toolSecret(id);
+        if (instance === null || stored === null) throw new HttpError(404, 'no usable credential');
         if (!secretTokenOk || !(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
           await store.audit('internal', 'tool.secret.refused', id, {
             caller: caller.slice(0, 32),
@@ -780,14 +743,6 @@ export function createApp(deps: AppDeps): AdminApp {
       // Cost ledger rows from the runner: validated field by field, stored idempotently, never audited.
       const stored = await store.recordCostRows(parseCostBatch(req.body));
       json(res, 200, { stored });
-      return;
-    }
-    if (req.method === 'POST' && req.path === '/internal/installations/seen') {
-      const teamId = String(req.body.teamId ?? '');
-      if (!TEAM_ID.test(teamId)) throw new HttpError(400, 'teamId must be a Slack workspace ID');
-      await store.recordSeen(teamId);
-      res.writeHead(204);
-      res.end();
       return;
     }
     throw new HttpError(404, 'not found');
@@ -1002,22 +957,14 @@ export function createApp(deps: AppDeps): AdminApp {
         return;
       case 'PATCH /installations/:id': {
         const teamId = (await requireTeam(parts[1] as string)).teamId;
-        // Validate everything first, then store all changes in one transaction.
-        const change: Parameters<AdminStore['updateInstallation']>[2] = {};
-        if (req.body.status !== undefined) {
-          const status = String(req.body.status);
-          if (!['pending', 'whitelisted', 'disabled'].includes(status)) {
-            throw new HttpError(400, 'status must be pending, whitelisted, or disabled');
-          }
-          change.status = status as Installation['status'];
-        }
-        if (req.body.trustedBotSender !== undefined) {
-          change.trustedBotSender = parseSender(req.body.trustedBotSender);
-        }
         const document =
-          Object.keys(change).length === 0
+          req.body.trustedBotSender === undefined
             ? await store.currentDocument()
-            : await store.updateInstallation(actor, teamId, change);
+            : await store.setTrustedBotSender(
+                actor,
+                teamId,
+                parseSender(req.body.trustedBotSender),
+              );
         json(res, 200, {
           installation: installationView(await requireTeam(teamId)),
           configVersion: document?.version,
@@ -1143,22 +1090,20 @@ export function createApp(deps: AppDeps): AdminApp {
     ];
     return [
       ...pages.map(([label, href]) => ({ group: 'Pages', label, sub: '', href })),
-      ...installations
-        .filter((row) => row.hasToken)
-        .flatMap((row) => [
-          {
-            group: 'Workspaces',
-            label: names.get(row.teamId)!,
-            sub: 'Channels',
-            href: `/workspaces/${row.teamId}/channels`,
-          },
-          {
-            group: 'Workspaces',
-            label: names.get(row.teamId)!,
-            sub: 'Tools, model and prompt',
-            href: `/workspaces/${row.teamId}/tools`,
-          },
-        ]),
+      ...installations.flatMap((row) => [
+        {
+          group: 'Workspaces',
+          label: names.get(row.teamId)!,
+          sub: 'Channels',
+          href: `/workspaces/${row.teamId}/channels`,
+        },
+        {
+          group: 'Workspaces',
+          label: names.get(row.teamId)!,
+          sub: 'Tools, model and prompt',
+          href: `/workspaces/${row.teamId}/tools`,
+        },
+      ]),
       ...(await store.listChannels())
         .filter((row) => names.has(row.teamId))
         .map((row) => ({
@@ -1207,23 +1152,6 @@ export function createApp(deps: AppDeps): AdminApp {
       const installation = await requireTeam(parts[1]);
       const teamId = installation.teamId;
       const tail = parts.slice(2).join('/');
-      if (req.method === 'POST' && tail === 'status') {
-        const status = String(req.body.status ?? '');
-        if (!['pending', 'whitelisted', 'disabled'].includes(status)) {
-          throw new HttpError(400, 'invalid status');
-        }
-        const document = await store.setInstallationStatus(
-          actor,
-          teamId,
-          status as Installation['status'],
-        );
-        back(
-          '/workspaces',
-          'ok',
-          `Workspace ${installation.teamName || teamId} is ${status} (config v${document.version}).`,
-        );
-        return;
-      }
       if (req.method === 'POST' && tail === 'trusted-sender') {
         const document = await store.setTrustedBotSender(actor, teamId, parseSender(req.body));
         back('/workspaces', 'ok', `Trusted bot sender saved (config v${document.version}).`);
