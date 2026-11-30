@@ -11,8 +11,8 @@ export interface NativeInputReceipt {
   sha256: string;
 }
 export const NATIVE_INPUT_VERSION = 'answer-inputs@1';
-export const NATIVE_INPUT_COUNT = 4;
-export const NATIVE_INPUT_BYTES = 6 * 1024 ** 2;
+export const NATIVE_INPUT_COUNT = 10;
+export const NATIVE_INPUT_BYTES = 10 * 1024 ** 2;
 export const NATIVE_TEXT_BYTES = 200 * 1024;
 export const NATIVE_IMAGE_BYTES = 2 * 1024 ** 2;
 export const NATIVE_TEXT_TYPES = [

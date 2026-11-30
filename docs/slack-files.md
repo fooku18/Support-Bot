@@ -1,7 +1,9 @@
 # Slack inputs and long answers
 
 Attach bounded UTF-8 text, CSV, TSV, Markdown, PNG, JPEG or WebP to the
-request. Attachments are accepted from the authorized Slack source thread.
+request, or to an earlier message of its thread
+([thread context](slack-tool.md#thread-context)). A conversation holds up to
+10 files and 10 MB; an image may have 2 MB, a text file 200 KB.
 The app checks the source, uploader, exact bytes and current channel access
 before use. The [runtime guide](native-answer.md#attachments) describes the
 supported formats. The original input bytes and provenance remain pinned.
