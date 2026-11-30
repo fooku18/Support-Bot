@@ -114,10 +114,10 @@ it('refuses count, size and non-hosted inputs before service admission', async (
   };
   const event = { type: 'app_mention', channel: 'CTEST', user: 'UACTOR', ts: '1794740000.1' };
   for (const files of [
-    Array.from({ length: 5 }, (_, i) => ({ ...file, id: `FFILE${i}` })),
+    Array.from({ length: 11 }, (_, i) => ({ ...file, id: `FFILE${i}` })),
     [{ ...file, size: 200 * 1024 + 1 }],
     [{ ...file, is_external: true }],
-    Array.from({ length: 4 }, (_, i) => ({
+    Array.from({ length: 6 }, (_, i) => ({
       ...file,
       id: `FIMAGE${i}`,
       mimetype: 'image/png',

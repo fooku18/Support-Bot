@@ -16,7 +16,11 @@ import {
   NATIVE_INPUT_VERSION,
   NATIVE_INPUT_COUNT,
   NATIVE_INPUT_BYTES,
+  type NativeInputIdentity,
+  type NativeInputReceipt,
 } from '../domain/files/native-inputs.js';
+import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/thread-inputs.js';
+import type { SlackFileDescriptorDto } from '../contracts/dto.js';
 import { withThreadContext } from '../integrations/slack/message-client.js';
 import { nativeInputMessage, NativeInputEncodingError } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
@@ -54,7 +58,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     retain,
   } = receipts;
   const authority = createNativeAgentAuthority(options, receipts);
-  const { authorize, definition, inputIdentity, checkInputs } = authority;
+  const { authorize, authorizeInputSource, definition, inputIdentity, checkInputs } = authority;
   const active = new Map<string, ActiveRun>();
   /** Threads (workspace IDs) with a registered run; retention never removes them. */
   const running = new Map<string, number>();
@@ -96,10 +100,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (r.accepted.messageTs === r.accepted.rootTs) return { seen: true, request: prompt };
     const after = await threadSeenThrough(r, conversation);
     try {
-      const context = await options.messages.thread(r.accepted, after, signal);
+      const { attachments, ...context } = await options.messages.thread(r.accepted, after, signal);
       return {
         seen: true,
-        rootImages: after === null ? context.rootImages : undefined,
+        attachments,
         request: context.messages.length ? withThreadContext(prompt, context, after) : prompt,
       };
     } catch {
@@ -255,22 +259,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if ('prompt' in input && request !== input.prompt) await guard();
       let prompt: Parameters<typeof runtime.agent.stream>[0] = request;
       const requester = inputIdentity(r.accepted);
-      const inputs = (r.accepted.files ?? []).map((file) => ({ file, identity: requester }));
-      if (thread.rootImages) {
-        const identity = {
-          ...requester,
-          messageTs: requester.rootTs,
-          userId: thread.rootImages.userId,
-          authorBotId: null,
-        };
-        inputs.push(
-          ...nativeInputFiles(thread.rootImages.files, identity.messageTs).map((file) => ({
-            file,
-            identity,
-          })),
-        );
-      }
-      if (options.inputs && inputs.length && 'prompt' in input) {
+      const own = r.accepted.files ?? [];
+      const attachments = thread.attachments ?? [];
+      if (options.inputs && (own.length || attachments.length) && 'prompt' in input) {
         // Return the admitted handle before downloading. Cancellation and drain
         // cover acquisition too. An ambiguous read is never replayed on this run.
         started();
@@ -279,7 +270,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await admit(r, 'input-acquire');
         const prior = await inputReceipts(r);
         const union = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
-        for (const { file } of inputs) {
+        for (const file of own) {
           const key = `${file.id}:${file.sourceTs}`;
           if (union.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
           union.set(key, file);
@@ -289,35 +280,49 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [...union.values()].reduce((n, f) => n + f.bytes, 0) > NATIVE_INPUT_BYTES
         )
           fail('input_thread_bounds_start_fresh_thread');
-        const acquired = [];
-        for (const { file, identity } of inputs) {
-          await guard();
-          const bytes = await options.inputs.acquire(requester, file, signal.signal, identity);
-          await guard();
+        const fromThread = threadInputs(attachments, union);
+        const acquired: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
+        const acquire = async (file: SlackFileDescriptorDto, identity: NativeInputIdentity) => {
+          const bytes = await options.inputs!.acquire(requester, file, signal.signal, identity);
           acquired.push({
             bytes,
-            receipt: {
-              identity,
-              file,
-              sha256: createHash('sha256').update(bytes).digest('hex'),
-            },
+            receipt: { identity, file, sha256: createHash('sha256').update(bytes).digest('hex') },
           });
-        }
-        prompt = nativeInputMessage(request, acquired, model.route);
-        await options.inputs.check(
-          inputIdentity(r.accepted),
-          acquired.map((a) => a.receipt),
-          signal.signal,
-        );
+        };
         await guard();
-        const recorded = await options.pool.query(
-          `UPDATE native_agents.requests SET input_receipts=$2 WHERE run_id=$1 AND input_receipts='[]'::jsonb
+        for (const file of own) {
+          await acquire(file, requester);
+          await guard();
+        }
+        for (const { file, userId, botId } of fromThread.selected) {
+          const identity = { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
+          try {
+            await authorizeInputSource(r, identity);
+            await acquire(file, identity);
+          } catch (error) {
+            if (signal.signal.aborted) throw error;
+            fromThread.skipped.push(skippedInput(file, 'not available'));
+          }
+          await guard();
+        }
+        const text = withSkippedInputs(request, fromThread.skipped);
+        prompt = acquired.length ? nativeInputMessage(text, acquired, model.route) : text;
+        if (acquired.length) {
+          await options.inputs.check(
+            requester,
+            acquired.map((a) => a.receipt),
+            signal.signal,
+          );
+          await guard();
+          const recorded = await options.pool.query(
+            `UPDATE native_agents.requests SET input_receipts=$2 WHERE run_id=$1 AND input_receipts='[]'::jsonb
            AND EXISTS(SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4)
            AND NOT EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel') RETURNING run_id`,
-          [r.run_id, JSON.stringify(acquired.map((a) => a.receipt)), r.task_key, r.owner],
-        );
-        if (!recorded.rowCount) fail('input_receipt_unconfirmed');
-        await guard();
+            [r.run_id, JSON.stringify(acquired.map((a) => a.receipt)), r.task_key, r.owner],
+          );
+          if (!recorded.rowCount) fail('input_receipt_unconfirmed');
+          await guard();
+        }
       }
       const opts = {
         instructions,

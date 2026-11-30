@@ -1,6 +1,8 @@
 # Screenshots on the thread root
 
-Status: In progress
+Status: Done
+
+Superseded by [thread-attachments](thread-attachments.md): attachments now come from every earlier message.
 
 ## Summary
 

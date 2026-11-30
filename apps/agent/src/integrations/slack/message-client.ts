@@ -55,8 +55,16 @@ const linkedRead = z.union([
   }),
 ]);
 const threadRead = z.object({
-  rootImages: z
-    .object({ userId: z.string().regex(/^[UW][A-Z0-9]+$/), files: z.array(z.unknown()) })
+  attachments: z
+    .array(
+      z.object({
+        userId: z.string().regex(/^[UW][A-Z0-9]+$/),
+        botId: z.string().nullable(),
+        ts: z.string().regex(/^[0-9]+\.[0-9]+$/),
+        files: z.array(z.unknown()),
+      }),
+    )
+    .max(SLACK_READ_MESSAGES)
     .optional(),
   messages: z.array(message).max(SLACK_READ_MESSAGES),
   omitted: z.number().int().min(0),

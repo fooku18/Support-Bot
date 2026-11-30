@@ -207,6 +207,7 @@ const warnings: string[] = [];
 const infos: string[] = [];
 let appClosed = false;
 const threadReads: Array<string | null> = [];
+const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
 let revokeOnSend = false;
 let revokeOnRead = false;
@@ -563,6 +564,18 @@ const service = createNativeAgentService({
           baseUrl: `http://127.0.0.1:${port}`,
           token: 'synthetic-input-private',
         }),
+      }
+    : {}),
+  ...(inputMode
+    ? {
+        messages: {
+          thread: async (i: { rootTs: string }) => ({
+            messages: [],
+            omitted: 0,
+            truncated: false,
+            attachments: threadAttachments.get(i.rootTs) ?? [],
+          }),
+        },
       }
     : {}),
   ...(phase === 'boundary-policy'
@@ -993,6 +1006,48 @@ try {
       );
       const result = await inputAnswer(a, 'Attachment facts: DATA_FACT_RECEIVER.');
       return { handle: a.handle, ...result, receiverAcked: true };
+    });
+    await check('input-from-an-earlier-thread-reply-reaches-the-model', async () => {
+      const data = await fs.readFile(`${root}/source-fixtures/input.png`);
+      const thread = makeInput('', '1794740000.290000', '').rootTs;
+      const reply = makeInput('', '1794740000.290001', '').messageTs;
+      const id = `F290001${caseId}`;
+      const file = {
+        id,
+        name: 'earlier-reply',
+        mimetype: 'image/png',
+        size: data.length,
+        updated: 1,
+        created: 1,
+        user: 'UOWNER',
+        mode: 'hosted',
+        is_external: false,
+        url_private_download: `https://files.slack.com/files/${id}`,
+      };
+      sources.push({ ts: reply, rootTs: thread, user: 'UOWNER', files: [file] });
+      inputBytes.set(id, data);
+      await fs.writeFile(`${root}/source-fixtures/${id}.bin`, data);
+      threadAttachments.set(thread, [
+        { userId: 'UOWNER', botId: null, ts: reply, files: fileDescriptors([file], reply) },
+      ]);
+      const input = {
+        ...makeInput('READ_INPUT', '1794740000.290002', 'thread-reply-input'),
+        rootTs: thread,
+      };
+      const result = (await startAndWait(input)) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.equal(
+        result.text,
+        `Attachment facts: image/png:${createHash('sha256').update(data).digest('hex')}.`,
+      );
+      const [receipt] = (
+        await pool.query('SELECT input_receipts FROM native_agents.requests WHERE event_id=$1', [
+          input.eventId,
+        ])
+      ).rows[0].input_receipts;
+      assert.equal(receipt.identity.messageTs, reply);
+      assert.equal(receipt.file.id, id);
+      return { receipt };
     });
     await check('input-thread-and-resource-isolation', async () => {
       const input = makeInput('ISOLATED_INPUT', '1794740000.200010', 'isolated-input');

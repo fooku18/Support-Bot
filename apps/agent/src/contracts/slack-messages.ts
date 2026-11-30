@@ -49,8 +49,15 @@ export type SlackMessageRead =
       truncated: boolean;
     };
 
+export interface SlackThreadAttachments {
+  userId: string;
+  botId: string | null;
+  ts: string;
+  files: unknown[];
+}
+
 export interface SlackThreadContext {
-  rootImages?: { userId: string; files: unknown[] };
+  attachments?: SlackThreadAttachments[];
   messages: SlackThreadMessage[];
   omitted: number;
   truncated: boolean;
