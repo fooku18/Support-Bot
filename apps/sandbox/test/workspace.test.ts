@@ -105,21 +105,60 @@ describe('workspace digests', () => {
     expect(state.maxActive).toBe(1);
   });
 
-  it('never serve a walk that started before an upload ended', async () => {
+  it('never serve a walk that started before an upload ended, also to a request already waiting for it', async () => {
     const { state, workspace } = reporter(2000);
     await workspace.computeDigests();
     state.generation += 1; // an upload ended after the background pass
     const after = await workspace.report();
     expect(after.checkouts.demo?.digest).toBe('d2');
 
-    // An upload ends while a walk runs: a request after it waits for a new walk.
+    // An upload ends while a walk runs: the request that started the walk and
+    // one that joined it later both get a walk of the new generation.
     state.walkMs = 200;
     const running = workspace.report();
     await settle(50);
     state.generation += 1;
     const late = workspace.report();
-    expect((await running).checkouts.demo?.digest).toBe('d3');
+    expect((await running).checkouts.demo?.digest).toBe('d4');
     expect((await late).checkouts.demo?.digest).toBe('d4');
+    expect(state.walks).toBe(4);
     expect(state.maxActive).toBe(1);
+  });
+
+  it('give requests waiting on a multi-checkout walk the current generation when an upload ends during it', async () => {
+    // Two checkouts: an upload to `a` ends while `b` is walked, after `a`'s digest was taken.
+    let generation = 0;
+    let walks = 0;
+    const checkouts = {
+      get generation() {
+        return generation;
+      },
+      list: () => ['a', 'b'],
+      async digest(slug: string) {
+        if (slug === 'a') walks += 1;
+        const digest = `${slug}${walks}`;
+        await settle(100);
+        if (slug === 'b' && walks === 2) generation += 1;
+        return digest;
+      },
+    };
+    const workspace = new WorkspaceReporter({
+      root: os.tmpdir(),
+      checkouts,
+      cache: { takeCounts: () => ({ hashed: 0, reused: 0 }) },
+      docker: () => DOCKER,
+      log: () => undefined,
+      waitMs: 2000,
+    });
+    await workspace.computeDigests();
+    await workspace.report(); // the background result (walk 1)
+    const waiting = [workspace.report(), workspace.report()];
+    for (const report of await Promise.all(waiting)) {
+      expect(report).toMatchObject({
+        digestsPending: false,
+        checkouts: { a: { digest: 'a3' }, b: { digest: 'b3' } },
+      });
+    }
+    expect(walks).toBe(3);
   });
 });

@@ -105,7 +105,8 @@ a turn every 10 ms, so a walk of cached `stat`s never holds up a deadline. A
 request answers after at most 5 s: if no walk that started after the last
 upload ended has finished by then, it reports `digestsPending: true` with
 null digests, and the walk's result goes to the next request (within 60 s,
-unless an upload ended since the walk started). The background pass's result
+unless an upload ended since the walk started; a request waiting for a walk
+an upload superseded waits for the next one). The background pass's result
 is served the same way, so the first request after it doesn't walk again.
 
 A file is read through one descriptor (`O_NOFOLLOW`, `O_NONBLOCK`) whose

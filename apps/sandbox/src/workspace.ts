@@ -107,20 +107,23 @@ export class WorkspaceReporter {
   }
 
   /**
-   * A walk that started after the last upload ended: the running one, or a
-   * new one. A running walk from before an upload is waited for first, so
-   * at most one walk ever runs.
+   * A walk of the current generation: one that started after the last
+   * upload ended. The running walk is waited for (so at most one walk ever
+   * runs); a result an upload superseded, also while it was awaited, starts
+   * another.
    */
   private async refresh(): Promise<WalkResult> {
     for (;;) {
-      const generation = this.deps.checkouts.generation;
-      const walk = this.running ?? this.startWalk(generation);
+      const walk = this.running ?? this.startWalk(this.deps.checkouts.generation);
       const result = await walk.done;
-      if (walk.generation === generation) return result;
+      if (result.generation === this.deps.checkouts.generation) return result;
     }
   }
 
-  /** The digests for one request, or null when the walk takes too long. */
+  /**
+   * The digests for one request, or null when no walk of the current
+   * generation ends within the wait.
+   */
   private async current(): Promise<Digests | null> {
     const latest = this.latest;
     if (
@@ -136,11 +139,18 @@ export class WorkspaceReporter {
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), this.waitMs);
     });
-    const result = await Promise.race([this.refresh(), late]);
-    clearTimeout(timer);
-    if (result === null) return null;
-    result.claimed = true;
-    return result.digests;
+    try {
+      for (;;) {
+        const result = await Promise.race([this.refresh(), late]);
+        if (result === null) return null;
+        // An upload may have ended between the walk's end and this turn.
+        if (result.generation !== this.deps.checkouts.generation) continue;
+        result.claimed = true;
+        return result.digests;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async report(): Promise<WorkspaceReport> {
