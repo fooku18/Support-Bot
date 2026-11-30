@@ -238,6 +238,9 @@ describe('start and stop', () => {
     const first = await h.start();
     fs.writeFileSync(path.join(h.workspace, '.tmp', 'left-over'), 'x');
     fs.writeFileSync(path.join(h.workspace, '.home', '.bashrc'), '# kept');
+    expect(fs.readFileSync(path.join(h.workspace, '.git-deps', 'gitconfig'), 'utf8')).not.toMatch(
+      /\[url/,
+    );
     await first.shutdown();
     await h.start();
     expect(fs.readdirSync(path.join(h.workspace, '.tmp'))).toEqual([]);

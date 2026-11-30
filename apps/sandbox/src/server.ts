@@ -3,11 +3,12 @@ import { PassThrough } from 'node:stream';
 import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
 import { validateSlug, type Checkouts } from './checkouts.js';
 import { RequestError } from './errors.js';
+import { validateDependency, type GitDependencies } from './git-deps.js';
 import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
 import type { Logger } from './log.js';
 import { portOpen } from './ports.js';
 import type { Processes } from './processes.js';
-import type { HealthResponse, PortStatus } from './protocol.js';
+import { GIT_BUNDLE_MEDIA_TYPE, type HealthResponse, type PortStatus } from './protocol.js';
 import { validateScreenshot, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
 
@@ -34,6 +35,7 @@ export interface ServerDeps {
   workspace: WorkspaceReporter;
   checkouts: Checkouts;
   processes: Processes;
+  gitDeps: GitDependencies;
   browser: Browser;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
@@ -120,6 +122,15 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       handle: async ({ req, res }) => {
         const job = validateScreenshot(await readJson(req));
         await ndjson(res, interval, log, () => deps.browser.screenshot(job));
+      },
+    },
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/git-deps\/([^/]+)\/(.+)$/,
+      handle: async ({ req, res, params }) => {
+        const dep = validateDependency(params[0] ?? '', params[1] ?? '');
+        requireMediaType(req, GIT_BUNDLE_MEDIA_TYPE);
+        await ndjson(res, interval, log, () => deps.gitDeps.provide(dep, detachedBody(req)));
       },
     },
   ];

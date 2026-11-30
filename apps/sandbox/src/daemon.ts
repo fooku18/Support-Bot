@@ -9,6 +9,7 @@ import { Dockerd } from './docker/dockerd.js';
 import { writeDockerConfig } from './docker/registry.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { gitRunner } from './git.js';
+import { GitDependencies } from './git-deps.js';
 import type { RunAs } from './identity.js';
 import { prepareWorkspace, workspaceLayout } from './layout.js';
 import { errorMessage, type Logger } from './log.js';
@@ -53,9 +54,9 @@ export interface Daemon {
 }
 
 /**
- * The start sequence: workspace directories, the Docker configuration,
- * dockerd (ready before anything listens), then the server, then the
- * background work (digests).
+ * The start sequence: workspace directories, the Docker configuration, the
+ * git dependency configuration, dockerd (ready before anything listens),
+ * then the server, then the background work (digests).
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const { settings, runAs, log } = options;
@@ -81,6 +82,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     proxy: settings.proxy,
   };
   const git = gitRunner(runAs, { path: settings.path, home: layout.home });
+  const gitDeps = new GitDependencies({ layout, runAs, git, log });
+  gitDeps.regenerate();
   const docker: DockerSupervisor = new Dockerd({
     ...options.docker,
     dataRoot: layout.dockerRoot,
@@ -122,6 +125,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     workspace,
     checkouts,
     processes,
+    gitDeps,
     browser: options.browser(() => commandEnv(environment, { noProxy: true })),
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,
