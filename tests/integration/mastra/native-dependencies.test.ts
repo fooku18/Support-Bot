@@ -65,6 +65,8 @@ describe('native package ownership', () => {
       'apps/agent/src/bootstrap/main.ts',
       'apps/agent/src/bootstrap/provision.ts',
       'apps/agent/src/bootstrap/upgrade.ts',
+      // admin-cli sandbox-check: the providers (with yaml for the templates).
+      'apps/agent/src/bootstrap/sandbox-check.ts',
     ]);
     assertNativeGraph(meta, true);
     for (const file of [
@@ -80,7 +82,15 @@ describe('native package ownership', () => {
       'integrations/tools/runtime-client.ts',
     ])
       expect(Object.keys(meta.inputs), file).toContain(`apps/agent/src/${file}`);
-    expect(Object.keys(meta.inputs).filter((f) => !f.startsWith('apps/agent/src/'))).toEqual([]);
+    // Shared by relative import: the daemon's wire contract and the tree transfer module.
+    expect(
+      Object.keys(meta.inputs)
+        .filter((f) => !f.startsWith('apps/agent/src/'))
+        .sort(),
+    ).toEqual(['apps/sandbox/src/protocol.ts', 'apps/tree-transfer/src/transfer.ts']);
+    expect(Object.keys(meta.inputs)).toContain(
+      'apps/agent/src/infrastructure/sandbox/self-check.ts',
+    );
     const names = packages(meta);
     expect(names).toEqual(Object.keys(manifest.dependencies).sort());
     for (const name of names) {

@@ -7,6 +7,7 @@ await build({
     telemetry: 'src/bootstrap/telemetry.ts',
     'config-check': 'src/bootstrap/config-check.ts',
     'gitlab-probe': 'src/bootstrap/gitlab-probe.ts',
+    'sandbox-check': 'src/bootstrap/sandbox-check.ts',
   },
   bundle: true,
   packages: 'external',
