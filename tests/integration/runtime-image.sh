@@ -11,6 +11,10 @@ run() {
   docker run --rm --network none --read-only --tmpfs /tmp:exec --cap-drop ALL \
     --security-opt no-new-privileges "$@"
 }
+# sandbox-check reports SUPPORT_AGENT_REVISION: the build's revision label.
+revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+run --env "EXPECTED_REVISION=$revision" --entrypoint sh "$image" -ec \
+  'test "${SUPPORT_AGENT_REVISION-unset}" = "$EXPECTED_REVISION"'
 run --entrypoint sh "$image" -ec '
   test "$(id -u)" = 1000
   test "$(stat -c %u:%g /var/lib/support-agent-admin)" = 1000:1000

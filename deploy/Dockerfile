@@ -183,6 +183,9 @@ COPY --from=native-answer-build /build/apps/agent/dist/native ./apps/agent/dist/
 COPY --chmod=755 deploy/docker/native-answer-entrypoint.sh /usr/local/bin/
 # The Compose stack's coding store (NATIVE_CODING_STORE); a new volume takes this owner.
 RUN install -d -o node -g node /var/lib/native-coding
+ARG REVISION=
+ENV SUPPORT_AGENT_REVISION=${REVISION}
+LABEL org.opencontainers.image.revision=${REVISION}
 USER node
 ENTRYPOINT ["/usr/local/bin/native-answer-entrypoint.sh"]
 
@@ -216,5 +219,10 @@ COPY apps/egress/package.json ./apps/egress/package.json
 COPY --from=egress-build /build/apps/egress/dist ./apps/egress/dist
 COPY --chmod=755 deploy/docker/support-agent /usr/local/bin/support-agent
 RUN install -d -o node -g node /var/lib/support-agent-admin
+# The source commit (empty for a local build: `unknown`); sandbox-check
+# reports it next to the sandbox's. Last, so a new commit reuses every layer.
+ARG REVISION=
+ENV SUPPORT_AGENT_REVISION=${REVISION}
+LABEL org.opencontainers.image.revision=${REVISION}
 USER node
 ENTRYPOINT ["/usr/local/bin/support-agent"]
