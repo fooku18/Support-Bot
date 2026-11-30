@@ -129,7 +129,12 @@ export interface CoordinatorRunConfiguration {
   tools: import('../../contracts/dto.js').ChannelToolDto[];
   /** Runtime-owned logical-run session pin, populated by the first session ACK. */
   nativeSession?: { id: string; resumed: boolean };
-  channel: { modelKey: string | null; systemPrompt: string | null; autoReplies: boolean };
+  channel: {
+    modelKey: string | null;
+    systemPrompt: string | null;
+    autoReplies: boolean;
+    newThreads: boolean;
+  };
   maxInferenceInvocations: number;
 }
 export function coordinatorRunConfiguration(
@@ -147,6 +152,7 @@ export function coordinatorRunConfiguration(
       modelKey: channel?.modelKey ?? null,
       systemPrompt: channel?.systemPrompt ?? null,
       autoReplies: channel?.autoReplies ?? false,
+      newThreads: channel?.newThreads ?? false,
     },
     tools: structuredClone(channel?.tools ?? []),
     maxInferenceInvocations: config.execution.maxInferenceInvocations,

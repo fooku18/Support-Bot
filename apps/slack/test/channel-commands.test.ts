@@ -45,6 +45,7 @@ const draft = {
   model: null,
   prompt: null,
   autoReplies: true,
+  newThreads: false,
   keys: ['sonnet', 'opus'],
   workspaceModel: 'opus',
   workspacePrompt: 'default',
@@ -83,14 +84,18 @@ describe('private Configure and deterministic routing', () => {
       }>;
     };
     const on = (configureModal(draft) as Modal).blocks.find((b) => b.block_id === 'replies')!;
-    expect(on.label?.text).toBe('Automatic thread replies');
+    expect(on.label?.text).toBe('Answers without a mention');
     expect(on.element?.type).toBe('checkboxes');
     expect(on.element?.initial_options?.map((o) => o.value)).toEqual(['on']);
-    expect(on.element?.options?.[0]?.description?.text).toContain('Never at channel top level');
+    expect(on.element?.options?.map((o) => o.value)).toEqual(['on', 'new_threads']);
     const off = (configureModal({ ...draft, autoReplies: false }) as Modal).blocks.find(
       (b) => b.block_id === 'replies',
     )!;
     expect(off.element?.initial_options).toBeUndefined();
+    const both = (configureModal({ ...draft, newThreads: true }) as Modal).blocks.find(
+      (b) => b.block_id === 'replies',
+    )!;
+    expect(both.element?.initial_options?.map((o) => o.value)).toEqual(['on', 'new_threads']);
   });
 
   it('regression: stays within Slack view limits (views.open refuses the whole modal otherwise)', () => {
@@ -126,6 +131,7 @@ describe('private Configure and deterministic routing', () => {
         configureModal({
           ...draft,
           autoReplies,
+          newThreads: autoReplies,
           prompt: 'p'.repeat(4000),
           keys: ['sonnet', 'opus'],
         }),
@@ -300,8 +306,9 @@ describe('private Configure and deterministic routing', () => {
       model: null,
       part1: 'first ',
       part2: '\nsecond',
-      // No checkbox selected: the setting is saved off.
+      // No checkbox selected: both settings are saved off.
       autoReplies: false,
+      newThreads: false,
     });
     request.mockRejectedValue(new Error('timeout'));
     ack.mockClear();

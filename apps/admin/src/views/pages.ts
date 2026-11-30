@@ -233,7 +233,8 @@ export function workspacesPage(
               >User ID <input name="userId" value="${row.trustedBotSender?.userId ?? ''}"
             /></label>
             <label class="field"
-              >Channel ID <input name="channelId" value="${row.trustedBotSender?.channelId ?? ''}"
+              >Channel IDs, comma-separated
+              <input name="channelIds" value="${row.trustedBotSender?.channelIds.join(', ') ?? ''}"
             /></label>
             <button type="submit" class="quiet">${icon('save')}Save test sender</button>
           </form>
@@ -1076,6 +1077,7 @@ export interface ChannelToolsView {
   prompt: PromptView;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
+  newThreads: boolean;
   tools: Array<{
     kind: ToolKind;
     instanceId: string;

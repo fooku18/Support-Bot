@@ -33,7 +33,7 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
     await store.setTrustedBotSender('fixture', 'T1', {
       userId: 'UTEST',
       botId: 'BTEST',
-      channelId: 'C1',
+      channelIds: ['C1'],
     });
     await store.setChannel('fixture', {
       teamId: 'T1',
