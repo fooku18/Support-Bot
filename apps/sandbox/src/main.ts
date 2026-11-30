@@ -41,6 +41,8 @@ try {
     log,
   });
   installShutdown(daemon, process, (code) => process.exit(code), log);
+  // A failed Docker reset: the termination message is written; exit non-zero.
+  void daemon.fatal.then(() => process.exit(1));
 } catch (err) {
   log('start-failed', { error: errorMessage(err) });
   process.exit(1);

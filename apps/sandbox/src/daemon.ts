@@ -62,6 +62,11 @@ export interface DaemonOptions {
 export interface Daemon {
   server: http.Server;
   port: number;
+  /**
+   * Settles when the daemon must exit non-zero (a Docker reset failed while
+   * it listened; the termination message names it), after it has stopped.
+   */
+  fatal: Promise<Error>;
   /** Settles when the background digest pass after the start has ended. */
   digests: Promise<void>;
   /** Stops commands, then dockerd; writes the clean-stop marker if dockerd stopped cleanly. */
@@ -99,8 +104,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const git = gitRunner(runAs, { path: settings.path, home: layout.home });
   const gitDeps = new GitDependencies({ layout, runAs, git, log });
   gitDeps.regenerate();
+  let failed!: (err: Error) => void;
+  const failure = new Promise<Error>((resolve) => (failed = resolve));
   const docker: DockerSupervisor = new DockerStore({
     ...options.docker,
+    onFatal: (err) => failed(err),
     socketGroup: runAs?.gid ?? null,
     env: {
       PATH: settings.path,
@@ -142,6 +150,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     processes,
     gitDeps,
     browser: options.browser(() => commandEnv(environment, { noProxy: true })),
+    docker,
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,
   };
@@ -177,7 +186,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     })();
     return stopping;
   };
-  return { server, port, digests, shutdown };
+  const fatal = failure.then(async (err) => {
+    log('fatal', { error: errorMessage(err) });
+    await shutdown();
+    return err;
+  });
+  return { server, port, digests, fatal, shutdown };
 }
 
 /**

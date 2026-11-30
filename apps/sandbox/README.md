@@ -32,6 +32,9 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                        |
 | `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks) |
 | `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                      |
+| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset              |
+| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                            |
+| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any    |
 
 ## Settings
 
@@ -215,10 +218,18 @@ moved back unless `volumesRefused`), and the delete of a later phase after
 listening. A reset that fails (the rename, the volumes' fallback or the fresh
 start) is never retried on that root in that start: the record goes back to
 `requested`, `docker-reset-failed: <reason>` is written to the termination
-message (`/dev/termination-log`, at most 4000 bytes) and the daemon exits
-without listening, so the provider counts it and the next start retries it
-before listening. A full volume or a broken mount is reported (the start
-fails, or the check names it) and never resets.
+message (`/dev/termination-log`, at most 4000 bytes) and the daemon exits 1
+(without listening at a start; after stopping its commands and its server when
+it listened), so the provider counts it and the next start retries it before
+listening. A full volume or a broken mount is reported (the start fails, or
+the check names it) and never resets.
+
+`POST /v1/docker/reset` refuses commands at once, stops the running ones
+(TERM, KILL after 5 s), pauses the sentinel watch, runs the steps above, and
+watches `docker events` again on the fresh dockerd. `GET /v1/docker/reset`
+says `running` until the aside root's delete has ended (removed or
+`deleteFailed`), then `ok: true`. `dockerStateReset` and `volumesReset` in
+`GET /v1/workspace` describe this start or the last reset.
 
 **For the image package.** The tar holds one image, tagged
 `support-agent/sentinel:1` (`SENTINEL_IMAGE` in `protocol.ts`) with the label

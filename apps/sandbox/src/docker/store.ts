@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { RequestError } from '../errors.js';
 import type { Layout, PreviousStop } from '../layout.js';
 import { errorMessage, type Logger } from '../log.js';
+import type { DockerCheckResult, DockerResetStatus } from '../protocol.js';
 import { DockerCli } from './cli.js';
 import { Dockerd, isNetworkError } from './dockerd.js';
-import { checkStore, classifyFailure, listImages } from './integrity.js';
+import { checkStore, classifyFailure, DockerUnavailableError, listImages } from './integrity.js';
 import {
   asideRoots,
   killLeftovers,
@@ -59,6 +61,8 @@ export interface DockerStoreOptions {
   deleteRetryDelayMs: number;
   /** The reset's file operations. */
   resetFs: ResetFs;
+  /** A reset while listening failed: the daemon must exit (the termination message is written). */
+  onFatal: (err: Error) => void;
   layout: Layout;
   log: Logger;
 }
@@ -90,6 +94,8 @@ export class DockerStore implements DockerSupervisor {
   private volumesReset = false;
   /** The background delete of the aside roots, when one runs. */
   private deletion: Promise<void> | null = null;
+  /** The last `POST /v1/docker/reset`. */
+  private resetJob: { id: string; status: DockerResetStatus } | null = null;
 
   constructor(private readonly options: DockerStoreOptions) {
     const { layout, log } = options;
@@ -404,6 +410,64 @@ export class DockerStore implements DockerSupervisor {
     this.deletion = previous.then(work).catch((err: unknown) => {
       this.options.log('docker-aside-delete-error', { error: errorMessage(err) });
     });
+  }
+
+  /**
+   * `POST /v1/docker/check`. Fails without looking while the store is
+   * suspect; an unreachable Docker API is a 503, never a failed check.
+   */
+  async check(): Promise<DockerCheckResult> {
+    const { layout, log } = this.options;
+    if (fs.existsSync(layout.storeSuspect)) {
+      log('docker-check', { ok: false, reason: 'store-suspect', at: 'request' });
+      return { ok: false, reason: 'store-suspect' };
+    }
+    try {
+      const result = await checkStore(this.cli, log);
+      log('docker-check', { ...result, at: 'request' });
+      return result;
+    } catch (err) {
+      if (err instanceof DockerUnavailableError) {
+        throw new RequestError(503, 'docker-unavailable', err.message);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * `POST /v1/docker/reset`: refuses commands at once, stops the running
+   * ones, then resets; the status stays `running` until the aside root's
+   * delete has ended. A failed reset makes the daemon exit (`onFatal`).
+   */
+  startReset(stopCommands: () => Promise<void>): { id: string } {
+    if (this.stopping) throw new RequestError(503, 'stopping', 'the sandbox is stopping');
+    if (this.resetJob?.status.running === true || this.commandRefusal() !== null) {
+      throw new RequestError(409, 'docker-reset-running', 'a Docker data-root reset is running');
+    }
+    const status: DockerResetStatus = { running: true, ok: null, error: null };
+    const id = `r-${randomBytes(8).toString('hex')}`;
+    this.resetJob = { id, status };
+    this.resetting = true;
+    this.options.log('docker-reset-started', { id });
+    void (async () => {
+      try {
+        await stopCommands();
+        await this.sentinel.pause();
+        await this.requestReset('requested by the agent');
+        this.sentinel.watch();
+        await this.deletion;
+        Object.assign(status, { running: false, ok: true });
+      } catch (err) {
+        this.resetting = false;
+        Object.assign(status, { running: false, ok: false, error: errorMessage(err) });
+        this.options.onFatal(err instanceof Error ? err : new Error(String(err)));
+      }
+    })();
+    return { id };
+  }
+
+  resetStatus(): DockerResetStatus {
+    return this.resetJob?.status ?? { running: false, ok: null, error: null };
   }
 
   afterListen(): void {

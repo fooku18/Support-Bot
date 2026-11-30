@@ -318,6 +318,15 @@ function exec(argv) {
     return result(0, `Deleted: ${image.id}\n`);
   }
   if (cmd === 'system' && sub === 'prune') {
+    // `--x-stop-first NAME` (test control): `docker stop NAME` and the prune before anyone
+    // could react to the stop, as when a restore loses the race.
+    const stopFirst = rest.indexOf('--x-stop-first');
+    if (stopFirst !== -1) {
+      const container = findContainer(rest[stopFirst + 1]);
+      container.running = false;
+      container.userStopped = true;
+      emit('container', 'die', { id: container.id, name: container.name });
+    }
     for (const container of state.containers.filter((c) => !c.running)) removeContainer(container);
     for (const image of state.images.filter(
       (i) => !state.containers.some((c) => c.image === i.id),

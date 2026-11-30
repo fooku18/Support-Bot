@@ -103,6 +103,7 @@ describe('docker supervisor', () => {
       socketGroup: 1000,
       env: { PATH: process.env.PATH ?? '' },
       sentinelTar: options.settings.sentinelTar,
+      onFatal: () => undefined,
       layout,
       log: (event) => logs.push(event),
     });

@@ -83,9 +83,9 @@ describe('sentinel', () => {
     h.cli('system', 'prune', '-af');
     expect(h.engine().images.map((image) => image.id)).toEqual([SENTINEL_ID]);
 
-    // Stopped first, then pruned: container and image are gone.
-    h.cli('stop', SENTINEL_CONTAINER);
-    h.cli('system', 'prune', '-af');
+    // Stopped, then pruned before the watch restarted it: container and image are gone.
+    h.cli('system', 'prune', '-af', '--x-stop-first', SENTINEL_CONTAINER);
+    expect(h.engine()).toMatchObject({ images: [], containers: [] });
     await eventually(() => sentinelRunning(h));
     await eventually(() => h.events().filter((event) => event === 'sentinel-loaded').length === 2);
   });

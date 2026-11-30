@@ -1,6 +1,6 @@
 import type { RequestError } from '../errors.js';
 import type { PreviousStop } from '../layout.js';
-import type { WorkspaceReport } from '../protocol.js';
+import type { DockerCheckResult, DockerResetStatus, WorkspaceReport } from '../protocol.js';
 
 /** The Docker fields of `GET /v1/workspace`. */
 export type DockerReport = Pick<
@@ -24,7 +24,8 @@ export class DockerStartError extends Error {
  * What the daemon needs from Docker. The daemon calls `start` before it
  * listens (the pod's TCP probe relies on that: listening means dockerd is
  * ready), `afterListen` once it listens, `report` per `GET /v1/workspace`,
- * `commandRefusal` before each command and `stop` on SIGTERM.
+ * `commandRefusal` before each command, the Docker endpoints' methods, and
+ * `stop` on SIGTERM.
  */
 export interface DockerSupervisor {
   /**
@@ -38,6 +39,12 @@ export interface DockerSupervisor {
   report(): DockerReport;
   /** Why no command may start now (a 503), or null when one may. */
   commandRefusal(): RequestError | null;
+  /** `POST /v1/docker/check`. */
+  check(): Promise<DockerCheckResult>;
+  /** `POST /v1/docker/reset`: `stopCommands` ends the running commands first. */
+  startReset(stopCommands: () => Promise<void>): { id: string };
+  /** `GET /v1/docker/reset`: the last reset's status. */
+  resetStatus(): DockerResetStatus;
   /** Stops dockerd within the bound; true when it exited by itself (a clean stop). */
   stop(): Promise<boolean>;
 }

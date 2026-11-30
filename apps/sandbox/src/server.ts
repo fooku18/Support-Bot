@@ -2,6 +2,7 @@ import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
 import { validateSlug, type Checkouts } from './checkouts.js';
+import type { DockerSupervisor } from './docker/supervisor.js';
 import { RequestError } from './errors.js';
 import { validateDependency, type GitDependencies } from './git-deps.js';
 import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
@@ -37,6 +38,7 @@ export interface ServerDeps {
   processes: Processes;
   gitDeps: GitDependencies;
   browser: Browser;
+  docker: DockerSupervisor;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
   log: Logger;
@@ -123,6 +125,26 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
         const job = validateScreenshot(await readJson(req));
         await ndjson(res, interval, log, () => deps.browser.screenshot(job));
       },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/docker\/check$/,
+      handle: async ({ res }) => {
+        // A reset in flight is refused before the stream starts: a 503, not a failed check.
+        const refusal = deps.docker.commandRefusal();
+        if (refusal !== null) throw refusal;
+        await ndjson(res, interval, log, () => deps.docker.check());
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/docker\/reset$/,
+      handle: json(200, () => deps.docker.startReset(() => deps.processes.stopAll())),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/docker\/reset$/,
+      handle: json(200, () => deps.docker.resetStatus()),
     },
     {
       method: 'PUT',

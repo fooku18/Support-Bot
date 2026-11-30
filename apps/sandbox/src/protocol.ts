@@ -7,7 +7,7 @@
  * `x-envoy-*` are ignored. No request is silent for 30 s or more: long work
  * is start-then-poll (`POST` returns an id at once, `GET` polls), and a
  * synchronous call that may take longer (a tree upload, a git bundle, a
- * screenshot) answers 200 at once with an NDJSON body: `{}` keep-alive lines
+ * screenshot, a Docker check) answers 200 at once with an NDJSON body: `{}` keep-alive lines
  * at most 15 s apart, then exactly one final line, `{"result": …}` or
  * `{"error": {"code", "message"}}`. Errors of plain JSON endpoints are
  * `{"error": {"code", "message"}}` with a 4xx or 5xx status.
@@ -113,7 +113,11 @@ export interface GitDependencyResult {
   urls: string[];
 }
 
-/** `POST /v1/processes`: starts a command; `exec` is a process with a timeout. */
+/**
+ * `POST /v1/processes`: starts a command; `exec` is a process with a timeout.
+ * Refused with 503 `docker-reset` while a Docker data-root reset is in
+ * flight and 503 `stopping` during the shutdown.
+ */
 export interface StartProcessRequest {
   /** Run with `bash -lc` as uid 1000 in its own process group. */
   command: string;
@@ -160,14 +164,26 @@ export interface ScreenshotResult {
   consoleErrors: string[];
 }
 
-/** `POST /v1/docker/check`: positive-evidence integrity check of the store. */
+/**
+ * `POST /v1/docker/check` (NDJSON result): positive-evidence integrity check
+ * of the store. While a reset is in flight it is refused with 503
+ * `docker-reset`; an unreachable Docker API is a 503 `docker-unavailable`
+ * (a transport or server error is never a failed check).
+ */
 export interface DockerCheckResult {
   ok: boolean;
   /** Why it failed: `store-suspect`, `image:<id>`, `ENOSPC`, `mount`. */
   reason: string | null;
 }
 
-/** `POST /v1/docker/reset` → `{ id }`; `GET /v1/docker/reset` polls it. */
+/**
+ * `POST /v1/docker/reset` → `{ id }` (409 `docker-reset-running` while one
+ * runs); `GET /v1/docker/reset` polls the last one (`running: false, ok:
+ * null` before any). It stops the running commands first and refuses new
+ * ones (503 `docker-reset`) until it ends; `running` stays true until the
+ * old root's delete has ended too. A failed reset ends the daemon with
+ * `docker-reset-failed: <reason>` as the termination message.
+ */
 export interface DockerResetStatus {
   running: boolean;
   ok: boolean | null;
