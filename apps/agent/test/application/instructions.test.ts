@@ -20,6 +20,7 @@ describe('built-in instructions', () => {
   });
 
   it('follows leads to their end and has a completion criterion', () => {
+    expect(text).toContain('read the Slack messages, tickets and pages the thread links');
     expect(text).toMatch(/Take each lead to its end/);
     expect(text).toMatch(/The investigation is done when you can state the bottom line/);
   });
@@ -33,6 +34,7 @@ describe('built-in instructions', () => {
   });
 
   it('opens with the bottom line, stays short and keeps customer data out', () => {
+    expect(text).toContain('web facts come from web search or fetch results, cited by URL');
     expect(text).toMatch(/Open with the bottom line/);
     expect(text).toMatch(/about 250 words/);
     expect(text).toMatch(

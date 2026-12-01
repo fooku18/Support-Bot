@@ -726,6 +726,7 @@ export function normalizeGitlabOutput(args: {
       args.operation === 'search' &&
       args.scope === 'blobs' &&
       args.project !== 'instance' &&
+      (args.page ?? 1) === 1 &&
       Array.isArray(data) &&
       data.length === 0
     )

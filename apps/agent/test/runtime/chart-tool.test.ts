@@ -23,7 +23,7 @@ it('refuses a chart delivery would not show', async () => {
     categories: ['a', 'b'],
     series: [{ name: 'Share', values: [1, -1] }],
   });
-  expect(result).toMatchObject({ error: expect.stringContaining('positive values') });
+  expect(result).toMatchObject({ error: expect.stringContaining('would not show') });
 });
 
 it('holds the limits in the input schema', () => {
@@ -31,6 +31,16 @@ it('holds the limits in the input schema', () => {
     type: 'line',
     title: 'x'.repeat(51),
     categories: ['a'],
+    series: [{ name: 's', values: [1] }],
+  });
+  expect(parsed.success).toBe(false);
+});
+
+it('holds the delivery rules in the input schema', () => {
+  const parsed = chartSpec.safeParse({
+    type: 'bar',
+    title: 'Short series',
+    categories: ['a', 'b'],
     series: [{ name: 's', values: [1] }],
   });
   expect(parsed.success).toBe(false);

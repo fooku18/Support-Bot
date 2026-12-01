@@ -5,18 +5,31 @@ import { CHART_LIMITS, CHART_TYPES, chartBlock } from '../../domain/delivery/sla
 const name = z.string().trim().min(1).max(CHART_LIMITS.label);
 const axisLabel = z.string().trim().min(1).max(CHART_LIMITS.axisLabel).optional();
 
-export const chartSpec = z.object({
-  type: z.enum(CHART_TYPES),
-  title: z.string().trim().min(1).max(CHART_LIMITS.title),
-  categories: z.array(name).min(1).max(CHART_LIMITS.categories),
-  series: z
-    .array(z.object({ name, values: z.array(z.number()) }))
-    .min(1)
-    .max(CHART_LIMITS.series)
-    .describe('One number per category, in order. A pie has one series of positive values.'),
-  x_label: axisLabel,
-  y_label: axisLabel,
-});
+export const chartSpec = z
+  .object({
+    type: z.enum(CHART_TYPES),
+    title: z.string().trim().min(1).max(CHART_LIMITS.title),
+    categories: z.array(name).min(1).max(CHART_LIMITS.categories),
+    series: z
+      .array(z.object({ name, values: z.array(z.number()) }))
+      .min(1)
+      .max(CHART_LIMITS.series)
+      .describe('One number per category, in order. A pie has one series of positive values.'),
+    x_label: axisLabel,
+    y_label: axisLabel,
+  })
+  .refine(
+    (spec) =>
+      new Set(spec.categories).size === spec.categories.length &&
+      new Set(spec.series.map((s) => s.name)).size === spec.series.length &&
+      spec.series.every((s) => s.values.length === spec.categories.length) &&
+      (spec.type !== 'pie' ||
+        (spec.series.length === 1 && spec.series[0]!.values.every((v) => v > 0))),
+    {
+      message:
+        'Each series needs one number per category; category and series names are unique; a pie has one series of positive values.',
+    },
+  );
 
 export const chartTool = createTool({
   id: 'chart',
@@ -25,9 +38,6 @@ export const chartTool = createTool({
   execute: async (spec) => {
     const source = JSON.stringify(spec);
     if (chartBlock(source)) return { block: `\`\`\`chart\n${source}\n\`\`\`` };
-    return {
-      error:
-        'Not a valid chart: each series needs one number per category, categories and series names must be unique, and a pie has one series of positive values.',
-    };
+    return { error: 'Not a valid chart: delivery would not show it.' };
   },
 });

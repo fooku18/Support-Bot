@@ -480,7 +480,7 @@ describe('typed GitLab operations (contract v6)', () => {
   });
 
   it('points an empty project blob search at list_repository_tree', () => {
-    const empty = (project: string, scope: string) =>
+    const empty = (project: string, scope: string, page?: number) =>
       normalizeGitlabOutput({
         operation: 'search',
         project,
@@ -488,12 +488,14 @@ describe('typed GitLab operations (contract v6)', () => {
         status: 'completed',
         output: '[]',
         scope,
+        page,
       }).warnings;
     expect(empty('g/p', 'blobs')).toEqual([
       'blob search does not index every file; list_repository_tree lists this project',
     ]);
     expect(empty('instance', 'blobs')).toEqual([]);
     expect(empty('g/p', 'commits')).toEqual([]);
+    expect(empty('g/p', 'blobs', 2)).toEqual([]);
   });
 
   it('re-validates the runner-validated transport shape (matching kind) at the runtime boundary', () => {
