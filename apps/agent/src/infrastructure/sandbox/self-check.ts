@@ -29,6 +29,7 @@ import {
   type ProbeOutput,
   type ProbeResult,
 } from './probes.js';
+import { errorText, safeText, StepFailure } from './check-failure.js';
 import { SandboxError, type SandboxHandle } from './provider.js';
 import { claimName, podName } from './templates.js';
 
@@ -108,28 +109,6 @@ const RETRIED: ReadonlySet<string> = new Set([
   'unavailable',
 ]);
 
-/** A failed step with the data it gathered. */
-class StepFailure extends Error {
-  constructor(
-    message: string,
-    readonly data: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-
-/** Text from a command or an error, safe to report: bounded, URL credentials masked. */
-export function safeText(text: string, limit = 300): string {
-  const masked = text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@').trim();
-  return masked.length > limit ? `…${masked.slice(-limit)}` : masked;
-}
-
-function message(error: unknown): string {
-  if (error instanceof StepFailure || error instanceof SandboxError)
-    return safeText(error.message, 500);
-  return safeText(error instanceof Error ? error.message : String(error), 500);
-}
-
 /**
  * Files of the uploaded checkout: a page server for steps 2 and 6. It listens
  * on a port the kernel picks and logs it: a port chosen beforehand can be
@@ -204,7 +183,7 @@ export async function runSandboxCheck(
     body: () => Promise<Record<string, unknown> & { status?: 'skipped'; detail?: string }>,
   ): Promise<void> {
     const skip = signal.aborted
-      ? message(signal.reason)
+      ? errorText(signal.reason)
       : id !== '1' && !state.daemon
         ? 'no sandbox: step 1 failed'
         : null;
@@ -224,7 +203,9 @@ export async function runSandboxCheck(
         name,
         status: 'fail',
         ms: Date.now() - started,
-        detail: signal.aborted ? `${message(signal.reason)}: ${message(error)}` : message(error),
+        detail: signal.aborted
+          ? `${errorText(signal.reason)}: ${errorText(error)}`
+          : errorText(error),
         ...(error instanceof StepFailure ? error.data : {}),
       };
     }
@@ -364,7 +345,7 @@ export async function runSandboxCheck(
         try {
           acquired = await acquire();
         } catch (error) {
-          failures.push(message(error));
+          failures.push(errorText(error));
           const kind = error instanceof SandboxError ? error.kind : 'unavailable';
           if (attempt === 2 || !RETRIED.has(kind) || signal.aborted)
             throw new StepFailure(failures.join('; then: '), { attempts: attempt });
@@ -658,7 +639,7 @@ export async function runSandboxCheck(
         name: 'close',
         status: 'fail',
         ms: Date.now() - started,
-        detail: `${message(error)}; delete pod ${report.podName} and claim ${report.claimName} by hand`,
+        detail: `${errorText(error)}; delete pod ${report.podName} and claim ${report.claimName} by hand`,
       };
     }
     report.steps.push(entry);
