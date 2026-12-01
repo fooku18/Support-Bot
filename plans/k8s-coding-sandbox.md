@@ -1029,14 +1029,18 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       Compose test stack's opt-in sandbox (`--coding-mode sandbox`,
       `deploy/compose.sandbox.yaml`), the `static` provider's suspend (every
       process stops, the volume stays) and close/reset (also containers,
-      volumes, networks and checkouts; `sandbox-reset.mjs`), and
+      volumes, networks, checkouts, provided git dependencies with their URL
+      rewrites, and media; `sandbox-reset.mjs`), and
       `coding-sandbox.json` with its `sandbox` step check. Adaptations: the
       fake GitLab serves reads only; the sandbox service is an overlay, so
       the default stack renders as before; the token travels through the env
       file like the other service tokens (a secret file would be readable by
-      uid 1000 in the sandbox).
-- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: BLOCKED
-      until run there.
+      uid 1000 in the sandbox). An `up` outside sandbox mode removes the
+      sandbox's stopped containers, so a stack without the overlay (an older
+      checkout's) adopts the project again.
+- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
+      run on the images of `f905e9c` passed `coding-sandbox`; the final head
+      is still to run.
 - [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
