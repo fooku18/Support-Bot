@@ -107,12 +107,14 @@ const git = promisify(execFile);
 /**
  * Builds the image the containers run: the sandbox's own `node`, `git` (with
  * `git-upload-pack` for a local clone) and `sh`, with their libraries, and an
- * `nsswitch.conf` so `extra_hosts` names resolve from `/etc/hosts`.
+ * `nsswitch.conf` so `extra_hosts` names resolve from `/etc/hosts`. The
+ * image contract test runs it in the real sandbox image.
  */
-const IMAGE_SCRIPT = `set -eu
+export const DEVELOP_IMAGE_SCRIPT = `set -eu
 root="$TMPDIR/sandbox-check-image-$CHECK_ID"
 rm -rf "$root"
-mkdir -p "$root/tmp" "$root/etc"
+# git warns on every clone without its (empty) template directory.
+mkdir -p "$root/tmp" "$root/etc" "$root/usr/share/git-core/templates"
 chmod 1777 "$root/tmp"
 printf 'hosts: files dns\\n' > "$root/etc/nsswitch.conf"
 for file in "$(command -v node)" "$(command -v git)" "$(git --exec-path)/git-upload-pack" /bin/sh; do
@@ -275,7 +277,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
     'd3',
     'image',
     async () => {
-      await ok('docker import of the check image', IMAGE_SCRIPT, {
+      await ok('docker import of the check image', DEVELOP_IMAGE_SCRIPT, {
         env: { CHECK_IMAGE: image, CHECK_ID: ws16 },
       });
       const versions = await ok(

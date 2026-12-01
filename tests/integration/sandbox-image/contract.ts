@@ -11,7 +11,8 @@
  * busy mounts, and the termination message of a failed reset.
  *
  * Everything runs offline: the nested images are the daemon's sentinel and
- * one imported from the sandbox's own git. Containers, volumes and the
+ * two imported from the sandbox's own tools (git; `sandbox-check --develop`'s
+ * node, git and sh). Containers, volumes and the
  * network it creates carry one random prefix and are removed at the end.
  * Exit 0 only if every check passed.
  */
@@ -21,10 +22,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { generateComposeOverride } from '../../../apps/agent/src/domain/sandbox/compose-override.js';
 import {
   DaemonClient,
   DaemonError,
 } from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
+import { DEVELOP_IMAGE_SCRIPT } from '../../../apps/agent/src/infrastructure/sandbox/develop-check.js';
+import { DEVELOP_FIXTURE } from '../../../apps/agent/src/infrastructure/sandbox/develop-fixture.js';
 import {
   GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_PROTOCOL,
@@ -810,6 +814,73 @@ async function main(): Promise<void> {
     });
     expect(other.exitCode !== 0, 'unprovided SSH clone succeeded');
     expect(Date.now() - started < 15_000, `unprovided SSH clone took ${Date.now() - started} ms`);
+  });
+
+  // sandbox-check --develop's own parts, offline: its image script, its
+  // fixture stack through the generated override, a clone in its image.
+  await check('develop: the check image, its stack by service name, a clone in it', async () => {
+    const tag = 'contract/develop:1';
+    await sh(client, DEVELOP_IMAGE_SCRIPT, {
+      env: { CHECK_IMAGE: tag, CHECK_ID: 'contract' },
+      timeoutMs: 180_000,
+    });
+    const versions = await sh(
+      client,
+      `docker run --rm ${tag} node --version && docker run --rm ${tag} git --version`,
+    );
+    expect(/^v\d+\.\d+\.\d+\ngit version /.test(versions), `the image's tools: ${versions}`);
+    const dir = path.join(scratch, 'develop');
+    for (const [name, content] of Object.entries(DEVELOP_FIXTURE)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    await client.uploadTree('develop', dir);
+    const override = generateComposeOverride(
+      [{ path: 'compose.yaml', content: DEVELOP_FIXTURE['compose.yaml']! }],
+      { projectName: 'contract-develop' },
+    );
+    const env = {
+      CHECK_IMAGE: tag,
+      CHECK_MARKER: 'contract-marker',
+      CHECK_OVERRIDE: override.yaml,
+    };
+    const base = override.upArgv.slice(0, override.upArgv.indexOf('up')).join(' ');
+    await sh(client, `printf '%s' "$CHECK_OVERRIDE" > ${override.overridePath}`, {
+      cwd: 'develop',
+      env,
+    });
+    try {
+      await sh(client, `${override.upArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+      for (const service of override.report.services) {
+        const port = service.listens[0]!.port;
+        expect(await client.waitForPort(port, 60_000), `${service.name} never listened on ${port}`);
+      }
+      const web = override.report.services.find((s) => s.name === 'web')!.listens[0]!.port;
+      const page = await sh(
+        client,
+        `node -e "fetch('http://127.0.0.1:${web}/').then(async (r) => console.log(r.status, await r.text()))"`,
+        { noProxy: true },
+      );
+      expect(
+        page.startsWith('200 ') && page.includes('api answered: contract-marker'),
+        `web did not reach api by name: ${tail(page)}`,
+      );
+      const resolved = await sh(
+        client,
+        `${base} exec -T api node -e "require('node:dns').lookup('web', (e, a) => console.log(e ? e.code : a))"`,
+        { cwd: 'develop', env },
+      );
+      equal(resolved, '127.0.0.1', 'web inside api');
+    } finally {
+      await sh(client, `${override.downArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+    }
+    // The bundle of the previous check, cloned inside the check image.
+    const cloned = await sh(
+      client,
+      `docker run --rm ${tag} sh -c 'git clone -q git@git.example.com:team/lib.git /tmp/lib && read -r line < /tmp/lib/README && echo "$line"'`,
+    );
+    equal(cloned, 'contract-dependency', 'cloned content in the check image');
+    return versions.replace('\n', ', ');
   });
 
   await check('screenshot: real Chromium, a PNG', async () => {

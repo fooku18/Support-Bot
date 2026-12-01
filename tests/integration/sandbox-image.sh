@@ -52,6 +52,8 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The banner gives bundled CommonJS packages (yaml, for the Compose override) a require.
 node_modules/.bin/esbuild tests/integration/sandbox-image/contract.ts --bundle --platform=node \
-  --format=esm --target=node26 --log-level=warning --outfile="$work/contract.mjs"
+  --format=esm --target=node26 --log-level=warning --outfile="$work/contract.mjs" \
+  --banner:js="import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);"
 node "$work/contract.mjs" --image "$image" --runtime "$runtime" --revision "$revision"

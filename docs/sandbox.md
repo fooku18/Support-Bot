@@ -149,6 +149,11 @@ revision, or the image's revision label). The checks:
    proxy settings, with the shim's `GIT_SSH_COMMAND` and `GIT_CONFIG_GLOBAL`;
 9. a git dependency: a bundle uploaded, cloned inside a `docker run` over its
    `git@` URL; an unprovided SSH URL fails within seconds;
+   9a. `sandbox-check --develop`'s own parts, offline: its image script
+   (`docker import` of the sandbox's `node`, `git` and `sh`), its fixture stack
+   through the generated override (each port the report names, `web` reaching
+   `api` by service name, `web` resolving inside `api`) and that bundle cloned
+   inside its image;
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
@@ -496,11 +501,14 @@ cluster and the real daemon, the real mirror, override generator, npm
 (against a local registry through the real proxy) and git (a real bundle
 through the daemon's URL rewrite); a Docker CLI in front of the fake engine
 runs the imported image's containers and the Compose services as host
-processes, with their `extra_hosts` and the CLI's proxy variables. Each step
+processes, with their `extra_hosts` and the CLI's proxy variables. The image
+contract test (check 9a) runs the image script, the fixture stack through the
+override with real Docker and Compose, and a clone in that image. Each step
 also has a failing variant (an ignored file that comes back, a failed
 integrity, a service name without `extra_hosts`, an unreachable cluster
 service, a video above the bound, a container without the proxy, a clone
-that misses the bundle, a silent poll). The image import of real binaries,
-real Compose, gVisor's networking, Chromium's recording and the 5.5-minute
-command under the cluster's sidecar are proven only by `--develop` on
-staging.
+that misses the bundle, a silent poll). `npm ci` from the real registry
+through the deployment's proxy, the cluster URL from a Compose service, a
+plain `docker run` through the real proxy, Chromium's recording of the stack
+and the 5.5-minute command through the agent's sidecar are proven only by
+`--develop` on staging.
