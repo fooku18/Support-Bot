@@ -22,15 +22,14 @@ describe('action token memory', () => {
     expect(memory.recall({ ...alice, authorBotId: 'BBOT' })).toBeUndefined();
   });
 
-  it('drops a token past the maximum age', () => {
+  it('drops a token older than 24 hours', () => {
     let now = 0;
-    const memory = createActionTokenMemory({ now: () => now, maxAgeMs: 100 });
+    const memory = createActionTokenMemory({ now: () => now });
     memory.remember(alice, 'token', '1.1');
-    now = 100;
+    now = 24 * 60 * 60 * 1000;
     expect(memory.recall(alice)?.token).toBe('token');
-    now = 101;
+    now += 1;
     expect(memory.recall(alice)).toBeUndefined();
-    expect(memory.size).toBe(0);
   });
 
   it('forgets a rejected token but keeps a newer one', () => {
@@ -41,16 +40,5 @@ describe('action token memory', () => {
     memory.remember(alice, 'new', '1.2');
     memory.forget(alice, 'old');
     expect(memory.recall(alice)?.token).toBe('new');
-  });
-
-  it('evicts the least recently stored thread beyond the entry limit', () => {
-    const memory = createActionTokenMemory({ maxEntries: 2 });
-    memory.remember(alice, 'a', '1.1');
-    memory.remember(bob, 'b', '1.2');
-    memory.remember(alice, 'a2', '1.3');
-    memory.remember({ ...alice, taskKey: 'thread-2' }, 'c', '2.1');
-    expect(memory.size).toBe(2);
-    expect(memory.recall(bob)).toBeUndefined();
-    expect(memory.recall(alice)?.token).toBe('a2');
   });
 });

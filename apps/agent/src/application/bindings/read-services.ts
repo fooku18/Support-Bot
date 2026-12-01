@@ -191,10 +191,7 @@ export function nativeReadServices(options: {
         cli.token,
         signal,
       );
-      if (operation === 'searchMessages')
-        run?.searched?.(
-          response.errorCategory ?? (response.status === 'completed' ? undefined : response.status),
-        );
+      if (operation === 'searchMessages') run?.searched(response.errorCategory ?? response.status);
       return reply(response);
     };
     return {

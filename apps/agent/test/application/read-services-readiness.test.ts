@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
+import type { SearchRun } from '../../src/application/agent-options.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import {
   SLACK_ADAPTER,
@@ -111,11 +112,7 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
   });
 }
 
-async function bind(
-  kinds: Array<'gitlab' | 'slack'>,
-  url: string,
-  run?: { actionToken?: string; searched?: (errorCategory?: string) => void },
-) {
+async function bind(kinds: Array<'gitlab' | 'slack'>, url: string, run?: SearchRun) {
   const cfg = config(kinds);
   return nativeReadServices({
     configuration: async () => cfg,
@@ -220,7 +217,10 @@ async function slackRuntime(
 describe('Slack message search binding', () => {
   it('offers search with the run action token and passes the token to the tool runtime', async () => {
     const runtime = await slackRuntime(true);
-    const binding = await bind(['slack'], runtime.url, { actionToken: ACTION_TOKEN });
+    const binding = await bind(['slack'], runtime.url, {
+      actionToken: ACTION_TOKEN,
+      searched() {},
+    });
     expect(binding.enabled.has('slack')).toBe(true);
     expect(binding.catalog.slackSearch).toBe(true);
     const result = await binding.services.slackSearchMessages({ query: 'checkout outage' });
@@ -236,8 +236,8 @@ describe('Slack message search binding', () => {
   });
 
   it('reports each search outcome to the run', async () => {
-    const outcomes: Array<string | undefined> = [];
-    const searched = (category?: string) => outcomes.push(category);
+    const outcomes: string[] = [];
+    const searched = (outcome: string) => void outcomes.push(outcome);
     const ok = await slackRuntime(true);
     await (
       await bind(['slack'], ok.url, { actionToken: ACTION_TOKEN, searched })
@@ -251,25 +251,26 @@ describe('Slack message search binding', () => {
       await bind(['slack'], rejected.url, { actionToken: ACTION_TOKEN, searched })
     ).services.slackSearchMessages({ query: 'x' });
     expect(result.ok).toBe(false);
-    expect(outcomes).toEqual([undefined, 'action_token_invalid']);
+    expect(outcomes).toEqual(['completed', 'action_token_invalid']);
   });
 
   it('leaves search off without an action token', async () => {
     const runtime = await slackRuntime(true);
-    for (const run of [undefined, {}]) {
-      const binding = await bind(['slack'], runtime.url, run);
-      expect(binding.enabled.has('slack')).toBe(true);
-      expect(binding.catalog.slackSearch).toBe(false);
-      await expect(binding.services.slackSearchMessages({ query: 'x' })).rejects.toThrow(
-        /Unavailable/,
-      );
-    }
+    const binding = await bind(['slack'], runtime.url);
+    expect(binding.enabled.has('slack')).toBe(true);
+    expect(binding.catalog.slackSearch).toBe(false);
+    await expect(binding.services.slackSearchMessages({ query: 'x' })).rejects.toThrow(
+      /Unavailable/,
+    );
     expect(runtime.searches).toHaveLength(0);
   });
 
   it('leaves search off while the bot token lacks the search scope', async () => {
     const runtime = await slackRuntime(false);
-    const binding = await bind(['slack'], runtime.url, { actionToken: ACTION_TOKEN });
+    const binding = await bind(['slack'], runtime.url, {
+      actionToken: ACTION_TOKEN,
+      searched() {},
+    });
     expect(binding.enabled.has('slack')).toBe(true);
     expect(binding.catalog.slackSearch).toBe(false);
     await expect(binding.services.slackSearchMessages({ query: 'x' })).rejects.toThrow(

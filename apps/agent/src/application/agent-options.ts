@@ -1,4 +1,3 @@
-import type { ActionTokenMemory } from './action-tokens.js';
 import type { ResolvedModel } from '../contracts/model-catalog.js';
 import type { CodingBinding } from './bindings/coding.js';
 import type { ModelBinding } from '../integrations/providers/access.js';
@@ -13,6 +12,13 @@ import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/lon
 import type { StageLogger } from '../infrastructure/logger.js';
 
 type ServiceBinding = Parameters<typeof createReadServiceTools>[0];
+/** A run's Slack search permission: the requester's action token, and a
+ * report of each search's outcome (`completed` or the error category). */
+export interface SearchRun {
+  actionToken: string;
+  searched(outcome: string): void;
+}
+
 export interface NativeAgentOptions {
   /** Credential-owning adapter closure. No model-driven fetch. */
   inputs?: NativeInputClient;
@@ -31,8 +37,6 @@ export interface NativeAgentOptions {
   /** Operational log for refused, unknown and unconfirmed outcomes. Lines carry
    * run IDs and refusal codes only. */
   log: StageLogger;
-  /** Requesters' Slack action tokens per thread; a fresh memory by default. */
-  actionTokens?: ActionTokenMemory;
   /** Explicitly configured separate telemetry store; absent in isolated harnesses. */
   observability?: boolean;
   /** Current trusted config, not a retained run's settings. No model-supplied config. */
@@ -52,7 +56,7 @@ export interface NativeAgentOptions {
   services(
     identity: IntakeRequest,
     signal: AbortSignal,
-    run?: { actionToken?: string; searched?: (errorCategory?: string) => void },
+    run?: SearchRun,
   ): Promise<
     Omit<ServiceBinding, 'authorize'> & {
       unavailable: Array<{ tool: string; reason: string }>;

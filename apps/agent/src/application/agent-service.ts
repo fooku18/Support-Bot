@@ -31,7 +31,12 @@ import {
 } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
 import { CoordinatorError } from './errors.js';
-import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
+import type {
+  IdentityRow,
+  NativeAgentInput,
+  NativeAgentOptions,
+  SearchRun,
+} from './agent-options.js';
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
 import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -68,7 +73,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const authority = createNativeAgentAuthority(options, receipts);
   const { authorize, authorizeInputSource, definition, inputIdentity, checkInputs } = authority;
   const active = new Map<string, ActiveRun>();
-  const actionTokens = options.actionTokens ?? createActionTokenMemory();
+  const actionTokens = createActionTokenMemory();
   /** Threads (workspace IDs) with a registered run; retention never removes them. */
   const running = new Map<string, number>();
   const pending = new Set<Promise<unknown>>();
@@ -124,25 +129,26 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   /** The newest action token of this requester in this thread: the request's
    * own, or one an earlier message of theirs carried. Slack decides how long it
    * stays valid; a rejection drops it. */
-  function searchRun(r: IdentityRow, input: RunInput) {
-    const owner = {
-      taskKey: r.task_key,
-      userId: r.accepted.userId,
-      authorBotId: r.accepted.authorBotId,
-    };
+  const tokenOwner = (r: IdentityRow) => ({
+    taskKey: r.task_key,
+    userId: r.accepted.userId,
+    authorBotId: r.accepted.authorBotId,
+  });
+  function searchRun(r: IdentityRow, input: RunInput): SearchRun | undefined {
+    const owner = tokenOwner(r);
     const remembered = actionTokens.recall(owner);
-    if (!remembered) return {};
+    if (!remembered) return undefined;
     const source =
       'prompt' in input && remembered.messageTs === r.accepted.messageTs ? 'request' : 'thread';
     const age = () => Math.round((Date.now() - remembered.receivedAt) / 1000);
     options.log.info(`native search token run_id=${r.run_id} source=${source} age_s=${age()}`);
     return {
       actionToken: remembered.token,
-      searched(errorCategory?: string) {
+      searched(outcome) {
         options.log.info(
-          `native slack search run_id=${r.run_id} token=${source} age_s=${age()} outcome=${errorCategory ?? 'ok'}`,
+          `native slack search run_id=${r.run_id} token=${source} age_s=${age()} outcome=${outcome}`,
         );
-        if (errorCategory === 'action_token_invalid') actionTokens.forget(owner, remembered.token);
+        if (outcome === 'action_token_invalid') actionTokens.forget(owner, remembered.token);
       },
     };
   }
@@ -706,11 +712,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (!inserted.rowCount) return duplicate((await previous())!);
       handedOff = true;
       if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
-        actionTokens.remember(
-          { taskKey: r.task_key, userId: safe.userId, authorBotId: safe.authorBotId },
-          accepted.actionToken,
-          safe.messageTs,
-        );
+        actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
       return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
     } catch (error) {
       await tx.query('ROLLBACK');

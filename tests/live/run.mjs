@@ -904,6 +904,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
         footer = block.elements
           .map((e) => (typeof e?.text === 'string' ? e.text : ''))
           .join(' ')
+          .replace(/^:white_check_mark:/, '✅')
           .slice(0, 300);
       else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
         const sectionText = (section) => {
@@ -1852,10 +1853,7 @@ export async function runScenario({
           if (
             Object.keys(report.channelSettings?.changed ?? {}).includes('model') &&
             ![label, ...['Low', 'Mid', 'High', 'XHigh', 'Max'].map((w) => `${label} ${w}`)].some(
-              (name) =>
-                ['✅', ':white_check_mark:'].some((mark) =>
-                  answer.footer?.startsWith(`${mark} Done · *${name}*`),
-                ),
+              (name) => answer.footer?.startsWith(`✅ Done · *${name}*`),
             )
           )
             throw new LiveError('answer_footer_model_mismatch');

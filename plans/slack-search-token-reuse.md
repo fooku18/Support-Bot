@@ -33,8 +33,9 @@ their newest token, and measures how long Slack accepts one.
   longer strips a token Slack attaches to an unmentioned reply. Slack lists
   `message.channels` as carrying one only "when the app is mentioned", so
   this is expected to be rare; the agent's log line shows whether it happens.
-- **In memory only.** `createActionTokenMemory` holds at most 1,000 entries,
-  drops the oldest beyond that and anything older than 24 hours. A restart
+- **In memory only.** `createActionTokenMemory` holds one entry per person and
+  thread and drops entries older than 24 hours whenever it stores a new one,
+  which bounds it by a day of mentions (YAGNI review: no size cap). A restart
   forgets all tokens, as before. Nothing reaches the database, the model or
   the logs.
 - `execute` recalls the token for every segment, so a question-button resume

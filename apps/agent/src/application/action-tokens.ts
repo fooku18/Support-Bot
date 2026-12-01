@@ -1,53 +1,36 @@
 /** The newest Slack `action_token` of each person in each thread, in memory only. */
-export const ACTION_TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-export const ACTION_TOKEN_MAX_ENTRIES = 1000;
+const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export interface RememberedActionToken {
+interface RememberedActionToken {
   token: string;
   receivedAt: number;
   messageTs: string;
 }
 
-export interface ActionTokenOwner {
+interface ActionTokenOwner {
   taskKey: string;
   userId: string;
   authorBotId?: string | null;
 }
 
-export function createActionTokenMemory(
-  options: { now?: () => number; maxAgeMs?: number; maxEntries?: number } = {},
-) {
+export function createActionTokenMemory(options: { now?: () => number } = {}) {
   const now = options.now ?? Date.now;
-  const maxAgeMs = options.maxAgeMs ?? ACTION_TOKEN_MAX_AGE_MS;
-  const maxEntries = options.maxEntries ?? ACTION_TOKEN_MAX_ENTRIES;
   const entries = new Map<string, RememberedActionToken>();
   const key = (owner: ActionTokenOwner) =>
     JSON.stringify([owner.taskKey, owner.userId, owner.authorBotId ?? null]);
+  const expired = (entry: RememberedActionToken) => now() - entry.receivedAt > MAX_AGE_MS;
   return {
     remember(owner: ActionTokenOwner, token: string, messageTs: string) {
-      const k = key(owner);
-      entries.delete(k);
-      entries.set(k, { token, receivedAt: now(), messageTs });
-      while (entries.size > maxEntries) entries.delete(entries.keys().next().value!);
+      for (const [k, entry] of entries) if (expired(entry)) entries.delete(k);
+      entries.set(key(owner), { token, receivedAt: now(), messageTs });
     },
     recall(owner: ActionTokenOwner): RememberedActionToken | undefined {
-      const k = key(owner);
-      const entry = entries.get(k);
-      if (!entry) return undefined;
-      if (now() - entry.receivedAt > maxAgeMs) {
-        entries.delete(k);
-        return undefined;
-      }
-      return entry;
+      const entry = entries.get(key(owner));
+      return entry && !expired(entry) ? entry : undefined;
     },
     forget(owner: ActionTokenOwner, token: string) {
       const k = key(owner);
       if (entries.get(k)?.token === token) entries.delete(k);
     },
-    get size() {
-      return entries.size;
-    },
   };
 }
-
-export type ActionTokenMemory = ReturnType<typeof createActionTokenMemory>;
