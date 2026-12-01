@@ -289,7 +289,11 @@ and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -ss
 scale=trunc(iw/2)*2:trunc(ih/2)*2 -movflags +faststart -an` (an MP4 that
 browsers and GitLab play inline; bounded at 180 s). The recording starts
 with the page, before the navigation: `-ss` cuts the load and `-t` bounds
-the MP4 to `seconds`, however long the page took to load. An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
+the MP4 to `seconds`, however long the page took to load. The result's
+`durationMs` is the MP4's length as `ffprobe -show_entries format=duration`
+measures it, rounded to whole milliseconds: the encoder may end a frame or two
+before `seconds`, never after. A probe that fails or finds no length fails
+with `video-failed` and keeps no file. An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
 `too-large` and a failed conversion with `video-failed`; neither leaves a
 file, and the staging directory goes in every case. A screenshot's PNG over
 32 MiB fails with `too-large`.
@@ -478,7 +482,7 @@ stop was clean.
 | `/usr/local/lib/sandbox/bin`            | Created by the daemon (root, writable image layer); holds the generated shim     |
 | `/dev/termination-log`                  | The termination message (Kubernetes' default `terminationMessagePath`)           |
 | `umount`, `ip`, `bash`                  | util-linux's `umount -l`, iproute2's `ip link delete docker0`, the command shell |
-| `ffmpeg`                                | With libx264: a video's WebM → MP4 conversion                                    |
+| `ffmpeg`, `ffprobe`                     | With libx264: a video's WebM → MP4 conversion, and the MP4's measured length     |
 
 The sentinel tar holds one image, tagged `support-agent/sentinel:1`
 (`SENTINEL_IMAGE` in `protocol.ts`) with the label `support-agent/sentinel=1`

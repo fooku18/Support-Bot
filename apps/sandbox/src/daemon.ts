@@ -71,6 +71,8 @@ export interface DaemonOptions {
   browser: (env: () => Record<string, string>) => Browser;
   /** The ffmpeg that converts a recorded video to MP4. */
   ffmpeg: string;
+  /** The ffprobe that measures the MP4's length. */
+  ffprobe: string;
   log: Logger;
 }
 
@@ -184,6 +186,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       dir: layout.media,
       staging: layout.staging,
       ffmpeg: options.ffmpeg,
+      ffprobe: options.ffprobe,
       log,
     }),
     docker,

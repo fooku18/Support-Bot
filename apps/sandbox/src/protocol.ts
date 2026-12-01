@@ -262,7 +262,11 @@ export interface VideoResult {
   /** The MP4 in the media directory (`GET /v1/media/<name>`). */
   name: string;
   bytes: number;
-  /** The MP4's length: `seconds` of the loaded page (its load is cut). */
+  /**
+   * The MP4's length as `ffprobe` measures it (`format=duration`, rounded to
+   * whole milliseconds): `seconds` of the loaded page (its load is cut),
+   * possibly a frame or two less, never more.
+   */
   durationMs: number;
   consoleErrors: string[];
 }

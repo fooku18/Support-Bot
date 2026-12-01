@@ -16,7 +16,10 @@ import type { Browser, ScreenshotJob, VideoJob } from './screenshot.js';
 /** A media name: what the daemon generates, nothing else (no path, no link). */
 const MEDIA_NAME_RE = /^(screenshot|video)-\d{8}T\d{6}Z-[0-9a-f]{8}\.(png|mp4)$/;
 const FFMPEG_TIMEOUT_MS = 180_000;
+const FFPROBE_TIMEOUT_MS = 30_000;
 const MAX_STDERR = 4000;
+/** More than one `format=duration` line (a number) ever has. */
+const MAX_STDOUT = 4000;
 
 const CONTENT_TYPES = { png: 'image/png', mp4: 'video/mp4' } as const;
 
@@ -29,7 +32,13 @@ const CONTENT_TYPES = { png: 'image/png', mp4: 'video/mp4' } as const;
  */
 export class Media {
   constructor(
-    private readonly deps: { dir: string; staging: string; ffmpeg: string; log: Logger },
+    private readonly deps: {
+      dir: string;
+      staging: string;
+      ffmpeg: string;
+      ffprobe: string;
+      log: Logger;
+    },
   ) {}
 
   private generate(kind: 'screenshot' | 'video'): string {
@@ -80,7 +89,8 @@ export class Media {
    * `POST /v1/video`: records in a staging directory, converts to H.264
    * MP4 (only the `seconds` after the page loaded), and keeps it only if it
    * is within `SANDBOX_VIDEO_MAX_BYTES`; the staging directory goes in every
-   * case.
+   * case. `durationMs` is the MP4's length as `ffprobe` measures it (the
+   * encoder may end a frame or two before `seconds`).
    */
   async video(browser: Browser, job: VideoJob): Promise<VideoResult> {
     const staging = fs.mkdtempSync(path.join(this.deps.staging, 'video-'));
@@ -96,9 +106,9 @@ export class Media {
           `the video has ${bytes} bytes, more than ${SANDBOX_VIDEO_MAX_BYTES}; record fewer seconds or a smaller viewport`,
         );
       }
+      const durationMs = await this.measure(mp4);
       // Staging is on the claim too (`.sandbox/staging`), so the link is a rename.
       const name = this.keep(mp4, 'video');
-      const durationMs = job.seconds * 1000;
       this.deps.log('video-saved', { name, bytes, durationMs, loadMs: recorded.loadMs });
       return { name, bytes, durationMs, consoleErrors: recorded.consoleErrors };
     } finally {
@@ -113,7 +123,7 @@ export class Media {
    * skips the load and `-t` bounds the MP4 to `seconds`, also if the load
    * was measured short.
    */
-  private convert(webm: string, mp4: string, loadMs: number, seconds: number): Promise<void> {
+  private async convert(webm: string, mp4: string, loadMs: number, seconds: number): Promise<void> {
     const args = [
       '-hide_banner',
       '-loglevel',
@@ -139,22 +149,50 @@ export class Media {
       '+faststart',
       mp4,
     ];
+    await this.tool('ffmpeg', this.deps.ffmpeg, args, FFMPEG_TIMEOUT_MS);
+  }
+
+  /** The MP4's length in whole milliseconds, as `ffprobe` reads it from the container. */
+  private async measure(mp4: string): Promise<number> {
+    const out = await this.tool(
+      'ffprobe',
+      this.deps.ffprobe,
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', mp4],
+      FFPROBE_TIMEOUT_MS,
+    );
+    const seconds = Number(out.trim());
+    if (out.trim() === '' || !Number.isFinite(seconds) || seconds <= 0) {
+      throw new RequestError(
+        500,
+        'video-failed',
+        `ffprobe failed: no duration (${out.trim().slice(0, 100)})`,
+      );
+    }
+    return Math.round(seconds * 1000);
+  }
+
+  /** Runs ffmpeg or ffprobe (bounded in time and output); resolves its stdout. */
+  private tool(what: string, binary: string, args: string[], timeoutMs: number): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.deps.ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
       let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout = (stdout + chunk.toString('utf8')).slice(0, MAX_STDOUT);
+      });
       child.stderr.on('data', (chunk: Buffer) => {
         stderr = (stderr + chunk.toString('utf8')).slice(-MAX_STDERR);
       });
-      const timer = setTimeout(() => child.kill('SIGKILL'), FFMPEG_TIMEOUT_MS);
+      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
       const fail = (reason: string) =>
-        reject(new RequestError(500, 'video-failed', `ffmpeg failed: ${reason}`.slice(0, 1000)));
+        reject(new RequestError(500, 'video-failed', `${what} failed: ${reason}`.slice(0, 1000)));
       child.on('error', (err) => {
         clearTimeout(timer);
         fail(err.message);
       });
       child.on('close', (exitCode, signal) => {
         clearTimeout(timer);
-        if (exitCode === 0) resolve();
+        if (exitCode === 0) resolve(stdout);
         else fail(stderr.trim() || `exit ${exitCode ?? signal}`);
       });
     });

@@ -162,6 +162,18 @@ export function harness(scenario = 'ok'): Harness {
       `cp "$in" "$out"\n`,
     { mode: 0o755 },
   );
+  // A fake ffprobe: records its arguments and prints the length the fake
+  // ffmpeg was asked for (`-t`), or `<record>/ffprobe-duration` if it exists;
+  // fails while `<record>/ffprobe-fails` exists.
+  const ffprobe = path.join(root, 'ffprobe');
+  fs.writeFileSync(
+    ffprobe,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${record}/ffprobe-args"\n` +
+      `if [ -e "${record}/ffprobe-fails" ]; then echo 'moov atom not found' >&2; exit 1; fi\n` +
+      `if [ -e "${record}/ffprobe-duration" ]; then cat "${record}/ffprobe-duration"; exit 0; fi\n` +
+      `awk 'take { print $0 ".000000"; exit } $0 == "-t" { take = 1 }' "${record}/ffmpeg-args"\n`,
+    { mode: 0o755 },
+  );
   const ip = path.join(root, 'ip');
   fs.writeFileSync(ip, `#!/bin/sh\necho "$@" >> "${record}/ip.log"\n`, { mode: 0o755 });
   const engineFile = path.join(workspace, 'docker', 'fake-engine.json');
@@ -218,6 +230,7 @@ export function harness(scenario = 'ok'): Harness {
       killGraceMs: 300,
       browser: () => fakeBrowser,
       ffmpeg,
+      ffprobe,
       log: (event, fields = {}) => lines.push({ event, ...fields }),
       ...rest,
     };

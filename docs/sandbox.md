@@ -74,7 +74,7 @@ build argument `REVISION`; `unknown` for a local build).
   Firefox or WebKit. The daemon's screenshots use it; a command that drives
   `/app/node_modules/playwright-core` itself sets
   `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. The system `ffmpeg` converts a
-  recording to H.264 MP4.
+  recording to H.264 MP4 and `ffprobe` (same package) measures its length.
 - **`/tmp`:** under gVisor a write outside a volume counts against the pod's
   memory. `/tmp` stays a plain directory in the image: a template may mount
   the claim's `.tmp` (a `subPath` mount) or a disk-backed volume there;
@@ -572,7 +572,8 @@ own `node`, `git` and `sh` (`docker import`), so nothing is pulled.
   the cluster URL is reachable directly (step 4's rule); `skipped` when
   `SANDBOX_CHECK_CLUSTER_URL` is unset.
 - d7. **video**: a 3-second recording of the page: an MP4 in the media
-  directory, within `SANDBOX_VIDEO_MAX_BYTES`.
+  directory, within `SANDBOX_VIDEO_MAX_BYTES`, whose measured length
+  (`durationMs`, from `ffprobe`) is at most 3 s and at most 200 ms short of it.
 - d8. **compose-down**: `docker compose … down --remove-orphans`; nothing of
   the stack runs. Runs whenever d4 sent the `up`.
 - d9. **docker-run-proxy**: a plain `docker run` (not Compose) reaches the

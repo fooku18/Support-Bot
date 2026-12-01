@@ -133,6 +133,13 @@ export class FakeDaemon {
       '#!/bin/sh\nin=; out=; while [ "$#" -gt 0 ]; do [ "$1" = -i ] && in=$2; out=$1; shift; done\ncp "$in" "$out"\n',
       { mode: 0o755 },
     );
+    // A fake ffprobe: the length the fake browser wrote into the "recording" (`for <n> s`).
+    const ffprobe = path.join(this.root, key, 'ffprobe');
+    fs.writeFileSync(
+      ffprobe,
+      '#!/bin/sh\nfor f; do :; done\nsed -n \'s/.* for \\([0-9]*\\) s$/\\1.000000/p\' "$f"\n',
+      { mode: 0o755 },
+    );
     const isCheckout = (slug: string) => {
       if (reservedName(slug) || slug.startsWith('.')) return false;
       try {
@@ -151,6 +158,7 @@ export class FakeDaemon {
       dir: path.join(dir, '.media'),
       staging,
       ffmpeg,
+      ffprobe,
       log: () => undefined,
     });
     const shared = { keepAliveIntervalMs: 50, log: () => undefined };

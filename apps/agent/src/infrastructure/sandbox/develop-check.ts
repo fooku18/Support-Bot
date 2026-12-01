@@ -47,6 +47,11 @@ export const DEVELOP_SLUG = 'sandbox-check-develop';
 export const DEPENDENCY_HOST = 'git.sandbox-check.invalid';
 export const DEPENDENCY_PATH = 'sandbox-check/dependency';
 const VIDEO_SECONDS = 3;
+/**
+ * The measured MP4 may end a few frames before the requested length (the
+ * encoder stops on a frame boundary); more than this short is a failure.
+ */
+const VIDEO_SHORTFALL_MS = 200;
 /** The ignored file of the mirror round trip. */
 const IGNORED = '.env';
 /** How long a service of the fixture stack gets to listen. */
@@ -428,8 +433,12 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
         problems.push(`the media file has ${kept.content.length} bytes, the result ${video.bytes}`);
       if (kept.content.subarray(4, 8).toString('latin1') !== 'ftyp')
         problems.push('not an MP4 file');
-      if (video.durationMs < VIDEO_SECONDS * 1000)
-        problems.push(`recorded ${video.durationMs} ms, less than ${VIDEO_SECONDS} s`);
+      if (video.durationMs < VIDEO_SECONDS * 1000 - VIDEO_SHORTFALL_MS)
+        problems.push(`recorded ${video.durationMs} ms of the requested ${VIDEO_SECONDS} s`);
+      if (video.durationMs > VIDEO_SECONDS * 1000)
+        problems.push(
+          `recorded ${video.durationMs} ms, more than the requested ${VIDEO_SECONDS} s`,
+        );
       if (problems.length > 0) throw new StepFailure(`the video: ${problems.join('; ')}`);
       return {
         seconds: VIDEO_SECONDS,

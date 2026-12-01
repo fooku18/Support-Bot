@@ -45,6 +45,7 @@ if (isMainThread) {
       killGraceMs: 5_000,
       browser: playwrightBrowser,
       ffmpeg: 'ffmpeg',
+      ffprobe: 'ffprobe',
       log,
     });
     installShutdown(daemon, process, (code) => process.exit(code), log);

@@ -267,6 +267,17 @@ async function sh(
   return result.output.trim();
 }
 
+/** A kept video's length in seconds, as this test's own `ffprobe` reads the stored MP4. */
+async function probedSeconds(client: DaemonClient, name: string): Promise<number> {
+  const out = await sh(
+    client,
+    `ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /workspace/.media/${name}`,
+  );
+  const seconds = Number(out);
+  expect(out !== '' && Number.isFinite(seconds), `ffprobe printed ${JSON.stringify(out)}`);
+  return seconds;
+}
+
 function expect(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -945,7 +956,11 @@ async function main(): Promise<void> {
       const fetched = await client.media(video.name);
       equal(fetched.contentType, 'video/mp4', 'media type');
       equal(fetched.content.length, video.bytes, 'bytes');
-      expect(video.durationMs >= 2000, `recorded ${video.durationMs} ms`);
+      const measured = await probedSeconds(client, video.name);
+      expect(
+        Math.abs(video.durationMs - measured * 1000) <= 0.5,
+        `the result says ${video.durationMs} ms, ffprobe ${measured} s`,
+      );
       const tooLong = await client
         .video({ url: 'http://127.0.0.1:34569/', seconds: 31 })
         .catch((error: DaemonError) => error.code);
@@ -968,16 +983,15 @@ async function main(): Promise<void> {
         width: 320,
         height: 240,
       });
-      equal(video.durationMs, 2000, 'reported length');
-      const seconds = Number(
-        await sh(
-          client,
-          `ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /workspace/.media/${video.name}`,
-        ),
-      );
+      const seconds = await probedSeconds(client, video.name);
       // The encoder may end a frame or two early, never later than the request.
       expect(seconds > 1.5 && seconds <= 2.05, `the MP4 lasts ${seconds} s, not 2 s`);
-      return `${seconds} s`;
+      // The result reports the measured length, within the rounding to milliseconds.
+      expect(
+        Math.abs(video.durationMs - seconds * 1000) <= 0.5,
+        `the result says ${video.durationMs} ms, ffprobe ${seconds} s`,
+      );
+      return `${seconds} s, reported ${video.durationMs} ms`;
     } finally {
       await client.stopProcess(id).catch(() => undefined);
     }

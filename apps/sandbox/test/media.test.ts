@@ -160,6 +160,50 @@ describe('POST /v1/video', () => {
     );
   });
 
+  it('reports the length ffprobe measures in the MP4, not the requested seconds (B2-R2-09)', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    // The encoder ended a frame early.
+    fs.writeFileSync(path.join(h.record, 'ffprobe-duration'), '1.966667\n');
+    const reply = await video(daemon, { url: 'http://localhost:3000/', seconds: 2 });
+    const result = finalLine(reply).result as VideoResult;
+    expect(result.durationMs).toBe(1967);
+    const args = fs.readFileSync(path.join(h.record, 'ffprobe-args'), 'utf8').trim().split('\n');
+    expect(args.slice(0, -1)).toEqual([
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'default=nw=1:nk=1',
+    ]);
+    // It measured the converted MP4 (in staging, before it was kept).
+    expect(args.at(-1)).toMatch(/\/\.sandbox\/staging\/video-[^/]+\/video\.mp4$/);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({ event: 'video-saved', name: result.name, durationMs: 1967 }),
+    );
+  });
+
+  it('fails when ffprobe cannot measure the MP4, and leaves no file (B2-R2-09)', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    fs.writeFileSync(path.join(h.record, 'ffprobe-fails'), '');
+    const failed = await video(daemon, { url: 'http://localhost:3000/', seconds: 1 });
+    expect(finalLine(failed).error).toEqual({
+      code: 'video-failed',
+      message: 'ffprobe failed: moov atom not found',
+    });
+    fs.rmSync(path.join(h.record, 'ffprobe-fails'));
+    fs.writeFileSync(path.join(h.record, 'ffprobe-duration'), 'N/A\n');
+    const unknown = await video(daemon, { url: 'http://localhost:3000/', seconds: 1 });
+    expect(finalLine(unknown).error).toEqual({
+      code: 'video-failed',
+      message: 'ffprobe failed: no duration (N/A)',
+    });
+    expect(fs.readdirSync(path.join(h.workspace, '.media'))).toEqual([]);
+    expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
+  });
+
   it(`fails above ${SANDBOX_VIDEO_MAX_BYTES} bytes, or when ffmpeg fails, and leaves no file`, async () => {
     const h = harness();
     const daemon = await h.start();
