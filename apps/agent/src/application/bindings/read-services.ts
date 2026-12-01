@@ -179,20 +179,23 @@ export function nativeReadServices(options: {
       actionToken?: string,
     ): Promise<BrokerToolResult> => {
       if (!cli || !slack) return unavailable();
-      return reply(
-        await slackViaRuntime(
-          {
-            ...ref(sl?.instanceId),
-            operation,
-            arguments: validateSlackRequest(operation, args),
-            binding: slack,
-            ...(actionToken ? { actionToken } : {}),
-          },
-          cli.url,
-          cli.token,
-          signal,
-        ),
+      const response = await slackViaRuntime(
+        {
+          ...ref(sl?.instanceId),
+          operation,
+          arguments: validateSlackRequest(operation, args),
+          binding: slack,
+          ...(actionToken ? { actionToken } : {}),
+        },
+        cli.url,
+        cli.token,
+        signal,
       );
+      if (operation === 'searchMessages')
+        run?.searched?.(
+          response.errorCategory ?? (response.status === 'completed' ? undefined : response.status),
+        );
+      return reply(response);
     };
     return {
       unavailable: leftOut,

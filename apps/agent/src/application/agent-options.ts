@@ -1,3 +1,4 @@
+import type { ActionTokenMemory } from './action-tokens.js';
 import type { ResolvedModel } from '../contracts/model-catalog.js';
 import type { CodingBinding } from './bindings/coding.js';
 import type { ModelBinding } from '../integrations/providers/access.js';
@@ -30,6 +31,8 @@ export interface NativeAgentOptions {
   /** Operational log for refused, unknown and unconfirmed outcomes. Lines carry
    * run IDs and refusal codes only. */
   log: StageLogger;
+  /** Requesters' Slack action tokens per thread; a fresh memory by default. */
+  actionTokens?: ActionTokenMemory;
   /** Explicitly configured separate telemetry store; absent in isolated harnesses. */
   observability?: boolean;
   /** Current trusted config, not a retained run's settings. No model-supplied config. */
@@ -49,7 +52,7 @@ export interface NativeAgentOptions {
   services(
     identity: IntakeRequest,
     signal: AbortSignal,
-    run?: { actionToken?: string },
+    run?: { actionToken?: string; searched?: (errorCategory?: string) => void },
   ): Promise<
     Omit<ServiceBinding, 'authorize'> & {
       unavailable: Array<{ tool: string; reason: string }>;

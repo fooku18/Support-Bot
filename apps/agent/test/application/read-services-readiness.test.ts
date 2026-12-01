@@ -111,7 +111,11 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
   });
 }
 
-async function bind(kinds: Array<'gitlab' | 'slack'>, url: string, run?: { actionToken?: string }) {
+async function bind(
+  kinds: Array<'gitlab' | 'slack'>,
+  url: string,
+  run?: { actionToken?: string; searched?: (errorCategory?: string) => void },
+) {
   const cfg = config(kinds);
   return nativeReadServices({
     configuration: async () => cfg,
@@ -188,7 +192,10 @@ const slackReady = (searchScope: boolean) => ({
   },
 });
 
-async function slackRuntime(searchScope: boolean) {
+async function slackRuntime(
+  searchScope: boolean,
+  answer: Record<string, unknown> = { status: 'completed', output: '{"messages":[]}' },
+) {
   const searches: Array<Record<string, unknown>> = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -196,9 +203,7 @@ async function slackRuntime(searchScope: boolean) {
     req.on('end', () => {
       if (req.url?.startsWith('/slack')) {
         searches.push(JSON.parse(Buffer.concat(chunks).toString()));
-        res
-          .writeHead(200, { 'content-type': 'application/json' })
-          .end(JSON.stringify({ status: 'completed', output: '{"messages":[]}' }));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
         return;
       }
       report({ instances: [slackReady(searchScope)] })(res);
@@ -228,6 +233,25 @@ describe('Slack message search binding', () => {
       instanceId: SLACK_ID,
       teamId: TEAM,
     });
+  });
+
+  it('reports each search outcome to the run', async () => {
+    const outcomes: Array<string | undefined> = [];
+    const searched = (category?: string) => outcomes.push(category);
+    const ok = await slackRuntime(true);
+    await (
+      await bind(['slack'], ok.url, { actionToken: ACTION_TOKEN, searched })
+    ).services.slackSearchMessages({ query: 'x' });
+    const rejected = await slackRuntime(true, {
+      status: 'failed',
+      errorCategory: 'action_token_invalid',
+      output: 'slack_search_messages: action_token_invalid: expired',
+    });
+    const result = await (
+      await bind(['slack'], rejected.url, { actionToken: ACTION_TOKEN, searched })
+    ).services.slackSearchMessages({ query: 'x' });
+    expect(result.ok).toBe(false);
+    expect(outcomes).toEqual([undefined, 'action_token_invalid']);
   });
 
   it('leaves search off without an action token', async () => {
