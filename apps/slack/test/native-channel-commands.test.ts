@@ -966,6 +966,41 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.postEphemeral).not.toHaveBeenCalled();
   });
 
+  it('resumes a pending plan once on a bare `continue`, in any case and with or without a leading mention, with the reply as feedback', async () => {
+    // Review B2-R3-05: the empty text after `continue` was refused before the
+    // suspended tool was read, so the model never got the reply.
+    const texts = ['continue', 'CONTINUE', '<@UBOT> continue', '<@UBOT> Continue  '];
+    for (const text of texts) {
+      const t = await planPending();
+      await t.post(text);
+      expect(t.resumes()).toEqual([
+        {
+          runId: 'synthetic-run',
+          owner: 'owner',
+          actor: 'U1',
+          toolCallId: 'tool-plan',
+          answer: text,
+          via: 'reply',
+        },
+      ]);
+      expect(isPlanConfirmation(t.resumes()[0]!.answer)).toBe(false);
+      expect(t.started()).toHaveLength(0);
+      expect(t.postEphemeral).not.toHaveBeenCalled();
+      await adapter?.close();
+      adapter = undefined;
+    }
+  });
+
+  it('keeps refusing a bare `continue` on an ordinary ask_user question: it needs an answer after `continue`', async () => {
+    const t = await setup();
+    pendingQuestion(t, { requester: true });
+    await t.send('<@UBOT> continue', thread);
+    await t.send('continue', { type: 'message', ...thread });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    expect(t.postEphemeral).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
+  });
+
   it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line, and the reply is feedback', async () => {
     const { post, resumes, started } = await planPending();
     await post('Confirm plan <@UBOT>');

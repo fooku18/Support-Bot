@@ -354,7 +354,8 @@ longer than the resume's 10,000 characters, is never cut: it reaches nothing
 and the requester gets a notice. While an ordinary `ask_user` question
 waits, an explicit mention starts a request as in the other modes. A `continue` control on a pending plan
 forwards the reply as typed too, so `@assistant continue Confirm plan` is
-feedback, and answers as the participant who sent it, never in the
+feedback, and so is a bare `continue` (for an `ask_user` question it still
+needs an answer after it). It answers as the participant who sent it, never in the
 requester's name. A confirmation must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,

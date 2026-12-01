@@ -71,6 +71,16 @@
       "confirms": false,
       "why": "the continue control as a plain reply"
     },
+    {
+      "text": "continue",
+      "confirms": false,
+      "why": "a bare continue control is feedback, not a confirmation"
+    },
+    {
+      "text": "<@UBOT> CONTINUE",
+      "confirms": false,
+      "why": "a bare continue control with a leading mention, any case"
+    },
     { "text": "confirm plan please", "confirms": false, "why": "a near miss" },
     { "text": "<@UBOT> ok", "confirms": false, "why": "a near miss" },
     {

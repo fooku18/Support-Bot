@@ -392,7 +392,10 @@ The tools, all bound to the task's sandbox:
   `continue`, so `continue Confirm plan` is feedback; it resumes as the
   replier the control admitted, never as the requester in a participant's
   place, and the agent's resume authorization decides. For an `ask_user`
-  question `continue` is unchanged (review B2-R2-01).
+  question `continue` is unchanged (review B2-R2-01). The adapter reads the
+  suspended tool before it requires text after `continue`, so a bare
+  `continue` on a pending plan is feedback too, resumed once; an `ask_user`
+  question still refuses it (review B2-R3-05).
 - **Broken Docker store (decision 89):** only a check that fails with
   `store-suspect` or `image:<id>` resets; `ENOSPC` and `mount` are
   reported, as the daemon itself doesn't reset for them either.

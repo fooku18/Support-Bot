@@ -895,19 +895,24 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
         if (/^cancel$/i.test(command)) await adapter.cancel(who);
         else if (/^continue(?:\s|$)/i.test(command)) {
-          const answer = command.slice('continue'.length).trim();
-          if (!answer) throw new Error('native continuation requires an answer');
+          // The suspended tool decides what answers it, so it is read first
+          // (review B2-R3-05).
           const inspected = (await adapter.inspect(who)) as {
             suspended?: { toolCallId: string; tool?: 'propose_plan' };
           };
           if (!inspected.suspended) throw new Error('no native question awaits an answer');
           // A plan question is decided on the reply as Slack delivered it,
           // never on the text after `continue` (`continue Confirm plan` is
-          // feedback), and answered as the replier this control admitted: the
-          // agent's resume authorization decides whether they may confirm.
+          // feedback, and a bare `continue` too), and answered as the replier
+          // this control admitted: the agent's resume authorization decides
+          // whether they may confirm. An ordinary question takes the text
+          // after `continue`, which must not be empty.
           const plan = inspected.suspended.tool === 'propose_plan';
-          const reply = plan ? planReply(decision.request) : answer;
+          const reply = plan
+            ? planReply(decision.request)
+            : command.slice('continue'.length).trim();
           if (reply === undefined) throw new PlanReplyRefusal();
+          if (!reply) throw new Error('native continuation requires an answer');
           await adapter.resume({
             ...who,
             ...(plan ? { actor: decision.request.userId } : {}),
