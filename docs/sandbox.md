@@ -457,9 +457,19 @@ the sandbox's checkout (an exclude entry can't hide that, and the next sync
 would mirror the generated YAML over it), or any existing entry that isn't
 an override it wrote itself (its generated header plus its record in
 `workspaces/<id>/sandbox-session.json`), refuses the call with what to do
-before anything is written or started. The agent then adds `/<path>` to the checkout's `.git/info/exclude` through the
-daemon, so the file is ignored by git, never mirrored and never published;
-the model never touches `.git`. The override sets host networking, maps the
+before anything is written or started. The write itself never replaces
+what came or changed after that check: with nothing there it is created
+create-only (the daemon links it into place, so a file a background process
+created meanwhile is `exists`), and a generated file is replaced only while
+its `mtimeMs` is still the one read with its header (`expectedMtimeMs`,
+else `stale`). Either refusal keeps the file's bytes, starts no stack and
+takes back the record of a path compose_up hadn't written before. Only
+after the placement, and under the workspace's file lock so that no sync
+runs in between, the agent adds `/<path>` to the checkout's
+`.git/info/exclude` through the daemon (an idempotent append), so the file
+is ignored by git, never mirrored and never published; a refused placement
+adds no entry, so a file that appeared stays visible to git and the mirror.
+The model never touches `.git`. The override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and
 `NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
 and resets `networks`, `ports`, `links`, `external_links` and `mac_address`

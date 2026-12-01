@@ -213,6 +213,19 @@ export function recordComposeOverride(paths: WorkspacePaths, file: string): void
   });
 }
 
+/**
+ * Takes back a record `recordComposeOverride` made for a write that was
+ * refused (something else is at the path); an unreadable file is left.
+ */
+export function forgetComposeOverride(paths: WorkspacePaths, file: string): void {
+  const state = read(paths);
+  if (state?.composeOverrides?.includes(file))
+    write(paths, {
+      ...state,
+      composeOverrides: state.composeOverrides.filter((entry) => entry !== file),
+    });
+}
+
 /** Whether compose_up wrote this override file (`<slug>/<path>`). */
 export function composeOverrideRecorded(paths: WorkspacePaths, file: string): boolean {
   return read(paths)?.composeOverrides?.includes(file) === true;

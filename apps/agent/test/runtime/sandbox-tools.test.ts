@@ -16,6 +16,7 @@ import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
+import { composeOverrideRecorded } from '../../src/infrastructure/sandbox/session-state.js';
 import {
   planSha256,
   readPlanConfirmation,
@@ -817,6 +818,87 @@ describe('the Compose override never replaces a file it did not write', () => {
     expect(fs.readFileSync(sandbox, 'utf8')).toBe(generated);
     // Ignored, so the mirror no longer has it.
     expect(fs.existsSync(mirror)).toBe(false);
+  });
+});
+
+describe('the Compose override never replaces a file that comes or changes after its check', () => {
+  const COMPOSE = ['services:', '  web:', '    image: nginx:1.27', ''].join('\n');
+  const FILE = 'docker-compose.support-agent.yml';
+  const USER = ['services:', '  web:', '    environment:', '      MINE: "1"', ''].join('\n');
+
+  /** Runs `meanwhile` right before the daemon is asked to write the override. */
+  function beforeOverrideWrite(meanwhile: () => void) {
+    const write = DaemonClient.prototype.writeFile;
+    vi.spyOn(DaemonClient.prototype, 'writeFile').mockImplementation(function (
+      this: DaemonClient,
+      ...args: Parameters<DaemonClient['writeFile']>
+    ) {
+      if (args[0].endsWith(`/${FILE}`)) meanwhile();
+      return write.apply(this, args);
+    });
+  }
+
+  async function stack() {
+    const t = await toolsFixture({
+      projects: [{ id: 89, path: 'group/other', files: { 'compose.yaml': COMPOSE } }],
+    });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: 'group/other' });
+    const checkout = path.join(t.harness().workspace, 'group__other');
+    const composeCalls = () => {
+      const log = path.join(t.harness().record, 'cli-args.log');
+      return (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+        .split('\n')
+        .filter((line) => line.includes('"compose"')).length;
+    };
+    const exclude = () => {
+      const file = path.join(checkout, '.git', 'info', 'exclude');
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    };
+    return { t, file: path.join(checkout, FILE), composeCalls, exclude };
+  }
+
+  it('a file that appears between the check and the placement keeps its bytes: refused, no ignore entry, no stack', async () => {
+    const { t, file, composeCalls, exclude } = await stack();
+    // A background setup step creates the file after compose_up found the path free.
+    beforeOverrideWrite(() => fs.writeFileSync(file, USER));
+    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
+      /^Refused: compose_up writes its generated override to group__other\/docker-compose\.support-agent\.yml, but something appeared there after compose_up checked the path, and compose_up never overwrites it\./,
+    );
+    expect(fs.readFileSync(file, 'utf8')).toBe(USER);
+    // Not hidden from git (so the next sync mirrors it), and not taken for the agent's own.
+    expect(exclude()).not.toContain(FILE);
+    expect(composeOverrideRecorded(t.paths, `group__other/${FILE}`)).toBe(false);
+    expect(composeCalls()).toBe(0);
+    vi.restoreAllMocks();
+    await t.text('exec', { project: 'group/other', command: 'true' });
+    expect(fs.readFileSync(path.join(t.paths.checkouts, 'group__other', FILE), 'utf8')).toBe(USER);
+    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
+      /a file compose_up did not write is there/,
+    );
+    expect(fs.readFileSync(file, 'utf8')).toBe(USER);
+  });
+
+  it('a generated override changed between the check and its replacement is not overwritten', async () => {
+    const { t, file, composeCalls } = await stack();
+    await t.text('compose_up', { project: 'group/other' });
+    const generated = fs.readFileSync(file, 'utf8');
+    const calls = composeCalls();
+    // Someone edits it after compose_up read and verified it.
+    const edited = `${generated}# a change made meanwhile\n`;
+    beforeOverrideWrite(() => {
+      fs.writeFileSync(file, edited);
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(file, later, later);
+    });
+    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
+      /but its generated file there changed after compose_up checked it, and compose_up never overwrites it\./,
+    );
+    expect(fs.readFileSync(file, 'utf8')).toBe(edited);
+    expect(composeCalls()).toBe(calls);
+    // Its record stays: the file it found there was its own.
+    expect(composeOverrideRecorded(t.paths, `group__other/${FILE}`)).toBe(true);
   });
 });
 

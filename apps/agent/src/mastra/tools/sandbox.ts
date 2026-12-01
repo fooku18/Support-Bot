@@ -103,6 +103,7 @@ import {
 } from '../../infrastructure/sandbox/session.js';
 import {
   composeOverrideRecorded,
+  forgetComposeOverride,
   recordComposeOverride,
 } from '../../infrastructure/sandbox/session-state.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
@@ -386,6 +387,20 @@ class MirrorFilesystem extends BoundedFilesystem {
     await this.check(raw, 'stat');
     return super.realpath(raw);
   }
+}
+
+/**
+ * The daemon's answers to a placement that something else is at the path:
+ * a file appeared (`exists`), the generated file changed (`stale`), a link
+ * (`refused`) or a directory took its place.
+ */
+const PLACEMENT_REFUSALS = new Set(['exists', 'stale', 'refused', 'is-a-directory']);
+
+/** compose_up's refusal to write its override where something else is. */
+function overrideCollision(target: string, what: string): SandboxRefusal {
+  return new SandboxRefusal(
+    `Refused: compose_up writes its generated override to ${target}, but ${what}, and compose_up never overwrites it. Nothing was written and no stack was started. Rename or move that file (for example with exec), or run docker compose yourself with exec.`,
+  );
 }
 
 function processState(status: ProcessStatus): string {
@@ -734,14 +749,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
    * generated YAML over it), or an existing entry that is not an override
    * compose_up wrote itself (its header, and its record in
    * `sandbox-session.json`), is refused before anything is written. A path
-   * it may use is recorded before the write.
+   * it may use is recorded before the write. Answers what the placement is
+   * conditional on: null for no file, else the generated file's `mtimeMs`
+   * as read together with its header.
    */
-  const claimOverride = async (s: SandboxSession, record: CheckoutRecord, file: string) => {
+  const claimOverride = async (
+    s: SandboxSession,
+    record: CheckoutRecord,
+    file: string,
+  ): Promise<{ mtimeMs: number } | null> => {
     const target = `${record.slug}/${file}`;
-    const collision = (what: string) =>
-      new SandboxRefusal(
-        `Refused: compose_up writes its generated override to ${target}, but ${what}, and compose_up never overwrites it. Nothing was written and no stack was started. Rename or move that file (for example with exec), or run docker compose yourself with exec.`,
-      );
     const tracked = await s.daemon((client, signal) =>
       client.exec(
         {
@@ -756,7 +773,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       throw new SandboxRefusal(
         `Refused: whether git tracks ${target} could not be checked, so compose_up wrote nothing: ${tracked.output.slice(0, 300)}`,
       );
-    if (tracked.output !== '') throw collision('the repository tracks a file of that name');
+    if (tracked.output !== '')
+      throw overrideCollision(target, 'the repository tracks a file of that name');
     let existing: { type: string; symlinkTarget: string | null } | null;
     try {
       existing = await s.files((client, signal) => client.stat(target, signal));
@@ -764,19 +782,81 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       if (!(error instanceof DaemonError && error.code === 'no-such-path')) throw error;
       existing = null;
     }
+    let found: { mtimeMs: number } | null = null;
     if (existing !== null) {
       if (existing.symlinkTarget !== null || existing.type !== 'file')
-        throw collision('something other than a file is there');
-      const { content } = await s.files((client, signal) => client.readFile(target, signal));
+        throw overrideCollision(target, 'something other than a file is there');
+      const { content, mtimeMs } = await s.files((client, signal) =>
+        client.readFile(target, signal),
+      );
       const header = content.toString('utf8').split('\n', 1)[0] ?? '';
       if (
         header.replace(/^#\s*/, '') !== COMPOSE_OVERRIDE_MARK ||
         !composeOverrideRecorded(paths, target)
       )
-        throw collision('a file compose_up did not write is there');
+        throw overrideCollision(target, 'a file compose_up did not write is there');
+      found = { mtimeMs };
     }
     recordComposeOverride(paths, target);
+    return found;
   };
+
+  /**
+   * Places the override where `claimOverride` checked, never over a file
+   * that came or changed since: with nothing there it is created
+   * create-only (the daemon links it into place, so anything that appeared
+   * meanwhile is `exists`), and a generated file it replaces must still
+   * have the `mtimeMs` read with its header (else `stale`). Then the
+   * checkout's `.git/info/exclude` gets its entry (idempotent), so the file
+   * is ignored by git and never mirrored. Both run under the workspace's
+   * file lock, so no sync runs between them; a refused placement adds no
+   * entry, so a file that appeared stays visible to git and the mirror.
+   */
+  const placeOverride = (
+    s: SandboxSession,
+    record: CheckoutRecord,
+    file: string,
+    yaml: string,
+    found: { mtimeMs: number } | null,
+    recordedBefore: boolean,
+  ) =>
+    s.files(async (client, signal) => {
+      const target = `${record.slug}/${file}`;
+      try {
+        await client.writeFile(
+          target,
+          Buffer.from(yaml),
+          found === null
+            ? { overwrite: false, parents: true }
+            : { overwrite: true, parents: true, expectedMtimeMs: found.mtimeMs },
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof DaemonError && PLACEMENT_REFUSALS.has(error.code ?? '')) {
+          if (!recordedBefore) forgetComposeOverride(paths, target);
+          throw overrideCollision(
+            target,
+            found === null
+              ? 'something appeared there after compose_up checked the path'
+              : 'its generated file there changed after compose_up checked it',
+          );
+        }
+        throw error;
+      }
+      const entry = `/${file}`;
+      const ignore = await client.exec(
+        {
+          command: `f=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$f")" && { grep -qxF -- ${shellQuote(entry)} "$f" 2>/dev/null || printf '%s\\n' ${shellQuote(entry)} >> "$f"; }`,
+          cwd: record.slug,
+          timeoutMs: 30_000,
+        },
+        signal,
+      );
+      if (ignore.exitCode !== 0)
+        throw new SandboxRefusal(
+          `compose_up wrote its override ${target} but could not add it to the checkout's git exclude, so no stack was started; run compose_up again: ${ignore.output.slice(0, 300)}`,
+        );
+    });
 
   const composeCommand = async (
     s: SandboxSession,
@@ -1043,30 +1123,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: (args) =>
         sandboxed(async (s) => {
           const { record, override } = await composeOverride(s, args);
-          await claimOverride(s, record, override.overridePath);
-          // Ignored before it exists, so no sync ever mirrors it (the model never touches .git).
-          const entry = `/${override.overridePath}`;
-          const ignore = await s.daemon((client, signal) =>
-            client.exec(
-              {
-                command: `f=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$f")" && { grep -qxF -- ${shellQuote(entry)} "$f" 2>/dev/null || printf '%s\\n' ${shellQuote(entry)} >> "$f"; }`,
-                cwd: record.slug,
-                timeoutMs: 30_000,
-              },
-              signal,
-            ),
-          );
-          if (ignore.exitCode !== 0)
-            throw new SandboxRefusal(
-              `the Compose override could not be ignored in ${record.slug}: ${ignore.output.slice(0, 300)}`,
-            );
-          await s.files((client, signal) =>
-            client.writeFile(
-              `${record.slug}/${override.overridePath}`,
-              Buffer.from(override.yaml),
-              { overwrite: true, parents: true },
-              signal,
-            ),
+          const target = `${record.slug}/${override.overridePath}`;
+          const recordedBefore = composeOverrideRecorded(paths, target);
+          const found = await claimOverride(s, record, override.overridePath);
+          // The model never touches .git: the agent writes the exclude entry.
+          await placeOverride(
+            s,
+            record,
+            override.overridePath,
+            override.yaml,
+            found,
+            recordedBefore,
           );
           const outcome = await composeCommand(s, record, override.upArgv, override.cwd);
           if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
