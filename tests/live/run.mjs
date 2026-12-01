@@ -859,6 +859,15 @@ export function liveFileTransport(token, fetcher = fetch) {
     },
   };
 }
+/** A run's status line: one context block, no delivery metadata (see apps/slack/src/run-status.ts). */
+function isStatusLine(message) {
+  return (
+    Array.isArray(message.blocks) &&
+    message.blocks.length === 1 &&
+    message.blocks[0]?.type === 'context' &&
+    !message.metadata
+  );
+}
 export async function threadMessages(slack, channel, ts) {
   const messages = [],
     seen = new Set();
@@ -1553,7 +1562,19 @@ export async function runScenario({
       )
         throw new LiveError(`${code}_started_run`);
       const app = thread.filter((m) => m.user === bot);
-      if (app.some((m) => !appBefore.includes(m.ts))) throw new LiveError(`${code}_answered`);
+      const unexpected = app.find((m) => !appBefore.includes(m.ts));
+      if (unexpected) {
+        // Which message it was, never its text: an answer, a notice or a status line.
+        const text = String(unexpected.text ?? '');
+        report.unexpectedAppMessage = {
+          ts: unexpected.ts,
+          sha256: hash(text),
+          bytes: Buffer.byteLength(text),
+          statusLine: isStatusLine(unexpected),
+        };
+        save();
+        throw new LiveError(`${code}_answered`);
+      }
       if (app.some((m) => (excludes ?? []).some((x) => String(m.text ?? '').includes(x))))
         throw new LiveError('forbidden_answer_fact_present');
     }
@@ -1808,16 +1829,32 @@ export async function runScenario({
     };
     if (value.wait === false) {
       // A held run is not awaited: record its identity once it is admitted.
+      // When the next step deletes the held message, also wait for the run's
+      // status line: the delete's watch takes every later app message for an
+      // answer, and the run posts its line a few seconds after admission.
+      const deleted = scenario.steps[index + 1]?.delete?.step === index;
       const deadline = Date.now() + 60000;
       for (;;) {
         const current = await observe(rootTs, entry);
         if (own(current)) {
           if (current.delivery) throw new LiveError('held_run_delivered_before_cancel');
-          Object.assign(entry, { state: 'held', runId: current.runId });
-          save();
-          return rootTs;
+          const line = deleted
+            ? (await threadMessages(slack, channel, rootTs)).find(
+                (m) => m.user === bot && Number(m.ts) > Number(entry.messageTs) && isStatusLine(m),
+              )
+            : undefined;
+          if (!deleted || line) {
+            Object.assign(entry, {
+              state: 'held',
+              runId: current.runId,
+              ...(line ? { statusLine: { ts: line.ts } } : {}),
+            });
+            save();
+            return rootTs;
+          }
         }
-        if (Date.now() >= deadline) throw new LiveError('held_run_not_started');
+        if (Date.now() >= deadline)
+          throw new LiveError(own(current) ? 'held_run_status_not_shown' : 'held_run_not_started');
         await delay(1000);
       }
     }

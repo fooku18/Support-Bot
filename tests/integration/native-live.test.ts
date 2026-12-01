@@ -1503,10 +1503,14 @@ function fakeWorld(
     answer?: (text: string, world: ReturnType<typeof fakeWorld>, memory: string[]) => string | null;
     long?: (text: string) => string | null;
     answerEdits?: boolean;
+    /** A held run's status line shows only after this many thread reads (admission first). */
+    statusAfterReads?: number;
   } = {},
 ) {
-  let seq = 0;
+  let seq = 0,
+    reads = 0;
   const threads = new Map<string, Array<Record<string, unknown>>>();
+  const statusLines: Array<{ root: string; due: number; line: Record<string, unknown> }> = [];
   // The app's thread memory: prompts and full answers as they were admitted.
   const memory = new Map<string, string[]>();
   const state = new Map<string, Record<string, unknown> | null>();
@@ -1561,8 +1565,14 @@ function fakeWorld(
       methods.push(method);
       if (method === 'auth.test')
         return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
-      if (method === 'conversations.replies')
+      if (method === 'conversations.replies') {
+        reads += 1;
+        for (const due of statusLines.filter((s) => s.due <= reads)) {
+          threads.get(due.root)!.push(due.line);
+          statusLines.splice(statusLines.indexOf(due), 1);
+        }
         return { messages: threads.get(String(body.ts)) ?? [], response_metadata: {} };
+      }
       if (method === 'files.info') {
         const bytes = files.get(String(body.file))!;
         return {
@@ -1612,6 +1622,17 @@ function fakeWorld(
       }
       if (text.includes('HOLD')) {
         state.set(root, { runId: `run-${seq}`, messageTs: ts, active: true, delivery: null });
+        // The running run's status line (apps/slack/src/run-status.ts), which
+        // the app posts after the run is admitted.
+        const line = {
+          ts: `${seq}.3`,
+          user: 'UAPP',
+          text: 'Thinking…',
+          blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: '_Thinking…_' }] }],
+        };
+        if (options.statusAfterReads)
+          statusLines.push({ root, due: reads + options.statusAfterReads, line });
+        else messages.push(line);
         return { ts, channel: 'CTEST' };
       }
       const prompt = text.replace('<@UAPP> ', '');
@@ -1772,6 +1793,106 @@ describe('stub-suite steps', () => {
       { ...value, steps: [{ prompt: 'x', refused: true, contains: ['x'] }] },
     ])
       expect(() => validateScenario(bad)).toThrow();
+  });
+
+  it("deletes a held request only once its run's status line shows", async () => {
+    // T4 regression (stub suite, message-lifecycle.json step 3): the held
+    // run was admitted, the driver took its thread snapshot and deleted the
+    // message, and only then did the run's status line appear; the delete's
+    // watch took it for an answer (changed_message_answered).
+    const world = fakeWorld({
+      answer: (p) => p.replace('reply ', '') + '-answer',
+      statusAfterReads: 2,
+    });
+    const value = {
+      name: 'late-status',
+      model: 'stub',
+      steps: [
+        { prompt: 'reply root', contains: ['root-answer'] },
+        { prompt: 'HOLD reply held', wait: false, excludes: ['held-answer'] },
+        { delete: { step: 1 }, settleSeconds: 6, excludes: ['held-answer'] },
+      ],
+      isolation: { prompt: 'reply iso', contains: ['iso-answer'] },
+    };
+    expect(validateScenario(value)).toBe(value);
+    const report: { attempts: Array<Record<string, unknown>>; unexpectedAppMessage?: unknown } = {
+      attempts: [],
+    };
+    await runScenario({
+      scenario: value,
+      slack: world.slack,
+      identity,
+      report,
+      save: () => {},
+      delay: async () => {},
+      inspect: async (root: string) => world.state.get(root) ?? null,
+    });
+    const held = report.attempts[1]!;
+    expect(held).toMatchObject({ state: 'held', statusLine: { ts: expect.any(String) } });
+    expect(Number((held.statusLine as { ts: string }).ts)).toBeGreaterThan(Number(held.messageTs));
+    expect(report.attempts[2]).toMatchObject({ change: 'delete', state: 'passed' });
+    expect(report.unexpectedAppMessage).toBeUndefined();
+
+    // An app message after the delete still fails the step, and the report
+    // says what it was without its text.
+    const late = fakeWorld({ answer: (p) => p.replace('reply ', '') + '-answer' });
+    const slack = async (method: string, body: Record<string, unknown> = {}) => {
+      const result = await late.slack(method, body);
+      if (method === 'chat.delete')
+        [...late.threads.values()][0]!.push({ ts: '99.9', user: 'UAPP', text: 'held-answer' });
+      return result;
+    };
+    const failed: { attempts: Array<Record<string, unknown>>; unexpectedAppMessage?: unknown } = {
+      attempts: [],
+    };
+    await expect(
+      runScenario({
+        scenario: value,
+        slack,
+        identity,
+        report: failed,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => late.state.get(root) ?? null,
+      }),
+    ).rejects.toThrow('changed_message_answered');
+    expect(failed.unexpectedAppMessage).toEqual({
+      ts: '99.9',
+      sha256: hash('held-answer'),
+      bytes: 11,
+      statusLine: false,
+    });
+  });
+
+  it('fails a held step whose run never shows its status line before the delete', async () => {
+    const world = fakeWorld({ answer: (p) => p + '-answer', statusAfterReads: 1e6 });
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await expect(
+        runScenario({
+          scenario: {
+            name: 'no-status',
+            model: 'stub',
+            steps: [
+              { prompt: 'HOLD reply held', wait: false },
+              { delete: { step: 0 }, settleSeconds: 6 },
+            ],
+            isolation: { prompt: 'reply iso', contains: ['reply iso-answer'] },
+          },
+          slack: world.slack,
+          identity,
+          report: { attempts: [] },
+          save: () => {},
+          delay: async (ms: number) => {
+            now += ms;
+          },
+          inspect: async (root: string) => world.state.get(root) ?? null,
+        }),
+      ).rejects.toThrow('held_run_status_not_shown');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('refuses to change a message the sender did not post', async () => {

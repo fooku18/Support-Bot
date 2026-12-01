@@ -689,11 +689,11 @@ Scenario fields beyond prompts and expected text:
 | `requires`            | Gateway only: tool kinds the scenario needs besides those its steps imply (`webSearch`, `webFetch`); see [tools per scenario](#tools-per-scenario) |
 | `covers`, `budget`    | The gate fields of a gateway scenario (see below)                                                                                                  |
 | `question` / `resume` | The run asks with `ask_user`; the next step answers with `continue <answer>` and the same run resumes                                              |
-| `wait: false`         | The step's run is not awaited; the next step must be `cancel`                                                                                      |
+| `wait: false`         | The step's run is not awaited; the next step must be `cancel`, or a `delete` of it once the run's status line shows                                |
 | `cancel`              | Posts the `cancel` control; the held run must stop, post the Stopped notice and never deliver                                                      |
 | `channelSettings`     | Stub only: `enabled: false`, `blocked: true`, `model: "alternate"`, a `prompt` text, or `"restore"` each                                           |
 | `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                     |
-| `edit`, `delete`      | Stub only: a step that edits or deletes an earlier step's message, then watches for `settleSeconds`                                                |
+| `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                   |
 | `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                         |
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |
@@ -718,7 +718,10 @@ the channel or blocked the sender, is recorded on the attempt as
 `inspectionRefused` and never read as an absent or earlier run. It posts only as the harness
 sender in its channel. It never retries an uncertain write or replays
 execution. It edits or deletes only the sender's own messages of the same
-run, in stub `edit` and `delete` steps, and records their hash first. Reports and message timestamps stay under
+run, in stub `edit` and `delete` steps, and records their hash first. When
+such a step or a `refused` step sees a new app message, the report's
+`unexpectedAppMessage` names it by timestamp, hash and length, and says
+whether it is a run's status line; never its text. Reports and message timestamps stay under
 `artifacts/native-live/<id>`; failed and interrupted attempts stay visible.
 `--resume-report` rechecks a retained single-scenario report and continues
 it; it never reposts an uncertain request.
