@@ -6,7 +6,8 @@
  * retired host firewall pinned.
  *
  *   frontend: Slack, the operations webhook and reply decider hosts, extra hosts (443)
- *   tools:    the frontend set plus model endpoints, GitLab hosts, api.atlassian.com (when a
+ *   tools:    the frontend set plus model endpoints (and the Gemini page reader's API host
+ *             when NATIVE_WEB_FETCH_MODEL is set), GitLab hosts, api.atlassian.com (when a
  *             site is admitted), mcp.<site> per Datadog site, api.cloudflare.com
  *             (when admitted), api.optimizely.com (the read-only Optimizely tool) and the
  *             executor's package registries (443)
@@ -28,6 +29,8 @@ export const SLACK_HOSTS = [
 ] as const;
 
 const OPTIMIZELY_API_HOST = 'api.optimizely.com';
+/** The agent's web reader default (apps/agent/src/integrations/web/gemini-reader.ts). */
+const WEB_READER_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 export const DEFAULT_REGISTRY_HOSTS = [
   'registry.npmjs.org',
@@ -149,6 +152,20 @@ export function policyFromEnv(get: PolicyEnv): Policy {
       if (error instanceof Error) problems.push(error.message);
     }
   }
+  // The page reader is a model endpoint of the agent, which tunnels from the
+  // tools network (egress-tools), like its answering model.
+  if ((get('NATIVE_WEB_FETCH_MODEL') ?? '').trim() && get('NATIVE_MODEL_STUB') !== '1') {
+    const base = (get('NATIVE_WEB_FETCH_BASE_URL') ?? '').trim() || WEB_READER_DEFAULT_BASE_URL;
+    const reader = urlHost(base, 'NATIVE_WEB_FETCH_BASE_URL', problems);
+    // Tunnels go to port 443 only: a gateway on another port is unreachable.
+    const port = reader === null ? '' : new URL(base).port;
+    if (port)
+      problems.push(`NATIVE_WEB_FETCH_BASE_URL: port ${port} is not 443; its host is not admitted`);
+    else if (reader !== null) {
+      tools.add(reader);
+      modelHosts.add(reader);
+    }
+  }
   for (const host of list(get('GITLAB_HOSTS'))) {
     if (isHostName(host)) tools.add(host);
     else problems.push(`GITLAB_HOSTS: "${host}" is not a host name; not admitted`);
@@ -202,4 +219,68 @@ export function decide(policy: Policy, source: Source, hostRaw: string, port: nu
     default:
       return { allow: false, reason: 'unknown-source' };
   }
+}
+
+/*
+ * Sandbox mode (EGRESS_MODE=sandbox): the proxy in front of the coding
+ * sandboxes on Kubernetes. Every client gets the same allowlist; a
+ * NetworkPolicy, not the client's subnet, decides who may reach the proxy.
+ * The allowlist is the union of two lists, and each decision names the list
+ * that admitted the host:
+ *
+ *   build:   EXECUTOR_EGRESS_HOSTS, the hosts builds fetch from (registries)
+ *   runtime: EXECUTOR_EGRESS_RUNTIME_HOSTS, the hosts running apps need
+ *
+ * Port 443 only. A host on both lists is reported as `build`.
+ */
+
+export type SandboxList = 'build' | 'runtime';
+
+export interface SandboxPolicy {
+  mode: 'sandbox';
+  /** Admitted host name to the list that admitted it. */
+  hosts: ReadonlyMap<string, SandboxList>;
+}
+
+export type SandboxDecision =
+  { allow: true; list: SandboxList } | { allow: false; reason: 'port' | 'host' | 'malformed' };
+
+const SANDBOX_LISTS: ReadonlyArray<[SandboxList, string]> = [
+  ['build', 'EXECUTOR_EGRESS_HOSTS'],
+  ['runtime', 'EXECUTOR_EGRESS_RUNTIME_HOSTS'],
+];
+
+/** Quotes a refused entry only when it cannot carry anything but host-like characters. */
+function describeEntry(entry: string, index: number): string {
+  return /^[a-z0-9._*-]{1,253}$/.test(entry) ? `"${entry}"` : `entry ${index + 1}`;
+}
+
+/** The sandbox allowlist; throws (startup refuses) on an invalid host or an empty union. */
+export function sandboxPolicyFromEnv(get: PolicyEnv): SandboxPolicy {
+  const hosts = new Map<string, SandboxList>();
+  for (const [name, variable] of SANDBOX_LISTS) {
+    list(get(variable)).forEach((host, index) => {
+      if (!isHostName(host))
+        throw new Error(`${variable}: ${describeEntry(host, index)} is not a host name`);
+      if (!hosts.has(host)) hosts.set(host, name);
+    });
+  }
+  if (hosts.size === 0)
+    throw new Error(
+      'EGRESS_MODE=sandbox needs at least one host in EXECUTOR_EGRESS_HOSTS or EXECUTOR_EGRESS_RUNTIME_HOSTS',
+    );
+  return { mode: 'sandbox', hosts };
+}
+
+/** The sandbox decision for one CONNECT target before resolution. */
+export function decideSandbox(
+  policy: SandboxPolicy,
+  hostRaw: string,
+  port: number,
+): SandboxDecision {
+  const host = normalizeHost(hostRaw);
+  if (!isHostName(host)) return { allow: false, reason: 'malformed' };
+  if (port !== 443) return { allow: false, reason: 'port' };
+  const matched = policy.hosts.get(host);
+  return matched === undefined ? { allow: false, reason: 'host' } : { allow: true, list: matched };
 }

@@ -9,6 +9,17 @@
  * Every tunnel logs one structured line when it opens (source, host, port,
  * mode) and one when it ends (plus bytes, duration and why); denials are
  * logged and counted per source.
+ *
+ * With a sandbox policy (EGRESS_MODE=sandbox) every client is the source
+ * `sandbox`. Each CONNECT logs its policy decision once: `allowed` with the
+ * list that admitted the host, or `denied` with the reason; the later lines
+ * of an admitted CONNECT carry the list too. Refusals name the target in the
+ * status line and in a plain-text body, so a sandbox tool's output can name
+ * the blocked host. Plain HTTP is refused (405) and logged with its host and
+ * port only, never its path or query: forwarding it would mean reading the
+ * requests, and only port 443 is admitted anyway. Admitted hosts may resolve
+ * to cluster-private addresses (a runtime host can be an in-cluster ingress);
+ * only local interfaces and cloud metadata addresses are refused.
  */
 
 import { refusedModelAddress } from './generated/model-address.js';
@@ -16,7 +27,16 @@ import http from 'node:http';
 import net from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { isPrivateAddress, normalizeAddress } from './net.js';
-import { decide, normalizeHost, sourceOf, type Policy, type Source } from './policy.js';
+import {
+  decide,
+  decideSandbox,
+  normalizeHost,
+  sourceOf,
+  type Policy,
+  type SandboxList,
+  type SandboxPolicy,
+  type Source,
+} from './policy.js';
 
 export interface Resolver {
   (host: string): Promise<string[]>;
@@ -26,8 +46,11 @@ export interface Dialer {
   (address: string, port: number, timeoutMs: number): Promise<net.Socket>;
 }
 
+/** Every client of a sandbox proxy counts as this one source. */
+export type ProxySource = Source | 'sandbox';
+
 export interface ProxyOptions {
-  policy: Policy;
+  policy: Policy | SandboxPolicy;
   /** Host name to addresses (default: dns.lookup, all addresses). */
   resolve?: Resolver;
   /** Opens the upstream connection (default: net.connect with a timeout). */
@@ -35,17 +58,18 @@ export interface ProxyOptions {
   connectTimeoutMs?: number;
   /** Both directions idle for this long ends the tunnel (default 10 min). */
   idleTimeoutMs?: number;
-  /** Concurrent tunnels admitted per source network (default 256). */
+  /** Concurrent tunnels admitted per source (default 256). */
   maxTunnelsPerSource?: number;
   /** Delay before the single retry of an EAI_AGAIN lookup (default 300 ms). */
   resolveRetryMs?: number;
   log?: (line: Record<string, unknown>) => void;
 }
 
+/** Counters per source: the subnet sources, or `sandbox` alone in sandbox mode. */
 export interface ProxyStats {
-  active: Record<Source, number>;
-  tunnels: Record<Source, number>;
-  denied: Record<Source, number>;
+  active: Partial<Record<ProxySource, number>>;
+  tunnels: Partial<Record<ProxySource, number>>;
+  denied: Partial<Record<ProxySource, number>>;
 }
 
 export interface ProxyServer {
@@ -60,8 +84,45 @@ const DEFAULT_MAX_TUNNELS = 256;
 /** One retry after this delay when the resolver answers EAI_AGAIN. */
 const DEFAULT_RESOLVE_RETRY_MS = 300;
 
-function counters(): Record<Source, number> {
-  return { frontend: 0, tools: 0, web: 0, unknown: 0 };
+const SUBNET_SOURCES: readonly ProxySource[] = ['frontend', 'tools', 'web', 'unknown'];
+
+function counters(sources: readonly ProxySource[]): Partial<Record<ProxySource, number>> {
+  return Object.fromEntries(sources.map((source) => [source, 0]));
+}
+
+function isSandboxPolicy(policy: Policy | SandboxPolicy): policy is SandboxPolicy {
+  return 'mode' in policy && policy.mode === 'sandbox';
+}
+
+/** A host as echoed to the client: host-name and address characters only. */
+function echoed(host: string): string {
+  return host.replace(/[^a-z0-9.:[\]-]/gi, '?').slice(0, 260);
+}
+
+const SANDBOX_REFUSALS: Record<string, string> = {
+  host: 'the host is not on the sandbox egress allowlist',
+  port: 'only port 443 is allowed',
+  malformed: 'not a host name',
+  'private-address': 'the host resolves to a refused address',
+  unresolved: 'the host does not resolve',
+  upstream: 'the host is unreachable',
+  limit: 'too many open tunnels',
+};
+
+/**
+ * The target and why it was refused, for the client (status line and body):
+ * `denied` for the policy's 403, `failed` for an admitted target that could
+ * not be reached (502, 503, 504).
+ */
+function sandboxRefusal(
+  status: number,
+  detail: Record<string, unknown>,
+): { phrase: string; body: string } | null {
+  if (typeof detail.host !== 'string' || typeof detail.port !== 'number') return null;
+  const target = `${echoed(detail.host)}:${detail.port}`;
+  const reason = SANDBOX_REFUSALS[String(detail.reason)] ?? 'refused';
+  const verb = status === 403 ? 'denied' : 'failed';
+  return { phrase: `egress ${verb} ${target}`, body: `egress ${verb}: ${target}: ${reason}\n` };
 }
 
 export const defaultResolver: Resolver = async (host) => {
@@ -112,25 +173,80 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   const maxTunnels = options.maxTunnelsPerSource ?? DEFAULT_MAX_TUNNELS;
   const resolveRetryMs = options.resolveRetryMs ?? DEFAULT_RESOLVE_RETRY_MS;
   const log = options.log ?? ((line) => console.log(JSON.stringify(line)));
-  const stats: ProxyStats = { active: counters(), tunnels: counters(), denied: counters() };
+  const policy = options.policy;
+  const sandbox = isSandboxPolicy(policy) ? policy : null;
+  const subnet = isSandboxPolicy(policy) ? null : policy;
+  const sources: readonly ProxySource[] = sandbox !== null ? ['sandbox'] : SUBNET_SOURCES;
+  const stats: ProxyStats = {
+    active: counters(sources),
+    tunnels: counters(sources),
+    denied: counters(sources),
+  };
+  const add = (counter: Partial<Record<ProxySource, number>>, source: ProxySource, n: number) => {
+    counter[source] = (counter[source] ?? 0) + n;
+  };
   const sockets = new Set<net.Socket>();
 
   const refuse = (
     socket: net.Socket,
     status: number,
-    source: Source,
+    source: ProxySource,
     detail: Record<string, unknown>,
   ): void => {
-    stats.denied[source] += 1;
+    add(stats.denied, source, 1);
     log({ event: 'denied', status, source, ...detail });
+    const named = sandbox !== null ? sandboxRefusal(status, detail) : null;
+    if (named === null) {
+      socket.end(
+        `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+      );
+      return;
+    }
     socket.end(
-      `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+      `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''} (${named.phrase})\r\n` +
+        'Connection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+        `Content-Length: ${Buffer.byteLength(named.body)}\r\n\r\n${named.body}`,
     );
   };
 
-  const server = http.createServer((_req, res) => {
-    res.writeHead(405, { allow: 'CONNECT', connection: 'close', 'content-length': '0' });
-    res.end();
+  const server = http.createServer((req, res) => {
+    if (sandbox === null) {
+      res.writeHead(405, { allow: 'CONNECT', connection: 'close', 'content-length': '0' });
+      res.end();
+      return;
+    }
+    // Plain HTTP through the sandbox proxy: refused, and logged with the host
+    // and port of an absolute-form target only, never its path or query.
+    let target: { host: string; port: number } | Record<string, never> = {};
+    try {
+      const url = new URL(req.url ?? '');
+      if (url.protocol === 'http:' || url.protocol === 'https:')
+        target = {
+          host: normalizeHost(url.hostname),
+          port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+        };
+    } catch {
+      // origin-form or garbage: nothing to name
+    }
+    add(stats.denied, 'sandbox', 1);
+    log({
+      event: 'denied',
+      status: 405,
+      source: 'sandbox',
+      reason: 'plain-http',
+      method: req.method,
+      ...target,
+      client: normalizeAddress(req.socket.remoteAddress ?? ''),
+    });
+    const named = 'host' in target ? ` (${echoed(target.host)}:${target.port})` : '';
+    const body = `egress denied: plain HTTP is not forwarded${named}; use HTTPS (CONNECT to port 443)\n`;
+    res.writeHead(405, {
+      allow: 'CONNECT',
+      connection: 'close',
+      'content-type': 'text/plain; charset=utf-8',
+      'content-length': String(Buffer.byteLength(body)),
+    });
+    res.end(body);
   });
   server.keepAliveTimeout = 5_000;
 
@@ -138,7 +254,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     const startedAt = Date.now();
     clientSocket.on('error', () => undefined);
     const clientAddress = normalizeAddress(clientSocket.remoteAddress ?? '');
-    const source = sourceOf(options.policy, clientAddress);
+    const source: ProxySource = subnet !== null ? sourceOf(subnet, clientAddress) : 'sandbox';
     const target = parseTarget(req.url);
     if (target === null) {
       refuse(clientSocket, 400, source, { reason: 'malformed', client: clientAddress });
@@ -146,7 +262,9 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     }
     const host = normalizeHost(target.host);
     const port = target.port;
-    const decision = decide(options.policy, source, host, port);
+    const decision = isSandboxPolicy(policy)
+      ? decideSandbox(policy, host, port)
+      : decide(policy, sourceOf(policy, clientAddress), host, port);
     if (!decision.allow) {
       refuse(clientSocket, 403, source, {
         reason: decision.reason,
@@ -156,11 +274,22 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       });
       return;
     }
-    if (stats.active[source] >= maxTunnels) {
-      refuse(clientSocket, 503, source, { reason: 'limit', host, port, client: clientAddress });
+    const mode = 'mode' in decision ? decision.mode : 'pinned';
+    // Sandbox mode: the list that admitted the host, on every later line.
+    const listed: { list?: SandboxList } = 'list' in decision ? { list: decision.list } : {};
+    if (sandbox !== null)
+      log({ event: 'allowed', source, host, port, ...listed, client: clientAddress });
+    if ((stats.active[source] ?? 0) >= maxTunnels) {
+      refuse(clientSocket, 503, source, {
+        reason: 'limit',
+        host,
+        port,
+        ...listed,
+        client: clientAddress,
+      });
       return;
     }
-    stats.active[source] += 1;
+    add(stats.active, source, 1);
     let opened = false;
     void (async () => {
       // A temporary resolver failure (EAI_AGAIN, typical right after boot)
@@ -180,14 +309,14 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
         if (clientSocket.destroyed) return;
       }
       if (addresses.length === 0) {
-        refuse(clientSocket, 502, source, { reason: 'unresolved', code, host, port });
+        refuse(clientSocket, 502, source, { reason: 'unresolved', code, host, port, ...listed });
         return;
       }
       if (
-        (decision.mode === 'public' && addresses.some(isPrivateAddress)) ||
-        (options.policy.modelHosts.has(host) && addresses.some(refusedModelAddress))
+        (mode === 'public' && addresses.some(isPrivateAddress)) ||
+        ((subnet === null || subnet.modelHosts.has(host)) && addresses.some(refusedModelAddress))
       ) {
-        refuse(clientSocket, 403, source, { reason: 'private-address', host, port });
+        refuse(clientSocket, 403, source, { reason: 'private-address', host, port, ...listed });
         return;
       }
       let upstream: net.Socket | null = null;
@@ -206,6 +335,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
           reason: 'upstream',
           host,
           port,
+          ...listed,
         });
         return;
       }
@@ -214,10 +344,10 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
         return;
       }
       opened = true;
-      stats.tunnels[source] += 1;
+      add(stats.tunnels, source, 1);
       // Long-lived tunnels (Socket Mode, keep-alive pools) end hours later;
       // the open line makes them visible while they run.
-      log({ event: 'open', source, host, port, mode: decision.mode });
+      log({ event: 'open', source, host, port, mode, ...listed });
       sockets.add(clientSocket);
       sockets.add(upstream);
       const established = upstream;
@@ -225,7 +355,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       const finish = (why: string): void => {
         if (finished) return;
         finished = true;
-        stats.active[source] -= 1;
+        add(stats.active, source, -1);
         sockets.delete(clientSocket);
         sockets.delete(established);
         log({
@@ -233,7 +363,8 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
           source,
           host,
           port,
-          mode: decision.mode,
+          mode,
+          ...listed,
           bytesIn: established.bytesRead,
           bytesOut: established.bytesWritten,
           ms: Date.now() - startedAt,
@@ -252,7 +383,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       clientSocket.pipe(established);
       established.pipe(clientSocket);
     })().finally(() => {
-      if (!opened) stats.active[source] -= 1;
+      if (!opened) add(stats.active, source, -1);
     });
   });
 

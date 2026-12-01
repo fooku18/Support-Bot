@@ -2028,7 +2028,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (stub) report.acceptance = 'deterministic, not live acceptance';
     if (stub && scenario.model !== 'stub') fail('gateway_mode_required');
     if (!stub && scenario.model === 'stub') fail('stub_mode_required');
-    if (scenario.steps.some((s) => s.webFetch) && !d.env.NATIVE_WEB_RUNTIME_URL)
+    // web_fetch needs a page transport: the isolated web runtime or the page reader.
+    if (scenario.steps.some((s) => s.webFetch) && !d.webFetch)
       fail('direct_fetch_transport_required');
     if (!values.run) {
       report.outcome = 'configuration_valid_live_not_run';
@@ -2226,8 +2227,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
           : 'configuration_or_runtime_prerequisite_unavailable';
     return { code: report.outcome === 'blocked' ? 2 : 1, report, output };
   } finally {
-    save();
-    release?.();
+    // The lock goes even when the report write fails.
+    try {
+      save();
+    } finally {
+      release?.();
+    }
     console.log(
       `Native live evidence: ${output} (${report.outcome}${report.reason ? `: ${report.reason}` : ''}${report.acceptance ? `; stub: ${report.acceptance}` : ''})`,
     );
@@ -2273,36 +2278,39 @@ export function testStack(action, root, mode, coding) {
  * the instance to coding `off` afterwards, also after a failure. Without
  * `--switch-mode` the scenario itself checks the mode and blocks. */
 export async function inCodingMode({ root, needed, values, deps = {}, record }, body) {
+  if (!values['switch-mode']) return body();
   const stack = deps.testStack ?? testStack;
-  const from = readCodingMode(root);
-  if (!values['switch-mode'] || from === needed) return body();
-  const model = readModelMode(root) ?? 'gateway';
-  const state = { from, to: needed, switched: false, restored: null };
-  const note = () => record?.({ ...state });
-  // No stack command before this process holds the instance; the hold lasts
-  // through the restore, and the scenario's own hold joins it.
+  // The hold comes first: the modes are read, switched and restored only
+  // while this process holds the instance, so a concurrent runner can never
+  // change them between the read and the restore. The hold lasts through the
+  // restore, and the scenario's own hold joins it.
   const release = holdEnvironment({
     id: `coding-switch-${randomUUID()}`,
     composeProject: instanceProject(root, deps),
     onHeld: () => fail('designated_environment_locked'),
   });
-  note();
   try {
-    const down = await stack('down', root);
-    if (!down.ok) {
-      state.error = `test:stack:down: ${down.message}`;
-      fail('coding_mode_switch_failed');
-    }
-    const up = await stack('up', root, model, needed);
-    if (!up.ok) {
-      state.error = `test:stack:up --coding-mode ${needed}: ${up.message}`;
-      fail('coding_mode_switch_failed');
-    }
-    state.switched = true;
+    const from = (deps.readCodingMode ?? readCodingMode)(root);
+    if (from === needed) return await body();
+    const model = (deps.readModelMode ?? readModelMode)(root) ?? 'gateway';
+    const state = { from, to: needed, switched: false, restored: null };
+    const note = () => record?.({ ...state });
     note();
-    return await body();
-  } finally {
     try {
+      const down = await stack('down', root);
+      if (!down.ok) {
+        state.error = `test:stack:down: ${down.message}`;
+        fail('coding_mode_switch_failed');
+      }
+      const up = await stack('up', root, model, needed);
+      if (!up.ok) {
+        state.error = `test:stack:up --coding-mode ${needed}: ${up.message}`;
+        fail('coding_mode_switch_failed');
+      }
+      state.switched = true;
+      note();
+      return await body();
+    } finally {
       const down = await stack('down', root);
       const up = down.ok ? await stack('up', root, model, from) : null;
       state.restored = !!up?.ok;
@@ -2320,9 +2328,9 @@ export async function inCodingMode({ root, needed, values, deps = {}, record }, 
         );
       }
       note();
-    } finally {
-      release();
     }
+  } finally {
+    release();
   }
 }
 /** `--switch-mode`: runs `body` with the instance in the `needed` model mode.
@@ -2333,21 +2341,11 @@ export async function inCodingMode({ root, needed, values, deps = {}, record }, 
  * false` means the instance was left in another state (see `leftIn`). */
 export async function inModelMode({ root, needed, values, deps = {}, record }, body) {
   const stack = deps.testStack ?? testStack;
-  const from = readModelMode(root);
-  // Without a recorded mode the driver blocks (model_mode_unknown_…).
-  if (!from || from === needed) {
-    record?.({ from, to: needed, switched: false });
-    return body();
-  }
-  const state = { from, to: needed, switched: false, restored: null };
+  const state = { to: needed, switched: false };
   const note = () => record?.({ ...state });
-  if (needed === 'gateway' && !values['gateway-ready']) {
-    state.reason = 'gateway_availability_confirmation_required';
-    note();
-    fail(state.reason);
-  }
-  // No stack command before this process holds the instance; the hold lasts
-  // through the restore, and every scenario's own hold joins it.
+  // The hold comes first, as in inCodingMode: both modes are read under it,
+  // and the restore uses that snapshot. It lasts through the restore, and
+  // every scenario's own hold joins it.
   const release = holdEnvironment({
     id: `model-switch-${randomUUID()}`,
     composeProject: instanceProject(root, deps),
@@ -2357,29 +2355,42 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
       fail(state.reason);
     },
   });
-  note();
-  let running = from;
-  // The coding mode stays as it is: only the model mode changes and returns.
-  const codingMode = readCodingMode(root);
-  const coding = codingMode === 'off' ? undefined : codingMode;
   try {
-    const down = await stack('down', root);
-    if (!down.ok) {
-      state.error = `test:stack:down: ${down.message}`;
-      fail('model_mode_switch_failed');
+    const from = (deps.readModelMode ?? readModelMode)(root);
+    state.from = from;
+    // Without a recorded mode the driver blocks (model_mode_unknown_…).
+    if (!from || from === needed) {
+      note();
+      return await body();
     }
-    running = null;
-    const up = await stack('up', root, needed, coding);
-    if (!up.ok) {
-      state.error = `test:stack:up --model-mode ${needed}: ${up.message}`;
-      fail('model_mode_switch_failed');
+    state.restored = null;
+    if (needed === 'gateway' && !values['gateway-ready']) {
+      state.reason = 'gateway_availability_confirmation_required';
+      note();
+      fail(state.reason);
     }
-    running = needed;
-    state.switched = true;
+    // The coding mode stays as it is: only the model mode changes and returns.
+    const codingMode = (deps.readCodingMode ?? readCodingMode)(root);
+    const coding = codingMode === 'off' ? undefined : codingMode;
     note();
-    return await body();
-  } finally {
+    let running = from;
     try {
+      const down = await stack('down', root);
+      if (!down.ok) {
+        state.error = `test:stack:down: ${down.message}`;
+        fail('model_mode_switch_failed');
+      }
+      running = null;
+      const up = await stack('up', root, needed, coding);
+      if (!up.ok) {
+        state.error = `test:stack:up --model-mode ${needed}: ${up.message}`;
+        fail('model_mode_switch_failed');
+      }
+      running = needed;
+      state.switched = true;
+      note();
+      return await body();
+    } finally {
       const down = await stack('down', root);
       const up = down.ok ? await stack('up', root, from, coding) : null;
       state.restored = !!up?.ok;
@@ -2408,9 +2419,9 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
         );
       }
       note();
-    } finally {
-      release();
     }
+  } finally {
+    release();
   }
 }
 /** Runs every scenario of a suite folder in name order and writes one summary.

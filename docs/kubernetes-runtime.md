@@ -1,14 +1,45 @@
 # Kubernetes runtime image
 
-GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/support-bot`. A push to `main` that changes runtime build inputs or the publish checks triggers the workflow. Pushing a release tag such as `v1.2.3` also triggers it. For an on-demand publish, select **Actions → Publish runtime image → Run workflow** and choose the ref to publish.
+GitHub Actions publishes the unified `linux/amd64` runtime to `ghcr.io/fooku18/support-bot`, together with the [coding sandbox image](sandbox.md#the-sandbox-image) `ghcr.io/fooku18/support-bot-sandbox`. A push to `main` that changes either image's build inputs or the publish checks triggers the workflow. For an on-demand publish, select **Actions → Publish runtime image → Run workflow** and choose the ref to publish; a run on any ref other than `main` publishes only `sha-<full-commit>` tags. There are no release tags.
 
-After a successful run, copy the `FROM` line from the job summary into your downstream deployment Dockerfile if you build a wrapper image (or let Renovate track the tag and update the pinned digest automatically). The digest pins the exact single-platform manifest that passed the runtime smoke test.
+The workflow qualifies both images before it publishes either: the runtime smoke test and the sandbox contract test under runc and gVisor. It publishes both or neither. Both carry the same `sha-<full-commit>` tag and the same `org.opencontainers.image.revision` label. An image already published for the commit is reused, each image on its own. Pin the two images by digest to builds of the same commit: the publish job's summary lists both pinned references (`image@sha256:…`). The runtime image reports its commit to `sandbox-check` as `SUPPORT_AGENT_REVISION`.
 
-```dockerfile
-FROM ghcr.io/fooku18/support-bot:1.2.3@sha256:<digest>
+On `main`, a separate promote job then records the pair and moves both `main` tags to it.
+
+**Consumers pin both images by digest.** The deployment pins builds of one commit and its `pins:check` compares the two revision labels. To find the current `main` pair, read the promotion record; never deploy the `main` tags themselves.
+
+**The promotion record** is the single source of the current `main` pair. It is the tag `main-pair` in the runtime repository: an OCI image index that references the runtime manifest and carries three annotations:
+
+| Annotation                                     | Value                                         |
+| ---------------------------------------------- | --------------------------------------------- |
+| `org.opencontainers.image.revision`            | The full commit of the pair                   |
+| `io.github.fooku18.support-bot.runtime.digest` | The runtime manifest's `sha256:` digest       |
+| `io.github.fooku18.support-bot.sandbox.digest` | The sandbox image manifest's `sha256:` digest |
+
+GHCR cannot update two repositories in one write, but the record is one tag in one repository, so a reader sees either the previous pair or the new one. Read it with:
+
+```sh
+docker buildx imagetools inspect ghcr.io/fooku18/support-bot:main-pair --raw | jq .annotations
 ```
 
-The package publishes a `sha-<full-commit>` tag on every build, a `main` tag for default-branch publishes, and semver tags (`1.2.3`, `1.2`, `1`) plus `latest` on stable `v*.*.*` release tags (`latest` is never moved by raw `main` pushes or prereleases). For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
+Then pin `ghcr.io/fooku18/support-bot@<runtime digest>` and `ghcr.io/fooku18/support-bot-sandbox@<sandbox digest>`. Both digests are also that commit's `sha-<full-commit>` tags.
+
+The promote job works in this order:
+
+- **Serialized:** every `main` promotion shares one concurrency group. A promotion waits for the running one and never cancels it. GitHub keeps one waiting job per group, and the last arrival takes it, even an older commit's run whose qualification finished later.
+- **Newest qualified pair:** so the job does not promote just its own commit. It fetches `main` and walks its first-parent history from the head down to the run's commit, newest first. It promotes the first commit whose `sha-` pair is published in both repositories with matching revision labels. A later promotion of that commit then finds the record already there and writes nothing. A passed-over run's `sha-` pair stays published.
+- **Forward only:** the record moves only to a commit that descends from the one it names (`git merge-base --is-ancestor`). If no such commit qualifies, or `main` no longer contains the run's commit, nothing moves and the summary says so.
+- **Record first:** the job writes the record after both `sha-` tags are verified and before any `main` tag moves. If the write fails after three attempts, no `main` tag moves and the job fails.
+- **Tags follow:** each `main` tag then moves to the record's digest, retried up to three times. Afterwards, both must hold those digests with the record's revision label.
+- **Compensated:** if the second `main` tag cannot move, the job moves the first back to the digest it held before, so both `main` tags name the previous pair while the record already names the new one. The job then fails and its summary names the record and what each `main` tag holds. If moving back fails too, the summary says which tag points where. A re-run of the job or the next promotion moves both tags to the pair the record names.
+
+After a successful run, copy the `FROM` line from the publish job's summary into your downstream deployment Dockerfile if you build a wrapper image. The digest pins the exact single-platform manifest that passed the runtime smoke test.
+
+```dockerfile
+FROM ghcr.io/fooku18/support-bot:sha-<full-commit>@sha256:<digest>
+```
+
+Each package publishes a `sha-<full-commit>` tag on every build and a `main` tag for default-branch publishes; the runtime package also holds the `main-pair` record. There are no release or `latest` tags. For a private GHCR package, configure the downstream CI builder's registry authentication for `ghcr.io` using an account with package read access and a read-only GitHub personal access token (classic) scoped to `read:packages`. Store it as a masked CI credential.
 
 Use the published image (or a downstream wrapper image built from it) as the container image for each workload. Keep the image entrypoint and select each process with the container's `args`.
 
@@ -22,6 +53,7 @@ Use the published image (or a downstream wrapper image built from it) as the con
 | Upgrade Job             | `["upgrade"]`        | Framework schema and application migrations on an existing store. Run it with each new image.           |
 | Telemetry Deployment    | `["telemetry"]`      | Optional long-running partition maintenance.                                                            |
 | Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                    |
+| Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).     |
 
 Use `runAsNonRoot: true`, `runAsUser: 1000`, a read-only root filesystem, dropped capabilities and a writable `emptyDir` at `/tmp`. Set volume ownership for UID/GID 1000. Configure agent probes to send its service bearer token to `/healthz` and `/readyz` (for example via an exec probe reading the container environment). Set each workload's own env and service ports using [the Compose roles](../deploy/compose.yaml) as a reference. Omit `EGRESS_PROXY_URL` when cluster policy handles outbound traffic. Restrict ingress, egress and Secret references per role.
 
@@ -49,6 +81,28 @@ The agent refuses to start when a switch enables something whose prerequisite is
 
 Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
 
+## Sandbox egress proxy
+
+The coding sandboxes reach the internet only through the egress proxy. Run it from the same image with container args `["egress"]` and these settings:
+
+| Setting                         | Value                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `EGRESS_MODE`                   | `sandbox` (required; without it the proxy applies the Compose stack's subnet policy)                     |
+| `EXECUTOR_EGRESS_HOSTS`         | Comma-separated host names builds fetch from, such as package and container registries: the `build` list |
+| `EXECUTOR_EGRESS_RUNTIME_HOSTS` | Comma-separated host names the target project's running apps need: the `runtime` list                    |
+| `EGRESS_PROXY_PORT`             | Listen port, default `3128`                                                                              |
+
+Every client gets the same allowlist, the union of both lists, by exact host name and on port 443 only. A NetworkPolicy decides which pods may reach the proxy. The proxy refuses to start with an unknown `EGRESS_MODE`, an entry that is not a host name, no host in either list, an invalid port or any `EGRESS_FORWARDS`, and prints `egress startup refused: <reason>`. An admitted host may resolve to a cluster-private address; loopback, link-local and cloud metadata addresses are refused. Plain HTTP requests are not forwarded (405). Use a `tcpSocket` probe on the proxy port; the status port listens on loopback only.
+
+A refusal names the target, in the status line and in the body: `HTTP/1.1 403 Forbidden (egress denied example.org:443)`. An admitted host that does not resolve or answer gets 502 or 504 with `egress failed` instead, so an upstream failure stays apart from a policy refusal. Each decision logs one JSON line with the host, the port and, for an admitted host, the list that matched:
+
+```json
+{"ts":"…","event":"allowed","source":"sandbox","host":"registry.npmjs.org","port":443,"list":"build","client":"10.0.4.17"}
+{"ts":"…","event":"denied","status":403,"source":"sandbox","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
+```
+
+The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP refusal logs the request's host and port, never its path or query. See [the egress workspace](../apps/egress/README.md#sandbox-mode) for the details.
+
 ## Configuration check
 
 `admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It prints setting names and reasons, never values. Run it from the same image and env as the workload, for example as a CI gate before a deploy:
@@ -56,7 +110,11 @@ Clones need the GitLab instance's credential in the agent. When the settings ser
 - `["admin-cli", "config-check", "--offline", "--role", "agent"]`: every setting the agent validates before it connects: the coding switches, the required service settings and URLs, the model catalog and its credentials, PostgreSQL, telemetry, the web reader, the egress proxy and the listening port. Secret files must be mounted as for the workload; they are read to validate them, never printed. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
 - `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535) and `EGRESS_PROXY_URL`.
 
-`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check` nor `gitlab-probe`.
+`--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check`, `gitlab-probe` nor `sandbox-check`.
+
+## Sandbox check
+
+`["admin-cli", "sandbox-check"]`, run as a Job from the runtime image with the agent's service account, template and `SANDBOX_*` settings, creates one sandbox under its own owner, checks the workspace, the egress paths, Docker, Compose, a screenshot and a suspend and resume, closes it and prints a JSON report. It needs no `CODING_MODE`, model or GitLab token, and exits non-zero on any failure. See [the coding sandbox](sandbox.md#admin-cli-sandbox-check) for its settings, steps and report.
 
 ## GitLab probe
 

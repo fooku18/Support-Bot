@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: Proposed
+Status: In progress (PR A merged as `26031c9`; PR B1 in progress)
 
 ## Summary
 
@@ -77,8 +77,9 @@ deployment's operator.
   - `/workspace` (emptyDir) and the container's own filesystem are on node
     disk. The kubelet evicts the pod when the emptyDir passes its
     `sizeLimit`.
-  - `/tmp` is an in-memory tmpfs under gVisor and counts against the memory
-    limit, so it must be redirected.
+  - Without a volume there, `/tmp` is an in-memory tmpfs under gVisor and
+    counts against the memory limit, so it must be redirected (`TMPDIR`) or
+    backed by a volume (the claim's `.tmp`, or a disk-backed `emptyDir`).
   - A **generic ephemeral volume** (a per-pod PVC on a balanced persistent
     disk, deleted with the pod) works under gVisor. It appears as a gVisor
     file-proxy mount, not as ext4.
@@ -206,15 +207,27 @@ its own deployment-controlled switch, off by default:
   persistent volume. It's required for `explore` and `sandbox`, and current
   `main` ignores it, so a deployment may mount and set it early.
 - **Sandbox settings:** `sandbox` also needs:
-  - `SANDBOX_PROVIDER`: `kubernetes-pods`, later `kubernetes-claims`;
-  - `SANDBOX_NAMESPACE`, defaulting to the agent's own namespace;
-  - `SANDBOX_TEMPLATE_FILE`;
+  - `SANDBOX_PROVIDER`: `kubernetes-pods` or `static`, later
+    `kubernetes-claims`;
+  - `SANDBOX_NAMESPACE`, defaulting to the agent's own namespace (the
+    service account's `namespace` file);
+  - `SANDBOX_TEMPLATE_FILE` (`pod.yaml`) and `SANDBOX_CLAIM_TEMPLATE_FILE`
+    (`pvc.yaml`);
   - `SANDBOX_IMAGE`, pinned by digest to a build of the agent's commit;
-  - `SANDBOX_MAX`;
+  - `SANDBOX_MAX` (default 5, running pods) and `SANDBOX_MAX_PARKED`
+    (default 5, suspended claims, at least 1);
   - `SANDBOX_READY_TIMEOUT_SECONDS` (default 300);
   - `SANDBOX_IDLE_TTL_SECONDS` (default 1800);
+  - `SANDBOX_PARK_TTL_DAYS` (default 2, at most
+    `CODING_WORKSPACE_TTL_DAYS`);
   - `SANDBOX_COMMAND_TIMEOUT_MS` (default 600000);
   - `CODING_WORKSPACE_TTL_DAYS` (default 7).
+
+  The `static` provider (the Compose test instance, T3) instead needs
+  `SANDBOX_STATIC_URL` (the daemon's http(s) origin) and
+  `SANDBOX_STATIC_TOKEN` (or `SANDBOX_STATIC_TOKEN_FILE`, the daemon's
+  `SANDBOX_TOKEN`). The in-process fake is test code, not a setting value.
+
 - **Owner label:** its value comes from `SUPPORT_AGENT_INSTANCE`.
 - **Pod labels the agent sets:** `support-agent/sandbox: "true"`,
   `support-agent/sandbox-owner` and `support-agent/workspace`. The agent
@@ -222,7 +235,11 @@ its own deployment-controlled switch, off by default:
   `sandbox`.
 - **Rejected templates:** the agent refuses a template with
   `hostNetwork`, `hostPID`, `hostIPC`, a privileged container, no
-  `runtimeClassName`, or no container named `sandbox`.
+  `runtimeClassName`, no container named `sandbox`,
+  `automountServiceAccountToken` set to anything but `false`, or a
+  projected `serviceAccountToken` source in any volume (PR B1 review
+  B1-R1-02). It renders `automountServiceAccountToken: false` on every
+  pod, because Kubernetes mounts a token when the template omits it.
 - **Proxy:** the template carries `HTTPS_PROXY`, `HTTP_PROXY` and
   `NO_PROXY`. The daemon passes them unchanged to commands, to dockerd, to
   builds, and to Compose services through the generated override.
@@ -408,33 +425,121 @@ the first create and kept until close.
   closes before it deletes), or the parked limit (`SANDBOX_MAX_PARKED`, least
   recently used first).
 - **Limits:** `SANDBOX_MAX` counts running pods; beyond it the task answers
-  that all sandboxes are busy.
+  that all sandboxes are busy. Both limits also count the slots other
+  workspaces reserved in the process: an acquire reserves a running slot
+  before it creates its claim and pod (until it ends; running admissions,
+  each a pod list, a count and the reservation, run one at a time across
+  workspaces, and a pod this process created counts by name until a pod
+  list sent after its create's answer takes over, so a list that missed it
+  never meets its acquire's released reservation: review B1-R2-02), a suspend a parked
+  slot before it deletes the pod (until it ends; with only suspends in
+  flight over the limit, it waits for them and then closes the least
+  recently used), so concurrent workspaces can't both take the last slot.
+- **Parked admission** (review B1-R2-03): a parked slot is reserved only
+  once the parked claims (suspended records, also while being closed, and
+  interrupted suspends; a resume in flight keeps its parked slot until it
+  succeeds or its claim is gone, as a failed resume leaves the claim parked:
+  review B1-R3-01) plus the suspends in flight leave room after the closes
+  actually done. A busy
+  parked sandbox is never closed, and nothing more is closed while another
+  close of a parked sandbox runs. If no parked sandbox can be closed, a
+  suspend waits up to `SANDBOX_READY_TIMEOUT_SECONDS` (a busy parked
+  sandbox is usually being resumed or closed) and then **stays hot**: it
+  fails with `busy`, the record unchanged, and the idle sweep suspends it
+  later. Decision, from section 8b: the parked limit closes the _least_
+  recently used parked sandbox, and the suspending one is the most recently
+  used, so closing it instead would invert the rule; a cancel suspends so
+  that a "try again" resumes warm (decision 85), which closing would lose;
+  and a hot sandbox keeps the claims within `SANDBOX_MAX +
+SANDBOX_MAX_PARKED` (its claim counts under `SANDBOX_MAX`, and the pod's
+  4 h deadline bounds the hot period). The idle sweep doesn't wait: it
+  takes the longest idle first, locks it and checks it is still idle before
+  it closes anything for it, and without room leaves it hot until its next
+  pass; not even a suspend in flight is waited for (review B1-R3-05). An
+  explicit suspend's waits, for suspends in flight too, end by its
+  admission deadline. A hot pod past its idle TTL found on start is parked
+  the same way.
+  A loss that leaves a kept claim (a failed acquire, a dead pod) is marked
+  suspended without this admission, as section 8b requires; the periodic
+  parked-limit pass closes any excess.
 - **Serialization:** one lifecycle lock per workspace covers acquire, suspend
   and close; a run holds it for its whole duration. Sweepers only try-lock and
   skip a busy workspace.
 - **Identity:** an existing pod or claim is used only if its owner and
-  workspace labels equal the record's. Deletes carry the recorded UID as a
+  workspace labels equal the record's; a record of another owner is refused
+  before any mutation. Deletes carry the recorded UID as a
   precondition.
 - **Reconcile** (on start, before each acquire, and for stale intents): the
   record and the objects found by their names decide the action. An intent
   takes precedence over the stable state; a terminating claim is handled pod
   first; own-owner objects without a record are reaped. A deploy never loses
   a sandbox.
+- **Inventory** (review B1-R2-01): reaping needs proof that the store holds
+  every record, because an unmounted volume leaves an empty mountpoint that
+  looks like a new store. The start pass writes `workspaces/.inventory` only
+  while the cluster holds no object of the owner (a new deployment); without
+  the marker and with own objects it deletes nothing without a record and
+  logs `sandbox reap stopped`, and an acquire refuses to reap its
+  workspace's record-less objects. An unlisted store, an unreadable record
+  or a record changed since the listing (re-read under the lock, and the
+  inventory checked again right before each orphan delete) never leads to a
+  delete. Residual: a container whose unmounted mountpoint keeps its
+  writable layer across restarts could carry a marker written there while
+  the cluster was empty.
 - **Resume:** a new pod on the existing claim. The daemon resets dockerd's
   network state on every start and reports its tree digests; the agent waits
   for them and compares them with the mirror before the first step.
 - **Loss** (never mixed up): `scheduleTimeout` (scheduling or the workspace
   volume; the second consecutive one closes and rebuilds from the mirror),
-  `startFailure` (image or runtime; the claim is kept), `podLost` (the
+  `startFailure` (image or runtime; the claim is kept; a pod with a node
+  assigned is classified by its current state, so an earlier
+  `FailedScheduling` doesn't count), `podLost` (the
   container started, then failed; the claim is kept; a second consecutive
   `docker-reset-failed` closes) and `claimLost` (close, start from the
   mirror, say what was lost).
 - **Last use:** every acquire sets the claim annotation
   `support-agent/last-used` before it creates the pod, and every suspend sets
-  it after the pod is gone, for the deployment's backstop.
+  it after the pod is gone, for the deployment's backstop. Both merge patches
+  carry the recorded claim UID as `metadata.uid`, so a claim that replaced
+  ours under the same name is never touched (the acquire treats it as
+  `claimLost`). They carry no resource version: the backstop's delete has
+  UID and resource-version preconditions, so the agreed outcomes (404,
+  a terminating claim, 403) stay as they are, and an unrelated status update
+  of the claim can't fail an acquire.
 - **Leaving sandbox mode:** without a provider, retention skips workspaces
   whose sandbox record is hot, suspended or has an intent, until a later start
   in sandbox mode reconciles them.
+
+**Implementation (B1).** `apps/agent/src/infrastructure/sandbox/`:
+`templates.ts` (validation and rendering), `kube-client.ts` (the API calls
+over `node:https`, no client library), `daemon-client.ts` (`/v1/health`,
+`/v1/workspace`), `records.ts` (the record store under a root directory, so
+`sandbox-check` can use a temp dir, and the per-workspace lock),
+`decisions.ts` (the pure rules: reconcile row, Ready-timeout loss case,
+Docker reset count), `kubernetes-pods.ts` and `static-provider.ts`. The
+settings and the provider factory are `bootstrap/sandbox-configuration.ts`.
+Decisions taken while implementing:
+
+- The `support-agent/workspace` label holds `<workspace16>`: a workspace id
+  has 64 characters and a label value at most 63.
+- The record also keeps `intentAt` (for the stale-intent pass), `claimUsed`
+  (whether a lost claim held data) and `loss` (what a closing loss cost; the
+  next acquire reports it once).
+- A foreign object (other owner or workspace) under a deterministic name
+  counts as absent and is never deleted; a create that runs into it fails
+  naming it.
+- A loss that closes during an acquire (the second `scheduleTimeout`, the
+  second Docker reset failure, a lost claim that held data) rebuilds once in
+  the same acquire: a new claim and a new pod. A new claim that never bound
+  closes without a rebuild.
+- A Failed pod before its container started with a kubelet admission reason
+  (`OutOfcpu`, `NodeAffinity`, …) or a 5xx/429 on the pod create is the
+  transient case that gets the one recreate.
+- A suspended record without intent whose pod runs (nothing creates one)
+  has the pod deleted.
+- The `SelfSubjectAccessReview` check asks for `create`, `get`, `list`,
+  `delete` on pods, the same plus `patch` on persistentvolumeclaims, and
+  `list` on events.
 
 ### Agent storage (`NATIVE_CODING_STORE`)
 
@@ -486,6 +591,17 @@ A Node HTTP server, PID 1 of the sandbox image:
   - The daemon starts `dockerd --iptables=false --ip6tables=false`, with
     its data root on the workspace volume.
   - Registry credentials come from the mounted Docker config.
+  - A sentinel image and its running container keep a healthy store from
+    ever listing no image; a `docker events` watch restores them.
+  - After an unclean stop a positive-evidence integrity check runs; an
+    empty store only marks the store suspect. A failed dockerd start or a
+    failed check resets the data root through a persisted record, keeping
+    named volumes; a failed reset exits with `docker-reset-failed` in the
+    termination message.
+  - Commands get a `docker` shim first in `PATH` (`--network host`, the
+    git dependencies, `GIT_SSH_COMMAND`) and run with `bash -c`, so no
+    profile resets `PATH`.
+  - Details and the image contract test's list: `apps/sandbox/README.md`.
 - **Bounds:** output, file counts and sizes are bounded with the same
   `TransferPolicy` as the agent.
 - **Long requests:** no request may be silent for 5 minutes or more.
@@ -512,12 +628,24 @@ A Node HTTP server, PID 1 of the sandbox image:
 
 ### Image and pinning
 
-- **Build target:** a `sandbox` target in `deploy/Dockerfile`, built from
-  the same pinned Node base as the runtime. It adds:
-  - git and ca-certificates;
-  - Docker Engine and the Compose plugin;
-  - Playwright Chromium with its system packages;
-  - the daemon.
+- **Build target:** a `sandbox` target in `deploy/Dockerfile` on Ubuntu
+  24.04 LTS, pinned by digest (Node and npm copied from the runtime's pinned
+  Node base, with `libatomic1`). It adds:
+  - Docker Engine, containerd, Compose v2 and buildx from Docker's apt
+    repository at pinned versions; go-task 3.54 (checksum-verified);
+  - git, jq, iproute2, util-linux, procps, ffmpeg with libx264 and
+    ca-certificates; no ssh client;
+  - Playwright Chromium only (the headless shell and Playwright's ffmpeg)
+    with its system packages, at the version `playwright-core` pins;
+  - the daemon bundle, the sentinel tar (built without Docker) and tini as
+    PID 1;
+  - `TMPDIR=/workspace/.tmp` on the claim for commands; `/tmp` stays a
+    plain directory (the first gVisor qualification refused a `/tmp`
+    link): a template may mount the claim's `.tmp` or a disk-backed volume
+    there, otherwise runsc mounts its own memory-backed tmpfs. The daemon
+    empties `.tmp` in place, so such a mount stays valid; `SANDBOX_RUNC_COMPAT=1` lets it run nested
+    containers under runc (contract test, Compose test host).
+    Details: [the sandbox docs](../docs/sandbox.md#the-sandbox-image).
 - **Publishing:** `publish-runtime-image.yml` builds and qualifies **both**
   images on every run. It publishes neither unless both pass, then pushes
   both with the same tags (`sha-<full commit>`, plus `main` on the default
@@ -532,12 +660,29 @@ A Node HTTP server, PID 1 of the sandbox image:
   - **Same commit:** both images carry the same
     `org.opencontainers.image.revision` label and the same
     `sha-<full commit>` tag.
+  - **`main` tags** (reviews B1-R1-11, B1-R2-10): a separate promote job,
+    serialized across commits by one concurrency group. It first writes
+    the promotion record, the runtime repository's tag `main-pair`: an
+    image index of the runtime manifest annotated with the commit and both
+    digests. One tag write, so readers see the old or the new pair; it is
+    the single source of "the current main pair" and moves forward only
+    (`git merge-base --is-ancestor`). A failed record write moves nothing.
+    The last arrival takes GitHub's one pending slot, so each promotion
+    reconciles to the newest qualified pair (review B1-R2-11): it fetches
+    `main` and promotes the newest first-parent commit, down to its own,
+    whose `sha-` pair is published in both repositories.
+    Both `main` tags then follow it with bounded retries and a check. If
+    the second cannot move, the first moves back to its previous digest,
+    so the tags stay an older pair; the job fails and names the record and
+    both tags. Consumers pin by digest.
 - **Deployment pin:** a deployment script pins both images by digest to
   builds of the same commit. The deployment's pins check compares the two
   revision labels.
 - **Release tags:** not used. Nothing depends on them. A rollback pins the
   previous digest pair.
-- **Size:** about 1.5–2 GB. The first pull on a fresh node adds 30–40 s.
+- **Size:** about 600 MB to pull, 1.6 GB unpacked (Docker, Chromium with
+  Mesa's LLVM for `libgbm`, ffmpeg and Node are most of it). The second
+  spike pulled a comparable 793 MB image in 25 s on a cold node.
 
 ### Pod template (owned by the deployment)
 
@@ -564,7 +709,11 @@ The deployment repo owns the template. Its shape:
 - **Storage:**
   - The per-workspace claim (`pvc.yaml`, 20Gi in the reference deployment)
     is mounted as the volume `workspace` at `/workspace`. It holds the
-    working copy, the Docker data root and `/tmp` (through `subPath`), and
+    working copy, the Docker data root and the commands' `TMPDIR`
+    (`/workspace/.tmp`; for tools that hard-code `/tmp`, dockerd and
+    containerd among them, a template may mount the claim's `.tmp` there,
+    which the daemon empties in place, or a small disk-backed `emptyDir`),
+    and
     survives suspend and resume.
   - The template must not use an `ephemeral` volume; the agent refuses it.
   - Ephemeral-storage requests stay small (about 1Gi), for logs and the
@@ -581,12 +730,16 @@ The deployment repo owns the template. Its shape:
 ### Egress
 
 - **Proxy mode:** `apps/egress` gets `EGRESS_MODE=sandbox`. Every client gets
-  only `EXECUTOR_EGRESS_HOSTS`, and a NetworkPolicy decides which pods may
-  reach the proxy. With `EGRESS_MODE` unset, the existing subnet-based
-  policy is unchanged.
+  the same allowlist, `EXECUTOR_EGRESS_HOSTS` (build hosts) ∪
+  `EXECUTOR_EGRESS_RUNTIME_HOSTS` (hosts running apps need, per target
+  project), on port 443 only, and a NetworkPolicy decides which pods may
+  reach the proxy. Each decision's log line names the list that admitted the
+  host. Plain HTTP is refused. With `EGRESS_MODE` unset, the existing
+  subnet-based policy is unchanged.
 - **Allowlist:** the npm registry, the GitLab host (package registry), the
   Docker Hub hosts and the internal container registry. Denied hosts are
-  logged, and the tool output names them so the model can report them.
+  logged, and the refusal names them (status line and body) so the tool
+  output and the model can report them.
 - **Decision (operator, 2026-11-28): allowlist.**
   - It limits code exfiltration to the internet.
   - The cost: builds that fetch from other hosts fail until the hosts are
@@ -609,10 +762,15 @@ The deployment repo owns the template. Its shape:
     same merge request.
   - `backup` covers the restored `publications` table and the upgrade.
   - `tools` covers the egress sandbox mode and the restored GitLab writes.
-- **Image contract test (GitHub Actions, no cluster):** start the sandbox
-  image with the capabilities on the runner, then check the daemon
-  contract: health, upload, exec, a background process, changes, a tiny
-  compose stack, a screenshot. Optionally under `runsc`.
+- **Image contract test (GitHub Actions, no cluster):**
+  `tests/integration/sandbox-image.sh` starts the sandbox image with the 17
+  capabilities, not privileged, under runc and under gVisor (`runsc
+--platform=systrap`), then checks the daemon contract (health, upload,
+  exec, a background process, changes, Docker, a Compose stack, a proxied
+  `docker run`, a git dependency, a screenshot, a video) and the lifecycle
+  (stop and start on one volume, a truncated containerd store after a clean
+  and an unclean stop, a reset with busy mounts, the termination message).
+  A failure under either runtime publishes neither image.
 - **T4/T5 (Compose test instance):**
   - A `sandbox` service and the `static` provider are added to the test
     stack in B2.
@@ -626,16 +784,41 @@ The deployment repo owns the template. Its shape:
 - **Self-test command:** `admin-cli sandbox-check`, for deployments. B2 adds
   a `--develop` level: a fixture tree upload, `npm ci` through the proxy, a
   fixture compose stack with `wait_for_port`, an in-cluster service call,
-  and the mirror round trip. It needs no model and no GitLab token.
-  Through the real provider, the base check:
-  - creates a sandbox and runs `node --version`;
-  - reaches the npm registry through the proxy, retrying the first request;
-  - confirms that a blocked host, the metadata server and an app service
-    are unreachable;
-  - takes a screenshot of a local page;
-  - deletes the sandbox.
+  and the mirror round trip. It needs no model, no GitLab token and no
+  `CODING_MODE`, only the `SANDBOX_*` settings. It runs under its own owner
+  (`SANDBOX_CHECK_OWNER`, default `<SUPPORT_AGENT_INSTANCE>-check-<random>`)
+  with a fresh random workspace id per run, never lists, reaps or deletes
+  another owner's objects, and closes in a `finally` path. Through the real
+  provider, the base check (handover section 8a):
+  1. acquires a sandbox (Ready, health and protocol within
+     `SANDBOX_READY_TIMEOUT_SECONDS`) and reports the Ready time;
+  2. uploads a small tree, runs `node --version`, starts a background
+     process, waits for its port, reads its log, stops it, and sees an
+     edited file reported as changed;
+  3. through the proxy reaches `SANDBOX_CHECK_ALLOWED_URL` and gets the
+     proxy's own refusal for `SANDBOX_CHECK_BLOCKED_URL`; direct, the
+     allowed URL is unreachable; through the proxy `SANDBOX_CHECK_RUNTIME_URL`
+     (optional) gets an origin answer within 30 s (any HTTP status through a
+     verified TLS tunnel; a proxy refusal or a timeout fails);
+  4. direct, every `SANDBOX_CHECK_DENIED_URLS` entry (`http(s)://` or
+     `tcp://host:port`) is unreachable and `SANDBOX_CHECK_CLUSTER_URL`
+     (optional) is reachable;
+  5. pulls `SANDBOX_CHECK_REGISTRY_IMAGE` if set;
+  6. brings a two-service Compose stack up and down (host networking) and
+     takes a screenshot of a local page;
+     6a. writes a marker outside the checkout, keeps an image (step 5's or a
+     locally built one), suspends (pod gone, claim `Bound`), resumes (same
+     claim, new pod), checks marker, image and tree digest, runs the
+     sentinel with `--exit`, and reports the resume time and the daemon's
+     `networkStateReset` and `dockerStateReset`;
+  7. closes the sandbox and waits until pod and claim are gone.
 
-  It exits non-zero on any failure.
+  "Direct" is a command with `noProxy`. "Unreachable" is no TCP connection
+  within 5 s (any answer, even 403, is reachable), with a DNS control per
+  denied host. The first network call of each step retries once. The JSON
+  report on stdout starts with `owner`, `podName`, `claimName`, `nodeName`
+  and both revisions, then one line per step; it exits 0 only if every step
+  passed. See [the sandbox docs](../docs/sandbox.md#admin-cli-sandbox-check).
 
 ### Branch hygiene (operator, 2026-11-28)
 
@@ -723,15 +906,26 @@ PR **A: explore** (#66)
 
 PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 
-- [ ] `apps/tree-transfer`, restored, with the golden test.
-- [ ] `apps/sandbox` daemon.
-- [ ] The `sandbox` image target, the two-image publish and the contract
-      test.
-- [ ] Providers: `fake`, `static` and `kubernetes-pods`.
-- [ ] `apps/egress` sandbox mode and the `egress` runtime role.
-- [ ] `admin-cli sandbox-check`.
-- [ ] The guard from `79f4c4a` (sandbox template refusals), deferred from
-      A.
+- [x] The live runner's environment lock (PR A review D-01 and E-01, also
+      on `main`): taken before the modes are read, released on every path.
+- [x] `apps/tree-transfer`, restored, with the golden test.
+- [x] `apps/sandbox` daemon, with the Docker store handling and the
+      `docker` shim.
+- [x] The `sandbox` image target, the two-image publish and the contract
+      test. Local: the contract test passes under runc (20 of 20 checks);
+      gVisor runs only in the publish workflow, pending its first branch
+      dispatch. The first staging check under gVisor found that a start
+      deleted and re-created `.tmp`, which left the template's `/tmp`
+      mount of it on a deleted directory, so dockerd could not create
+      containers; the daemon now empties `.tmp` in place, and the contract
+      test mounts the volume's `.tmp` at `/tmp` as the template does.
+- [x] Providers: `static` and `kubernetes-pods`; the fake provider is test
+      code.
+- [x] `apps/egress` sandbox mode and the `egress` runtime role.
+- [x] `admin-cli sandbox-check`.
+- [x] The sandbox template refusals, deferred from A (new code: the guard
+      in `79f4c4a` had none; its path containment, `resolveWithin`, returns
+      with B2's remote file tools).
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
@@ -741,6 +935,11 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       line.
 - [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
       `coding-sandbox`.
+- [ ] Web tools in coding runs (operator, 2026-11-30): web search in every
+      coding run; web fetch only with a ready `webFetch` assignment in the
+      channel, as in answer mode; web tools stay in the agent, and the
+      sandbox keeps only its egress allowlist. Whether runs that may publish
+      get web fetch is decided in B3.
 
 PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
@@ -776,6 +975,36 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     test instance has no web runtime.
   - Both failures shared with `main` are tracked separately from this
     plan.
+- **PR B1, deterministic (head `8dacb22`):** T0–T2 (local and CI); T3
+  `application` and `tools` in CI; the sandbox image contract test (with
+  the template's `/tmp` mount) 20/20 under runc locally and 20/20 under
+  runc and gVisor in the publish workflow (run 46605239469), which
+  published both images with the same revision label. At `9158782`, the
+  previous head (`8dacb22` changes only the daemon's `.tmp` emptying), also
+  T3 `discovery`, `settings`, `backup`, `telemetry` and `runtime-image.sh`.
+- **PR B1, pre-merge staging check (`8dacb22`):** pass. Egress sandbox mode
+  admits every allowlist category with verified TLS and refuses the rest;
+  `admin-cli sandbox-check` passes steps 1–7 with matching agent and
+  sandbox revisions (Ready 135.1 s, about 86 s of it a new gVisor node;
+  resume 18.5 s); pod and claim gone afterwards.
+  The first check at `41e701b` failed steps 6 and 6a because the daemon
+  re-created the claim's `.tmp`, which the template mounts at `/tmp`;
+  fixed by emptying it in place (`9158782` passed the re-check: Ready
+  110.9 s, resume 20.6 s). Review round 6 then found that emptying in
+  place kept a mode a command had set and skipped names that aren't valid
+  UTF-8; both fixed in `8dacb22`.
+- **PR B1, live (Compose test instance, images of `41e701b`):**
+  - T4 stub suite: all scenarios pass except `cancel` (shared with `main`).
+  - T5: `answer-continuity`, `coding-explore`, `gitlab-discovery` and
+    `web-search` pass; `service-tools` fails as on `main`. `web-fetch`
+    fails: the page reader reaches the Gemini API, but the answer carries
+    no successful URL retrieval. The reader is not B1 code; the operator
+    accepted the failure for B1, and the reader is investigated separately
+    on `main`.
+  - The `/tmp` fixes after T4/T5 (`3855f84`, `9158782`, `8dacb22`) touch
+    only the sandbox daemon, its tests and its image test; no stack image
+    changed, so T4/T5 were not repeated.
+- **PR B1, review:** seven rounds (Astra); round 7 approved `8dacb22`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -806,3 +1035,15 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **T5:** the test instance needs the sandbox container. Docker inside
       it needs the capabilities above on the test host.
 - [ ] **Later:** check which Node versions the target repos require.
+- [ ] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
+      the native store's upgrade path with versioned migrations
+      (`native-migrations.ts`, umzug). B3-3 (`publications` through the
+      `upgrade` role with `CREATE TABLE IF NOT EXISTS`, the unchanged seal,
+      the exact `publications: ensured` line), the handover's section 8
+      "Publication store (B3)" row and the deployment's evidence before D5
+      assumed the old path and must be re-planned as a migration. B1 does
+      not touch the database.
+- [ ] **B2 (minor follow-ups from the B1 review):** the upload rollback
+      also checks `.git`'s device and inode; the Docker CLI runner flushes
+      its UTF-8 decoders at the end; the `.tmp` mode test restores the
+      directory's write permission in a `finally`.

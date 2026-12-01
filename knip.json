@@ -7,12 +7,14 @@
     "deploy/lib/model-catalog.mjs",
     "tests/fixtures/repository/**"
   ],
+  "ignoreBinaries": ["mkfifo", "openssl"],
   "workspaces": {
     ".": {
       "entry": [
         ".agents/hooks/deploy-guard.mjs",
         "scripts/*.mjs",
         "tests/integration/mastra/*-vertical.ts",
+        "tests/integration/sandbox-image/contract.ts",
         "tests/integration/tools/*-qualification.mjs"
       ]
     },
@@ -24,10 +26,14 @@
         "src/bootstrap/telemetry.ts",
         "src/bootstrap/config-check.ts",
         "src/bootstrap/gitlab-probe.ts",
+        "src/bootstrap/sandbox-check.ts",
         "src/bootstrap/studio-observability.ts",
         "test/telemetry-postgres.ts"
       ],
       "ignoreDependencies": ["@hono/node-server", "@slack/web-api", "mastra"]
+    },
+    "apps/sandbox": {
+      "entry": ["src/main.ts", "src/protocol.ts", "test/fakes/*.mjs"]
     },
     "apps/slack": {
       "entry": ["test/fixtures/native-command-boundary.ts"]

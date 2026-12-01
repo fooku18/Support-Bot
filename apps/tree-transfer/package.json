@@ -1,0 +1,19 @@
+{
+  "name": "@support-agent/tree-transfer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tree transfer protocol v2: manifest, digest and framed stream shared by the sandbox daemon, sandbox-check and the agent's mirror (imported by relative path). No runtime dependencies.",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

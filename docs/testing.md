@@ -15,7 +15,7 @@ is cheaper to find.
 | **T4** Stub stack         | `npm run test:native:live -- --instance-dir D --suite stub --run --switch-mode`                        | A test instance; the driver switches it to stub mode             | The whole Compose stack from the built images, the Slack test app and the settings service; no tool instances; the model is scripted                                                              | a few minutes          | No model cost; real Slack calls        | After a change to Slack, delivery, settings or images, before you ask for review                                               |
 | **T5** Gateway live       | `npm run test:native:live -- --instance-dir D --suite gateway --run --gateway-ready`                   | A test instance in gateway mode with direct test provider access | Everything, including the model                                                                                                                                                                   | minutes per scenario   | Model tokens; bounded by each `budget` | Before release of a change to intake, delivery, orchestration, context, inference or tools                                     |
 
-The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) builds, smoke-tests and publishes the unified image. Run the required tiers locally before each commit. The pre-commit hook only runs ESLint and Prettier on staged files.
+The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) builds, smoke-tests and publishes the unified image and the sandbox image as a pair. Run the required tiers locally before each commit. The pre-commit hook only runs ESLint and Prettier on staged files.
 
 ### Which tiers a change needs
 
@@ -269,7 +269,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                               | Explore: a clone and a read in the thread's workspace        |
 | `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                              | The model picks each read-only service tool                  |
 | `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true` | Hosted search within the selected provider                   |
-| `web-fetch.json`         | `webFetch`                                    | Reachable isolated fetch runtime, its token and external network (setup step 6)          | Direct page fetch                                            |
+| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6           | Direct page fetch                                            |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.
@@ -302,6 +302,17 @@ exercises all seven entrypoints and checks admin and CLI runtime health with a
 read-only root filesystem and dropped capabilities. The Compose gateway suite
 uses its own role images. [Runtime deployment guide](kubernetes-runtime.md)
 
+For changes to the sandbox image, the sandbox daemon or the docker shim, run
+`bash tests/integration/sandbox-image.sh --runtime runc` (after `npm ci`; it
+needs Docker and git). It builds the `sandbox` target and runs the image
+contract test: the image with the pod's 17 capabilities, not privileged, and
+the daemon driven over HTTP through uploads, commands, Docker, Compose, a
+proxied `docker run`, a screenshot, a video, stop and start on one volume, a
+damaged Docker store and a failed reset. `--runtime runsc` runs it under
+gVisor where `runsc` is registered with Docker. The publish workflow runs
+both runtimes before it publishes the runtime and sandbox images together.
+[The image contract test](sandbox.md#the-image-contract-test)
+
 Package tests cover the agent, Slack adapter, settings service, egress proxy
 and model stub. Settings-store preservation tests reopen a populated database
 from the previous implementation and compare its schema and every table,
@@ -322,7 +333,7 @@ that the PostgreSQL socket path is too long.
 | `application` | `discovery`, plus admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                     | PostgreSQL image                                   | 30 s     |      80 |
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                             | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      19 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, the egress sandbox mode, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                    | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      22 |
 | `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                            | PostgreSQL image                                   | 25 s     |       2 |
 
 `discovery` and `application` bundle
@@ -374,7 +385,7 @@ on the host. PostgreSQL uses the deployed HBA file.
 
 `tools` bundles
 [`native-tools-vertical.ts`](../tests/integration/mastra/native-tools-vertical.ts)
-and runs four containers on two internal Docker networks, with the Compose
+and runs five containers on two internal Docker networks, with the Compose
 service's user, capabilities and security options where they are product
 services:
 
@@ -382,6 +393,9 @@ services:
   admit one GitLab host the proxy does not (`gitlab-unapproved.example.com`).
 - **`egress`** (the image as built) on the tools network as `egress-tools`
   and on the outbound network, with the tools policy for the tools subnet.
+- **`egress` in sandbox mode** (the same image) as `egress-sandbox` on both
+  networks, with `EGRESS_MODE=sandbox`, the build host
+  `gitlab.example.com` and the runtime host `api.optimizely.com`.
 - **Upstream**: one fake HTTPS server on the outbound network, with the
   network aliases `gitlab.example.com`, `gitlab-unapproved.example.com`,
   `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com` and
@@ -417,6 +431,10 @@ The checks:
    only their product's paths).
 5. The proxy answers `CONNECT` with 403 for the unapproved GitLab host and
    `example.org` from the tools network, and its log records each denial.
+   The sandbox-mode proxy tunnels to its build and its runtime host (a
+   verified TLS handshake with the upstream at a private address), answers
+   403 naming the target for the unapproved GitLab host and for port 80, and
+   its log names the list of each admitted host.
 6. A foreign workspace, an unknown and a blocked instance are refused before
    any request.
 7. A Datadog write tool (left out of the pinned catalog), an Atlassian write
@@ -547,11 +565,14 @@ recorded mode. A stub instance blocks a gateway scenario
 `--switch-mode` (with `--run`) puts the instance into the mode the suite or
 scenario needs and back:
 
-1. If the recorded mode already matches, nothing changes.
-2. Otherwise the driver first takes the instance's environment lock (BLOCKED
-   with `designated_environment_locked` if another run holds it, before any
-   stack command) and holds it until the restore below; the scenarios it
-   runs join that hold. Then it runs `test:stack:down`, then
+1. The driver first takes the instance's environment lock (BLOCKED with
+   `designated_environment_locked` if another run holds it, before it reads
+   a mode or runs a stack command) and holds it until the restore below; the
+   scenarios it runs join that hold. It reads the recorded model and coding
+   modes only under the lock and restores that snapshot. The lock is
+   released on every path, also when a report or summary cannot be written.
+   If the recorded mode already matches, nothing changes.
+2. Otherwise it runs `test:stack:down`, then
    `test:stack:up --model-mode <needed>`: the same script as
    `npm run test:stack:down|up`, never raw `docker compose` and never
    `--provision`. A switch to gateway mode also needs `--gateway-ready`. A

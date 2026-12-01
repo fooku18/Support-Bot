@@ -1,17 +1,25 @@
 name: Publish runtime image
 
+# Builds, qualifies and publishes the runtime image and the sandbox image as
+# a pair: both or neither, with the same sha-<commit> tag and revision label.
+# A branch dispatch publishes only sha- tags; on main, the promote job then
+# writes the promotion record (runtime image tag `main-pair`) and moves both
+# `main` tags to the pair it names, forward only and one commit at a time.
 on:
   push:
     branches: [main]
-    tags: ['v*.*.*']
     paths:
       - .github/workflows/publish-runtime-image.yml
       - .dockerignore
       - deploy/Dockerfile
       - deploy/docker/support-agent
+      - deploy/sandbox/**
       - apps/**
       - package*.json
+      - scripts/publish-images.mjs
       - tests/integration/runtime-image.sh
+      - tests/integration/sandbox-image.sh
+      - tests/integration/sandbox-image/**
   workflow_dispatch:
 
 permissions:
@@ -19,20 +27,35 @@ permissions:
 
 env:
   IMAGE: ghcr.io/fooku18/support-bot
+  SANDBOX_IMAGE: ghcr.io/fooku18/support-bot-sandbox
+  # gVisor for the sandbox's qualification, pinned and checksum-verified.
+  GVISOR_RELEASE: '20261109'
+  GVISOR_SHA512: 1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac965c69677aa0426ef44598d8eee1aed72cfdb9df87a2a5f352cb3348880fc61a7732bc10f2a
 
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
+    # One build per commit at a time, so two runs never push the same sha- tag.
     concurrency:
       group: publish-runtime-${{ github.sha }}
       cancel-in-progress: false
+    outputs:
+      runtime-digest: ${{ steps.publish.outputs.runtime-digest }}
+      sandbox-digest: ${{ steps.publish.outputs.sandbox-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The sandbox contract test bundles its driver with the locked esbuild.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -40,40 +63,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Derive tags and labels
+      - name: Derive runtime tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          flavor: latest=auto
-          tags: |
-            type=sha,format=long
-            type=raw,value=main,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+          flavor: latest=false
+          tags: type=sha,format=long
           labels: |
             org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.title=Support Agent runtime
             org.opencontainers.image.description=Unified non-root runtime for Support Agent workloads
 
+      - name: Derive sandbox tags and labels
+        id: sandbox-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.SANDBOX_IMAGE }}
+          flavor: latest=false
+          tags: type=sha,format=long
+          labels: |
+            org.opencontainers.image.source=https://github.com/fooku18/Support-Bot
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=Support Agent sandbox
+            org.opencontainers.image.description=Coding sandbox pod: the sandbox daemon, Docker Engine and Chromium
+
+      # Each image independently: an existing sha- build is pulled and
+      # qualified again instead of rebuilt.
       - name: Look up previously published commit
         id: lookup
-        run: |
-          ref="$IMAGE:sha-$GITHUB_SHA"
-          if docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' > manifest.json 2>lookup-error; then
-            digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' manifest.json)
-            docker pull --platform linux/amd64 "$IMAGE@$digest"
-            docker tag "$IMAGE@$digest" "$ref"
-            echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          elif ! grep -Fq "$ref: not found" lookup-error; then
-            cat lookup-error >&2
-            exit 1
-          fi
+        env:
+          PUBLISH_IMAGES: >-
+            [{"key": "runtime", "image": "${{ env.IMAGE }}"},
+             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}"}]
+        run: node scripts/publish-images.mjs lookup
 
       - name: Build and load runtime
-        if: steps.lookup.outputs.digest == ''
+        if: steps.lookup.outputs.runtime-digest == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -83,36 +110,115 @@ jobs:
           provenance: false
           sbom: false
           load: true
+          build-args: REVISION=${{ github.sha }}
           tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=runtime-amd64
           cache-to: type=gha,scope=runtime-amd64,mode=max
 
+      - name: Build and load sandbox
+        if: steps.lookup.outputs.sandbox-digest == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: sandbox
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          load: true
+          build-args: REVISION=${{ github.sha }}
+          tags: ${{ env.SANDBOX_IMAGE }}:sha-${{ github.sha }}
+          labels: ${{ steps.sandbox-meta.outputs.labels }}
+          cache-from: type=gha,scope=sandbox-amd64
+          cache-to: type=gha,scope=sandbox-amd64,mode=max
+
       - name: Qualify runtime
         run: tests/integration/runtime-image.sh --prebuilt "$IMAGE:sha-$GITHUB_SHA"
 
-      - name: Publish qualified manifest and record wrapper base
-        env:
-          EXISTING_DIGEST: ${{ steps.lookup.outputs.digest }}
-          TAGS: ${{ steps.meta.outputs.tags }}
+      - name: Qualify sandbox under runc
+        run: >-
+          tests/integration/sandbox-image.sh --runtime runc --revision "$GITHUB_SHA"
+          --prebuilt "$SANDBOX_IMAGE:sha-$GITHUB_SHA"
+
+      # gVisor as the pod runs it (systrap platform), on this runner only.
+      - name: Install gVisor
         run: |
-          ref="$IMAGE:sha-$GITHUB_SHA"
-          if [[ -z "$EXISTING_DIGEST" ]]; then
-            docker push --platform linux/amd64 "$ref"
-          fi
-          docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' > manifest.json
-          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' manifest.json)
-          docker buildx imagetools inspect "$IMAGE@$digest" --raw |
-            jq -e '.schemaVersion == 2 and has("config") and has("layers")' >/dev/null
-          while IFS= read -r tag; do
-            if [[ "$tag" != "$ref" ]]; then
-              docker buildx imagetools create --prefer-index=false -t "$tag" "$IMAGE@$digest"
-            fi
-          done <<< "$TAGS"
-          base_ref="$IMAGE@$digest"
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" == v* ]]; then
-            base_ref="$IMAGE:${GITHUB_REF_NAME#v}@$digest"
-          elif [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-            base_ref="$IMAGE:main@$digest"
-          fi
-          printf '### Digest-pinned base image\n\n```dockerfile\nFROM %s\n```\n' "$base_ref" >> "$GITHUB_STEP_SUMMARY"
+          base="https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64"
+          curl -fsSL -o "$RUNNER_TEMP/gvisor.tar.bz2" "$base/gvisor.tar.bz2"
+          echo "$GVISOR_SHA512  $RUNNER_TEMP/gvisor.tar.bz2" | sha512sum -c -
+          sudo tar -xjf "$RUNNER_TEMP/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --platform=systrap
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
+          /usr/local/bin/runsc --version
+
+      - name: Qualify sandbox under gVisor
+        run: >-
+          tests/integration/sandbox-image.sh --runtime runsc --revision "$GITHUB_SHA"
+          --prebuilt "$SANDBOX_IMAGE:sha-$GITHUB_SHA"
+
+      # Report only: findings are logged and never fail the job.
+      - name: Scan sandbox (report only)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.SANDBOX_IMAGE }}:sha-${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
+          format: table
+
+      - name: Publish both qualified manifests
+        id: publish
+        env:
+          PUBLISH_IMAGES: >-
+            [{"key": "runtime", "image": "${{ env.IMAGE }}",
+              "existing": "${{ steps.lookup.outputs.runtime-digest }}"},
+             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}",
+              "existing": "${{ steps.lookup.outputs.sandbox-digest }}"}]
+        run: node scripts/publish-images.mjs publish
+
+  # Writes the promotion record, one tag naming the verified pair, then moves
+  # both `main` tags to it (scripts/publish-images.mjs). One group for
+  # every main run: promotions queue and never cancel a running one, so one
+  # promotion runs at a time. GitHub keeps one pending job per group and the
+  # last arrival takes it, even an older commit's run; the script therefore
+  # promotes the newest qualified pair on main, not just its own commit, and
+  # moves forward only. A replaced run's sha- pair stays published.
+  promote:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-runtime-main
+      cancel-in-progress: false
+    steps:
+      # Full history: the script fetches main again and walks it from its
+      # head down to this commit (git rev-list, git merge-base). The
+      # repository is public, so the fetch needs no credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Record the pair and move both main tags
+        env:
+          PUBLISH_IMAGES: >-
+            [{"key": "runtime", "image": "${{ env.IMAGE }}",
+              "digest": "${{ needs.publish.outputs.runtime-digest }}"},
+             {"key": "sandbox", "image": "${{ env.SANDBOX_IMAGE }}",
+              "digest": "${{ needs.publish.outputs.sandbox-digest }}"}]
+        run: node scripts/publish-images.mjs promote

@@ -55,12 +55,12 @@ export interface AgentConfiguration {
   coding: CodingConfiguration;
 }
 
-function setting(env: NodeJS.ProcessEnv, name: string): string | undefined {
+export function setting(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const value = env[name]?.trim();
   return value ? value : undefined;
 }
 
-function choice<T extends string>(
+export function choice<T extends string>(
   env: NodeJS.ProcessEnv,
   name: string,
   values: readonly T[],
@@ -73,7 +73,7 @@ function choice<T extends string>(
   return value as T;
 }
 
-function integer(
+export function integer(
   env: NodeJS.ProcessEnv,
   name: string,
   min: number,
@@ -82,7 +82,7 @@ function integer(
 ): number {
   const value = setting(env, name);
   if (value === undefined) return fallback;
-  const parsed = /^\d{1,4}$/.test(value) ? Number(value) : Number.NaN;
+  const parsed = /^\d{1,9}$/.test(value) ? Number(value) : Number.NaN;
   if (!Number.isInteger(parsed) || parsed < min || parsed > max)
     throw new RuntimeConfigurationError(`${name} must be an integer from ${min} to ${max}`);
   return parsed;
@@ -138,7 +138,7 @@ export function codingConfiguration(
   };
 }
 
-function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
+export function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
   let url: URL;
   try {
     url = new URL(value);
@@ -158,7 +158,7 @@ function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
 }
 
 /** A required setting: present and not a placeholder. */
-function required(env: NodeJS.ProcessEnv, name: string): string {
+export function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = setting(env, name);
   if (value === undefined || PLACEHOLDER.test(value))
     throw new RuntimeConfigurationError(`${name} required`);
