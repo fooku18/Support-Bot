@@ -238,7 +238,7 @@ describe('admin app', () => {
         teamName: 'Team <One>',
         botUserId: 'U0BOTUSER',
         botId: 'B0BOT',
-        trustedBotSender: null,
+        trustedBotSenders: [],
         installedAt: expect.any(Number),
       },
     ]);
@@ -328,17 +328,41 @@ describe('admin app', () => {
     expect(await locked.text()).toContain('Too many failed sign-ins');
   });
 
-  it('validates the trusted bot sender', async () => {
+  it('validates the trusted bot senders', async () => {
     await pair();
     const self = await api('/installations/T0TEAM1', 'PATCH', {
-      trustedBotSender: { botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
+      trustedBotSenders: [{ botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] }],
     });
     expect(self.status).toBe(400);
     const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
+    const alert = { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0ALERTS'] };
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
+    ).toBe(400);
+    expect(
+      (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: sender })).status,
+    ).toBe(400);
+    expect(
+      (
+        await api('/installations/T0TEAM1', 'PATCH', {
+          trustedBotSenders: [sender, { ...alert, botId: 'B0SENDER' }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [sender, alert] })).status,
     ).toBe(200);
-    expect(await store.installation('T0TEAM1')).toMatchObject({ trustedBotSender: sender });
+    expect(await store.installation('T0TEAM1')).toMatchObject({
+      trustedBotSenders: [sender, alert],
+    });
+    expect(
+      (await store.currentDocument())?.installations.find((row) => row.teamId === 'T0TEAM1')
+        ?.trustedBotSenders,
+    ).toEqual([sender, alert]);
+    expect((await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [] })).status).toBe(
+      200,
+    );
+    expect(await store.installation('T0TEAM1')).toMatchObject({ trustedBotSenders: [] });
     const retired = await api('/installations/T0TEAM1', 'PATCH', { status: 'disabled' });
     expect(retired.status).toBe(400);
     const seen = await fetch(`${base}/internal/installations/seen`, {
@@ -395,19 +419,28 @@ describe('admin app', () => {
     expect(channels).toContain('Answering');
 
     const senderForm = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: 'C0GENERAL' };
-    const forged = await fetch(
-      `${base}/workspaces/T0TEAM1/trusted-sender`,
-      form({ ...senderForm, csrf: 'forged' }, cookie),
-    );
+    const senders = `${base}/workspaces/T0TEAM1/trusted-senders`;
+    const forged = await fetch(senders, form({ ...senderForm, csrf: 'forged' }, cookie));
     expect(forged.status).toBe(403);
-    const saved = await fetch(
-      `${base}/workspaces/T0TEAM1/trusted-sender`,
-      form({ ...senderForm, csrf }, cookie),
-    );
+    const saved = await fetch(senders, form({ ...senderForm, csrf }, cookie));
     expect(saved.status).toBe(303);
-    expect((await store.installation('T0TEAM1'))?.trustedBotSender?.botId).toBe('B0SENDER');
+    const alertForm = { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: 'C0ALERTS, C0OPS' };
+    expect((await fetch(senders, form({ ...alertForm, csrf }, cookie))).status).toBe(303);
+    const edited = { ...senderForm, channelIds: 'C0GENERAL C0OPS' };
+    expect((await fetch(senders, form({ ...edited, csrf }, cookie))).status).toBe(303);
+    expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
+      { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
+      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL', 'C0OPS'] },
+    ]);
+    const listed = await (await call('/workspaces', { headers: { cookie } })).text();
+    expect(listed).toContain('B0ALERT, B0SENDER');
+    const removed = await fetch(`${senders}/B0ALERT/delete`, form({ csrf }, cookie));
+    expect(removed.status).toBe(303);
+    expect(
+      (await store.installation('T0TEAM1'))?.trustedBotSenders.map((row) => row.botId),
+    ).toEqual(['B0SENDER']);
     const audit = (await store.listAudit(20)).find(
-      (entry) => entry.action === 'installation.trustedBotSender',
+      (entry) => entry.action === 'installation.trustedBotSenders',
     );
     expect(audit?.actor).toBe('alice');
 
@@ -1474,19 +1507,6 @@ describe('admin app', () => {
       expect(await store.listNewThreadChannels()).toEqual([
         { teamId: 'T0TEAM1', channelId: 'C0GENERAL' },
       ]);
-    });
-
-    it('reads a stored trusted bot sender with a single channel as a channel list', async () => {
-      await store.run(
-        'UPDATE installations SET trusted_bot_sender_json = ? WHERE team_id = ?',
-        JSON.stringify({ botId: 'B0SENDER', userId: 'U0SENDER', channelId: 'C0GENERAL' }),
-        'T0TEAM1',
-      );
-      expect((await store.installation('T0TEAM1'))?.trustedBotSender).toEqual({
-        botId: 'B0SENDER',
-        userId: 'U0SENDER',
-        channelIds: ['C0GENERAL'],
-      });
     });
 
     it('removes model choices with the workspace', async () => {

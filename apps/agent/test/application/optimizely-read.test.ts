@@ -88,7 +88,7 @@ function config(assigned: boolean) {
           teamName: 'Synthetic',
           botUserId: 'UBOT',
           botId: 'BBOT',
-          trustedBotSender: null,
+          trustedBotSenders: [],
         },
       ],
       channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],

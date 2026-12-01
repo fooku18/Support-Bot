@@ -61,7 +61,7 @@ async function setup(
     return { ok: true, message: { ts: '1792940000.200001' } };
   });
   const installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1' },
+    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       conversations: {
         members: async () => ({ ok: true, members: ['U1'], response_metadata: {} }),

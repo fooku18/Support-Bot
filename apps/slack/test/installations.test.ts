@@ -26,7 +26,7 @@ interface TeamEntry {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
+  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
 }
 
 const TEAM_A: TeamEntry = {
@@ -34,14 +34,14 @@ const TEAM_A: TeamEntry = {
   teamName: 'Team A',
   botUserId: 'UBOTA',
   botId: 'BBOTA',
-  trustedBotSender: null,
+  trustedBotSenders: [],
 };
 const TEAM_B: TeamEntry = {
   teamId: 'TBBB',
   teamName: 'Team B',
   botUserId: 'UBOTB',
   botId: 'BBOTB',
-  trustedBotSender: { botId: 'BAUTO', userId: 'UAUTO', channelIds: ['CBBB'] },
+  trustedBotSenders: [{ botId: 'BAUTO', userId: 'UAUTO', channelIds: ['CBBB'] }],
 };
 
 interface Listening {
@@ -285,13 +285,16 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       installationId: 'UBOTA',
       botUserId: 'UBOTA',
       botId: 'BBOTA',
+      trustedBotSenders: [],
     });
-    expect(reg.get('TBBB')?.identity.trustedBotSender).toEqual({
-      teamId: 'TBBB',
-      botId: 'BAUTO',
-      userId: 'UAUTO',
-      channelIds: ['CBBB'],
-    });
+    expect(reg.get('TBBB')?.identity.trustedBotSenders).toEqual([
+      {
+        teamId: 'TBBB',
+        botId: 'BAUTO',
+        userId: 'UAUTO',
+        channelIds: ['CBBB'],
+      },
+    ]);
     expect(reg.get('TBBB')?.slack).toMatchObject({ botUserId: 'UBOTB', botId: 'BBOTB' });
     expect(log.lines).toContain('info admin config synced version=7 installations=2');
     expect(log.lines).toContain(
@@ -329,10 +332,10 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
     // A sender change reuses the verified client; a new bot identity re-verifies.
     admin.state.version = 3;
-    admin.state.teams = [{ ...TEAM_B, trustedBotSender: null }];
+    admin.state.teams = [{ ...TEAM_B, trustedBotSenders: [] }];
     await sync();
     expect(admin.state.tokenRequests).toEqual(['TAAA', 'TBBB']);
-    expect(reg.get('TBBB')?.identity.trustedBotSender).toBeUndefined();
+    expect(reg.get('TBBB')?.identity.trustedBotSenders).toEqual([]);
 
     admin.state.version = 4;
     admin.state.teams = [{ ...TEAM_B, botId: 'BNEWBOT' }];
@@ -360,7 +363,10 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
   it('refuses a trusted bot sender that is the application itself', async () => {
     reset([
-      { ...TEAM_A, trustedBotSender: { botId: 'BBOTA', userId: 'UOTHER', channelIds: ['CAAA'] } },
+      {
+        ...TEAM_A,
+        trustedBotSenders: [{ botId: 'BBOTA', userId: 'UOTHER', channelIds: ['CAAA'] }],
+      },
     ]);
     const { registry: reg, log, sync } = registry();
     await sync();

@@ -26,7 +26,7 @@ const installation = {
   teamName: 'Team',
   botUserId: 'U0BOT1',
   botId: 'B0BOT1',
-  trustedBotSender: null,
+  trustedBotSenders: [],
 };
 
 function policyOf(document: ReturnType<typeof compileDocument>) {
@@ -109,13 +109,16 @@ describe('compileDocument', () => {
     expect(allowed(document, 'task.start', 'C0EMPTY')).toBe(true);
   });
 
-  it('never carries bot tokens and publishes the trusted bot sender of paired teams', () => {
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] };
+  it('never carries bot tokens and publishes the trusted bot senders of paired teams', () => {
+    const senders = [
+      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] },
+      { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0CHAN2'] },
+    ];
     const document = compileDocument(2, {
-      installations: [{ ...installation, trustedBotSender: sender }],
+      installations: [{ ...installation, trustedBotSenders: senders }],
       channels: [],
     });
-    expect(document.installations[0]?.trustedBotSender).toEqual(sender);
+    expect(document.installations[0]?.trustedBotSenders).toEqual(senders);
     expect(JSON.stringify(document)).not.toContain('xoxb-');
   });
 

@@ -159,27 +159,55 @@ export function workspacesPage(
         )}`,
     ),
   );
+  const senderForm = (
+    row: Installation,
+    sender: Installation['trustedBotSenders'][number] | null,
+  ) =>
+    html`<form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
+      ${csrfField(context.csrf)}
+      <label class="field"
+        >Bot ID
+        <input
+          name="botId"
+          value="${sender?.botId ?? ''}"
+          ${sender === null ? '' : 'readonly'}
+          required
+      /></label>
+      <label class="field"
+        >User ID <input name="userId" value="${sender?.userId ?? ''}" required
+      /></label>
+      <label class="field"
+        >Channel IDs, comma-separated
+        <input name="channelIds" value="${sender?.channelIds.join(', ') ?? ''}" required
+      /></label>
+      <button type="submit" class="quiet">
+        ${sender === null ? html`${icon('plus')}Add sender` : html`${icon('save')}Save`}
+      </button>
+    </form>`;
   const senders = installations.map(
     (row) =>
-      html`<details class="disclose" ${row.trustedBotSender === null ? '' : 'open'}>
+      html`<details class="disclose" ${row.trustedBotSenders.length === 0 ? '' : 'open'}>
         <summary>
           ${icon('chevron')}${teamName(row)}:
-          ${row.trustedBotSender === null ? 'no test sender' : row.trustedBotSender.botId}
+          ${
+            row.trustedBotSenders.length === 0
+              ? 'no trusted bot sender'
+              : row.trustedBotSenders.map((sender) => sender.botId).join(', ')
+          }
         </summary>
-        <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-sender">
-          ${csrfField(context.csrf)}
-          <label class="field"
-            >Bot ID <input name="botId" value="${row.trustedBotSender?.botId ?? ''}"
-          /></label>
-          <label class="field"
-            >User ID <input name="userId" value="${row.trustedBotSender?.userId ?? ''}"
-          /></label>
-          <label class="field"
-            >Channel IDs, comma-separated
-            <input name="channelIds" value="${row.trustedBotSender?.channelIds.join(', ') ?? ''}"
-          /></label>
-          <button type="submit" class="quiet">${icon('save')}Save test sender</button>
-        </form>
+        ${row.trustedBotSenders.map(
+          (sender) =>
+            html`<div class="row">
+              ${senderForm(row, sender)}
+              ${confirmButton(
+                `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
+                'Remove sender',
+                'The bot can no longer talk to the agent in these channels.',
+                context.csrf,
+              )}
+            </div>`,
+        )}
+        ${senderForm(row, null)}
       </details>`,
   );
   return page(
@@ -198,10 +226,11 @@ export function workspacesPage(
           ? ''
           : html`<section class="card">
               <div class="card-h">
-                <h2>${icon('bot')}Test senders</h2>
+                <h2>${icon('bot')}Trusted bot senders</h2>
                 <p>
-                  Lets one bot (the live-test harness) talk to the agent as if it were a person, in
-                  one channel only. Leave all three empty in production.
+                  Bots the agent treats as a person in their listed channels: the live-test harness,
+                  or an alert or incident bot that opens threads in a channel that answers every new
+                  thread. Other bots are ignored.
                 </p>
               </div>
               <div class="card-b">${senders}</div>

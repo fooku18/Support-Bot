@@ -113,6 +113,42 @@ describe('settings migrations', () => {
     expect(schema(target).some((row) => row.name === 'blocked_members')).toBe(false);
   });
 
+  it('moves a stored trusted bot sender into the sender list, with an audit row', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      `INSERT INTO installations (team_id, status, trusted_bot_sender_json, updated_at) VALUES
+         ('T0', 'whitelisted', '{"botId":"BA","userId":"UA","channelIds":["C1","C2"]}', 1),
+         ('T1', 'whitelisted', '{"botId":"BB","userId":"UB","channelId":"C3"}', 1),
+         ('T2', 'whitelisted', NULL, 1);`,
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(
+        Object.fromEntries(
+          (await store.listInstallations()).map((row) => [row.teamId, row.trustedBotSenders]),
+        ),
+      ).toEqual({
+        T0: [{ botId: 'BA', userId: 'UA', channelIds: ['C1', 'C2'] }],
+        T1: [{ botId: 'BB', userId: 'UB', channelIds: ['C3'] }],
+        T2: [],
+      });
+      const audit = (await store.listAudit(10)).filter(
+        (row) => row.action === 'installation.trustedBotSenders',
+      );
+      expect(
+        audit
+          .map((row) => [row.actor, row.target, (row.detail as { migration: string }).migration])
+          .sort(),
+      ).toEqual([
+        ['migration', 'T0', '0008-trusted-bot-senders'],
+        ['migration', 'T1', '0008-trusted-bot-senders'],
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
+
   it('removes tool kinds retired before the migration list, with an audit row', async () => {
     const target = file();
     preRunnerStore(

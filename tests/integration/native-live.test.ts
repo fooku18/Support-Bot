@@ -240,7 +240,7 @@ const identity = {
   installation: {
     teamId: 'TTEST',
     botUserId: 'UAPP',
-    trustedBotSender: { botId: 'BSENDER', userId: 'USENDER', channelIds: ['CTEST'] },
+    trustedBotSenders: [{ botId: 'BSENDER', userId: 'USENDER', channelIds: ['CTEST'] }],
   },
   assignedTools: 0,
 };

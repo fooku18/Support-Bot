@@ -35,14 +35,14 @@ export interface BotIdentity {
   botUserId: string;
   /** This app's bot_id in the workspace (own messages carry it). */
   botId: string;
-  /** The installation's trusted bot sender (admin-configured), if any. */
-  trustedBotSender?: TrustedBotSender;
+  /** The installation's trusted bot senders (admin-configured). */
+  trustedBotSenders: TrustedBotSender[];
 }
 
 export type MentionDecision =
   { kind: 'ignore'; reason: string } | { kind: 'accept'; request: IntakeRequest };
 
-/** Human mentions and the explicitly configured trusted bot sender may invoke the bot. */
+/** Human mentions and the explicitly configured trusted bot senders may invoke the bot. */
 export function decideMention(event: MentionEvent, identity: BotIdentity): MentionDecision {
   if (event.type !== 'app_mention') {
     return { kind: 'ignore', reason: 'not an app_mention' };
@@ -52,7 +52,7 @@ export function decideMention(event: MentionEvent, identity: BotIdentity): Menti
   }
   if (
     (event.bot_id !== undefined || event.subtype === 'bot_message') &&
-    !matchesTrustedBotSender(event, identity.teamId, event.channel, identity.trustedBotSender)
+    !matchesTrustedBotSender(event, identity.teamId, event.channel, identity.trustedBotSenders)
   ) {
     return { kind: 'ignore', reason: 'bot-generated mention (bot_id present)' };
   }

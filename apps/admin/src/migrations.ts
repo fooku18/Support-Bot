@@ -28,6 +28,7 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
 )`),
   },
   { name: '0007-drop-retired-access-columns', up: dropRetiredAccessColumns },
+  { name: '0008-trusted-bot-senders', up: listTrustedBotSenders },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
@@ -273,13 +274,15 @@ async function auditMigration(
   migration: string,
   action: string,
   detail: Record<string, unknown>,
+  target = 'tools',
 ): Promise<void> {
   const now = Date.now();
   await database.query(
     `INSERT INTO audit (at, actor, action, target, detail_json, config_version, updated_at)
-     VALUES (?, 'migration', ?, 'tools', ?, NULL, ?)`,
+     VALUES (?, 'migration', ?, ?, ?, NULL, ?)`,
     now,
     action,
+    target,
     JSON.stringify({ migration, ...detail }),
     now,
   );
@@ -351,6 +354,42 @@ async function dropRetiredAccessColumns(database: SettingsDatabase): Promise<voi
   for (const name of ['status', 'last_seen_at'])
     if (columns.some((column) => column.name === name))
       await database.exec(`ALTER TABLE installations DROP COLUMN ${name}`);
+}
+
+async function listTrustedBotSenders(database: SettingsDatabase): Promise<void> {
+  await database.exec(
+    "ALTER TABLE installations ADD COLUMN trusted_bot_senders_json TEXT NOT NULL DEFAULT '[]'",
+  );
+  const rows = (
+    await database.query(
+      'SELECT team_id, trusted_bot_sender_json FROM installations WHERE trusted_bot_sender_json IS NOT NULL ORDER BY team_id',
+    )
+  ).rows;
+  for (const row of rows) {
+    const { channelId, ...sender } = JSON.parse(String(row.trusted_bot_sender_json)) as {
+      botId: string;
+      userId: string;
+      channelIds?: string[];
+      channelId?: string;
+    };
+    const listed = {
+      botId: sender.botId,
+      userId: sender.userId,
+      channelIds: sender.channelIds ?? (channelId === undefined ? [] : [channelId]),
+    };
+    await database.query(
+      'UPDATE installations SET trusted_bot_senders_json = ? WHERE team_id = ?',
+      JSON.stringify([listed]),
+      String(row.team_id),
+    );
+    await auditMigration(
+      database,
+      '0008-trusted-bot-senders',
+      'installation.trustedBotSenders',
+      { senders: [listed] },
+      String(row.team_id),
+    );
+  }
 }
 
 const KNOWN = SETTINGS_MIGRATIONS.map((migration) => migration.name);

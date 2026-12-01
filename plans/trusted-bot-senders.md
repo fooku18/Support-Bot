@@ -1,0 +1,73 @@
+# Trusted bot senders
+
+Status: In progress
+
+## Summary
+
+An installation had exactly one trusted bot sender: one bot/user pair the
+agent treats as a person in its listed channels. The live-test harness used
+it, and [answer new threads](answer-new-threads.md) uses it so a bot can open
+threads. One slot is not enough: an alerts channel needs its monitoring bot
+(Datadog), the incident channels need the incident bot, and the harness needs
+its own sender. Without a slot, a channel with **Answer every new thread** on
+ignores every alert, because other bots are dropped at intake.
+
+Replace the single sender with a list. Each entry keeps its own bot ID, user
+ID and channels.
+
+## Decisions and approach
+
+- **Operator (2026-12-01):** several trusted bots, not a per-channel "answer
+  bot posts" switch.
+- **Shape:** `trustedBotSenders: { botId, userId, channelIds }[]` on the
+  stored and compiled installation, `[]` when none. A message matches when
+  any entry has its bot ID, user ID and channel. Bot IDs are unique within an
+  installation; the app's own bot or bot user is refused (admin, agent
+  document parser and adapter, as before).
+- **Storage:** settings migration `0008-trusted-bot-senders` adds
+  `installations.trusted_bot_senders_json TEXT NOT NULL DEFAULT '[]'` and
+  copies each stored `trusted_bot_sender_json` into it as a one-entry list
+  (the old single-channel `channelId` form becomes `channelIds`), with an
+  audit row per installation (actor `migration`). The old column stays
+  (expand): a rolled-back image reads the sender it had. A later release may
+  drop it.
+- **API:** `PATCH /api/installations/<team>` takes `trustedBotSenders` (the
+  whole list); `trustedBotSender` is refused. Audit action
+  `installation.trustedBotSenders`.
+- **Admin UI:** **Workspaces → Trusted bot senders** shows one row per bot
+  (save, remove) and an empty row to add one. Saving a bot ID that is listed
+  replaces that entry.
+- **Studio** uses the first sender listing `STUDIO_CHANNEL_ID`; the live
+  harness uses the sender matching its token's `auth.test` identity and
+  channel.
+
+## Work
+
+- [x] Domain match over a list (`trusted-bot-sender.ts`, generated mirror)
+- [x] Admin store, migration `0008`, API, Workspaces card
+- [x] Compiled document, agent document parser, admission check, Studio
+- [x] Adapter installation registry and intake
+- [x] Live harness (`tests/live/run.mjs`)
+- [x] Tests (SQLite and PostgreSQL migration, API, form, compile, parser,
+      intake with two senders)
+- [x] Docs: [thread replies](../docs/thread-replies.md),
+      [live-test setup](../docs/live-test-setup.md)
+
+## Verification
+
+- Deterministic: T0 passes. T1 and T2 pass except
+  `coding-config.test.ts` "explore with a read-only store", which fails in
+  the root test container because root can write a read-only directory
+  (unrelated to this change). T3 `settings` (including a PostgreSQL store
+  from before migrations with a stored sender) and `application` pass.
+- Live: pending.
+- Evidence: pending.
+
+## Rollout
+
+Pending.
+
+## Open items
+
+- [ ] Live check on the test instance
+- [ ] Deploy, then add the alert bot for its channel

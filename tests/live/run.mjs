@@ -1273,11 +1273,15 @@ export async function runScenario({
     });
   };
   const auth = await slack('auth.test');
-  const trusted = identity.installation.trustedBotSender;
+  const trusted = identity.installation.trustedBotSenders.find(
+    (sender) =>
+      sender.userId === auth.user_id &&
+      sender.botId === auth.bot_id &&
+      (channelId === undefined || sender.channelIds.includes(channelId)),
+  );
   if (
     auth.team_id !== identity.installation.teamId ||
-    auth.user_id !== trusted?.userId ||
-    auth.bot_id !== trusted?.botId ||
+    trusted === undefined ||
     auth.user_id === identity.installation.botUserId
   )
     fail('sender_identity_not_designated');
@@ -2124,7 +2128,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const identity = read(d, 'identity', { teamId, channelId });
     const manageTools = !!env.E2E_ADMIN_TOKEN?.trim();
     report.toolsManaged = manageTools;
-    if (!identity.installation.trustedBotSender?.channelIds.includes(channelId))
+    if (
+      !identity.installation.trustedBotSenders.some((sender) =>
+        sender.channelIds.includes(channelId),
+      )
+    )
       fail('designated_channel_not_trusted');
     await (deps.runScenario ?? runScenario)({
       scenario,

@@ -29,8 +29,9 @@ reply decider, like every other unmentioned message.
 
 With **Answer every new thread** on, every new top-level message in the
 channel starts a run as if the bot was mentioned: a person's message, a
-file share, or a message of the installation's trusted bot sender in one
-of its channels (for example an incident bot's card). The run belongs to
+file share, or a message of one of the installation's trusted bot senders
+in one of its channels (for example an incident bot's card or a monitoring
+alert). The run belongs to
 the author of the message, and the thread then follows the rules above.
 
 Edits, joins, other bots, thread replies, unmentioned `!` commands and
