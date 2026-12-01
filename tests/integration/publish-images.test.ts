@@ -4,7 +4,7 @@
  * workflow's dispatch run (docs/sandbox.md).
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -21,6 +21,8 @@ const HISTORY = [OLDER, SHA, NEWER];
 const RUNTIME = 'ghcr.io/example/runtime';
 const SANDBOX = 'ghcr.io/example/sandbox';
 const REVISION = 'org.opencontainers.image.revision';
+const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
+const DOCKER_MANIFEST = 'application/vnd.docker.distribution.manifest.v2+json';
 const digestOf = (name: string) => `sha256:${createHash('sha256').update(name).digest('hex')}`;
 
 interface Fake {
@@ -30,8 +32,10 @@ interface Fake {
   labels: Record<string, string>;
   /** digest → revision label of the published manifest */
   revisions?: Record<string, string>;
-  /** digest → raw manifest of an image index (the promotion record) */
-  indexes?: Record<string, string>;
+  /** digest → raw manifest of the promotion record */
+  records?: Record<string, string>;
+  /** files of each record build's context, read during the build */
+  recordContexts?: { dir: string; files: Record<string, string> }[];
   failPush?: string;
   lookupError?: string;
   /** tag, or `tag=digest` for one target, → how many `imagetools create` attempts fail */
@@ -41,7 +45,8 @@ interface Fake {
 function fakeDocker(state: Fake) {
   const calls: string[][] = [];
   const revisions = (state.revisions ??= {});
-  const indexes = (state.indexes ??= {});
+  const records = (state.records ??= {});
+  const recordContexts = (state.recordContexts ??= []);
   const failCreate = (state.failCreate ??= {});
   const run = (args: string[]) => {
     calls.push(args);
@@ -61,7 +66,7 @@ function fakeDocker(state: Fake) {
     }
     if (args[0] === 'buildx' && args[2] === 'inspect' && args[4] === '--raw')
       return done(
-        indexes[args[3]!.split('@')[1]!] ??
+        records[args[3]!.split('@')[1]!] ??
           JSON.stringify({ schemaVersion: 2, config: {}, layers: [] }),
       );
     if (args[0] === 'buildx' && args[2] === 'create') {
@@ -72,20 +77,45 @@ function fakeDocker(state: Fake) {
         failCreate[key]! -= 1;
         return fail('ERROR: 502 Bad Gateway');
       }
-      const annotations = args.flatMap((arg, i) =>
-        args[i - 1] === '--annotation' ? [arg.replace(/^index:/, '').split('=')] : [],
+      // The published pair has Docker media types (`docker push`): buildx
+      // wraps it in a Docker manifest list, which takes no annotations.
+      if (args.includes('--annotation'))
+        return fail(
+          'ERROR: annotations are not supported for Docker manifest lists; use "oci-mediatypes=true" when building the source images',
+        );
+      state.registry[tag] = source;
+      return done();
+    }
+    // The promotion record: a small image built and pushed in one write.
+    if (args[0] === 'buildx' && args[1] === 'build') {
+      const output = Object.fromEntries(
+        args[args.indexOf('--output') + 1]!.split(',').map((part) => part.split('=')),
       );
-      if (annotations.length === 0) state.registry[tag] = source;
-      else {
-        const index = JSON.stringify({
-          schemaVersion: 2,
-          mediaType: 'application/vnd.oci.image.index.v1+json',
-          manifests: [{ digest: source }],
-          annotations: Object.fromEntries(annotations),
-        });
-        state.registry[tag] = digestOf(index);
-        indexes[digestOf(index)] = index;
+      const tag = output.name!;
+      const dir = args.at(-1)!;
+      recordContexts.push({
+        dir,
+        files: Object.fromEntries(
+          ['Dockerfile', 'main-pair.json'].map((name) => [
+            name,
+            readFileSync(path.join(dir, name), 'utf8'),
+          ]),
+        ),
+      });
+      if ((failCreate[tag] ?? 0) > 0) {
+        failCreate[tag]! -= 1;
+        return fail('ERROR: 502 Bad Gateway');
       }
+      const annotations = args.flatMap((arg, i) =>
+        args[i - 1] === '--annotation' ? [arg.replace(/^manifest:/, '').split('=')] : [],
+      );
+      const record = JSON.stringify({
+        schemaVersion: 2,
+        mediaType: output['oci-mediatypes'] === 'true' ? OCI_MANIFEST : DOCKER_MANIFEST,
+        annotations: Object.fromEntries(annotations),
+      });
+      state.registry[tag] = digestOf(record);
+      records[digestOf(record)] = record;
       return done();
     }
     if (args[0] === 'image' && args[1] === 'inspect')
@@ -150,8 +180,14 @@ function fakeGit({ head = NEWER, fetchError = '' } = {}) {
 }
 
 const pushes = (calls: string[][]) => calls.filter((c) => c[0] === 'push').map((c) => c.at(-1));
+/** Every tag write, in order: record builds and `main` moves. */
 const moved = (calls: string[][]) =>
-  calls.filter((c) => c[0] === 'buildx' && c[2] === 'create').map((c) => c[c.indexOf('-t') + 1]);
+  calls.flatMap((c) => {
+    if (c[0] === 'buildx' && c[2] === 'create') return [c[c.indexOf('-t') + 1]];
+    if (c[0] === 'buildx' && c[1] === 'build')
+      return [/name=([^,]+)/.exec(c[c.indexOf('--output') + 1]!)![1]];
+    return [];
+  });
 
 describe('lookup', () => {
   it('reuses each image independently: only the one that exists is pulled', () => {
@@ -289,30 +325,29 @@ describe('promote', () => {
 
   /** A promotion record naming a commit's pair, as the script writes it. */
   function recordOf(state: Fake, commit: string) {
-    const index = JSON.stringify({
+    const record = JSON.stringify({
       schemaVersion: 2,
-      mediaType: 'application/vnd.oci.image.index.v1+json',
-      manifests: [{ digest: build(RUNTIME, commit) }],
+      mediaType: OCI_MANIFEST,
       annotations: {
         [REVISION]: commit,
         [recordKey('runtime')]: build(RUNTIME, commit),
         [recordKey('sandbox')]: build(SANDBOX, commit),
       },
     });
-    state.registry[RECORD] = digestOf(index);
-    state.indexes![digestOf(index)] = index;
+    state.registry[RECORD] = digestOf(record);
+    state.records![digestOf(record)] = record;
   }
 
   /** What the record names now: its annotations. */
   const recordIn = (state: Fake) =>
-    JSON.parse(state.indexes![state.registry[RECORD]!]!).annotations as Record<string, string>;
+    JSON.parse(state.records![state.registry[RECORD]!]!).annotations as Record<string, string>;
 
   /**
    * A registry where SHA is published, the record names `record` and the
    * main tags hold the given commits (none: no such tag yet).
    */
   function registryAt(at: { record?: string; runtime?: string; sandbox?: string }): Fake {
-    const state: Fake = { registry: {}, labels: labelled(), revisions: {}, indexes: {} };
+    const state: Fake = { registry: {}, labels: labelled(), revisions: {}, records: {} };
     for (const commit of new Set([SHA, at.record, at.runtime, at.sandbox]))
       if (commit) published(state, commit);
     if (at.record) recordOf(state, at.record);
@@ -354,21 +389,32 @@ describe('promote', () => {
     const result = promote(images, context);
     expect(result.ok).toBe(true);
     expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
-    // The record: an index of the runtime manifest, annotated with the commit and both digests.
-    expect(fake.calls.find((c) => c[2] === 'create')).toEqual([
+    // The record: a one-file image with OCI media types, its manifest
+    // annotated with the commit and both digests, pushed in one write.
+    const values = {
+      [REVISION]: SHA,
+      [recordKey('runtime')]: build(RUNTIME, SHA),
+      [recordKey('sandbox')]: build(SANDBOX, SHA),
+    };
+    const [built] = state.recordContexts!;
+    expect(fake.calls.find((c) => c[1] === 'build')).toEqual([
       'buildx',
-      'imagetools',
-      'create',
-      '--annotation',
-      `index:${REVISION}=${SHA}`,
-      '--annotation',
-      `index:${recordKey('runtime')}=${build(RUNTIME, SHA)}`,
-      '--annotation',
-      `index:${recordKey('sandbox')}=${build(SANDBOX, SHA)}`,
-      '-t',
-      RECORD,
-      `${RUNTIME}@${build(RUNTIME, SHA)}`,
+      'build',
+      '--platform',
+      'linux/amd64',
+      '--provenance=false',
+      '--sbom=false',
+      ...Object.entries(values).flatMap(([k, v]) => ['--annotation', `manifest:${k}=${v}`]),
+      '--output',
+      `type=image,name=${RECORD},push=true,oci-mediatypes=true`,
+      built!.dir,
     ]);
+    expect(built!.files).toEqual({
+      Dockerfile: 'FROM scratch\nCOPY main-pair.json /\n',
+      'main-pair.json': `${JSON.stringify(values, null, 2)}\n`,
+    });
+    expect(existsSync(built!.dir)).toBe(false);
+    expect(JSON.parse(state.records![state.registry[RECORD]!]!).mediaType).toBe(OCI_MANIFEST);
     // Fresh main history from its head (NEWER, unpublished) down to this commit.
     expect(git.calls).toEqual([
       ['fetch', '--no-tags', 'origin', `+refs/heads/main:${ORIGIN_MAIN}`],
@@ -663,9 +709,9 @@ describe('promote', () => {
     expect(() => promote(unknown.images, unknown.context)).toThrow(/Not a valid commit name/);
 
     const brokenState = registryAt(at(OLDER));
-    const index = JSON.stringify({ schemaVersion: 2, annotations: { [REVISION]: OLDER } });
-    brokenState.registry[RECORD] = digestOf(index);
-    brokenState.indexes![digestOf(index)] = index;
+    const record = JSON.stringify({ schemaVersion: 2, annotations: { [REVISION]: OLDER } });
+    brokenState.registry[RECORD] = digestOf(record);
+    brokenState.records![digestOf(record)] = record;
     const broken = promoting(brokenState);
     expect(() => promote(broken.images, broken.context)).toThrow(
       `${RECORD}: the ${recordKey('runtime')} annotation is not a digest`,
@@ -754,6 +800,12 @@ describe('the publish workflow', () => {
   it('promotes the verified pair with the full history for the forward-only check', () => {
     const checkout = promoteJob.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.['fetch-depth']).toBe(0);
+    // The record is built and pushed by a buildx builder of its own (docker-container).
+    const builder = promoteJob.steps.findIndex((s) =>
+      s.uses?.startsWith('docker/setup-buildx-action@'),
+    );
+    expect(builder).toBeGreaterThanOrEqual(0);
+    expect(builder).toBeLessThan(promoteJob.steps.length - 1);
     const last = promoteJob.steps.at(-1)!;
     expect(last.run).toBe('node scripts/publish-images.mjs promote');
     expect(last.env?.PUBLISH_IMAGES).toContain('${{ needs.publish.outputs.runtime-digest }}');
