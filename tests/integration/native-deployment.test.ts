@@ -935,7 +935,12 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     const plain = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
     expect(plain.status, plain.stderr).toBe(0);
     const before = f.calls().filter((c) => c.args[0] === 'compose');
-    expect(before.flatMap((c) => c.args).join(' ')).not.toMatch(/sandbox/);
+    // Neither the overlay file nor a sandbox service, compared by whole argument: the
+    // checkout's own path may contain "sandbox".
+    const args = before.flatMap((c) => c.args);
+    expect(
+      args.filter((arg) => arg.endsWith('compose.sandbox.yaml') || /^sandbox(-|$)/.test(arg)),
+    ).toEqual([]);
     expect(before.every((c) => !c.env.includes('NATIVE_TEST_CODING_MODE'))).toBe(true);
 
     const mark = f.calls().length;
