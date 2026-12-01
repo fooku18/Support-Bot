@@ -27,6 +27,7 @@ import {
   SANDBOX_CHANGE_BOUNDS,
   SANDBOX_TREE_POLICY,
   type ChangesResponse,
+  type RemoveCheckoutResult,
   type UploadResult,
 } from './protocol.js';
 
@@ -247,6 +248,30 @@ export class Checkouts {
     } finally {
       await fs.promises.rm(staging, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * `DELETE /v1/checkouts/<slug>`: removes the upload state first (the file
+   * API and the report stop seeing the checkout at once), then the
+   * directory, whatever a command left in it; a link there is removed, never
+   * followed. Runs alone for the slug, like an upload.
+   */
+  async removeCheckout(slug: string): Promise<RemoveCheckoutResult> {
+    return this.withLock(slug, async () => {
+      try {
+        const dir = path.join(this.deps.layout.root, slug);
+        const removed =
+          lstatIfPresent(this.statePath(slug)) !== null || lstatIfPresent(dir) !== null;
+        await fs.promises.rm(this.statePath(slug), { force: true });
+        await fs.promises.rm(dir, { recursive: true, force: true });
+        this.deps.cache.prune(`${slug}/`, new Set());
+        await this.deps.cache.save();
+        this.deps.log('checkout-removed', { slug, removed });
+        return { removed };
+      } finally {
+        this.applied += 1;
+      }
+    });
   }
 
   /**

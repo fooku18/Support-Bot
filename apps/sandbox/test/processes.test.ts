@@ -206,6 +206,33 @@ describe('processes', () => {
     expect(alive(child)).toBe(false);
   });
 
+  it('stop every running process group on DELETE /v1/processes and count them', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const done = (await run(daemon, { command: 'true' })).status;
+    expect(done.running).toBe(false);
+    const ids: string[] = [];
+    for (const name of ['one', 'two']) {
+      const started = await call(daemon, 'POST', '/v1/processes', {
+        json: { command: `sleep 30 & echo $! > ${name}; wait` },
+      });
+      ids.push((started.body as { id: string }).id);
+    }
+    const children = await Promise.all(
+      ['one', 'two'].map(async (name) => Number(await fileText(path.join(h.workspace, name)))),
+    );
+    const stopped = await call(daemon, 'DELETE', '/v1/processes');
+    expect(stopped).toMatchObject({ status: 200, body: { stopped: 2 } });
+    for (const id of ids) {
+      const status = (await call(daemon, 'GET', `/v1/processes/${id}`)).body as ProcessStatus;
+      expect(status).toMatchObject({ running: false, signal: 'SIGTERM' });
+    }
+    await eventually(() => children.every((child) => !alive(child)));
+    // Nothing runs any more: a second call stops nothing, and new commands still start.
+    expect((await call(daemon, 'DELETE', '/v1/processes')).body).toEqual({ stopped: 0 });
+    expect((await run(daemon, { command: 'echo again' })).output).toBe('again\n');
+  });
+
   it('run with the fixed environment: proxy in both spellings, never the token', async () => {
     const h = harness();
     const daemon = await h.start({ settings: { proxy: PROXY } });

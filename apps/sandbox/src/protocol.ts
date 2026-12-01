@@ -3,7 +3,9 @@
  * and its clients in the agent (providers, `sandbox-check`, the remote
  * workspace and the sandbox tools). Protocol 1 was PR B1; protocol 2 (PR B2)
  * adds the file API on the checkouts (`/v1/files/…`), the media directory
- * (`GET /v1/media/<name>`, the screenshot's `name`) and `POST /v1/video`.
+ * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
+ * for the `static` provider `DELETE /v1/processes` and
+ * `DELETE /v1/checkouts/<slug>`.
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -174,6 +176,25 @@ export interface ProcessStatus {
   nextOffset: number;
   /** Output older than the retained window was dropped. */
   outputTruncated: boolean;
+}
+
+/**
+ * `DELETE /v1/processes`: ends every process group the daemon started (as
+ * its shutdown does) and answers how many were running. The `static`
+ * provider's suspend: processes stop, the volume stays.
+ */
+export interface StopAllResult {
+  stopped: number;
+}
+
+/**
+ * `DELETE /v1/checkouts/<slug>` (NDJSON result): removes the checkout's
+ * directory and its upload state, so it is gone from the workspace report
+ * and the file API; `removed` is false when there was none. The `static`
+ * provider's close (a reset of the one shared sandbox between test runs).
+ */
+export interface RemoveCheckoutResult {
+  removed: boolean;
 }
 
 /** `GET /v1/ports/<port>` → whether something accepts TCP on 127.0.0.1. */

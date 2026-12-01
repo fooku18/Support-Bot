@@ -43,7 +43,7 @@ const providers: [string, () => SandboxProvider][] = [
         workspace: SETTLED,
       }),
   ],
-  ['static', () => staticProvider()],
+  // The static provider's lifecycle needs the real daemon: static-provider.test.ts.
   ['kubernetes-pods', () => h.provider()],
 ];
 
@@ -113,16 +113,6 @@ describe('static provider', () => {
     const before = h.clock.now();
     await expect(staticProvider(20).acquire(ws(1))).rejects.toMatchObject({ kind: 'unavailable' });
     expect(h.clock.now() - before).toBeGreaterThanOrEqual(20_000);
-  });
-
-  it('suspend and close leave the daemon running and say so', async () => {
-    const provider = staticProvider();
-    await provider.suspend();
-    await provider.close();
-    expect(h.logs).toEqual([
-      'static sandbox: suspend keeps the daemon and its volume as they are',
-      'static sandbox: close keeps the daemon and its volume as they are',
-    ]);
   });
 });
 

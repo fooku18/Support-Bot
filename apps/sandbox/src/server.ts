@@ -18,6 +18,7 @@ import {
   SANDBOX_FILE_MAX_BYTES,
   type HealthResponse,
   type PortStatus,
+  type StopAllResult,
 } from './protocol.js';
 import { validateScreenshot, validateVideo, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
@@ -316,6 +317,14 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       },
     },
     {
+      method: 'DELETE',
+      pattern: /^\/v1\/checkouts\/([^/]+)$/,
+      handle: async ({ res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        await ndjson(res, interval, log, () => deps.checkouts.removeCheckout(slug));
+      },
+    },
+    {
       method: 'GET',
       pattern: /^\/v1\/checkouts\/([^/]+)\/changes$/,
       handle: async ({ res, params }) => {
@@ -327,6 +336,14 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       method: 'POST',
       pattern: /^\/v1\/processes$/,
       handle: async ({ req, res }) => sendJson(res, 200, deps.processes.start(await readJson(req))),
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/processes$/,
+      handle: async ({ res }) =>
+        sendJson(res, 200, {
+          stopped: await deps.processes.stopAll(),
+        } satisfies StopAllResult),
     },
     {
       method: 'GET',
@@ -365,7 +382,11 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/reset$/,
-      handle: json(200, () => deps.docker.startReset(() => deps.processes.stopAll())),
+      handle: json(200, () =>
+        deps.docker.startReset(async () => {
+          await deps.processes.stopAll();
+        }),
+      ),
     },
     {
       method: 'GET',

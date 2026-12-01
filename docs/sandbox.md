@@ -252,6 +252,20 @@ only) or **closed** (neither):
   when the task is complete, after `SANDBOX_PARK_TTL_DAYS`, by the parked
   limit, or before workspace retention deletes the workspace.
 
+The `static` provider (one fixed daemon for the Compose test instance and
+T3) has no pod or claim, and every thread shares its one sandbox:
+
+- **Suspend** (after a cancel; there is no idle sweep) stops every process
+  (`DELETE /v1/processes`) and every container but the sentinel, and keeps
+  the volume. Files, images, named volumes and checkouts stay, so the next
+  acquire resumes and its digest compare uploads nothing.
+- **Close** (and `sandbox-reset.mjs`, which the live runner runs before each
+  sandbox scenario) also removes those containers, unused named volumes and
+  networks and every checkout (`DELETE /v1/checkouts/<slug>`). Images and
+  the build cache stay as a cache.
+- Retention never closes it: an old thread must not empty the sandbox of the
+  thread that runs now.
+
 A transition records its intent before its first change, so a restarted
 agent finishes it. On start the agent adopts its own hot pods, finishes
 interrupted transitions and reaps its own objects that no record names; it

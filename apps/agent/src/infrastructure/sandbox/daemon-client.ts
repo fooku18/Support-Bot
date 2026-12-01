@@ -9,8 +9,8 @@
  * static provider, a service name.
  *
  * No call can hang: plain JSON and raw calls have a total bound; NDJSON
- * calls (the upload, the changes, the screenshot, the video, a file removal,
- * copy or grep) and every other request end when the
+ * calls (the upload, the changes, a checkout's removal, the screenshot, the
+ * video, a file removal, copy or grep) and every other request end when the
  * connection is silent for `IDLE_TIMEOUT_MS` (the daemon sends a keep-alive
  * line at least every 15 s); a command is start-then-poll and polled with
  * offsets.
@@ -50,10 +50,12 @@ import {
   type MoveRequest,
   type PortStatus,
   type ProcessStatus,
+  type RemoveCheckoutResult,
   type RemoveRequest,
   type ScreenshotRequest,
   type ScreenshotResult,
   type StartProcessRequest,
+  type StopAllResult,
   type UploadResult,
   type VideoRequest,
   type VideoResult,
@@ -407,6 +409,22 @@ export class DaemonClient {
       method: 'DELETE',
       path: `v1/processes/${encodeURIComponent(id)}`,
     });
+  }
+
+  /** Ends every process group the daemon started (the `static` provider's suspend). */
+  async stopAllProcesses(): Promise<number> {
+    const { stopped } = await this.json<StopAllResult>({ method: 'DELETE', path: 'v1/processes' });
+    return stopped;
+  }
+
+  /** Removes a checkout and its upload state (the `static` provider's close). */
+  async removeCheckout(slug: string, signal?: AbortSignal): Promise<boolean> {
+    const { removed } = await this.ndjson<RemoveCheckoutResult>({
+      method: 'DELETE',
+      path: `v1/checkouts/${encodeURIComponent(slug)}`,
+      signal,
+    });
+    return removed;
   }
 
   /**

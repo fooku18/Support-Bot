@@ -243,6 +243,51 @@ describe('checkout uploads', () => {
   });
 });
 
+describe('checkout removal', () => {
+  it('removes the directory and its upload state; the checkout is gone from the report and the file API', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const dir = source(h.root);
+    expect((await upload(daemon, 'group__demo', dir)).status).toBe(200);
+    const checkout = path.join(h.workspace, 'group__demo');
+    // What commands leave: an ignored directory and a file outside the transfer.
+    fs.mkdirSync(path.join(checkout, 'node_modules/pkg'), { recursive: true });
+    fs.writeFileSync(path.join(checkout, 'node_modules/pkg/index.js'), 'x');
+    const removed = await call(daemon, 'DELETE', '/v1/checkouts/group__demo');
+    expect(removed.status).toBe(200);
+    expect(finalLine(removed).result).toEqual({ removed: true });
+    expect(fs.existsSync(checkout)).toBe(false);
+    expect((await workspace(daemon)).checkouts).toEqual({});
+    const read = await call(daemon, 'GET', '/v1/files/stat?path=group__demo/package.json');
+    expect(read.status).toBe(404);
+    expect(h.events()).toContain('checkout-removed');
+    // Nothing left: a second removal removes nothing; an upload starts it again.
+    expect(finalLine(await call(daemon, 'DELETE', '/v1/checkouts/group__demo')).result).toEqual({
+      removed: false,
+    });
+    expect((await upload(daemon, 'group__demo', dir)).status).toBe(200);
+    expect(Object.keys((await workspace(daemon)).checkouts)).toEqual(['group__demo']);
+  });
+
+  it('refuses reserved names and removes a link at the checkout’s place, never its target', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    for (const slug of ['.sandbox', '.home', 'docker', 'a%2Fb']) {
+      const reply = await call(daemon, 'DELETE', `/v1/checkouts/${slug}`);
+      expect(reply.status, slug).toBe(400);
+    }
+    expect(fs.existsSync(path.join(h.workspace, '.sandbox'))).toBe(true);
+    const outside = path.join(h.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept.txt'), 'kept');
+    fs.symlinkSync(outside, path.join(h.workspace, 'linked'));
+    const reply = await call(daemon, 'DELETE', '/v1/checkouts/linked');
+    expect(finalLine(reply).result).toEqual({ removed: true });
+    expect(fs.existsSync(path.join(h.workspace, 'linked'))).toBe(false);
+    expect(fs.readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('kept');
+  });
+});
+
 describe('tree digests', () => {
   it('change when a tracked file changes on disk with an unchanged index, and when an unignored file is added', async () => {
     const h = harness();
