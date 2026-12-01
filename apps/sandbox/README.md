@@ -84,7 +84,10 @@ An extra transferable file that exists but can't be inspected (`EIO`) fails
 the upload (`unreadable-path`) before anything changes; if one fails after
 the commit, `main` and the index go back to the previous upload and no new
 manifest is written, so the previous upload stays the base of `changes` (the
-next upload replaces whatever the failed one left).
+next upload replaces whatever the failed one left). That rollback runs only
+in the repository the upload committed to: if the checkout directory or its
+`.git` is no longer the same directory (device and inode recorded when the
+upload began), it is skipped and logged as `upload-restore-skipped`.
 
 **Unsafe paths.** A running build may change a checkout while an upload
 replaces its files, so no check is reused across operations: right before

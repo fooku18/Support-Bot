@@ -958,6 +958,48 @@ describe('an upload whose checkout a command changes during the removal', () => 
   });
 });
 
+describe('an upload whose repository a command replaces', () => {
+  it("never rolls back in a .git that replaced the upload's own (B1-R5-01)", async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const checkout = path.join(h.workspace, 'demo');
+    const chmod = fs.chmodSync;
+    let replacedHead = '';
+    // After the commit, a build moves the checkout's .git away and creates
+    // another repository in its place (same checkout directory); then a
+    // placement fails.
+    vi.spyOn(fs, 'chmodSync').mockImplementation(((target, mode) => {
+      chmod(target, mode);
+      if (replacedHead !== '') return;
+      fs.renameSync(path.join(checkout, '.git'), path.join(h.root, 'moved-git'));
+      git(checkout, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(checkout, 'other.txt'), 'other\n');
+      git(checkout, 'add', 'other.txt');
+      git(
+        checkout,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        'commit',
+        '-qm',
+        'other',
+      );
+      replacedHead = git(checkout, 'rev-parse', 'main');
+      throw Object.assign(new Error('EIO: i/o error, chmod'), { code: 'EIO' });
+    }) as typeof fs.chmodSync);
+    const reply = await upload(daemon, 'demo', source(h.root, 'v1', { 'a.txt': 'a\n' }));
+    vi.restoreAllMocks();
+    expect(replacedHead).not.toBe('');
+    expect((finalLine(reply) as { error?: { code: string } }).error?.code).toBe('internal');
+    // The other repository keeps its main; the rollback was skipped.
+    expect(git(checkout, 'rev-parse', 'main')).toBe(replacedHead);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({ event: 'upload-restore-skipped', slug: 'demo' }),
+    );
+  });
+});
+
 describe('the longest checkout name', () => {
   it('uploads, reports and answers changes for a 255-character slug, and refuses 256', async () => {
     const h = harness();

@@ -55,6 +55,12 @@ interface CheckoutRoot {
   ino: number;
 }
 
+/** The repository directory (`<checkout>/.git`) an upload commits to, by identity. */
+interface Repository {
+  dev: number;
+  ino: number;
+}
+
 /** The lstat of `target`; null when it does not exist; any other failure is `UnreadablePath`. */
 function inspect(target: string, entryPath: string): fs.Stats | null {
   try {
@@ -255,6 +261,8 @@ export class Checkouts {
     const { dev, ino } = fs.lstatSync(dir);
     const root: CheckoutRoot = { dir, dev, ino };
     await this.ensureRepository(root);
+    const dotGit = fs.lstatSync(path.join(dir, '.git'));
+    const repository: Repository = { dev: dotGit.dev, ino: dotGit.ino };
     const incoming = new Set(manifest.files.map((entry) => entry.path));
     const pacer = new Pacer();
     const reader = new EntryReader(dir, null);
@@ -293,7 +301,7 @@ export class Checkouts {
       // Roll back only in the repository this upload started in: if the
       // checkout root or its .git was replaced meanwhile, git in `dir` would
       // act on another repository's refs, so the rollback is skipped.
-      if (this.sameRepository(root)) {
+      if (this.sameRepository(root, repository)) {
         await this.restoreMain(dir, parent, indexReplaced).catch((restoreErr: unknown) => {
           this.deps.log('upload-restore-failed', { slug, error: String(restoreErr) });
         });
@@ -315,11 +323,16 @@ export class Checkouts {
     return { digest, files: manifest.files.length, bytes: manifest.totalBytes, removed };
   }
 
-  /** The checkout root is still the upload's directory and its `.git` a real directory. */
-  private sameRepository(root: CheckoutRoot): boolean {
+  /**
+   * The checkout root is still the upload's directory and its `.git` still
+   * the directory the upload committed to (same device and inode), not
+   * another repository a command put in its place.
+   */
+  private sameRepository(root: CheckoutRoot, repository: Repository): boolean {
     try {
       this.checkRoot(root, '.git');
-      return fs.lstatSync(path.join(root.dir, '.git')).isDirectory();
+      const stat = fs.lstatSync(path.join(root.dir, '.git'));
+      return stat.isDirectory() && stat.dev === repository.dev && stat.ino === repository.ino;
     } catch {
       return false;
     }
