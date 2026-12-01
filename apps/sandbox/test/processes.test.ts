@@ -50,10 +50,13 @@ async function fileText(file: string): Promise<string> {
   return fs.readFileSync(file, 'utf8');
 }
 
+const stubbornChild = (file: string) =>
+  `(trap '' TERM; echo $BASHPID > ${file}; sleep 30) & until [ -s ${file} ]; do sleep 0.01; done; exit 0`;
+
 /** Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits for that exit. */
 async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
   const started = await call(daemon, 'POST', '/v1/processes', {
-    json: { command: "(trap '' TERM; sleep 30) & echo $! > child; exit 0" },
+    json: { command: stubbornChild('child') },
   });
   const id = (started.body as { id: string }).id;
   const child = Number(await fileText(path.join(h.workspace, 'child')));
@@ -135,7 +138,7 @@ describe('processes', () => {
 
     // One that ignores TERM gets KILL after the grace period (300 ms in tests).
     const stubborn = await run(daemon, {
-      command: "(trap '' TERM; sleep 30) & echo $! > stubborn; exit 0",
+      command: stubbornChild('stubborn'),
       timeoutMs: 5_000,
     });
     expect(stubborn.status).toMatchObject({ running: false, exitCode: 0, timedOut: false });
@@ -183,13 +186,9 @@ describe('processes', () => {
       json: { command: 'sleep 30 & echo $! > child; wait' },
     });
     const id = (started.body as { id: string }).id;
-    const childFile = path.join(h.workspace, 'child');
-    for (let i = 0; i < 100 && !fs.existsSync(childFile); i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    const child = Number(await fileText(path.join(h.workspace, 'child')));
     const stopped = await call(daemon, 'DELETE', `/v1/processes/${id}`);
     expect(stopped.body).toMatchObject({ running: false, signal: 'SIGTERM', timedOut: false });
-    const child = Number(fs.readFileSync(childFile, 'utf8'));
     for (let i = 0; i < 50 && alive(child); i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
