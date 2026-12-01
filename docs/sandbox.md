@@ -306,7 +306,10 @@ claim in place of a lost one gets every checkout from the mirror, and the
 next tool result says what was lost: git-ignored setup files, the Docker
 state and the git dependencies a run provided. A resume, a Docker state
 reset and an old data root that could not be deleted are reported the same
-way.
+way. A pod's Docker notice counts as delivered once a tool result has
+carried it (`workspaces/<id>/sandbox-session.json` records the pod UID):
+until then a run that adopts the same pod, e.g. after an agent restart,
+reports it again.
 
 ## Sandbox mode
 

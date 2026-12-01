@@ -761,6 +761,9 @@ describe('a broken Docker store (decision 89)', () => {
     await t.text('exec', { command: 'true' });
     expect(checks(t)).toBe(1);
     expect(resets(t)).toBe(1);
+    // The reset's notice was delivered: the next run adopts the pod without repeating it.
+    await t.nextRun();
+    expect(await t.text('exec', { command: 'echo later' })).toMatch(/^The command succeeded/);
   });
 
   it('a reset that fails ends this step; the next step acquires (resumes) the sandbox again', async () => {

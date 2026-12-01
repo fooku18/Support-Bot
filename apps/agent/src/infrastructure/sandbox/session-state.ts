@@ -3,14 +3,17 @@
  * (`workspaces/<id>/sandbox-session.json`): a question's resume builds a new
  * session for the same run, and an agent restart starts from nothing.
  *
- * Decision 89 per durable run ID: a store check the next step owes, and
- * whether the run's one Docker reset has happened. A run that resets, asks
- * the user and resumes never resets a second time, and a pending check
- * survives the question.
+ * - Decision 89 per durable run ID: a store check the next step owes, and
+ *   whether the run's one Docker reset has happened. A run that resets,
+ *   asks the user and resumes never resets a second time, and a pending
+ *   check survives the question.
+ * - The pod UID whose Docker notice (state reset, volumes lost, a leftover
+ *   aside root, the agent's own reset) a tool result has carried: a run that
+ *   adopts the same pod reports it unless that delivery was recorded.
  *
  * Written whole and atomically (temporary file, fsync, rename). A file that
  * exists but can't be read counts as the safe answer: the run's reset is
- * used up.
+ * used up, and no notice was delivered.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,11 +34,14 @@ export interface RunStoreState {
 interface SessionState {
   version: typeof STATE_VERSION;
   runs: Record<string, RunStoreState & { atMs: number }>;
+  /** The pod whose Docker notice a tool result carried; null when none or invalidated. */
+  dockerNoticePodUid: string | null;
 }
 
 const emptyState = (): SessionState => ({
   version: STATE_VERSION,
   runs: {},
+  dockerNoticePodUid: null,
 });
 
 const stateFile = (paths: WorkspacePaths) => path.join(paths.root, 'sandbox-session.json');
@@ -51,7 +57,12 @@ function read(paths: WorkspacePaths): SessionState | null {
   }
   try {
     const parsed = JSON.parse(raw) as Partial<SessionState>;
-    if (parsed.version !== STATE_VERSION || parsed.runs === null || typeof parsed.runs !== 'object')
+    if (
+      parsed.version !== STATE_VERSION ||
+      parsed.runs === null ||
+      typeof parsed.runs !== 'object' ||
+      !(parsed.dockerNoticePodUid === null || typeof parsed.dockerNoticePodUid === 'string')
+    )
       return null;
     return parsed as SessionState;
   } catch {
@@ -96,4 +107,19 @@ export function updateRunStoreState(
   state.runs[runId] = { ...current, ...change, atMs: Date.now() };
   state.runs = Object.fromEntries(Object.entries(state.runs).slice(-MAX_RUNS));
   write(paths, state);
+}
+
+/** Whether a tool result carried the Docker notice of this pod. */
+export function dockerNoticeDelivered(paths: WorkspacePaths, podUid: string): boolean {
+  return read(paths)?.dockerNoticePodUid === podUid;
+}
+
+/**
+ * Records (a pod UID) or invalidates (null) the Docker notice's delivery. An
+ * unreadable file is left as it is: it already means "not delivered", and
+ * rewriting it would forget that its runs' resets count as used up.
+ */
+export function recordDockerNotice(paths: WorkspacePaths, podUid: string | null): void {
+  const state = read(paths);
+  if (state !== null) write(paths, { ...state, dockerNoticePodUid: podUid });
 }

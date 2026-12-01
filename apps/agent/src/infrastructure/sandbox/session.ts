@@ -53,7 +53,12 @@ import {
   type WorkspaceReport,
 } from './daemon-client.js';
 import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
-import { readRunStoreState, updateRunStoreState } from './session-state.js';
+import {
+  dockerNoticeDelivered,
+  readRunStoreState,
+  recordDockerNotice,
+  updateRunStoreState,
+} from './session-state.js';
 import {
   SandboxError,
   type SandboxHandle,
@@ -133,31 +138,47 @@ function formatBytes(bytes: number): string {
   return `${bytes} bytes`;
 }
 
-/** What a start of the sandbox changed, for the next tool result. */
-function startNotices(handle: SandboxHandle, lost: string | null): string[] {
-  const notices: string[] = [];
+/** A notice for the next tool result; `podUid` marks the Docker notice of that pod. */
+interface Notice {
+  text: string;
+  podUid?: string;
+}
+
+/**
+ * What a start of the sandbox changed, for the next tool result. The Docker
+ * notices (a lost sandbox's, which names the Docker state, a state reset, an
+ * old root that could not be deleted) are left out once a tool result has
+ * carried this pod's (`dockerDelivered`), also for a run that adopts it after
+ * an agent restart; without a pod UID (the static provider) they always count.
+ */
+function startNotices(
+  handle: SandboxHandle,
+  lost: string | null,
+  dockerDelivered: boolean,
+): Notice[] {
+  const notices: Notice[] = [];
+  const docker = (text: string) =>
+    notices.push(handle.podUid === null ? { text } : { text, podUid: handle.podUid });
   if (lost !== null)
-    notices.push(
+    docker(
       `This is a new sandbox: the previous one is gone (${lost}), and its checkouts were restored from the mirror. Gone with it: git-ignored setup files (such as .env files, node_modules and build output), the Docker state (images, containers, volumes and build cache) and the provided git dependencies (/workspace/.git-deps; run provide_git_dependency again). Run the repositories' setup again.`,
     );
   else if (handle.resumed)
-    notices.push(
-      'The sandbox was resumed: files, node_modules, Docker images and volumes are kept, but running processes and dev servers are gone. Check what runs (docker ps, the dev servers’ ports) before setting up again.',
-    );
+    notices.push({
+      text: 'The sandbox was resumed: files, node_modules, Docker images and volumes are kept, but running processes and dev servers are gone. Check what runs (docker ps, the dev servers’ ports) before setting up again.',
+    });
   const report = handle.workspace;
-  // An adopted pod reported its start to the run that started it.
-  if (lost === null && !handle.adopted) {
+  if (dockerDelivered) return notices;
+  if (lost === null) {
     if (report.dockerStateReset)
-      notices.push(
+      docker(
         `The sandbox's Docker state was reset: Docker's images, containers and build cache are gone${report.volumesReset ? ', and so are its named volumes' : ' (named volumes are kept)'}. Run the setup that builds or pulls them again.`,
       );
     else if (report.volumesReset)
-      notices.push(
-        "The sandbox's Docker named volumes were lost. Run the setup that fills them again.",
-      );
+      docker("The sandbox's Docker named volumes were lost. Run the setup that fills them again.");
   }
   if (report.dockerReset?.phase === 'deleteFailed')
-    notices.push(
+    docker(
       `The sandbox's old Docker data (${formatBytes(report.dockerReset.asideBytes)}) could not be deleted and still takes space on its volume.`,
     );
   return notices;
@@ -191,7 +212,9 @@ export class SandboxSession {
   /** The hold once taken, so `release` gives it back at once. */
   private held: SandboxLease | null = null;
   private released = false;
-  private notices: string[] = [];
+  private notices: Notice[] = [];
+  /** The pod of the current start (null for the static provider). */
+  private podUid: string | null = null;
 
   constructor(private readonly options: SandboxSessionOptions) {
     this.checkouts = new CheckoutManager({
@@ -243,9 +266,19 @@ export class SandboxSession {
     fs.renameSync(temp, this.claimFile);
   }
 
-  /** Notices for the next tool result (a loss, a resume, a Docker reset); each once. */
+  /**
+   * Notices for the next tool result (a loss, a resume, a Docker reset); each
+   * once. Taking a pod's Docker notice records its delivery for that pod.
+   */
   takeNotices(): string[] {
-    return this.notices.splice(0);
+    const taken = this.notices.splice(0);
+    const delivered = taken.findLast((notice) => notice.podUid !== undefined)?.podUid;
+    if (delivered !== undefined) recordDockerNotice(this.options.paths, delivered);
+    return taken.map((notice) => notice.text);
+  }
+
+  private notice(text: string): void {
+    this.notices.push({ text });
   }
 
   /** Acquires the sandbox and brings its checkouts to the mirror; a no-op while ready. */
@@ -307,7 +340,7 @@ export class SandboxSession {
   /** A failed command's own output showed the signature (scanned by the caller, e.g. page by page). */
   reportContentStoreSignature(): void {
     if (this.storeState().resetDone) {
-      this.notices.push(
+      this.notice(
         "The failed command's output again shows a broken Docker content store, but Docker's store was already reset in this run (at most once per run). Report the failure instead of resetting again.",
       );
       return;
@@ -346,7 +379,7 @@ export class SandboxSession {
       check = await client.dockerCheck(signal);
     } catch (error) {
       if (error instanceof DaemonError && error.status !== 0) {
-        this.notices.push(
+        this.notice(
           `A failed command's output named a broken Docker content store, but the store check could not run (${error.message}).`,
         );
         return;
@@ -354,22 +387,24 @@ export class SandboxSession {
       throw this.wrapUnreachable(error);
     }
     if (check.ok) {
-      this.notices.push(
+      this.notice(
         "A failed command's output named a broken Docker content store, but Docker's store check passed: the store is intact, and the failure is the command's own.",
       );
       return;
     }
     const reason = check.reason ?? 'unknown';
     if (!RESETTABLE.test(reason)) {
-      this.notices.push(
+      this.notice(
         reason === 'ENOSPC'
           ? "Docker's store check failed: the sandbox's volume is full (ENOSPC). Free space: docker system prune -af, remove build leftovers, then check freeBytes."
           : `Docker's store check failed (${reason}); a reset does not repair that. Report it.`,
       );
       return;
     }
-    // Recorded before the reset starts: a crash during it still used the run's one reset.
+    // Recorded before the reset starts: a crash during it still used the run's one reset,
+    // and the pod's report then names a reset no tool result has carried yet.
     this.updateStoreState({ resetDone: true });
+    recordDockerNotice(this.options.paths, null);
     this.options.log.warn(
       `sandbox docker store reset workspace=${this.options.workspaceId.slice(0, 16)} reason=${reason}`,
     );
@@ -396,9 +431,8 @@ export class SandboxSession {
     } catch (error) {
       throw this.wrapUnreachable(error);
     }
-    this.notices.push(
-      `Docker's content store was broken (${reason}) and has been reset: Docker's images, containers and build cache are gone${report.volumesReset ? ', and so are its named volumes' : ' (named volumes are kept)'}. Run the setup that builds or pulls them again (installs, builds, compose_up) before you retry.`,
-    );
+    const text = `Docker's content store was broken (${reason}) and has been reset: Docker's images, containers and build cache are gone${report.volumesReset ? ', and so are its named volumes' : ' (named volumes are kept)'}. Run the setup that builds or pulls them again (installs, builds, compose_up) before you retry.`;
+    this.notices.push(this.podUid === null ? { text } : { text, podUid: this.podUid });
   }
 
   /** The workspace report once the daemon's start or reset work has settled. */
@@ -443,11 +477,14 @@ export class SandboxSession {
       throw this.wrapUnreachable(error);
     }
     this.writeClaim({ claimUid: handle.claimUid });
-    this.notices.push(...startNotices(handle, lost));
+    this.podUid = handle.podUid;
+    const delivered =
+      handle.podUid !== null && dockerNoticeDelivered(this.options.paths, handle.podUid);
+    this.notices.push(...startNotices(handle, lost, delivered));
     // Without a loss, a re-upload replaced work the mirror never accepted.
     const replaced = restored.filter((slug) => lost === null && slug in handle.workspace.checkouts);
     if (replaced.length > 0)
-      this.notices.push(
+      this.notice(
         `The sandbox's working copy of ${replaced.join(', ')} differed from the mirror and was replaced by it: changes the mirror never accepted are gone, git-ignored files were kept.`,
       );
     this.options.log.info(

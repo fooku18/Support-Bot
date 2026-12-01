@@ -273,6 +273,46 @@ describe('the sandbox session', () => {
     ]);
   });
 
+  it('reports a Docker reset to the run that adopts the pod until a tool result carried it, also after an agent restart', async () => {
+    const f = await sessionFixture();
+    await f.session().clone(PROJECT);
+    const digest = (await f.client().workspace()).checkouts[SLUG]?.digest ?? null;
+    f.provider.daemon = {
+      ...f.provider.daemon,
+      workspace: {
+        ...SETTLED,
+        dockerStateReset: true,
+        volumesReset: false,
+        dockerReset: { phase: 'deleteFailed', asideBytes: 1024 ** 3 },
+        checkouts: { [SLUG]: { digest } },
+      },
+    };
+    const reset =
+      "The sandbox's Docker state was reset: Docker's images, containers and build cache are gone (named volumes are kept). Run the setup that builds or pulls them again.";
+    const leftover =
+      "The sandbox's old Docker data (1.0 GiB) could not be deleted and still takes space on its volume.";
+    // The pod starts after a reset; the agent restarts before a tool result carried it.
+    await f.provider.suspend(WORKSPACE_ID);
+    await f.session().ensure();
+    // The next run adopts the hot pod: its first tool result carries the notice.
+    const adopted = f.session();
+    await adopted.ensure();
+    expect(adopted.takeNotices()).toEqual([reset, leftover]);
+    // Delivered: a later adoption of the same pod (another restart) doesn't repeat it.
+    const again = f.session();
+    await again.ensure();
+    expect(again.takeNotices()).toEqual([]);
+    // A new pod reports its own start.
+    await f.provider.suspend(WORKSPACE_ID);
+    const resumed = f.session();
+    await resumed.ensure();
+    expect(resumed.takeNotices()).toEqual([
+      expect.stringMatching(/^The sandbox was resumed/),
+      reset,
+      leftover,
+    ]);
+  });
+
   it('acquires again after the daemon stopped answering', async () => {
     const f = await sessionFixture();
     const session = f.session();
