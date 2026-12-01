@@ -7,6 +7,7 @@ import {
   requireNativeProject,
   drain,
   readModelMode,
+  readCodingMode,
   writeModelMode,
   writeCodingMode,
 } from '../deploy/lib/native-deployment.mjs';
@@ -23,20 +24,22 @@ try {
   const action = positionals[0];
   if (positionals.length !== 1 || !['up', 'ps', 'down'].includes(action))
     throw new Error(
-      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore] [--provision]',
+      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore|sandbox] [--provision]',
     );
   if (values.provision && action !== 'up') throw new Error('provision requires up');
   if (values['model-mode'] !== undefined && action !== 'up')
     throw new Error('--model-mode requires up');
   if (values['coding-mode'] !== undefined && action !== 'up')
     throw new Error('--coding-mode requires up');
-  // Every `up` starts the agent in the requested coding mode, `off` by default.
-  const coding = values['coding-mode'] ?? 'off';
+  // Every `up` starts the agent in the requested coding mode, `off` by default;
+  // `ps` and `down` use the recorded one (in sandbox mode with its services).
+  let coding = values['coding-mode'] ?? 'off';
   if (!values['instance-dir'])
     throw new Error('--instance-dir is required; configuration lives outside the checkout');
   const dir = path.resolve(values['instance-dir']);
   // `up` chooses the mode (default gateway); `ps` and `down` use the recorded one.
   let mode = action === 'up' ? (values['model-mode'] ?? 'gateway') : readModelMode(dir);
+  if (action !== 'up') coding = readCodingMode(dir);
   if (!['stub', 'gateway', null].includes(mode))
     throw new Error('--model-mode must be stub or gateway');
   const load = () => {
@@ -44,7 +47,7 @@ try {
     // file stay untouched; the overrides apply to this command only.
     return deployment(path.join(dir, '.env.testing'), {
       modelMode: mode ?? 'gateway',
-      ...(action === 'up' ? { codingMode: coding } : {}),
+      codingMode: coding,
     });
   };
   let d = load();
@@ -57,12 +60,21 @@ try {
       mode = 'stub';
       d = load();
     }
+    // A running sandbox is always stopped too, whatever the record says.
+    if (
+      coding !== 'sandbox' &&
+      found.some((c) => ['sandbox', 'sandbox-egress'].includes(c.service) && c.running)
+    ) {
+      coding = 'sandbox';
+      d = load();
+    }
     compose(d, ['stop', 'adapter']);
     if (found.some((c) => c.service === 'native-answer' && c.running))
       await drain(d, 35 * 60 * 1000);
     compose(d, [
       'stop',
       'native-answer',
+      ...(coding === 'sandbox' ? ['sandbox', 'sandbox-egress'] : []),
       ...(mode === 'stub' ? ['model-stub'] : []),
       'native-cli-runtime',
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native' ? ['native-observability'] : []),
@@ -99,6 +111,7 @@ try {
       'admin',
       'native-postgres',
       ...(mode === 'stub' ? ['model-stub'] : []),
+      ...(coding === 'sandbox' ? ['sandbox-egress', 'sandbox'] : []),
       'native-answer',
       'adapter',
     ]);

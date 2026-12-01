@@ -1,0 +1,115 @@
+# The test instance's coding sandbox, opt-in: only `test:stack:up --coding-mode
+# sandbox` (and the driver's `--switch-mode` for a sandbox scenario) applies
+# this overlay; without it the stack renders as before. Production never uses
+# it (docs/live-test-setup.md, "The coding sandbox").
+#
+# - `sandbox`: the sandbox image of the same tag as the other images (agent
+#   and sandbox from one commit; the agent refuses another protocol), under
+#   runc with the pod's 17 capabilities, not privileged, Docker's default
+#   seccomp profile, a named volume at /workspace, and SANDBOX_RUNC_COMPAT=1
+#   (deploy/sandbox/entrypoint.sh). Its only route is its own proxy.
+# - `sandbox-egress`: the egress image in sandbox mode, one allowlist for the
+#   sandbox (build hosts, runtime hosts), port 443 only.
+# - The agent joins the sandbox network and uses the `static` provider.
+#
+# The daemon's token comes from the env file like the stack's other service
+# tokens: a Compose secret file would be readable by the sandbox's commands
+# (uid 1000) whenever the host file belongs to uid 1000.
+services:
+  native-answer:
+    networks:
+      sandbox: {}
+    depends_on:
+      sandbox: { condition: service_healthy }
+    environment:
+      SANDBOX_PROVIDER: static
+      SANDBOX_STATIC_URL: http://sandbox:8080
+      SANDBOX_STATIC_TOKEN: ${NATIVE_SANDBOX_TOKEN:?sandbox token required}
+
+  sandbox:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: sandbox }
+    image: support-agent/sandbox:${NATIVE_IMAGE_TAG:?explicit image tag required}
+    runtime: runc
+    cap_drop: [ALL]
+    cap_add:
+      - AUDIT_WRITE
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - KILL
+      - MKNOD
+      - NET_BIND_SERVICE
+      - NET_ADMIN
+      - NET_RAW
+      - SETFCAP
+      - SETGID
+      - SETPCAP
+      - SETUID
+      - SYS_ADMIN
+      - SYS_CHROOT
+      - SYS_PTRACE
+    # dockerd mounts; Docker's AppArmor profile forbids that (a no-op without AppArmor).
+    security_opt: [apparmor=unconfined]
+    networks: [sandbox]
+    depends_on:
+      sandbox-egress: { condition: service_healthy }
+    environment:
+      SANDBOX_TOKEN: ${NATIVE_SANDBOX_TOKEN:?sandbox token required}
+      SANDBOX_RUNC_COMPAT: '1'
+      HTTPS_PROXY: http://sandbox-egress:3128
+      HTTP_PROXY: http://sandbox-egress:3128
+      NO_PROXY: localhost,127.0.0.1,.svc,.cluster.local
+      https_proxy: http://sandbox-egress:3128
+      http_proxy: http://sandbox-egress:3128
+      no_proxy: localhost,127.0.0.1,.svc,.cluster.local
+    volumes:
+      - native-sandbox:/workspace
+    # The daemon listens only once dockerd is ready.
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "require('net').connect(8080,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    stop_grace_period: 90s
+
+  sandbox-egress:
+    image: support-agent/egress:${NATIVE_IMAGE_TAG:?explicit image tag required}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      sandbox: {}
+      outbound: {}
+    environment:
+      EGRESS_MODE: sandbox
+      EXECUTOR_EGRESS_HOSTS: ${NATIVE_SANDBOX_EGRESS_HOSTS:-}
+      EXECUTOR_EGRESS_RUNTIME_HOSTS: ${NATIVE_SANDBOX_EGRESS_RUNTIME_HOSTS:-}
+    mem_limit: 128m
+    pids_limit: 128
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3129/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  # The sandbox, its proxy and the agent; no route out but the proxy.
+  sandbox:
+    internal: true
+volumes:
+  # The sandbox's claim: checkouts, Docker's data root, caches.
+  native-sandbox: {}
