@@ -442,26 +442,18 @@ export function createApp(deps: AppDeps): AdminApp {
     };
   };
 
-  /** Where a channel's (or with null a workspace's) system prompt comes from (D1). */
+  /** A channel's (or with null a workspace's) system prompts; runs receive both, workspace first. */
   const promptView = async (
     teamId: string,
     settings: ChannelSettings | null,
   ): Promise<PromptView> => {
     const channel = settings?.prompt ?? null;
     const workspace = await store.promptAssignment(teamId, null);
-    const [effective, source] =
-      channel !== null
-        ? [channel, 'channel' as const]
-        : workspace !== null
-          ? [workspace, 'workspace' as const]
-          : [null, 'none' as const];
     return {
       fingerprint: settings?.fingerprint ?? null,
-      effective,
-      source,
       channel,
       workspace,
-      chars: effective?.length ?? 0,
+      chars: (workspace?.length ?? 0) + (channel?.length ?? 0),
       maxChars: MAX_CHANNEL_PROMPT_CHARS,
     };
   };

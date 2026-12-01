@@ -45,6 +45,21 @@ function fail(message: string): never {
   throw new ToolAssignmentsError(message);
 }
 
+function parsePrompt(value: unknown, where: string): string | null {
+  const prompt = value ?? null;
+  if (
+    prompt !== null &&
+    (typeof prompt !== 'string' ||
+      prompt.trim().length === 0 ||
+      prompt.length > MAX_CHANNEL_PROMPT_CHARS ||
+      PROMPT_CONTROL.test(prompt))
+  )
+    fail(
+      `${where} must be null or 1..${MAX_CHANNEL_PROMPT_CHARS} characters without control characters`,
+    );
+  return prompt;
+}
+
 function object(value: unknown, where: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     fail(`${where} must be an object`);
@@ -167,17 +182,8 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     if (effort !== null && !isModelEffort(effort))
       fail(`${where}.effort must be null or a model effort`);
     // Missing in a document compiled before the admin knew about prompts: none.
-    const systemPrompt = entry.systemPrompt ?? null;
-    if (
-      systemPrompt !== null &&
-      (typeof systemPrompt !== 'string' ||
-        systemPrompt.trim().length === 0 ||
-        systemPrompt.length > MAX_CHANNEL_PROMPT_CHARS ||
-        PROMPT_CONTROL.test(systemPrompt))
-    )
-      fail(
-        `${where}.systemPrompt must be null or 1..${MAX_CHANNEL_PROMPT_CHARS} characters without control characters`,
-      );
+    const workspacePrompt = parsePrompt(entry.workspacePrompt, `${where}.workspacePrompt`);
+    const systemPrompt = parsePrompt(entry.systemPrompt, `${where}.systemPrompt`);
     // Absent (a document compiled before this setting existed): the default, on.
     const autoReplies = entry.autoReplies ?? true;
     if (typeof autoReplies !== 'boolean') fail(`${where}.autoReplies must be a boolean`);
@@ -205,6 +211,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       channelName,
       modelKey,
       effort,
+      workspacePrompt,
       systemPrompt,
       autoReplies,
       newThreads,

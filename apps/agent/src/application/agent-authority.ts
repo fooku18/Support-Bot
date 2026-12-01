@@ -17,6 +17,7 @@ import {
 import type { IdentityRow, NativeAgentOptions } from './agent-options.js';
 import { digest, fail } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
+import { composeInstructions } from './instruction-tiers.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 
 /** Current owner, policy and original input provenance, rechecked at effect boundaries. */
@@ -72,11 +73,11 @@ export function createNativeAgentAuthority(
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
     const model = resolveChannelModel(cfg, identity.teamId, identity.channelId);
     if (!model) fail('model_unavailable');
-    const instructions = [
-      options.instructions,
-      current.channel.systemPrompt ?? '',
-      await options.channelInstructions(identity),
-    ].join('\n\n');
+    const instructions = composeInstructions(options.instructions, {
+      workspace: current.channel.workspacePrompt,
+      channel: current.channel.systemPrompt,
+      memory: await options.channelInstructions(identity),
+    });
     return {
       key: model.key,
       model,

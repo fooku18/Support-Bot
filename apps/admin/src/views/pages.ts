@@ -811,19 +811,16 @@ function modelPanel(
 /** Where a channel's or workspace's system prompt comes from (channel → workspace → none). */
 export interface PromptView {
   fingerprint: string | null;
-  /** The text new runs receive after the fixed rules; null: none. */
-  effective: string | null;
-  source: 'channel' | 'workspace' | 'none';
   channel: string | null;
   workspace: string | null;
-  /** Length of the effective text. */
+  /** Characters runs receive from both prompts. */
   chars: number;
   maxChars: number;
 }
 
 /**
- * The system prompt of a channel (empty = inherit the workspace prompt) or
- * of a workspace (empty = no prompt for channels without their own).
+ * The system prompt of a workspace or of a channel. Runs receive the
+ * workspace prompt, then the channel prompt.
  */
 function promptPanel(
   context: PageContext,
@@ -832,18 +829,20 @@ function promptPanel(
   level: 'channel' | 'workspace',
 ): Raw {
   const stored = level === 'channel' ? view.channel : view.workspace;
+  const following =
+    level === 'channel' && view.workspace !== null ? 'after the workspace prompt' : undefined;
   const status =
-    view.source === 'none'
+    stored === null
       ? lamp('idle', level === 'channel' ? 'No channel prompt' : 'No workspace prompt')
-      : lamp('live', `${view.chars} characters`, `from the ${view.source}`);
+      : lamp('live', `${stored.length} characters`, following);
   return html`<section class="card" id="prompt">
     <div class="card-h">
       <h2>${icon('prompt')}System prompt</h2>
       <p>
         ${
           level === 'channel'
-            ? "Runs in this channel receive these instructions after the assistant's fixed rules. Changing them rotates the native session of every active coding thread in this channel at its next run. Leave empty to inherit the workspace prompt."
-            : "The instructions every channel in this workspace receives unless the channel has a prompt of its own. Runs receive them after the assistant's fixed rules."
+            ? "Runs in this channel receive these instructions after the assistant's fixed rules and the workspace prompt. Changing them rotates the native session of every active coding thread in this channel at its next run."
+            : "The instructions every channel in this workspace receives after the assistant's fixed rules. A channel prompt follows them."
         }
         At most ${view.maxChars} characters; a long prompt leaves less room for the thread
         (CLAUDE_MAX_PROMPT_CHARS).
@@ -859,9 +858,9 @@ ${stored ?? ''}</textarea>
       </label>
       <div>${status}</div>
       ${
-        level === 'channel' && view.source === 'workspace'
+        level === 'channel' && view.workspace !== null
           ? html`<details class="disclose">
-              <summary>${icon('chevron')}Inherited workspace prompt</summary>
+              <summary>${icon('chevron')}Workspace prompt (sent first)</summary>
               <pre>${view.workspace ?? ''}</pre>
             </details>`
           : html``
@@ -872,7 +871,7 @@ ${stored ?? ''}</textarea>
         stored !== null
           ? postButton(
               action,
-              'Clear (inherit)',
+              'Clear',
               context.csrf,
               { reset: 'true', fingerprint: view.fingerprint ?? '' },
               'quiet',
