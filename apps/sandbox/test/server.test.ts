@@ -287,6 +287,43 @@ describe('start and stop', () => {
     }
   });
 
+  it('gives an emptied .tmp mode 0755 back, so commands can write to it again', async () => {
+    const h = harness();
+    const first = await h.start();
+    const tmp = path.join(h.workspace, '.tmp');
+    fs.writeFileSync(path.join(tmp, 'old'), 'x');
+    // The command account owns .tmp and may lock it.
+    expect((await run(first, { command: `chmod 0555 "$TMPDIR"` })).status).toMatchObject({
+      exitCode: 0,
+    });
+    await first.shutdown();
+    const inode = fs.lstatSync(tmp).ino;
+    const second = await h.start();
+    expect(fs.lstatSync(tmp).ino).toBe(inode);
+    expect(fs.lstatSync(tmp).mode & 0o7777).toBe(0o755);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+    const done = await run(second, { command: 'mktemp' });
+    expect(done.status).toMatchObject({ exitCode: 0 });
+    expect(done.output.trim().startsWith(`${tmp}/`)).toBe(true);
+  });
+
+  it('empties entries whose names are not valid UTF-8', async () => {
+    const h = harness();
+    const first = await h.start();
+    const tmp = path.join(h.workspace, '.tmp');
+    const staging = path.join(h.workspace, '.sandbox', 'staging');
+    const raw = Buffer.from([0xff]);
+    for (const dir of [tmp, staging]) {
+      fs.writeFileSync(Buffer.concat([Buffer.from(`${dir}/`), raw]), 'x');
+      fs.mkdirSync(Buffer.concat([Buffer.from(`${dir}/d`), raw]));
+      expect(fs.readdirSync(dir, { encoding: 'buffer' })).toHaveLength(2);
+    }
+    await first.shutdown();
+    await h.start();
+    expect(fs.readdirSync(tmp, { encoding: 'buffer' })).toEqual([]);
+    expect(fs.readdirSync(staging, { encoding: 'buffer' })).toEqual([]);
+  });
+
   it('replaces a non-directory .tmp without following it', async () => {
     const h = harness();
     const first = await h.start();

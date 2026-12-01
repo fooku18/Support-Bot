@@ -75,7 +75,9 @@ export type PreviousStop = 'new' | 'clean' | 'unclean';
  * never writes through a link a command planted), optionally emptied.
  * Emptying removes the entries but keeps the directory itself: a mount of
  * it (the pod template may mount the claim's `.tmp` at `/tmp`) would
- * otherwise point at a deleted directory.
+ * otherwise point at a deleted directory. An emptied directory gets mode
+ * 0755 back, as a new one has: its owner (the command account for `.tmp`)
+ * may have changed it.
  */
 export function realDirectory(dir: string, runAs: RunAs, options: { empty?: boolean } = {}): void {
   let stat = lstatIfPresent(dir);
@@ -85,9 +87,13 @@ export function realDirectory(dir: string, runAs: RunAs, options: { empty?: bool
   }
   if (stat === null) fs.mkdirSync(dir, { mode: 0o755 });
   else if (options.empty === true) {
-    // rmSync removes a link, never what it points to.
-    for (const name of fs.readdirSync(dir)) {
-      fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    fs.chmodSync(dir, 0o755);
+    // Names as bytes: a name that isn't valid UTF-8 would decode to another
+    // name, and rmSync with force ignores that it doesn't exist. rmSync
+    // removes a link, never what it points to.
+    const prefix = Buffer.from(`${dir}/`);
+    for (const name of fs.readdirSync(dir, { encoding: 'buffer' })) {
+      fs.rmSync(Buffer.concat([prefix, name]), { recursive: true, force: true });
     }
   }
   ownPath(dir, runAs);

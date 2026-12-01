@@ -74,7 +74,7 @@ build argument `REVISION`; `unknown` for a local build).
   that hard-code `/tmp` (dockerd and containerd among them) write to memory.
   Commands get `TMPDIR=/workspace/.tmp` on the claim, which the daemon
   empties in place (it removes the entries, never the directory, so a mount
-  of it stays valid) and hands to uid 1000 on every start.
+  of it stays valid) and hands to uid 1000 with mode 0755 on every start.
 - **Sentinel:** `/usr/local/share/sandbox/sentinel.tar`, a static C program
   ([`deploy/sandbox/sentinel.c`](../deploy/sandbox/sentinel.c)) packed as a
   `docker save` archive without Docker
