@@ -28,7 +28,7 @@ export function matchesTrustedBotSender(
 
 /** True when a configured trusted bot sender would be the application itself. */
 export function isApplicationIdentity(
-  sender: TrustedBotSender,
+  sender: Pick<TrustedBotSender, 'botId' | 'userId'>,
   identity: { botId: string; botUserId: string },
 ): boolean {
   return sender.botId === identity.botId || sender.userId === identity.botUserId;
