@@ -421,8 +421,13 @@ sandbox on its volume.
 directory's `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
 `docker-compose.yml`, plus the repository's own override file, which `-f`
 would otherwise skip) from the working copy and writes
-`docker-compose.support-agent.yml` next to it, rewritten on every call. The
-agent first adds `/<path>` to the checkout's `.git/info/exclude` through the
+`docker-compose.support-agent.yml` next to it, rewritten on every call. It
+never overwrites a file of the repository or the user: a path git tracks in
+the sandbox's checkout (an exclude entry can't hide that, and the next sync
+would mirror the generated YAML over it), or any existing entry that isn't
+an override it wrote itself (its generated header plus its record in
+`workspaces/<id>/sandbox-session.json`), refuses the call with what to do
+before anything is written or started. The agent then adds `/<path>` to the checkout's `.git/info/exclude` through the
 daemon, so the file is ignored by git, never mirrored and never published;
 the model never touches `.git`. The override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and

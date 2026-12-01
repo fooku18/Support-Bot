@@ -71,6 +71,7 @@ import { identityFromProject } from '../../domain/publication/gitlab-policy.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
 import {
   COMPOSE_OVERRIDE_FILE,
+  COMPOSE_OVERRIDE_MARK,
   generateComposeOverride,
   MAX_COMPOSE_FILES,
   type ComposeFileInput,
@@ -92,6 +93,10 @@ import {
   hasContentStoreSignature,
   SandboxSession,
 } from '../../infrastructure/sandbox/session.js';
+import {
+  composeOverrideRecorded,
+  recordComposeOverride,
+} from '../../infrastructure/sandbox/session-state.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import { BoundedFilesystem } from './coding.js';
@@ -710,6 +715,57 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     return { record, override };
   };
 
+  /**
+   * Where compose_up may write its override: nowhere a file of the
+   * repository or the user is. A path git tracks in the sandbox's checkout
+   * (an exclude entry can't hide it, and the next sync would mirror the
+   * generated YAML over it), or an existing entry that is not an override
+   * compose_up wrote itself (its header, and its record in
+   * `sandbox-session.json`), is refused before anything is written. A path
+   * it may use is recorded before the write.
+   */
+  const claimOverride = async (s: SandboxSession, record: CheckoutRecord, file: string) => {
+    const target = `${record.slug}/${file}`;
+    const collision = (what: string) =>
+      new SandboxRefusal(
+        `Refused: compose_up writes its generated override to ${target}, but ${what}, and compose_up never overwrites it. Nothing was written and no stack was started. Rename or move that file (for example with exec), or run docker compose yourself with exec.`,
+      );
+    const tracked = await s.daemon((client, signal) =>
+      client.exec(
+        {
+          command: `git --literal-pathspecs ls-files -z -- ${shellQuote(file)}`,
+          cwd: record.slug,
+          timeoutMs: 30_000,
+        },
+        signal,
+      ),
+    );
+    if (tracked.exitCode !== 0)
+      throw new SandboxRefusal(
+        `Refused: whether git tracks ${target} could not be checked, so compose_up wrote nothing: ${tracked.output.slice(0, 300)}`,
+      );
+    if (tracked.output !== '') throw collision('the repository tracks a file of that name');
+    let existing: { type: string; symlinkTarget: string | null } | null;
+    try {
+      existing = await s.files((client, signal) => client.stat(target, signal));
+    } catch (error) {
+      if (!(error instanceof DaemonError && error.code === 'no-such-path')) throw error;
+      existing = null;
+    }
+    if (existing !== null) {
+      if (existing.symlinkTarget !== null || existing.type !== 'file')
+        throw collision('something other than a file is there');
+      const { content } = await s.files((client, signal) => client.readFile(target, signal));
+      const header = content.toString('utf8').split('\n', 1)[0] ?? '';
+      if (
+        header.replace(/^#\s*/, '') !== COMPOSE_OVERRIDE_MARK ||
+        !composeOverrideRecorded(paths, target)
+      )
+        throw collision('a file compose_up did not write is there');
+    }
+    recordComposeOverride(paths, target);
+  };
+
   const composeCommand = async (
     s: SandboxSession,
     record: CheckoutRecord,
@@ -975,6 +1031,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: (args) =>
         sandboxed(async (s) => {
           const { record, override } = await composeOverride(s, args);
+          await claimOverride(s, record, override.overridePath);
           // Ignored before it exists, so no sync ever mirrors it (the model never touches .git).
           const entry = `/${override.overridePath}`;
           const ignore = await s.daemon((client, signal) =>

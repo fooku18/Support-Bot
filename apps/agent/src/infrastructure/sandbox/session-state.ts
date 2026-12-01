@@ -11,6 +11,10 @@
  *   aside root, the agent's own reset) a tool result has carried: a run that
  *   adopts the same pod reports it unless that delivery was recorded.
  *
+ * - The Compose override files `compose_up` wrote (`<slug>/<path>`): it
+ *   replaces an existing file of that name only when it is one of these and
+ *   still starts with the generated header.
+ *
  * Written whole and atomically (temporary file, fsync, rename). A file that
  * exists but can't be read counts as the safe answer: the run's reset is
  * used up, and no notice was delivered.
@@ -22,6 +26,8 @@ import type { WorkspacePaths } from '../storage/workspace-paths.js';
 const STATE_VERSION = 1;
 /** Run entries kept, the last changed: one run at a time per thread, so a few suffice. */
 const MAX_RUNS = 32;
+/** Override files kept, the last written: a few per checkout. */
+const MAX_COMPOSE_OVERRIDES = 64;
 
 /** Decision 89's state of one run. */
 export interface RunStoreState {
@@ -36,6 +42,8 @@ interface SessionState {
   runs: Record<string, RunStoreState & { atMs: number }>;
   /** The pod whose Docker notice a tool result carried; null when none or invalidated. */
   dockerNoticePodUid: string | null;
+  /** The override files compose_up wrote, `<slug>/<path>`. */
+  composeOverrides?: string[];
 }
 
 const emptyState = (): SessionState => ({
@@ -61,7 +69,12 @@ function read(paths: WorkspacePaths): SessionState | null {
       parsed.version !== STATE_VERSION ||
       parsed.runs === null ||
       typeof parsed.runs !== 'object' ||
-      !(parsed.dockerNoticePodUid === null || typeof parsed.dockerNoticePodUid === 'string')
+      !(parsed.dockerNoticePodUid === null || typeof parsed.dockerNoticePodUid === 'string') ||
+      !(
+        parsed.composeOverrides === undefined ||
+        (Array.isArray(parsed.composeOverrides) &&
+          parsed.composeOverrides.every((entry) => typeof entry === 'string'))
+      )
     )
       return null;
     return parsed as SessionState;
@@ -122,4 +135,26 @@ export function dockerNoticeDelivered(paths: WorkspacePaths, podUid: string): bo
 export function recordDockerNotice(paths: WorkspacePaths, podUid: string | null): void {
   const state = read(paths);
   if (state !== null) write(paths, { ...state, dockerNoticePodUid: podUid });
+}
+
+/**
+ * Records an override file compose_up is about to write. It throws when the
+ * file can't be read: a write that isn't recorded would be refused next time.
+ */
+export function recordComposeOverride(paths: WorkspacePaths, file: string): void {
+  const state = read(paths);
+  if (state === null)
+    throw new Error(
+      "the sandbox session's state (sandbox-session.json) can't be read, so compose_up can't record its override",
+    );
+  const others = (state.composeOverrides ?? []).filter((entry) => entry !== file);
+  write(paths, {
+    ...state,
+    composeOverrides: [...others, file].slice(-MAX_COMPOSE_OVERRIDES),
+  });
+}
+
+/** Whether compose_up wrote this override file (`<slug>/<path>`). */
+export function composeOverrideRecorded(paths: WorkspacePaths, file: string): boolean {
+  return read(paths)?.composeOverrides?.includes(file) === true;
 }
