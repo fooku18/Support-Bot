@@ -42,6 +42,10 @@ describe('provider catalog', () => {
       parseModelCatalog(JSON.stringify([{ ...entry, contextTokens: 150_000 }]), 'primary')
         .models[0],
     ).toMatchObject({ contextTokens: 150_000 });
+    expect(
+      parseModelCatalog(JSON.stringify([{ ...entry, label: 'Claude Sonnet 5.5' }]), 'primary')
+        .models[0],
+    ).toMatchObject({ key: 'primary', label: 'Claude Sonnet 5.5' });
     for (const catalog of [
       [entry, entry],
       [{ ...entry, route: 'gateway' }],
@@ -56,6 +60,12 @@ describe('provider catalog', () => {
       [{ ...entry, contextTokens: 1_000_001 }],
       [{ ...entry, contextTokens: 64_000.5 }],
       [{ ...entry, contextTokens: '64000' }],
+      [{ ...entry, label: '' }],
+      [{ ...entry, label: ' Claude' }],
+      [{ ...entry, label: 5 }],
+      [{ ...entry, label: '*Claude*' }],
+      [{ ...entry, label: 'Claude\nSonnet' }],
+      [{ ...entry, label: 'C'.repeat(49) }],
     ])
       expect(() => parseModelCatalog(JSON.stringify(catalog), 'primary')).toThrow('MODEL_CATALOG');
     expect(() => parseModelCatalog(JSON.stringify([entry]), 'absent')).toThrow('MODEL_DEFAULT_KEY');

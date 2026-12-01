@@ -50,12 +50,20 @@ function fixture(options: { changed?: boolean; recipient?: (call: number) => Pro
   const service = createNativeAgentDelivery(
     { pool: { query }, log } as unknown as NativeAgentOptions,
     // The run executed with `alt`; the channel's current model is irrelevant.
-    { row: async () => row, admit: async () => {}, runModel: async () => 'alt' } as never,
+    {
+      row: async () => row,
+      admit: async () => {},
+      runModel: async () => ({ key: 'alt', effort: 'medium' }),
+    } as never,
     {
       authorize: async () => ({}),
       recipient: async () => {
         calls++;
-        return (await options.recipient?.(calls)) ?? {};
+        return (
+          (await options.recipient?.(calls)) ?? {
+            modelPolicy: { models: [{ key: 'alt', label: 'Claude Sonnet 5.5' }] },
+          }
+        );
       },
       policyCurrent: async () => !options.changed,
     } as never,
@@ -88,7 +96,7 @@ describe('delivery after a settings change or an authorization change', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![0]).toMatchObject({
       text,
-      footer: '✅ Done · Model: *alt*',
+      footer: '✅ Done · *Claude Sonnet 5.5 Mid*',
       feedbackRunId: runId,
     });
     expect(f.log.info.mock.calls).toEqual([

@@ -409,6 +409,9 @@ export function createApp(deps: AppDeps): AdminApp {
       // Show missing keys explicitly so an admin can correct the assignment.
       available: effective === null || (config.models?.keys.includes(effective) ?? false),
       keys: config.models?.keys ?? [],
+      labels: Object.fromEntries(
+        (config.models?.entries ?? []).flatMap(({ key, label }) => (label ? [[key, label]] : [])),
+      ),
       ...(config.models?.entries
         ? {
             route: entry?.route ?? null,

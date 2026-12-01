@@ -28,6 +28,7 @@ const MODEL_SETTING_NAMES = [
   'NATIVE_VERTEX_LOCATION',
   'NATIVE_MODEL_STUB',
 ];
+const MODEL_LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N} .()+-]{0,46}[\p{L}\p{N}.()+-])?$/u;
 const BODY_MODEL_ID = /^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)?[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:@[0-9]{8})?$/;
 const MODEL_ID = {
   anthropic: BODY_MODEL_ID,
@@ -54,10 +55,10 @@ function parseModelCatalog(raw, defaultKey) {
   const entries = models.map((entry) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('MODEL_CATALOG entries must be objects');
-    const { key, route, model, webSearch, contextTokens } = entry;
+    const { key, route, model, label, webSearch, contextTokens } = entry;
     if (
       Object.keys(entry).some(
-        (name) => !['key', 'route', 'model', 'webSearch', 'contextTokens'].includes(name),
+        (name) => !['key', 'route', 'model', 'label', 'webSearch', 'contextTokens'].includes(name),
       )
     )
       throw new Error('MODEL_CATALOG entry has an unknown field');
@@ -72,6 +73,8 @@ function parseModelCatalog(raw, defaultKey) {
       model.includes('..')
     )
       throw new Error('MODEL_CATALOG entry has an invalid model ID');
+    if (Object.hasOwn(entry, 'label') && (typeof label !== 'string' || !MODEL_LABEL.test(label)))
+      throw new Error('MODEL_CATALOG entry has an invalid label');
     if (
       (Object.hasOwn(entry, 'webSearch') && typeof webSearch !== 'boolean') ||
       (route === 'vertex-gemini' && webSearch === true)
@@ -89,6 +92,7 @@ function parseModelCatalog(raw, defaultKey) {
       key,
       route,
       model,
+      ...(typeof label === 'string' ? { label } : {}),
       webSearch: webSearch === true,
       contextTokens: contextTokens ?? DEFAULT_CONTEXT_TOKENS,
     };

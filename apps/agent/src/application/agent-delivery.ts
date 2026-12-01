@@ -207,9 +207,9 @@ export function createNativeAgentDelivery(
           if ('withheld' in before) return { outcome: 'withheld', reason: before.withheld };
           // Every executed run records its model before its first segment, so
           // only a run without an answer lacks one.
-          const modelKey = await runModel(r);
+          const used = await runModel(r);
           if (
-            !modelKey &&
+            !used &&
             (
               await options.pool.query(
                 "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='retained'",
@@ -246,7 +246,11 @@ export function createNativeAgentDelivery(
               channel: r.accepted.channelId,
               rootTs: r.accepted.rootTs,
               text: long ? long.preview : d.text,
-              footer: buildAnswerFooter(modelKey!),
+              footer: buildAnswerFooter(
+                admitted.cfg.modelPolicy.models.find(({ key }) => key === used!.key)?.label ??
+                  used!.key,
+                used!.effort,
+              ),
               feedbackRunId: runId,
               requesterUserId: r.accepted.userId,
               ...(long ? { answerFile: long.file, authority: { runId, actor, owner } } : {}),

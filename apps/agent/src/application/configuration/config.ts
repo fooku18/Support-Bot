@@ -48,9 +48,10 @@ export function coordinatorConfigHash(input: Omit<CoordinatorConfig, 'hash'>): s
         modelPolicy: {
           defaultKey: input.modelPolicy.defaultKey,
           models: input.modelPolicy.models.map(
-            ({ key, model, route, connection, webSearch, contextTokens }) => ({
+            ({ key, model, label, route, connection, webSearch, contextTokens }) => ({
               key,
               model,
+              label,
               route,
               connection,
               webSearch,
@@ -101,7 +102,11 @@ export function validateCoordinatorConfig(input: CoordinatorConfig): Coordinator
     models.some(
       (m) =>
         !m ||
-        Object.keys(m).sort().join(',') !== 'connection,contextTokens,key,model,route,webSearch' ||
+        Object.keys(m)
+          .filter((name) => name !== 'label')
+          .sort()
+          .join(',') !== 'connection,contextTokens,key,model,route,webSearch' ||
+        (m.label !== undefined && typeof m.label !== 'string') ||
         !validModelKey(m.key) ||
         !isModelRoute(m.route) ||
         typeof m.model !== 'string' ||
