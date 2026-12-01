@@ -301,16 +301,19 @@ its own deployment-controlled switch, off by default:
 
 The tools, all bound to the task's sandbox:
 
-| Tool                                                             | Purpose                                                                                                                                                                            |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clone_repository`                                               | Clone in the agent and upload to the sandbox (phase A's tool, extended)                                                                                                            |
-| File tools                                                       | `read_file`, `write_file`, `edit_file`, `apply_patch`, `list_files`, `grep`, `file_stat`, `mkdir` on the working copy, through a Mastra `WorkspaceFilesystem` backed by the daemon |
-| `exec`                                                           | Run a command and return its output. Not recorded. Used for setup, exploration and one-off checks                                                                                  |
-| `verify`                                                         | Run a check and record it against the mirror's tree digest. Publication requires every recorded check to pass at the published tree                                                |
-| `start_process`, `process_logs`, `stop_process`, `wait_for_port` | Background processes such as dev servers and `docker compose up`                                                                                                                   |
-| `compose_up` / `compose_down`                                    | Run a repo's compose file with a generated override (below)                                                                                                                        |
-| `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                                 |
-| `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                                |
+| Tool                                                             | Purpose                                                                                                                                                                       |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                   | Post the plan as a thread question and wait for its confirmation (below)                                                                                                      |
+| `clone_repository`                                               | Clone in the agent and upload to the sandbox (phase A's tool, extended); before the confirmation into the mirror only                                                         |
+| File tools                                                       | `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `file_stat`, `mkdir`, `delete` on the working copy, through a Mastra `WorkspaceFilesystem` backed by the daemon |
+| `exec`                                                           | Run a command and return its output. Not recorded. Used for setup, exploration and one-off checks                                                                             |
+| `verify`                                                         | Run a check and record it against the mirror's tree digest. Publication requires every recorded check to pass at the published tree                                           |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port` | Background processes such as dev servers and `docker compose up`                                                                                                              |
+| `compose_up` / `compose_down`                                    | Run a repo's compose file with a generated override (below)                                                                                                                   |
+| `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                            |
+| `record_video`                                                   | Record a page as an MP4 of 1–30 s; it stays in the sandbox's `.media` until B3 attaches it                                                                                    |
+| `provide_git_dependency`                                         | Clone a further repository the tooling needs with the agent's access and provide it as a `git bundle` (decision 68)                                                           |
+| `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                           |
 
 - **Timeouts:** `exec` is capped by `SANDBOX_COMMAND_TIMEOUT_MS`. `verify`
   runs start-then-poll, bounded by the remaining run budget instead: a
@@ -325,7 +328,45 @@ The tools, all bound to the task's sandbox:
   - passes the proxy settings as build arguments and as the services'
     environment.
 
-  The model sees the generated file and can adjust it.
+  The model sees the generated file in the tool result; it is rewritten on
+  every `compose_up`, so a change belongs in the repository's own compose
+  files or environment. Decisions (B2-2):
+  - `!reset` of `networks`, `ports`, `links`, `external_links` and
+    `mac_address`; `NO_PROXY` gets the service names appended (and
+    `localhost`, `127.0.0.1`); `NODE_USE_ENV_PROXY=1`,
+    `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false` in every service and
+    as build args.
+  - Up is `up -d --build --remove-orphans`, down `down --remove-orphans`
+    without `-v`, so named volumes survive. Both are bounded by the run's
+    remaining budget (a build may take longer than `exec`'s limit).
+  - Port conflicts come from `ports`, `expose`, `PORT`/`APP_PORT`/
+    `HTTP_PORT`/`SERVER_PORT`, well-known images' default ports, replicas
+    and reserved ports: the listening ports of other checkouts' stacks and
+    of dev servers the run waited for with `wait_for_port`, both within the
+    run. What the generator can't analyse (`include`, `extends` it can't
+    resolve, ranges) is reported as `unanalysed`.
+  - The ignore entry `/<override path>` goes into the checkout's
+    `.git/info/exclude` through a daemon command the agent runs before it
+    writes the file through the file API; the model never touches `.git`.
+  - `-f` turns Compose's automatic override file off, so the repo's own
+    `compose.override.y(a)ml` is passed explicitly; the project name is per
+    checkout (`<slug>-<hash8>`).
+
+- **Plan confirmation (Jakob, 2026-12-01):** `propose_plan` posts the plan
+  through `ask_user`'s suspend and resume with the buttons "Confirm plan"
+  and "Change it". A press of "Confirm plan", or a reply whose first
+  non-empty line without leading user mentions is `Confirm plan`
+  (case-insensitive), from the requester the resume admits, confirms;
+  anything else is feedback. `workspaces/<id>/plan.json` records who, when,
+  the run, the plan's hash and `button` or `reply`. The confirmation holds
+  for the thread (follow-ups, after a cancel). The sandbox tools are always
+  registered and refuse before any acquire or mutation until then. The Slack
+  adapter hands the agent a reply as typed (raw `<@U…>`), so the rule strips
+  those and the adapter's `@assistant`; an explicit mention that confirms a
+  pending plan answers it instead of starting a request.
+- **Broken Docker store (decision 89):** only a check that fails with
+  `store-suspect` or `image:<id>` resets; `ENOSPC` and `mount` are
+  reported, as the daemon itself doesn't reset for them either.
 
 - **Several repositories:** one sandbox per task holds several checkouts
   (`/workspace/<project-slug>`).
@@ -334,7 +375,8 @@ The tools, all bound to the task's sandbox:
   exists. That's accepted for now; Vault access for sandboxes is planned
   outside this project.
 - **Progress:** the existing run status line shows sandbox steps, for
-  example "starting a sandbox (up to 2 min)".
+  example "Starting the sandbox (up to 2 min)…" (shown at once, past the
+  line's 3 s interval).
 
 ### Publication (B3)
 
@@ -954,12 +996,25 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       serialized uploads, file calls and syncs) and the restored `exec` and
       `verify` with a remote executor. Proven at T1 against the daemon in
       process; T3 `sandbox` proves it on a real sandbox.
-- [ ] B2-2: the `exec`, `verify` and process tools on that session.
-- [ ] Compose and screenshot tools, the sandbox run budget and the status
-      line.
+- [x] B2-2: the sandbox tools on that session (`exec`, `verify`, the
+      process and port tools, Compose with the override generator,
+      `screenshot`, `record_video`, `provide_git_dependency`), the plan
+      confirmation gate (`propose_plan`), the broken-store rule, the sandbox
+      instructions, the run budget (80 / 3600 s) and the status line;
+      `CODING_MODE=sandbox` accepted with its prerequisites checked at
+      startup and by `config-check`; the lifecycle wiring (reconcile before
+      coding runs, the sweep every minute, a run's lease, the suspend after a
+      cancel, retention's close). Proven at T1 against the daemon in process
+      and the fake provider; T3 `sandbox` and T5 `coding-sandbox` (B2-4)
+      prove it on a real sandbox. Adaptations: a run holds the lifecycle lock
+      from its start when its thread's plan is confirmed, else from its first
+      sandbox step; each run re-checks that the thread's earlier checkouts
+      are still readable with the channel's current access (PR A's open
+      point); Compose commands are bounded by the run's budget, not by
+      `exec`'s limit.
 - [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
       `coding-sandbox`.
-- [ ] Web tools in coding runs (operator, 2026-11-30): web search in every
+- [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
       sandbox keeps only its egress allowlist. Whether runs that may publish

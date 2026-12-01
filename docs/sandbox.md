@@ -7,10 +7,11 @@ reaches the internet only through the [sandbox egress proxy](kubernetes-runtime.
 and holds no application credential. Its files live on a PersistentVolumeClaim, so
 a sandbox can be suspended (pod deleted, claim kept) and resumed warm.
 
-`CODING_MODE=sandbox` is not released yet: the agent still refuses it. The
-providers, the daemon and `admin-cli sandbox-check` exist so a deployment can
-prepare and prove the sandbox path before the agent uses it. The design and
-its status are in [the plan](../plans/k8s-coding-sandbox.md).
+With `CODING_MODE=sandbox` the agent develops in one sandbox per Slack
+thread, after the user confirmed its plan ([sandbox mode](#sandbox-mode)).
+`admin-cli sandbox-check` proves the sandbox path on its own. Publication
+(merge requests) is not released yet. The design and its status are in
+[the plan](../plans/k8s-coding-sandbox.md).
 
 ## The daemon
 
@@ -197,7 +198,7 @@ setting, never its value.
 | `SANDBOX_IDLE_TTL_SECONDS`      | `1800`        | A hot sandbox without a step for this long is suspended                                |
 | `SANDBOX_PARK_TTL_DAYS`         | `2`           | A suspended sandbox is closed after this long; at most `CODING_WORKSPACE_TTL_DAYS`     |
 | `SANDBOX_READY_TIMEOUT_SECONDS` | `300`         | Bound of every wait: a pod Ready and healthy, an object gone                           |
-| `SANDBOX_COMMAND_TIMEOUT_MS`    | `600000`      | Default timeout of one command                                                         |
+| `SANDBOX_COMMAND_TIMEOUT_MS`    | `600000`      | Limit of one `exec` command; `verify` and Compose are bounded by the run's budget      |
 | `SANDBOX_STATIC_URL`            | –             | `static` only: the daemon's URL                                                        |
 | `SANDBOX_STATIC_TOKEN`          | –             | `static` only: its token (or `SANDBOX_STATIC_TOKEN_FILE`)                              |
 | `SUPPORT_AGENT_INSTANCE`        | (required)    | The owner label value; reaps and limits act only on objects with exactly this owner    |
@@ -289,6 +290,97 @@ next tool result says what was lost: git-ignored setup files, the Docker
 state and the git dependencies a run provided. A resume, a Docker state
 reset and an old data root that could not be deleted are reported the same
 way.
+
+## Sandbox mode
+
+`CODING_MODE=sandbox` gives coding runs in channels with a ready GitLab
+assignment these tools, always all of them, so the tool list and the
+execution policy don't depend on a plan's state:
+
+| Tool                                                                      | What it does                                                                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                            | Posts the plan as a thread question with the buttons "Confirm plan" and "Change it", and waits                       |
+| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox |
+| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                     |
+| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                  |
+| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget             |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                      |
+| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                     |
+| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                     |
+| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access        |
+
+Web search is offered in every sandbox run whose model has it; web fetch only
+with a ready web-fetch assignment in the channel, as in answers.
+
+**Plan confirmation.** Until the thread's plan is confirmed, every tool that
+would start the sandbox or change anything refuses before any acquire or
+mutation and tells the model to call `propose_plan` and wait. A confirmation
+is a press of "Confirm plan", or a thread reply whose first non-empty line,
+without leading user mentions (`<@U…>`, `@assistant`) and surrounding
+whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
+…") are ignored. An explicit mention that says so (`@assistant Confirm plan`)
+answers the pending plan too. It must come from the requester the run's
+resume admits. Anything else, and "Change it", goes back to the model as
+feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
+the plan's hash and how (`button` or `reply`). The confirmation holds for the
+thread: follow-up runs, and runs after a cancel, use the sandbox without a
+new plan.
+
+**Lifecycle.** A run of a confirmed thread holds the workspace's lifecycle
+lock from its start (or, when confirmed during the run, from its first
+sandbox step) to its end, so no sweep suspends its sandbox meanwhile; at the
+end the sandbox stays hot and the idle sweep (every minute) suspends it after
+`SANDBOX_IDLE_TTL_SECONDS`. A user's cancel suspends it once the cancelled run
+has stopped. Close happens through the park TTL, the parked limit and
+workspace retention, which closes the sandbox (pod, then claim) before it
+deletes the workspace. A thread's checkouts carry edits across runs, so each
+run first checks that every recorded project is still readable with the
+channel's current GitLab access.
+
+**Tool results** start with what changed since the last step: a resume, a
+lost sandbox (what was lost), a Docker reset. The status line shows
+"Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.
+
+**A broken Docker store** (decision 89). When `exec`, `verify`,
+`compose_up` or a background process (as `process_logs` reads it) fails and
+its own output contains the content-store signature (`content digest … not
+found`, `parent snapshot … not found`, `failed to get reader from content
+store`), the agent checks the store (`POST /v1/docker/check`) before the next
+sandbox step. A check that fails with `store-suspect` or `image:<id>` leads
+to one `POST /v1/docker/reset` per run; the tool result then says that
+images, containers and build cache are gone (named volumes kept unless the
+report says otherwise) and setup must run again. A passing check, a second
+signature in the run, and a check that fails with `ENOSPC` or `mount` (which
+a reset doesn't repair) are only reported. The daemon's
+`dockerStoreSuspect` alone never triggers anything. A failed reset ends the
+daemon (`docker-reset-failed`); that step fails, and the next one resumes the
+sandbox on its volume.
+
+**Compose override.** `compose_up` reads the compose file (default: the
+directory's `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+`docker-compose.yml`, plus the repository's own override file, which `-f`
+would otherwise skip) from the working copy and writes
+`docker-compose.support-agent.yml` next to it, rewritten on every call. The
+agent first adds `/<path>` to the checkout's `.git/info/exclude` through the
+daemon, so the file is ignored by git, never mirrored and never published;
+the model never touches `.git`. The override sets host networking, maps the
+other services' names to 127.0.0.1, passes the proxy settings and
+`NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
+and resets `networks`, `ports`, `links`, `external_links` and `mac_address`
+(`!reset`). Each checkout's stack is its own Compose project; the ports of
+other checkouts' stacks and of dev servers the run waited for are reserved,
+and the result reports each service's port, conflicts and what wasn't
+analysed. Up is `up -d --build --remove-orphans`; down is
+`down --remove-orphans`, without `-v`, so named volumes survive.
+
+**Git dependencies** (decision 68). `provide_git_dependency` resolves the
+project through the channel's GitLab access (the same read policy as
+`clone_repository`), clones its default branch with full history through the
+agent's trusted Git transport, packs it as a `git bundle` and uploads it
+(`PUT /v1/git-deps/<host>/<path>`). The daemon rewrites only that
+repository's `.git` URLs to the local copy; every other repository on the
+host, including `<path>-client.git`, is still cloned over the network through
+the proxy. No credential reaches the sandbox.
 
 ## `admin-cli sandbox-check`
 
