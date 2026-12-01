@@ -59,15 +59,24 @@ the asking user's permissions.
 
 ## Verification
 
-- Deterministic, branch `feat/slack-message-search` on `1ff0b85`, Windows 11 with
+- Deterministic, branch `feat/slack-message-search` at `9e118cd` (on `main` `1ff0b85`), Windows 11 with
   T1 to T3 in a Linux container (`node:26.13.1-bookworm`):
   - T0: pass.
   - T1: pass except `coding-config` "explore with a read-only store", which
     also fails on `main` in a root container.
   - T2: pass.
   - T3 `application`: pass, 85 records.
-- Live: pending (T5 on the test instance; a mention in the productive test
-  channel after deployment that searches for an earlier report).
+  - T4 stub suite on the test instance: 7 of 8. `stub-cancel-control-stops-a-held-run`
+    failed with `expected_answer_fact_missing`, as it has on `main` since 2026-11-27.
+- Live, test instance in gateway mode, images from `9e118cd`:
+  - T5 `answer-continuity`: pass.
+  - Search on the test instance's Slack instance: readiness reports "message
+    search: scope granted", but a mention from the harness sender offered no
+    search. The sender posts with its app's bot token, and Slack attached no
+    `action_token` to that mention. So the harness cannot exercise search, and no
+    gateway scenario covers it.
+  - **Blocked:** a search from a person's mention. Check it after deployment
+    with one mention in the productive test channel.
 
 ## Rollout
 
