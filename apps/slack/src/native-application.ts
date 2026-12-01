@@ -38,6 +38,7 @@ import {
   type ThreadMessage,
 } from './reply-decider.js';
 import { flattenMessageContent } from './generated/slack-message-content.js';
+import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
@@ -50,16 +51,42 @@ function verdictDetail(
   return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
 }
 
-/** The reply as typed: raw `<@U…>` mentions, every line, nothing removed. */
-function replyText(request: { text: string; canonicalText: string }) {
-  return request.text ? flattenMessageContent({ text: request.text }) : request.canonicalText;
+/** A reply as controls and ordinary questions read it: display text, attribution removed. */
+function controlText(request: { text: string; canonicalText: string }) {
+  return withoutAttribution(
+    request.text ? flattenMessageContent({ text: request.text }) : request.canonicalText,
+  );
 }
 
-function controlText(request: { text: string; canonicalText: string }) {
-  return withoutAttribution(replyText(request));
+/**
+ * A reply to a pending plan as the agent's confirmation rule reads it:
+ * Slack's `event.text` exactly as delivered (raw `<@U…>` mentions, `&lt;`,
+ * `&gt;` and `&amp;` still escaped, every line, nothing trimmed or cut).
+ * That field is authoritative. Blocks and attachments are renderings an API
+ * sender can make say something else, and display flattening decodes
+ * entities (a typed `<@U…>` would become a mention), falls back to the
+ * blocks, and caps at 16 KiB with `[truncated]` on a new line, which can cut
+ * a condition off the first line (review B2-R3-01). So the reply goes whole
+ * or not at all: undefined for a message without text or longer than the
+ * resume accepts.
+ */
+function planReply(request: { text: string }): string | undefined {
+  const { text } = request;
+  return text.trim() && text.length <= MAX_RESUME_ANSWER_CHARS ? text : undefined;
+}
+
+const PLAN_REPLY_REFUSED = `Your reply did not reach the plan: a reply to it must be text of at most ${MAX_RESUME_ANSWER_CHARS.toLocaleString('en-US')} characters. To start, press Confirm plan or reply \`Confirm plan\`; to change the plan, reply with what to change.`;
+
+/** A reply to a pending plan that {@link planReply} cannot forward whole. */
+class PlanReplyRefusal extends Error {
+  constructor() {
+    super('plan reply not forwardable');
+  }
 }
 
 const RUN_ID = /^[a-f0-9-]{36}$/;
+
+type AcceptedRequest = Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'];
 
 type ThreadState = {
   runId: string;
@@ -503,24 +530,31 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               }
               const typed = controlText(decision.request);
               const control = REQUEST_CONTROL.test(typed);
+              const plan = current.questionTool === 'propose_plan';
               if (
                 current.requester &&
                 current.question &&
                 !control &&
-                typed &&
+                (typed || (plan && decision.request.text.trim())) &&
                 !event.files?.length
               )
-                return void (await answerQuestion(
-                  { ...current, question: current.question },
-                  // A plan question gets the reply as typed: the agent's
-                  // confirmation rule reads its first line, which control
-                  // normalization (attribution removal) could change.
-                  current.questionTool === 'propose_plan' ? replyText(decision.request) : typed,
-                  decision.request.rootTs,
-                  normalized,
-                  installation,
-                  'reply',
-                ));
+                // The agent's confirmation rule reads a plan reply as Slack
+                // delivered it (planReply), never the display text.
+                return void (await (plan
+                  ? answerPlan(
+                      { ...current, question: current.question },
+                      decision.request,
+                      normalized,
+                      installation,
+                    )
+                  : answerQuestion(
+                      { ...current, question: current.question },
+                      typed,
+                      decision.request.rootTs,
+                      normalized,
+                      installation,
+                      'reply',
+                    )));
               if (decideReply && current.autoReplies && current.delivered && !control) {
                 const verdict = await decideReply(
                   decision.request.canonicalText,
@@ -637,16 +671,36 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   }
 
   /**
+   * Answers a pending plan with the reply as Slack delivered it
+   * ({@link planReply}); the agent confirms only if its first line passes the
+   * rule, and takes anything else as feedback. A reply that cannot go whole
+   * is refused with a notice and resumes nothing.
+   */
+  async function answerPlan(
+    current: { runId: string; owner: string; requesterId: string; question: string },
+    request: AcceptedRequest,
+    event: MentionEvent,
+    installation: Installation,
+  ) {
+    const answer = planReply(request);
+    if (answer !== undefined)
+      return answerQuestion(current, answer, request.rootTs, event, installation, 'reply');
+    log.info(
+      `question answer refused reason=plan_reply_not_forwardable run_id=${current.runId} message_ts=${event.ts}`,
+    );
+    await refuse(installation, event.channel, request.userId, request.rootTs, PLAN_REPLY_REFUSED);
+    return false;
+  }
+
+  /**
    * The requester's explicit mention in a thread whose plan question is
    * pending answers that question, as a thread reply without the mention
-   * would: the agent confirms the plan only if the reply as typed passes the
-   * rule, and takes anything else as feedback, so the model revises the plan.
-   * False (a request as before) when no plan question of the requester
-   * waits, including while an `ask_user` question waits.
+   * would (answerPlan), so the model revises the plan on anything but a
+   * confirmation. False (a request as before) when no plan question of the
+   * requester waits, including while an `ask_user` question waits.
    */
   async function answerPendingPlan(
-    request: Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'],
-    answer: string,
+    request: AcceptedRequest,
     event: MentionEvent,
     installation: Installation,
   ): Promise<boolean> {
@@ -658,14 +712,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
     if (!current.requester || !current.question || current.questionTool !== 'propose_plan')
       return false;
-    await answerQuestion(
-      { ...current, question: current.question },
-      answer,
-      request.rootTs,
-      event,
-      installation,
-      'reply',
-    );
+    await answerPlan({ ...current, question: current.question }, request, event, installation);
     return true;
   }
 
@@ -798,13 +845,16 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
-  async function refuse(installation: Installation, channel: string, user: string, rootTs: string) {
-    await postEphemeral(installation.slack, {
-      channel,
-      user,
-      thread_ts: rootTs,
-      text: 'Request refused or unavailable. Continue, cancel, and status are available for active threads. No automatic replay.',
-    }).catch(() => log.warn('native refusal notice unconfirmed; no automatic resend'));
+  async function refuse(
+    installation: Installation,
+    channel: string,
+    user: string,
+    rootTs: string,
+    text = 'Request refused or unavailable. Continue, cancel, and status are available for active threads. No automatic replay.',
+  ) {
+    await postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(() =>
+      log.warn('native refusal notice unconfirmed; no automatic resend'),
+    );
   }
 
   async function intake(
@@ -827,10 +877,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const command = controlText(decision.request)
       .replace(new RegExp(`<@${installation.identity.botUserId}>`, 'g'), '')
       .trim();
-    // A plan question is answered with the reply as typed: the agent's rule
-    // removes only leading mentions, and `command` drops the bot's mention
-    // anywhere (`Confirm plan <@bot>` must not confirm).
-    const reply = replyText(decision.request);
+    // A plan question is answered with planReply's text, never `command`:
+    // that is display text and drops the bot's mention anywhere
+    // (`Confirm plan <@bot>` must not confirm).
     try {
       if (!newThread && REQUEST_CONTROL.test(command)) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
@@ -852,16 +901,18 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             suspended?: { toolCallId: string; tool?: 'propose_plan' };
           };
           if (!inspected.suspended) throw new Error('no native question awaits an answer');
-          // A plan question is decided on the reply as typed, never on the
-          // text after `continue` (`continue Confirm plan` is feedback), and
-          // answered as the replier this control admitted: the agent's
-          // resume authorization decides whether they may confirm.
+          // A plan question is decided on the reply as Slack delivered it,
+          // never on the text after `continue` (`continue Confirm plan` is
+          // feedback), and answered as the replier this control admitted: the
+          // agent's resume authorization decides whether they may confirm.
           const plan = inspected.suspended.tool === 'propose_plan';
+          const reply = plan ? planReply(decision.request) : answer;
+          if (reply === undefined) throw new PlanReplyRefusal();
           await adapter.resume({
             ...who,
             ...(plan ? { actor: decision.request.userId } : {}),
             toolCallId: inspected.suspended.toolCallId,
-            answer: plan ? reply : answer,
+            answer: reply,
             via: 'reply',
           });
         }
@@ -874,9 +925,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         !newThread &&
         // Only a reply in a thread can answer its question.
         decision.request.messageTs !== decision.request.rootTs &&
-        command &&
+        // A mention-only reply is a reply too: on a pending plan it is feedback.
+        (command || decision.request.text.trim()) &&
         !event.files?.length &&
-        (await answerPendingPlan(decision.request, reply, event, installation))
+        (await answerPendingPlan(decision.request, event, installation))
       ) {
         return;
       } else {
@@ -913,7 +965,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       }
       // Ephemeral refusal is outside durable result delivery. It never claims
       // acceptance or retries a model/tool/send. Contents carry no raw errors.
-      await refuse(installation, event.channel, decision.request.userId, decision.request.rootTs);
+      await refuse(
+        installation,
+        event.channel,
+        decision.request.userId,
+        decision.request.rootTs,
+        error instanceof PlanReplyRefusal ? PLAN_REPLY_REFUSED : undefined,
+      );
     }
   }
 }

@@ -2,7 +2,8 @@
  * The plan confirmation of sandbox mode (decision of 2026-12-01): a press of
  * the "Confirm plan" button, or a thread reply that says so. Only the agent
  * (`propose_plan`'s resume) decides: the Slack adapter forwards every reply
- * to a pending plan as typed.
+ * to a pending plan exactly as Slack delivered its text (`event.text`: raw
+ * `<@U…>` mentions, entities escaped, nothing trimmed or cut), or not at all.
  */
 
 /** The confirming choice: the button's label and value, and the reply phrase. */

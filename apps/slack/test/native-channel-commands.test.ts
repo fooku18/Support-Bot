@@ -835,9 +835,9 @@ const planCases = (
 
 /**
  * Plan confirmation from the adapter to the agent's resume: with a plan
- * question pending, the adapter decides on the reply as typed and forwards
- * it unchanged, and the agent's rule (the generated mirror of its matcher)
- * reads the forwarded answer the same way.
+ * question pending, every route forwards Slack's `event.text` unchanged (or
+ * nothing), and the agent's rule reads the forwarded answer as it would read
+ * that text.
  */
 describe('plan confirmation from the Slack reply to the resume', () => {
   async function planPending() {
@@ -1001,15 +1001,106 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   });
 
   it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
-    const { post, resumes, started } = await planPending();
+    const { post, resumes, started, calls } = await planPending();
     await post(text);
     // A plain reply, an explicit mention and a `continue` control alike
     // answer the plan, confirming or not, and start nothing; the agent decides.
     expect(resumes()).toHaveLength(1);
     expect(started()).toHaveLength(0);
-    // As typed; Slack's message flattening trims only the outer whitespace.
-    expect(resumes()[0]!.answer).toBe(text.trim());
+    // Only the `continue` route inspects the suspended tool.
+    expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
+    // Exactly Slack's text: not decoded, trimmed or cut (review B2-R3-01).
+    expect(resumes()[0]!.answer).toBe(text);
     expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
+  });
+
+  /** Two characters past the 16 KiB display cap, well inside the resume's 10,000 characters. */
+  const wide = '\u3000'.repeat(5500);
+
+  it("decides a plan reply on Slack's text, not the 16 KiB display text: `Confirm plan`, wide spaces past the cap and a condition stay feedback on every route", async () => {
+    // Review B2-R3-01: the display cap cut the condition off the first line
+    // and put `[truncated]` on a line of its own.
+    const texts = [
+      `Confirm plan${wide}, but use yarn`,
+      `<@UBOT> Confirm plan${wide}, but use yarn`,
+      `<@UBOT> continue Confirm plan${wide}, but use yarn`,
+    ];
+    for (const text of texts) {
+      expect(Buffer.byteLength(text)).toBeGreaterThan(16 * 1024);
+      expect(text.length).toBeLessThanOrEqual(10_000);
+    }
+    const { post, resumes, started, postEphemeral } = await planPending();
+    for (const text of texts) await post(text);
+    expect(resumes().map((r) => r.answer)).toEqual(texts);
+    for (const resumed of resumes()) expect(isPlanConfirmation(resumed.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('never forwards a plan reply longer than the resume accepts, even one whose first line confirms: a notice on every route, no resume, no request', async () => {
+    const long = 'ü'.repeat(12_000);
+    const { post, resumes, started, postEphemeral } = await planPending();
+    // Plain reply, explicit mention, `continue` control.
+    for (const text of [
+      `Confirm plan\n${long}`,
+      `<@UBOT> Confirm plan\n${long}`,
+      `<@UBOT> continue please\n${long}`,
+    ])
+      await post(text);
+    // One character over the bound, too.
+    await post(`Confirm plan\n${'x'.repeat(10_000 - 'Confirm plan\n'.length + 1)}`);
+    expect(resumes()).toEqual([]);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).toHaveBeenCalledTimes(4);
+    for (const [notice] of postEphemeral.mock.calls)
+      expect(notice).toMatchObject({
+        user: 'U1',
+        thread_ts: '1792940000.000001',
+        text: expect.stringContaining('at most 10,000 characters'),
+      });
+    // At the bound the reply goes whole, and its first line decides.
+    const atBound = `Confirm plan\n${'x'.repeat(10_000 - 'Confirm plan\n'.length)}`;
+    await post(atBound);
+    expect(resumes().map((r) => r.answer)).toEqual([atBound]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(true);
+  });
+
+  it("reads a plan reply from Slack's text alone: the blocks never decide, and a reply without text is refused, never confirmed", async () => {
+    const richText = (...elements: unknown[]) => [
+      { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] },
+    ];
+    const confirmBlocks = richText({ type: 'text', text: 'Confirm plan' });
+    const { send, resumes, started, postEphemeral } = await planPending();
+    const reply = { type: 'message', ...thread };
+    // Text and blocks disagree: the text decides, either way round.
+    await send('Confirm plan, but use yarn', { ...reply, blocks: confirmBlocks });
+    await send('Confirm plan', {
+      ...reply,
+      blocks: richText({ type: 'text', text: 'Confirm plan, but use yarn' }),
+    });
+    expect(resumes().map((r) => r.answer)).toEqual(['Confirm plan, but use yarn', 'Confirm plan']);
+    expect(resumes().map((r) => isPlanConfirmation(r.answer))).toEqual([false, true]);
+    // No text: the blocks' `Confirm plan` (a plain reply, an explicit mention) confirms nothing.
+    await send('', { ...reply, blocks: confirmBlocks });
+    await send('', {
+      ...thread,
+      blocks: richText({ type: 'user', user_id: 'UBOT' }, { type: 'text', text: ' Confirm plan' }),
+    });
+    expect(resumes()).toHaveLength(2);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers a pending plan with a mention-only reply as feedback; with no plan pending it starts a request as before', async () => {
+    const t = await planPending();
+    await t.post('<@UBOT>');
+    expect(t.resumes()).toEqual([expect.objectContaining({ answer: '<@UBOT>', via: 'reply' })]);
+    expect(isPlanConfirmation(t.resumes()[0]!.answer)).toBe(false);
+    expect(t.started()).toHaveLength(0);
+    pendingQuestion(t, { requester: true });
+    await t.post('<@UBOT>');
+    expect(t.resumes()).toHaveLength(1);
+    expect(t.started()).toHaveLength(1);
   });
 });
 

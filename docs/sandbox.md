@@ -344,9 +344,14 @@ whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
 …") are ignored. While the plan waits, the requester's explicit mention
 answers it like a plain reply and starts no request: `@assistant Confirm
 plan` confirms, and `@assistant Confirm plan, but use yarn` or
-`@assistant please use pnpm` is feedback. The adapter forwards every reply
-to the plan as typed and the agent decides, so `Confirm plan @assistant` (a
-trailing mention) does not confirm. While an ordinary `ask_user` question
+`@assistant please use pnpm` is feedback, and so is a mention-only reply.
+The adapter forwards every reply to the plan exactly as Slack delivered its
+`text` and the agent decides, so `Confirm plan @assistant` (a trailing
+mention) does not confirm. That field is authoritative: the display text
+the model reads elsewhere decodes entities, falls back to blocks and is cut
+at 16 KiB, and blocks or attachments never decide. A reply without text, or
+longer than the resume's 10,000 characters, is never cut: it reaches nothing
+and the requester gets a notice. While an ordinary `ask_user` question
 waits, an explicit mention starts a request as in the other modes. A `continue` control on a pending plan
 forwards the reply as typed too, so `@assistant continue Confirm plan` is
 feedback, and answers as the participant who sent it, never in the

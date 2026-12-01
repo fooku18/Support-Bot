@@ -11,7 +11,7 @@ import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
-import { buildTaskKey } from '../contracts/protocol.js';
+import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
@@ -801,7 +801,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       toolCallId.length > 256 ||
       typeof answer !== 'string' ||
       !answer.trim() ||
-      answer.length > 10000
+      answer.length > MAX_RESUME_ANSWER_CHARS
     )
       fail('invalid_resume');
     const current = await authorize(r, 'task.steer');

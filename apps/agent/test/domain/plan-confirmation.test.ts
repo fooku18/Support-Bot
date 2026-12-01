@@ -1,8 +1,8 @@
 /**
  * The plan confirmation rule (decision of 2026-12-01) on the text as it
  * reaches the agent's resume: for a plan question the Slack adapter forwards
- * a thread reply or an explicit mention as typed (raw `<@U…>` mentions, every
- * line), and quoted thread text names the bot `@assistant`. The button's
+ * a thread reply or an explicit mention as Slack delivered it (raw `<@U…>`
+ * mentions, entities escaped, every * line), and quoted thread text names the bot `@assistant`. The button's
  * value is the label itself.
  */
 import { readFileSync } from 'node:fs';

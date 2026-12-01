@@ -376,7 +376,18 @@ The tools, all bound to the task's sandbox:
   needs a mirror of the rule. Only a plan
   question routes so: the thread state names `propose_plan` as the pending
   question's tool, and with an `ask_user` question pending the same mention
-  starts a request as before (review B2-R1-08). A `continue` control on a
+  starts a request as before (review B2-R1-08). "As typed" means Slack's
+  `event.text` exactly as delivered on every route (plain reply, explicit
+  mention, `continue`), never the display flattening: that decodes `&lt;`
+  (a typed `<@U…>` would become a mention), falls back to the blocks, and
+  caps at 16 KiB with `[truncated]` on a new line, which cut a condition off
+  a first line padded with wide spaces (review B2-R3-01). `text` is
+  authoritative because the composer derives the blocks from it and an API
+  sender can make them differ; the blocks never decide. A plan reply goes
+  whole or not at all: one without text or over the resume's 10,000
+  characters (`MAX_RESUME_ANSWER_CHARS`, shared from the protocol) is
+  refused with a notice. A mention-only reply on a pending plan is feedback
+  too. A `continue` control on a
   pending plan resumes it with the reply as typed, not the text after
   `continue`, so `continue Confirm plan` is feedback; it resumes as the
   replier the control admitted, never as the requester in a participant's
