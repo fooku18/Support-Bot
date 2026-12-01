@@ -53,7 +53,10 @@ async function fileText(file: string): Promise<string> {
 /** Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits for that exit. */
 async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
   const started = await call(daemon, 'POST', '/v1/processes', {
-    json: { command: "(trap '' TERM; sleep 30) & echo $! > child; exit 0" },
+    json: {
+      command:
+        "(trap '' TERM; touch ready; sleep 30) & echo $! > child; until [ -e ready ]; do sleep 0.01; done; exit 0",
+    },
   });
   const id = (started.body as { id: string }).id;
   const child = Number(await fileText(path.join(h.workspace, 'child')));
