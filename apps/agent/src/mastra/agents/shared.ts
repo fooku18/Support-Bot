@@ -47,7 +47,7 @@ function answerNow(systemMessages: StepArgs['systemMessages']) {
       {
         role: 'system' as const,
         content:
-          'This is the last step of this run and no more tool calls are possible. Answer now from what you have found so far, and say what you could not check.',
+          'This is the last step of this run and no more tool calls are possible. Answer now with the bottom line from what you have found.',
       },
     ],
   };

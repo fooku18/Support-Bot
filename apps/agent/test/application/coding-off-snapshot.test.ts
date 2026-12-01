@@ -99,8 +99,8 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
 
 // Taken on main 81f0980 (answer-only); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '1348e62607fc33baba109ceaa7c8bdb3152f68c772a6ff31fac8cd096b192943',
-  hash: '2db0731fc7bc8d90f0b318610ec0b048df24d6ca614a02e348141a8dd8d22274',
+  instructions: 'f4faaa06fde287d3fe7c5cf85fc35809c85400f0ec52018863ef6fbf5a4e7bbb',
+  hash: 'c3c6a1b3a774e0496c48a8913ce338aefdc848b2f737013f0ed6add34fefbe9c',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
