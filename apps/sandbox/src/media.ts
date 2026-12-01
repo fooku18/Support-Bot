@@ -7,6 +7,7 @@ import type { Logger } from './log.js';
 import {
   SANDBOX_MEDIA_MAX_BYTES,
   SANDBOX_VIDEO_MAX_BYTES,
+  type RemoveMediaResult,
   type ScreenshotResult,
   type VideoResult,
 } from './protocol.js';
@@ -23,7 +24,8 @@ const CONTENT_TYPES = { png: 'image/png', mp4: 'video/mp4' } as const;
  * The media directory `/workspace/.media` (README "Media"): screenshots and
  * videos the daemon wrote, under generated names. It belongs to the daemon
  * (root, 0755 in the image), so a command can't put a link or anything else
- * there; the daemon only ever adds files and never empties it.
+ * there; the daemon only adds files, and only `DELETE /v1/media` (the
+ * `static` provider's close) empties it.
  */
 export class Media {
   constructor(
@@ -149,6 +151,17 @@ export class Media {
         else fail(stderr.trim() || `exit ${exitCode ?? signal}`);
       });
     });
+  }
+
+  /** `DELETE /v1/media`: everything in the directory goes; counts the screenshots and videos. */
+  removeAll(): RemoveMediaResult {
+    let removed = 0;
+    for (const entry of fs.readdirSync(this.deps.dir, { withFileTypes: true })) {
+      if (MEDIA_NAME_RE.test(entry.name)) removed += 1;
+      fs.rmSync(path.join(this.deps.dir, entry.name), { recursive: true, force: true });
+    }
+    this.deps.log('media-removed', { removed });
+    return { removed };
   }
 
   /** `GET /v1/media/<name>`: one stored file (never through a link, bounded). */

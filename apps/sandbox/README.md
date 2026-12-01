@@ -36,6 +36,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors, name}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks; the PNG is kept in `.media` as `name`) |
 | `POST /v1/video`                    | NDJSON; `{url, seconds, width?, height?}` → `{name, bytes, durationMs, consoleErrors}`: a Playwright recording converted to H.264 MP4 in `.media` (below)                                |
 | `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
+| `DELETE /v1/media`                  | `{removed}`: empties `.media`, counting the screenshots and videos (the `static` provider's close)                                                                                       |
 | `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
 | `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
 | `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
@@ -46,6 +47,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `POST /v1/files/copy`               | NDJSON; `{from, to, overwrite?, recursive?}` → `{}`                                                                                                                                      |
 | `POST /v1/files/grep`               | NDJSON; `{pattern, path, caseSensitive?, includeHidden?, maxCountPerFile?, maxTotalMatches?, contextLines?, skipDirectoryNames?}` → `{files, incomplete, scanned}`                       |
 | `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                                                                   |
+| `DELETE /v1/git-deps`               | NDJSON; result `{removed}`: every provided repository and its URL rewrites go (the `static` provider's close)                                                                            |
 | `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset                                                           |
 | `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                                                                         |
 | `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any                                                 |
@@ -75,7 +77,7 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 | `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
 | `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`) |
 | `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
-| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, never emptied                        |
+| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, emptied only by `DELETE /v1/media`   |
 | `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
 
 A slug is one plain name component of at most 255 characters (letters,
@@ -263,8 +265,9 @@ most 256 KiB, never splitting a UTF-8 character.
 keeps its PNG) and video (`POST /v1/video`) under a generated name
 (`screenshot-<UTC time>-<8 hex>.png`, `video-<UTC time>-<8 hex>.mp4`), until
 B3 attaches them to a merge request. The daemon creates it on start (a link
-or file in its place is replaced, the directory is never emptied, so it
-survives a resume) and owns it (root, 0755 in the image): commands can't add
+or file in its place is replaced, the directory is kept, so it survives a
+resume; only `DELETE /v1/media`, the `static` provider's close, empties it)
+and owns it (root, 0755 in the image): commands can't add
 anything there, so no link can be planted, and `GET /v1/media/<name>`
 answers only such a generated name, opened with `O_NOFOLLOW`, at most 32 MiB
 (`SANDBOX_MEDIA_MAX_BYTES`). Each file is staged and then hard-linked in, so
@@ -286,7 +289,11 @@ and dependency) maps exactly `git@<host>:<path>.git`,
 `ssh://git@<host>/<path>.git` and `https://<host>/<path>.git` to it and marks it
 a `safe.directory`. Git matches prefixes, so a sibling such as
 `<path>-client.git` is untouched, and only a repository literally named
-`<path>.git…` is captured, which then fails loudly.
+`<path>.git…` is captured, which then fails loudly. `DELETE /v1/git-deps`
+(the `static` provider's close) first rewrites `gitconfig` without any
+rewrite, so no URL resolves to a local copy any more, then removes
+everything else in `.git-deps` (a link is removed, never followed) and
+counts the repositories it removed. It and the provides run one at a time.
 
 ## Docker
 

@@ -136,6 +136,61 @@ describe('git dependencies', () => {
     expect(leftovers).toEqual(['lib.git']);
   });
 
+  it('DELETE /v1/git-deps removes every repository and its rewrites, never what a link points to', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const put = (route: string, name: string) =>
+      call(daemon, 'PUT', route, {
+        raw: bundle(h.root, name, `${name}\n`),
+        type: GIT_BUNDLE_MEDIA_TYPE,
+      });
+    expect(
+      finalLine(await put('/v1/git-deps/gitlab.example.com/group/api', 'api')).result,
+    ).toBeDefined();
+    expect(
+      finalLine(await put('/v1/git-deps/git.example.org/team/sub/lib', 'lib')).result,
+    ).toBeDefined();
+    const deps = path.join(h.workspace, '.git-deps');
+    // What a command left there goes too; a link goes, never its target.
+    const outside = path.join(h.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n');
+    fs.symlinkSync(outside, path.join(deps, 'evil.example.com'));
+    fs.mkdirSync(path.join(deps, 'stray', 'deeper'), { recursive: true });
+    const getUrl = 'git ls-remote --get-url git@gitlab.example.com:group/api.git';
+    expect((await run(daemon, { command: getUrl })).output.trim()).toBe(
+      path.join(deps, 'gitlab.example.com', 'group', 'api.git'),
+    );
+
+    const reply = await call(daemon, 'DELETE', '/v1/git-deps');
+    expect(reply.status).toBe(200);
+    expect(finalLine(reply)).toEqual({ result: { removed: 2 } });
+    expect(fs.readdirSync(deps)).toEqual(['gitconfig']);
+    expect(fs.readFileSync(path.join(deps, 'gitconfig'), 'utf8')).not.toMatch(
+      /\[url|insteadOf|\[safe/,
+    );
+    expect(fs.readdirSync(outside)).toEqual(['keep.txt']);
+    // The URL is the network's again.
+    expect((await run(daemon, { command: getUrl })).output.trim()).toBe(
+      'git@gitlab.example.com:group/api.git',
+    );
+    expect(h.lines).toContainEqual({ event: 'git-deps-removed', repositories: 2 });
+
+    // Nothing left: nothing removed. A dependency can be provided again.
+    expect(finalLine(await call(daemon, 'DELETE', '/v1/git-deps'))).toEqual({
+      result: { removed: 0 },
+    });
+    expect(
+      finalLine(await put('/v1/git-deps/gitlab.example.com/group/api', 'again')).result,
+    ).toBeDefined();
+    const clone = await run(daemon, {
+      command:
+        'git clone --quiet https://gitlab.example.com/group/api.git api && cat api/README.md',
+      cwd: '.tmp',
+    });
+    expect(clone.output).toBe('again\n');
+  });
+
   it('refuse traversal, links and bad bundles', async () => {
     const h = harness();
     const daemon = await h.start();

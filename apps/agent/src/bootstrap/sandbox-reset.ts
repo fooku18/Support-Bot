@@ -2,9 +2,10 @@
  * `node dist/native/sandbox-reset.mjs`, run inside the agent container of
  * the Compose test instance: empties the `static` sandbox
  * (`StaticSandboxProvider.reset`: every process, every container but the
- * sentinel, unused named volumes and networks, every checkout; images and
- * the build cache stay). The live runner runs it before each sandbox
- * scenario, so a scenario never sees an earlier one's work. It reads the
+ * sentinel, unused named volumes and networks, every checkout, every
+ * provided git dependency and the media; images and the build cache stay).
+ * The live runner runs it before each sandbox scenario, so a scenario never
+ * sees an earlier one's work. It reads the
  * same `SANDBOX_*` settings as the agent, refuses every provider but
  * `static`, and prints one JSON line with the counts, never the token.
  * Exit 0 on success, 1 when the reset failed, 2 on a refused configuration.

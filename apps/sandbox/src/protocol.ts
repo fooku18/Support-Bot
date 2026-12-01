@@ -4,8 +4,9 @@
  * workspace and the sandbox tools). Protocol 1 was PR B1; protocol 2 (PR B2)
  * adds the file API on the checkouts (`/v1/files/…`), the media directory
  * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
- * for the `static` provider `DELETE /v1/processes` and
- * `DELETE /v1/checkouts/<slug>`.
+ * for the `static` provider `DELETE /v1/processes`,
+ * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
+ * `DELETE /v1/media`.
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -140,6 +141,17 @@ export interface GitDependencyResult {
 }
 
 /**
+ * `DELETE /v1/git-deps` (NDJSON result): removes every provided repository
+ * and whatever else is in `/workspace/.git-deps` (links removed, never
+ * followed), after rewriting `gitconfig` without any rewrite, so their URLs
+ * no longer resolve to a local copy. `removed` counts the repositories.
+ * The `static` provider's close, like `DELETE /v1/checkouts/<slug>`.
+ */
+export interface RemoveGitDependenciesResult {
+  removed: number;
+}
+
+/**
  * `POST /v1/processes`: starts a command; `exec` is a process with a timeout.
  * Refused with 503 `docker-reset` while a Docker data-root reset is in
  * flight and 503 `stopping` during the shutdown.
@@ -253,12 +265,21 @@ export interface VideoResult {
 /**
  * The media directory `/workspace/.media` holds what the screenshot and the
  * video wrote, under generated names (`screenshot-<UTC time>-<hex>.png`,
- * `video-<UTC time>-<hex>.mp4`); it survives a resume and the daemon never
- * empties it. `GET /v1/media/<name>` answers one file's bytes (`image/png`
- * or `video/mp4`), at most `SANDBOX_MEDIA_MAX_BYTES`; 400
+ * `video-<UTC time>-<hex>.mp4`); it survives a resume and only
+ * `DELETE /v1/media` empties it. `GET /v1/media/<name>` answers one file's
+ * bytes (`image/png` or `video/mp4`), at most `SANDBOX_MEDIA_MAX_BYTES`; 400
  * `invalid-media-name` for anything but such a name, 404 `no-such-media`.
  */
 export const SANDBOX_MEDIA_MAX_BYTES = 32 * 1024 ** 2;
+
+/**
+ * `DELETE /v1/media`: empties the media directory (the `static` provider's
+ * close; nothing else ever empties it). `removed` counts the screenshots
+ * and videos.
+ */
+export interface RemoveMediaResult {
+  removed: number;
+}
 
 /**
  * `POST /v1/docker/check` (NDJSON result): positive-evidence integrity check

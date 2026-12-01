@@ -3,9 +3,11 @@
  * fake dockerd and Docker CLI): suspend stops every process and every
  * container but the sentinel and keeps the volume, so the next acquire
  * resumes with the checkout as it was; close and the live runner's reset
- * also remove those containers, unused volumes and networks and every
- * checkout.
+ * also remove those containers, unused volumes and networks, every
+ * checkout, every provided git dependency with its URL rewrites, and the
+ * media.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,7 +98,13 @@ describe('static provider lifecycle', () => {
     const f = await fixture();
     await f.provider.acquire(WS1);
     await f.provider.suspend(WS1);
-    expect(await f.provider.reset()).toEqual({ processes: 0, containers: 1, checkouts: 1 });
+    expect(await f.provider.reset()).toEqual({
+      processes: 0,
+      containers: 1,
+      checkouts: 1,
+      gitDependencies: 0,
+      media: 0,
+    });
     expect(f.containers()).toEqual({ [SENTINEL_CONTAINER]: true });
     expect((await f.client.workspace()).checkouts).toEqual({});
     expect(fs.existsSync(path.join(f.h.workspace, 'group__app'))).toBe(false);
@@ -108,10 +116,62 @@ describe('static provider lifecycle', () => {
     await f.client.startProcess({ command: 'sleep 30' });
     await f.provider.close(WS1);
     expect(f.logs.at(-1)).toBe(
-      `static sandbox closed workspace=${WS1.slice(0, 16)} processes=1 containers=0 checkouts=0`,
+      `static sandbox closed workspace=${WS1.slice(0, 16)} processes=1 containers=0 checkouts=0 gitDependencies=0 media=0`,
     );
     // Images stay as a cache.
     expect(f.h.engine().images.some((image) => image.tags.includes('app:1'))).toBe(true);
+  });
+
+  it("reset removes the provided git dependencies and the media: the next scenario can't clone an earlier one's dependency", async () => {
+    const f = await fixture();
+    // A one-commit repository as a git bundle, provided as an earlier scenario would.
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'static-dep-'));
+    dirs.push(source);
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: source,
+        env: {
+          PATH: process.env.PATH ?? '',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_AUTHOR_NAME: 'test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      });
+    git('init', '--quiet', '--initial-branch=main');
+    fs.writeFileSync(path.join(source, 'README.md'), 'the dependency\n');
+    git('add', 'README.md');
+    git('commit', '--quiet', '-m', 'initial');
+    const bundle = path.join(source, 'dep.bundle');
+    git('bundle', 'create', bundle, '--all');
+    await f.client.provideGitDependency('git.example.org', 'group/dep', bundle);
+    const shot = await f.client.screenshot({ url: 'http://localhost:3000/' });
+    // Only local clones are allowed: an unrewritten URL fails at once, never reaching a network.
+    const clone = (dir: string) =>
+      f.client.exec({
+        command: `git clone --quiet https://git.example.org/group/dep.git ${dir} && cat ${dir}/README.md`,
+        cwd: '.tmp',
+        env: { GIT_ALLOW_PROTOCOL: 'file' },
+        timeoutMs: 30_000,
+      });
+    const first = await clone('first');
+    expect([first.exitCode, first.output]).toEqual([0, 'the dependency\n']);
+
+    expect(await f.provider.reset()).toEqual({
+      processes: 1,
+      containers: 1,
+      checkouts: 1,
+      gitDependencies: 1,
+      media: 1,
+    });
+    const second = await clone('second');
+    expect(second.exitCode).not.toBe(0);
+    expect(second.output).toMatch(/transport 'https' not allowed/);
+    expect(fs.readdirSync(path.join(f.h.workspace, '.git-deps'))).toEqual(['gitconfig']);
+    expect(fs.readdirSync(path.join(f.h.workspace, '.media'))).toEqual([]);
+    await expect(f.client.media(shot.name)).rejects.toMatchObject({ status: 404 });
   });
 
   it('a daemon that does not answer fails the suspend (a cancel then only logs it)', async () => {
@@ -150,7 +210,7 @@ describe('sandbox-reset.mjs', () => {
     const o = io();
     expect(await runSandboxReset(env(f.client.endpoint), o.io)).toBe(0);
     expect(o.out.map((line) => JSON.parse(line) as unknown)).toEqual([
-      { reset: true, processes: 1, containers: 1, checkouts: 1 },
+      { reset: true, processes: 1, containers: 1, checkouts: 1, gitDependencies: 0, media: 0 },
     ]);
     expect([...o.out, ...o.err].join('\n')).not.toContain(TOKEN);
     expect((await f.client.workspace()).checkouts).toEqual({});

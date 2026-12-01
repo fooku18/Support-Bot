@@ -12,9 +12,11 @@
  *   skips the upload. That acquire reports `resumed` for every workspace
  *   that held the sandbox before the suspend.
  * - **close** (and `reset`, between test scenarios) also removes those
- *   containers, unused named volumes and networks and every checkout; images
+ *   containers, unused named volumes and networks, every checkout, every
+ *   provided git dependency with its URL rewrites, and the media; images
  *   and the build cache stay as a cache. A closed workspace's next step
- *   uploads its checkouts from the mirror again.
+ *   uploads its checkouts from the mirror again, and a scenario never clones
+ *   an earlier scenario's dependency or sees its screenshots.
  * - Retention never closes it: one old thread must not wipe the sandbox of
  *   the thread that runs now. There is no idle sweep; a cancel suspends.
  */
@@ -45,6 +47,8 @@ export interface StaticResetReport {
   processes: number;
   containers: number;
   checkouts: number;
+  gitDependencies: number;
+  media: number;
 }
 
 /** Bound of the Docker commands of a suspend or a reset. */
@@ -182,7 +186,7 @@ export class StaticSandboxProvider implements SandboxProvider {
   async close(workspaceId: string): Promise<void> {
     const report = await this.reset();
     this.options.log.info(
-      `static sandbox closed workspace=${workspaceId.slice(0, 16)} processes=${report.processes} containers=${report.containers} checkouts=${report.checkouts}`,
+      `static sandbox closed workspace=${workspaceId.slice(0, 16)} processes=${report.processes} containers=${report.containers} checkouts=${report.checkouts} gitDependencies=${report.gitDependencies} media=${report.media}`,
     );
   }
 
@@ -199,9 +203,11 @@ export class StaticSandboxProvider implements SandboxProvider {
     let checkouts = 0;
     for (const slug of Object.keys((await daemon.workspace(signal)).checkouts))
       if (await daemon.removeCheckout(slug, signal)) checkouts += 1;
+    const gitDependencies = await daemon.removeGitDependencies(signal);
+    const media = await daemon.removeMedia(signal);
     this.holders.clear();
     this.suspended.clear();
-    return { processes, containers, checkouts };
+    return { processes, containers, checkouts, gitDependencies, media };
   }
 
   async reconcile(): Promise<void> {}

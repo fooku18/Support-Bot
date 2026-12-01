@@ -261,8 +261,11 @@ T3) has no pod or claim, and every thread shares its one sandbox:
   acquire resumes and its digest compare uploads nothing.
 - **Close** (and `sandbox-reset.mjs`, which the live runner runs before each
   sandbox scenario) also removes those containers, unused named volumes and
-  networks and every checkout (`DELETE /v1/checkouts/<slug>`). Images and
-  the build cache stay as a cache.
+  networks, every checkout (`DELETE /v1/checkouts/<slug>`), every provided
+  git dependency with its URL rewrites (`DELETE /v1/git-deps`) and the
+  media (`DELETE /v1/media`), so a scenario never clones an earlier
+  scenario's dependency without providing it. Images and the build cache
+  stay as a cache.
 - Retention never closes it: an old thread must not empty the sandbox of the
   thread that runs now.
 

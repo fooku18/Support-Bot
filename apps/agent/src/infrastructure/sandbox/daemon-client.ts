@@ -51,6 +51,8 @@ import {
   type PortStatus,
   type ProcessStatus,
   type RemoveCheckoutResult,
+  type RemoveGitDependenciesResult,
+  type RemoveMediaResult,
   type RemoveRequest,
   type ScreenshotRequest,
   type ScreenshotResult,
@@ -422,6 +424,26 @@ export class DaemonClient {
     const { removed } = await this.ndjson<RemoveCheckoutResult>({
       method: 'DELETE',
       path: `v1/checkouts/${encodeURIComponent(slug)}`,
+      signal,
+    });
+    return removed;
+  }
+
+  /** Removes every provided git dependency and its URL rewrites (the `static` provider's close). */
+  async removeGitDependencies(signal?: AbortSignal): Promise<number> {
+    const { removed } = await this.ndjson<RemoveGitDependenciesResult>({
+      method: 'DELETE',
+      path: 'v1/git-deps',
+      signal,
+    });
+    return removed;
+  }
+
+  /** Empties the media directory (the `static` provider's close). */
+  async removeMedia(signal?: AbortSignal): Promise<number> {
+    const { removed } = await this.json<RemoveMediaResult>({
+      method: 'DELETE',
+      path: 'v1/media',
       signal,
     });
     return removed;

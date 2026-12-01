@@ -7,7 +7,11 @@ import type { Git } from './git.js';
 import { ownNewDirectory, writeNewFile, type RunAs } from './identity.js';
 import type { Layout } from './layout.js';
 import type { Logger } from './log.js';
-import { SANDBOX_GIT_BUNDLE_MAX_BYTES, type GitDependencyResult } from './protocol.js';
+import {
+  SANDBOX_GIT_BUNDLE_MAX_BYTES,
+  type GitDependencyResult,
+  type RemoveGitDependenciesResult,
+} from './protocol.js';
 
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const HOST_RE = new RegExp(`^${LABEL}(?:\\.${LABEL})*$`);
@@ -63,7 +67,16 @@ function spellings(dep: Dependency): string[] {
  * local repository instead of reaching another one.
  */
 export class GitDependencies {
+  /** Provides and the removal run one after the other: a removal never meets a clone. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly deps: { layout: Layout; runAs: RunAs; git: Git; log: Logger }) {}
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
 
   private repository(dep: Dependency): string {
     return path.join(this.deps.layout.gitDeps, dep.host, `${dep.path}.git`);
@@ -95,13 +108,12 @@ export class GitDependencies {
       .sort((a, b) => `${a.host}/${a.path}`.localeCompare(`${b.host}/${b.path}`));
   }
 
-  /** Rewrites `gitconfig` from the provided repositories (on start and after each one). */
-  regenerate(): void {
+  /** Rewrites `gitconfig` from the provided repositories (on start and after each change). */
+  regenerate(deps: Dependency[] = this.list()): void {
     const lines = [
       '# Written by the sandbox daemon from the repositories in this directory.',
-      '# It is rewritten on every daemon start and every provided dependency.',
+      '# It is rewritten on every daemon start and every provided or removed dependency.',
     ];
-    const deps = this.list();
     for (const dep of deps) {
       lines.push(`[url "${this.repository(dep)}"]`);
       for (const url of spellings(dep)) lines.push(`\tinsteadOf = ${url}`);
@@ -133,7 +145,36 @@ export class GitDependencies {
     return current;
   }
 
-  async provide(dep: Dependency, body: AsyncIterable<Uint8Array>): Promise<GitDependencyResult> {
+  /**
+   * `DELETE /v1/git-deps`: first a `gitconfig` without any rewrite, so no URL
+   * resolves to a local copy any more, then everything else in the
+   * directory goes (`rm` removes a link, never what it points to).
+   */
+  removeAll(): Promise<RemoveGitDependenciesResult> {
+    return this.serial(async () => {
+      const { gitDeps, gitConfig } = this.deps.layout;
+      const removed = this.list().length;
+      this.regenerate([]);
+      // Names as bytes, as in `realDirectory`: a name that isn't UTF-8 still goes.
+      const prefix = Buffer.from(`${gitDeps}/`);
+      const keep = path.basename(gitConfig);
+      for (const name of fs.readdirSync(gitDeps, { encoding: 'buffer' })) {
+        if (name.toString('latin1') === keep) continue;
+        await fs.promises.rm(Buffer.concat([prefix, name]), { recursive: true, force: true });
+      }
+      this.deps.log('git-deps-removed', { repositories: removed });
+      return { removed };
+    });
+  }
+
+  provide(dep: Dependency, body: AsyncIterable<Uint8Array>): Promise<GitDependencyResult> {
+    return this.serial(() => this.place(dep, body));
+  }
+
+  private async place(
+    dep: Dependency,
+    body: AsyncIterable<Uint8Array>,
+  ): Promise<GitDependencyResult> {
     const { layout, git } = this.deps;
     const bundle = path.join(layout.staging, `bundle-${randomBytes(8).toString('hex')}`);
     const handle = await fs.promises.open(bundle, 'wx', 0o644);

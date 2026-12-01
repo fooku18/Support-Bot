@@ -575,7 +575,8 @@ The `static` provider shares one sandbox between all threads: a cancel
 suspends it (every process and container but the sentinel stops; the volume
 stays), and there is no idle sweep. Before each sandbox scenario the driver
 empties it (`sandbox-reset.mjs` in the agent's container: processes,
-containers, unused volumes and networks, checkouts; images stay as a cache)
+containers, unused volumes and networks, checkouts, provided git
+dependencies, media; images stay as a cache)
 and records the counts as `sandboxReset`. A failed reset is BLOCKED
 (`sandbox_reset_failed`).
 

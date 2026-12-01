@@ -63,6 +63,33 @@ describe('the media directory', () => {
     });
   });
 
+  it('is emptied by DELETE /v1/media, which counts the screenshots and videos', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const shot = finalLine(
+      await call(daemon, 'POST', '/v1/screenshot', { json: { url: 'http://localhost:3000/' } }),
+    ).result as ScreenshotResult;
+    const video = finalLine(
+      await call(daemon, 'POST', '/v1/video', {
+        json: { url: 'http://localhost:3000/', seconds: 1 },
+      }),
+    ).result as VideoResult;
+    const mediaDir = path.join(h.workspace, '.media');
+    expect(fs.readdirSync(mediaDir).sort()).toEqual([shot.name, video.name].sort());
+    // A staged leftover goes too, uncounted; a link goes, never its target.
+    fs.writeFileSync(path.join(mediaDir, '.staged-0123456789abcdef'), '');
+    const outside = path.join(h.root, 'secret.png');
+    fs.writeFileSync(outside, 'secret');
+    fs.symlinkSync(outside, path.join(mediaDir, 'screenshot-20260101T000000Z-0badc0de.png'));
+    const reply = await call(daemon, 'DELETE', '/v1/media');
+    expect([reply.status, reply.body]).toEqual([200, { removed: 3 }]);
+    expect(fs.readdirSync(mediaDir)).toEqual([]);
+    expect(fs.readFileSync(outside, 'utf8')).toBe('secret');
+    expect(fs.lstatSync(mediaDir).mode & 0o777).toBe(0o755);
+    expect((await media(daemon, shot.name)).status).toBe(404);
+    expect((await call(daemon, 'DELETE', '/v1/media')).body).toEqual({ removed: 0 });
+  });
+
   it('refuses anything but a stored media name, and never follows a link', async () => {
     const h = harness();
     const daemon = await h.start();

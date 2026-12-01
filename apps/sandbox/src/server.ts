@@ -233,7 +233,7 @@ export function fileRoutes(deps: {
 
 /**
  * The screenshot, the video and the media directory (protocol 2's media
- * copy and `POST /v1/video`). Exported for the agent's fake daemon.
+ * copy, `POST /v1/video` and `DELETE /v1/media`). Exported for the agent's fake daemon.
  */
 export function mediaRoutes(deps: {
   browser: Browser;
@@ -258,6 +258,11 @@ export function mediaRoutes(deps: {
         const job = validateVideo(await readJson(req));
         await ndjson(res, interval, log, () => media.video(browser, job));
       },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/media$/,
+      handle: json(200, () => media.removeAll()),
     },
     {
       method: 'GET',
@@ -401,6 +406,13 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
         const dep = validateDependency(params[0] ?? '', params[1] ?? '');
         requireMediaType(req, GIT_BUNDLE_MEDIA_TYPE);
         await ndjson(res, interval, log, () => deps.gitDeps.provide(dep, detachedBody(req)));
+      },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/git-deps$/,
+      handle: async ({ res }) => {
+        await ndjson(res, interval, log, () => deps.gitDeps.removeAll());
       },
     },
   ];

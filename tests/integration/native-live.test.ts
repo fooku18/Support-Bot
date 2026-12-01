@@ -2951,7 +2951,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       sandboxReset: () => {
         order.push('reset');
         if (resetFails) throw new LiveError('sandbox_reset_failed', true);
-        return { processes: 2, containers: 1, checkouts: 1 };
+        return { processes: 2, containers: 1, checkouts: 1, gitDependencies: 1, media: 2 };
       },
       runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
         order.push('steps');
@@ -2965,7 +2965,13 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         runOne({ root: s.root, file: sandboxScenario, values, deps }),
       );
       expect(order, JSON.stringify(ran.report)).toEqual(['reset', 'steps']);
-      expect(ran.report.sandboxReset).toEqual({ processes: 2, containers: 1, checkouts: 1 });
+      expect(ran.report.sandboxReset).toEqual({
+        processes: 2,
+        containers: 1,
+        checkouts: 1,
+        gitDependencies: 1,
+        media: 2,
+      });
       // A failed reset blocks before any step.
       order.length = 0;
       resetFails = true;
@@ -3387,9 +3393,11 @@ describe('sandbox scenarios', () => {
     expect(
       sandboxReset(
         d,
-        ok('progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3}\n'),
+        ok(
+          'progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5}\n',
+        ),
       ),
-    ).toEqual({ processes: 1, containers: 2, checkouts: 3 });
+    ).toEqual({ processes: 1, containers: 2, checkouts: 3, gitDependencies: 4, media: 5 });
     expect(calls[0]).toEqual([
       'exec',
       '-T',
@@ -3397,7 +3405,13 @@ describe('sandbox scenarios', () => {
       'node',
       '/app/apps/agent/dist/native/sandbox-reset.mjs',
     ]);
-    for (const out of ['', 'not json', '{"reset":false}', '{"reset":true,"processes":"1"}'])
+    for (const out of [
+      '',
+      'not json',
+      '{"reset":false}',
+      '{"reset":true,"processes":"1"}',
+      '{"reset":true,"processes":1,"containers":2,"checkouts":3}',
+    ])
       expect(() => sandboxReset(d, ok(out))).toThrow('sandbox_reset_failed');
     expect(() =>
       sandboxReset(d, () => {
