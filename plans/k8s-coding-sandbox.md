@@ -975,6 +975,36 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     test instance has no web runtime.
   - Both failures shared with `main` are tracked separately from this
     plan.
+- **PR B1, deterministic (head `8dacb22`):** T0–T2 (local and CI); T3
+  `application` and `tools` in CI; the sandbox image contract test (with
+  the template's `/tmp` mount) 20/20 under runc locally and 20/20 under
+  runc and gVisor in the publish workflow (run 46605239469), which
+  published both images with the same revision label. At `9158782`, the
+  previous head (`8dacb22` changes only the daemon's `.tmp` emptying), also
+  T3 `discovery`, `settings`, `backup`, `telemetry` and `runtime-image.sh`.
+- **PR B1, pre-merge staging check (`8dacb22`):** pass. Egress sandbox mode
+  admits every allowlist category with verified TLS and refuses the rest;
+  `admin-cli sandbox-check` passes steps 1–7 with matching agent and
+  sandbox revisions (Ready 135.1 s, about 86 s of it a new gVisor node;
+  resume 18.5 s); pod and claim gone afterwards.
+  The first check at `41e701b` failed steps 6 and 6a because the daemon
+  re-created the claim's `.tmp`, which the template mounts at `/tmp`;
+  fixed by emptying it in place (`9158782` passed the re-check: Ready
+  110.9 s, resume 20.6 s). Review round 6 then found that emptying in
+  place kept a mode a command had set and skipped names that aren't valid
+  UTF-8; both fixed in `8dacb22`.
+- **PR B1, live (Compose test instance, images of `41e701b`):**
+  - T4 stub suite: all scenarios pass except `cancel` (shared with `main`).
+  - T5: `answer-continuity`, `coding-explore`, `gitlab-discovery` and
+    `web-search` pass; `service-tools` fails as on `main`. `web-fetch`
+    fails: the page reader reaches the Gemini API, but the answer carries
+    no successful URL retrieval. The reader is not B1 code; the operator
+    accepted the failure for B1, and the reader is investigated separately
+    on `main`.
+  - The `/tmp` fixes after T4/T5 (`3855f84`, `9158782`, `8dacb22`) touch
+    only the sandbox daemon, its tests and its image test; no stack image
+    changed, so T4/T5 were not repeated.
+- **PR B1, review:** seven rounds (Astra); round 7 approved `8dacb22`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1013,3 +1043,7 @@ through T5 and after merge, by switching them on in a test channel.
       "Publication store (B3)" row and the deployment's evidence before D5
       assumed the old path and must be re-planned as a migration. B1 does
       not touch the database.
+- [ ] **B2 (minor follow-ups from the B1 review):** the upload rollback
+      also checks `.git`'s device and inode; the Docker CLI runner flushes
+      its UTF-8 decoders at the end; the `.tmp` mode test restores the
+      directory's write permission in a `finally`.
