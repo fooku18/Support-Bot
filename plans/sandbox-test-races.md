@@ -20,7 +20,9 @@ Scope: the tests and their fakes. No daemon code changes.
 
 - **leaveChild:** the leader `(trap '' TERM; sleep 30) & …; exit 0` exits right after the fork. When the runner is
   busy, the daemon's TERM to the group reaches the subshell before it runs `trap '' TERM`, and the child dies early.
-  The leader now waits for a `ready` file that the child writes after installing its trap.
+  The child now writes its own pid (`$BASHPID`) after installing its trap, and the leader exits only once that pid
+  file exists (`stubbornChild`). The "stubborn" case of the leftover test had the same race; it could not fail, but
+  under load it passed without reaching the KILL it covers, so it uses the same command.
 - **Fake dockerd:** `save()` rewrote `fake-engine.json` in place, so `engine()` in the test could read it empty
   mid-write. It now writes a temp file and renames it, which is atomic on the same file system.
 - Left as is: "a sentinel that keeps failing is retried with a growing, bounded backoff …" can time out (10 s) under
@@ -28,7 +30,7 @@ Scope: the tests and their fakes. No daemon code changes.
 
 ## Work
 
-- [x] Handshake in `leaveChild` (`apps/sandbox/test/processes.test.ts`)
+- [x] Handshake in `leaveChild` and the stubborn leftover case (`apps/sandbox/test/processes.test.ts`)
 - [x] Atomic `save()` in `apps/sandbox/test/fakes/dockerd.mjs`
 
 ## Verification
