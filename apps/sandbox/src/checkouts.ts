@@ -20,7 +20,7 @@ import { EntryReader, TooLarge, UnreadablePath, type Observation } from './entri
 import { RequestError } from './errors.js';
 import { absentError, lstatIfPresent, Pacer } from './files.js';
 import { writeChunk, type Git } from './git.js';
-import { ownPath, type RunAs } from './identity.js';
+import { ownNewDirectory, ownPath, type RunAs } from './identity.js';
 import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
 import {
@@ -289,7 +289,7 @@ export class Checkouts {
     if (dir === null) {
       dir = path.join(this.deps.layout.root, slug);
       fs.mkdirSync(dir, { mode: 0o755 });
-      ownPath(dir, runAs);
+      ownNewDirectory(dir, runAs);
     }
     const { dev, ino } = fs.lstatSync(dir);
     const root: CheckoutRoot = { dir, dev, ino };
@@ -493,7 +493,7 @@ export class Checkouts {
       if (stat?.isDirectory() === true) continue;
       if (stat !== null) fs.rmSync(current, { force: true });
       fs.mkdirSync(current, { mode: 0o755 });
-      ownPath(current, this.deps.runAs);
+      ownNewDirectory(current, this.deps.runAs);
     }
   }
 

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { RequestError } from './errors.js';
 import { lstatIfPresent, readdirIfPresent } from './files.js';
 import type { Git } from './git.js';
-import { ownPath, type RunAs } from './identity.js';
+import { ownNewDirectory, writeNewFile, type RunAs } from './identity.js';
 import type { Layout } from './layout.js';
 import type { Logger } from './log.js';
 import { SANDBOX_GIT_BUNDLE_MAX_BYTES, type GitDependencyResult } from './protocol.js';
@@ -111,10 +111,8 @@ export class GitDependencies {
       for (const dep of deps) lines.push(`\tdirectory = ${this.repository(dep)}`);
     }
     const { gitConfig, gitDeps } = this.deps.layout;
-    // A fresh name with O_EXCL: never written through a link a command planted.
     const temp = path.join(gitDeps, `.gitconfig-${randomBytes(6).toString('hex')}`);
-    fs.writeFileSync(temp, `${lines.join('\n')}\n`, { mode: 0o644, flag: 'wx' });
-    ownPath(temp, this.deps.runAs);
+    writeNewFile(temp, `${lines.join('\n')}\n`, 0o644, this.deps.runAs);
     fs.renameSync(temp, gitConfig);
     this.deps.log('git-deps-config', { repositories: deps.length });
   }
@@ -127,7 +125,7 @@ export class GitDependencies {
       const stat = lstatIfPresent(current);
       if (stat === null) {
         fs.mkdirSync(current, { mode: 0o755 });
-        ownPath(current, this.deps.runAs);
+        ownNewDirectory(current, this.deps.runAs);
       } else if (!stat.isDirectory()) {
         throw new RequestError(409, 'unsafe-destination', 'a link or file is in the way');
       }

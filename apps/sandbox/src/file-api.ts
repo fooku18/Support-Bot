@@ -37,6 +37,8 @@ const DIR_FLAGS = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
 const READ_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK;
 /** A new temporary file: created here, never through a link. */
 const TEMP_FLAGS = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW;
+/** Linux's `O_PATH` (x86-64 and arm64), which `fs.constants` doesn't export. */
+const O_PATH = 0o10000000;
 const CHUNK = 1024 * 1024;
 
 /** A grep stops by itself after `soft` ms and its worker is ended after `hard` ms. */
@@ -248,22 +250,47 @@ export class WorkspaceFiles {
     }
   }
 
-  /** Creates `name` below `dir` (an existing one is fine), owned by the command account. */
+  /**
+   * Creates `name` below `dir` (an existing one is fine), owned by the
+   * command account. A command may replace the new name before its mode and
+   * owner are set, so they are set through a descriptor of what is there,
+   * opened like every walked directory: a link or a file in its place is
+   * refused, never followed.
+   */
   private makeDirectory(dir: Dir, name: string, mode: number): void {
-    const target = dir.child(name);
     try {
-      fs.mkdirSync(target, { mode });
+      fs.mkdirSync(dir.child(name), { mode });
     } catch (err) {
       if (code(err) === 'EEXIST') return;
       throw mapped(err, dir.childRel(name));
     }
-    fs.chmodSync(target, mode);
-    this.own(target);
+    const made = this.openChild(dir, name);
+    try {
+      fs.fchmodSync(made.fd, mode);
+      const { runAs } = this.deps;
+      if (runAs !== null) fs.fchownSync(made.fd, runAs.uid, runAs.gid);
+    } finally {
+      made.close();
+    }
   }
 
-  private own(target: string): void {
+  /**
+   * Hands the link `name` below `dir`, just made, to the command account
+   * through an `O_PATH` descriptor of the link itself: whatever a command
+   * put in its place (a hard link to another file) is refused.
+   */
+  private ownLink(dir: Dir, name: string): void {
     const { runAs } = this.deps;
-    if (runAs !== null) fs.lchownSync(target, runAs.uid, runAs.gid);
+    if (runAs === null) return;
+    const where = dir.childRel(name);
+    const fd = fsCall(where, () => fs.openSync(dir.child(name), O_PATH | O_NOFOLLOW));
+    try {
+      if (!fs.fstatSync(fd).isSymbolicLink()) throw refused(`${where} changed while it was copied`);
+      // The descriptor's /proc entry leads to the link itself, never to its target.
+      fs.chownSync(`/proc/self/fd/${fd}`, runAs.uid, runAs.gid);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   /** The parent directory of a path that will be changed, and its last name. */
@@ -840,7 +867,7 @@ export class WorkspaceFiles {
         }
         const text = fs.readlinkSync(from.child(name));
         fsCall(to.childRel(name), () => fs.symlinkSync(text, to.child(name)));
-        this.own(to.child(name));
+        this.ownLink(to, name);
       } else if (stat.isDirectory()) {
         const existing = lstatOrNull(to, name);
         if (existing !== null && !existing.isDirectory()) {

@@ -367,6 +367,90 @@ describe('the file API: links', () => {
     expect(errorCode(reply)).toBe('refused');
     expect(fs.readdirSync(outside)).toEqual([]);
   });
+
+  it.each([
+    ['mkdir', (daemon: Daemon) => post(daemon, 'mkdir', { path: 'demo/new' })],
+    ['a write with parents', (daemon: Daemon) => write(daemon, 'demo/new/file.txt', 'x')],
+    [
+      'a recursive copy',
+      (daemon: Daemon) => post(daemon, 'copy', { from: 'demo/a', to: 'demo/new', recursive: true }),
+    ],
+  ])(
+    'refuses %s whose new directory becomes a link before its mode and owner are set',
+    async (_what, request) => {
+      const { h, daemon, checkout } = await withCheckout({ 'a/keep.txt': 'keep\n' });
+      const outside = path.join(h.root, 'outside');
+      fs.mkdirSync(outside);
+      fs.chmodSync(outside, 0o700);
+      const before = fs.statSync(outside);
+      const mkdir = fs.mkdirSync;
+      let swapped = false;
+      // A command swaps the daemon's new directory for a link right after it is made.
+      vi.spyOn(fs, 'mkdirSync').mockImplementation(((target, options) => {
+        const made = mkdir(target, options);
+        if (!swapped && String(target).endsWith('/new')) {
+          swapped = true;
+          fs.renameSync(path.join(checkout, 'new'), path.join(h.root, 'moved-new'));
+          fs.symlinkSync(outside, path.join(checkout, 'new'));
+        }
+        return made;
+      }) as typeof fs.mkdirSync);
+      const reply = await request(daemon);
+      vi.restoreAllMocks();
+      expect(swapped).toBe(true);
+      expect(errorCode(reply)).toBe('refused');
+      const after = fs.statSync(outside);
+      expect([after.mode & 0o7777, after.uid, after.gid]).toEqual([
+        before.mode & 0o7777,
+        before.uid,
+        before.gid,
+      ]);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    },
+  );
+
+  it('hands a copied link to the command account, never what replaced it', async () => {
+    const self = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+    const h = harness();
+    const daemon = await h.start({ runAs: self });
+    const source = path.join(h.root, 'source');
+    writeTree(source, { 'a/keep.txt': 'keep\n', 'a/link': { link: 'keep.txt' } });
+    expect(finalLine(await upload(daemon, 'demo', source)).result).toBeDefined();
+    const checkout = path.join(h.workspace, 'demo');
+    expect(
+      finalLine(await post(daemon, 'copy', { from: 'demo/a', to: 'demo/b', recursive: true })),
+    ).toEqual({ result: {} });
+    expect(fs.lstatSync(path.join(checkout, 'b/link')).isSymbolicLink()).toBe(true);
+
+    const secret = path.join(h.root, 'secret.txt');
+    fs.writeFileSync(secret, 'secret\n');
+    const secretIno = fs.statSync(secret).ino;
+    // The inode every chown by name reaches (a chown follows /proc/self/fd/N to the link itself).
+    const owned: number[] = [];
+    for (const name of ['chownSync', 'lchownSync'] as const) {
+      const original = fs[name];
+      vi.spyOn(fs, name).mockImplementation(((target, uid, gid) => {
+        owned.push(fs.lstatSync(target).ino);
+        original(target, uid, gid);
+      }) as typeof original);
+    }
+    const symlink = fs.symlinkSync;
+    let swapped = false;
+    // A command swaps the new link for a hard link to another file right after it is made.
+    vi.spyOn(fs, 'symlinkSync').mockImplementation(((text, target, type) => {
+      symlink(text, target, type);
+      if (!swapped && String(target).endsWith('/link')) {
+        swapped = true;
+        fs.unlinkSync(path.join(checkout, 'c/link'));
+        fs.linkSync(secret, path.join(checkout, 'c/link'));
+      }
+    }) as typeof fs.symlinkSync);
+    const reply = await post(daemon, 'copy', { from: 'demo/a', to: 'demo/c', recursive: true });
+    vi.restoreAllMocks();
+    expect(swapped).toBe(true);
+    expect(errorCode(reply)).toBe('refused');
+    expect(owned).not.toContain(secretIno);
+  });
 });
 
 describe('the file API: directories', () => {

@@ -206,7 +206,11 @@ with `O_EXCL | O_NOFOLLOW`) in the target's directory, owned by uid 1000
 (the command account, like an uploaded checkout), renamed over the target
 (or hard-linked when `overwrite=0`, so a file that appears meanwhile is
 `exists`). A new file is 0644, a replaced one keeps its permission bits, a
-created directory is 0755 and uid 1000. `expectedMtimeMs` (whole
+created directory is 0755 and uid 1000. A new directory's mode and owner
+are set through a descriptor opened like every walked directory, and a
+copied link is handed to uid 1000 through an `O_PATH` descriptor of the
+link itself: a link or other file a command puts in the new name's place
+meanwhile is `refused`, never changed. `expectedMtimeMs` (whole
 milliseconds, as `FileInfo.mtimeMs`) refuses a changed file with `stale`.
 An append writes the old content plus the new one the same way.
 
