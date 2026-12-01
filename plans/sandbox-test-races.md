@@ -38,11 +38,14 @@ Scope: the tests and their fakes. No daemon code changes.
 - Reproduction, `processes.test.ts` and `sentinel.test.ts` 12 times in the Linux container with every CPU busy
   (`while :; do :; done` per core):
   - on `main` `4e56247`: 8 of 12 runs failed, 7 of them in the two leader-exit tests (setup check, line 65);
-  - with this change: 0 leader-exit failures and 0 JSON parse errors in 12 runs. The only failures (4) are the backoff
-    test above, which also failed under the same stress on `main`.
+  - with the first fix (`34db0fb`): 0 leader-exit failures and 0 JSON parse errors in 12 runs. The only failures (4)
+    are the backoff test above, which also failed under the same stress on `main`;
+  - with `3d01ea7` (pid handshake, stubborn case): again 0 leader-exit failures, 6 backoff timeouts.
 - The JSON race did not show in the stressed runs, before or after. The fix rests on the CI stack trace and on the
   fake's in-place write.
-- Deterministic: T0 to T2 on this branch (see the pull request).
+- Deterministic, on `392394c`: `typecheck:all`, `eslint`, `knip` and `prettier --check` pass; T1/T2 with
+  `scripts/test.ps1` (lumi) pass on `34db0fb` (admin 161, agent 982, egress 61, model-stub 19, slack 227, root 159);
+  `npm run test -w apps/sandbox` in the Linux container: 11 of 11 files, 133 tests pass.
 - Live: does not apply (tests only).
 
 ## Rollout
