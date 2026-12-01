@@ -217,9 +217,10 @@ settings it was accepted with. Authorization changes apply immediately.
 
 - **Settings** are the channel's model, prompt, channel memory instructions and
   tool assignment, plus the deployment's limits and versions. Admission stores
-  their hash as the run's execution policy. Execution records the model key it
-  runs with (`model:<key>` in `actions`); the answer footer names that model,
-  not the channel's current one.
+  their hash as the run's execution policy. Execution records the model key and
+  effort it runs with (`model:<key>` or `model:<key>:<effort>` in `actions`);
+  the answer footer names that model and effort, not the channel's current ones,
+  for example `✅ Done · Claude Opus 5.5 High`.
 - **Before execution starts**, a changed hash refuses the run. The admitted
   request still returns its handle, presentation posts the failure notice, and
   the agent logs `native run refused run_id=… reason=execution_policy_changed_start_fresh`.

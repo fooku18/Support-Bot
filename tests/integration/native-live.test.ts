@@ -1494,6 +1494,7 @@ function fakeWorld(
         enabled: settings.enabled,
         model: settings.model,
         effectiveModel: effective(),
+        effectiveLabel: effective(),
         keys: Object.keys(models),
         prompt: settings.prompt,
         fingerprint: `fp-${adminCalls.length}`,
@@ -1608,7 +1609,7 @@ function fakeWorld(
           { type: 'markdown', text: shown },
           {
             type: 'context',
-            elements: [{ type: 'mrkdwn', text: `✅ Done · Model: *${effective()}*` }],
+            elements: [{ type: 'mrkdwn', text: `✅ Done · *${effective()}*` }],
           },
         ],
         metadata: {
@@ -1791,7 +1792,7 @@ describe('stub-suite steps', () => {
       'prompt Original channel prompt.',
     ]);
     const answers = report.attempts.map((x) => x.answer as { footer?: string } | undefined);
-    expect(answers[2]?.footer).toContain('Model: *deep*');
+    expect(answers[2]?.footer).toContain('· *deep*');
     expect(report.attempts[1]).toMatchObject({ state: 'passed', refused: {} });
     expect(report.channelSettings).toMatchObject({ original, restored: true });
     expect(await world.admin.settings()).toMatchObject({
@@ -1916,7 +1917,7 @@ describe('stub-suite steps', () => {
     });
     expect(report.attempts[0]!.answer).toMatchObject({
       file: { fileId: 'F0ANSWER', sha256: hash(longText(16000)) },
-      footer: '✅ Done · Model: *fast*',
+      footer: '✅ Done · *fast*',
       long: { previewChars: expect.any(Number) },
     });
     expect(report.attempts[0]!.answer).not.toHaveProperty('preview');
@@ -2982,7 +2983,7 @@ describe('step correlation and the idle wait', () => {
     // Step 3 is its own run, admitted for its own message, and on the changed model.
     expect(a[2]!.runId).not.toBe(a[0]!.runId);
     expect(new Set(a.map((x) => x.runId).filter(Boolean)).size).toBe(4);
-    expect((a[2]!.answer as { footer: string }).footer).toContain('Model: *deep*');
+    expect((a[2]!.answer as { footer: string }).footer).toContain('· *deep*');
     expect(a.some((x) => 'beforeRunId' in x)).toBe(false);
   });
 

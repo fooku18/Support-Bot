@@ -132,7 +132,7 @@ async function setup(
         rootTs,
         requesterUserId: 'U1',
         text: split.preview,
-        footer: '✅ Done · Model: *fixture*',
+        footer: '✅ Done · *fixture*',
         answerFile: split.file,
         authority: { runId: 'run-1', actor: 'U1', owner: 'owner-1' },
         ...changes,

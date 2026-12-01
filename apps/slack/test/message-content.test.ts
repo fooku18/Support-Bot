@@ -275,7 +275,7 @@ describe('flattenOwnAnswer', () => {
       },
       {
         type: 'context',
-        elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *sonnet*' }],
+        elements: [{ type: 'mrkdwn', text: '✅ Done · *sonnet*' }],
       },
       { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: '👍' } }] },
     ],
