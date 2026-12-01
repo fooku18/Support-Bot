@@ -144,6 +144,22 @@ describe('POST /v1/video', () => {
     expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
   });
 
+  it('cuts the page load and never encodes more than the requested seconds', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    // The fake's page under /slow took 7 s to load, more than the 2 s requested.
+    const reply = await video(daemon, { url: 'http://localhost:3000/slow', seconds: 2 });
+    const result = finalLine(reply).result as VideoResult;
+    expect(result.durationMs).toBe(2000);
+    const args = fs.readFileSync(path.join(h.record, 'ffmpeg-args'), 'utf8').trim().split('\n');
+    const input = args.indexOf('-i');
+    // Output options (after the input): the cut is exact, and the MP4 stops after 2 s.
+    expect(args.slice(input + 2, input + 6)).toEqual(['-ss', '7.000', '-t', '2']);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({ event: 'video-saved', durationMs: 2000, loadMs: 7000 }),
+    );
+  });
+
   it(`fails above ${SANDBOX_VIDEO_MAX_BYTES} bytes, or when ffmpeg fails, and leaves no file`, async () => {
     const h = harness();
     const daemon = await h.start();

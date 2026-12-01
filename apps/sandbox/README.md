@@ -275,10 +275,12 @@ a name never shows a partial file. The file API refuses `.media`. A video
 opens the URL in headless Chromium with Playwright's `recordVideo` (viewport
 and video size `width` × `height`, default 1280 × 800), waits `seconds`
 (1–30, `SANDBOX_VIDEO_MAX_SECONDS`) after the page loaded, closes the page
-and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -c:v
-libx264 -preset veryfast -pix_fmt yuv420p -vf scale=trunc(iw/2)*2:trunc(ih/2)*2
--movflags +faststart -an` (an MP4 that browsers and GitLab play inline;
-bounded at 180 s). An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
+and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -ss
+<load time> -t <seconds> -c:v libx264 -preset veryfast -pix_fmt yuv420p -vf
+scale=trunc(iw/2)*2:trunc(ih/2)*2 -movflags +faststart -an` (an MP4 that
+browsers and GitLab play inline; bounded at 180 s). The recording starts
+with the page, before the navigation: `-ss` cuts the load and `-t` bounds
+the MP4 to `seconds`, however long the page took to load. An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
 `too-large` and a failed conversion with `video-failed`; neither leaves a
 file, and the staging directory goes in every case. A screenshot's PNG over
 32 MiB fails with `too-large`.

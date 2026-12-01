@@ -144,7 +144,7 @@ export async function checkCluster(options: {
                 webm,
                 Buffer.concat([MP4_HEAD, Buffer.alloc(Math.max(0, size - MP4_HEAD.length))]),
               );
-              return { webm, durationMs: job.seconds * 1000 + 150, consoleErrors: [] };
+              return { webm, loadMs: 150, consoleErrors: [] };
             },
           }),
         });

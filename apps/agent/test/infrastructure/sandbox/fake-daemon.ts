@@ -44,7 +44,7 @@ const fakeBrowser = (calls: string[]): Browser => ({
     calls.push(`video ${job.url}`);
     const webm = path.join(dir, 'page.webm');
     fs.writeFileSync(webm, `mp4 of ${job.url} for ${job.seconds} s`);
-    return { webm, durationMs: job.seconds * 1000, consoleErrors: [] };
+    return { webm, loadMs: 500, consoleErrors: [] };
   },
 });
 

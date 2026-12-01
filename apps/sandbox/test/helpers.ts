@@ -121,7 +121,9 @@ export const fakeBrowser: Browser = {
         ? Buffer.alloc(SANDBOX_VIDEO_MAX_BYTES + 1)
         : `webm of ${job.url} for ${job.seconds} s`,
     );
-    return { webm, durationMs: job.seconds * 1000, consoleErrors: ['an error'] };
+    // A page under `/slow` took 7 s to load; any other 1.25 s.
+    const loadMs = job.url.includes('/slow') ? 7000 : 1250;
+    return { webm, loadMs, consoleErrors: ['an error'] };
   },
 };
 

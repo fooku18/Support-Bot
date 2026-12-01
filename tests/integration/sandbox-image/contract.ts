@@ -431,8 +431,9 @@ const ANIMATED_PAGE =
   '<html><body style="margin:0;background:#fff"><div id="box" style="position:absolute;width:80px;height:80px;background:#c33"></div>' +
   '<script>let x = 0; setInterval(() => { x = (x + 9) % 560; box.style.left = x + "px"; }, 40);</script></body></html>';
 
-const SERVER_SCRIPT = (port: number, body: string) =>
-  `require('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.end(${JSON.stringify(body)}); })` +
+/** A server of one page; with `delayMs`, every answer waits that long (a slow page load). */
+const SERVER_SCRIPT = (port: number, body: string, delayMs = 0) =>
+  `require('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); setTimeout(() => s.end(${JSON.stringify(body)}), ${delayMs}); })` +
   `.listen(${port}, '127.0.0.1', () => console.log('listening on ${port}'));`;
 
 function b64(text: string): string {
@@ -950,6 +951,33 @@ async function main(): Promise<void> {
         .catch((error: DaemonError) => error.code);
       equal(tooLong, 'invalid-video', 'over the length bound');
       return `${video.bytes} bytes, ${video.durationMs} ms`;
+    } finally {
+      await client.stopProcess(id).catch(() => undefined);
+    }
+  });
+
+  await check('video: a page that loads for 5 s gives an MP4 of the requested 2 s', async () => {
+    const id = await client.startProcess({
+      command: `node -e ${shellQuote(SERVER_SCRIPT(34570, ANIMATED_PAGE, 5000))}`,
+    });
+    try {
+      expect(await client.waitForPort(34570, 60_000), 'port 34570 never opened');
+      const video = await client.video({
+        url: 'http://127.0.0.1:34570/',
+        seconds: 2,
+        width: 320,
+        height: 240,
+      });
+      equal(video.durationMs, 2000, 'reported length');
+      const seconds = Number(
+        await sh(
+          client,
+          `ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /workspace/.media/${video.name}`,
+        ),
+      );
+      // The encoder may end a frame or two early, never later than the request.
+      expect(seconds > 1.5 && seconds <= 2.05, `the MP4 lasts ${seconds} s, not 2 s`);
+      return `${seconds} s`;
     } finally {
       await client.stopProcess(id).catch(() => undefined);
     }

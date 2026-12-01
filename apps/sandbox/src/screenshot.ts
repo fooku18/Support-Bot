@@ -14,11 +14,15 @@ export type VideoJob = Required<VideoRequest>;
 /** The browser behind `POST /v1/screenshot` and `POST /v1/video`; package tests use a fake. */
 export interface Browser {
   screenshot(job: ScreenshotJob): Promise<{ png: Buffer; consoleErrors: string[] }>;
-  /** Records the page into `dir`; answers the WebM's path there. */
+  /**
+   * Records the page into `dir` for `seconds` after it loaded; answers the
+   * WebM's path there and `loadMs`, the time from the recording's start
+   * until the page loaded (cut from the MP4).
+   */
   record(
     job: VideoJob,
     dir: string,
-  ): Promise<{ webm: string; durationMs: number; consoleErrors: string[] }>;
+  ): Promise<{ webm: string; loadMs: number; consoleErrors: string[] }>;
 }
 
 const MAX_CONSOLE_ERRORS = 50;
@@ -118,17 +122,18 @@ export function playwrightBrowser(env: () => Record<string, string>): Browser {
       try {
         const size = { width: job.width, height: job.height };
         const context = await browser.newContext({ viewport: size, recordVideo: { dir, size } });
+        // The recording starts with the page, so it holds the load too.
         const page = await context.newPage();
         const started = Date.now();
         const consoleErrors = collectErrors(page);
         await page.goto(job.url, { waitUntil: 'load', timeout: PAGE_TIMEOUT_MS });
+        const loadMs = Date.now() - started;
         await page.waitForTimeout(job.seconds * 1000);
         const video = page.video();
         // Closing the context writes the video out.
         await context.close();
-        const durationMs = Date.now() - started;
         if (video === null) throw new Error('Playwright recorded no video');
-        return { webm: await video.path(), durationMs, consoleErrors };
+        return { webm: await video.path(), loadMs, consoleErrors };
       } finally {
         await browser.close();
       }

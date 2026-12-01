@@ -78,15 +78,16 @@ export class Media {
 
   /**
    * `POST /v1/video`: records in a staging directory, converts to H.264
-   * MP4, and keeps it only if it is within `SANDBOX_VIDEO_MAX_BYTES`; the
-   * staging directory goes in every case.
+   * MP4 (only the `seconds` after the page loaded), and keeps it only if it
+   * is within `SANDBOX_VIDEO_MAX_BYTES`; the staging directory goes in every
+   * case.
    */
   async video(browser: Browser, job: VideoJob): Promise<VideoResult> {
     const staging = fs.mkdtempSync(path.join(this.deps.staging, 'video-'));
     try {
       const recorded = await browser.record(job, staging);
       const mp4 = path.join(staging, 'video.mp4');
-      await this.convert(recorded.webm, mp4);
+      await this.convert(recorded.webm, mp4, recorded.loadMs, job.seconds);
       const bytes = fs.statSync(mp4).size;
       if (bytes > SANDBOX_VIDEO_MAX_BYTES) {
         throw new RequestError(
@@ -97,20 +98,22 @@ export class Media {
       }
       // Staging is on the claim too (`.sandbox/staging`), so the link is a rename.
       const name = this.keep(mp4, 'video');
-      this.deps.log('video-saved', { name, bytes, durationMs: recorded.durationMs });
-      return {
-        name,
-        bytes,
-        durationMs: recorded.durationMs,
-        consoleErrors: recorded.consoleErrors,
-      };
+      const durationMs = job.seconds * 1000;
+      this.deps.log('video-saved', { name, bytes, durationMs, loadMs: recorded.loadMs });
+      return { name, bytes, durationMs, consoleErrors: recorded.consoleErrors };
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
     }
   }
 
-  /** WebM → H.264 MP4 that browsers play: yuv420p, even dimensions, `+faststart`, no audio. */
-  private convert(webm: string, mp4: string): Promise<void> {
+  /**
+   * WebM → H.264 MP4 that browsers play: yuv420p, even dimensions,
+   * `+faststart`, no audio. The recording holds the page's load, then
+   * `seconds` of the loaded page: `-ss` (after `-i`, so it cuts exactly)
+   * skips the load and `-t` bounds the MP4 to `seconds`, also if the load
+   * was measured short.
+   */
+  private convert(webm: string, mp4: string, loadMs: number, seconds: number): Promise<void> {
     const args = [
       '-hide_banner',
       '-loglevel',
@@ -119,6 +122,10 @@ export class Media {
       '-y',
       '-i',
       webm,
+      '-ss',
+      (loadMs / 1000).toFixed(3),
+      '-t',
+      String(seconds),
       '-an',
       '-c:v',
       'libx264',
