@@ -66,6 +66,9 @@ jobs:
         run: npm run test:native:integration -- --suite application
       - name: T3 tools
         run: npm run test:native:integration -- --suite tools --image-tag "$IMAGE_TAG"
+      # The publish workflow's main promotion, against a local registry.
+      - name: Image promotion
+        run: bash tests/integration/publish-promote.sh
 
   checks:
     name: checks

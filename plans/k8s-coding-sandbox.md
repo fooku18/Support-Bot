@@ -662,10 +662,12 @@ A Node HTTP server, PID 1 of the sandbox image:
     `sha-<full commit>` tag.
   - **`main` tags** (reviews B1-R1-11, B1-R2-10): a separate promote job,
     serialized across commits by one concurrency group. It first writes
-    the promotion record, the runtime repository's tag `main-pair`: an
-    image index of the runtime manifest annotated with the commit and both
-    digests. One tag write, so readers see the old or the new pair; it is
-    the single source of "the current main pair" and moves forward only
+    the promotion record, the runtime repository's tag `main-pair`: a
+    one-file image built with OCI media types whose manifest is annotated
+    with the commit and both digests (not an index over the Docker-typed
+    runtime manifest, which can't carry annotations; first `main` run).
+    One tag write, so readers see the old or the new pair; it is the
+    single source of "the current main pair" and moves forward only
     (`git merge-base --is-ancestor`). A failed record write moves nothing.
     The last arrival takes GitHub's one pending slot, so each promotion
     reconciles to the newest qualified pair (review B1-R2-11): it fetches
@@ -1005,6 +1007,17 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     only the sandbox daemon, its tests and its image test; no stack image
     changed, so T4/T5 were not repeated.
 - **PR B1, review:** seven rounds (Astra); round 7 approved `8dacb22`.
+- **PR B1, first `main` publish (`1dc3bfd`):** `publish` passed; `promote`
+  failed writing the record ("annotations are not supported for Docker
+  manifest lists"): the pair is pushed with Docker media types, and the
+  record was an `imagetools create` index over the runtime manifest. No
+  `main` tag moved. The follow-up fix builds the record as a one-file image
+  with OCI media types and manifest annotations; the readers and the
+  annotations stay. `tests/integration/publish-promote.sh` runs the real
+  `promote` against a local registry with a Docker-typed pair (in CI with
+  T3); the old script fails it, and the unit fakes now refuse annotations
+  on a Docker manifest list like the runner's buildx. Acceptance: a green
+  `promote` on `main` after the merge.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
