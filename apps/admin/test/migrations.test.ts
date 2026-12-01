@@ -120,7 +120,8 @@ describe('settings migrations', () => {
       `INSERT INTO installations (team_id, status, trusted_bot_sender_json, updated_at) VALUES
          ('T0', 'whitelisted', '{"botId":"BA","userId":"UA","channelIds":["C1","C2"]}', 1),
          ('T1', 'whitelisted', '{"botId":"BB","userId":"UB","channelId":"C3"}', 1),
-         ('T2', 'whitelisted', NULL, 1);`,
+         ('T2', 'whitelisted', NULL, 1),
+         ('T3', 'whitelisted', '{"botId":"BC","userId":"UC"}', 1);`,
     );
     const store = await AdminStore.open({ path: target }, KEY);
     try {
@@ -132,6 +133,7 @@ describe('settings migrations', () => {
         T0: [{ botId: 'BA', userId: 'UA', channelIds: ['C1', 'C2'] }],
         T1: [{ botId: 'BB', userId: 'UB', channelIds: ['C3'] }],
         T2: [],
+        T3: [],
       });
       const audit = (await store.listAudit(10)).filter(
         (row) => row.action === 'installation.trustedBotSenders',
@@ -143,6 +145,7 @@ describe('settings migrations', () => {
       ).toEqual([
         ['migration', 'T0', '0008-trusted-bot-senders'],
         ['migration', 'T1', '0008-trusted-bot-senders'],
+        ['migration', 'T3', '0008-trusted-bot-senders'],
       ]);
     } finally {
       await store.close();

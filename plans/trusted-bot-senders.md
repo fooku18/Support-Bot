@@ -28,15 +28,19 @@ ID and channels.
   `installations.trusted_bot_senders_json TEXT NOT NULL DEFAULT '[]'` and
   copies each stored `trusted_bot_sender_json` into it as a one-entry list
   (the old single-channel `channelId` form becomes `channelIds`), with an
-  audit row per installation (actor `migration`). The old column stays
-  (expand): a rolled-back image reads the sender it had. A later release may
-  drop it.
+  audit row per installation (actor `migration`). A stored sender without
+  channels is dropped (audited as `dropped`), since the agent refuses an
+  empty channel list. The old column stays (expand) and is no longer
+  written: a rolled-back image trusts the sender stored before the upgrade,
+  so review the senders after a rollback. A later release may drop it.
 - **API:** `PATCH /api/installations/<team>` takes `trustedBotSenders` (the
   whole list); `trustedBotSender` is refused. Audit action
   `installation.trustedBotSenders`.
 - **Admin UI:** **Workspaces → Trusted bot senders** shows one row per bot
-  (save, remove) and an empty row to add one. Saving a bot ID that is listed
-  replaces that entry.
+  (save, remove) and an empty row to add one. A row's Save replaces that
+  entry in place; adding a bot ID that is listed already answers 409. The
+  list is edited inside the store transaction and capped at 100, the agent
+  parser's limit.
 - **Studio** uses the first sender listing `STUDIO_CHANNEL_ID`; the live
   harness uses the sender matching its token's `auth.test` identity and
   channel.
@@ -78,6 +82,11 @@ ID and channels.
 Pending.
 
 ## Open items
+
+- Studio takes the first sender listing `STUDIO_CHANNEL_ID`; with several
+  bots in the test channel, list the harness first.
+- The admin accepts `W…` user IDs, which the agent parser refuses
+  (pre-existing).
 
 - [ ] Live check on the test instance
 - [ ] Deploy, then add the alert bot for its channel

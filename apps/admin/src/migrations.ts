@@ -374,16 +374,17 @@ async function listTrustedBotSenders(database: SettingsDatabase): Promise<void> 
       userId,
       channelIds: channelIds ?? (channelId === undefined ? [] : [channelId]),
     };
+    const senders = listed.channelIds.length > 0 ? [listed] : [];
     await database.query(
       'UPDATE installations SET trusted_bot_senders_json = ? WHERE team_id = ?',
-      JSON.stringify([listed]),
+      JSON.stringify(senders),
       String(row.team_id),
     );
     await auditMigration(
       database,
       '0008-trusted-bot-senders',
       'installation.trustedBotSenders',
-      { senders: [listed] },
+      senders.length > 0 ? { senders } : { senders, dropped: [{ botId, userId }] },
       String(row.team_id),
     );
   }

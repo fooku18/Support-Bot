@@ -167,6 +167,7 @@ export function workspacesPage(
   const senderForm = (teamId: string, sender: TrustedBotSender | null) =>
     html`<form class="fields" method="post" action="/workspaces/${teamId}/trusted-senders">
       ${csrfField(context.csrf)}
+      ${sender === null ? html`<input type="hidden" name="add" value="1" />` : ''}
       <label class="field"
         >Bot ID
         <input

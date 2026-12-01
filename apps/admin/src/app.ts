@@ -1174,10 +1174,12 @@ export function createApp(deps: AppDeps): AdminApp {
       const tail = parts.slice(2).join('/');
       if (req.method === 'POST' && tail === 'trusted-senders') {
         const sender = parseSender(req.body);
-        const document = await store.setTrustedBotSenders(actor, teamId, (current) => [
-          ...current.filter((row) => row.botId !== sender.botId),
-          sender,
-        ]);
+        const document = await store.setTrustedBotSenders(actor, teamId, (current) => {
+          if (!current.some((row) => row.botId === sender.botId)) return [...current, sender];
+          if (req.body.add === '1')
+            throw new StoreError(`${sender.botId} is listed already; edit its row`, 409);
+          return current.map((row) => (row.botId === sender.botId ? sender : row));
+        });
         back('/workspaces', 'ok', `Trusted bot sender saved (config v${document.version}).`);
         return;
       }
