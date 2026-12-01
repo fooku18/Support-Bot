@@ -13,6 +13,7 @@ import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
 import { nodeResetFs } from '../src/docker/reset.js';
 import {
   SANDBOX_TREE_POLICY,
+  SANDBOX_VIDEO_MAX_BYTES,
   SENTINEL_IMAGE,
   SENTINEL_LABEL,
   TREE_MEDIA_TYPE,
@@ -101,10 +102,26 @@ export async function cleanupHarnesses(): Promise<void> {
   }
 }
 
+/**
+ * A browser without Chromium: the screenshot is the bytes `png of <url>`; a
+ * recording writes `webm of <url>` (a URL containing `huge` records one byte
+ * more than a video may have) after 300 ms.
+ */
 export const fakeBrowser: Browser = {
   async screenshot(job) {
     await new Promise((resolve) => setTimeout(resolve, 300));
-    return { pngB64: Buffer.from(`png of ${job.url}`).toString('base64'), consoleErrors: [] };
+    return { png: Buffer.from(`png of ${job.url}`), consoleErrors: [] };
+  },
+  async record(job, dir) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const webm = path.join(dir, 'page.webm');
+    fs.writeFileSync(
+      webm,
+      job.url.includes('huge')
+        ? Buffer.alloc(SANDBOX_VIDEO_MAX_BYTES + 1)
+        : `webm of ${job.url} for ${job.seconds} s`,
+    );
+    return { webm, durationMs: job.seconds * 1000, consoleErrors: ['an error'] };
   },
 };
 
@@ -130,6 +147,17 @@ export function harness(scenario = 'ok'): Harness {
   fs.writeFileSync(
     sentinelTar,
     JSON.stringify({ id: SENTINEL_ID, tags: [SENTINEL_IMAGE], labels: { [SENTINEL_LABEL]: '1' } }),
+  );
+  // A fake ffmpeg: records its arguments, copies its input to its output
+  // (the last argument); fails while `<record>/ffmpeg-fails` exists.
+  const ffmpeg = path.join(root, 'ffmpeg');
+  fs.writeFileSync(
+    ffmpeg,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${record}/ffmpeg-args"\n` +
+      `if [ -e "${record}/ffmpeg-fails" ]; then echo 'Invalid data found when processing input' >&2; exit 1; fi\n` +
+      `in=; out=; while [ "$#" -gt 0 ]; do [ "$1" = -i ] && in=$2; out=$1; shift; done\n` +
+      `cp "$in" "$out"\n`,
+    { mode: 0o755 },
   );
   const ip = path.join(root, 'ip');
   fs.writeFileSync(ip, `#!/bin/sh\necho "$@" >> "${record}/ip.log"\n`, { mode: 0o755 });
@@ -186,6 +214,7 @@ export function harness(scenario = 'ok'): Harness {
       keepAliveIntervalMs: 50,
       killGraceMs: 300,
       browser: () => fakeBrowser,
+      ffmpeg,
       log: (event, fields = {}) => lines.push({ event, ...fields }),
       ...rest,
     };

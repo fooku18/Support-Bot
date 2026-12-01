@@ -6,6 +6,7 @@ import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
 import { WorkspaceFiles } from './file-api.js';
+import { Media } from './media.js';
 import { writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
@@ -66,8 +67,10 @@ export interface DaemonOptions {
   digestRacyMs?: number;
   /** A grep's soft and hard time limits (default 30 s and 60 s). */
   grepLimitsMs?: { soft: number; hard: number };
-  /** The screenshot browser, given the environment it runs with. */
+  /** The screenshot and video browser, given the environment it runs with. */
   browser: (env: () => Record<string, string>) => Browser;
+  /** The ffmpeg that converts a recorded video to MP4. */
+  ffmpeg: string;
   log: Logger;
 }
 
@@ -177,6 +180,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     processes,
     gitDeps,
     browser: options.browser(() => commandEnv(environment, { noProxy: true })),
+    media: new Media({
+      dir: layout.media,
+      staging: layout.staging,
+      ffmpeg: options.ffmpeg,
+      log,
+    }),
     docker,
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,

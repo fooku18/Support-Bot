@@ -176,9 +176,14 @@ export interface PortStatus {
   open: boolean;
 }
 
-/** `POST /v1/screenshot` (NDJSON result). */
+/**
+ * `POST /v1/screenshot` (NDJSON result): headless Chromium; the PNG is
+ * answered and kept in the media directory. A PNG over
+ * `SANDBOX_MEDIA_MAX_BYTES` fails with `too-large`.
+ */
 export interface ScreenshotRequest {
   url: string;
+  /** Viewport, 64–4096 pixels; default 1280 × 800. */
   width?: number;
   height?: number;
 }
@@ -186,7 +191,48 @@ export interface ScreenshotResult {
   /** PNG bytes, base64. */
   pngB64: string;
   consoleErrors: string[];
+  /** The PNG's copy in the media directory (`GET /v1/media/<name>`). */
+  name: string;
 }
+
+/** Longest recording of `POST /v1/video`. */
+export const SANDBOX_VIDEO_MAX_SECONDS = 30;
+/** Largest MP4 `POST /v1/video` keeps; a larger one fails (`too-large`) and leaves no file. */
+export const SANDBOX_VIDEO_MAX_BYTES = 20 * 1024 ** 2;
+
+/**
+ * `POST /v1/video` (NDJSON result): opens `url` in headless Chromium with
+ * Playwright's `recordVideo`, records `seconds` after the page loaded, then
+ * converts the WebM to H.264 MP4 (libx264, `yuv420p`, even dimensions,
+ * `-movflags +faststart`, no audio) and keeps it in the media directory.
+ * Errors: 400 `invalid-video`; final line `too-large`, `video-failed`.
+ */
+export interface VideoRequest {
+  url: string;
+  /** Whole seconds, 1–`SANDBOX_VIDEO_MAX_SECONDS`. */
+  seconds: number;
+  /** Viewport and video size, 64–4096 pixels; default 1280 × 800. */
+  width?: number;
+  height?: number;
+}
+export interface VideoResult {
+  /** The MP4 in the media directory (`GET /v1/media/<name>`). */
+  name: string;
+  bytes: number;
+  /** How long the page was recorded (its load included). */
+  durationMs: number;
+  consoleErrors: string[];
+}
+
+/**
+ * The media directory `/workspace/.media` holds what the screenshot and the
+ * video wrote, under generated names (`screenshot-<UTC time>-<hex>.png`,
+ * `video-<UTC time>-<hex>.mp4`); it survives a resume and the daemon never
+ * empties it. `GET /v1/media/<name>` answers one file's bytes (`image/png`
+ * or `video/mp4`), at most `SANDBOX_MEDIA_MAX_BYTES`; 400
+ * `invalid-media-name` for anything but such a name, 404 `no-such-media`.
+ */
+export const SANDBOX_MEDIA_MAX_BYTES = 32 * 1024 ** 2;
 
 /**
  * `POST /v1/docker/check` (NDJSON result): positive-evidence integrity check

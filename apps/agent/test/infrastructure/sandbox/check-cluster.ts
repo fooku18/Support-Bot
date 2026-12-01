@@ -92,7 +92,10 @@ export async function checkCluster(options: {
               const html = await page.text();
               if (!page.ok || !html.includes('<title>sandbox-check</title>'))
                 throw new Error(`page ${page.status}`);
-              return { pngB64: PNG_1x1, consoleErrors: [] };
+              return { png: Buffer.from(PNG_1x1, 'base64'), consoleErrors: [] };
+            },
+            async record() {
+              throw new Error('sandbox-check records no video');
             },
           }),
         });

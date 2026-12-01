@@ -44,6 +44,7 @@ if (isMainThread) {
       keepAliveIntervalMs: 15_000,
       killGraceMs: 5_000,
       browser: playwrightBrowser,
+      ffmpeg: 'ffmpeg',
       log,
     });
     installShutdown(daemon, process, (code) => process.exit(code), log);

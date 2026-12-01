@@ -153,6 +153,7 @@ describe('server', () => {
       result: {
         pngB64: Buffer.from('png of http://localhost:3000/').toString('base64'),
         consoleErrors: [],
+        name: expect.stringMatching(/^screenshot-\d{8}T\d{6}Z-[0-9a-f]{8}\.png$/),
       },
     });
     const refused = await call(daemon, 'POST', '/v1/screenshot', { json: { url: 'file:///etc' } });

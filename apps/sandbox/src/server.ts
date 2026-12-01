@@ -5,6 +5,7 @@ import { validateSlug, type Checkouts } from './checkouts.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { RequestError } from './errors.js';
 import { invalidPath, tooLarge, validateGrep, type WorkspaceFiles } from './file-api.js';
+import type { Media } from './media.js';
 import { validateDependency, type GitDependencies } from './git-deps.js';
 import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
 import type { Logger } from './log.js';
@@ -18,7 +19,7 @@ import {
   type HealthResponse,
   type PortStatus,
 } from './protocol.js';
-import { validateScreenshot, type Browser } from './screenshot.js';
+import { validateScreenshot, validateVideo, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
 
 /** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
@@ -47,6 +48,7 @@ export interface ServerDeps {
   processes: Processes;
   gitDeps: GitDependencies;
   browser: Browser;
+  media: Media;
   docker: DockerSupervisor;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
@@ -228,6 +230,46 @@ export function fileRoutes(deps: {
   ];
 }
 
+/**
+ * The screenshot, the video and the media directory (protocol 2's media
+ * copy and `POST /v1/video`). Exported for the agent's fake daemon.
+ */
+export function mediaRoutes(deps: {
+  browser: Browser;
+  media: Media;
+  keepAliveIntervalMs: number;
+  log: Logger;
+}): Route[] {
+  const { browser, media, log, keepAliveIntervalMs: interval } = deps;
+  return [
+    {
+      method: 'POST',
+      pattern: /^\/v1\/screenshot$/,
+      handle: async ({ req, res }) => {
+        const job = validateScreenshot(await readJson(req));
+        await ndjson(res, interval, log, () => media.screenshot(browser, job));
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/video$/,
+      handle: async ({ req, res }) => {
+        const job = validateVideo(await readJson(req));
+        await ndjson(res, interval, log, () => media.video(browser, job));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/media\/([^/]+)$/,
+      handle: async ({ res, params }) => {
+        const { content, contentType } = media.read(params[0] ?? '');
+        res.writeHead(200, { 'content-type': contentType, 'content-length': content.length });
+        res.end(content);
+      },
+    },
+  ];
+}
+
 type FieldKind = 'string' | 'boolean' | 'boolean?';
 type Fields<T extends Record<string, FieldKind>> = {
   [K in keyof T as T[K] extends 'boolean?' ? never : K]: T[K] extends 'string' ? string : boolean;
@@ -309,14 +351,7 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
         sendJson(res, 200, { open: await portOpen(port) } satisfies PortStatus);
       },
     },
-    {
-      method: 'POST',
-      pattern: /^\/v1\/screenshot$/,
-      handle: async ({ req, res }) => {
-        const job = validateScreenshot(await readJson(req));
-        await ndjson(res, interval, log, () => deps.browser.screenshot(job));
-      },
-    },
+    ...mediaRoutes(deps),
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/check$/,

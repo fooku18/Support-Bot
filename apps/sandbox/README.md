@@ -3,8 +3,8 @@
 The sandbox daemon is PID 1 of the sandbox image (under an init that reaps
 orphaned processes; Node does not). It serves the agent an authenticated HTTP
 API on port 8080 for one coding sandbox pod: checkout uploads, tree digests,
-a file API on the checkouts, commands, port checks, screenshots and git
-dependencies. It also supervises
+a file API on the checkouts, commands, port checks, screenshots, videos and
+git dependencies. It also supervises
 `dockerd`. The wire contract is [`src/protocol.ts`](src/protocol.ts); the agent's
 clients import it by relative path.
 
@@ -21,30 +21,32 @@ read. Errors are `{"error": {"code", "message"}}`. Calls that may take long
 answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 `{"result": …}` or `{"error": …}`.
 
-| Endpoint                            | Answer                                                                                                                                                             |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                                                    |
-| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                                                   |
-| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                                                   |
-| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)                                    |
-| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                                             |
-| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                                       |
-| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                                                   |
-| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                                               |
-| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks)                        |
-| `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                 |
-| `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                               |
-| `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                        |
-| `GET /v1/files/list?path=&…`        | `{entries}`; query `depth` (1–64), `hidden`, `gitignores`, `skip` (repeatable)                                                                                     |
-| `POST /v1/files/mkdir`              | `{path, recursive?}` → `{}`                                                                                                                                        |
-| `POST /v1/files/move`               | `{from, to, overwrite?}` → `{}`                                                                                                                                    |
-| `POST /v1/files/remove`             | NDJSON; `{path, directory, recursive?, force?}` → `{}`                                                                                                             |
-| `POST /v1/files/copy`               | NDJSON; `{from, to, overwrite?, recursive?}` → `{}`                                                                                                                |
-| `POST /v1/files/grep`               | NDJSON; `{pattern, path, caseSensitive?, includeHidden?, maxCountPerFile?, maxTotalMatches?, contextLines?, skipDirectoryNames?}` → `{files, incomplete, scanned}` |
-| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                                             |
-| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset                                     |
-| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                                                   |
-| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any                           |
+| Endpoint                            | Answer                                                                                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                                                                          |
+| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                                                                         |
+| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                                                                         |
+| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)                                                          |
+| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                                                                   |
+| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                                                             |
+| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                                                                         |
+| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                                                                     |
+| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors, name}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks; the PNG is kept in `.media` as `name`) |
+| `POST /v1/video`                    | NDJSON; `{url, seconds, width?, height?}` → `{name, bytes, durationMs, consoleErrors}`: a Playwright recording converted to H.264 MP4 in `.media` (below)                                |
+| `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
+| `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
+| `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
+| `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
+| `GET /v1/files/list?path=&…`        | `{entries}`; query `depth` (1–64), `hidden`, `gitignores`, `skip` (repeatable)                                                                                                           |
+| `POST /v1/files/mkdir`              | `{path, recursive?}` → `{}`                                                                                                                                                              |
+| `POST /v1/files/move`               | `{from, to, overwrite?}` → `{}`                                                                                                                                                          |
+| `POST /v1/files/remove`             | NDJSON; `{path, directory, recursive?, force?}` → `{}`                                                                                                                                   |
+| `POST /v1/files/copy`               | NDJSON; `{from, to, overwrite?, recursive?}` → `{}`                                                                                                                                      |
+| `POST /v1/files/grep`               | NDJSON; `{pattern, path, caseSensitive?, includeHidden?, maxCountPerFile?, maxTotalMatches?, contextLines?, skipDirectoryNames?}` → `{files, incomplete, scanned}`                       |
+| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                                                                   |
+| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset                                                           |
+| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                                                                         |
+| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any                                                 |
 
 ## Settings
 
@@ -71,6 +73,7 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 | `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
 | `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`) |
 | `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
+| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, never emptied                        |
 | `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
 
 A slug is one plain name component of at most 255 characters (letters,
@@ -250,6 +253,27 @@ its own whose leader doesn't exit: `POST /v1/processes` without `timeoutMs`
 (for example `exec npm run dev`), stopped with `DELETE`. Output is kept up to 4 MiB per command and returned in pieces of at
 most 256 KiB, never splitting a UTF-8 character.
 
+**Media.** `/workspace/.media` holds every screenshot (`POST /v1/screenshot`
+keeps its PNG) and video (`POST /v1/video`) under a generated name
+(`screenshot-<UTC time>-<8 hex>.png`, `video-<UTC time>-<8 hex>.mp4`), until
+B3 attaches them to a merge request. The daemon creates it on start (a link
+or file in its place is replaced, the directory is never emptied, so it
+survives a resume) and owns it (root, 0755 in the image): commands can't add
+anything there, so no link can be planted, and `GET /v1/media/<name>`
+answers only such a generated name, opened with `O_NOFOLLOW`, at most 32 MiB
+(`SANDBOX_MEDIA_MAX_BYTES`). Each file is staged and then hard-linked in, so
+a name never shows a partial file. The file API refuses `.media`. A video
+opens the URL in headless Chromium with Playwright's `recordVideo` (viewport
+and video size `width` × `height`, default 1280 × 800), waits `seconds`
+(1–30, `SANDBOX_VIDEO_MAX_SECONDS`) after the page loaded, closes the page
+and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -c:v
+libx264 -preset veryfast -pix_fmt yuv420p -vf scale=trunc(iw/2)*2:trunc(ih/2)*2
+-movflags +faststart -an` (an MP4 that browsers and GitLab play inline;
+bounded at 180 s). An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
+`too-large` and a failed conversion with `video-failed`; neither leaves a
+file, and the staging directory goes in every case. A screenshot's PNG over
+32 MiB fails with `too-large`.
+
 **Git dependencies.** A bundle is unpacked with `git clone --bare` into
 `/workspace/.git-deps/<host>/<path>.git`; `gitconfig` (rewritten on every start
 and dependency) maps exactly `git@<host>:<path>.git`,
@@ -422,6 +446,7 @@ stop was clean.
 | `/usr/local/lib/sandbox/bin`            | Created by the daemon (root, writable image layer); holds the generated shim     |
 | `/dev/termination-log`                  | The termination message (Kubernetes' default `terminationMessagePath`)           |
 | `umount`, `ip`, `bash`                  | util-linux's `umount -l`, iproute2's `ip link delete docker0`, the command shell |
+| `ffmpeg`                                | With libx264: a video's WebM → MP4 conversion                                    |
 
 The sentinel tar holds one image, tagged `support-agent/sentinel:1`
 (`SENTINEL_IMAGE` in `protocol.ts`) with the label `support-agent/sentinel=1`
@@ -455,7 +480,7 @@ fake Docker CLI ([`test/fakes/docker.mjs`](test/fakes/docker.mjs)). The reset's
 renames and deletes go through a seam (`ResetFs`) so tests can make them
 fail, stay silent or stop at a kill point.
 
-Commands as uid 1000, the real `dockerd`, the real sentinel and the real
+Commands as uid 1000, the real `dockerd`, the real sentinel, the real video and the real
 screenshot need the image; its contract test
 ([`tests/integration/sandbox-image.sh`](../../tests/integration/sandbox-image.sh),
 [docs](../../docs/sandbox.md#the-image-contract-test)) proves them under runc

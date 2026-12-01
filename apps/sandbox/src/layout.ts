@@ -28,6 +28,8 @@ export interface Layout {
   home: string;
   dockerConfig: string;
   tmp: string;
+  /** Screenshots and videos; the daemon's (commands can't add to it), never emptied. */
+  media: string;
   gitDeps: string;
   gitConfig: string;
   dockerRoot: string;
@@ -68,6 +70,7 @@ export function workspaceLayout(root: string): Layout {
     home,
     dockerConfig: path.join(home, '.docker'),
     tmp: path.join(root, '.tmp'),
+    media: path.join(root, '.media'),
     gitDeps,
     gitConfig: path.join(gitDeps, 'gitconfig'),
     dockerRoot: path.join(root, 'docker'),
@@ -111,7 +114,8 @@ export function realDirectory(dir: string, runAs: RunAs, options: { empty?: bool
  * command account's home, an empty `.tmp` (emptied in place, so a template
  * that mounts it at `/tmp` keeps a valid mount; without such a mount, runsc
  * gives `/tmp` its own memory-backed tmpfs) and the git dependency
- * directory. Removes the clean-stop marker and says whether it was there.
+ * directory, and the media directory (the daemon's, kept as it is). Removes
+ * the clean-stop marker and says whether it was there.
  */
 export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
   fs.mkdirSync(layout.root, { recursive: true });
@@ -129,5 +133,7 @@ export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
   realDirectory(layout.home, runAs);
   realDirectory(layout.tmp, runAs, { empty: true });
   realDirectory(layout.gitDeps, runAs);
+  realDirectory(layout.media, null);
+  fs.chmodSync(layout.media, 0o755);
   return previous;
 }
