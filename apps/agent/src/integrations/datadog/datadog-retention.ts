@@ -49,10 +49,7 @@ export function parseDatadogLogIndexes(text: string): DatadogLogIndexRetention[]
   return indexes.length > 0 ? indexes : null;
 }
 
-const epochMs = (n: number) => (n >= 1e12 ? n : n * 1000);
-
 export function parseDatadogTime(value: unknown, now: number): number | null {
-  if (typeof value === 'number') return Number.isFinite(value) ? epochMs(value) : null;
   if (typeof value !== 'string') return null;
   const text = value.trim();
   if (text === 'now') return now;
@@ -61,7 +58,10 @@ export function parseDatadogTime(value: unknown, now: number): number | null {
     const delta = Number(relative[2]) * UNIT_MS[relative[3]!]!;
     return relative[1] === '-' ? now - delta : now + delta;
   }
-  if (/^\d{9,13}$/.test(text)) return epochMs(Number(text));
+  if (/^\d{9,13}$/.test(text)) {
+    const n = Number(text);
+    return n >= 1e12 ? n : n * 1000;
+  }
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
     const ms = Date.parse(/T.*(?:Z|[+-]\d{2}:?\d{2})$|^[^T]*$/i.test(text) ? text : `${text}Z`);
     return Number.isNaN(ms) ? null : ms;
@@ -90,10 +90,7 @@ function groupByDays(indexes: readonly DatadogLogIndexRetention[]): string {
     .join('; ');
 }
 
-function age(ms: number): string {
-  const days = Math.floor(ms / DAY_MS);
-  return days >= 1 ? `${days} days` : `${Math.max(1, Math.floor(ms / 3_600_000))} hours`;
-}
+const age = (ms: number) => `${Math.floor(ms / DAY_MS)} days`;
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
