@@ -1,0 +1,722 @@
+/**
+ * Sandbox mode's tools (handover section 7, row B2-2, and the plan gate of
+ * 2026-12-01) through `createSandboxBinding`, against the real daemon in
+ * process (its fake dockerd, Docker CLI, browser and ffmpeg) and the fake
+ * provider: the gate before any acquire or mutation, the run's hold on the
+ * lifecycle lock, resumes, commands, processes, Compose, media and git
+ * dependencies.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
+import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
+import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
+import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
+import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
+import {
+  planSha256,
+  readPlanConfirmation,
+  recordPlanConfirmation,
+} from '../../src/domain/sandbox/plan.js';
+import {
+  composeProjectName,
+  createSandboxBinding,
+  SANDBOX_TOOLS,
+  type PlanResume,
+  type SandboxToolsContext,
+} from '../../src/mastra/tools/sandbox.js';
+import {
+  cleanupSessionFixtures,
+  PROJECT,
+  sessionFixture,
+  SLUG,
+  WORKSPACE_ID,
+} from '../infrastructure/sandbox/session-fixtures.js';
+
+type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
+
+/** The channel's GitLab credential in these tests; it must never reach the sandbox. */
+const GITLAB_TOKEN = 'glpat-synthetic-credential-0123456789';
+
+afterEach(async () => {
+  await cleanupHarnesses();
+  cleanupSessionFixtures();
+});
+
+/** Every file below `dir` (no `.git` objects), as path → content. */
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string) => {
+    if (!fs.existsSync(current)) return;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) out[path.relative(dir, full)] = fs.readFileSync(full, 'latin1');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+async function toolsFixture(
+  options: Parameters<typeof sessionFixture>[0] & { commandTimeoutMs?: number } = {},
+) {
+  const f = await sessionFixture(options);
+  const runs: AbortController[] = [];
+  const status: string[] = [];
+  const commandTimeoutMs = options.commandTimeoutMs ?? 10_000;
+  const make = async (extra: Partial<SandboxToolsContext> = {}) => {
+    const controller = new AbortController();
+    runs.push(controller);
+    return createSandboxBinding({
+      storageDir: f.storageDir,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: GITLAB_TOKEN,
+      redact: (text) => text,
+      log: f.log,
+      gitlab: f.gitlab,
+      transportUrl: f.transportUrl,
+      workspaceId: WORKSPACE_ID,
+      runId: `run-${runs.length}`,
+      runSeq: runs.length,
+      signal: controller.signal,
+      authorize: async () => controller.signal.throwIfAborted(),
+      deadlineAt: Date.now() + 120_000,
+      sandbox: { provider: f.provider, commandTimeoutMs, unavailable: () => null },
+      status: (text) => status.push(text),
+      pollMs: 20,
+      ...extra,
+    });
+  };
+  let binding = await make();
+  const call = (name: string, args: unknown, context: unknown = {}) =>
+    (binding.tools[name] as unknown as Executable).execute(args, context);
+  const text = async (name: string, args: unknown) => String(await call(name, args));
+  const confirm = () =>
+    recordPlanConfirmation(f.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-0',
+      planSha256: planSha256('the plan'),
+      via: 'button',
+    });
+  return {
+    ...f,
+    status,
+    call,
+    text,
+    confirm,
+    controller: () => runs.at(-1)!,
+    binding: () => binding,
+    /** The run ends (its hold on the sandbox released) and the next run starts. */
+    async nextRun(extra: Partial<SandboxToolsContext> = {}) {
+      binding.close();
+      binding = await make(extra);
+    },
+    acquires: () => f.provider.calls.filter((c) => /^acquire /.test(c)).length,
+    mirrorDigest: () => checkoutDigest(f.mirrorDir, SANDBOX_TREE_POLICY),
+  };
+}
+
+/** Every tool that would start the sandbox or change anything, with valid arguments. */
+const MUTATING_CALLS: Array<[string, unknown]> = [
+  ['mastra_workspace_write_file', { path: `${SLUG}/new.txt`, content: 'x' }],
+  [
+    'mastra_workspace_edit_file',
+    { path: `${SLUG}/README.md`, old_string: 'readme', new_string: 'x' },
+  ],
+  ['mastra_workspace_mkdir', { path: `${SLUG}/dir` }],
+  ['mastra_workspace_delete', { path: `${SLUG}/README.md` }],
+  ['exec', { command: 'touch made.txt' }],
+  ['verify', { command: 'true' }],
+  ['start_process', { command: 'sleep 5' }],
+  ['process_logs', { id: 'p-1' }],
+  ['stop_process', { id: 'p-1' }],
+  ['wait_for_port', { port: 3000, timeoutSeconds: 1 }],
+  ['compose_up', {}],
+  ['compose_down', {}],
+  ['screenshot', { url: 'http://localhost:3000/' }],
+  ['record_video', { url: 'http://localhost:3000/', seconds: 2 }],
+  ['provide_git_dependency', { project: PROJECT }],
+];
+
+describe('the sandbox tool list', () => {
+  it('tool sets per mode: off and explore as on main, sandbox adds exactly its tools', async () => {
+    const { InMemoryStore } = await import('@mastra/core/storage');
+    const { createNativeRuntime } = await import('../../src/mastra/runtime/agent.js');
+    const { testModel, testSelection } = await import('../model-fixture.js');
+    const t = await toolsFixture();
+    const base = {
+      storage: new InMemoryStore(),
+      instructions: 'system',
+      model: testModel('http://127.0.0.1:9', 'fixture', testSelection('test', 'fixture')),
+      tools: {},
+      beforeDispatch: async () => {},
+      contextTokens: 200_000,
+      outputTokens: 64,
+      maxSteps: 3,
+    };
+    const names = async (runtime: ReturnType<typeof createNativeRuntime>) => {
+      const agent = runtime.mastra.getAgentById('coding');
+      const tools = Object.keys(await agent.listTools());
+      const workspace = await agent.getWorkspace();
+      await runtime.mastra.shutdown();
+      return { tools, workspace: workspace?.id ?? null };
+    };
+    const off = await names(createNativeRuntime(base));
+    expect(off).toEqual({ tools: ['ask_user'], workspace: null });
+    const sandbox = await names(createNativeRuntime({ ...base, coding: t.binding() }));
+    expect(sandbox).toEqual({
+      tools: [
+        'propose_plan',
+        'clone_repository',
+        'mastra_workspace_read_file',
+        'mastra_workspace_write_file',
+        'mastra_workspace_edit_file',
+        'mastra_workspace_list_files',
+        'mastra_workspace_grep',
+        'mastra_workspace_file_stat',
+        'mastra_workspace_mkdir',
+        'mastra_workspace_delete',
+        'exec',
+        'verify',
+        'start_process',
+        'process_logs',
+        'stop_process',
+        'wait_for_port',
+        'compose_up',
+        'compose_down',
+        'screenshot',
+        'record_video',
+        'provide_git_dependency',
+        'ask_user',
+      ],
+      // The file tools are its own (with the notices and the gate), not a Mastra workspace.
+      workspace: null,
+    });
+  });
+
+  it('registers every sandbox tool whatever the plan state', async () => {
+    const t = await toolsFixture();
+    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
+    t.confirm();
+    await t.nextRun();
+    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
+  });
+});
+
+describe('the plan gate', () => {
+  it('before the user confirms the plan: zero sandbox acquire and zero mutating calls, also with a mirror and a sandbox handle in the thread', async () => {
+    const t = await toolsFixture();
+    // An earlier run left a mirror checkout and a hot sandbox in this thread.
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.nextRun();
+    fs.rmSync(path.join(t.paths.root, 'plan.json'));
+    expect(t.provider.states.get(WORKSPACE_ID)).toBe('hot');
+    const calls = [...t.provider.calls];
+    const mirror = await t.mirrorDigest();
+    const sandbox = tree(t.sandboxDir());
+    for (const [name, args] of MUTATING_CALLS) {
+      const refused = t.call(name, args);
+      await expect(refused, name).rejects.toThrow(/plan is not confirmed[\s\S]*propose_plan/);
+    }
+    expect(t.provider.calls).toEqual(calls);
+    expect(await t.mirrorDigest()).toBe(mirror);
+    expect(tree(t.sandboxDir())).toEqual(sandbox);
+    // Nothing was staged for a git dependency either.
+    expect(fs.readdirSync(t.paths.tmp).filter((name) => name.startsWith('git-dep-'))).toEqual([]);
+  });
+
+  it('before the confirmation reads the mirror on the agent and clones into it only', async () => {
+    const t = await toolsFixture({
+      projects: [{ id: 77, path: 'group/second', files: { 'SECOND.md': 'second\n' } }],
+    });
+    expect(await t.text('clone_repository', { project: PROJECT })).toContain(`into ${SLUG}/`);
+    expect(await t.text('clone_repository', { project: 'group/second' })).toContain(
+      'into group__second/',
+    );
+    expect(await t.text('mastra_workspace_read_file', { path: `${SLUG}/src/index.js` })).toContain(
+      'console.log(1);',
+    );
+    expect(await t.text('mastra_workspace_list_files', { path: '/' })).toContain('group__second');
+    expect(
+      await t.text('mastra_workspace_grep', { pattern: 'second', path: 'group__second' }),
+    ).toContain('SECOND.md');
+    expect(t.acquires()).toBe(0);
+    expect(fs.existsSync(t.sandboxDir())).toBe(false);
+  });
+
+  it('after cancellation: zero sandbox acquire and zero mutating calls', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.nextRun();
+    const calls = [...t.provider.calls];
+    const sandbox = tree(t.sandboxDir());
+    t.controller().abort(new Error('cancelled_no_replay'));
+    for (const [name, args] of [
+      ...MUTATING_CALLS,
+      ['clone_repository', { project: PROJECT }] as [string, unknown],
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }] as [string, unknown],
+    ])
+      await expect(t.call(name, args), name).rejects.toThrow(/cancelled_no_replay/);
+    expect(t.provider.calls).toEqual(calls);
+    expect(tree(t.sandboxDir())).toEqual(sandbox);
+  });
+
+  it('refuses every sandbox step while the lifecycle is unavailable, without an acquire', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun({
+      sandbox: {
+        provider: null,
+        commandTimeoutMs: 1000,
+        unavailable: () => 'the sandbox is unavailable: the service account may not create pods',
+      },
+    });
+    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(/may not create pods/);
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('refuses a thread whose earlier checkout is no longer readable with the current access', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.nextRun({
+      gitlab: async (operation) => ({
+        ok: false,
+        operation: operation.kind,
+        project: '4242',
+        data: null,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+        error: '404 Project Not Found',
+      }),
+    });
+    const before = t.acquires();
+    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(
+      /example-group\/app .* not readable/,
+    );
+    await expect(
+      t.call('mastra_workspace_read_file', { path: `${SLUG}/README.md` }),
+    ).rejects.toThrow(/not readable/);
+    expect(t.acquires()).toBe(before);
+  });
+});
+
+describe('propose_plan', () => {
+  /** propose_plan as the agent runs it: first the suspend, then the resume. */
+  async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan = 'the plan') {
+    const suspended: unknown[] = [];
+    const result = await t.call(
+      'propose_plan',
+      { plan },
+      {
+        agent: {
+          toolCallId: 'call-plan',
+          suspend: async (payload: unknown) => void suspended.push(payload),
+        },
+      },
+    );
+    return { result, suspended };
+  }
+  const answer = (t: Awaited<ReturnType<typeof toolsFixture>>, value: string, plan = 'the plan') =>
+    t.call('propose_plan', { plan }, { agent: { toolCallId: 'call-plan', resumeData: value } });
+  const resumed = (
+    via: PlanResume['via'],
+    value: string,
+    actor = 'U1',
+  ): Partial<SandboxToolsContext> => ({
+    resume: { toolCallId: 'call-plan', actor, via, answer: value },
+  });
+
+  it('posts the plan as a question with both ways to confirm and the button choices', async () => {
+    const t = await toolsFixture();
+    const { result, suspended } = await propose(t, 'Change the price label in group/app.');
+    expect(result).toBeUndefined();
+    expect(suspended).toEqual([
+      {
+        question:
+          'Change the price label in group/app.\n\nTo start, press *Confirm plan* or reply `Confirm plan`. To change it, press *Change it* or reply with what to change.',
+        options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
+      },
+    ]);
+    expect(readPlanConfirmation(t.paths)).toBeNull();
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('the button path: a press of Confirm plan records the confirmation', async () => {
+    const t = await toolsFixture();
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)).toEqual({
+      confirmedBy: 'U1',
+      confirmedAtMs: expect.any(Number),
+      runId: 'run-2',
+      planSha256: planSha256('the plan'),
+      via: 'button',
+    });
+    // The sandbox tools now run.
+    await t.call('clone_repository', { project: PROJECT });
+    expect(await t.text('exec', { command: 'echo ran' })).toContain('ran');
+    expect(t.acquires()).toBeGreaterThan(0);
+  });
+
+  it.each(['Confirm plan', 'confirm plan', 'CONFIRM PLAN', '  Confirm plan  '])(
+    'the exact phrase as a reply confirms, in any case and with surrounding spaces: %j',
+    async (reply) => {
+      const t = await toolsFixture();
+      await t.nextRun(resumed('reply', reply));
+      expect(String(await answer(t, reply))).toMatch(/confirmed the plan/);
+      expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply', confirmedBy: 'U1' });
+    },
+  );
+
+  it('a reply with a leading bot mention plus a second attribution line confirms', async () => {
+    const t = await toolsFixture();
+    // As the Slack adapter hands it over (the explicit mention's own mention removed
+    // or kept, the "Sent using" line kept when Slack's form isn't the attribution's).
+    for (const reply of [
+      '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
+      'Confirm plan\n*Sent using* <@A0SENDER>',
+    ]) {
+      fs.rmSync(path.join(t.paths.root, 'plan.json'), { force: true });
+      await t.nextRun(resumed('reply', reply));
+      expect(String(await answer(t, reply))).toMatch(/confirmed the plan/);
+      expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply' });
+    }
+  });
+
+  it.each(['confirm plan please', 'ok', 'Confirm plan, but use yarn', 'Change it'])(
+    'a near miss does not confirm and goes back to the model as feedback: %j',
+    async (reply) => {
+      const t = await toolsFixture();
+      await t.nextRun(resumed(reply === 'Change it' ? 'button' : 'reply', reply));
+      const result = String(await answer(t, reply));
+      expect(result).toMatch(/did not confirm the plan/);
+      expect(result).toContain(reply);
+      expect(result).toMatch(/call propose_plan again/);
+      expect(readPlanConfirmation(t.paths)).toBeNull();
+      await expect(t.call('exec', { command: 'true' })).rejects.toThrow(/not confirmed/);
+      expect(t.acquires()).toBe(0);
+    },
+  );
+
+  it('an answer the resume authorization did not admit for this run confirms nothing', async () => {
+    const t = await toolsFixture();
+    // No admitted resume (an answer that did not come through the service's resume).
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
+    // A resume for another question, or with another answer.
+    await t.nextRun({
+      resume: { toolCallId: 'other-call', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+    });
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
+    await t.nextRun(resumed('reply', 'ok'));
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
+    expect(readPlanConfirmation(t.paths)).toBeNull();
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('holds for the thread: a follow-up run and a run after a cancel use the sandbox without a new plan', async () => {
+    const t = await toolsFixture();
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN);
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    t.controller().abort();
+    await t.nextRun();
+    expect(await t.text('exec', { command: 'echo again' })).toContain('again');
+  });
+});
+
+describe('the lifecycle in a run', () => {
+  it('holds the lifecycle lock for the whole run (no acquire before its first step), and leaves the sandbox hot', async () => {
+    const t = await toolsFixture();
+    // Without a confirmed plan, a run takes no hold either.
+    expect(t.provider.calls).toEqual([]);
+    t.confirm();
+    await t.nextRun();
+    expect(t.provider.leased.has(WORKSPACE_ID)).toBe(true);
+    expect(t.provider.calls).toEqual([`lease ${WORKSPACE_ID}`]);
+    await t.call('clone_repository', { project: PROJECT });
+    expect(t.status).toEqual(['Starting the sandbox (up to 2 min)…']);
+    expect(t.provider.calls).toEqual([`lease ${WORKSPACE_ID}`, `acquire ${WORKSPACE_ID}`]);
+    t.binding().close();
+    expect(t.provider.leased.has(WORKSPACE_ID)).toBe(false);
+    expect(t.provider.states.get(WORKSPACE_ID)).toBe('hot');
+    expect(t.provider.calls.filter((c) => /^(suspend|close) /.test(c))).toEqual([]);
+  });
+
+  it('a follow-up run in the same thread resumes the suspended sandbox (no new claim)', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.text('exec', { command: 'printf kept > made.txt' });
+    const uploads = t.uploads();
+    await t.nextRun();
+    // The idle sweep suspended it between the runs: pod gone, claim kept.
+    await t.suspend();
+    const result = await t.text('exec', { command: 'cat made.txt' });
+    expect(result.startsWith('The sandbox was resumed')).toBe(true);
+    expect(result).toContain('kept');
+    expect(t.uploads()).toBe(uploads);
+    const acquires = t.provider.calls.filter((c) => c.startsWith('acquire'));
+    expect(acquires).toHaveLength(2);
+    expect(result).not.toMatch(/new sandbox/);
+  });
+
+  it('after a cancel: the lifecycle suspends once the run stopped, and the next run resumes it', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const runtime = new SandboxRuntime({
+      provider: () => t.provider,
+      commandTimeoutMs: 10_000,
+      log: t.log,
+    });
+    await runtime.start();
+    // The user cancels: the run stops (its hold released), then the lifecycle suspends.
+    t.controller().abort();
+    t.binding().close();
+    await runtime.afterCancel(WORKSPACE_ID);
+    expect(t.provider.states.get(WORKSPACE_ID)).toBe('suspended');
+    await t.suspend();
+    await t.nextRun();
+    const result = await t.text('exec', { command: 'echo back' });
+    expect(result.startsWith('The sandbox was resumed')).toBe(true);
+    expect(t.provider.calls.filter((c) => c.startsWith('suspend'))).toHaveLength(2);
+  });
+});
+
+describe('commands and processes', () => {
+  it('a verify longer than SANDBOX_COMMAND_TIMEOUT_MS completes; exec stays capped', async () => {
+    const t = await toolsFixture({ commandTimeoutMs: 1000 });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const verified = await t.text('verify', { command: 'sleep 1.5 && echo checked' });
+    expect(verified).toMatch(/^The check succeeded/);
+    expect(verified).toContain('checked');
+    expect(verified).toContain('[verification passed');
+    expect(await t.text('exec', { command: 'sleep 1.5 && echo late' })).toMatch(
+      /^The command timed out/,
+    );
+  });
+
+  it('starts, follows, waits for and stops a background process, then mirrors its changes', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    const started = await t.text('start_process', {
+      command: `echo booting; printf served > served.txt; exec node -e "require('net').createServer().listen(${port}, '127.0.0.1')"`,
+    });
+    const id = /Started process (\S+) /.exec(started)?.[1];
+    expect(id).toBeTruthy();
+    expect(await t.text('wait_for_port', { port, timeoutSeconds: 10, process: id })).toBe(
+      `Port ${port} is open.`,
+    );
+    expect(await t.text('process_logs', { id })).toMatch(/running/);
+    const stopped = await t.text('stop_process', { id });
+    expect(stopped).toMatch(/killed by SIG/);
+    expect(fs.readFileSync(path.join(t.mirrorDir, 'served.txt'), 'utf8')).toBe('served');
+    // A process that exits on its own reports its code.
+    const quick = /Started process (\S+) /.exec(
+      await t.text('start_process', { command: 'echo bye; exit 4' }),
+    )?.[1];
+    let logs = '';
+    for (let i = 0; i < 100 && !/exited/.test(logs); i += 1) {
+      logs = await t.text('process_logs', { id: quick });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(logs).toMatch(/exited with code 4/);
+  });
+});
+
+describe('Compose through the tool', () => {
+  const COMPOSE = [
+    'services:',
+    '  web:',
+    '    image: nginx:1.27',
+    '    ports:',
+    '      - "8080:80"',
+    '  api:',
+    '    build: .',
+    '    environment:',
+    '      PORT: "3000"',
+    '',
+  ].join('\n');
+  const OVERRIDE = ['services:', '  api:', '    environment:', '      DEBUG: "1"', ''].join('\n');
+
+  it('writes the generated override next to the compose file, ignored by git and never mirrored, and runs it with the repository’s own override', async () => {
+    const t = await toolsFixture({
+      projects: [
+        {
+          id: 88,
+          path: 'group/stack',
+          files: { 'compose.yaml': COMPOSE, 'compose.override.yaml': OVERRIDE, 'README.md': 'x\n' },
+        },
+        { id: 89, path: 'group/other', files: { 'compose.yaml': COMPOSE } },
+      ],
+    });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: 'group/stack' });
+    await t.call('clone_repository', { project: 'group/other' });
+    const up = await t.text('compose_up', { project: 'group/stack' });
+    const sandbox = path.join(t.harness().workspace, 'group__stack');
+    const written = fs.readFileSync(path.join(sandbox, 'docker-compose.support-agent.yml'), 'utf8');
+    expect(written).toContain('network_mode: host');
+    expect(written).toContain('NX_NATIVE_COMMAND_RUNNER');
+    expect(up).toContain(written.slice(0, 200));
+    expect(up).toMatch(/web: listens on 80\/tcp \(published 8080 → reach it on 80\/tcp\)/);
+    expect(up).toMatch(/api: listens on 3000\/tcp/);
+    expect(fs.readFileSync(path.join(sandbox, '.git', 'info', 'exclude'), 'utf8')).toMatch(
+      /^\/docker-compose\.support-agent\.yml$/m,
+    );
+    const name = composeProjectName('group__stack');
+    const cliArgs = fs
+      .readFileSync(path.join(t.harness().record, 'cli-args.log'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { args: string[] }).args)
+      .filter((args) => args[0] === 'compose');
+    expect(cliArgs).toContainEqual([
+      'compose',
+      '-p',
+      name,
+      '-f',
+      'compose.yaml',
+      '-f',
+      'compose.override.yaml',
+      '-f',
+      'docker-compose.support-agent.yml',
+      'up',
+      '-d',
+      '--build',
+      '--remove-orphans',
+    ]);
+    // A later sync never mirrors it.
+    await t.text('exec', { project: 'group/stack', command: 'true' });
+    const mirror = path.join(t.paths.checkouts, 'group__stack');
+    expect(fs.existsSync(path.join(mirror, 'docker-compose.support-agent.yml'))).toBe(false);
+    // The other checkout's stack is its own project, and the first stack's ports are reserved.
+    const other = await t.text('compose_up', { project: 'group/other' });
+    expect(other).toMatch(/PORT CONFLICT 80\/tcp: web, group__stack web/);
+    expect(other).toMatch(/PORT CONFLICT 3000\/tcp: api, group__stack api/);
+    expect(composeProjectName('group__other')).not.toBe(name);
+    const down = await t.text('compose_down', { project: 'group/stack' });
+    expect(down).toMatch(/^docker compose down/);
+    const last = fs
+      .readFileSync(path.join(t.harness().record, 'cli-args.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { args: string[] }).args)
+      .filter((args) => args[0] === 'compose')
+      .at(-1);
+    expect(last?.slice(-2)).toEqual(['down', '--remove-orphans']);
+    expect(last).not.toContain('-v');
+  });
+});
+
+describe('screenshots and videos', () => {
+  it('returns the PNG to the model with the console errors and keeps it in .media', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const shot = (await t.call('screenshot', { url: 'http://localhost:3000/' })) as {
+      text: string;
+      png: string;
+    };
+    expect(shot.text).toMatch(
+      /^Screenshot of http:\/\/localhost:3000\/ \(screenshot-.*\.png in \/workspace\/\.media\)/,
+    );
+    expect(Buffer.from(shot.png, 'base64').toString()).toBe('png of http://localhost:3000/');
+    const tool = t.binding().tools.screenshot as unknown as { toModelOutput(o: unknown): unknown };
+    expect(tool.toModelOutput(shot)).toEqual({
+      type: 'content',
+      value: [
+        { type: 'text', text: shot.text },
+        { type: 'media', data: shot.png, mediaType: 'image/png' },
+      ],
+    });
+  });
+
+  it('record_video bounds: 1 to 30 seconds, a too large video refused, the file named and kept', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    for (const seconds of [0, 31, 2.5])
+      expect(
+        await t.call('record_video', { url: 'http://localhost:3000/', seconds }),
+        String(seconds),
+      ).toMatchObject({ error: true });
+    await expect(
+      t.call('record_video', { url: 'http://localhost:3000/huge', seconds: 2 }),
+    ).rejects.toThrow(/too-large/);
+    const recorded = await t.text('record_video', { url: 'http://localhost:3000/', seconds: 2 });
+    const name = /Recorded (video-\S+\.mp4) /.exec(recorded)?.[1];
+    expect(name).toBeTruthy();
+    expect(recorded).toMatch(/stays in \/workspace\/\.media/);
+    expect(fs.existsSync(path.join(t.harness().workspace, '.media', name!))).toBe(true);
+  });
+});
+
+describe('provide_git_dependency', () => {
+  const API = { id: 90, path: 'group/api', files: { 'README.md': 'the api\n' } };
+
+  it('refuses a project outside the read policy before any acquire or upload', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await expect(t.call('provide_git_dependency', { project: 'group/secret' })).rejects.toThrow(
+      /group\/secret is not readable with this channel's GitLab access/,
+    );
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('provides group/api without a credential in the sandbox; other repositories still go over the network', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const provided = await t.text('provide_git_dependency', { project: 'group/api' });
+    expect(provided).toMatch(/^Provided group\/api \(main at [0-9a-f]{12}\)/);
+    const deps = path.join(t.harness().workspace, '.git-deps');
+    const files = tree(deps);
+    expect(Object.keys(files).some((file) => file.startsWith('127.0.0.1/group/api.git/'))).toBe(
+      true,
+    );
+    const basic = Buffer.from(`oauth2:${GITLAB_TOKEN}`).toString('base64');
+    for (const [file, content] of Object.entries(tree(t.harness().workspace))) {
+      expect(content.includes(GITLAB_TOKEN), file).toBe(false);
+      expect(content.includes(basic), file).toBe(false);
+    }
+    // At the gitconfig level, through a command's GIT_CONFIG_GLOBAL.
+    const url = async (target: string) =>
+      (await t.text('exec', { command: `git ls-remote --get-url ${target}` })).split('\n').at(-2);
+    expect(await url('git@127.0.0.1:group/api.git')).toBe(
+      path.join(deps, '127.0.0.1', 'group', 'api.git'),
+    );
+    for (const target of [
+      'git@127.0.0.1:group/api-client.git',
+      'https://127.0.0.1/group/api-client.git',
+      'ssh://git@127.0.0.1/other/repo.git',
+      'https://127.0.0.1/group/apis.git',
+    ])
+      expect(await url(target), target).toBe(target);
+    expect(files.gitconfig).not.toMatch(
+      /insteadOf = (git@|ssh:\/\/git@|https:\/\/)127\.0\.0\.1[/:]?$/m,
+    );
+    expect(files.gitconfig).not.toMatch(/proxy/i);
+  });
+});

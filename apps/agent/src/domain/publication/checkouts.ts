@@ -341,7 +341,7 @@ export interface CheckoutManagerOptions {
 }
 
 /** A cwd relative to the checkout without `..`, `.git` or an absolute path; '' is the root. */
-function relativeCwd(cwd: string | undefined): string | null {
+export function relativeCwd(cwd: string | undefined): string | null {
   if (cwd === undefined) return '';
   const trimmed = cwd.replace(/\/+$/, '');
   if (trimmed === '' || trimmed === '.') return '';

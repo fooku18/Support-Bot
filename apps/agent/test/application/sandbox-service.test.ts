@@ -1,8 +1,9 @@
 /**
  * The agent service in sandbox mode (handover section 8b, decision 85, and
  * the plan gate): a user's cancel suspends the thread's sandbox only after
- * the cancelled run stopped, as the lifecycle's step and not the run's; the
- * lifecycle's sweep runs periodically.
+ * the cancelled run stopped, as the lifecycle's step and not the run's; a
+ * resume (the plan's confirmation) is admitted only for the run's requester
+ * and owner; the lifecycle's sweep runs periodically.
  */
 import { testModel, testSelection } from '../model-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -104,6 +105,20 @@ it("a user's cancel suspends the thread's sandbox after the run stopped, outside
   // Tracked work: closing the service waits for it.
   await service.close();
   expect(sandbox.afterCancel).toHaveBeenCalledExactlyOnceWith(workspaceId);
+});
+
+it('admits a resume (the plan confirmation) only for the run’s requester and owner', async () => {
+  const { service, sandbox, connect } = setup();
+  await expect(
+    service.resume(RUN, 'UOTHER', 'owner-1', 'call-plan', 'Confirm plan', 'button'),
+  ).rejects.toMatchObject({ code: 'stale_or_wrong_owner' });
+  await expect(
+    service.resume(RUN, 'U1', 'other-owner', 'call-plan', 'Confirm plan', 'reply'),
+  ).rejects.toMatchObject({ code: 'stale_or_wrong_owner' });
+  // Nothing was admitted: no task lock, no run, no sandbox step.
+  expect(connect).not.toHaveBeenCalled();
+  expect(sandbox.afterCancel).not.toHaveBeenCalled();
+  await service.close();
 });
 
 it('runs the sandbox lifecycle’s sweep every minute until the service closes', async () => {

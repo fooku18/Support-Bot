@@ -11,9 +11,9 @@ export const NATIVE_AGENT_VERSION = 1;
 export function createNativeAgent(
   options: NativeAgentConfiguration & {
     codeMode?: NativeAgentConfiguration['tools'];
-    /** Explore: the thread's workspace (read tools) and clone_repository. */
+    /** Explore: the thread's workspace (read tools) and clone_repository; sandbox: its tools. */
     coding?: {
-      workspace: AnyWorkspace;
+      workspace?: AnyWorkspace;
       tools: ToolsInput;
     };
   },

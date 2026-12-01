@@ -1,6 +1,8 @@
+import type { ToolsInput } from '@mastra/core/agent';
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { createExploreBinding } from '../mastra/tools/coding.js';
+import { createSandboxBinding } from '../mastra/tools/sandbox.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -134,6 +136,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     handle.abort = async () => {
       signal.abort();
     };
+    /** Ends the run's hold on its sandbox; the run's last step. */
+    let closeCoding: (() => void) | undefined;
+    try {
+      return await executeRun(r, input, handle, started, signal, (close) => {
+        closeCoding = close;
+      });
+    } finally {
+      closeCoding?.();
+    }
+  }
+  async function executeRun(
+    r: IdentityRow,
+    input: RunInput,
+    handle: ActiveRun,
+    started: () => void,
+    signal: AbortController,
+    onCodingClose: (close: () => void) => void,
+  ) {
     await stopped(r);
     const cfg = await authorize(r, 'task.start');
     const current = coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId);
@@ -187,24 +207,55 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
-    // Explore: only for a channel whose GitLab instance is ready for this run.
-    const codingContext =
-      options.coding?.mode === 'explore'
-        ? await options.coding.prepare({
-            identity: r.accepted,
-            signal: signal.signal,
-            authorize: () => guard('gitlab'),
-          })
-        : undefined;
-    let coding: Awaited<ReturnType<typeof createExploreBinding>> | undefined;
+    // Coding: only for a channel whose GitLab instance is ready for this run.
+    const codingContext = await options.coding?.prepare({
+      identity: r.accepted,
+      signal: signal.signal,
+      authorize: () => guard('gitlab'),
+    });
+    let coding:
+      | {
+          workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
+          tools: ToolsInput;
+        }
+      | undefined;
+    /** The run's status line, once it exists (the sandbox reports its start there). */
+    let reportStatus: ((text: string) => void) | undefined;
     if (codingContext) {
       try {
-        coding = await createExploreBinding({
-          ...codingContext,
-          workspaceId: digest(r.task_key),
-          signal: signal.signal,
-          authorize: () => guard('gitlab'),
-        });
+        const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
+        if (sandbox) {
+          const binding = await createSandboxBinding({
+            ...codingContext,
+            workspaceId: digest(r.task_key),
+            runId: r.run_id,
+            runSeq: await sequence(r),
+            signal: signal.signal,
+            authorize: () => guard('gitlab'),
+            // The run's budget less the time its final answer needs.
+            deadlineAt: Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
+            ...('answer' in input
+              ? {
+                  resume: {
+                    toolCallId: input.toolCallId,
+                    actor: r.accepted.userId,
+                    via: input.via ?? 'reply',
+                    answer: input.answer,
+                  },
+                }
+              : {}),
+            sandbox,
+            status: (text) => reportStatus?.(text),
+          });
+          coding = { tools: binding.tools };
+          onCodingClose(binding.close);
+        } else
+          coding = await createExploreBinding({
+            ...codingContext,
+            workspaceId: digest(r.task_key),
+            signal: signal.signal,
+            authorize: () => guard('gitlab'),
+          });
       } catch (error) {
         // An unusable coding store (full, read-only, damaged) costs this run
         // its coding tools, never its answer. A cancelled run still stops.
@@ -389,6 +440,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           text,
         }),
       );
+      reportStatus = (text) => status.report(text);
       if (options.status) status.report(RUN_STATUS_START);
       const result = await runNativeSegment(
         segment,

@@ -33,7 +33,7 @@ export const EXPLORE_WORKSPACE_TOOLS = [
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
 /** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
-class BoundedFilesystem extends LocalFilesystem {
+export class BoundedFilesystem extends LocalFilesystem {
   override async readFile(...args: Parameters<LocalFilesystem['readFile']>) {
     const { size } = await this.stat(args[0]);
     if (size > MAX_READ_BYTES)

@@ -20,6 +20,9 @@
  *   hold up file reads); their sync takes it.
  * - A daemon that stops answering (status 0) makes the session unready: the
  *   next step acquires again, which resumes a lost pod on its claim.
+ * - The run holds the workspace's lifecycle lock through the provider's
+ *   lease (`hold`, at the latest at its first acquire) until `release` at
+ *   its end; the sandbox stays hot then, for the idle sweep.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +41,12 @@ import { CheckoutMirror, MirrorRefusal } from '../../domain/sandbox/mirror.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from '../storage/workspace-paths.js';
 import { DaemonClient, DaemonError, type WorkspaceReport } from './daemon-client.js';
-import { SandboxError, type SandboxHandle, type SandboxProvider } from './provider.js';
+import {
+  SandboxError,
+  type SandboxHandle,
+  type SandboxLease,
+  type SandboxProvider,
+} from './provider.js';
 
 /** How long a sync waits for the daemon's digest of a checkout. */
 const DIGEST_WAIT_MS = 120_000;
@@ -70,6 +78,8 @@ export interface SandboxSessionOptions {
   signal?: AbortSignal;
   /** How often commands and digests are polled (tests). */
   pollMs?: number;
+  /** Called right before an acquire starts (the run's status line). */
+  onAcquire?(): void;
 }
 
 export interface SyncResult {
@@ -139,6 +149,11 @@ export class SandboxSession {
   /** The clone, command and verification half; its commands run in this sandbox. */
   readonly checkouts: CheckoutManager;
   private client: DaemonClient | null = null;
+  /** The run's hold on the lifecycle lock, from `hold` (or its first acquire) to `release`. */
+  private lease: Promise<SandboxLease> | null = null;
+  /** The hold once taken, so `release` gives it back at once. */
+  private held: SandboxLease | null = null;
+  private released = false;
   private notices: string[] = [];
 
   constructor(private readonly options: SandboxSessionOptions) {
@@ -203,13 +218,51 @@ export class SandboxSession {
     });
   }
 
+  /**
+   * Takes the run's hold on the sandbox (the lifecycle lock) without
+   * acquiring it: from now until `release` no sweeper suspends or closes it.
+   */
+  hold(): Promise<SandboxLease> {
+    if (this.released) return Promise.reject(new Error('the run has ended'));
+    this.lease ??= this.options.provider.lease(this.options.workspaceId, this.options.signal).then(
+      (lease) => {
+        // The run ended while it waited for the lock: give it back at once.
+        if (this.released) {
+          lease.release();
+          throw new Error('the run has ended');
+        }
+        this.held = lease;
+        return lease;
+      },
+      (error: unknown) => {
+        this.lease = null;
+        throw error;
+      },
+    );
+    return this.lease;
+  }
+
+  /**
+   * Ends the run's hold on the sandbox (the lifecycle lock): the sandbox
+   * stays as it is (hot until the idle sweep suspends it). The run calls
+   * this once it has stopped; the session takes no step after it.
+   */
+  release(): void {
+    this.released = true;
+    this.client = null;
+    this.held?.release();
+    this.held = null;
+  }
+
   private async readyLocked(): Promise<DaemonClient> {
     if (this.client !== null) return this.client;
     const records = this.records();
     for (const record of records) this.mirror(record.slug).recover();
     let handle: SandboxHandle;
     try {
-      handle = await this.options.provider.acquire(this.options.workspaceId, this.options.signal);
+      const lease = await this.hold();
+      this.options.onAcquire?.();
+      handle = await lease.acquire(this.options.signal);
     } catch (error) {
       if (error instanceof SandboxError && error.kind === 'busy')
         throw new SandboxSessionError(

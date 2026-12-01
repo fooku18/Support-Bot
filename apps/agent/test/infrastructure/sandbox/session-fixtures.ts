@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Daemon } from '../../../../sandbox/src/daemon.js';
-import { harness, TOKEN } from '../../../../sandbox/test/helpers.js';
+import { harness, TOKEN, type FakeImage } from '../../../../sandbox/test/helpers.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import { SandboxSession } from '../../../src/infrastructure/sandbox/session.js';
@@ -33,13 +33,30 @@ export function cleanupSessionFixtures(): void {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 }
 
-export async function sessionFixture(options: { commandTimeoutMs?: number } = {}) {
+export async function sessionFixture(
+  options: {
+    commandTimeoutMs?: number;
+    /** Images in the fake engine's store before the daemon's first start. */
+    images?: FakeImage[];
+    /** Further GitLab projects with their own remotes. */
+    projects?: Array<{ id: number; path: string; files: Record<string, string> }>;
+  } = {},
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-session-'));
   roots.push(root);
   const remote = makeRemote(root, 'app', FILES);
-  const fake = fakeGitlab([{ id: 4242, path: PROJECT }]);
-  const paths = workspacePaths(path.join(root, 'store'), WORKSPACE_ID);
+  const remotes = new Map<string, string>([[PROJECT, remote]]);
+  for (const project of options.projects ?? [])
+    remotes.set(project.path, makeRemote(root, `project-${project.id}`, project.files));
+  const fake = fakeGitlab([
+    { id: 4242, path: PROJECT },
+    ...(options.projects ?? []).map(({ id, path: projectPath }) => ({ id, path: projectPath })),
+  ]);
+  const transportUrl = (canonicalPath: string) => `file://${remotes.get(canonicalPath) ?? remote}`;
+  const storageDir = path.join(root, 'store');
+  const paths = workspacePaths(storageDir, WORKSPACE_ID);
   let h = harness();
+  if (options.images) h.damage((engine) => engine.images.push(...options.images!));
   let daemon: Daemon = await h.start();
   const harnesses = [h];
   const endpoint = () => `http://127.0.0.1:${daemon.port}/`;
@@ -64,7 +81,7 @@ export async function sessionFixture(options: { commandTimeoutMs?: number } = {}
         gitlabToken: 'synthetic-token',
         gitlab: fake.gitlab,
         log,
-        transportUrl: () => `file://${remote}`,
+        transportUrl,
         runSeq: 1,
       },
       commandTimeoutMs: options.commandTimeoutMs ?? 10_000,
@@ -74,9 +91,17 @@ export async function sessionFixture(options: { commandTimeoutMs?: number } = {}
     });
   return {
     root,
+    storageDir,
     paths,
     provider,
     warnings,
+    log,
+    gitlab: fake.gitlab,
+    transportUrl,
+    /** The current daemon's harness (its workspace, record and Docker fakes). */
+    harness: () => h,
+    /** Every daemon log event of this fixture. */
+    events: () => harnesses.flatMap((each) => each.events()),
     session,
     mirrorDir: path.join(paths.checkouts, SLUG),
     /** The checkout in the sandbox's workspace. */
