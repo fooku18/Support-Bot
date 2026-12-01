@@ -79,7 +79,7 @@ export interface Harness {
   }>;
   /** Runs the fake Docker CLI against the running fake dockerd, as a command would. */
   cli(...args: string[]): { code: number | null; stdout: string; stderr: string };
-  /** The fake engine's store (persisted on every change). */
+  /** The fake engine's store (persisted atomically on every change). */
   engine(): FakeEngine;
   /** Edits the store; only while no fake dockerd runs on it. */
   damage(edit: (engine: FakeEngine) => void): void;
@@ -224,7 +224,9 @@ export function harness(scenario = 'ok'): Harness {
         : { images: [], containers: [], seq: 0 };
       edit(engine);
       fs.mkdirSync(path.dirname(engineFile), { recursive: true });
-      fs.writeFileSync(engineFile, JSON.stringify(engine, null, 1));
+      // Atomic like the fake's own save, so no reader ever sees half a store.
+      fs.writeFileSync(`${engineFile}.tmp`, JSON.stringify(engine, null, 1));
+      fs.renameSync(`${engineFile}.tmp`, engineFile);
     },
     cliCalls() {
       const file = path.join(record, 'cli.log');

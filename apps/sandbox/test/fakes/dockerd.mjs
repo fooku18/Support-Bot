@@ -99,8 +99,11 @@ for (const container of state.containers) {
 }
 const subscribers = new Set();
 
+/** Atomic (a temporary file renamed over it): a test may read the store at any moment. */
 function save() {
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
+  const temp = `${stateFile}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(state, null, 1));
+  fs.renameSync(temp, stateFile);
 }
 
 function emit(Type, Action, attributes) {
