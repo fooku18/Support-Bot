@@ -333,9 +333,12 @@ is a press of "Confirm plan", or a thread reply whose first non-empty line,
 without leading user mentions (`<@U…>`, `@assistant`) and surrounding
 whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
 …") are ignored. An explicit mention that says so (`@assistant Confirm plan`)
-answers the pending plan too; while an ordinary `ask_user` question waits,
-that mention starts a new request as in the other modes. It must come from the requester the run's
-resume admits. Anything else, and "Change it", goes back to the model as
+answers the pending plan too. The adapter decides on, and forwards, a reply
+to the plan as typed, so `Confirm plan @assistant` (a trailing mention) does
+not confirm; like any other explicit mention it starts a request. While an
+ordinary `ask_user` question waits, `@assistant Confirm plan` starts a
+request as in the other modes. A confirmation must come from the requester
+the run's resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`). The confirmation holds for the
 thread: follow-up runs, and runs after a cancel, use the sandbox without a

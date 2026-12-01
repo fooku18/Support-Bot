@@ -51,10 +51,13 @@ function verdictDetail(
   return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
 }
 
+/** The reply as typed: raw `<@U…>` mentions, every line, nothing removed. */
+function replyText(request: { text: string; canonicalText: string }) {
+  return request.text ? flattenMessageContent({ text: request.text }) : request.canonicalText;
+}
+
 function controlText(request: { text: string; canonicalText: string }) {
-  return withoutAttribution(
-    request.text ? flattenMessageContent({ text: request.text }) : request.canonicalText,
-  );
+  return withoutAttribution(replyText(request));
 }
 
 const RUN_ID = /^[a-f0-9-]{36}$/;
@@ -510,7 +513,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               )
                 return void (await answerQuestion(
                   { ...current, question: current.question },
-                  typed,
+                  // A plan question gets the reply as typed: the agent's
+                  // confirmation rule reads its first line, which control
+                  // normalization (attribution removal) could change.
+                  current.questionTool === 'propose_plan' ? replyText(decision.request) : typed,
                   decision.request.rootTs,
                   normalized,
                   installation,
@@ -640,7 +646,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
    */
   async function confirmPendingPlan(
     request: Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'],
-    command: string,
+    answer: string,
     event: MentionEvent,
     installation: Installation,
   ): Promise<boolean> {
@@ -654,7 +660,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       return false;
     await answerQuestion(
       { ...current, question: current.question },
-      command,
+      answer,
       request.rootTs,
       event,
       installation,
@@ -821,6 +827,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const command = controlText(decision.request)
       .replace(new RegExp(`<@${installation.identity.botUserId}>`, 'g'), '')
       .trim();
+    // The plan confirmation decides on, and forwards, the reply as typed: the
+    // rule removes only leading mentions, and `command` drops the bot's
+    // mention anywhere (`Confirm plan <@bot>` must not confirm).
+    const reply = replyText(decision.request);
     try {
       if (!newThread && REQUEST_CONTROL.test(command)) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
@@ -854,8 +864,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         );
       } else if (
         !newThread &&
-        isPlanConfirmation(command) &&
-        (await confirmPendingPlan(decision.request, command, event, installation))
+        isPlanConfirmation(reply) &&
+        (await confirmPendingPlan(decision.request, reply, event, installation))
       ) {
         return;
       } else {

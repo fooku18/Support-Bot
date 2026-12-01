@@ -1,0 +1,72 @@
+{
+  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) and the Slack adapter's explicit-mention and plain-reply routes (apps/slack/test/native-channel-commands.test.ts) must agree on every case. Rule (2026-12-01): the first non-empty line, without leading user mentions and surrounding whitespace, equals 'Confirm plan', case-insensitive; later lines are ignored.",
+  "cases": [
+    { "text": "Confirm plan", "confirms": true, "why": "the exact phrase" },
+    { "text": "  confirm PLAN  ", "confirms": true, "why": "any case, surrounding spaces" },
+    { "text": "<@UBOT> Confirm plan", "confirms": true, "why": "a leading bot mention" },
+    {
+      "text": "<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>",
+      "confirms": true,
+      "why": "a leading bot mention, an app's attribution on the second line"
+    },
+    {
+      "text": "Confirm plan\nSent using <@U0SENDER|Sender>",
+      "confirms": true,
+      "why": "an app's attribution on the second line"
+    },
+    {
+      "text": "<@UOTHER> <@UBOT> confirm plan",
+      "confirms": true,
+      "why": "several leading mentions"
+    },
+    { "text": "<@UOTHER> Confirm plan", "confirms": true, "why": "a leading user mention" },
+    {
+      "text": "\n\nConfirm plan\nand use yarn",
+      "confirms": true,
+      "why": "the first non-empty line counts; later lines are ignored"
+    },
+    {
+      "text": "Confirm plan <@UBOT>",
+      "confirms": false,
+      "why": "a trailing mention is part of the line"
+    },
+    { "text": "Confirm <@UBOT> plan", "confirms": false, "why": "a mention inside the phrase" },
+    {
+      "text": "<@UBOT>\nConfirm plan",
+      "confirms": false,
+      "why": "a mention-only first line is empty without its mention, so it is not the phrase; the next line is ignored"
+    },
+    {
+      "text": "<@UBOT> Confirm plan *Sent using* <@U0SENDER>",
+      "confirms": false,
+      "why": "an attribution on the first line is part of it"
+    },
+    {
+      "text": "Confirm plan *Sent using* <@U0SENDER|Sender>",
+      "confirms": false,
+      "why": "an attribution on the first line is part of it"
+    },
+    {
+      "text": "Confirm plan, but use yarn",
+      "confirms": false,
+      "why": "a condition on the same line"
+    },
+    {
+      "text": "<@UBOT> Confirm plan, but use yarn",
+      "confirms": false,
+      "why": "a condition on the same line"
+    },
+    {
+      "text": "Looks good\nConfirm plan",
+      "confirms": false,
+      "why": "the phrase is not the first line"
+    },
+    { "text": "confirm plan please", "confirms": false, "why": "a near miss" },
+    { "text": "<@UBOT> ok", "confirms": false, "why": "a near miss" },
+    {
+      "text": "<!here> Confirm plan",
+      "confirms": false,
+      "why": "a channel mention is not a user mention"
+    }
+  ]
+}

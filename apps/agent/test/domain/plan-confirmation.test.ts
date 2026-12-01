@@ -1,10 +1,11 @@
 /**
  * The plan confirmation rule (decision of 2026-12-01) on the text as it
- * reaches the agent's resume: a thread reply is `controlText` (raw `<@U…>`
- * mentions, the app attribution removed when Slack's form matches), an
- * explicit mention has the bot's own mention removed, and quoted thread text
- * names the bot `@assistant`. The button's value is the label itself.
+ * reaches the agent's resume: for a plan question the Slack adapter forwards
+ * a thread reply or an explicit mention as typed (raw `<@U…>` mentions, every
+ * line), and quoted thread text names the bot `@assistant`. The button's
+ * value is the label itself.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   CHANGE_PLAN,
@@ -12,7 +13,19 @@ import {
   isPlanConfirmation,
 } from '../../src/contracts/plan-confirmation.js';
 
+/** Shared with the Slack adapter's routing test, so both sides agree on every case. */
+const shared = JSON.parse(
+  readFileSync(
+    new URL('../../../../tests/fixtures/plan-confirmation-cases.json', import.meta.url),
+    'utf8',
+  ),
+) as { cases: Array<{ text: string; confirms: boolean; why: string }> };
+
 describe('isPlanConfirmation', () => {
+  it.each(shared.cases)('decides the shared case %j', (c) => {
+    expect(isPlanConfirmation(c.text)).toBe(c.confirms);
+  });
+
   it('accepts the exact phrase, in any case and with surrounding spaces', () => {
     for (const text of [
       CONFIRM_PLAN,

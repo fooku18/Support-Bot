@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
@@ -6,6 +7,7 @@ import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js
 import { FEEDBACK_ACTION, QUESTION_ACTION } from '../src/slackclient.js';
 import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
+import { isPlanConfirmation } from '../src/generated/plan-confirmation.js';
 
 const receiver = vi.hoisted(() => ({ deps: undefined as ReceiverDeps | undefined }));
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, newThreads: false }));
@@ -559,9 +561,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
         owner: 'owner',
         actor: 'U1',
         toolCallId: 'tool-plan',
-        // As the reply arrives: the bot's mention removed, the later line kept; the
-        // agent's rule reads the first line only (plan-confirmation.test.ts).
-        answer: 'Confirm plan\n*Sent using* <@A0SENDER>',
+        // As typed: the leading mention and the later line kept; the agent's
+        // rule reads the first line only (plan-confirmation.test.ts).
+        answer: '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
         via: 'reply',
       },
     ]);
@@ -812,6 +814,100 @@ describe('native startup command routing at the Socket Mode call site', () => {
 
 // Ported from the retained thread-root-deletion-coding live scenario: the live
 // driver may not delete Slack messages, so the deleted-root branch is proven here.
+/** Shared with the agent's matcher test (plan-confirmation.test.ts). */
+const planCases = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../tests/fixtures/plan-confirmation-cases.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { cases: Array<{ text: string; confirms: boolean; why: string }> }
+).cases;
+
+/**
+ * Plan confirmation from the adapter to the agent's resume: with a plan
+ * question pending, the adapter decides on the reply as typed and forwards
+ * it unchanged, and the agent's rule (the generated mirror of its matcher)
+ * reads the forwarded answer the same way.
+ */
+describe('plan confirmation from the Slack reply to the resume', () => {
+  async function planPending() {
+    const t = await setup();
+    t.responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: false,
+        delivered: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-plan',
+        questionTool: 'propose_plan',
+      }),
+    );
+    const resumes = () =>
+      t.calls
+        .filter((c) => c.path === '/agents/resume')
+        .map((c) => c.body as { answer: string; toolCallId: string; via: string });
+    const started = () => t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path));
+    // Slack sends an app_mention for a message that mentions the bot anywhere,
+    // and a plain thread message otherwise.
+    const post = (text: string) =>
+      t.send(text, {
+        thread_ts: '1792940000.000001',
+        ...(text.includes('<@UBOT>') ? {} : { type: 'message' }),
+      });
+    return { post, resumes, started };
+  }
+
+  it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('Confirm plan <@UBOT>');
+    expect(resumes()).toEqual([]);
+    expect(started()).toHaveLength(1);
+  });
+
+  it('refuses a mention-only first line before `Confirm plan`: without its leading mention the first non-empty line is empty, and later lines are ignored', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('<@UBOT>\nConfirm plan');
+    expect(resumes()).toEqual([]);
+    expect(started()).toHaveLength(1);
+  });
+
+  it('confirms `<@UBOT> Confirm plan` with a "Sent using" line, forwarding the reply as typed', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
+    expect(resumes()).toEqual([
+      expect.objectContaining({
+        toolCallId: 'tool-plan',
+        answer: '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
+        via: 'reply',
+      }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(true);
+    expect(started()).toHaveLength(0);
+  });
+
+  it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
+    const { post, resumes, started } = await planPending();
+    await post(text);
+    if (text.includes('<@UBOT>')) {
+      // An explicit mention answers the plan only when it confirms it, and
+      // starts a request otherwise.
+      expect(resumes()).toHaveLength(confirms ? 1 : 0);
+      expect(started()).toHaveLength(confirms ? 0 : 1);
+    } else {
+      // A plain reply answers the plan either way; the agent decides.
+      expect(resumes()).toHaveLength(1);
+    }
+    for (const resumed of resumes()) {
+      // As typed; Slack's message flattening trims only the outer whitespace.
+      expect(resumed.answer).toBe(text.trim());
+      expect(isPlanConfirmation(resumed.answer)).toBe(confirms);
+    }
+  });
+});
+
 describe('native source authority', () => {
   it('refuses a thread whose root is gone and admits it while the root and source exist', async () => {
     const { installation } = await setup();
