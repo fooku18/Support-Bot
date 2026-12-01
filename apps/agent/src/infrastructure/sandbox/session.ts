@@ -1,0 +1,565 @@
+/**
+ * The sandbox of one run in one thread workspace (plan "Phase B: develop";
+ * handover section 8b "Resume" and "Loss"): the provider's handle, the
+ * daemon client, the mirror of every checkout and the remote executor of
+ * the checkouts' commands. B2's tools use one session per run, and only
+ * after the plan was confirmed.
+ *
+ * - `ensure` acquires (resume or create; the provider waits until the
+ *   daemon settled) and compares each mirror checkout's digest with the
+ *   sandbox's: equal is used as is, anything else is uploaded from the
+ *   mirror (the upload removes extra transferable files and keeps
+ *   git-ignored ones). A claim that was lost or replaced recreates every
+ *   checkout from the mirror; the session then says what was lost.
+ * - `syncMirror` applies the sandbox's changes to the mirror after every
+ *   mutating step (`CheckoutMirror`); commands sync every checkout
+ *   themselves.
+ * - Uploads, file calls and syncs of a workspace run one at a time: the
+ *   daemon's file API is not serialized with uploads of the same checkout.
+ *   Commands run outside that lock (a dev server or a long check must not
+ *   hold up file reads); their sync takes it.
+ * - A daemon that stops answering (status 0) makes the session unready: the
+ *   next step acquires again, which resumes a lost pod on its claim.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { TransferError } from '../../../../tree-transfer/src/transfer.js';
+import {
+  CheckoutError,
+  CheckoutManager,
+  readCheckouts,
+  type CheckoutManagerOptions,
+  type CheckoutRecord,
+  type CommandExecutor,
+  type CommandOutcome,
+  type VerificationReplacement,
+} from '../../domain/publication/checkouts.js';
+import { CheckoutMirror, MirrorRefusal } from '../../domain/sandbox/mirror.js';
+import type { StageLogger } from '../logger.js';
+import type { WorkspacePaths } from '../storage/workspace-paths.js';
+import { DaemonClient, DaemonError, type WorkspaceReport } from './daemon-client.js';
+import { SandboxError, type SandboxHandle, type SandboxProvider } from './provider.js';
+
+/** How long a sync waits for the daemon's digest of a checkout. */
+const DIGEST_WAIT_MS = 120_000;
+/** A command's poll ends this long after its kill timer at the latest. */
+const COMMAND_GRACE_MS = 30_000;
+
+/** A sandbox step that could not run; the message says why and what to do. */
+export class SandboxSessionError extends Error {
+  constructor(
+    readonly kind: 'busy' | 'unreachable' | 'upload' | 'mirror' | 'budget',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SandboxSessionError';
+  }
+}
+
+export interface SandboxSessionOptions {
+  workspaceId: string;
+  /** The thread workspace `workspaces/<id>`: the mirror and its records. */
+  paths: WorkspacePaths;
+  provider: SandboxProvider;
+  /** The clone settings; the session adds the paths, the executor and the signal. */
+  checkouts: Omit<CheckoutManagerOptions, 'paths' | 'workspaceId' | 'executor' | 'signal'>;
+  /** `SANDBOX_COMMAND_TIMEOUT_MS`: the bound of `exec` (not of `verify`). */
+  commandTimeoutMs: number;
+  log: StageLogger;
+  /** The run's signal; every daemon call ends with it. */
+  signal?: AbortSignal;
+  /** How often commands and digests are polled (tests). */
+  pollMs?: number;
+}
+
+export interface SyncResult {
+  /** The accepted mirror digest per synced checkout. */
+  digests: Record<string, string>;
+  /** Why a checkout's changes were not mirrored (its mirror is the last accepted one). */
+  refused: Record<string, string>;
+}
+
+/** The claim the mirror was last uploaded to (`workspaces/<id>/mirror/claim.json`). */
+interface ClaimState {
+  claimUid: string | null;
+}
+
+const locks = new Map<string, Promise<unknown>>();
+
+/** Runs `work` alone for `key` within this process. */
+async function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = locks.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(work);
+  const settled = current.catch(() => {});
+  locks.set(key, settled);
+  try {
+    return await current;
+  } finally {
+    if (locks.get(key) === settled) locks.delete(key);
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${bytes} bytes`;
+}
+
+/** What a start of the sandbox changed, for the next tool result. */
+function startNotices(handle: SandboxHandle, lost: string | null): string[] {
+  const notices: string[] = [];
+  if (lost !== null)
+    notices.push(
+      `This is a new sandbox: the previous one is gone (${lost}), and its checkouts were restored from the mirror. Gone with it: git-ignored setup files (such as .env files, node_modules and build output), the Docker state (images, containers, volumes and build cache) and the provided git dependencies (/workspace/.git-deps; run provide_git_dependency again). Run the repositories' setup again.`,
+    );
+  else if (handle.resumed)
+    notices.push(
+      'The sandbox was resumed: files, node_modules, Docker images and volumes are kept, but running processes and dev servers are gone. Check what runs (docker ps, the dev servers’ ports) before setting up again.',
+    );
+  const report = handle.workspace;
+  // An adopted pod reported its start to the run that started it.
+  if (lost === null && !handle.adopted) {
+    if (report.dockerStateReset)
+      notices.push(
+        `The sandbox's Docker state was reset: Docker's images, containers and build cache are gone${report.volumesReset ? ', and so are its named volumes' : ' (named volumes are kept)'}. Run the setup that builds or pulls them again.`,
+      );
+    else if (report.volumesReset)
+      notices.push(
+        "The sandbox's Docker named volumes were lost. Run the setup that fills them again.",
+      );
+  }
+  if (report.dockerReset?.phase === 'deleteFailed')
+    notices.push(
+      `The sandbox's old Docker data (${formatBytes(report.dockerReset.asideBytes)}) could not be deleted and still takes space on its volume.`,
+    );
+  return notices;
+}
+
+export class SandboxSession {
+  /** The clone, command and verification half; its commands run in this sandbox. */
+  readonly checkouts: CheckoutManager;
+  private client: DaemonClient | null = null;
+  private notices: string[] = [];
+
+  constructor(private readonly options: SandboxSessionOptions) {
+    this.checkouts = new CheckoutManager({
+      ...options.checkouts,
+      paths: options.paths,
+      workspaceId: options.workspaceId,
+      signal: options.signal,
+      executor: this.executor(),
+    });
+  }
+
+  private serialized<T>(work: () => Promise<T>): Promise<T> {
+    return serialized(this.options.workspaceId, work);
+  }
+
+  private records(): CheckoutRecord[] {
+    return readCheckouts(this.options.paths);
+  }
+
+  /** Whether `slug` is one of this workspace's mirror checkouts. */
+  isCheckout(slug: string): boolean {
+    return this.records().some((record) => record.slug === slug);
+  }
+
+  private mirror(slug: string): CheckoutMirror {
+    return new CheckoutMirror({
+      slug,
+      dir: path.join(this.options.paths.checkouts, slug),
+      stateDir: path.join(this.options.paths.root, 'mirror', slug),
+    });
+  }
+
+  private get claimFile() {
+    return path.join(this.options.paths.root, 'mirror', 'claim.json');
+  }
+
+  private readClaim(): ClaimState {
+    try {
+      return JSON.parse(fs.readFileSync(this.claimFile, 'utf8')) as ClaimState;
+    } catch {
+      return { claimUid: null };
+    }
+  }
+
+  private writeClaim(state: ClaimState): void {
+    fs.mkdirSync(path.dirname(this.claimFile), { recursive: true });
+    const temp = `${this.claimFile}.writing`;
+    fs.writeFileSync(temp, JSON.stringify(state), { mode: 0o600 });
+    fs.renameSync(temp, this.claimFile);
+  }
+
+  /** Notices for the next tool result (a loss, a resume, a Docker reset); each once. */
+  takeNotices(): string[] {
+    return this.notices.splice(0);
+  }
+
+  /** Acquires the sandbox and brings its checkouts to the mirror; a no-op while ready. */
+  ensure(): Promise<void> {
+    return this.serialized(async () => {
+      await this.readyLocked();
+    });
+  }
+
+  private async readyLocked(): Promise<DaemonClient> {
+    if (this.client !== null) return this.client;
+    const records = this.records();
+    for (const record of records) this.mirror(record.slug).recover();
+    let handle: SandboxHandle;
+    try {
+      handle = await this.options.provider.acquire(this.options.workspaceId, this.options.signal);
+    } catch (error) {
+      if (error instanceof SandboxError && error.kind === 'busy')
+        throw new SandboxSessionError(
+          'busy',
+          `The sandbox is busy: ${error.message}. Another run in this thread holds it (or every sandbox slot is taken); try again once that run has finished.`,
+        );
+      throw error;
+    }
+    const client = new DaemonClient(handle.endpoint, handle.token, { pollMs: this.options.pollMs });
+    const previous = this.readClaim();
+    let lost: string | null = null;
+    if (handle.loss !== null) lost = handle.loss.dataLost ? handle.loss.cause : null;
+    else if (previous.claimUid !== null && handle.claimUid !== previous.claimUid)
+      lost = 'it was closed or its volume was lost';
+    const restored: string[] = [];
+    try {
+      for (const record of records) {
+        const reported = handle.workspace.checkouts[record.slug]?.digest ?? null;
+        if (await this.reconcile(client, record, reported)) restored.push(record.slug);
+      }
+    } catch (error) {
+      throw this.wrapUnreachable(error);
+    }
+    this.writeClaim({ claimUid: handle.claimUid });
+    this.notices.push(...startNotices(handle, lost));
+    // Without a loss, a re-upload replaced work the mirror never accepted.
+    const replaced = restored.filter((slug) => lost === null && slug in handle.workspace.checkouts);
+    if (replaced.length > 0)
+      this.notices.push(
+        `The sandbox's working copy of ${replaced.join(', ')} differed from the mirror and was replaced by it: changes the mirror never accepted are gone, git-ignored files were kept.`,
+      );
+    this.options.log.info(
+      `sandbox ready workspace=${this.options.workspaceId.slice(0, 16)} resumed=${handle.resumed} adopted=${handle.adopted} uploaded=${restored.length}/${records.length}${lost ? ` lost=${lost}` : ''}`,
+    );
+    this.client = client;
+    return client;
+  }
+
+  /**
+   * Uploads a checkout from the mirror unless the sandbox reports the
+   * mirror's digest (and the mirror has an upload base); true if uploaded.
+   */
+  private async reconcile(
+    client: DaemonClient,
+    record: CheckoutRecord,
+    reported: string | null,
+  ): Promise<boolean> {
+    const mirror = this.mirror(record.slug);
+    if (
+      reported !== null &&
+      mirror.acceptedDigest() !== null &&
+      (await mirror.digest()) === reported
+    )
+      return false;
+    await this.upload(client, record);
+    return true;
+  }
+
+  private async upload(client: DaemonClient, record: CheckoutRecord): Promise<void> {
+    const mirror = this.mirror(record.slug);
+    const dir = path.join(this.options.paths.checkouts, record.slug);
+    // No base while the upload runs: an interrupted one is uploaded again.
+    mirror.invalidate();
+    let uploaded: string;
+    try {
+      uploaded = (await client.uploadTree(record.slug, dir, this.options.signal)).digest;
+    } catch (error) {
+      this.unreachable(error);
+      if (error instanceof TransferError)
+        throw new SandboxSessionError(
+          'upload',
+          `${record.project} cannot be uploaded to the sandbox: ${error.message}`,
+        );
+      throw error;
+    }
+    if ((await mirror.digest()) !== uploaded)
+      throw new SandboxSessionError(
+        'upload',
+        `the mirror of ${record.project} changed while it was uploaded; run the step again`,
+      );
+    mirror.rebaseline(uploaded);
+  }
+
+  /** Forgets the sandbox when its daemon stopped answering, so the next step acquires again. */
+  private unreachable(error: unknown): void {
+    if (error instanceof DaemonError && error.status === 0) {
+      this.client = null;
+    }
+  }
+
+  private wrapUnreachable(error: unknown): unknown {
+    if (!(error instanceof DaemonError) || error.status !== 0) return error;
+    this.unreachable(error);
+    if (this.options.signal?.aborted) return error;
+    return new SandboxSessionError(
+      'unreachable',
+      `The sandbox stopped answering (${error.message}). The next sandbox step starts or resumes it again; repeat this step then.`,
+    );
+  }
+
+  /**
+   * Clones a project into the mirror (`CheckoutManager.clone`) and uploads it
+   * to the sandbox unless the sandbox already holds exactly the mirror.
+   */
+  async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+    const { outcome, record } = await this.checkouts.cloneRecord(project, ref);
+    await this.serialized(async () => {
+      const client = await this.readyLocked();
+      let report: WorkspaceReport;
+      try {
+        report = await client.workspace(this.options.signal);
+      } catch (error) {
+        throw this.wrapUnreachable(error);
+      }
+      const reported = report.digestsPending
+        ? null
+        : (report.checkouts[record.slug]?.digest ?? null);
+      try {
+        await this.reconcile(client, record, reported);
+      } catch (error) {
+        throw this.wrapUnreachable(error);
+      }
+    });
+    return outcome;
+  }
+
+  /**
+   * A call of the daemon's file API (the remote filesystem), serialized
+   * with uploads and syncs of this workspace.
+   */
+  files<T>(work: (client: DaemonClient, signal?: AbortSignal) => Promise<T>): Promise<T> {
+    return this.serialized(async () => {
+      const client = await this.readyLocked();
+      try {
+        return await work(client, this.options.signal);
+      } catch (error) {
+        throw this.wrapUnreachable(error);
+      }
+    });
+  }
+
+  /**
+   * Any other daemon call (start, poll and stop a background process, a
+   * port, a screenshot): ready first, not serialized. A tool that stops a
+   * process calls `syncMirror` afterwards.
+   */
+  async daemon<T>(work: (client: DaemonClient, signal?: AbortSignal) => Promise<T>): Promise<T> {
+    const client = await this.serialized(() => this.readyLocked());
+    try {
+      return await work(client, this.options.signal);
+    } catch (error) {
+      throw this.wrapUnreachable(error);
+    }
+  }
+
+  /**
+   * Applies the sandbox's changes of these checkouts (default: all) to the
+   * mirror. Throws `SandboxSessionError` (kind `mirror`) naming every
+   * checkout whose change set was refused; those keep their last accepted
+   * mirror, the others are synced.
+   */
+  async syncMirror(slugs?: string[]): Promise<Record<string, string>> {
+    const result = await this.serialized(async () => this.syncLocked(slugs));
+    const refused = Object.values(result.refused);
+    if (refused.length > 0) throw new SandboxSessionError('mirror', refused.join('\n'));
+    return result.digests;
+  }
+
+  private async syncLocked(slugs?: string[]): Promise<SyncResult> {
+    const client = await this.readyLocked();
+    const wanted = slugs === undefined ? null : new Set(slugs);
+    const result: SyncResult = { digests: {}, refused: {} };
+    for (const record of this.records()) {
+      if (wanted !== null && !wanted.has(record.slug)) continue;
+      try {
+        result.digests[record.slug] = await this.syncCheckout(client, record.slug);
+      } catch (error) {
+        if (!(error instanceof MirrorRefusal)) throw this.wrapUnreachable(error);
+        this.options.log.warn(
+          `sandbox mirror refused slug=${record.slug} kind=${error.kind}: ${error.message.slice(0, 300)}`,
+        );
+        result.refused[record.slug] = error.message;
+      }
+    }
+    return result;
+  }
+
+  /** One checkout's sync; a mismatch (files changed while read) is tried once more. */
+  private async syncCheckout(client: DaemonClient, slug: string): Promise<string> {
+    const mirror = this.mirror(slug);
+    for (let attempt = 1; ; attempt += 1) {
+      let changes: unknown;
+      try {
+        changes = await client.changes(slug, this.options.signal);
+      } catch (error) {
+        if (error instanceof DaemonError && error.status === 200 && error.code === null)
+          throw new MirrorRefusal(
+            'invalid',
+            `The sandbox's changes to ${slug} were not mirrored: ${error.message}. Nothing was applied; the mirror keeps its last accepted state. Undo that change in the sandbox and run the step again.`,
+          );
+        if (error instanceof DaemonError && error.code === 'no-checkout') {
+          // The next step acquires again, which uploads the checkout from the mirror.
+          this.client = null;
+          throw new MirrorRefusal(
+            'mismatch',
+            `The sandbox no longer has the checkout ${slug}; the next sandbox step uploads it from the mirror.`,
+          );
+        }
+        throw error;
+      }
+      const complete = (changes as { complete: boolean }).complete;
+      const daemonDigest = complete ? await this.daemonDigest(client, slug) : '';
+      try {
+        return (await mirror.apply(changes, daemonDigest)).digest;
+      } catch (error) {
+        if (!(error instanceof MirrorRefusal) || error.kind !== 'mismatch' || attempt >= 2)
+          throw error;
+      }
+    }
+  }
+
+  /** The daemon's digest of a checkout's working tree, once it is computed. */
+  private async daemonDigest(client: DaemonClient, slug: string): Promise<string> {
+    const deadline = Date.now() + DIGEST_WAIT_MS;
+    for (;;) {
+      const report = await client.workspace(this.options.signal);
+      const digest = report.checkouts[slug]?.digest ?? null;
+      if (digest !== null && !report.digestsPending) return digest;
+      if (!report.digestsPending && !(slug in report.checkouts))
+        throw new MirrorRefusal(
+          'mismatch',
+          `The sandbox no longer has the checkout ${slug}; the next sandbox start uploads it from the mirror.`,
+        );
+      if (Date.now() >= deadline)
+        throw new MirrorRefusal(
+          'mismatch',
+          `The sandbox did not report the digest of ${slug} (a file it can't read?); the mirror keeps its last accepted state.`,
+        );
+      await new Promise((resolve) => setTimeout(resolve, this.options.pollMs ?? 1000));
+    }
+  }
+
+  /** Runs a command, bounded by `SANDBOX_COMMAND_TIMEOUT_MS`; not recorded. */
+  exec(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    timeoutMs?: number;
+  }): Promise<CommandOutcome> {
+    const limit = this.options.commandTimeoutMs;
+    const timeoutMs = Math.max(1, Math.min(args.timeoutMs ?? limit, limit));
+    return this.checkouts.exec({ ...args, timeoutMs });
+  }
+
+  /**
+   * Runs a declared check and records it against the mirror's digest. It is
+   * bounded by `deadlineAt` (the run budget's end), not by
+   * `SANDBOX_COMMAND_TIMEOUT_MS`: a repository's full check may run longer.
+   */
+  verify(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    /** Epoch milliseconds: the command is killed then. */
+    deadlineAt: number;
+    replaces?: VerificationReplacement;
+  }): Promise<CommandOutcome> {
+    const timeoutMs = args.deadlineAt - Date.now();
+    if (timeoutMs < 1000)
+      return Promise.reject(
+        new SandboxSessionError(
+          'budget',
+          'the run has no time left for verify; report what was verified so far',
+        ),
+      );
+    return this.checkouts.verify({
+      project: args.project,
+      command: args.command,
+      cwd: args.cwd,
+      replaces: args.replaces,
+      timeoutMs,
+    });
+  }
+
+  /** The commands of `CheckoutManager` run here: in the sandbox, then a sync of every checkout. */
+  private executor(): CommandExecutor {
+    return {
+      run: async ({ record, command, cwd, timeoutMs }) => {
+        const client = await this.serialized(() => this.readyLocked());
+        const signal = AbortSignal.any(
+          [this.options.signal, AbortSignal.timeout(timeoutMs + COMMAND_GRACE_MS)].filter(
+            (entry): entry is AbortSignal => entry !== undefined,
+          ),
+        );
+        const started = Date.now();
+        let exec;
+        try {
+          exec = await client.exec(
+            { command, cwd: cwd === undefined ? record.slug : `${record.slug}/${cwd}`, timeoutMs },
+            signal,
+          );
+        } catch (error) {
+          if (error instanceof DaemonError && error.code === 'invalid-cwd')
+            throw new CheckoutError(
+              `cwd "${String(cwd).slice(0, 120)}" is not a directory of ${record.project} in the sandbox; cwd is relative to its checkout ${record.slug}/. This refusal did not count as a tool call.`,
+              { uncounted: true },
+            );
+          if (error instanceof DaemonError && error.status === 503)
+            return {
+              result: {
+                status: 'not_run',
+                exitCode: null,
+                durationMs: 0,
+                output: error.message,
+                truncated: false,
+              },
+              digest: await this.mirror(record.slug).digest(),
+              refused: null,
+              notes: '',
+            };
+          throw this.wrapUnreachable(error);
+        }
+        const result = {
+          status: exec.timedOut
+            ? ('timed_out' as const)
+            : exec.exitCode === null
+              ? ('failed' as const)
+              : ('completed' as const),
+          exitCode: exec.exitCode,
+          durationMs: Date.now() - started,
+          output:
+            exec.signal !== null && !exec.timedOut
+              ? `${exec.output}\n[killed by ${exec.signal}]`
+              : exec.output,
+          truncated: exec.outputTruncated,
+        };
+        // A command may change any checkout (`cd ../other`): all of them are synced.
+        const synced = await this.serialized(() => this.syncLocked());
+        const notes = Object.entries(synced.refused)
+          .filter(([slug]) => slug !== record.slug)
+          .map(([slug, reason]) => `\n[changes to ${slug} not mirrored: ${reason}]`)
+          .join('');
+        return {
+          result,
+          digest: synced.digests[record.slug] ?? (await this.mirror(record.slug).digest()),
+          refused: synced.refused[record.slug] ?? null,
+          notes,
+        };
+      },
+      digest: (record) => this.mirror(record.slug).digest(),
+    };
+  }
+}
