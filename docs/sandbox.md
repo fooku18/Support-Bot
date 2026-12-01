@@ -114,9 +114,10 @@ bash tests/integration/sandbox-image.sh --runtime runsc --prebuilt support-agent
 ```
 
 It starts the image with exactly the 17 capabilities, not privileged,
-Docker's default seccomp profile, a named volume at `/workspace`, a token and
-a CONNECT proxy (a container that logs and refuses every request; no
-internet). The health check must report `--revision` (default: the build's
+Docker's default seccomp profile, a named volume at `/workspace` and its
+`.tmp` at `/tmp` (as a template may mount the claim's `.tmp`; Docker's
+`volume-subpath` needs Engine 26 or later), a token and a CONNECT proxy (a
+container that logs and refuses every request; no internet). The health check must report `--revision` (default: the build's
 revision, or the image's revision label). The checks:
 
 1. the image's contents: no ssh client, uid and gid 1000, the tools and
@@ -125,7 +126,7 @@ revision, or the image's revision label). The checks:
    401 without or with a wrong token;
 3. `exec`: Node 26, uid 1000, the fixed environment (the shim first in
    `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `TMPDIR`
-   on the volume;
+   on the volume, `/tmp` the volume's `.tmp`;
 4. upload, files owned by uid 1000, a clean `git status`, then an edit, a
    deletion and an ignored file reported as changes;
 5. a background process: its port, its log, its stop;
@@ -141,7 +142,8 @@ revision, or the image's revision label). The checks:
     to H.264 MP4;
 11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
     `networkStateReset: true`, a `restart: unless-stopped` container, the
-    sentinel and an image back;
+    sentinel and an image back; `/tmp` still the emptied `.tmp`, and a new
+    container starts;
 12. a truncated containerd `meta.db` after a clean and after an unclean stop
     (`docker kill`): `dockerStoreSuspect: true`, `POST /v1/docker/check`
     fails with `store-suspect`, the reset succeeds and keeps a named volume;

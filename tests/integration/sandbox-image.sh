@@ -7,7 +7,8 @@
 # Builds the `sandbox` target (or takes a prebuilt image), then runs
 # tests/integration/sandbox-image/contract.ts against it under the runtime:
 # the image started with the pod's 17 capabilities, not privileged, Docker's
-# default seccomp profile, a named volume, a token and a CONNECT proxy.
+# default seccomp profile, a named volume at /workspace and its `.tmp` at /tmp
+# (`volume-subpath`, Docker Engine 26 or later), a token and a CONNECT proxy.
 # `runsc` is gVisor, registered with Docker (`--platform=systrap`).
 # The health check must report --revision (default: the build's revision,
 # or the image's org.opencontainers.image.revision label). Needs Docker, git,

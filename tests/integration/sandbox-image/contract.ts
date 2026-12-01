@@ -3,8 +3,8 @@
  * `tests/integration/sandbox-image.sh` builds the image, bundles this file
  * with esbuild and runs it. It starts the image as the pod would (the 17
  * capabilities, not privileged, Docker's default seccomp profile, a named
- * volume at /workspace, a token and an HTTP CONNECT proxy in the proxy
- * variables) under `runc` or `runsc` (gVisor) and drives the daemon over
+ * volume at /workspace and its `.tmp` at /tmp, a token and an HTTP CONNECT
+ * proxy in the proxy variables) under `runc` or `runsc` (gVisor) and drives the daemon over
  * HTTP with the agent's own client. Then the lifecycle checks of the
  * daemon's README ("Tests"): start, stop and start on one volume, a
  * truncated containerd store after a clean and an unclean stop, a reset with
@@ -143,6 +143,11 @@ const appArmor =
 let proxyAddress = '';
 
 function createSandbox(name: string, volume: string, extra: string[] = []): void {
+  created.volumes.add(volume);
+  // The template mounts the claim's `.tmp` at /tmp (a subPath mount), which
+  // must exist before the container is created; the daemon empties it on
+  // every start, and dockerd and containerd write under /tmp.
+  onVolume(volume, ['mkdir', '-p', '/w/.tmp']);
   const argv = ['run', '--detach', '--name', name, '--runtime', runtime, '--cap-drop', 'ALL'];
   for (const capability of CAPABILITIES) argv.push('--cap-add', capability);
   if (appArmor) argv.push('--security-opt', 'apparmor=unconfined');
@@ -155,6 +160,8 @@ function createSandbox(name: string, volume: string, extra: string[] = []): void
     created.network,
     '--mount',
     `type=volume,src=${volume},dst=/workspace`,
+    '--mount',
+    `type=volume,src=${volume},dst=/tmp,volume-subpath=.tmp`,
     '--env',
     `SANDBOX_TOKEN=${token}`,
     '--env',
@@ -167,7 +174,6 @@ function createSandbox(name: string, volume: string, extra: string[] = []): void
     image,
   );
   created.containers.add(name);
-  created.volumes.add(volume);
   dockerOk(argv);
 }
 
@@ -556,12 +562,13 @@ async function main(): Promise<void> {
       'proxy',
     );
     equal(await sh(client, 'echo "${HTTPS_PROXY:-none}"', { noProxy: true }), 'none', 'noProxy');
-    // TMPDIR is the volume's .tmp, owned by uid 1000 (/tmp itself is the
-    // runtime's: gVisor mounts a tmpfs there).
+    // TMPDIR is the volume's .tmp, owned by uid 1000, and /tmp is a mount of
+    // the same directory (as the template may mount it).
     await sh(
       client,
       'touch "$TMPDIR/contract" && test -e /workspace/.tmp/contract && test "$(stat -c %u /workspace/.tmp)" = 1000',
     );
+    await tmpIsTheClaims(client);
     return node;
   });
 
@@ -820,6 +827,10 @@ async function main(): Promise<void> {
           : undefined,
       );
       await sh(client, `docker image inspect ${GIT_IMAGE} >/dev/null`);
+      // The restart emptied the existing `.tmp`: the /tmp mount must still
+      // be that directory, or dockerd can't create a container.
+      await tmpIsTheClaims(client);
+      await sh(client, `docker run --rm ${SENTINEL_IMAGE} --exit`);
     },
     true,
   );
@@ -924,6 +935,15 @@ async function main(): Promise<void> {
     equal(report.dockerStateReset, true, 'dockerStateReset');
     return tail(text, 160);
   });
+}
+
+/** /tmp is the claim's `.tmp`: a file written through one shows through the other. */
+async function tmpIsTheClaims(client: DaemonClient): Promise<void> {
+  const marker = `tmp-mount-${crypto.randomBytes(4).toString('hex')}`;
+  await sh(
+    client,
+    `echo ${marker} > /tmp/${marker} && test "$(cat /workspace/.tmp/${marker})" = ${marker} && rm /workspace/.tmp/${marker}`,
+  );
 }
 
 function shellQuote(text: string): string {

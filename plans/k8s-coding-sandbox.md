@@ -914,7 +914,11 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 - [x] The `sandbox` image target, the two-image publish and the contract
       test. Local: the contract test passes under runc (20 of 20 checks);
       gVisor runs only in the publish workflow, pending its first branch
-      dispatch.
+      dispatch. The first staging check under gVisor found that a start
+      deleted and re-created `.tmp`, which left the template's `/tmp`
+      mount of it on a deleted directory, so dockerd could not create
+      containers; the daemon now empties `.tmp` in place, and the contract
+      test mounts the volume's `.tmp` at `/tmp` as the template does.
 - [x] Providers: `static` and `kubernetes-pods`; the fake provider is test
       code.
 - [x] `apps/egress` sandbox mode and the `egress` runtime role.
