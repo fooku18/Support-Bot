@@ -1,0 +1,4 @@
+services:
+  api:
+    image: example/api:1
+    expose: ['8000']

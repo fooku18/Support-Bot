@@ -1,0 +1,27 @@
+# What the generator can only partly analyse.
+x-common: &common
+  image: example/base:1
+  environment:
+    SHARED: '1'
+services:
+  base:
+    <<: *common
+    expose: ['7000']
+  child:
+    extends: base
+    environment:
+      CHILD: '1'
+  remote:
+    extends:
+      file: other/compose.yaml
+      service: api
+  debug:
+    image: example/debug:1
+    profiles: ['debug']
+    expose: ['7000']
+  sidecar:
+    image: example/sidecar:1
+    network_mode: 'service:base'
+    container_name: ${PREFIX}-sidecar
+    ports:
+      - '${SIDECAR_PORT}:${SIDECAR_TARGET}'

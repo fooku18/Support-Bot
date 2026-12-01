@@ -1,0 +1,15 @@
+# The repository's own environment, in list form, including values the
+# override has to replace or extend.
+services:
+  app:
+    image: example/app:1
+    environment:
+      - DATABASE_URL=postgres://db:5432/app
+      - HTTP_PROXY=http://repo-proxy.example.com:8080
+      - NO_PROXY=internal.example.com
+      - NX_TUI=true
+      - FEATURE_FLAG
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: example
