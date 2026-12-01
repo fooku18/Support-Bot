@@ -11,7 +11,7 @@ const adapter = () =>
     slack,
   });
 afterEach(() => vi.restoreAllMocks());
-it('native ingress strips action tokens and uses the authenticated event identity', async () => {
+it('native ingress forwards the action token and uses the authenticated event identity', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValue(Response.json({ runId: 'run', owner: 'owner' }));
@@ -32,8 +32,7 @@ it('native ingress strips action tokens and uses the authenticated event identit
   const body = JSON.parse(String(init?.body));
   expect(body.userId).toBe('UACTOR');
   expect(body.teamId).toBe('TTEST');
-  expect(body.actionToken).toBeUndefined();
-  expect(JSON.stringify(body)).not.toContain('scoped-never-retain');
+  expect(body.actionToken).toBe('scoped-never-retain');
 });
 it('rejects bot impersonation before any native service call', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
@@ -297,4 +296,20 @@ it('asks the agent to start a new thread with the newThread flag and surfaces it
   const [url, init] = fetch.mock.calls[0]!;
   expect(String(url)).toBe('http://native.internal/agents/start');
   expect(JSON.parse(String(init?.body))).toMatchObject({ newThread: true });
+});
+it('keeps the action token of an unmentioned reply out of the request', () => {
+  const reply = nativeThreadReply(
+    {
+      type: 'message',
+      channel: 'CTEST',
+      user: 'UACTOR',
+      ts: '1794740000.2',
+      thread_ts: '1794740000.1',
+      text: 'more detail',
+      action_token: 'scoped-never-retain',
+    },
+    identity,
+  );
+  expect(reply).not.toBeNull();
+  expect(reply?.action_token).toBeUndefined();
 });

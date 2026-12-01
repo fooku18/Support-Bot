@@ -49,6 +49,7 @@ export interface NativeAgentOptions {
   services(
     identity: IntakeRequest,
     signal: AbortSignal,
+    run?: { actionToken?: string },
   ): Promise<
     Omit<ServiceBinding, 'authorize'> & {
       unavailable: Array<{ tool: string; reason: string }>;

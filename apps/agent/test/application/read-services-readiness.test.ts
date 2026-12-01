@@ -6,6 +6,13 @@ import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  SLACK_ADAPTER,
+  SLACK_CONTRACT_VERSION,
+  SLACK_ENDPOINT,
+  SLACK_SEARCH_SCOPE,
+} from '../../src/integrations/slack/slack-api-adapter.js';
+import { ACTION_TOKEN } from '../integrations/helpers/slack-api.js';
 
 const TEAM = 'T0TEAM1';
 const GITLAB_ID = 'ti_0000000000000001';
@@ -104,12 +111,12 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
   });
 }
 
-async function bind(kinds: Array<'gitlab' | 'slack'>, url: string) {
+async function bind(kinds: Array<'gitlab' | 'slack'>, url: string, run?: { actionToken?: string }) {
   const cfg = config(kinds);
   return nativeReadServices({
     configuration: async () => cfg,
     cli: { url, token: 'synthetic-cli' },
-  })({ teamId: TEAM, channelId: 'CCHAN' } as never, new AbortController().signal);
+  })({ teamId: TEAM, channelId: 'CCHAN' } as never, new AbortController().signal, run);
 }
 
 describe('native read binding under tool runtime readiness', () => {
@@ -152,5 +159,98 @@ describe('native read binding under tool runtime readiness', () => {
     expect(binding.unavailable).toEqual([
       { tool: 'gitlab', reason: 'tool configuration unavailable' },
     ]);
+  });
+});
+
+const slackReady = (searchScope: boolean) => ({
+  instanceId: SLACK_ID,
+  teamId: TEAM,
+  kind: 'slack',
+  label: 'Slack (test)',
+  credentialVersion: 1,
+  state: 'ready',
+  detail: 'ready',
+  slack: {
+    tool: 'slack',
+    enabled: true,
+    ready: true,
+    status: 'ready',
+    detail: 'ready',
+    endpoint: SLACK_ENDPOINT,
+    adapter: SLACK_ADAPTER,
+    contractVersion: SLACK_CONTRACT_VERSION,
+    teamId: TEAM,
+    botUserId: 'UBOT',
+    scopes: searchScope ? ['users:read', SLACK_SEARCH_SCOPE] : ['users:read'],
+    searchScope,
+    credentialFingerprint: '0123456789abcdef',
+    checkedAt: null,
+  },
+});
+
+async function slackRuntime(searchScope: boolean) {
+  const searches: Array<Record<string, unknown>> = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      if (req.url?.startsWith('/slack')) {
+        searches.push(JSON.parse(Buffer.concat(chunks).toString()));
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ status: 'completed', output: '{"messages":[]}' }));
+        return;
+      }
+      report({ instances: [slackReady(searchScope)] })(res);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanup.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, searches };
+}
+
+describe('Slack message search binding', () => {
+  it('offers search with the run action token and passes the token to the tool runtime', async () => {
+    const runtime = await slackRuntime(true);
+    const binding = await bind(['slack'], runtime.url, { actionToken: ACTION_TOKEN });
+    expect(binding.enabled.has('slack')).toBe(true);
+    expect(binding.catalog.slackSearch).toBe(true);
+    const result = await binding.services.slackSearchMessages({ query: 'checkout outage' });
+    expect(result.ok).toBe(true);
+    expect(runtime.searches).toHaveLength(1);
+    expect(runtime.searches[0]).toMatchObject({
+      operation: 'searchMessages',
+      arguments: { query: 'checkout outage', page: 1 },
+      actionToken: ACTION_TOKEN,
+      instanceId: SLACK_ID,
+      teamId: TEAM,
+    });
+  });
+
+  it('leaves search off without an action token', async () => {
+    const runtime = await slackRuntime(true);
+    for (const run of [undefined, {}]) {
+      const binding = await bind(['slack'], runtime.url, run);
+      expect(binding.enabled.has('slack')).toBe(true);
+      expect(binding.catalog.slackSearch).toBe(false);
+      await expect(binding.services.slackSearchMessages({ query: 'x' })).rejects.toThrow(
+        /Unavailable/,
+      );
+    }
+    expect(runtime.searches).toHaveLength(0);
+  });
+
+  it('leaves search off while the bot token lacks the search scope', async () => {
+    const runtime = await slackRuntime(false);
+    const binding = await bind(['slack'], runtime.url, { actionToken: ACTION_TOKEN });
+    expect(binding.enabled.has('slack')).toBe(true);
+    expect(binding.catalog.slackSearch).toBe(false);
+    await expect(binding.services.slackSearchMessages({ query: 'x' })).rejects.toThrow(
+      /Unavailable/,
+    );
+    expect(runtime.searches).toHaveLength(0);
   });
 });

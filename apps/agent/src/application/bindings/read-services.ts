@@ -42,7 +42,10 @@ import {
   validateCloudflareGet,
   validateCloudflareGraphql,
 } from '../../integrations/cloudflare/cloudflare-api-adapter.js';
-import { validateSlackRequest } from '../../integrations/slack/slack-api-adapter.js';
+import {
+  validateSlackRequest,
+  type SlackOperation,
+} from '../../integrations/slack/slack-api-adapter.js';
 import {
   readSlackMessage,
   type NativeMessageClient,
@@ -71,7 +74,7 @@ export function nativeReadServices(options: {
   /** Linked message reads; offered with an assigned, ready Slack instance. */
   messages?: NativeMessageClient;
 }): NativeAgentOptions['services'] {
-  return async (identity, signal) => {
+  return async (identity, signal, run) => {
     const config = await options.configuration();
     const current = coordinatorRunConfiguration(config, identity.teamId, identity.channelId);
     const profile = resolveChannelTools(
@@ -139,6 +142,10 @@ export function nativeReadServices(options: {
       'slack',
       sl && (() => verifySlackInstance(status(sl.instanceId), sl, identity.teamId)),
     );
+    const searchToken =
+      slack && sl && status(sl.instanceId)?.slack?.searchScope === true
+        ? run?.actionToken
+        : undefined;
     const optimizely = await qualify(
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
@@ -166,6 +173,27 @@ export function nativeReadServices(options: {
     const unavailable = async (): Promise<never> => {
       throw new Error('Unavailable in native answer candidate');
     };
+    const slackCall = async (
+      operation: SlackOperation,
+      args: unknown,
+      actionToken?: string,
+    ): Promise<BrokerToolResult> => {
+      if (!cli || !slack) return unavailable();
+      return reply(
+        await slackViaRuntime(
+          {
+            ...ref(sl?.instanceId),
+            operation,
+            arguments: validateSlackRequest(operation, args),
+            binding: slack,
+            ...(actionToken ? { actionToken } : {}),
+          },
+          cli.url,
+          cli.token,
+          signal,
+        ),
+      );
+    };
     return {
       unavailable: leftOut,
       enabled: new Set<EffectiveToolName>([
@@ -180,7 +208,7 @@ export function nativeReadServices(options: {
         gitlab: !!gitlab,
         atlassianOperations: atlassian?.operations,
         datadogTools: datadog?.tools,
-        slackSearch: false,
+        slackSearch: !!searchToken,
         slackMessages: !!slack && !!options.messages,
         optimizelyProjects: optimizely?.projects,
       },
@@ -383,39 +411,10 @@ export function nativeReadServices(options: {
             ),
           );
         },
-        async slackGetUser(args) {
-          if (!cli || !slack) return unavailable();
-          return reply(
-            await slackViaRuntime(
-              {
-                ...ref(sl?.instanceId),
-                operation: 'getUser',
-                arguments: validateSlackRequest('getUser', args),
-                binding: slack,
-              },
-              cli.url,
-              cli.token,
-              signal,
-            ),
-          );
-        },
-        async slackLookupUserByEmail(args) {
-          if (!cli || !slack) return unavailable();
-          return reply(
-            await slackViaRuntime(
-              {
-                ...ref(sl?.instanceId),
-                operation: 'lookupByEmail',
-                arguments: validateSlackRequest('lookupByEmail', args),
-                binding: slack,
-              },
-              cli.url,
-              cli.token,
-              signal,
-            ),
-          );
-        },
-        slackSearchMessages: unavailable,
+        slackGetUser: (args) => slackCall('getUser', args),
+        slackLookupUserByEmail: (args) => slackCall('lookupByEmail', args),
+        slackSearchMessages: (args) =>
+          searchToken ? slackCall('searchMessages', args, searchToken) : unavailable(),
         async slackReadMessage(args) {
           if (!slack || !options.messages) return unavailable();
           return {

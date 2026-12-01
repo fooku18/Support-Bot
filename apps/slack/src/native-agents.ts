@@ -38,7 +38,7 @@ export function nativeNewThread(event: MentionEvent, identity: BotIdentity): Men
 }
 
 function unmentionedRequest(event: MentionEvent, identity: BotIdentity): MentionEvent | null {
-  const normalized = { ...event, type: 'app_mention' };
+  const normalized = { ...event, type: 'app_mention', action_token: undefined };
   const decision = decideMention(normalized, identity);
   if (
     decision.kind !== 'accept' ||
@@ -93,6 +93,7 @@ export function createNativeAgentAdapter(options: {
       );
       return call(expectedOwner ? 'followup' : 'start', {
         ...accepted,
+        ...(typeof event.action_token === 'string' ? { actionToken: event.action_token } : {}),
         eventId,
         ...(files.length ? { files } : {}),
         ...(expectedOwner ? { expectedOwner } : {}),
