@@ -309,6 +309,8 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         CREATE TABLE run_limits (id BIGINT PRIMARY KEY, limits_json TEXT NOT NULL, updated_at BIGINT NOT NULL);
         INSERT INTO tool_instances (id, team_id, kind, label, settings_json, status, created_at, updated_at)
           VALUES ('ti_files', 'T1', 'files', 'Task files', '{}', 'enabled', 1, 1);
+        INSERT INTO installations (team_id, status, trusted_bot_sender_json, updated_at)
+          VALUES ('T1', 'whitelisted', '{"botId":"BA","userId":"UA","channelId":"C1"}', 1);
         ${runtimeGrants}`);
       const waiting = AdminStore.open({ connectionString: fixtureUrl(runtimeUrl) }, key, {
         schemaWaitMs: 15_000,
@@ -319,6 +321,9 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       store = await waiting;
       expect(await store.listToolInstances('T1')).toEqual([]);
       expect((await store.listAudit(10)).map((row) => row.action)).toContain('tool.kind.remove');
+      expect((await store.installation('T1'))?.trustedBotSenders).toEqual([
+        { botId: 'BA', userId: 'UA', channelIds: ['C1'] },
+      ]);
       expect([(await owner.query(shapeQuery)).rows, (await owner.query(indexQuery)).rows]).toEqual(
         freshShape,
       );

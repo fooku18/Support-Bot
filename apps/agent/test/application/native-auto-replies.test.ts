@@ -28,7 +28,7 @@ function setup() {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'B1',
-            trustedBotSender: null,
+            trustedBotSenders: [],
           },
         ],
         channels: [{ teamId: 'T1', channelId: 'C1', enabled: !revoked }],

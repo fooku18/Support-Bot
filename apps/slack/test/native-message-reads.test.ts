@@ -64,7 +64,7 @@ async function setup(
   const reads: string[] = [];
   const originReads: object[] = [];
   fixtures.installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1' },
+    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       conversations: {
         members: async ({ channel }: { channel: string }) => ({

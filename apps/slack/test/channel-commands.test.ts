@@ -25,7 +25,13 @@ function setup() {
     },
   };
   const installation = {
-    identity: { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1' },
+    identity: {
+      teamId: 'T1',
+      installationId: 'UBOT',
+      botUserId: 'UBOT',
+      botId: 'B1',
+      trustedBotSenders: [],
+    },
     slack: { webClient, receiptWebClient: webClient },
   } as unknown as Installation;
   const client = new CommandClient('http://unused', 'synthetic');

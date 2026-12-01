@@ -16,7 +16,7 @@ function config({ assigned = true, enabled = true, channel = true } = {}) {
           teamName: 'Synthetic',
           botUserId: 'UBOT',
           botId: 'BBOT',
-          trustedBotSender: null,
+          trustedBotSenders: [],
         },
       ],
       channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: channel }],

@@ -25,7 +25,7 @@ it('requires a ready assignment and an actor grant before exposing hosted search
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSender: null,
+            trustedBotSenders: [],
           },
         ],
         channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: channel }],

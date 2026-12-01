@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isChannelMember } from '../src/membership.js';
 import { testInstallation } from './helpers/installations.js';
-const identity = { teamId: 'TLOCAL', installationId: 'UBOT', botUserId: 'UBOT', botId: 'BBOT' };
+const identity = {
+  teamId: 'TLOCAL',
+  installationId: 'UBOT',
+  botUserId: 'UBOT',
+  botId: 'BBOT',
+  trustedBotSenders: [],
+};
 describe('installation/channel membership', () => {
   it('finds a guest or external W identity across pages without home-team filtering', async () => {
     const members = vi

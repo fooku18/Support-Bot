@@ -124,14 +124,14 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
       {
         teamId: 'TOTHER',
         teamName: 'Other synthetic',
         botUserId: 'UBOT2',
         botId: 'BBOT2',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
     ],
     channels: [
@@ -494,7 +494,13 @@ const peer = http.createServer(async (req, res) => {
 });
 await new Promise<void>((r) => peer.listen(0, '127.0.0.1', r));
 const port = (peer.address() as any).port;
-const identity = { teamId: 'TDURABLE', installationId: 'UBOT', botUserId: 'UBOT', botId: 'BBOT' };
+const identity = {
+  teamId: 'TDURABLE',
+  installationId: 'UBOT',
+  botUserId: 'UBOT',
+  botId: 'BBOT',
+  trustedBotSenders: [],
+};
 const slack = {
   webClient: createSlackClient('synthetic-slack', { slackApiUrl: `http://127.0.0.1:${port}/api/` }),
   botUserId: 'UBOT',

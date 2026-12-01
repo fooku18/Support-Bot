@@ -45,7 +45,7 @@ function slackChat(failPost = false) {
 
 async function setup(chat = slackChat()) {
   fixtures.installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1' },
+    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       conversations: {
         members: async () => ({ ok: true, members: ['U1'], response_metadata: {} }),

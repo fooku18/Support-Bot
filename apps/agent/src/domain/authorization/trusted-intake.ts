@@ -1,5 +1,5 @@
 import type { AcceptedRequestDto } from '../../contracts/dto.js';
-import { isApplicationIdentity, matchesTrustedBotSender } from './trusted-bot-sender.js';
+import { matchesTrustedBotSender } from './trusted-bot-sender.js';
 import type { CoordinatorAdminDocument } from '../../application/configuration/admin-document.js';
 
 /** Current trust is a grant, never a rewrite of the historical accepted author.
@@ -16,16 +16,12 @@ export function acceptedOriginAllowed(
   );
   if (!installation || author.userId === installation.botUserId) return false;
   if (author.authorKind === 'human') return author.botId === null;
-  if (author.authorKind !== 'bot' || !author.botId || !installation.trustedBotSender) return false;
-  const sender = { teamId: installation.teamId, ...installation.trustedBotSender };
-  return (
-    !isApplicationIdentity(sender, installation) &&
-    author.botId !== installation.botId &&
-    matchesTrustedBotSender(
-      { bot_id: author.botId, user: author.userId },
-      task.team_id,
-      task.channel_id,
-      sender,
-    )
+  if (author.authorKind !== 'bot' || !author.botId || author.botId === installation.botId)
+    return false;
+  return matchesTrustedBotSender(
+    { bot_id: author.botId, user: author.userId },
+    task.team_id,
+    task.channel_id,
+    installation.trustedBotSenders.map((sender) => ({ teamId: installation.teamId, ...sender })),
   );
 }
