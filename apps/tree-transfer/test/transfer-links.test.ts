@@ -507,4 +507,18 @@ describe('WorkChanges union', () => {
     for (const value of bad)
       expect(() => validateWorkChanges(value, bounds)).toThrow(TransferError);
   });
+
+  it('checks the base64 of a large file without overflowing the stack', () => {
+    const large = { maxFiles: 10, maxFileBytes: 16 * 1024 ** 2, maxTotalBytes: 32 * 1024 ** 2 };
+    const content = Buffer.alloc(16 * 1024 ** 2, 7);
+    const file = (contentB64: string) => ({
+      ...base,
+      files: [{ kind: 'file', path: 'big.bin', mode: '100644', contentB64 }],
+    });
+    const parsed = validateWorkChanges(file(content.toString('base64')), large);
+    expect(parsed.files).toHaveLength(1);
+    for (const contentB64 of ['YQ=', 'Y===', 'YQ==YQ==x', 'YQ=a', 'YQ*=']) {
+      expect(() => validateWorkChanges(file(contentB64), large), contentB64).toThrow(TransferError);
+    }
+  });
 });
