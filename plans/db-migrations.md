@@ -1,6 +1,6 @@
 # Database migrations
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -340,7 +340,10 @@ migrations.
 - [x] Docs: [database-migrations.md](../docs/database-migrations.md),
       `settings-deployment.md`, `kubernetes-runtime.md`, `native-answer.md`,
       `production-recovery.md`, `testing.md`, and the rule in `AGENTS.md`.
-- [ ] Deployment repo: forward the migration lines from the bootstrap Job.
+- [x] Contract migration `0007-drop-retired-access-columns` (#87).
+- Canceled: forwarding the migration lines from the deployment's bootstrap
+  Job. The `schema_migrations` rows in both databases are the record a
+  rollout checks.
 
 ## Verification
 
@@ -390,10 +393,14 @@ migrations.
     Job serializes its runs); a probe deadline (no migration locks
     `schema_migrations` exclusively); a read-only migration table for the
     settings runtime (the runtime already has DML on every settings table).
-- Live: not run. The change touches storage startup, not Slack intake,
-  delivery or inference; T5 does not apply. Proof on staging is the first
-  deployment: the bootstrap Job completes and admin and agent start without
-  restarts.
+- Live: T5 does not apply; the change touches storage startup, not Slack
+  intake, delivery or inference. Staging, 2026-12-01 07:52 UTC, image
+  `164c58a` (#80 and #87, deployment MR !51): settings `0001` to `0007` and
+  native `0001` to `0002` recorded in `schema_migrations`; `run_limits`,
+  `exports`, `blocked_members`, `channel_users` and the two `installations`
+  columns are gone; every workload started with 0 restarts, the admin
+  included (the previous rollout restarted it three times while the
+  bootstrap Job migrated). A mention in the test channel was answered.
 - Evidence: T3 run folders under `artifacts/native/` and the T4 summary in
   the test instance (local, not retained in Git); staging catalog read on
   2026-11-30 (table lists, row counts of the orphan tables, seal, system audit
@@ -418,15 +425,15 @@ are gone).
       `last_seen_at`.** `0007-drop-retired-access-columns`, to deploy after
       `927aa3f` (!49) runs on staging.
 - [x] **Option.** A with umzug as the runner (2026-11-30).
-- [ ] **Upstream rule.** `AGENTS.md` says the application is not live and
-      asks to remove migration code. The operator and the upstream owner
-      decide whether stored data on the deployment is now treated as live.
-- [ ] **B3 publications.** Agree with the sandbox work whether B3 lands on the
-      runner (a migration) or before it (its own `upgrade` step, converted
-      later), and whether its table matches the orphan `publications`.
-- [ ] **Backups.** Keep dumps manual for releases that list migrations, or let
-      the bootstrap Job dump to a volume before it migrates. The in-cluster
-      PostgreSQL has no other backup.
-- [ ] **Read-time shims.** Migrate and remove `storedSender`,
-      `isLegacyWebSearch` and the dual action keys now, or one at a time when
-      their code is next touched.
+- [x] **Upstream rule.** Stored data on a deployment is live (`AGENTS.md`,
+      "Stored data"); code and configuration stay greenfield.
+- [x] **B3 publications.** B3 lands as a native migration on the runner;
+      [k8s-coding-sandbox](k8s-coding-sandbox.md) re-plans B3-3 that way.
+- [x] **Backups.** Dumps stay manual: the deployment's rollout runbook takes
+      one before every release.
+- [x] **Read-time shims.** Migrated and removed one at a time, when their
+      code is next touched.
+- [x] **Settings runtime grants.** Stay with the deployment, which applies
+      them after `provision-postgres`; the admin waits until they exist.
+- [x] **`installations.bot_token_enc NOT NULL`.** Not needed: the store
+      already treats a missing token as no installation.

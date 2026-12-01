@@ -3,7 +3,8 @@
 This application is not live yet. Coding agents can treat it as a greenfield
 project: nothing needs to be backwards compatible. Remove obsolete APIs,
 configuration aliases and compatibility paths instead of
-preserving them. The testing and evidence-retention rules below still apply.
+preserving them. Stored data is the exception (below). The testing and
+evidence-retention rules below still apply.
 
 # Stored data
 
