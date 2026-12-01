@@ -1,6 +1,6 @@
 # Trusted bot senders
 
-Status: In progress
+Status: Human review (merge, then staging rollout and the alert bot entry)
 
 ## Summary
 
@@ -70,9 +70,13 @@ ID and channels.
   adapter logged `trusted_bot_senders=<harness>,<second>`; the old
   `trustedBotSender` field answers 400; removing the second sender saved
   v635.
-- Live: BLOCKED on the test instance with the Slack round trip, which
-  another session holds until 15:44 UTC. Live acceptance follows on staging:
-  the next alert in the alerts channel after the alert bot is added.
+- Live (test instance with the Slack round trip, images from `676cef8`,
+  gateway model, 2026-12-01): migration `0008` moved the stored harness
+  sender; with **Answer every new thread** on in the test channel, an
+  unmentioned top-level message of the harness bot got its answer in 5 s,
+  first with the harness alone (root `1796134814.924159`), then with a second
+  sender in the list (config v1390, root `1796134854.435359`). The setting and
+  the second sender were removed afterwards.
 - Evidence: local instance logs `stack-refresh-20261201-144525.log`; no
   retained live report.
 
@@ -87,5 +91,4 @@ Pending.
 - The admin accepts `W…` user IDs, which the agent parser refuses
   (pre-existing).
 
-- [ ] Live check on the test instance
 - [ ] Deploy, then add the alert bot for its channel
