@@ -71,14 +71,20 @@ run --entrypoint sh "$image" -ec '
   # agent role refuses what startup refuses and accepts a complete setup.
   if support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: agent configuration refused: SERVICE_TOKEN required" /tmp/result
-  SERVICE_TOKEN=synthetic ADMIN_URL=http://admin:9883 ADMIN_INTERNAL_TOKEN=synthetic \
-    NATIVE_ADAPTER_URL=http://adapter:9881 MODEL_DEFAULT_KEY=primary \
-    MODEL_CATALOG="[{\"key\":\"primary\",\"route\":\"anthropic\",\"model\":\"fixture\"}]" \
-    NATIVE_ANTHROPIC_API_KEY=synthetic SUPPORT_AGENT_INSTANCE=fixture NATIVE_PG_HOST=postgres \
-    NATIVE_PG_PASSWORD=synthetic NATIVE_APPLICATION_PORT=9880 \
-    support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
-  if CODING_MODE=sandbox support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
-  grep -Fqx "config-check: agent configuration refused: CODING_MODE=sandbox is not available in this release" /tmp/result
+  # A complete answer-only agent configuration, reused by the coding checks below.
+  agent_env() {
+    env SERVICE_TOKEN=synthetic ADMIN_URL=http://admin:9883 ADMIN_INTERNAL_TOKEN=synthetic \
+      NATIVE_ADAPTER_URL=http://adapter:9881 MODEL_DEFAULT_KEY=primary \
+      MODEL_CATALOG="[{\"key\":\"primary\",\"route\":\"anthropic\",\"model\":\"fixture\"}]" \
+      NATIVE_ANTHROPIC_API_KEY=synthetic SUPPORT_AGENT_INSTANCE=fixture NATIVE_PG_HOST=postgres \
+      NATIVE_PG_PASSWORD=synthetic NATIVE_APPLICATION_PORT=9880 "$@"
+  }
+  agent_env support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
+  # Sandbox mode is available and checks its prerequisites (the complete case follows below,
+  # once the template files exist).
+  if agent_env CODING_MODE=sandbox NATIVE_CODING_STORE=/tmp CLI_RUNTIME_URL=http://cli:9890 \
+    CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: agent configuration refused: SANDBOX_PROVIDER required" /tmp/result
   if support-agent admin-cli config-check --offline --role cli-runtime > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: cli-runtime configuration refused: CLI_RUNTIME_TOKEN is required" /tmp/result
   CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline --role cli-runtime | grep -Fqx "config-check: cli-runtime configuration accepted"
@@ -141,6 +147,11 @@ spec:
     requests:
       storage: 20Gi
 YAML
+  agent_env CODING_MODE=sandbox NATIVE_CODING_STORE=/tmp CLI_RUNTIME_URL=http://cli:9890 \
+    CLI_RUNTIME_TOKEN=synthetic SANDBOX_PROVIDER=kubernetes-pods \
+    SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
+    SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml support-agent admin-cli config-check --offline |
+    grep -Fqx "config-check: agent configuration accepted (coding sandbox)"
   export SANDBOX_PROVIDER=kubernetes-pods SANDBOX_NAMESPACE=sandboxes SUPPORT_AGENT_INSTANCE=fixture \
     SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
     SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml SANDBOX_CHECK_ALLOWED_URL=https://allowed.example.com/ \
