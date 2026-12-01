@@ -544,6 +544,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
           requester,
           requesterId: 'U1',
           question,
+          ...(question ? { questionTool: 'propose_plan' } : {}),
         }),
       );
     const resumes = () => calls.filter((c) => c.path === '/agents/resume').map((c) => c.body);
@@ -576,6 +577,36 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await mention('<@UBOT> Confirm plan');
     expect(resumes()).toHaveLength(1);
     expect(started()).toBe(3);
+  });
+
+  it('starts a request for `@bot Confirm plan` while an ordinary ask_user question waits (off/answer mode)', async () => {
+    // The answer-only service names no question tool: the pending question is
+    // `ask_user`'s, which an explicit mention never answered.
+    const { send, calls, responses } = await setup();
+    const thread = (question?: string) =>
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: 'synthetic-run',
+          owner: 'owner',
+          autoReplies: false,
+          delivered: false,
+          requester: true,
+          requesterId: 'U1',
+          question,
+        }),
+      );
+    const started = () =>
+      calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).map((c) => c.body);
+    const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
+    thread('tool-ask');
+    await mention('<@UBOT> Confirm plan');
+    thread();
+    await mention('<@UBOT> Confirm plan');
+    expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    // The same request as with no question pending.
+    expect(started()).toHaveLength(2);
+    expect(started()[0]).toEqual(started()[1]);
+    expect(started()[0]).toMatchObject({ text: '<@UBOT> Confirm plan' });
   });
 
   it('stores a feedback click through admin and confirms it privately', async () => {

@@ -641,6 +641,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'",
       [found.run_id],
     );
+    const posted = delivered.rowCount ? undefined : await postedQuestion(found.run_id);
     return {
       runId: found.run_id,
       owner: found.owner,
@@ -649,10 +650,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       delivered: Boolean(delivered.rowCount),
       requester,
       requesterId: found.accepted.userId,
-      question: delivered.rowCount ? undefined : await postedQuestion(found.run_id),
+      question: posted?.toolCallId,
+      ...(posted?.tool ? { questionTool: posted.tool } : {}),
     };
   }
-  /** The tool call of a suspended question whose notice was posted and not cancelled. */
+  /** A suspended question whose notice was posted and not cancelled. */
   async function postedQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
     if (!suspended) return undefined;
@@ -660,7 +662,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ('cancel',$2)",
       [runId, `notice:question:${suspended.toolCallId}`],
     );
-    return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended.toolCallId : undefined;
+    return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended : undefined;
   }
   async function start(
     accepted: NativeAgentInput,

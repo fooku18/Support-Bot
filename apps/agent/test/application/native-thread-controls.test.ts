@@ -27,7 +27,7 @@ const request: NativeAgentInput = {
   authorBotId: 'BSENDER',
 };
 
-function setup() {
+function setup(pending?: { toolName: 'ask_user' | 'propose_plan' }) {
   const taskKey = buildTaskKey(request);
   const row = {
     run_id: 'run-1',
@@ -40,14 +40,17 @@ function setup() {
     if (sql.includes('FROM native_agents.tasks t JOIN')) return { rows: [row], rowCount: 1 };
     if (sql.startsWith('SELECT owner FROM native_agents.tasks'))
       return { rows: [{ owner: row.owner }], rowCount: 1 };
-    if (sql.includes('native_agents.deliveries')) return { rows: [{}], rowCount: 1 };
+    if (sql.includes('native_agents.deliveries'))
+      return pending ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
+    if (pending && sql.includes('FROM native_agents.actions'))
+      return { rows: [{ action: 'notice:question:tool-1' }], rowCount: 1 };
     throw new Error(`unexpected query: ${sql}`);
   });
   const authority = vi.fn().mockResolvedValue(undefined);
   const service = createNativeAgentService({
     pool: { options: { max: 10 }, connect: vi.fn(), query } as unknown as Pool,
     log: { info() {}, warn() {}, error() {} },
-    storage: {} as PostgresStore,
+    storage: (pending ? suspendedStorage(pending.toolName) : {}) as PostgresStore,
     configuration: async () =>
       deriveCoordinatorConfig(
         compileDocument(1, {
@@ -78,6 +81,27 @@ function setup() {
     limits: { outputTokens: 100, maxSteps: 2, timeoutMs: 1000 },
   });
   return { service, authority };
+}
+
+/** A run suspended on a question whose notice was posted, as framework storage keeps it. */
+function suspendedStorage(toolName: string) {
+  const snapshot = {
+    status: 'suspended',
+    context: {
+      'durable-agentic-execution': {
+        status: 'suspended',
+        suspendPayload: {
+          type: 'suspension',
+          toolName,
+          toolCallId: 'tool-1',
+          toolCallSuspended: { question: 'Which one?' },
+        },
+      },
+    },
+  };
+  return {
+    getStore: async () => ({ getWorkflowRunById: async () => ({ snapshot }) }),
+  };
 }
 
 const control = {
@@ -116,4 +140,13 @@ it('refuses a participant control without its message', async () => {
     service.thread({ ...control, messageTs: undefined } as never, true, 'task.read'),
   ).rejects.toMatchObject({ code: 'control_message_required' });
   expect(authority).toHaveBeenCalledOnce();
+});
+
+it('names the tool of a pending plan question only, for the explicit-mention confirmation', async () => {
+  const plan = await setup({ toolName: 'propose_plan' }).service.thread(request);
+  expect(plan).toMatchObject({ question: 'tool-1', questionTool: 'propose_plan' });
+  // An ask_user question's thread state is unchanged: no tool named.
+  const ask = await setup({ toolName: 'ask_user' }).service.thread(request);
+  expect(ask.question).toBe('tool-1');
+  expect(ask).not.toHaveProperty('questionTool');
 });

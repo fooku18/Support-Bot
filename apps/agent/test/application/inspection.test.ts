@@ -150,6 +150,8 @@ describe('inert durable inspection', () => {
       toolCallId: question.toolCallId,
       question: 'The plan.\n\nTo start, press *Confirm plan* or reply `Confirm plan`.',
       options: ['Confirm plan', 'Change it'],
+      // Only a plan question names its tool; an ask_user projection is unchanged.
+      tool: 'propose_plan',
     });
     // Any other suspended tool is not a question.
     step.suspendPayload.toolName = 'exec';

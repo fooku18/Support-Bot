@@ -363,7 +363,10 @@ The tools, all bound to the task's sandbox:
   registered and refuse before any acquire or mutation until then. The Slack
   adapter hands the agent a reply as typed (raw `<@U…>`), so the rule strips
   those and the adapter's `@assistant`; an explicit mention that confirms a
-  pending plan answers it instead of starting a request.
+  pending plan answers it instead of starting a request. Only a plan
+  question routes so: the thread state names `propose_plan` as the pending
+  question's tool, and with an `ask_user` question pending the same mention
+  starts a request as before (review B2-R1-08).
 - **Broken Docker store (decision 89):** only a check that fails with
   `store-suspect` or `image:<id>` resets; `ENOSPC` and `mount` are
   reported, as the daemon itself doesn't reset for them either.

@@ -333,7 +333,8 @@ is a press of "Confirm plan", or a thread reply whose first non-empty line,
 without leading user mentions (`<@U…>`, `@assistant`) and surrounding
 whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
 …") are ignored. An explicit mention that says so (`@assistant Confirm plan`)
-answers the pending plan too. It must come from the requester the run's
+answers the pending plan too; while an ordinary `ask_user` question waits,
+that mention starts a new request as in the other modes. It must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`). The confirmation holds for the

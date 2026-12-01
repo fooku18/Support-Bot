@@ -67,6 +67,8 @@ type ThreadState = {
   requester: boolean;
   requesterId: string;
   question?: string;
+  /** Set only when the pending question is `propose_plan`'s plan question. */
+  questionTool?: 'propose_plan';
 };
 
 class NativeTransportRefusal extends Error {
@@ -631,9 +633,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
 
   /**
    * An explicit mention that confirms a plan (`@assistant Confirm plan`)
-   * while the requester's question is pending answers that question, as a
-   * thread reply without the mention would; anything else starts a request
-   * as before. False when no question of the requester waits.
+   * while the requester's plan question is pending answers that question, as
+   * a thread reply without the mention would; anything else, including the
+   * same mention while an `ask_user` question waits, starts a request as
+   * before. False when no plan question of the requester waits.
    */
   async function confirmPendingPlan(
     request: Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'],
@@ -647,7 +650,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     } catch {
       return false;
     }
-    if (!current.requester || !current.question) return false;
+    if (!current.requester || !current.question || current.questionTool !== 'propose_plan')
+      return false;
     await answerQuestion(
       { ...current, question: current.question },
       command,
