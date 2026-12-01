@@ -403,7 +403,7 @@ describe('a failing develop step fails and the close still runs', () => {
     expect(step(report, 'd4')).toMatchObject({
       status: 'fail',
       detail: expect.stringMatching(
-        /^web did not reach api by its service name: .*api unreachable: (ENOTFOUND|EAI_AGAIN)/,
+        /^web did not reach api by its service name: .*api unreachable: ENOTFOUND/,
       ),
     });
     expect(statuses(report)).toMatchObject({

@@ -68,7 +68,10 @@ export async function checkCluster(options: {
   dns: DnsMap;
   /** `node <script>` in the sandbox fails at once (see `fakeBin`). */
   crash?: { script: string; output: string };
-  /** `check-docker.mjs`'s faults: no `extra_hosts`, no CLI proxy variables in containers. */
+  /**
+   * `check-docker.mjs`'s faults: no `extra_hosts` (their names fail with
+   * `ENOTFOUND`), no CLI proxy variables in containers.
+   */
   docker?: { ignoreExtraHosts?: boolean; noProxyConfig?: boolean };
   /** The size of a recorded video (default: a small one). */
   videoBytes?: number;

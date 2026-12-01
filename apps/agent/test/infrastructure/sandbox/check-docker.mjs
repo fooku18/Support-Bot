@@ -11,7 +11,10 @@
 //   use such an image: Compose's merge of the files (maps merged, lists
 //   appended), its interpolation, each service as a detached process group
 //   whose cwd is its `working_dir` through the bind mounts and whose DNS has
-//   its `extra_hosts` (a preload; unless `ignoreExtraHosts`).
+//   its `extra_hosts` (a preload). With `ignoreExtraHosts` those names don't
+//   resolve: the preload fails their lookup with `ENOTFOUND` at once, as a
+//   sandbox's Docker network without them does, instead of asking the host's
+//   resolver (whose answer, or timeout, would depend on the machine).
 //
 // Everything else goes to the fake CLI unchanged. Usage:
 //   check-docker.mjs <fake CLI> <state dir> <docker args…>
@@ -238,6 +241,7 @@ function loadProject(files) {
       cwd,
       env: environment,
       hosts: config.ignoreExtraHosts ? {} : hosts,
+      unresolved: config.ignoreExtraHosts ? Object.keys(hosts) : [],
     };
   }
   return services;
@@ -259,6 +263,7 @@ function serviceEnv(service, tmp) {
     TMPDIR: tmp,
     ...service.env,
     CHECK_FAKE_HOSTS: JSON.stringify(service.hosts),
+    CHECK_FAKE_UNRESOLVED: JSON.stringify(service.unresolved),
     NODE_OPTIONS: `--import ${HOSTS_PRELOAD}`,
   };
 }
