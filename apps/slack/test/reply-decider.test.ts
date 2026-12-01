@@ -162,7 +162,9 @@ describe('new thread decider', () => {
     ).resolves.toEqual({ reply: false, reason: 'decider', probability: 0.02 });
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(Object.keys(body.questions.reply.criteria)).toEqual(['reply', 'silent']);
-    expect(body.state).toMatch(/^An app posted a new message in a Slack channel\. It starts with: /);
+    expect(body.state).toMatch(
+      /^An app posted a new message in a Slack channel\. It starts with: /,
+    );
     expect(body.state).toContain('Felix acknowledged alert <https://opsg.in/a|#352540> xxx');
     expect(body.state.length).toBeLessThan(220);
     await decide('Hi team,\n<@U024MNGC32P> is checkout down?', false);

@@ -444,7 +444,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     });
     fixtures.newThreads = true;
     let decider = () =>
-      Response.json({ answers: { reply: { type: 'choice', choice: 'silent', probabilities: {} } } });
+      Response.json({
+        answers: { reply: { type: 'choice', choice: 'silent', probabilities: {} } },
+      });
     responses.set('/v1/systemone', () => decider());
     await send('Thanks all for the quick reaction yesterday', { type: 'message' });
     expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(1);

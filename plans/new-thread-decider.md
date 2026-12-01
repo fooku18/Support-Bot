@@ -49,14 +49,14 @@ Roots from #team-frontend-foundation-alerts as Slack search returns them
 first words, plus synthetic person posts and other bot formats. Message
 texts stay out of Git.
 
-| Wording / input | Sample (127) | Holdout (12) |
-| --- | --- | --- |
-| Generic criteria, whole message | 38 | not run |
-| "First words" criteria, whole message | 105–107 | not run |
-| Same criteria, first line only | 102 | not run |
-| Named examples, first line only | 127 | 7 (greeting lines dropped) |
-| Named examples, first 200 characters | 125 | 12 |
-| **Named examples, first 120 characters (built)** | **126** | **12** |
+| Wording / input                                  | Sample (127) | Holdout (12)               |
+| ------------------------------------------------ | ------------ | -------------------------- |
+| Generic criteria, whole message                  | 38           | not run                    |
+| "First words" criteria, whole message            | 105–107      | not run                    |
+| Same criteria, first line only                   | 102          | not run                    |
+| Named examples, first line only                  | 127          | 7 (greeting lines dropped) |
+| Named examples, first 200 characters             | 125          | 12                         |
+| **Named examples, first 120 characters (built)** | **126**      | **12**                     |
 
 The sample is 25 alerts, 25 each of acknowledgements, closes and notes, 13
 escalations and 14 person posts (English and German). The holdout is six
