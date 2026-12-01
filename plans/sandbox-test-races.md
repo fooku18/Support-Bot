@@ -1,0 +1,52 @@
+# Sandbox test races
+
+Status: In progress
+
+## Summary
+
+Since the sandbox infrastructure (#78), two kinds of flaky T1 failures in `apps/sandbox` broke CI: 12 runs between
+2026-11-30 22:06 and 2026-12-01 14:32 UTC, 4 of them on `main`. Most of them hit PRs that changed only docs.
+
+- `processes.test.ts`, "a Docker reset after a leader exit …" and "the shutdown after a leader exit …": 10 runs, e.g.
+  [46668583604](https://github.com/fooku18/Support-Bot/actions/runs/46668583604). Both fail in `leaveChild` at the
+  setup check `expect(alive(child)).toBe(true)`, before the reset or shutdown runs.
+- `sentinel.test.ts`, "a sentinel container that will not start …" and "a pruned sentinel …": 2 runs, e.g.
+  [46631089131](https://github.com/fooku18/Support-Bot/actions/runs/46631089131), with
+  `SyntaxError: Unexpected end of JSON input` in `helpers.ts` `engine()`.
+
+Scope: the tests and their fakes. No daemon code changes.
+
+## Decisions and approach
+
+- **leaveChild:** the leader `(trap '' TERM; sleep 30) & …; exit 0` exits right after the fork. When the runner is
+  busy, the daemon's TERM to the group reaches the subshell before it runs `trap '' TERM`, and the child dies early.
+  The leader now waits for a `ready` file that the child writes after installing its trap.
+- **Fake dockerd:** `save()` rewrote `fake-engine.json` in place, so `engine()` in the test could read it empty
+  mid-write. It now writes a temp file and renames it, which is atomic on the same file system.
+- Left as is: "a sentinel that keeps failing is retried with a growing, bounded backoff …" can time out (10 s) under
+  synthetic CPU stress, but it never failed in CI. Revisit if it does.
+
+## Work
+
+- [x] Handshake in `leaveChild` (`apps/sandbox/test/processes.test.ts`)
+- [x] Atomic `save()` in `apps/sandbox/test/fakes/dockerd.mjs`
+
+## Verification
+
+- Reproduction, `processes.test.ts` and `sentinel.test.ts` 12 times in the Linux container with every CPU busy
+  (`while :; do :; done` per core):
+  - on `main` `4e56247`: 8 of 12 runs failed, 7 of them in the two leader-exit tests (setup check, line 65);
+  - with this change: 0 leader-exit failures and 0 JSON parse errors in 12 runs. The only failures (4) are the backoff
+    test above, which also failed under the same stress on `main`.
+- The JSON race did not show in the stressed runs, before or after. The fix rests on the CI stack trace and on the
+  fake's in-place write.
+- Deterministic: T0 to T2 on this branch (see the pull request).
+- Live: does not apply (tests only).
+
+## Rollout
+
+Merge only; nothing to deploy.
+
+## Open items
+
+- [ ] CI green on the pull request, then `Done` after merge.
