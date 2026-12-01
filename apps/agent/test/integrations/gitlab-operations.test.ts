@@ -476,6 +476,24 @@ describe('typed GitLab operations (contract v6)', () => {
       scope: 'blobs',
     });
     expect(blobs.data).toEqual([{ project_id: 5, path: 'a.ts', data: 'x', ref: 'main' }]);
+    expect(blobs.warnings).toEqual([]);
+  });
+
+  it('points an empty project blob search at list_repository_tree', () => {
+    const empty = (project: string, scope: string) =>
+      normalizeGitlabOutput({
+        operation: 'search',
+        project,
+        httpStatus: 200,
+        status: 'completed',
+        output: '[]',
+        scope,
+      }).warnings;
+    expect(empty('g/p', 'blobs')).toEqual([
+      'blob search does not index every file; list_repository_tree lists this project',
+    ]);
+    expect(empty('instance', 'blobs')).toEqual([]);
+    expect(empty('g/p', 'commits')).toEqual([]);
   });
 
   it('re-validates the runner-validated transport shape (matching kind) at the runtime boundary', () => {

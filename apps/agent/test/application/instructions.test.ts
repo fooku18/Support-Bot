@@ -44,6 +44,10 @@ describe('built-in instructions', () => {
   it('keeps the chart contract', () => {
     expect(text).toContain(CHART_INSTRUCTIONS);
   });
+
+  it('stays compact because it is sent on every step', () => {
+    expect(nativeInstructions(staging, { explore: true }).length).toBeLessThanOrEqual(6000);
+  });
 });
 
 describe('run budget', () => {

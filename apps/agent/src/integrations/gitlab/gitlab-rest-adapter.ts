@@ -722,6 +722,16 @@ export function normalizeGitlabOutput(args: {
     let data = normalized.data;
     let truncated = normalized.truncated;
     const warnings = [...base.warnings, ...normalized.warnings];
+    if (
+      args.operation === 'search' &&
+      args.scope === 'blobs' &&
+      args.project !== 'instance' &&
+      Array.isArray(data) &&
+      data.length === 0
+    )
+      warnings.push(
+        'blob search does not index every file; list_repository_tree lists this project',
+      );
     const rows = Array.isArray(parsed) ? parsed.length : 0;
     let omitted = 0;
     if (Array.isArray(data)) {

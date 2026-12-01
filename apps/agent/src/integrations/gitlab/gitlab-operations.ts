@@ -1114,7 +1114,7 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   },
   {
     name: 'search',
-    description: `Search. With project: scopes issues, merge_requests, blobs, commits inside that project. Without project: instance-wide scopes projects, issues, merge_requests, blobs, commits. An unavailable scope is an explicit unsupported result, never an empty success. Keyword matching only: for merge requests or issues by author, assignee or reviewer use list_merge_requests / list_issues instead. Blob search misses some files: when it finds nothing in a likely project, browse that project with list_repository_tree. ${PROJECT_NOTE}`,
+    description: `Search. With project: scopes issues, merge_requests, blobs, commits inside that project. Without project: instance-wide scopes projects, issues, merge_requests, blobs, commits. An unavailable scope is an explicit unsupported result, never an empty success. Keyword matching only: for merge requests or issues by author, assignee or reviewer use list_merge_requests / list_issues instead. ${PROJECT_NOTE}`,
   },
   {
     name: 'list_branches',

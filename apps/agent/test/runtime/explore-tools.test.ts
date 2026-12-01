@@ -255,7 +255,7 @@ it('adds the explore sentences only in explore mode', () => {
   expect(nativeInstructions(limits, { explore: false })).toBe(off);
   const explore = nativeInstructions(limits, { explore: true });
   expect(off).not.toContain('clone_repository');
-  expect(explore).toContain('clone_repository clones a GitLab project');
+  expect(explore).toContain('clone with clone_repository');
   expect(explore).toContain('Routes and declines need no clone.');
   expect(explore).toContain('the reply is a plan');
   expect(explore).toContain('carrying it out is for people');
