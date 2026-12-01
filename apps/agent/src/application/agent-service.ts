@@ -1,5 +1,5 @@
 import type { ToolsInput } from '@mastra/core/agent';
-import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
+import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { createExploreBinding } from '../mastra/tools/coding.js';
 import { createSandboxBinding } from '../mastra/tools/sandbox.js';
@@ -288,7 +288,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       beforeDispatch: () => guard(),
       ...(providerSearchEnabled(cfg, r.accepted)
         ? { webSearch: { authorize: () => guard('webSearch') } }
-        : {}),
+        : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
+          // under the run's coding authority; web fetch stays an assigned read.
+          coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+          ? { webSearch: { authorize: () => guard('gitlab') } }
+          : {}),
       instructions,
       tools: reads,
       unavailableTools: binding.unavailable.map((u) => u.tool),
@@ -440,7 +444,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           text,
         }),
       );
-      reportStatus = (text) => status.report(text);
+      reportStatus = (text) => status.report(text, true);
       if (options.status) status.report(RUN_STATUS_START);
       const result = await runNativeSegment(
         segment,

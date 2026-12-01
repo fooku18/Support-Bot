@@ -252,8 +252,8 @@ it('refuses to load a file above the read limit, in read_file and grep', async (
 it('adds the explore sentences only in explore mode', () => {
   const limits = { maxSteps: 40, timeoutMs: 600000 };
   const off = nativeInstructions(limits);
-  expect(nativeInstructions(limits, { explore: false })).toBe(off);
-  const explore = nativeInstructions(limits, { explore: true });
+  expect(nativeInstructions(limits, {})).toBe(off);
+  const explore = nativeInstructions(limits, { coding: 'explore' });
   expect(off).not.toContain('clone_repository');
   expect(explore).toContain('clone_repository clones a GitLab project');
   expect(explore).toContain('Say that carrying out the plan is not available yet.');
