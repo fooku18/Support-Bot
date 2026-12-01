@@ -75,6 +75,7 @@ import {
 } from '../../agent/src/integrations/optimizely/optimizely-operations.js';
 import { SlackApiProvider } from '../../agent/src/integrations/slack/slack-api-provider.js';
 import {
+  ACTION_TOKEN_SHAPE,
   SLACK_ADAPTER,
   SLACK_CONTRACT_VERSION,
   SLACK_ENDPOINT,
@@ -1179,9 +1180,6 @@ const SLACK_BINDING_KEYS = [
   'credentialFingerprint',
 ];
 export type SlackRuntimeResponse = SlackCallResult;
-
-/** Shape of a forwarded Slack `action_token` (no published grammar). */
-const ACTION_TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
 
 /**
  * One read-only Slack user lookup or public-channel message search against

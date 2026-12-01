@@ -57,6 +57,8 @@ export const SLACK_SEARCH_MAX_PAGES = 3;
 export const SLACK_SEARCH_MAX_QUERY_CHARS = 512;
 export const SLACK_SEARCH_MAX_TEXT_CHARS = 2000;
 /** Slack user IDs (the mention grammar). */
+/** Shape of a forwarded Slack `action_token` (no published grammar). */
+export const ACTION_TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
 export const SLACK_USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 export const SLACK_TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 export const MAX_EMAIL_CHARS = 254;

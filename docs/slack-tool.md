@@ -1,12 +1,13 @@
 # Slack tool
 
-The shared agent can read a linked message and look up users. It uses the
-installed bot token of the request's workspace. Directory listing, message
-search and posting are outside the tool catalog.
+The shared agent can read a linked message, search messages in public
+channels and look up users. It uses the installed bot token of the request's
+workspace. Directory listing and posting are outside the tool catalog.
 
 1. Include `channels:history`, `groups:history`, `channels:read`,
    `groups:read`, `users:read` and, for email lookup, `users:read.email` in the
-   [Slack app configuration](slack-app-setup.md). Reinstall through
+   [Slack app configuration](slack-app-setup.md). Message search also needs
+   the **Agents & AI Apps** feature and `search:read.public`. Reinstall through
    **Add to Slack** after scope changes.
 2. Create a **Slack** instance on the workspace's **Tools** page and assign
    it to the intended channel. The instance uses that workspace's installed
@@ -60,6 +61,26 @@ file when it loads, then stays in the conversation like the thread text, also
 if it is later deleted. The model gets the name of each attachment left out (a
 video, a PDF, an image over 2 MB, unreadable bytes, an author who may not use
 the bot, or anything past the limits) and says so when it matters.
+
+## Message search
+
+`slack_search_messages` runs Slack's Real-time Search over the workspace's
+public channels, with the asking user's permissions. It takes a query in
+Slack search syntax and returns up to 20 messages per page, at most 3 pages.
+
+Slack attaches a short-lived `action_token` to a mention of an app with the
+Agents & AI Apps feature. The adapter passes it to the run, and the agent
+holds it in memory for that run only: it is never stored, logged or shown to
+the model, and the tool runtime redacts it from results. So the tool is
+offered only when all of these hold:
+
+- the channel has a ready Slack instance assigned,
+- the bot token has `search:read.public` (readiness shows "message search:
+  scope granted"),
+- the run started from a mention that carried an `action_token`.
+
+A run without a token, such as an automatic reply without a mention, the
+answer to a question button, or Studio, has no message search.
 
 ## User lookup
 
