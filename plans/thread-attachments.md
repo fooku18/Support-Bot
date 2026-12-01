@@ -1,6 +1,6 @@
 # Attachments from the whole thread
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -77,12 +77,18 @@ bounds, and the names of those it could not load.
 - Live: T5 BLOCKED. The designated test instance (`main`) is held by another
   session. Live check after rollout instead, as for [thread
   context](thread-context.md).
+- Live after rollout (staging, image `164c58a`), 2026-12-01: in a #test-1234
+  thread, another author's earlier reply carried a PNG and a `.mov`. A text
+  mention from a third message asked for the tiles in the screenshot. The
+  answer came in 17 s with one model request (200) and listed all three
+  product names and prices from the image, details no earlier thread text
+  contained, and said it cannot see the screen recording.
 
 ## Rollout
 
-Rides on the next digest bump of the deployment repository.
+Deployed to staging on 2026-12-01 with the pins of `7e42474` and later `164c58a`.
 
 ## Open items
 
-- [ ] Live check after rollout: a thread with a screenshot in a reply, then a
+- [x] Live check after rollout: a thread with a screenshot in a reply, then a
       mention asking about it.
