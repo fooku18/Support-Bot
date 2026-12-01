@@ -24,8 +24,8 @@ new top-level message needs an answer before it starts the run.
 - **Where:** the adapter's `reply` handler, after `nativeNewThread` accepted
   the message and before `intake`. Only channels with the setting on reach
   it; mentions keep the mention path and skip the model.
-- **Fail open:** a model failure, a timeout (5 s) or a message without
-  text starts the run, as before this change. Unlike follow-ups, nobody
+- **Fail open:** a model failure, a timeout or a message without text
+  starts the run, as before this change. Unlike follow-ups, nobody
   will mention the bot on an alert at night, and the clef-flash pilot is
   documented for office hours only, so the decider may only remove answers.
 - **Question:** one `choice` question, `reply` or `silent`. `reply`: a new
@@ -37,6 +37,18 @@ new top-level message needs an answer before it starts the run.
   120 characters of the readable message with whitespace collapsed. The
   whole message lets a note that repeats the alert's description pass as a
   new alert; the first line alone drops "Hi team,\n<question>".
+- **Deadline 2 s** (follow-ups keep 5 s): the handler runs before the
+  Socket Mode acknowledgement, and Slack redelivers an event it has not
+  seen acknowledged after 3 s. A slow `silent` past that window would let a
+  redelivery ask again and, on a failure, start the run it skipped. A
+  timeout starts the run, as before this change. Calls from the cluster
+  took about 1.5 s cold (thread reply decider evaluation).
+- **Before authorization (Sol review, declined):** unlike follow-ups, the
+  excerpt reaches the decider before the agent's admission checks (sender
+  authorization, externally shared channels). The decider is an internal
+  company service the follow-up path already uses, only channels an admin
+  turned the setting on for reach it, and a pre-admission endpoint would be
+  a protocol change for no user-visible gain.
 - **Logging:** `new thread accepted|skipped reason= p= channel= message_ts=`,
   a warning when the decider is unavailable. No message text.
 - **Configuration:** none new. The thread reply decider's variables turn
@@ -76,7 +88,13 @@ alert is a preview deployment's availability monitor (`p=0.498`).
 - [x] Adapter: ask before a new thread starts; log the decision
 - [x] Tests: decider unit tests, adapter call site
 - [x] Docs: `docs/thread-replies.md`
-- [ ] Review: Sol
+- [x] Review: Sol (GPT-6.2, 2026-12-01). Fixed: a type error in the log
+      helper, the 2 s deadline against redelivery, fresh decider responses
+      and the exact excerpt in the unit test, a mention with the decider
+      configured, docs wording. Declined: an admission check before the
+      model call (above). Open: incident cards whose generic top-level
+      `text` precedes the distinguishing blocks would show the decider only
+      the fallback; no channel with such cards answers new threads yet.
 - [ ] Live check after deployment: the next Opsgenie alert in the alerts
       channel starts one run; its acknowledgement, close and note start none
 
@@ -93,3 +111,6 @@ sets the decider variables.
 ## Open items
 
 - [ ] Live check in the alerts channel after deployment
+- [ ] Before turning on new threads in an incident channel: check its cards'
+      raw payloads; if a generic top-level `text` hides the card's heading,
+      give the decider the heading

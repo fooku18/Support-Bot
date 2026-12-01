@@ -155,18 +155,19 @@ describe('new thread decider', () => {
   });
 
   it('asks about the start of the message and who posted it', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('silent', 0.02));
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => answer('silent', 0.02));
     const decide = createNewThreadDecider(env)!;
     await expect(
       decide(`Felix acknowledged alert <https://opsg.in/a|#352540>\n\n${'x'.repeat(500)}`, true),
     ).resolves.toEqual({ reply: false, reason: 'decider', probability: 0.02 });
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(Object.keys(body.questions.reply.criteria)).toEqual(['reply', 'silent']);
-    expect(body.state).toMatch(
-      /^An app posted a new message in a Slack channel\. It starts with: /,
+    const opening = 'Felix acknowledged alert <https://opsg.in/a|#352540>';
+    expect(body.state).toBe(
+      `An app posted a new message in a Slack channel. It starts with: ${opening} ${'x'.repeat(119 - opening.length)}`,
     );
-    expect(body.state).toContain('Felix acknowledged alert <https://opsg.in/a|#352540> xxx');
-    expect(body.state.length).toBeLessThan(220);
     await decide('Hi team,\n<@U024MNGC32P> is checkout down?', false);
     expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body)).state).toContain(
       'A person posted a new message in a Slack channel. It starts with: Hi team, @someone is checkout down?',

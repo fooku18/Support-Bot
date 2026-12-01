@@ -463,6 +463,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await send('checkout is down', { type: 'message' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
     expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
+    await send('<@UBOT> thanks, all fixed', { type: 'app_mention' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
   });
 
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {

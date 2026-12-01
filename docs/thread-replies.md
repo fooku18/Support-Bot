@@ -41,9 +41,10 @@ adapter passes top-level messages on only for channels with the setting on
 in its configuration; the agent checks the setting again at admission. A
 refused or failed new thread stays silent; the adapter logs
 `new thread not started reason=…`. With a [reply decider](#reply-decider)
-configured, the adapter first asks it whether the message needs an answer
-and skips status updates on alerts (acknowledged, closed, note or
-responder added), announcements, greetings and thanks; see below. Off by
+configured, such a message starts a run unless the decider answers that it
+needs none, which it should for status updates on alerts (acknowledged,
+closed, note or responder added), announcements, greetings and thanks;
+see below. Off by
 default; configure it on the
 channel page of the admin UI, with [`!config`](channel-commands.md#configure)
 or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
@@ -82,8 +83,9 @@ raise an alert or a problem, or ask something? It sees whether a person or
 an app posted it and the first 120 characters of the message, with
 whitespace collapsed (the opening names the kind of message; a longer
 excerpt let a note that repeats an alert's description pass as a new
-alert). A message without text, a model failure or a timeout starts the
-run anyway, so the decider only ever removes answers. The adapter logs
+alert). A message without text, a model failure or a timeout (2 seconds,
+so that Slack does not redeliver the event first) starts the run anyway,
+so the decider only ever removes answers. The adapter logs
 `new thread accepted|skipped reason=… p=…`.
 
 The URL must use `https`. For a follow-up the adapter sends the message text (up to 2,000

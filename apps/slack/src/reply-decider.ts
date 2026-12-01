@@ -63,6 +63,7 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
 }
 
 const TIMEOUT_MS = 5000;
+const NEW_THREAD_TIMEOUT_MS = 2000;
 
 const QUESTION = {
   reply: {
@@ -90,12 +91,12 @@ const NEW_THREAD_QUESTION = {
   },
 };
 
-export type NewThreadDecision =
+type NewThreadDecision =
   | { reply: boolean; reason: 'decider'; probability?: number; failure?: undefined }
   | { reply: true; reason: 'empty'; probability?: undefined; failure?: undefined }
   | { reply: true; reason: 'decider_unavailable'; failure: string; probability?: undefined };
 
-export type NewThreadDecider = (text: string, fromApp: boolean) => Promise<NewThreadDecision>;
+type NewThreadDecider = (text: string, fromApp: boolean) => Promise<NewThreadDecision>;
 
 type Choice =
   | { choice: 'reply' | 'silent'; probability?: number; failure?: undefined }
@@ -110,7 +111,7 @@ function createSystemOne(env: NodeJS.ProcessEnv) {
   const model = env.THREAD_REPLY_DECIDER_MODEL?.trim();
   if (!model) throw new Error('THREAD_REPLY_DECIDER_MODEL required');
   const clientId = env.THREAD_REPLY_DECIDER_CLIENT_ID?.trim();
-  return async (state: string, questions: typeof QUESTION): Promise<Choice> => {
+  return async (state: string, questions: typeof QUESTION, timeoutMs: number): Promise<Choice> => {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -121,7 +122,7 @@ function createSystemOne(env: NodeJS.ProcessEnv) {
           ...(clientId ? { 'x-client-id': clientId } : {}),
         },
         body: JSON.stringify({ model, state, questions }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       return {
@@ -157,7 +158,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
       return hasFiles && requester
         ? { reply: true, reason: 'files_only' }
         : { reply: false, reason: 'empty' };
-    const answer = await ask(describe(message, requester, recent), QUESTION);
+    const answer = await ask(describe(message, requester, recent), QUESTION, TIMEOUT_MS);
     if (answer.failure !== undefined)
       return { reply: false, reason: 'decider_unavailable', failure: answer.failure };
     return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
@@ -174,6 +175,7 @@ export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider
     const answer = await ask(
       `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`,
       NEW_THREAD_QUESTION,
+      NEW_THREAD_TIMEOUT_MS,
     );
     if (answer.failure !== undefined)
       return { reply: true, reason: 'decider_unavailable', failure: answer.failure };
