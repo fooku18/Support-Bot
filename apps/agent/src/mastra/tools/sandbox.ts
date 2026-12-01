@@ -22,8 +22,11 @@
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
  * - **Broken Docker store (decision 89):** a failing command's own output is
- *   scanned (`SandboxSession.reportFailedCommand`); the session checks, and
- *   at most once per run resets, the store before the next step.
+ *   scanned (`SandboxSession.reportFailedCommand`): the raw process output
+ *   of a non-zero exit, never the formatted result (the command text, the
+ *   mirror's diagnostics), and a refused mirror never makes a command count
+ *   as failed. The session checks, and at most once per run resets, the
+ *   store before the next step.
  *
  * The model never touches `.git`: the Compose override's ignore entry is
  * written by the agent through the daemon, and git dependencies are cloned
@@ -646,7 +649,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             cwd: args.cwd,
             ...(args.timeoutSeconds ? { timeoutMs: args.timeoutSeconds * 1000 } : {}),
           });
-          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
+          if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           return commandText('The command', outcome);
         }),
     }),
@@ -673,7 +676,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             deadlineAt: context.deadlineAt,
             replaces: args.replaces,
           });
-          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
+          if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           return commandText('The check', outcome);
         }),
     }),
@@ -811,7 +814,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             ),
           );
           const outcome = await composeCommand(s, record, override.upArgv, override.cwd);
-          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
+          if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           stacks.set(
             record.slug,
             override.report.services

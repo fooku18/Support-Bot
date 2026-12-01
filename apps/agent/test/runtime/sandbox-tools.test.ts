@@ -792,6 +792,29 @@ describe('a broken Docker store (decision 89)', () => {
     expect(resets(t)).toBe(0);
   });
 
+  it('exit 0 with the signature and a change set too large to mirror: no check, no reset', async () => {
+    const t = await confirmedRun();
+    // The check fails (its changes were not mirrored), but its process exited 0.
+    const verified = await t.text('verify', {
+      command: `echo 'expected: ${SIGNATURE}'; head -c ${17 * 1024 ** 2} /dev/zero > big.bin`,
+    });
+    expect(verified).toMatch(/^The check failed/);
+    expect(verified).toMatch(/changes not mirrored/);
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(0);
+    expect(resets(t)).toBe(0);
+  });
+
+  it('a failing command whose own output lacks the signature leads to no check, whatever its command text', async () => {
+    const t = await confirmedRun();
+    // The result text quotes the command; only the process output counts.
+    const verified = await t.text('verify', { command: `: '${SIGNATURE}'; exit 1` });
+    expect(verified).toContain(SIGNATURE);
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(0);
+    expect(resets(t)).toBe(0);
+  });
+
   it('a signature with a passing check leads to no reset', async () => {
     const t = await confirmedRun([]);
     await t.text('exec', { command: `echo '${SIGNATURE}' >&2; exit 2` });
