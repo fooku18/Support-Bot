@@ -378,6 +378,19 @@ workspace: a lost sandbox takes the repository in `/workspace/.git-deps` with
 it, but what a build made from it can live on in a checkout, and so in the
 mirror the next claim gets back.
 
+A `kubernetes-pods` sandbox may hold only the checkouts the run
+re-authorized. If its daemon reports a checkout without a record in
+`checkouts.json` (the records were deleted or rolled back while the sandbox
+kept its files), the agent can't tell where it came from, so it refuses the
+session at the acquire, before any upload, read, command or clone (a clone
+acquires before it records its checkout); the tool result says how many
+checkouts lack a record, not their names, and nothing is removed: the user
+starts a new thread. The mirror needs no such check after the confirmation,
+since the agent uploads recorded checkouts only and a clone deletes an
+unrecorded directory of its name first. The `static` sandbox is not
+checked: every thread of the test instance shares it, so other threads'
+checkouts are expected there, and it isolates no thread anyway.
+
 **Tool results** start with what changed since the last step: a resume, a
 lost sandbox (what was lost), a Docker reset. The status line shows
 "Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.

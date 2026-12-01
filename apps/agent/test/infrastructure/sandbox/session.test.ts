@@ -326,6 +326,27 @@ describe('the sandbox session', () => {
     ]);
   });
 
+  it('refuses a dedicated sandbox holding a checkout without a record; the static sandbox, shared by every thread, is not checked', async () => {
+    const f = await sessionFixture();
+    await f.session().clone(PROJECT);
+    fs.rmSync(path.join(f.paths.root, 'checkouts.json'));
+    const next = f.session();
+    for (let i = 0; i < 2; i += 1) {
+      const refused = await next.ensure().catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(SandboxSessionError);
+      expect((refused as SandboxSessionError).kind).toBe('refused');
+      expect((refused as Error).message).toMatch(
+        /^Refused: the sandbox holds a checkout this thread has no record of/,
+      );
+    }
+    // Refused once per session: the second step did not acquire again.
+    expect(f.provider.calls.filter((call) => call.startsWith('acquire'))).toHaveLength(2);
+    expect(f.warnings.join('\n')).toContain(`unrecorded checkouts=${SLUG}`);
+    // The static provider's one sandbox holds every thread's checkouts.
+    Object.defineProperty(f.provider, 'kind', { value: 'static' });
+    await expect(f.session().ensure()).resolves.toBeUndefined();
+  });
+
   it('acquires again after the daemon stopped answering', async () => {
     const f = await sessionFixture();
     const session = f.session();

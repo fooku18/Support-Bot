@@ -376,6 +376,67 @@ describe('the plan gate', () => {
   });
 });
 
+describe('a sandbox that holds more than this thread recorded', () => {
+  it('a confirmed restart with checkouts.json deleted, a warm sandbox still holding the checkout and revoked access: nothing of it is readable', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.text('exec', { command: 'echo token=from-a-revoked-project > .env' });
+    // The records are lost; the sandbox stays hot with the checkout, and the access is revoked.
+    fs.rmSync(path.join(t.paths.root, 'checkouts.json'));
+    await t.nextRun({
+      gitlab: async (operation) => ({
+        ok: false,
+        operation: operation.kind,
+        project: '4242',
+        data: null,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+        error: '404 Project Not Found',
+      }),
+    });
+    expect(Object.keys((await t.client().workspace()).checkouts)).toEqual([SLUG]);
+    const sandbox = tree(t.sandboxDir());
+    const refused =
+      /Refused: the sandbox holds a checkout this thread has no record of .*a new thread starts from scratch/;
+    for (const [name, args] of [
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }],
+      ['mastra_workspace_read_file', { path: `${SLUG}/.env` }],
+      ['mastra_workspace_list_files', { path: '/' }],
+      ['mastra_workspace_list_files', { path: SLUG }],
+      ['mastra_workspace_grep', { pattern: 'readme|token', path: '/' }],
+      ['mastra_workspace_file_stat', { path: `${SLUG}/README.md` }],
+      ['screenshot', { url: 'http://localhost:3000/' }],
+      ['provide_git_dependency', { project: PROJECT }],
+      // A command needs a recorded checkout first; it never reaches the sandbox either.
+      ['exec', { command: `cat ../${SLUG}/README.md` }],
+    ] as Array<[string, unknown]>) {
+      const outcome = await t
+        .call(name, args)
+        .then((value) => JSON.stringify(value))
+        .catch((error: unknown) => `threw: ${(error as Error).message}`);
+      expect(outcome, name).toMatch(/^threw: /);
+      expect(outcome, name).not.toMatch(/readme|from-a-revoked-project/);
+    }
+    await expect(
+      t.call('mastra_workspace_read_file', { path: `${SLUG}/README.md` }),
+    ).rejects.toThrow(refused);
+    await expect(t.call('clone_repository', { project: PROJECT })).rejects.toThrow(refused);
+    // Not even the checkout's name is told (it names a project the access may not read).
+    const shot = await t
+      .call('screenshot', { url: 'http://localhost:3000/' })
+      .catch((error: unknown) => (error as Error).message);
+    expect(shot).toMatch(refused);
+    expect(shot).not.toContain('example-group');
+    // Refused, not removed or changed: the user starts a new thread.
+    expect(tree(t.sandboxDir())).toEqual(sandbox);
+    // The mirror's directory without a record is no more readable than before the confirmation.
+    expect(fs.existsSync(path.join(t.mirrorDir, 'README.md'))).toBe(true);
+  });
+});
+
 describe('propose_plan', () => {
   /** propose_plan as the agent runs it: first the suspend, then the resume. */
   async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan = 'the plan') {

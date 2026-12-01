@@ -29,6 +29,10 @@
  *   Both are kept against the durable run ID (`session-state.ts`), so a
  *   question's resume or an agent restart neither forgets a pending check
  *   nor allows a second reset.
+ * - A dedicated sandbox (`kubernetes-pods`) holds this workspace's recorded
+ *   checkouts only. One it reports without a record (the records were lost
+ *   or damaged) can't be re-authorized, so the session is refused before
+ *   anything of it reaches the model, and the sandbox is left as it is.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,7 +78,7 @@ const COMMAND_GRACE_MS = 30_000;
 /** A sandbox step that could not run; the message says why and what to do. */
 export class SandboxSessionError extends Error {
   constructor(
-    readonly kind: 'busy' | 'unreachable' | 'upload' | 'mirror' | 'budget',
+    readonly kind: 'busy' | 'unreachable' | 'upload' | 'mirror' | 'budget' | 'refused',
     message: string,
   ) {
     super(message);
@@ -215,6 +219,8 @@ export class SandboxSession {
   private notices: Notice[] = [];
   /** The pod of the current start (null for the static provider). */
   private podUid: string | null = null;
+  /** Why this workspace's sandbox can't be used; every step is refused with it. */
+  private refusal: string | null = null;
 
   constructor(private readonly options: SandboxSessionOptions) {
     this.checkouts = new CheckoutManager({
@@ -446,6 +452,7 @@ export class SandboxSession {
 
   private async startedLocked(): Promise<DaemonClient> {
     if (this.client !== null) return this.client;
+    if (this.refusal !== null) throw new SandboxSessionError('refused', this.refusal);
     const records = this.records();
     for (const record of records) this.mirror(record.slug).recover();
     let handle: SandboxHandle;
@@ -461,6 +468,7 @@ export class SandboxSession {
         );
       throw error;
     }
+    this.refuseUnrecorded(handle, records);
     const client = new DaemonClient(handle.endpoint, handle.token, { pollMs: this.options.pollMs });
     const previous = this.readClaim();
     let lost: string | null = null;
@@ -494,6 +502,38 @@ export class SandboxSession {
     );
     this.client = client;
     return client;
+  }
+
+  /**
+   * A dedicated sandbox may hold only checkouts this workspace recorded: the
+   * run re-authorized exactly those (`sandbox.ts`). A checkout it reports
+   * without a record (`checkouts.json` deleted or rolled back) has no origin
+   * to check, and its files, git-ignored ones and what was built from them
+   * included, can't be told apart from the rest of the workspace, so the
+   * whole session is refused, before any upload, read or command; nothing is
+   * removed (the user starts a new thread, as for a revoked checkout).
+   * The mirror needs no such check here: the session uploads recorded
+   * checkouts only, and a clone removes an unrecorded directory of its slug
+   * before it clones.
+   *
+   * The `static` provider is skipped: its one sandbox is shared by every
+   * thread of the test instance, so it holds other threads' checkouts by
+   * design, and it isolates no thread from another anyway (its reset between
+   * scenarios removes every checkout).
+   */
+  private refuseUnrecorded(handle: SandboxHandle, records: CheckoutRecord[]): void {
+    if (this.options.provider.kind === 'static') return;
+    const recorded = new Set(records.map((record) => record.slug));
+    const unrecorded = Object.keys(handle.workspace.checkouts).filter(
+      (slug) => !recorded.has(slug),
+    );
+    if (unrecorded.length === 0) return;
+    this.options.log.warn(
+      `sandbox refused workspace=${this.options.workspaceId.slice(0, 16)} unrecorded checkouts=${unrecorded.join(',').slice(0, 500)}`,
+    );
+    // The slugs name projects the current access may not read: only their number is told.
+    this.refusal = `Refused: the sandbox holds ${unrecorded.length === 1 ? 'a checkout' : `${unrecorded.length} checkouts`} this thread has no record of (its checkout records were lost or damaged), so its origin can't be checked and this thread's workspace can't be used. Tell the user; a new thread starts from scratch.`;
+    throw new SandboxSessionError('refused', this.refusal);
   }
 
   /**
@@ -563,6 +603,9 @@ export class SandboxSession {
    * to the sandbox unless the sandbox already holds exactly the mirror.
    */
   async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+    // Acquired first, so the sandbox's checkouts are compared with the records before this
+    // clone adds one: a new record must never make an unrecorded checkout of its slug count.
+    await this.ensure();
     const { outcome, record } = await this.checkouts.cloneRecord(project, ref);
     await this.serialized(async () => {
       const client = await this.readyLocked();

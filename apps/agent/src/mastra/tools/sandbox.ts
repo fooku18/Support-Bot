@@ -22,7 +22,8 @@
  *   the channel's current GitLab access, once per run: the same GitLab host,
  *   and the same project ID with the same canonical path. A dependency that
  *   fails it refuses the workspace like a checkout does (the agent can't
- *   take one back out of the sandbox).
+ *   take one back out of the sandbox). A dedicated sandbox that holds a
+ *   checkout without a record is refused by the session at its acquire.
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
  * - **Broken Docker store (decision 89):** a failing command's own output is
