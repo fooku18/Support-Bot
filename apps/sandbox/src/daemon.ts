@@ -5,6 +5,7 @@ import packageJson from '../package.json' with { type: 'json' };
 import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
+import { WorkspaceFiles } from './file-api.js';
 import { writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
@@ -63,6 +64,8 @@ export interface DaemonOptions {
   digestWaitMs?: number;
   /** The hash cache's racily-clean window (default 2 s). */
   digestRacyMs?: number;
+  /** A grep's soft and hard time limits (default 30 s and 60 s). */
+  grepLimitsMs?: { soft: number; hard: number };
   /** The screenshot browser, given the environment it runs with. */
   browser: (env: () => Record<string, string>) => Browser;
   log: Logger;
@@ -164,6 +167,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     },
     workspace,
     checkouts,
+    files: new WorkspaceFiles({
+      root: layout.root,
+      runAs,
+      hasCheckout: (slug) => checkouts.has(slug),
+      checkouts: () => checkouts.list(),
+      grepLimitsMs: options.grepLimitsMs,
+    }),
     processes,
     gitDeps,
     browser: options.browser(() => commandEnv(environment, { noProxy: true })),

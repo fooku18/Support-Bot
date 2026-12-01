@@ -151,6 +151,14 @@ export class Checkouts {
     return names.filter((slug) => SLUG_RE.test(slug) && this.present(slug)).sort();
   }
 
+  /**
+   * Whether `slug` has an upload (its state file exists); the file API acts
+   * only inside such a checkout and opens its directory itself.
+   */
+  has(slug: string): boolean {
+    return SLUG_RE.test(slug) && lstatIfPresent(this.statePath(slug)) !== null;
+  }
+
   /** Whether the checkout directory exists, or exists but can't be inspected. */
   private present(slug: string): boolean {
     try {

@@ -3,7 +3,8 @@
 The sandbox daemon is PID 1 of the sandbox image (under an init that reaps
 orphaned processes; Node does not). It serves the agent an authenticated HTTP
 API on port 8080 for one coding sandbox pod: checkout uploads, tree digests,
-commands, port checks, screenshots and git dependencies. It also supervises
+a file API on the checkouts, commands, port checks, screenshots and git
+dependencies. It also supervises
 `dockerd`. The wire contract is [`src/protocol.ts`](src/protocol.ts); the agent's
 clients import it by relative path.
 
@@ -20,21 +21,30 @@ read. Errors are `{"error": {"code", "message"}}`. Calls that may take long
 answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 `{"result": …}` or `{"error": …}`.
 
-| Endpoint                            | Answer                                                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                             |
-| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                            |
-| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                            |
-| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)             |
-| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                      |
-| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                |
-| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                            |
-| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                        |
-| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks) |
-| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                      |
-| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset              |
-| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                            |
-| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any    |
+| Endpoint                            | Answer                                                                                                                                                             |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                                                    |
+| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                                                   |
+| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                                                   |
+| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)                                    |
+| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                                             |
+| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                                       |
+| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                                                   |
+| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                                               |
+| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks)                        |
+| `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                 |
+| `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                               |
+| `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                        |
+| `GET /v1/files/list?path=&…`        | `{entries}`; query `depth` (1–64), `hidden`, `gitignores`, `skip` (repeatable)                                                                                     |
+| `POST /v1/files/mkdir`              | `{path, recursive?}` → `{}`                                                                                                                                        |
+| `POST /v1/files/move`               | `{from, to, overwrite?}` → `{}`                                                                                                                                    |
+| `POST /v1/files/remove`             | NDJSON; `{path, directory, recursive?, force?}` → `{}`                                                                                                             |
+| `POST /v1/files/copy`               | NDJSON; `{from, to, overwrite?, recursive?}` → `{}`                                                                                                                |
+| `POST /v1/files/grep`               | NDJSON; `{pattern, path, caseSensitive?, includeHidden?, maxCountPerFile?, maxTotalMatches?, contextLines?, skipDirectoryNames?}` → `{files, incomplete, scanned}` |
+| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                                             |
+| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset                                     |
+| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                                                   |
+| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any                           |
 
 ## Settings
 
@@ -154,6 +164,72 @@ file's content for `changes` is read within the bounds still left (never
 more than one byte beyond them): one that grew past them makes the answer
 incomplete (`changed files exceed the size bounds at <path>`), and so does
 one whose content is no longer what the walk hashed.
+
+**File API.** `/v1/files/…` serves the agent's remote workspace file
+system (Mastra's `WorkspaceFilesystem`: every method is one bounded request).
+Paths are relative to `/workspace` and lie inside an uploaded checkout
+(`<slug>/…`, a slug as above; a valid slug without an upload is
+`no-such-path`, never created). A path has no empty, `.` or `..` component,
+no NUL or backslash and at most 4096 bytes (`invalid-path`). The reserved
+top-level names (above, `.media` included) and any `.git` component (any
+case; the daemon's repository and git control data the transfer never
+carries) are `refused` for every operation; `""` is `/workspace` itself,
+whose `stat` and `list` answer the checkouts only.
+
+_Links._ Every operation reaches its target by opening one directory after
+the other from the checkout with `O_NOFOLLOW | O_DIRECTORY` and acting on
+names relative to the last one (`/proc/self/fd/<fd>/<name>`), so no
+component on the way is a link, also when a command swaps one at the same
+moment (unlike the upload's check above, there is no gap). A write, append,
+mkdir, delete, move, copy target or the parents of any of them never go
+through a link (`refused`), and a write never replaces a link with a file;
+a delete or move of a link acts on the link itself. A read, stat, list root,
+copy source or grep root follows links only when the path resolves inside
+the same checkout and outside its `.git` (then the resolved path is walked
+the same way), and is `refused` otherwise; `stat` reports the link's text
+(`symlinkTarget`) and the resolved path (`realPath`). Entries below a
+listed, copied, removed or searched directory are never followed: `list`
+reports them with `isSymlink` (`type` `directory` only when the target is a
+directory inside the checkout), a recursive copy copies them as links and a
+recursive removal unlinks them. Rule: reads follow in-checkout links, the
+way repositories use them (`README.md -> docs/README.md`), and the way
+Mastra's own contained local file system resolves them; writes don't, so a
+link can never redirect a change.
+
+_Writes_ are atomic: a temporary file (`.sandbox-write-<random>`, created
+with `O_EXCL | O_NOFOLLOW`) in the target's directory, owned by uid 1000
+(the command account, like an uploaded checkout), renamed over the target
+(or hard-linked when `overwrite=0`, so a file that appears meanwhile is
+`exists`). A new file is 0644, a replaced one keeps its permission bits, a
+created directory is 0755 and uid 1000. `expectedMtimeMs` (whole
+milliseconds, as `FileInfo.mtimeMs`) refuses a changed file with `stale`.
+An append writes the old content plus the new one the same way.
+
+_Bounds_ (`protocol.ts`): a read and a write (an append's result too) at
+most 16 MiB (`too-large`, 413; a body is refused as soon as it exceeds it);
+a `list` at most 20,000 entries (413; list less deep); a recursive copy at
+most 20,000 entries and 1 GiB, measured before anything is written; a grep
+reads at most 20,000 files, skips files over 4 MiB or with a NUL byte in the
+first 8 KiB, and answers at most 1000 matches (`incomplete` says why it
+stopped early: `matches`, `files`, `time`). Content travels raw
+(`application/octet-stream`), so the API is binary-safe; everything else is
+JSON. Remove, copy and grep may take long and answer NDJSON.
+
+_Grep_ runs the request's JavaScript regular expression (as Mastra's grep
+tool does: the first match per line, `column` a UTF-16 index) in a worker
+thread over directory descriptors the daemon opened, so a pattern that
+backtracks for minutes never stalls the event loop: the worker stops by
+itself after 30 s between files and lines (`incomplete: 'time'`) and is
+ended after 60 s (`grep-timeout`). The bundle is also the worker's entry.
+
+_Errors_ (`ErrorBody` codes): `invalid-path` 400, `refused` 403,
+`permission-denied` 403, `no-such-path` 404, `exists`, `not-a-directory`,
+`is-a-directory`, `not-empty`, `stale` (all 409), `too-large` 413,
+`unsupported-media-type` 415, `no-space` 507, `invalid-pattern` 400,
+`grep-timeout` 504. The file API touches checkouts only, so it keeps
+working while a Docker data-root reset is in flight (commands are refused
+then). It doesn't serialize with an upload of the same checkout: the agent
+never runs both at once.
 
 **Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root

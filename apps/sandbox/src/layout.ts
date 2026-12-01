@@ -33,8 +33,15 @@ export interface Layout {
   dockerRoot: string;
 }
 
-/** Top-level names a checkout slug may never take. */
-const RESERVED_NAMES: readonly string[] = ['.sandbox', '.home', '.tmp', '.git-deps', 'docker'];
+/** Top-level names a checkout slug may never take (and the file API never touches). */
+const RESERVED_NAMES: readonly string[] = [
+  '.sandbox',
+  '.home',
+  '.tmp',
+  '.git-deps',
+  '.media',
+  'docker',
+];
 
 /** Whether a top-level name is the daemon's: one above, or a Docker data root renamed aside. */
 export function reservedName(name: string): boolean {

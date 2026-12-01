@@ -214,6 +214,218 @@ export interface DockerResetStatus {
   error: string | null;
 }
 
+// --- File API (`/v1/files/…`) ----------------------------------------------
+//
+// Paths are relative to `/workspace` (`<slug>/<path>`) and lie inside an
+// uploaded checkout; `""` is `/workspace` itself, which only `stat` and
+// `list` accept (it lists the checkouts). A path has no empty, `.` or `..`
+// component, no NUL or backslash and at most `SANDBOX_FILE_MAX_PATH_BYTES`
+// bytes; reserved top-level names (`.sandbox`, `.home`, `.tmp`, `.git-deps`,
+// `.media`, `docker`, `docker.aside-*`) and any `.git` component (any case)
+// are refused for every operation.
+//
+// Links: a write, append, delete, move, copy target or mkdir never goes
+// through a symbolic link in any parent component (refused), and never
+// writes through one as its last component either (a delete or move acts on
+// the link itself). A read, stat, list root, copy source or grep root follows
+// links only while every step resolves inside the same checkout (outside its
+// `.git`) and is refused otherwise. Entries below a listed, copied, removed
+// or searched directory are never followed.
+//
+// Errors (`ErrorBody` code, status): `invalid-path` 400, `refused` 403
+// (reserved, outside the checkout, through a link, the checkout itself),
+// `no-such-path` 404 (also a valid slug without a checkout), `exists` 409,
+// `not-a-directory` 409, `is-a-directory` 409, `not-empty` 409, `stale` 409
+// (`expectedMtimeMs` differs), `too-large` 413, `unsupported-media-type` 415;
+// also `permission-denied` 403 and `no-space` 507 from the file system. The
+// file API touches checkouts only: it works during a Docker data-root reset.
+
+/** Bytes of one path in a request. */
+export const SANDBOX_FILE_MAX_PATH_BYTES = 4096;
+/** Bytes one read answers and one write (or an append's result) may hold. */
+export const SANDBOX_FILE_MAX_BYTES = 16 * 1024 ** 2;
+/** Entries one `list` answers; more is 413 `too-large`. */
+export const SANDBOX_LIST_MAX_ENTRIES = 20_000;
+/** Deepest `list` (`depth`). */
+export const SANDBOX_LIST_MAX_DEPTH = 64;
+/** Entries and bytes one recursive copy may create (checked before it writes). */
+export const SANDBOX_COPY_MAX_ENTRIES = 20_000;
+export const SANDBOX_COPY_MAX_BYTES = 1024 ** 3;
+/** Matches one grep answers at most (`maxTotalMatches` is clamped to it). */
+export const SANDBOX_GREP_MAX_MATCHES = 1000;
+/** Files one grep reads at most. */
+export const SANDBOX_GREP_MAX_FILES = 20_000;
+/** Larger files are skipped by grep. */
+export const SANDBOX_GREP_MAX_FILE_BYTES = 4 * 1024 ** 2;
+/** Longest grep pattern (UTF-16 units). */
+export const SANDBOX_GREP_MAX_PATTERN = 1000;
+/** Media type of a file body (`PUT /v1/files/content`) and of a read's answer. */
+export const FILE_MEDIA_TYPE = 'application/octet-stream';
+/** Header of a read's answer: the file's `mtimeMs`. */
+export const FILE_MTIME_HEADER = 'x-sandbox-mtime-ms';
+
+/** A directory, a regular file, or anything else (a FIFO, a socket, a device). */
+export type FileType = 'file' | 'directory' | 'other';
+
+/**
+ * `GET /v1/files/stat?path=<p>`, and the answer of a write. Of a link: the
+ * entry it resolves to, with `symlinkTarget` set.
+ */
+export interface FileInfo {
+  /** The requested path. */
+  path: string;
+  name: string;
+  type: FileType;
+  /** Bytes; 0 for a directory. */
+  size: number;
+  /** Modification time in whole milliseconds; `expectedMtimeMs` compares it. */
+  mtimeMs: number;
+  /** Birth time in whole milliseconds (0 when the file system keeps none). */
+  birthtimeMs: number;
+  /** Permission bits (`0o755` is 493). */
+  mode: number;
+  /** The link's text when the path itself is a symbolic link, else null. */
+  symlinkTarget: string | null;
+  /** The resolved path relative to `/workspace` (`path` itself without links). */
+  realPath: string;
+}
+
+/**
+ * `GET /v1/files/list?path=<p>&depth=<1–64>&hidden=0|1&gitignores=0|1&skip=<name>…`:
+ * the entries below a directory, depth first with names sorted, never
+ * through a link (a link's `type` is its target's when that resolves inside
+ * the checkout, else `file`). `depth` 1 (default) is a `readdir`; `hidden=0`
+ * (default 1) leaves out names starting with `.` (but keeps `.gitignore`
+ * files with `gitignores=1`); `skip` names directories neither entered nor
+ * listed (`node_modules`). `.git` is never listed. On `""` it answers the
+ * checkouts only. More than `SANDBOX_LIST_MAX_ENTRIES` is 413 `too-large`.
+ */
+export interface ListEntry {
+  /** Relative to the listed directory, `/`-separated. */
+  path: string;
+  name: string;
+  type: FileType;
+  /** Bytes of a regular file (not set for a link). */
+  size?: number;
+  isSymlink?: boolean;
+  symlinkTarget?: string;
+}
+export interface ListResult {
+  entries: ListEntry[];
+}
+
+/**
+ * `PUT /v1/files/content?path=<p>&overwrite=0|1&parents=0|1&append=0|1&expectedMtimeMs=<n>`
+ * with a `FILE_MEDIA_TYPE` body of at most `SANDBOX_FILE_MAX_BYTES` (413
+ * `too-large` above): written atomically (a temporary file in the same
+ * directory, renamed over the target), owned by the command account; a new
+ * file gets mode 0644, a replaced one keeps its permission bits. Answers
+ * the written file's `FileInfo`. `GET /v1/files/content?path=<p>` answers a
+ * regular file's bytes (at most `SANDBOX_FILE_MAX_BYTES`, else 413) as
+ * `FILE_MEDIA_TYPE` with its `mtimeMs` in `FILE_MTIME_HEADER`.
+ */
+export interface WriteOptions {
+  /** Default true; false: an existing file is `exists`. */
+  overwrite?: boolean;
+  /** Default true: missing directories are created (0755); false: `no-such-path`. */
+  parents?: boolean;
+  /** Appends to the existing content (or creates the file); the result is bounded like a write. */
+  append?: boolean;
+  /** An existing file whose `mtimeMs` differs is `stale`. */
+  expectedMtimeMs?: number;
+}
+
+/** `POST /v1/files/mkdir` → `{}`; an existing directory is no error. */
+export interface MkdirRequest {
+  path: string;
+  /** Default true: creates missing parents; false: a missing parent is `no-such-path`. */
+  recursive?: boolean;
+}
+
+/**
+ * `POST /v1/files/remove` (NDJSON, result `{}`: a recursive removal may take
+ * long). `directory: false` deletes a file or a link (a directory is
+ * `is-a-directory`); `directory: true` removes a directory (anything else
+ * is `not-a-directory`; a non-empty one without `recursive` is
+ * `not-empty`). A recursive removal never follows a link. With `force` a
+ * missing path is no error. The checkout directory itself is refused.
+ */
+export interface RemoveRequest {
+  path: string;
+  directory: boolean;
+  recursive?: boolean;
+  force?: boolean;
+}
+
+/**
+ * `POST /v1/files/copy` (NDJSON, result `{}`): a file, or with `recursive` a
+ * directory (links inside it are copied as links, each file atomically),
+ * within `SANDBOX_COPY_MAX_ENTRIES` and `SANDBOX_COPY_MAX_BYTES` (checked
+ * before anything is written). Missing parents of `to` are created.
+ * `overwrite` (default true) false: an existing target file is `exists`;
+ * inside a directory copy, existing files are then kept.
+ */
+export interface CopyRequest {
+  from: string;
+  to: string;
+  overwrite?: boolean;
+  recursive?: boolean;
+}
+
+/**
+ * `POST /v1/files/move` → `{}`: a rename (a link moves as the link). Missing
+ * parents of `to` are created. `overwrite` (default true) false: an existing
+ * target is `exists`. Into its own subtree is `invalid-path`.
+ */
+export interface MoveRequest {
+  from: string;
+  to: string;
+  overwrite?: boolean;
+}
+
+/**
+ * `POST /v1/files/grep` (NDJSON): a JavaScript regular expression (flag `i`
+ * unless `caseSensitive`), its first match per line, over the files below
+ * `path` (or that one file), in a worker thread: it stops by itself after
+ * 30 s (`incomplete: 'time'`) and is ended after 60 s (final line
+ * `grep-timeout`). Files over `SANDBOX_GREP_MAX_FILE_BYTES` or with a NUL
+ * byte in their first 8 KiB are skipped; `.git` and links below `path` are
+ * never entered. An invalid pattern is 400 `invalid-pattern`.
+ */
+export interface GrepRequest {
+  pattern: string;
+  path: string;
+  /** Default true. */
+  caseSensitive?: boolean;
+  /** Default false: names starting with `.` are skipped. */
+  includeHidden?: boolean;
+  maxCountPerFile?: number;
+  /** Clamped to `SANDBOX_GREP_MAX_MATCHES`. */
+  maxTotalMatches?: number;
+  /** 0–20 lines before and after each match. */
+  contextLines?: number;
+  /** Directory names not entered (`node_modules`). */
+  skipDirectoryNames?: string[];
+}
+export interface GrepMatch {
+  /** 1-based. */
+  line: number;
+  /** 0-based UTF-16 index of the match in the line. */
+  column: number;
+  /** The line, at most 2000 characters. */
+  text: string;
+  before?: string[];
+  after?: string[];
+}
+export interface GrepResult {
+  /** The files with matches, by path relative to `path` (`""`: `path` is that file). */
+  files: Array<{ path: string; matches: GrepMatch[] }>;
+  /** Why it stopped early (`matches`, `files`, `time`); null when it searched everything. */
+  incomplete: 'matches' | 'files' | 'time' | null;
+  /** Files read. */
+  scanned: number;
+}
+
 /** The error body of every endpoint. */
 export interface ErrorBody {
   error: { code: string; message: string };
