@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { createReplyDecider } from '../src/reply-decider.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createNewThreadDecider, createReplyDecider } from '../src/reply-decider.js';
 
 const env = {
   THREAD_REPLY_DECIDER_URL: 'https://decider.example/v1/classify',
@@ -147,4 +147,52 @@ it('bounds the message and recent history without splitting a surrogate pair', a
   );
   expect(state).toContain('x'.repeat(1999));
   expect(state).toContain('y'.repeat(499));
+});
+
+describe('new thread decider', () => {
+  it('is off without a URL', () => {
+    expect(createNewThreadDecider({})).toBeNull();
+  });
+
+  it('asks about the start of the message and who posted it', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => answer('silent', 0.02));
+    const decide = createNewThreadDecider(env)!;
+    await expect(
+      decide(`Robin acknowledged alert <https://opsg.in/a|#100540>\n\n${'x'.repeat(500)}`, true),
+    ).resolves.toEqual({ reply: false, reason: 'decider', probability: 0.02 });
+    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(Object.keys(body.questions.reply.criteria)).toEqual(['reply', 'silent']);
+    const opening = 'Robin acknowledged alert <https://opsg.in/a|#100540>';
+    expect(body.state).toBe(
+      `An app posted a new message in a Slack channel. It starts with: ${opening} ${'x'.repeat(119 - opening.length)}`,
+    );
+    await decide('Hi team,\n<@U0FAKEUSR01> is checkout down?', false);
+    expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body)).state).toContain(
+      'A person posted a new message in a Slack channel. It starts with: Hi team, @someone is checkout down?',
+    );
+  });
+
+  it('starts a message without text without a model call', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    await expect(createNewThreadDecider(env)!(' ', false)).resolves.toEqual({
+      reply: true,
+      reason: 'empty',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['http_503', () => Promise.resolve(new Response('busy', { status: 503 }))],
+    ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
+    ['malformed', () => Promise.resolve(Response.json({ answers: {} }))],
+  ])('starts the thread when the model is unavailable: %s', async (failure, result) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(result);
+    await expect(createNewThreadDecider(env)!('checkout is down', false)).resolves.toEqual({
+      reply: true,
+      reason: 'decider_unavailable',
+      failure,
+    });
+  });
 });

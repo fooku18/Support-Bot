@@ -40,7 +40,12 @@ messages that mention the bot (they take the mention path) start nothing.
 adapter passes top-level messages on only for channels with the setting on
 in its configuration; the agent checks the setting again at admission. A
 refused or failed new thread stays silent; the adapter logs
-`new thread not started reason=…`. Off by default; configure it on the
+`new thread not started reason=…`. With a [reply decider](#reply-decider)
+configured, such a message starts a run unless the decider answers that it
+needs none, which it should for status updates on alerts (acknowledged,
+closed, note or responder added), announcements, greetings and thanks;
+see below. Off by
+default; configure it on the
 channel page of the admin UI, with [`!config`](channel-commands.md#configure)
 or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
 
@@ -73,7 +78,17 @@ adapter:
 | `THREAD_REPLY_DECIDER_MODEL`     | Model name, such as `decider-model`. Required with the URL.                                        |
 | `THREAD_REPLY_DECIDER_CLIENT_ID` | Optional `x-client-id` header.                                                                  |
 
-The URL must use `https`. The adapter sends the message text (up to 2,000
+For a new thread the decider gets a different question: does the message
+raise an alert or a problem, or ask something? It sees whether a person or
+an app posted it and the first 120 characters of the message, with
+whitespace collapsed (the opening names the kind of message; a longer
+excerpt let a note that repeats an alert's description pass as a new
+alert). A message without text, a model failure or a timeout (2 seconds,
+so that Slack does not redeliver the event first) starts the run anyway,
+so the decider only ever removes answers. The adapter logs
+`new thread accepted|skipped reason=… p=…`.
+
+The URL must use `https`. For a follow-up the adapter sends the message text (up to 2,000
 characters) and the three thread messages before it (up to 500 characters
 each), labelled as the assistant, the requester or another person. Mentions
 appear as readable text (`@name`, `@someone`, `@here`), and the "Sent using

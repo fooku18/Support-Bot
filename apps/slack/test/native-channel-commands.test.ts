@@ -437,6 +437,37 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.length).toBe(before);
   });
 
+  it('starts a new thread unless the decider says it needs no answer', async () => {
+    const { send, calls, responses, ack } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
+      THREAD_REPLY_DECIDER_MODEL: 'decider-model',
+    });
+    fixtures.newThreads = true;
+    let decider = () =>
+      Response.json({
+        answers: { reply: { type: 'choice', choice: 'silent', probabilities: {} } },
+      });
+    responses.set('/v1/classify', () => decider());
+    await send('Thanks all for the quick reaction yesterday', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
+    expect(
+      (calls.find((c) => c.path === '/v1/classify')?.body as { state: string }).state,
+    ).toMatch(/^A person posted/);
+    expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
+    expect(ack).toHaveBeenCalledOnce();
+    decider = () =>
+      Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } });
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    decider = () => new Response('busy', { status: 503 });
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(3);
+    await send('<@UBOT> thanks, all fixed', { type: 'app_mention' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(3);
+  });
+
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {
     const { send, calls } = await setup();
     await send('and for yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
