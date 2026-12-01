@@ -121,8 +121,11 @@ same rules, except where a rule says "stub suite only".
 
 - Retain test messages, reports and task state as evidence. Do not delete
   messages, reset volumes or clean remote artifacts as an implicit part of
-  testing. The only exception is the own-message step
-  above, whose snapshot the report keeps.
+  testing. The exceptions are the own-message step
+  above, whose snapshot the report keeps, and the test instance's static
+  coding sandbox: scratch space the driver empties before each sandbox
+  scenario and records as `sandboxReset` (its evidence is the thread, the
+  report and the run's receipts).
 - Report the command, the model mode, the scenario or suite, the outcome and
   the report and Slack links. A missing prerequisite is BLOCKED, never a
   passing skip.

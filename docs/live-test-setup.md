@@ -10,15 +10,16 @@ them before starting the test stack.
 `npm run test:stack:up` starts the whole instance from
 [`deploy/compose.yaml`](../deploy/compose.yaml):
 
-| Service              | Purpose                                                                   |
-| -------------------- | ------------------------------------------------------------------------- |
-| `native-answer`      | The shared Mastra agent                                                   |
-| `adapter`            | The Slack Socket Mode connection                                          |
-| `native-cli-runtime` | Holds tool credentials and runs GitLab, Jira and other service calls      |
-| `native-postgres`    | Conversation and execution state                                          |
-| `admin`              | The settings web UI: Slack pairing, channels, tool instances and tokens   |
-| `egress`             | Outbound proxy for application traffic, with per-network host rules       |
-| `model-stub`         | Scripted Messages API; replaces the direct model routes in stub mode only |
+| Service                     | Purpose                                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------------------------- |
+| `native-answer`             | The shared Mastra agent                                                                            |
+| `adapter`                   | The Slack Socket Mode connection                                                                   |
+| `native-cli-runtime`        | Holds tool credentials and runs GitLab, Jira and other service calls                               |
+| `native-postgres`           | Conversation and execution state                                                                   |
+| `admin`                     | The settings web UI: Slack pairing, channels, tool instances and tokens                            |
+| `egress`                    | Outbound proxy for application traffic, with per-network host rules                                |
+| `model-stub`                | Scripted Messages API; replaces the direct model routes in stub mode only                          |
+| `sandbox`, `sandbox-egress` | The coding sandbox and its proxy; with `--coding-mode sandbox` only ([below](#the-coding-sandbox)) |
 
 Compose creates the private networks itself. You provide the env file, the runtime password and active provider
 credential files, a settings store directory, an HTTPS reverse proxy for the
@@ -41,10 +42,12 @@ The default is `gateway`. One instance runs both modes.
   Replies are scripted and deterministic, and they cost nothing.
 
 `--coding-mode explore` starts the agent with `CODING_MODE=explore` and its
-store on the `native-coding` volume; without the flag every `up` starts it
-with coding `off`. `up` records it in `$D/coding-mode`. Only the explore
-scenario needs it, and the driver's `--switch-mode` switches it for that
-scenario and back.
+store on the `native-coding` volume; `--coding-mode sandbox` also starts
+[the coding sandbox](#the-coding-sandbox) and gives the agent
+`CODING_MODE=sandbox`. Without the flag every `up` starts it with coding
+`off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
+record. Only the coding scenarios need it, and the driver's `--switch-mode`
+switches it for each of them and back.
 
 `up` records the mode in `$D/model-mode`. Stub startup selects the
 fixed synthetic connection through a process-scoped override. To switch,
@@ -184,14 +187,16 @@ Build every image with the same tag, one at a time. Check free disk space first:
 
 ```sh
 TAG=$(git rev-parse --short=12 HEAD) # build from a clean checkout
-for target in native-answer adapter cli-runtime admin egress model-stub; do
+for target in native-answer adapter cli-runtime admin egress model-stub sandbox; do
   docker build -f deploy/Dockerfile --target "$target" -t "support-agent/$target:$TAG" .
 done
 docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
 ```
 
 `test:stack:up` never builds or pulls. Every image must exist locally. The
-`model-stub` image is needed in stub mode only.
+`model-stub` image is needed in stub mode only, the `sandbox` image (about
+2.3 GB) in coding sandbox mode only. The sandbox runs the same tag as the
+agent: the agent refuses a sandbox with another protocol.
 
 ## 5. Secrets and the settings store
 
@@ -506,6 +511,10 @@ The discovery scenario expects the target branch to be the project’s default b
 `coding-explore.json` clones the same project with the instance's GitLab
 credential, so the token needs `read_repository` (or `api`) as well as
 `read_api`; without it the clone fails and the scenario fails.
+`coding-sandbox.json` clones it too, uploads it to the coding sandbox and
+runs `printf coding-sandbox | sha256sum && git status --short` there after
+the plan is confirmed; it also needs [the coding sandbox](#the-coding-sandbox).
+Nothing it changes leaves the sandbox: `CODING_PUBLISH` stays off.
 
 ## The egress proxy
 
@@ -523,6 +532,52 @@ only on the tools network, so their tunnels get the tools policy. In stub
 mode the agent reaches `model-stub` directly on the tools network, as it does
 every Compose service name; the proxy never admits it. When you change a host
 list, recreate the stack with `test:stack:down` and `test:stack:up`.
+
+## The coding sandbox
+
+Opt-in, for `coding-sandbox.json` (T5) and only on a test instance.
+`test:stack:up --coding-mode sandbox` adds `deploy/compose.sandbox.yaml`:
+
+- **`sandbox`**: `support-agent/sandbox:$NATIVE_IMAGE_TAG` under runc with
+  the pod's 17 capabilities (`AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER,
+FSETID, KILL, MKNOD, NET_BIND_SERVICE, NET_ADMIN, NET_RAW, SETFCAP, SETGID,
+SETPCAP, SETUID, SYS_ADMIN, SYS_CHROOT, SYS_PTRACE`), not privileged,
+  Docker's default seccomp profile, `apparmor=unconfined` (dockerd mounts),
+  `SANDBOX_RUNC_COMPAT=1` and the named volume `native-sandbox` at
+  `/workspace`. It is on the internal `sandbox` network only.
+- **`sandbox-egress`**: the egress image with `EGRESS_MODE=sandbox`, the
+  sandbox's only route out (port 443, the two host lists below).
+- **The agent** joins the `sandbox` network with `SANDBOX_PROVIDER=static`,
+  `SANDBOX_STATIC_URL=http://sandbox:8080` and the token.
+
+Settings in `.env.testing` (empty in every other env file; see
+`.env.example`):
+
+| Key                                   | Value                                                                                              |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `NATIVE_SANDBOX_TOKEN`                | The daemon's bearer token: a fresh random value of at least 32 characters (`openssl rand -hex 32`) |
+| `NATIVE_SANDBOX_EGRESS_HOSTS`         | Build hosts the sandbox may reach, comma-separated (for example `registry.npmjs.org`)              |
+| `NATIVE_SANDBOX_EGRESS_RUNTIME_HOSTS` | Hosts running apps need; may stay empty                                                            |
+| `ADMIN_CODING_SECRET_TOKEN`           | As for explore: the agent reads the GitLab credential with it                                      |
+
+`up` refuses the sandbox without a token or without any host, before Docker.
+The token travels like the stack's other service tokens, through the env
+file: a Compose secret file would be readable by the sandbox's commands
+(uid 1000) whenever the host file belongs to uid 1000.
+
+The host needs Docker Engine 26 or later with runc, cgroup v2, and a kernel
+that lets a non-privileged container with these capabilities run dockerd
+(the sandbox image's contract test,
+`bash tests/integration/sandbox-image.sh --runtime runc`, proves it on the
+host). It needs no gVisor.
+
+The `static` provider shares one sandbox between all threads: a cancel
+suspends it (every process and container but the sentinel stops; the volume
+stays), and there is no idle sweep. Before each sandbox scenario the driver
+empties it (`sandbox-reset.mjs` in the agent's container: processes,
+containers, unused volumes and networks, checkouts; images stay as a cache)
+and records the counts as `sandboxReset`. A failed reset is BLOCKED
+(`sandbox_reset_failed`).
 
 ## Troubleshooting
 
@@ -573,3 +628,5 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 | `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Without `E2E_ADMIN_TOKEN`: assign a ready `webSearch` / `webFetch` instance                                                                                                           |
 | `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                               |
 | `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                               |
+| `sandbox_reset_failed`                                                           | The static sandbox could not be emptied: check `npm run test:stack:ps`, the `sandbox` service's health and `NATIVE_SANDBOX_TOKEN`; the agent must run in sandbox mode                 |
+| `sandbox_command_missing`                                                        | The run of a `sandbox` step recorded no `exec` or `verify`: the model did not run a command, or the agent is not in sandbox mode                                                      |

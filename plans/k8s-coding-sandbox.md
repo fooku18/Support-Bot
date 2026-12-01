@@ -819,9 +819,11 @@ The deployment repo owns the template. Its shape:
   - `application` gains an explore phase: clone over the loopback test
     transport and read.
   - The new `sandbox` image suite (B2) runs the runtime and sandbox images
-    with the `static` provider and a fake GitLab over HTTPS Git: clone,
-    upload, edit, exec, verify and mirror. In B3 it adds publication to the
-    same merge request.
+    with the `static` provider and a fake GitLab over HTTPS Git: the plan
+    gate, clone, upload, edit, exec, verify, mirror, background processes,
+    two apps on one default port, a screenshot, a Compose stack, a plain
+    `docker run`, a cancel's suspend and a resume without an upload. In B3
+    it adds publication to the same merge request.
   - `backup` covers the restored `publications` table and the upgrade.
   - `tools` covers the egress sandbox mode and the restored GitLab writes.
 - **Image contract test (GitHub Actions, no cluster):**
@@ -835,7 +837,8 @@ The deployment repo owns the template. Its shape:
   A failure under either runtime publishes neither image.
 - **T4/T5 (Compose test instance):**
   - A `sandbox` service and the `static` provider are added to the test
-    stack in B2.
+    stack in B2 (opt-in, `--coding-mode sandbox`); the driver empties the
+    static sandbox before each sandbox scenario.
   - The live runner gets back a `"mode": "coding"` with publication
     fixtures and read-back in B3, adapted from `2e37359`, the parent of
     #57.
@@ -1012,8 +1015,18 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       are still readable with the channel's current access (PR A's open
       point); Compose commands are bounded by the run's budget, not by
       `exec`'s limit.
-- [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
-      `coding-sandbox`.
+- [x] B2-4: the T3 `sandbox` suite (green, 16 records, about 55 s), the
+      Compose test stack's opt-in sandbox (`--coding-mode sandbox`,
+      `deploy/compose.sandbox.yaml`), the `static` provider's suspend (every
+      process stops, the volume stays) and close/reset (also containers,
+      volumes, networks and checkouts; `sandbox-reset.mjs`), and
+      `coding-sandbox.json` with its `sandbox` step check. Adaptations: the
+      fake GitLab serves reads only; the sandbox service is an overlay, so
+      the default stack renders as before; the token travels through the env
+      file like the other service tokens (a secret file would be readable by
+      uid 1000 in the sandbox).
+- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: BLOCKED
+      until run there.
 - [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
