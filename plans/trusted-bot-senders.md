@@ -36,11 +36,10 @@ ID and channels.
 - **API:** `PATCH /api/installations/<team>` takes `trustedBotSenders` (the
   whole list); `trustedBotSender` is refused. Audit action
   `installation.trustedBotSenders`.
-- **Admin UI:** **Workspaces → Trusted bot senders** shows one row per bot
-  (save, remove) and an empty row to add one. A row's Save replaces that
-  entry in place; adding a bot ID that is listed already answers 409. The
-  list is edited inside the store transaction and capped at 100, the agent
-  parser's limit.
+- **Admin UI:** **Workspaces → Trusted bot senders** lists each bot with a
+  Remove button and has one form to add a bot; adding a listed bot ID
+  answers 409 (change one by removing and adding it). The list is edited
+  inside the store transaction and capped at 100, the agent parser's limit.
 - **Studio** uses the first sender listing `STUDIO_CHANNEL_ID`; the live
   harness uses the sender matching its token's `auth.test` identity and
   channel.

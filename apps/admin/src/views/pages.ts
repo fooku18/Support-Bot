@@ -1,12 +1,7 @@
 /** Application settings pages. Each returns a complete HTML document. */
 
 import { MODEL_EFFORTS } from '../generated/model-catalog.js';
-import {
-  isLegacyWebSearch,
-  LEGACY_WEB_SEARCH_DETAIL,
-  type CompiledDocument,
-  type TrustedBotSender,
-} from '../compile.js';
+import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
 import {
   costPresets,
   utcDay,
@@ -164,29 +159,6 @@ export function workspacesPage(
         )}`,
     ),
   );
-  const senderForm = (teamId: string, sender: TrustedBotSender | null) =>
-    html`<form class="fields" method="post" action="/workspaces/${teamId}/trusted-senders">
-      ${csrfField(context.csrf)}
-      ${sender === null ? html`<input type="hidden" name="add" value="1" />` : ''}
-      <label class="field"
-        >Bot ID
-        <input
-          name="botId"
-          value="${sender?.botId ?? ''}"
-          ${sender === null ? '' : 'readonly'}
-          required
-      /></label>
-      <label class="field"
-        >User ID <input name="userId" value="${sender?.userId ?? ''}" required
-      /></label>
-      <label class="field"
-        >Channel IDs, comma-separated
-        <input name="channelIds" value="${sender?.channelIds.join(', ') ?? ''}" required
-      /></label>
-      <button type="submit" class="quiet">
-        ${sender === null ? html`${icon('plus')}Add sender` : html`${icon('save')}Save`}
-      </button>
-    </form>`;
   const senders = installations.map(
     (row) =>
       html`<details class="disclose" ${row.trustedBotSenders.length === 0 ? '' : 'open'}>
@@ -201,7 +173,9 @@ export function workspacesPage(
         ${row.trustedBotSenders.map(
           (sender) =>
             html`<div class="row">
-              ${senderForm(row.teamId, sender)}
+              <span class="id">${sender.botId}</span>
+              <span class="id">${sender.userId}</span>
+              <span>${sender.channelIds.join(', ')}</span>
               ${confirmButton(
                 `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
                 'Remove sender',
@@ -210,7 +184,15 @@ export function workspacesPage(
               )}
             </div>`,
         )}
-        ${senderForm(row.teamId, null)}
+        <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
+          ${csrfField(context.csrf)}
+          <label class="field">Bot ID <input name="botId" required /></label>
+          <label class="field">User ID <input name="userId" required /></label>
+          <label class="field"
+            >Channel IDs, comma-separated <input name="channelIds" required
+          /></label>
+          <button type="submit" class="quiet">${icon('plus')}Add sender</button>
+        </form>
       </details>`,
   );
   return page(

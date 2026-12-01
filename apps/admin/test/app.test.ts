@@ -433,12 +433,10 @@ describe('admin app', () => {
     expect(saved.status).toBe(303);
     const alertForm = { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: 'C0ALERTS, C0OPS' };
     expect((await fetch(senders, form({ ...alertForm, csrf }, cookie))).status).toBe(303);
-    const edited = { ...senderForm, channelIds: 'C0GENERAL C0OPS' };
-    expect((await fetch(senders, form({ ...edited, csrf }, cookie))).status).toBe(303);
-    const duplicate = await fetch(senders, form({ ...alertForm, add: '1', csrf }, cookie));
-    expect(duplicate.status).toBe(409);
+    const duplicate = { ...senderForm, channelIds: 'C0GENERAL C0OPS' };
+    expect((await fetch(senders, form({ ...duplicate, csrf }, cookie))).status).toBe(409);
     expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
-      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL', 'C0OPS'] },
+      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
       { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
     ]);
     const listed = await (await call('/workspaces', { headers: { cookie } })).text();
