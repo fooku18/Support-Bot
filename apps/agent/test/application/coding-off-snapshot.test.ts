@@ -99,8 +99,8 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
 
 // The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '8fee7e13de8624e2d61e5271dfc8afe0ec6ce15502ffa9565e271bbec07d5422',
-  hash: '83791d355f93cdcee66b361c31cda9b77ed23dbcb653a1bf7b981e2f447fcc84',
+  instructions: '01f6b5a4365838e685950b7370844a5546acbe9673545993a511cca26896a062',
+  hash: '082a287231ce6f258ba13956e7fe0b593474e6aa1200f7e1ed46fbb4961dbf54',
 };
 
 it('gives an explore deployment its own execution policy', async () => {

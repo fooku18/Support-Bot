@@ -23,7 +23,8 @@ it('refuses a chart delivery would not show', async () => {
     categories: ['a', 'b'],
     series: [{ name: 'Share', values: [1, -1] }],
   });
-  expect(result).toMatchObject({ error: expect.stringContaining('would not show') });
+  expect(result).toMatchObject({ error: true });
+  expect(JSON.stringify(result)).toContain('a pie has one series of positive values');
 });
 
 it('holds the limits in the input schema', () => {

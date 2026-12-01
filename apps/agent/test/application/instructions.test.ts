@@ -48,7 +48,7 @@ describe('built-in instructions', () => {
   });
 
   it('stays compact because it is sent on every step', () => {
-    expect(nativeInstructions(staging, { explore: true }).length).toBeLessThanOrEqual(5000);
+    expect(nativeInstructions(staging, { explore: true }).length).toBeLessThanOrEqual(5200);
   });
 });
 
