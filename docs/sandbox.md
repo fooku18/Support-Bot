@@ -296,6 +296,16 @@ GitLab token, and without `CODING_MODE`.
 args: ['admin-cli', 'sandbox-check']
 ```
 
+The base level (steps 1–7, below) is the post-deploy canary. `--develop`
+adds the develop level: the steps the coding tools rely on, run before a
+merge of sandbox changes (handover section 6). Expect 15–25 minutes on a
+cluster, one long command alone takes 5.5 minutes; give the Job a 30-minute
+deadline.
+
+```yaml
+args: ['admin-cli', 'sandbox-check', '--develop']
+```
+
 ### Settings
 
 Besides the `SANDBOX_*` settings above (only `kubernetes-pods`):
@@ -309,6 +319,7 @@ Besides the `SANDBOX_*` settings above (only `kubernetes-pods`):
 | `SANDBOX_CHECK_DENIED_URLS`    | yes      | Comma-separated `http(s)://` URLs or `tcp://host:port` entries the sandbox must not reach directly |
 | `SANDBOX_CHECK_CLUSTER_URL`    | no       | `http(s)://` or `tcp://` address of an in-cluster service the sandbox must reach directly          |
 | `SANDBOX_CHECK_REGISTRY_IMAGE` | no       | An image to `docker pull` through the proxy with the mounted registry configuration                |
+| `SANDBOX_CHECK_NPM_REGISTRY`   | no       | `--develop`: `https://` registry `npm ci` uses instead of `registry.npmjs.org` (npm's default)     |
 | `SUPPORT_AGENT_REVISION`       | no       | The runtime image's source commit, reported as `agentRevision` (`unknown` when unset)              |
 
 URLs must not carry credentials. The report names only `host:port` of each
@@ -361,6 +372,56 @@ close (pod and claim deletion, up to `SANDBOX_READY_TIMEOUT_SECONDS`).
    `dockerStateReset`.
 7. **close**: pod and claim deleted and gone. Always runs.
 
+With `--develop`, the develop steps run after step 6 and before 6a, so the
+suspend and resume carry their state and the close stays last. They work as
+the coding tools do, through the agent's own modules (the checkout mirror,
+the Compose override generator, the daemon client), on a fixture project
+that ships inside the agent bundle (`develop-fixture.ts`): a `package.json`
+with one tiny public package pinned in its lockfile with its registry
+integrity (`ms` 2.1.3), a two-service Compose file and its two Node servers.
+Containers run an image the check builds in the sandbox from the sandbox's
+own `node`, `git` and `sh` (`docker import`), so nothing is pulled.
+
+- d1. **mirror**: upload the fixture tree from a temp mirror (`CheckoutMirror`,
+  as the session uploads), change a tracked file and write an ignored `.env`
+  in the sandbox, then sync as the session does: the change comes back, the
+  ignored file doesn't, and the mirror's digest equals the daemon's.
+- d2. **npm-ci**: `npm ci` of the fixture through the proxy (a fresh cache,
+  `SANDBOX_CHECK_NPM_REGISTRY` when set), then the package loads.
+- d3. **image**: the check's container image, `sandbox-check/develop:<workspace16>`;
+  `docker run` of its `node` and `git`.
+- d4. **compose-up**: the generated override (host networking, `extra_hosts`,
+  the proxy variables) written next to the compose file and excluded from
+  git, `docker compose … up -d --build --remove-orphans`, a wait for each port
+  the override's report names, and the page of `web`, which answers only
+  after it reached `api` by its service name with the run's marker.
+- d5. **compose-screenshot**: a screenshot of that page; its copy in the media
+  directory is the same PNG.
+- d6. **compose-cluster**: from inside the `api` service, by `docker compose exec`,
+  the cluster URL is reachable directly (step 4's rule); `skipped` when
+  `SANDBOX_CHECK_CLUSTER_URL` is unset.
+- d7. **video**: a 3-second recording of the page: an MP4 in the media
+  directory, within `SANDBOX_VIDEO_MAX_BYTES`.
+- d8. **compose-down**: `docker compose … down --remove-orphans`; nothing of
+  the stack runs. Runs whenever d4 sent the `up`.
+- d9. **docker-run-proxy**: a plain `docker run` (not Compose) reaches the
+  allowed URL through the docker shim and the proxy (the container gets the
+  proxy variables from the Docker CLI's configuration).
+- d10. **git-dependency**: a bare repository with a random marker, made
+  agent-side and uploaded as a bundle (`provideGitDependency`, as
+  `provide_git_dependency` does), for `git.sandbox-check.invalid/sandbox-check/dependency`;
+  `git clone git@git.sandbox-check.invalid:sandbox-check/dependency.git`
+  inside a `docker run` gets that marker and commit. The host is reserved,
+  so a clone that misses the bundle fails.
+- d11. **long-command**: `sleep 330` started and polled to its end: it must
+  exit 0 after its whole sleep, and no poll may take 30 s or more (no request
+  is silent for 300 s: handover section 9).
+
+A develop step that needs an earlier one is `not-run` when that one failed
+(for example d5–d7 without the stack of d4). The network calls of the develop
+steps (`npm ci`, the probes from the `api` service and from `docker run`) are
+retried once.
+
 The network probes run **inside the sandbox**: a small Node script sent with
 the command. "Direct" means a command with `noProxy`, which removes the
 proxy variables for that command only. "Unreachable" means no TCP connection
@@ -410,7 +471,11 @@ revisions, then one line per step, then the result:
 Exit code: `0` when every step passed or was skipped; `1` when any step
 failed or did not run, and when the settings or the Kubernetes connection
 are refused (the report then has a single `settings` or `connection` step);
-`64` for an unknown argument. `--develop` (the B2 level) is not available yet.
+`64` for an unknown argument. With `--develop` the report has the develop
+steps `d1`–`d11` between steps 6 and 6a, with the same fields per step
+(`step`, `name`, `status`, `ms`, a `detail` when it failed, and the step's
+own data, such as d4's `services` and ports or d11's `polls` and
+`longestRequestMs`).
 
 The Compose-only `admin` image has neither `config-check`, `gitlab-probe`
 nor `sandbox-check`; run them from the runtime image.
@@ -425,3 +490,17 @@ image itself under runc and gVisor: real Docker and Compose, Chromium and a
 stop and start on one volume. Only a cluster proves the pod template, the
 NetworkPolicies, the claim across a suspend and the real resume time: the
 deployment's `sandbox-check` Job on staging.
+
+The develop level's T1 tests run each develop step with the same simulated
+cluster and the real daemon, the real mirror, override generator, npm
+(against a local registry through the real proxy) and git (a real bundle
+through the daemon's URL rewrite); a Docker CLI in front of the fake engine
+runs the imported image's containers and the Compose services as host
+processes, with their `extra_hosts` and the CLI's proxy variables. Each step
+also has a failing variant (an ignored file that comes back, a failed
+integrity, a service name without `extra_hosts`, an unreachable cluster
+service, a video above the bound, a container without the proxy, a clone
+that misses the bundle, a silent poll). The image import of real binaries,
+real Compose, gVisor's networking, Chromium's recording and the 5.5-minute
+command under the cluster's sidecar are proven only by `--develop` on
+staging.

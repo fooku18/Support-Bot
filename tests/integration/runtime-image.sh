@@ -100,8 +100,13 @@ run --entrypoint sh "$image" -ec '
   grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
   report settings "SANDBOX_PROVIDER required"
   clean
-  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
-  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check" /tmp/error
+  # --develop is the same entry; an unknown argument is a usage error (64, no report).
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
+  report settings "SANDBOX_PROVIDER required"
+  clean
+  if support-agent admin-cli sandbox-check --bogus > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
+  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check [--develop]" /tmp/error
   test ! -s /tmp/result
   # Complete settings without CODING_MODE: refused only for the missing cluster.
   cat > /tmp/pod.yaml <<"YAML"
@@ -141,6 +146,10 @@ YAML
     SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml SANDBOX_CHECK_ALLOWED_URL=https://allowed.example.com/ \
     SANDBOX_CHECK_BLOCKED_URL=https://blocked.example.org/ SANDBOX_CHECK_DENIED_URLS=tcp://metadata.example.org:80
   if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
+  report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
+  clean
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; fi
   grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
   report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
   clean
