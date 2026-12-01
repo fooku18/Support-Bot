@@ -50,10 +50,20 @@ async function fileText(file: string): Promise<string> {
   return fs.readFileSync(file, 'utf8');
 }
 
-/** Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits for that exit. */
+/**
+ * Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits
+ * for that exit. The daemon sends TERM to the group the moment the leader
+ * exits, so the leader waits until the child has installed its trap (the
+ * `ready` file): otherwise that TERM could arrive first and kill the child
+ * before the test looks at it.
+ */
 async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
   const started = await call(daemon, 'POST', '/v1/processes', {
-    json: { command: "(trap '' TERM; sleep 30) & echo $! > child; exit 0" },
+    json: {
+      command:
+        "(trap '' TERM; : > ready; exec sleep 30) & echo $! > child; " +
+        'while [ ! -e ready ]; do sleep 0.01; done; exit 0',
+    },
   });
   const id = (started.body as { id: string }).id;
   const child = Number(await fileText(path.join(h.workspace, 'child')));
