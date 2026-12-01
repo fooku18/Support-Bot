@@ -13,12 +13,14 @@ import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
 import { credentialHits } from './native-tools-evidence.mjs';
 
-const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools', 'settings'];
-const imageSuites = ['backup', 'telemetry', 'tools'];
+const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools', 'sandbox', 'settings'];
+const imageSuites = ['backup', 'telemetry', 'tools', 'sandbox'];
 const { values } = parseArgs({
   options: {
     suite: { type: 'string', default: 'discovery' },
     'image-tag': { type: 'string' },
+    // `sandbox` only: the sandbox image's tag when it differs from the runtime image's.
+    'sandbox-image-tag': { type: 'string' },
   },
 });
 const suite = values.suite;
@@ -27,10 +29,15 @@ const tag = values['image-tag'];
 if (imageSuites.includes(suite) !== Boolean(tag))
   throw new Error(
     imageSuites.includes(suite)
-      ? `--suite ${suite} needs --image-tag <tag> of local ${suite === 'tools' ? 'cli-runtime and egress images' : 'native-answer image'}`
+      ? `--suite ${suite} needs --image-tag <tag> of local ${{ tools: 'cli-runtime and egress images', sandbox: 'runtime and sandbox images' }[suite] ?? 'native-answer image'}`
       : `--suite ${suite} takes no --image-tag`,
   );
-if (tag && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag)) throw new Error('invalid image tag');
+const sandboxTag = values['sandbox-image-tag'] ?? (suite === 'sandbox' ? tag : undefined);
+if (sandboxTag && suite !== 'sandbox')
+  throw new Error('--sandbox-image-tag belongs to --suite sandbox');
+for (const value of [tag, sandboxTag])
+  if (value && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(value))
+    throw new Error('invalid image tag');
 
 const repo = process.cwd();
 const { Pool } = createRequire(path.join(repo, 'apps/agent/package.json'))('pg');
@@ -38,11 +45,14 @@ const id = randomBytes(4).toString('hex');
 const root = path.join(repo, 'artifacts', 'native', suite, id);
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
 // The image fixture runs as the image's unprivileged user and writes here.
-if (imageSuites.includes(suite) && suite !== 'tools') fs.chmodSync(root, 0o777);
+if (imageSuites.includes(suite) && !['tools', 'sandbox'].includes(suite)) fs.chmodSync(root, 0o777);
 const prefix = `native-test-${suite}-${id}`;
 const label = `org.support-agent.native-test=${suite}`;
 const pgImage = 'postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3';
-const image = tag && suite !== 'tools' ? `support-agent/native-answer:${tag}` : undefined;
+const image =
+  tag && suite !== 'tools' && suite !== 'sandbox'
+    ? `support-agent/native-answer:${tag}`
+    : undefined;
 const started = Date.now();
 const pgs = [],
   volumes = [],
@@ -156,7 +166,7 @@ function linkExternals(metafile, workspaces = ['apps/agent', 'apps/slack', 'apps
 
 /** One PostgreSQL 17 container. `tcp` publishes a loopback port; `socket`
  * exposes only a Unix socket directory in the run folder (network none). */
-async function startPg(name, { tcp = false, socket, hba, password } = {}) {
+async function startPg(name, { tcp = false, socket, hba, password, network } = {}) {
   const volume = `${name}-data`;
   docker('volume', 'create', '--label', label, volume);
   volumes.push(volume);
@@ -177,7 +187,9 @@ async function startPg(name, { tcp = false, socket, hba, password } = {}) {
     'max-size=1m',
     '--mount',
     `type=volume,src=${volume},dst=/var/lib/postgresql/data`,
-    ...(tcp ? ['-p', remote ? '5432' : '127.0.0.1::5432'] : ['--network', 'none']),
+    ...(tcp
+      ? ['-p', remote ? '5432' : '127.0.0.1::5432']
+      : ['--network', network ?? 'none', ...(network ? ['--network-alias', 'postgres'] : [])]),
     ...(socket ? ['--mount', `type=bind,src=${socket},dst=/socket`] : []),
     ...(hba ? ['--mount', `type=bind,src=${hba},dst=/config/pg_hba.conf,readonly`] : []),
     '-e',
@@ -828,6 +840,82 @@ const TOOLS_UPSTREAM_HOSTS = [
 /** Synthetic tool credentials of one run: random, shaped like no real token. */
 let toolCredentials = null;
 
+/** A per-run CA and a leaf certificate for `hosts` (keys in `privateDir`, certificates in `tls/`). */
+function issueTls(privateDir, hosts, label) {
+  const tls = mkdir(path.join(root, 'tls'), 0o755);
+  const caKey = path.join(privateDir, 'ca.key');
+  const ca = path.join(tls, 'ca.pem');
+  const key = path.join(privateDir, 'upstream.key');
+  const cert = path.join(tls, 'upstream.pem');
+  run(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      caKey,
+      '-out',
+      ca,
+      '-days',
+      '2',
+      '-subj',
+      `/CN=Support Agent ${label} CA`,
+      '-addext',
+      'basicConstraints=critical,CA:TRUE',
+      '-addext',
+      'keyUsage=critical,keyCertSign',
+    ],
+    { log: 'tls-ca.log' },
+  );
+  run(
+    'openssl',
+    [
+      'req',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      path.join(privateDir, 'upstream.csr'),
+      '-subj',
+      `/CN=Support Agent ${label} upstream`,
+    ],
+    { log: 'tls-csr.log' },
+  );
+  fs.writeFileSync(
+    path.join(privateDir, 'upstream.ext'),
+    `basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=${hosts.map((h) => `DNS:${h}`).join(',')}\n`,
+  );
+  run(
+    'openssl',
+    [
+      'x509',
+      '-req',
+      '-in',
+      path.join(privateDir, 'upstream.csr'),
+      '-CA',
+      ca,
+      '-CAkey',
+      caKey,
+      '-set_serial',
+      `0x${randomBytes(8).toString('hex')}`,
+      '-days',
+      '2',
+      '-extfile',
+      path.join(privateDir, 'upstream.ext'),
+      '-out',
+      cert,
+    ],
+    { log: 'tls-sign.log' },
+  );
+  fs.chmodSync(ca, 0o644);
+  return { ca, key, cert };
+}
+
 /** Starts a container of the tools suite; secrets travel by `-e NAME` from `env`, never argv. */
 function toolsContainer(name, image, { network, aliases = [], user, args = [], env = {}, opts }) {
   run(
@@ -891,77 +979,7 @@ async function toolsSuite() {
   const adminToken = random();
 
   // A per-run CA and a leaf certificate for every upstream host name.
-  const tls = mkdir(path.join(root, 'tls'), 0o755);
-  const caKey = path.join(privateDir, 'ca.key');
-  const ca = path.join(tls, 'ca.pem');
-  const key = path.join(privateDir, 'upstream.key');
-  const cert = path.join(tls, 'upstream.pem');
-  run(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      caKey,
-      '-out',
-      ca,
-      '-days',
-      '2',
-      '-subj',
-      '/CN=Support Agent tools suite CA',
-      '-addext',
-      'basicConstraints=critical,CA:TRUE',
-      '-addext',
-      'keyUsage=critical,keyCertSign',
-    ],
-    { log: 'tls-ca.log' },
-  );
-  run(
-    'openssl',
-    [
-      'req',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      key,
-      '-out',
-      path.join(privateDir, 'upstream.csr'),
-      '-subj',
-      '/CN=Support Agent tools suite upstream',
-    ],
-    { log: 'tls-csr.log' },
-  );
-  fs.writeFileSync(
-    path.join(privateDir, 'upstream.ext'),
-    `basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=${TOOLS_UPSTREAM_HOSTS.map((h) => `DNS:${h}`).join(',')}\n`,
-  );
-  run(
-    'openssl',
-    [
-      'x509',
-      '-req',
-      '-in',
-      path.join(privateDir, 'upstream.csr'),
-      '-CA',
-      ca,
-      '-CAkey',
-      caKey,
-      '-set_serial',
-      `0x${randomBytes(8).toString('hex')}`,
-      '-days',
-      '2',
-      '-extfile',
-      path.join(privateDir, 'upstream.ext'),
-      '-out',
-      cert,
-    ],
-    { log: 'tls-sign.log' },
-  );
-  fs.chmodSync(ca, 0o644);
+  const { ca, key, cert } = issueTls(privateDir, TOOLS_UPSTREAM_HOSTS, 'tools suite');
 
   mkdir(path.join(root, 'fixture'), 0o755);
   linkExternals(
@@ -1176,6 +1194,304 @@ async function toolsSuite() {
   if (post.some((t) => t.status !== 'pass')) throw new Error('tools post-checks failed');
 }
 
+// --- sandbox: the agent in sandbox mode against a sandbox container -----------
+
+/** The pod template's 17 capabilities (handover section 9); nothing else. */
+const SANDBOX_CAPABILITIES = [
+  'AUDIT_WRITE',
+  'CHOWN',
+  'DAC_OVERRIDE',
+  'FOWNER',
+  'FSETID',
+  'KILL',
+  'MKNOD',
+  'NET_BIND_SERVICE',
+  'NET_ADMIN',
+  'NET_RAW',
+  'SETFCAP',
+  'SETGID',
+  'SETPCAP',
+  'SETUID',
+  'SYS_ADMIN',
+  'SYS_CHROOT',
+  'SYS_PTRACE',
+];
+
+/** The JSON lines of a container's log. */
+function jsonLog(container) {
+  return run('docker', ['logs', container])
+    .split('\n')
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+}
+
+/** Polls a container's log until `pattern` shows up. */
+async function waitForLog(container, pattern, timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const out = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
+    if (pattern.test(`${out.stdout}${out.stderr}`)) return;
+    const state = docker('inspect', '--format', '{{.State.Running}}', container).trim();
+    if (state !== 'true') throw new Error(`${container} stopped before it was ready`);
+    if (Date.now() > end) throw new Error(`${container} not ready within ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/**
+ * Five containers on three internal networks: the agent (`client`: the
+ * vertical in the runtime image) with PostgreSQL and the fake GitLab on
+ * `agent`; the agent, the sandbox and its proxy on `sandbox`; the proxy and
+ * the fake GitLab on `outbound`. The sandbox has no route but the proxy.
+ */
+async function sandboxSuite() {
+  const runtimeImage = `support-agent/runtime:${tag}`;
+  const sandboxImage = `support-agent/sandbox:${sandboxTag}`;
+  summary.images = Object.fromEntries(
+    [
+      ['runtime', runtimeImage],
+      ['sandbox', sandboxImage],
+    ].map(([key, name]) => [
+      key,
+      { name, id: docker('image', 'inspect', name, '--format', '{{.Id}}').trim() },
+    ]),
+  );
+  docker('image', 'inspect', pgImage);
+  const user = `${process.getuid()}:${process.getgid()}`;
+  const privateDir = mkdir(path.join(root, 'private'), 0o700);
+  const random = () => randomBytes(24).toString('hex');
+  // Synthetic only: the Git credential the fake GitLab admits and the daemon's token.
+  toolCredentials = { git: random(), sandboxToken: random() };
+  const { ca, key, cert } = issueTls(privateDir, ['gitlab.example.com'], 'sandbox suite');
+  fs.cpSync(path.join(repo, 'tests/fixtures/repository'), path.join(root, 'fixture-repository'), {
+    recursive: true,
+  });
+  mkdir(path.join(root, 'fixture'), 0o755);
+  linkExternals(
+    await bundle(
+      { vertical: 'tests/integration/mastra/native-sandbox-vertical.ts' },
+      path.join(root, 'fixture'),
+      true,
+    ),
+    ['apps/agent', 'apps/admin', ''],
+  );
+  const mounts = [
+    '--mount',
+    `type=bind,src=${root},dst=${root}`,
+    ...nodeModules.flatMap((dir) => ['--mount', `type=bind,src=${dir},dst=${dir},readonly`]),
+  ];
+  const net = Object.fromEntries(
+    ['agent', 'sandbox', 'outbound'].map((name) => [name, `${prefix}-${name}`]),
+  );
+  for (const name of Object.values(net)) {
+    docker('network', 'create', '--internal', '--label', label, name);
+    networks.push(name);
+  }
+  const password = random();
+  await startPg(`${prefix}-pg`, { password, network: net.agent });
+
+  // The fake GitLab: the agent clones from it directly, the sandbox reaches it through the proxy.
+  const upstream = `${prefix}-gitlab`;
+  toolsContainer(upstream, runtimeImage, {
+    network: net.outbound,
+    aliases: ['gitlab.example.com'],
+    user,
+    args: [`${root}/fixture/vertical.mjs`, 'upstream'],
+    env: {
+      NATIVE_TEST_ROOT: root,
+      NATIVE_TEST_GIT_CREDENTIAL: toolCredentials.git,
+      NATIVE_TEST_TLS_KEY: key,
+      NATIVE_TEST_TLS_CERT: cert,
+      NATIVE_TEST_CA: ca,
+      NATIVE_TEST_FIXTURE: path.join(root, 'fixture-repository'),
+    },
+    opts: [
+      '--entrypoint',
+      'node',
+      '--cap-drop',
+      'ALL',
+      '--sysctl',
+      'net.ipv4.ip_unprivileged_port_start=0',
+      '--tmpfs',
+      '/tmp:rw,size=16m',
+      '--memory',
+      '256m',
+      ...mounts,
+    ],
+  });
+  docker('network', 'connect', '--alias', 'gitlab.example.com', net.agent, upstream);
+  docker('start', upstream);
+
+  // The sandbox's proxy: the runtime image's egress role in sandbox mode.
+  const egress = `${prefix}-egress-sandbox`;
+  toolsContainer(egress, runtimeImage, {
+    network: net.sandbox,
+    aliases: ['egress-sandbox'],
+    args: ['egress'],
+    env: { EGRESS_MODE: 'sandbox', EXECUTOR_EGRESS_HOSTS: 'gitlab.example.com' },
+    opts: ['--init', '--cap-drop', 'ALL', '--memory', '128m'],
+  });
+  docker('network', 'connect', net.outbound, egress);
+  docker('start', egress);
+
+  // The sandbox as the contract test runs it under runc: the 17 capabilities,
+  // not privileged, a named volume at /workspace and its .tmp at /tmp.
+  const sandbox = `${prefix}-sandbox`;
+  const volume = `${prefix}-workspace`;
+  docker('volume', 'create', '--label', label, volume);
+  volumes.push(volume);
+  docker(
+    'run',
+    '--rm',
+    '--pull=never',
+    '--network',
+    'none',
+    '--mount',
+    `type=volume,src=${volume},dst=/w`,
+    '--entrypoint',
+    'mkdir',
+    sandboxImage,
+    '-p',
+    '/w/.tmp',
+  );
+  const appArmor = docker('info', '--format', '{{json .SecurityOptions}}').includes('apparmor');
+  const proxy = 'http://egress-sandbox:3128';
+  const noProxy = 'localhost,127.0.0.1,.svc,.cluster.local';
+  const sandboxEnv = {
+    SANDBOX_RUNC_COMPAT: '1',
+    SANDBOX_TOKEN: toolCredentials.sandboxToken,
+    HTTPS_PROXY: proxy,
+    HTTP_PROXY: proxy,
+    NO_PROXY: noProxy,
+    https_proxy: proxy,
+    http_proxy: proxy,
+    no_proxy: noProxy,
+  };
+  run(
+    'docker',
+    [
+      'create',
+      '--pull=never',
+      '--name',
+      sandbox,
+      '--label',
+      label,
+      '--runtime',
+      'runc',
+      '--cap-drop',
+      'ALL',
+      ...SANDBOX_CAPABILITIES.flatMap((capability) => ['--cap-add', capability]),
+      ...(appArmor ? ['--security-opt', 'apparmor=unconfined'] : []),
+      '--network',
+      net.sandbox,
+      '--network-alias',
+      'sandbox',
+      '--log-opt',
+      'max-size=8m',
+      '--mount',
+      `type=volume,src=${volume},dst=/workspace`,
+      '--mount',
+      `type=volume,src=${volume},dst=/tmp,volume-subpath=.tmp`,
+      ...Object.keys(sandboxEnv).flatMap((name) => ['-e', name]),
+      sandboxImage,
+    ],
+    { env: { ...process.env, ...sandboxEnv } },
+  );
+  pgs.push(sandbox);
+  docker('start', sandbox);
+
+  // The agent: the vertical in the runtime image, trusting the run's CA for Git.
+  const client = `${prefix}-client`;
+  toolsContainer(client, runtimeImage, {
+    network: net.agent,
+    user,
+    args: [`${root}/fixture/vertical.mjs`, 'client'],
+    env: {
+      NATIVE_TEST_ROOT: root,
+      NATIVE_TEST_REPO: repo,
+      NATIVE_TEST_PG_HOST: 'postgres',
+      NATIVE_TEST_PG_PASSWORD: password,
+      NATIVE_TEST_GIT_CREDENTIAL: toolCredentials.git,
+      SUPPORT_AGENT_INSTANCE: 't3-sandbox',
+      SANDBOX_PROVIDER: 'static',
+      SANDBOX_STATIC_URL: 'http://sandbox:8080',
+      SANDBOX_STATIC_TOKEN: toolCredentials.sandboxToken,
+    },
+    opts: [
+      '--entrypoint',
+      'node',
+      '--cap-drop',
+      'ALL',
+      '--tmpfs',
+      '/tmp:rw,size=64m',
+      '--memory',
+      '1g',
+      '--mount',
+      `type=bind,src=${ca},dst=/etc/ssl/certs/ca-certificates.crt,readonly`,
+      ...mounts,
+    ],
+  });
+  docker('network', 'connect', net.sandbox, client);
+  await waitForLog(upstream, /fake GitLab listening on 443/, 60000);
+  docker('start', client);
+  const wait = spawnSync('docker', ['wait', client], { encoding: 'utf8', timeout: 1_200_000 });
+  const code = Number(wait.stdout?.trim());
+  fs.writeFileSync(path.join(root, 'client.out'), run('docker', ['logs', client]));
+  if (code !== 0) throw new Error(`sandbox client exited ${wait.stdout?.trim() || wait.error}`);
+
+  // The daemon's, the proxy's and the fake GitLab's own records.
+  const daemonLog = jsonLog(sandbox);
+  const decisions = jsonLog(egress);
+  const served = fs
+    .readFileSync(path.join(root, 'gitlab-requests.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const post = [];
+  const record = (name, fn) => {
+    try {
+      post.push({ name, status: 'pass', detail: fn() });
+    } catch (e) {
+      post.push({ name, status: 'fail', detail: String(e) });
+    }
+  };
+  record('sandbox-uploaded-the-checkout-once-and-never-after-the-suspend', () => {
+    const uploads = daemonLog.filter((line) => line.event === 'checkout-uploaded');
+    assert.equal(uploads.length, 1, JSON.stringify(uploads));
+    return { uploads: uploads.length };
+  });
+  record('egress-sandbox-admitted-the-build-host-and-refused-another', () => {
+    const line = (event, host) =>
+      decisions.find((d) => d.event === event && d.host === host && d.port === 443);
+    assert.equal(line('allowed', 'gitlab.example.com')?.list, 'build');
+    assert.equal(line('denied', 'example.org')?.reason, 'host');
+    return {
+      allowed: decisions.filter((d) => d.event === 'allowed').length,
+      denied: decisions.filter((d) => d.event === 'denied').length,
+    };
+  });
+  record('fake-gitlab-served-authorized-reads-only', () => {
+    const reads = served.filter((entry) => entry.route === 'git');
+    assert(reads.length > 0, 'no clone reached the fake GitLab');
+    assert(
+      reads.every((entry) => entry.authorized && !String(entry.path).includes('receive-pack')),
+      JSON.stringify(reads),
+    );
+    assert.equal(served.filter((entry) => entry.route === 'probe').length, 1);
+    return { reads: reads.length };
+  });
+  fs.writeFileSync(
+    path.join(root, 'post-checks.json'),
+    JSON.stringify({ suite: 'sandbox', tests: post }, null, 2),
+  );
+  if (post.some((t) => t.status !== 'pass')) throw new Error('sandbox post-checks failed');
+}
+
 async function settingsSuite() {
   const password = randomBytes(32).toString('hex');
   const owner = randomBytes(32).toString('hex');
@@ -1233,6 +1549,7 @@ try {
   if (suite === 'discovery' || suite === 'application') await inProcessSuite();
   else if (suite === 'backup') await backupSuite();
   else if (suite === 'tools') await toolsSuite();
+  else if (suite === 'sandbox') await sandboxSuite();
   else if (suite === 'settings') await settingsSuite();
   else await telemetrySuite();
   if (suite !== 'telemetry') records = countRecords();
@@ -1296,7 +1613,7 @@ try {
     } catch (e) {
       fs.appendFileSync(path.join(root, 'retention-failure.txt'), `network ${net}: ${e}\n`);
     }
-  if (summary.toolsSubnet) summary.networksRemoved = networks;
+  if (networks.length) summary.networksRemoved = networks;
   // No retained file may hold a tool credential; then the synthetic
   // credentials, the CA key and the upstream key are deleted.
   if (toolCredentials !== null) {
