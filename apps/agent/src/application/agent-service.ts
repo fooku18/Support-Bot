@@ -41,6 +41,7 @@ const FINAL_ANSWER_MS = 90_000;
 const INPUT_RECHECK_MS = 60_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
+type RunInput = { prompt: string; actionToken?: string } | { answer: string; toolCallId: string };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -117,12 +118,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { seen: false, request: prompt };
     }
   }
-  async function execute(
-    r: IdentityRow,
-    input: { prompt: string } | { answer: string; toolCallId: string },
-    handle: ActiveRun,
-    started: () => void,
-  ) {
+  async function execute(r: IdentityRow, input: RunInput, handle: ActiveRun, started: () => void) {
     // Runs before the first await, so a cancellation during preparation aborts it.
     const signal = new AbortController();
     handle.abort = async () => {
@@ -141,7 +137,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // changes apply to new requests. Authorization, cancellation, input
     // receipts and each tool's pinned instance still apply immediately.
     let admitted = false;
-    const binding = await options.services(r.accepted, signal.signal);
+    const binding = await options.services(
+      r.accepted,
+      signal.signal,
+      'actionToken' in input ? { actionToken: input.actionToken } : undefined,
+    );
     for (const { tool, reason } of binding.unavailable)
       options.log.warn(`native tool left out run_id=${r.run_id} tool=${tool} reason=${reason}`);
     // Bind only exact current instance/version. A later replacement is revocation,
@@ -173,7 +173,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const { model, instructions } = trusted;
     const reads = createReadServiceTools({
       ...binding,
-      catalog: { ...binding.catalog, slackSearch: false },
       authorize: guard,
     });
     const codeMode =
@@ -480,11 +479,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * so presentation, not the transport, ends it with a visible notice (for
    * example after the channel's settings changed before execution). A resume
    * refusal leaves the suspended question in place and is returned. */
-  async function launch(
-    r: IdentityRow,
-    input: { prompt: string } | { answer: string; toolCallId: string },
-    lock: PoolClient,
-  ) {
+  async function launch(r: IdentityRow, input: RunInput, lock: PoolClient) {
     return new Promise<{ runId: string; owner: string }>((resolve, reject) => {
       // Register the execution before its first await. Until the native stream
       // exists it still prepares (authority and input rechecks, bindings), and
@@ -686,7 +681,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('COMMIT');
       if (!inserted.rowCount) return duplicate((await previous())!);
       handedOff = true;
-      return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
+      return launch(
+        r,
+        {
+          prompt: accepted.canonicalText ?? accepted.text,
+          ...(typeof accepted.actionToken === 'string'
+            ? { actionToken: accepted.actionToken }
+            : {}),
+        },
+        tx,
+      );
     } catch (error) {
       await tx.query('ROLLBACK');
       throw error;

@@ -19,7 +19,7 @@ export interface MentionEvent {
   blocks?: unknown;
   attachments?: unknown;
   files?: unknown[];
-  /** Slack may attach a search token to the event. It stays outside the intake request. */
+  /** Slack's per-event search token. Only the agent transport forwards it (native-agents.ts). */
   action_token?: unknown;
 }
 

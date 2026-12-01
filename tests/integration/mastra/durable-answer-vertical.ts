@@ -190,6 +190,7 @@ function configuration() {
 }
 const recorded: unknown[] = [];
 const slackBytes: string[] = [];
+const serviceRuns: Array<{ actionToken?: string } | undefined> = [];
 const serviceCalls: unknown[] = [];
 let gatewayCalls = 0;
 let holdStarted: (() => void) | undefined;
@@ -636,43 +637,46 @@ const service = createNativeAgentService({
         configuration: async () => configuration(),
         cli: { url: `http://127.0.0.1:${port}`, token: 'synthetic-runtime' },
       })
-    : async (i, signal) => ({
-        unavailable: [],
-        enabled: new Set(),
-        catalog: { gitlab: true, slackSearch: false },
-        services: {
-          gitlab: async (operation, args) => {
-            const validated = validateGitlabOperation(String(operation), args);
-            const result = await gitlabViaRuntime(
-              {
-                instanceId: 'ti_1150000000000001',
-                teamId: i.teamId,
-                operation: String(operation),
-                operationArgs: validated,
-                timeoutMs: 2000,
-                maxOutputBytes: 10000,
-              },
-              `http://127.0.0.1:${port}`,
-              'synthetic-runtime',
-              2000,
-              signal,
-            );
-            return {
-              ok: result.status === 'completed',
-              output: result.output,
-              operationId: 'read-effect-115',
-            };
+    : async (i, signal, run) => {
+        serviceRuns.push(run);
+        return {
+          unavailable: [],
+          enabled: new Set(),
+          catalog: { gitlab: true, slackSearch: false },
+          services: {
+            gitlab: async (operation, args) => {
+              const validated = validateGitlabOperation(String(operation), args);
+              const result = await gitlabViaRuntime(
+                {
+                  instanceId: 'ti_1150000000000001',
+                  teamId: i.teamId,
+                  operation: String(operation),
+                  operationArgs: validated,
+                  timeoutMs: 2000,
+                  maxOutputBytes: 10000,
+                },
+                `http://127.0.0.1:${port}`,
+                'synthetic-runtime',
+                2000,
+                signal,
+              );
+              return {
+                ok: result.status === 'completed',
+                output: result.output,
+                operationId: 'read-effect-115',
+              };
+            },
+            atlassian: unavailable,
+            datadog: unavailable,
+            datadogDescribe: unavailable,
+            cloudflareGet: unavailable,
+            cloudflareGraphql: unavailable,
+            slackGetUser: unavailable,
+            slackLookupUserByEmail: unavailable,
+            slackSearchMessages: unavailable,
           },
-          atlassian: unavailable,
-          datadog: unavailable,
-          datadogDescribe: unavailable,
-          cloudflareGet: unavailable,
-          cloudflareGraphql: unavailable,
-          slackGetUser: unavailable,
-          slackLookupUserByEmail: unavailable,
-          slackSearchMessages: unavailable,
-        },
-      }),
+        };
+      },
   limits: { outputTokens: 256, maxSteps: 4, timeoutMs: 5000 },
 });
 const app = startNativeAgentServer({
@@ -1483,6 +1487,7 @@ try {
         'files.slack.com',
       ];
       assert(!needles.some((n) => JSON.stringify(recorded).includes(n)));
+      assert(serviceRuns.some((run) => run?.actionToken === 'synthetic-never-persist-action'));
       const tables = (
         await pool.query(
           "SELECT schemaname,tablename FROM pg_tables WHERE schemaname IN ('framework','native_agents')",

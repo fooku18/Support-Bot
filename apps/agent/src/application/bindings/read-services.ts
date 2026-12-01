@@ -71,7 +71,7 @@ export function nativeReadServices(options: {
   /** Linked message reads; offered with an assigned, ready Slack instance. */
   messages?: NativeMessageClient;
 }): NativeAgentOptions['services'] {
-  return async (identity, signal) => {
+  return async (identity, signal, run) => {
     const config = await options.configuration();
     const current = coordinatorRunConfiguration(config, identity.teamId, identity.channelId);
     const profile = resolveChannelTools(
@@ -139,6 +139,10 @@ export function nativeReadServices(options: {
       'slack',
       sl && (() => verifySlackInstance(status(sl.instanceId), sl, identity.teamId)),
     );
+    const searchToken =
+      slack && sl && status(sl.instanceId)?.slack?.searchScope === true
+        ? run?.actionToken
+        : undefined;
     const optimizely = await qualify(
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
@@ -180,7 +184,7 @@ export function nativeReadServices(options: {
         gitlab: !!gitlab,
         atlassianOperations: atlassian?.operations,
         datadogTools: datadog?.tools,
-        slackSearch: false,
+        slackSearch: !!searchToken,
         slackMessages: !!slack && !!options.messages,
         optimizelyProjects: optimizely?.projects,
       },
@@ -415,7 +419,23 @@ export function nativeReadServices(options: {
             ),
           );
         },
-        slackSearchMessages: unavailable,
+        async slackSearchMessages(args) {
+          if (!cli || !slack || !searchToken) return unavailable();
+          return reply(
+            await slackViaRuntime(
+              {
+                ...ref(sl?.instanceId),
+                operation: 'searchMessages',
+                arguments: validateSlackRequest('searchMessages', args),
+                binding: slack,
+                actionToken: searchToken,
+              },
+              cli.url,
+              cli.token,
+              signal,
+            ),
+          );
+        },
         async slackReadMessage(args) {
           if (!slack || !options.messages) return unavailable();
           return {
