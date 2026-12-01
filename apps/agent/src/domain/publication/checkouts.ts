@@ -1,7 +1,9 @@
 /**
  * Several GitLab checkouts per task workspace. Restored from 79f4c4a
- * (checkouts.ts): this is the clone half for explore; commands, verification
- * records and their tree digests return with the sandbox.
+ * (checkouts.ts): the clone half serves explore and the sandbox's mirror;
+ * commands and verification records run through a `CommandExecutor` (the
+ * sandbox session's remote executor) and bind a verification to the
+ * mirror's tree digest after the command's changes were mirrored.
  *
  * Layout (inside the thread's storage allocation):
  *
@@ -26,6 +28,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ToolFailureClass } from '../../contracts/protocol.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import {
   parseProjectRef,
@@ -42,9 +45,37 @@ import {
   validateTargetBranch,
 } from './gitlab-policy.js';
 import { cloneApprovedProject } from './publisher.js';
+import { buildCandidateManifestAsync, type WorkExecResult } from './candidate-manifest.js';
+import type { TransferPolicy } from '../../../../tree-transfer/src/transfer.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 
 export const CHECKOUTS_STATE_VERSION = 1;
+
+export interface VerificationReplacement {
+  command: string;
+  reason: string;
+}
+
+/** One declared verification command and its latest result for a checkout. */
+export interface VerificationRecord {
+  command: string;
+  /** Retained evidence of an explicit replacement; never an active requirement. */
+  supersededBy?: VerificationReplacement & { treeDigest: string; runSeq: number; atMs: number };
+  status: 'passed' | 'failed' | 'timed_out' | 'not_run';
+  exitCode: number | null;
+  /** The mirror's tree digest after the command (and its mirrored changes). */
+  treeDigest: string;
+  /** Why a command that exited 0 still failed (its changes were not mirrored). */
+  reason?: string | null;
+  durationMs: number;
+  runSeq: number;
+  atMs: number;
+}
+
+/** Historical failures remain inspectable but cannot satisfy or block active requirements. */
+export function activeVerifications(record: CheckoutRecord): VerificationRecord[] {
+  return record.verifications.filter((entry) => entry.supersededBy === undefined);
+}
 
 export interface CheckoutRecord {
   /** Canonical `path_with_namespace`. */
@@ -58,6 +89,7 @@ export interface CheckoutRecord {
   baseCommit: string;
   webUrl: string | null;
   clonedAtMs: number;
+  verifications: VerificationRecord[];
 }
 
 interface CheckoutsState {
@@ -97,9 +129,15 @@ function freeSlug(checkouts: CheckoutRecord[], canonicalPath: string, projectId:
 }
 
 export class CheckoutError extends Error {
-  constructor(message: string) {
+  /**
+   * A refusal before anything ran that the model can correct at once (e.g. a
+   * wrong cwd): the call does not count against the run's tool-call limit.
+   */
+  readonly uncounted: boolean;
+  constructor(message: string, options: { uncounted?: boolean } = {}) {
     super(message);
     this.name = 'CheckoutError';
+    this.uncounted = options.uncounted === true;
   }
 }
 
@@ -164,10 +202,124 @@ export function resolveCheckout(checkouts: CheckoutRecord[], project: unknown): 
   return match;
 }
 
+/** Tree digest of a checkout (content manifest, `.git` excluded). */
+export async function checkoutDigest(dir: string, transfer: TransferPolicy): Promise<string> {
+  return (await buildCandidateManifestAsync(dir, transfer)).digest;
+}
+
+/**
+ * Publication readiness of a checkout at its current tree: every declared
+ * verification command must have passed at exactly this tree.
+ */
+export function verificationReadiness(
+  record: CheckoutRecord,
+  digest: string,
+): { ready: boolean; detail: string } {
+  if (activeVerifications(record).length === 0) {
+    return {
+      ready: false,
+      detail: `${record.project} has no verification: run the repository's own test/lint commands with verify first`,
+    };
+  }
+  const problems: string[] = [];
+  for (const entry of activeVerifications(record)) {
+    const command = entry.command.slice(0, 120);
+    if (entry.status !== 'passed')
+      problems.push(
+        `\`${command}\` ${entry.status}${entry.reason ? ` (${entry.reason.slice(0, 200)})` : ''}`,
+      );
+    else if (entry.treeDigest !== digest)
+      problems.push(`\`${command}\` passed on an older tree (re-run it)`);
+  }
+  if (problems.length > 0) {
+    return {
+      ready: false,
+      detail: `${record.project} is not verified at its current tree: ${problems.join('; ')}`,
+    };
+  }
+  return { ready: true, detail: `${record.project} verified` };
+}
+
+/** Summary used for the completion's verification field. */
+export function verificationSummary(
+  records: CheckoutRecord[],
+  digests: Map<string, string>,
+): {
+  status: 'passed' | 'failed' | 'timed_out' | 'not_run';
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+} {
+  const relevant = records.filter((record) => digests.has(record.slug));
+  if (
+    relevant.length === 0 ||
+    relevant.every((record) => activeVerifications(record).length === 0)
+  ) {
+    return { status: 'not_run', command: 'repository verification', exitCode: null, durationMs: 0 };
+  }
+  let status: 'passed' | 'failed' | 'timed_out' | 'not_run' = 'passed';
+  let exitCode: number | null = 0;
+  let durationMs = 0;
+  const commands: string[] = [];
+  for (const record of relevant) {
+    const readiness = verificationReadiness(record, digests.get(record.slug) ?? '');
+    for (const entry of activeVerifications(record)) {
+      commands.push(`${record.project}: ${entry.command}`);
+      durationMs += entry.durationMs;
+      if (entry.status !== 'passed' && status === 'passed') {
+        status = entry.status;
+        exitCode = entry.exitCode;
+      }
+    }
+    if (!readiness.ready && status === 'passed') {
+      status = 'not_run';
+      exitCode = null;
+    }
+  }
+  return {
+    status,
+    command: commands.join('; ').slice(0, 256) || 'repository verification',
+    exitCode: status === 'passed' ? 0 : exitCode,
+    durationMs: Math.min(durationMs, 3_600_000),
+  };
+}
+
 export interface CommandOutcome {
   ok: boolean;
   output: string;
   evidence: string;
+  uncertain?: boolean;
+  /** Why a command did not succeed (tool trace). */
+  failureClass?: ToolFailureClass;
+}
+
+/** A finished command's failure class: none on exit 0, `timeout`, else `exit`. */
+export function commandFailureClass(
+  status: string,
+  exitCode: number | null,
+): { failureClass?: ToolFailureClass } {
+  if (status === 'timed_out') return { failureClass: 'timeout' };
+  if (status === 'completed' && exitCode === 0) return {};
+  return { failureClass: 'exit' };
+}
+
+/**
+ * Where commands run: the sandbox session's remote executor. `run` runs the
+ * command to its end (bounded by `timeoutMs`), then mirrors the changes of
+ * every checkout and answers this checkout's mirror digest; `refused` says
+ * why this checkout's changes were not mirrored (the mirror then keeps its
+ * last accepted state and `digest` is that state's).
+ */
+export interface CommandExecutor {
+  run(input: {
+    record: CheckoutRecord;
+    command: string;
+    /** Relative to the checkout; validated lexically before. */
+    cwd?: string;
+    timeoutMs: number;
+  }): Promise<{ result: WorkExecResult; digest: string; refused: string | null; notes: string }>;
+  /** The checkout's mirror digest now (its last accepted state). */
+  digest(record: CheckoutRecord): Promise<string>;
 }
 
 export type TrustedGitlab = (validated: ValidatedGitlabArgs) => Promise<GitlabNormalizedResult>;
@@ -182,9 +334,24 @@ export interface CheckoutManagerOptions {
   signal?: AbortSignal;
   /** Deterministic tests only (loopback GITLAB_HOST): local clone transport. */
   transportUrl?: (canonicalPath: string) => string;
+  /** Commands (`exec`, `verify`): the sandbox's remote executor; absent in explore. */
+  executor?: CommandExecutor;
+  /** The run's sequence number, recorded with each verification. */
+  runSeq?: number;
 }
 
-/** Clone and lookup for a workspace's GitLab checkouts. */
+/** A cwd relative to the checkout without `..`, `.git` or an absolute path; '' is the root. */
+function relativeCwd(cwd: string | undefined): string | null {
+  if (cwd === undefined) return '';
+  const trimmed = cwd.replace(/\/+$/, '');
+  if (trimmed === '' || trimmed === '.') return '';
+  if (trimmed.startsWith('/') || trimmed.includes('\0') || trimmed.includes('\\')) return null;
+  const parts = trimmed.split('/').filter((part) => part !== '.' && part !== '');
+  if (parts.some((part) => part === '..' || part.toLowerCase() === '.git')) return null;
+  return parts.join('/');
+}
+
+/** Clone, commands and verification for a workspace's GitLab checkouts. */
 export class CheckoutManager {
   constructor(private readonly options: CheckoutManagerOptions) {}
 
@@ -207,11 +374,22 @@ export class CheckoutManager {
    * Clones a project (identity from GitLab) onto the task branch. Re-cloning
    * an existing checkout is a no-op that reports its state.
    */
-  clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+  async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+    return (await this.cloneRecord(project, ref)).outcome;
+  }
+
+  /** `clone`, with the record of the (new or existing) checkout. */
+  cloneRecord(
+    project: unknown,
+    ref?: unknown,
+  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
     return withCheckoutsLock(this.options.paths, () => this.cloneLocked(project, ref));
   }
 
-  private async cloneLocked(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+  private async cloneLocked(
+    project: unknown,
+    ref?: unknown,
+  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
     const reference = parseProjectRef(project, 'clone_repository');
     const lookup = await hintProjectPaths(
       await this.options.gitlab({ kind: 'get_project', project: reference }),
@@ -226,9 +404,12 @@ export class CheckoutManager {
     const existing = this.list().find((entry) => entry.projectId === data.id);
     if (existing !== undefined) {
       return {
-        ok: true,
-        output: this.describe(existing, 'already cloned'),
-        evidence: `${existing.project}@${existing.baseCommit.slice(0, 12)}`,
+        outcome: {
+          ok: true,
+          output: this.describe(existing, 'already cloned'),
+          evidence: `${existing.project}@${existing.baseCommit.slice(0, 12)}`,
+        },
+        record: existing,
       };
     }
     const defaultBranch = typeof data.default_branch === 'string' ? data.default_branch : '';
@@ -286,6 +467,7 @@ export class CheckoutManager {
       baseCommit: cloned.baseCommit,
       webUrl: typeof data.web_url === 'string' ? data.web_url : null,
       clonedAtMs: Date.now(),
+      verifications: [],
     };
     try {
       this.update(record);
@@ -300,9 +482,12 @@ export class CheckoutManager {
       `checkout cloned project=${record.project} id=${record.projectId} base=${record.baseCommit.slice(0, 12)} branch=${taskBranch}`,
     );
     return {
-      ok: true,
-      output: this.describe(record, 'cloned'),
-      evidence: `${record.project}@${record.baseCommit.slice(0, 12)}`,
+      outcome: {
+        ok: true,
+        output: this.describe(record, 'cloned'),
+        evidence: `${record.project}@${record.baseCommit.slice(0, 12)}`,
+      },
+      record,
     };
   }
 
@@ -312,5 +497,156 @@ export class CheckoutManager {
       `from ${record.baseBranch} at ${record.baseCommit.slice(0, 12)} ` +
       `(default branch ${record.defaultBranch}). Read its files under ${record.slug}/.`
     );
+  }
+
+  private executor(): CommandExecutor {
+    if (this.options.executor === undefined)
+      throw new CheckoutError('commands run only in the coding sandbox');
+    return this.options.executor;
+  }
+
+  /** A cwd must stay inside the checkout; the executor checks that it is a directory. */
+  private cwd(record: CheckoutRecord, cwd: string | undefined): string | undefined {
+    const relative = relativeCwd(cwd);
+    if (relative === null)
+      throw new CheckoutError(
+        `cwd "${String(cwd).slice(0, 120)}" is not a directory of ${record.project}; cwd is relative to its checkout ${record.slug}/ (no "..", ".git" or absolute path). This refusal did not count as a tool call.`,
+        { uncounted: true },
+      );
+    return relative === '' ? undefined : relative;
+  }
+
+  async exec(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    timeoutMs: number;
+  }): Promise<CommandOutcome> {
+    const record = this.resolve(args.project);
+    const cwd = this.cwd(record, args.cwd);
+    const { result, refused, notes } = await this.executor().run({
+      record,
+      command: args.command,
+      cwd,
+      timeoutMs: args.timeoutMs,
+    });
+    if (result.status === 'not_run') {
+      throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
+    }
+    const mirrored = refused === null ? '' : `\n[changes not mirrored: ${refused}]`;
+    return {
+      ok: result.status === 'completed' && result.exitCode === 0,
+      output: `${result.output}${mirrored}${notes}`,
+      evidence: `${record.project} exit=${result.exitCode ?? 'n/a'}${result.status === 'timed_out' ? ' timed_out' : ''}`,
+      uncertain: result.status === 'timed_out',
+      ...commandFailureClass(result.status, result.exitCode),
+    };
+  }
+
+  /**
+   * Runs one declared verification command and records its result against
+   * the checkout's mirror digest (after mirroring the command's own changes).
+   */
+  async verify(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    timeoutMs: number;
+    replaces?: VerificationReplacement;
+  }): Promise<CommandOutcome> {
+    const record = this.resolve(args.project);
+    const cwd = this.cwd(record, args.cwd);
+    const executor = this.executor();
+    const previous =
+      args.replaces === undefined
+        ? undefined
+        : activeVerifications(record).find((entry) => entry.command === args.replaces?.command);
+    if (args.replaces !== undefined) {
+      if (
+        typeof args.replaces.reason !== 'string' ||
+        !args.replaces.reason.trim() ||
+        args.replaces.reason.length > 240
+      )
+        throw new CheckoutError('replacement requires a reason of 1–240 characters');
+      if (!previous || previous.command === args.command)
+        throw new CheckoutError(
+          'replacement must name a different active verification in this project',
+        );
+      if (previous.treeDigest === (await executor.digest(record)))
+        throw new CheckoutError(
+          'replacement requires a changed tree: fix failing checks instead of retiring them',
+        );
+    }
+    // Never silently evict a requirement (or retained replacement evidence).
+    if (
+      record.verifications.length >= 20 &&
+      !activeVerifications(record).some((entry) => entry.command === args.command)
+    )
+      throw new CheckoutError('verification record limit reached (20); reuse an existing command');
+    const { result, digest, refused, notes } = await executor.run({
+      record,
+      command: args.command,
+      cwd,
+      timeoutMs: args.timeoutMs,
+    });
+    if (result.status === 'not_run') {
+      throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
+    }
+    // A command whose changes were not mirrored never verified this tree.
+    const status: VerificationRecord['status'] =
+      result.status === 'timed_out'
+        ? 'timed_out'
+        : result.status === 'completed' && result.exitCode === 0 && refused === null
+          ? 'passed'
+          : 'failed';
+    const reason =
+      refused !== null && status === 'failed'
+        ? `changes not mirrored: ${refused.slice(0, 300)}`
+        : null;
+    const runSeq = this.options.runSeq ?? 0;
+    // Read, change and write the records under the clone lock: a concurrent clone keeps its record.
+    const current = await withCheckoutsLock(this.options.paths, async () => {
+      const current = this.resolve(record.projectId);
+      if (previous && status === 'passed' && digest !== previous.treeDigest) {
+        const retired = activeVerifications(current).find(
+          (entry) => entry.command === previous.command,
+        );
+        if (retired)
+          retired.supersededBy = {
+            command: args.command,
+            reason: args.replaces!.reason.trim(),
+            treeDigest: digest,
+            runSeq,
+            atMs: Date.now(),
+          };
+      }
+      current.verifications = [
+        ...current.verifications.filter(
+          (entry) => entry.supersededBy !== undefined || entry.command !== args.command,
+        ),
+        {
+          command: args.command,
+          status,
+          exitCode: result.exitCode,
+          treeDigest: digest,
+          reason,
+          durationMs: result.durationMs,
+          runSeq,
+          atMs: Date.now(),
+        },
+      ];
+      this.update(current);
+      return current;
+    });
+    const readiness = verificationReadiness(current, digest);
+    return {
+      ok: status === 'passed',
+      output: `${result.output}${notes}\n[verification ${status}: ${args.command.slice(0, 120)} on ${record.project}${reason !== null ? ` (${reason})` : ''}; ${readiness.ready ? 'all declared verification commands pass at this tree' : readiness.detail}]`,
+      evidence: `${record.project} verify ${status} exit=${result.exitCode ?? 'n/a'} tree=${digest.slice(0, 12)}`,
+      uncertain: false,
+      ...(refused !== null && status === 'failed'
+        ? { failureClass: 'exit' as const }
+        : commandFailureClass(result.status, result.exitCode)),
+    };
   }
 }

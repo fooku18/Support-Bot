@@ -1,10 +1,10 @@
 /**
  * Clone and lookup of several GitLab checkouts per thread, restored from
- * 79f4c4a's checkouts tests (the clone half). Real Git remotes (file:// on a
- * loopback host) and a fake typed GitLab.
+ * 79f4c4a's checkouts tests (the clone half; commands and verification are
+ * in `verification.test.ts`). Real Git remotes (file:// on a loopback host)
+ * and a fake typed GitLab.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,87 +16,15 @@ import {
 import { cloneApprovedProject, trustedGitEnv } from '../../../src/domain/publication/publisher.js';
 import { identityFromProject } from '../../../src/domain/publication/gitlab-policy.js';
 import {
-  operationScopeLabel,
-  type ValidatedGitlabArgs,
-} from '../../../src/integrations/gitlab/gitlab-operations.js';
-import {
-  normalizeGitlabOutput,
-  type GitlabNormalizedResult,
-} from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import {
   workspacePaths,
   type WorkspacePaths,
 } from '../../../src/infrastructure/storage/workspace-paths.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
+import { fakeGitlab, git, makeRemote } from './gitlab-fixtures.js';
 
 const WORKSPACE_ID = '0123456789abcdef';
 const TASK_BRANCH = 'support-agent/0123456789abcdef';
 const TOKEN = 'synthetic-token-0123456789';
-
-function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout.trim();
-}
-
-function makeRemote(root: string, name: string, files: Record<string, string>): string {
-  const remote = path.join(root, 'remotes', `${name}.git`);
-  fs.mkdirSync(remote, { recursive: true });
-  git(remote, ['init', '--bare', '-q', '--initial-branch=main']);
-  const seed = path.join(root, 'seed', name);
-  fs.mkdirSync(seed, { recursive: true });
-  git(seed, ['init', '-q', '--initial-branch=main']);
-  git(seed, ['config', 'user.email', 't@local']);
-  git(seed, ['config', 'user.name', 't']);
-  for (const [file, content] of Object.entries(files))
-    fs.writeFileSync(path.join(seed, file), content);
-  git(seed, ['add', '-A']);
-  git(seed, ['commit', '-qm', 'seed']);
-  git(seed, ['push', '-q', remote, 'main']);
-  return remote;
-}
-
-/** In-memory typed GitLab: the project reads a clone makes. */
-function fakeGitlab(projects: Array<{ id: number; path: string }>) {
-  const calls: string[] = [];
-  const project = (ref: string) =>
-    projects.find((entry) => String(entry.id) === ref || entry.path === ref);
-  const ok = (validated: ValidatedGitlabArgs, data: unknown): GitlabNormalizedResult => ({
-    ok: true,
-    operation: validated.kind,
-    project: operationScopeLabel(validated),
-    data,
-    pagination: {},
-    truncated: false,
-    warnings: [],
-  });
-  const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
-    calls.push(validated.kind);
-    if (validated.kind === 'list_projects')
-      return ok(
-        validated,
-        projects
-          .filter((entry) => entry.path.includes(validated.search ?? ''))
-          .map((entry) => ({ id: entry.id, path_with_namespace: entry.path })),
-      );
-    const target = 'project' in validated ? project(String(validated.project)) : undefined;
-    if (target === undefined || validated.kind !== 'get_project')
-      return normalizeGitlabOutput({
-        operation: validated.kind,
-        project: operationScopeLabel(validated),
-        status: 'failed',
-        httpStatus: 404,
-        output: '{"message":"404 Project Not Found"}',
-      });
-    return ok(validated, {
-      id: target.id,
-      path_with_namespace: target.path,
-      default_branch: 'main',
-      web_url: `https://127.0.0.1/${target.path}`,
-    });
-  };
-  return { gitlab, calls };
-}
 
 describe('multi-repository checkouts', () => {
   let root: string;
