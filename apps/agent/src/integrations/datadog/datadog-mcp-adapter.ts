@@ -68,7 +68,8 @@ export type DatadogErrorCategory =
   | 'redirect_refused'
   | 'output_limit'
   | 'network'
-  | 'session_lost';
+  | 'session_lost'
+  | 'outside_retention';
 
 /** Fixed model-facing sentences; raw upstream HTTP bodies are never returned. */
 export const DATADOG_ERROR_TEXT: Record<DatadogErrorCategory, string> = {
@@ -85,6 +86,7 @@ export const DATADOG_ERROR_TEXT: Record<DatadogErrorCategory, string> = {
     'The Datadog response exceeded the size limit; narrow the query or lower the limit.',
   network: 'Datadog could not be reached.',
   session_lost: 'The Datadog MCP session expired.',
+  outside_retention: 'Datadog no longer keeps logs for this time window.',
 };
 
 /** Classified transport failure raised by the guarded fetch (never carries a body). */
