@@ -1,7 +1,11 @@
 # Request progress in Slack
 
 The adapter adds an hourglass reaction to an admitted Slack request. It
-removes the reaction after presentation or a terminal outcome. Reactions
+removes the reaction after presentation or a terminal outcome. While a run
+works, one status line in the thread says what it does ("Thinking…", then
+the tool it calls); the adapter deletes it after presentation. A run's
+first line needs the request's message: a request deleted before that line
+gets none, as it gets no answer. Reactions and status lines
 are best-effort indicators. For the request's current state, use `status`
 in the same thread.
 

@@ -368,12 +368,22 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           identity.rootTs !== body.rootTs ||
           typeof body.runId !== 'string' ||
           typeof body.text !== 'string' ||
-          body.text.length > RUN_STATUS_CHARS
+          body.text.length > RUN_STATUS_CHARS ||
+          typeof body.messageTs !== 'string' ||
+          (body.authorBotId !== null && typeof body.authorBotId !== 'string')
         )
           throw new Error('status identity refused');
+        // A run's first line also needs its request's message: a deleted
+        // request gets no status line, as it gets no answer. The task key
+        // names only the thread.
         const installation = statuses.has(body.runId)
           ? resolve(identity)
-          : await authority({ ...identity, userId: body.requesterUserId });
+          : await authority({
+              ...identity,
+              userId: body.requesterUserId,
+              messageTs: body.messageTs,
+              authorBotId: body.authorBotId,
+            });
         await statuses.show(body.runId, installation.slack, body.channel, body.rootTs, body.text);
         result = { ok: true };
       } else if (req.url === '/native-delivery') {

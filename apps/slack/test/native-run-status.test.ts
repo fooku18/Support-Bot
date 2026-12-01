@@ -31,6 +31,8 @@ afterEach(async () => {
 });
 
 const rootTs = '1792940000.100001';
+/** The run's request: a mention in the thread, by the synthetic test sender's bot user. */
+const messageTs = '1792940000.200001';
 
 function slackChat(failPost = false) {
   return {
@@ -43,7 +45,7 @@ function slackChat(failPost = false) {
   };
 }
 
-async function setup(chat = slackChat()) {
+async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
   fixtures.installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
@@ -55,7 +57,10 @@ async function setup(chat = slackChat()) {
         }),
         replies: async () => ({
           ok: true,
-          messages: [{ ts: rootTs, user: 'U1' }],
+          messages: [
+            { ts: rootTs, user: 'U1' },
+            ...(thread.requestDeleted ? [] : [{ ts: messageTs, user: 'U1', bot_id: 'BSENDER' }]),
+          ],
           response_metadata: {},
         }),
       },
@@ -84,13 +89,15 @@ async function setup(chat = slackChat()) {
         taskKey: buildTaskKey(identity),
         channel: 'C1',
         rootTs,
+        messageTs,
         requesterUserId: 'U1',
+        authorBotId: 'BSENDER',
         runId: 'run-1',
         text,
         ...changes,
       }),
     });
-  return { chat, status };
+  return { chat, status, thread };
 }
 
 describe('run status in the Slack adapter', () => {
@@ -116,7 +123,29 @@ describe('run status in the Slack adapter', () => {
     const { chat, status } = await setup();
     expect((await status('x', { rootTs: '1792940000.999999' })).status).toBe(503);
     expect((await status('x'.repeat(121))).status).toBe(503);
+    expect((await status('x', { messageTs: undefined })).status).toBe(503);
+    expect((await status('x', { authorBotId: 7 })).status).toBe(503);
+    // Another author than the request's (here a human instead of the bot sender).
+    expect((await status('x', { authorBotId: null })).status).toBe(503);
     expect(chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts no run's first line once its request's message is deleted", async () => {
+    // The stub suite's lifecycle scenario deletes a held request: its run
+    // started before the delete, and its first line, sent after it, must not
+    // appear in the thread (only the root's authority was checked before).
+    const { chat, status } = await setup(slackChat(), { requestDeleted: true });
+    expect((await status('Thinking…')).status).toBe(503);
+    expect(chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("edits a shown line without rereading the request's message", async () => {
+    const { chat, status, thread } = await setup();
+    expect((await status('Thinking…')).status).toBe(200);
+    thread.requestDeleted = true;
+    expect((await status('Checking Datadog…')).status).toBe(200);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.update).toHaveBeenCalledTimes(1);
   });
 
   it('carries on when Slack refuses the status post', async () => {
