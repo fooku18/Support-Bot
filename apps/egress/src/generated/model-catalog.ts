@@ -6,6 +6,7 @@ export interface CatalogEntry {
   key: string;
   route: ModelRoute;
   model: string;
+  label?: string;
   webSearch: boolean;
   /** Estimated prompt tokens a request keeps before older context is shrunk. */
   contextTokens: number;
@@ -57,6 +58,7 @@ export const MODEL_SETTING_NAMES = [
   'NATIVE_MODEL_STUB',
 ] as const;
 
+const MODEL_LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N} .()+-]{0,46}[\p{L}\p{N}.()+-])?$/u;
 const BODY_MODEL_ID = /^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)?[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:@[0-9]{8})?$/;
 const MODEL_ID: Record<ModelRoute, RegExp> = {
   anthropic: BODY_MODEL_ID,
@@ -89,10 +91,10 @@ export function parseModelCatalog(
   const entries: CatalogEntry[] = models.map((entry: unknown) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('MODEL_CATALOG entries must be objects');
-    const { key, route, model, webSearch, contextTokens } = entry as Record<string, unknown>;
+    const { key, route, model, label, webSearch, contextTokens } = entry as Record<string, unknown>;
     if (
       Object.keys(entry).some(
-        (name) => !['key', 'route', 'model', 'webSearch', 'contextTokens'].includes(name),
+        (name) => !['key', 'route', 'model', 'label', 'webSearch', 'contextTokens'].includes(name),
       )
     )
       throw new Error('MODEL_CATALOG entry has an unknown field');
@@ -107,6 +109,8 @@ export function parseModelCatalog(
       model.includes('..')
     )
       throw new Error('MODEL_CATALOG entry has an invalid model ID');
+    if (Object.hasOwn(entry, 'label') && (typeof label !== 'string' || !MODEL_LABEL.test(label)))
+      throw new Error('MODEL_CATALOG entry has an invalid label');
     if (
       (Object.hasOwn(entry, 'webSearch') && typeof webSearch !== 'boolean') ||
       (route === 'vertex-gemini' && webSearch === true)
@@ -124,6 +128,7 @@ export function parseModelCatalog(
       key,
       route,
       model,
+      ...(typeof label === 'string' ? { label } : {}),
       webSearch: webSearch === true,
       contextTokens: (contextTokens as number | undefined) ?? DEFAULT_CONTEXT_TOKENS,
     };

@@ -656,6 +656,7 @@ export interface ModelView {
   available: boolean;
   /** The deployment's keys; empty hides the controls. */
   keys: string[];
+  labels?: Record<string, string>;
   route?: string | null;
   modelId?: string | null;
   webSearch?: boolean;
@@ -688,9 +689,9 @@ function modelPanel(
   const options = keys.map(
     (key) =>
       html`<option value="${key}" ${key === stored ? 'selected' : ''}>
-        ${key}${key === view.deployment ? ' (deployment default)' : ''}${
-          view.keys.includes(key) ? '' : ' (no longer offered)'
-        }
+        ${view.labels?.[key] ? `${view.labels[key]} (${key})` : key}${
+          key === view.deployment ? ' (deployment default)' : ''
+        }${view.keys.includes(key) ? '' : ' (no longer offered)'}
       </option>`,
   );
   return html`<form class="card" method="post" action="${action}" id="model">

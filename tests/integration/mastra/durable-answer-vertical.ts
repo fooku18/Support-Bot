@@ -114,6 +114,7 @@ let autoReplies = true;
 let channelEnabled = true;
 let channelModel: string | null = null;
 let channelPrompt: string | null = null;
+let channelEffort: string | null = null;
 let globalAdmission = 5;
 function configuration() {
   const document = compileDocument(revision++, {
@@ -139,6 +140,9 @@ function configuration() {
     ],
     modelAssignments: channelModel
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', modelKey: channelModel }]
+      : [],
+    effortAssignments: channelEffort
+      ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', effort: channelEffort }]
       : [],
     promptAssignments: channelPrompt
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', text: channelPrompt }]
@@ -182,7 +186,10 @@ function configuration() {
   return deriveCoordinatorConfig(document, {
     modelPolicy: {
       defaultKey: 'test',
-      models: [testSelection('test', 'synthetic'), testSelection('alt', 'synthetic-alt')],
+      models: [
+        testSelection('test', 'synthetic'),
+        { ...testSelection('alt', 'synthetic-alt'), label: 'Synthetic Alt 2' },
+      ],
     },
     admission: { global: globalAdmission, perThread: 1 },
     execution: { maxInferenceInvocations: 4 },
@@ -797,7 +804,7 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   assert.equal(wire.get('text'), expected);
   assert.deepEqual(JSON.parse(wire.get('blocks')!).at(-2), {
     type: 'context',
-    elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *test*' }],
+    elements: [{ type: 'mrkdwn', text: '✅ Done · *test*' }],
   });
   assert.deepEqual(
     JSON.parse(wire.get('blocks')!)
@@ -1755,6 +1762,7 @@ try {
       const first = makeInput('REMEMBER_rotation_115', '1794740063.100063', 'channel-model');
       channelModel = 'alt';
       channelPrompt = 'CHANNEL_PROMPT_MARKER_115.';
+      channelEffort = 'medium';
       try {
         const a = (await startAndWait(first)) as any;
         const request = recorded.at(-1) as any;
@@ -1763,7 +1771,7 @@ try {
         assert.equal(((await adapter.deliver(wireArgs(a))) as any).outcome, 'delivered');
         assert.deepEqual(JSON.parse(new URLSearchParams(slackBytes.at(-1)).get('blocks')!).at(-2), {
           type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *alt*' }],
+          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2 Mid*' }],
         });
         // A retained answer is delivered after a change, under the settings
         // its run was accepted with: the footer names the model that ran.
@@ -1775,10 +1783,11 @@ try {
         })) as any;
         channelModel = null;
         channelPrompt = null;
+        channelEffort = null;
         assert.equal(((await adapter.deliver(wireArgs(held))) as any).outcome, 'delivered');
         assert.deepEqual(JSON.parse(new URLSearchParams(slackBytes.at(-1)).get('blocks')!).at(-2), {
           type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *alt*' }],
+          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2 Mid*' }],
         });
         assert.match(JSON.stringify(recorded.at(-1)), /REMEMBER_rotation_115/);
         // The changed model begins a fresh conversation in the same thread.
@@ -1797,6 +1806,7 @@ try {
       } finally {
         channelModel = null;
         channelPrompt = null;
+        channelEffort = null;
       }
     });
     await check('thread-context-is-supplied-once-per-model-conversation', async () => {
@@ -1963,7 +1973,7 @@ try {
         assert.match(wire.get('text')!, /Native answer/);
         assert.deepEqual(JSON.parse(wire.get('blocks')!).at(-2), {
           type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *alt*' }],
+          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2*' }],
         });
         const inspection = await service.inspect(h.runId, 'UOWNER', h.owner);
         assert.equal(inspection.delivery.outcome, 'delivered');

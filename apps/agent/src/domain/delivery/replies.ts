@@ -8,6 +8,7 @@ import {
   type ClaudeFailureCategory,
   type SoftLimitReading,
 } from '../../contracts/protocol.js';
+import type { ModelEffort } from '../../contracts/model-catalog.js';
 import { resultPreview } from './file-results.js';
 
 /**
@@ -73,13 +74,22 @@ export function progressStageLabel(
   }
 }
 
+const EFFORT_WORDS: Record<ModelEffort, string> = {
+  low: 'Low',
+  medium: 'Mid',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+};
+
 /**
- * Context line under a completed answer: a check mark and the model key the
- * run used. The model is chosen by admins per channel; there is no user
- * switch to advertise.
+ * Context line under a completed answer: a check mark, the label of the model
+ * the run used and the reasoning effort it ran with. A run on the provider's
+ * default effort names none. The model is chosen by admins per channel; there
+ * is no user switch to advertise.
  */
-export function buildAnswerFooter(modelKey: string): string {
-  return `✅ Done · Model: *${modelKey}*`;
+export function buildAnswerFooter(label: string, effort?: ModelEffort): string {
+  return `✅ Done · *${effort ? `${label} ${EFFORT_WORDS[effort]}` : label}*`;
 }
 
 /**

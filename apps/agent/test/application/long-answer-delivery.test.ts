@@ -49,10 +49,14 @@ function fixture(text: string) {
   };
   const service = createNativeAgentDelivery(
     { pool: { query }, log: { info() {}, warn() {}, error() {} } } as unknown as NativeAgentOptions,
-    { row: async () => row, admit: async () => {}, runModel: async () => 'fixture' } as never,
+    {
+      row: async () => row,
+      admit: async () => {},
+      runModel: async () => ({ key: 'fixture' }),
+    } as never,
     {
       authorize: async () => ({}),
-      recipient: async () => ({}),
+      recipient: async () => ({ modelPolicy: { models: [] } }),
       policyCurrent: async () => true,
     } as never,
     {

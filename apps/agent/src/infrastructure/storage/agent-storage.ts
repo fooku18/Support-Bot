@@ -1,4 +1,9 @@
-import { modelConversationIdentity, type ResolvedModel } from '../../contracts/model-catalog.js';
+import {
+  isModelEffort,
+  modelConversationIdentity,
+  type ModelEffort,
+  type ResolvedModel,
+} from '../../contracts/model-catalog.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
@@ -67,13 +72,13 @@ export function createNativeAgentStorage(pool: Pool) {
     );
     if (!admitted.rowCount) fail('already_admitted_do_not_replay');
   }
-  /** Records the model key a run executes with, once, before its first segment
+  /** Records the model key and effort a run executes with, once, before its first segment
    * is admitted. A resume keeps the first record: it runs only under the
    * accepted execution policy, which covers the model. */
   async function recordModel(r: IdentityRow, model: ResolvedModel) {
     await pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-      [r.run_id, `model:${model.key}`, r.accepted.userId],
+      [r.run_id, `model:${model.key}${model.effort ? `:${model.effort}` : ''}`, r.accepted.userId],
     );
     const prefix = `model-conversation:${digest(JSON.stringify(modelConversationIdentity(model)))}:`;
     async function epochResult(action: string) {
@@ -136,14 +141,19 @@ export function createNativeAgentStorage(pool: Pool) {
       [r.run_id, `thread-seen:${conversation.epoch}`, r.accepted.userId],
     );
   }
-  /** The model key a run executed with; the answer footer names it. A run
-   * refused before execution has none. */
-  async function runModel(r: IdentityRow): Promise<string | undefined> {
+  /** The model key and effort a run executed with; the answer footer names
+   * them. A run refused before execution has none. */
+  async function runModel(
+    r: IdentityRow,
+  ): Promise<{ key: string; effort?: ModelEffort } | undefined> {
     const found = await pool.query<{ action: string }>(
-      "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model:%'",
+      "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model:%' ORDER BY created_at LIMIT 1",
       [r.run_id],
     );
-    return found.rows[0]?.action.slice('model:'.length);
+    const action = found.rows[0]?.action;
+    if (!action) return undefined;
+    const [, key, effort] = action.split(':');
+    return { key: key!, ...(isModelEffort(effort) ? { effort } : {}) };
   }
   async function inputReceipts(r: IdentityRow): Promise<NativeInputReceipt[]> {
     // Delivery can still expose legacy answers. Effect authorization checks

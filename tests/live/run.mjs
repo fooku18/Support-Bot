@@ -730,6 +730,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         enabled: row.enabled,
         model: view.model.channel ?? null,
         effectiveModel: view.model.effective ?? null,
+        effectiveLabel: view.model.labels?.[view.model.effective] ?? view.model.effective ?? null,
         keys: view.model.keys,
         prompt: view.prompt.channel ?? null,
         fingerprint: view.fingerprint,
@@ -1846,11 +1847,13 @@ export async function runScenario({
           const long = answer.file
             ? await verifyLong(answer, expected, rootTs, citations)
             : undefined;
-          // After a model change, the footer names the channel's current model key.
-          const key = report.channelSettings?.current.effectiveModel;
+          // After a model change, the footer names the channel's current model.
+          const label = report.channelSettings?.current.effectiveLabel;
           if (
             Object.keys(report.channelSettings?.changed ?? {}).includes('model') &&
-            !answer.footer?.includes(`Model: *${key}*`)
+            ![label, ...['Low', 'Mid', 'High', 'XHigh', 'Max'].map((w) => `${label} ${w}`)].some(
+              (name) => answer.footer?.startsWith(`✅ Done · *${name}*`),
+            )
           )
             throw new LiveError('answer_footer_model_mismatch');
           if (value.working) {

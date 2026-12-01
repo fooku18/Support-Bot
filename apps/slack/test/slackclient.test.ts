@@ -128,7 +128,7 @@ describe('answer footer', () => {
         channel: 'CTEST',
         thread_ts: '1.000003',
         text: 'The answer.',
-        footer: '✅ Done · Model: *opus*',
+        footer: '✅ Done · *opus*',
         delivery: { operationId: 'out-1-footer', revision: 1, answer: true },
       },
     );
@@ -136,7 +136,7 @@ describe('answer footer', () => {
     expect(args.text).toBe('The answer.');
     expect(args.blocks).toEqual([
       { type: 'markdown', text: 'The answer.' },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: '✅ Done · Model: *opus*' }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '✅ Done · *opus*' }] },
     ]);
     expect(flattenOwnAnswer({ text: args.text, blocks: args.blocks })).toBe('The answer.');
   });
