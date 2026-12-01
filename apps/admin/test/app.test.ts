@@ -349,6 +349,13 @@ describe('admin app', () => {
         })
       ).status,
     ).toBe(400);
+    const many = Array.from({ length: 101 }, (_, index) => ({
+      ...alert,
+      botId: `B0MANY${index}`,
+    }));
+    expect((await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: many })).status).toBe(
+      400,
+    );
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [sender, alert] })).status,
     ).toBe(200);

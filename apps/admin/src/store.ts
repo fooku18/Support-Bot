@@ -390,11 +390,15 @@ export class AdminStore {
   async setTrustedBotSenders(
     actor: string,
     teamId: string,
-    senders: TrustedBotSender[],
+    change: TrustedBotSender[] | ((current: TrustedBotSender[]) => TrustedBotSender[]),
   ): Promise<CompiledDocument> {
+    const detail: { senders?: TrustedBotSender[] } = {};
     return (
-      await this.mutate(actor, 'installation.trustedBotSenders', teamId, { senders }, async () => {
+      await this.mutate(actor, 'installation.trustedBotSenders', teamId, detail, async () => {
         const existing = await this.requireInstallation(teamId);
+        const senders = typeof change === 'function' ? change(existing.trustedBotSenders) : change;
+        detail.senders = senders;
+        if (senders.length > 100) throw new StoreError('at most 100 trusted bot senders');
         if (
           senders.some(
             (sender) => sender.botId === existing.botId || sender.userId === existing.botUserId,

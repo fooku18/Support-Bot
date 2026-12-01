@@ -366,16 +366,13 @@ async function listTrustedBotSenders(database: SettingsDatabase): Promise<void> 
     )
   ).rows;
   for (const row of rows) {
-    const { channelId, ...sender } = JSON.parse(String(row.trusted_bot_sender_json)) as {
-      botId: string;
-      userId: string;
-      channelIds?: string[];
-      channelId?: string;
-    };
+    const { botId, userId, channelIds, channelId } = JSON.parse(
+      String(row.trusted_bot_sender_json),
+    ) as { botId: string; userId: string; channelIds?: string[]; channelId?: string };
     const listed = {
-      botId: sender.botId,
-      userId: sender.userId,
-      channelIds: sender.channelIds ?? (channelId === undefined ? [] : [channelId]),
+      botId,
+      userId,
+      channelIds: channelIds ?? (channelId === undefined ? [] : [channelId]),
     };
     await database.query(
       'UPDATE installations SET trusted_bot_senders_json = ? WHERE team_id = ?',

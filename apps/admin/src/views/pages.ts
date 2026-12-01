@@ -1,7 +1,12 @@
 /** Application settings pages. Each returns a complete HTML document. */
 
 import { MODEL_EFFORTS } from '../generated/model-catalog.js';
-import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
+import {
+  isLegacyWebSearch,
+  LEGACY_WEB_SEARCH_DETAIL,
+  type CompiledDocument,
+  type TrustedBotSender,
+} from '../compile.js';
 import {
   costPresets,
   utcDay,
@@ -159,11 +164,8 @@ export function workspacesPage(
         )}`,
     ),
   );
-  const senderForm = (
-    row: Installation,
-    sender: Installation['trustedBotSenders'][number] | null,
-  ) =>
-    html`<form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
+  const senderForm = (teamId: string, sender: TrustedBotSender | null) =>
+    html`<form class="fields" method="post" action="/workspaces/${teamId}/trusted-senders">
       ${csrfField(context.csrf)}
       <label class="field"
         >Bot ID
@@ -198,7 +200,7 @@ export function workspacesPage(
         ${row.trustedBotSenders.map(
           (sender) =>
             html`<div class="row">
-              ${senderForm(row, sender)}
+              ${senderForm(row.teamId, sender)}
               ${confirmButton(
                 `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
                 'Remove sender',
@@ -207,7 +209,7 @@ export function workspacesPage(
               )}
             </div>`,
         )}
-        ${senderForm(row, null)}
+        ${senderForm(row.teamId, null)}
       </details>`,
   );
   return page(

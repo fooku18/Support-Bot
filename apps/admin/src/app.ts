@@ -1174,17 +1174,17 @@ export function createApp(deps: AppDeps): AdminApp {
       const tail = parts.slice(2).join('/');
       if (req.method === 'POST' && tail === 'trusted-senders') {
         const sender = parseSender(req.body);
-        const others = installation.trustedBotSenders.filter((row) => row.botId !== sender.botId);
-        const document = await store.setTrustedBotSenders(actor, teamId, [...others, sender]);
+        const document = await store.setTrustedBotSenders(actor, teamId, (current) => [
+          ...current.filter((row) => row.botId !== sender.botId),
+          sender,
+        ]);
         back('/workspaces', 'ok', `Trusted bot sender saved (config v${document.version}).`);
         return;
       }
       const removed = /^trusted-senders\/(B[A-Z0-9]+)\/delete$/.exec(tail);
       if (req.method === 'POST' && removed !== null) {
-        const document = await store.setTrustedBotSenders(
-          actor,
-          teamId,
-          installation.trustedBotSenders.filter((row) => row.botId !== removed[1]),
+        const document = await store.setTrustedBotSenders(actor, teamId, (current) =>
+          current.filter((row) => row.botId !== removed[1]),
         );
         back('/workspaces', 'ok', `Trusted bot sender removed (config v${document.version}).`);
         return;
