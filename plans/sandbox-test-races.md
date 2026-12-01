@@ -1,6 +1,6 @@
 # Sandbox test races
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -54,4 +54,4 @@ Merge only; nothing to deploy.
 
 ## Open items
 
-- [ ] CI green on the pull request, then `Done` after merge.
+- [x] Merged as [#104](https://github.com/fooku18/Support-Bot/pull/104) (`fc80d59`); `main` CI passed on it ([run 46688825574](https://github.com/fooku18/Support-Bot/actions/runs/46688825574)).
