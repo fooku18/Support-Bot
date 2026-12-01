@@ -327,8 +327,10 @@ RUN set -eux; \
 COPY --from=sandbox-sentinel /sentinel.tar /usr/local/share/sandbox/sentinel.tar
 COPY --from=sandbox-build /build/apps/sandbox/dist/main.js ./apps/sandbox/dist/main.js
 COPY --chmod=755 deploy/sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint
-# /tmp stays a plain directory: gVisor mounts its own tmpfs there unless the
-# pod mounts a volume at /tmp. Commands get TMPDIR=/workspace/.tmp on the claim.
+# /tmp stays a plain directory: a template may mount the claim's .tmp (which
+# the daemon empties in place, so the mount stays valid) or a disk-backed
+# volume there; otherwise runsc mounts its own memory-backed tmpfs at /tmp.
+# Commands get TMPDIR=/workspace/.tmp on the claim.
 RUN set -eux; \
     if command -v ssh; then exit 1; fi; \
     test "$(id -u sandbox):$(id -g sandbox)" = 1000:1000; \

@@ -59,7 +59,7 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 | `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                            |
 | `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers (below) |
 | `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
-| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands (`/tmp` is memory under gVisor); emptied on every start              |
+| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`) |
 | `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
 | `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
 

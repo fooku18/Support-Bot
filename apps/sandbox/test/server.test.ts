@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -247,6 +249,64 @@ describe('start and stop', () => {
     expect(fs.existsSync(path.join(h.workspace, '.home', '.bashrc'))).toBe(true);
     const previous = h.lines.filter((line) => line.event === 'workspace-prepared');
     expect(previous.map((line) => line.previousStop)).toEqual(['new', 'clean']);
+  });
+
+  // The pod template may mount the claim's `.tmp` at `/tmp`; deleting and
+  // re-creating `.tmp` would leave that mount on a deleted directory.
+  it('empties .tmp in place: same directory, links inside removed but not followed', async () => {
+    const h = harness();
+    const first = await h.start();
+    const tmp = path.join(h.workspace, '.tmp');
+    const outside = path.join(path.dirname(h.workspace), 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept'), 'x');
+    fs.mkdirSync(path.join(tmp, 'nested', 'deeper'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'nested', 'deeper', 'file'), 'x');
+    fs.symlinkSync(outside, path.join(tmp, 'link'));
+    await first.shutdown();
+    const inode = fs.lstatSync(tmp).ino;
+    // A second view of the directory that, like a mount, outlives a rename
+    // of the path: an open descriptor and a process sitting in it.
+    const fd = fs.openSync(tmp, 'r');
+    const resident = spawn('sh', ['-c', 'read _ && echo resident > probe'], {
+      cwd: tmp,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await h.start();
+      expect(fs.lstatSync(tmp).ino).toBe(inode);
+      expect(fs.fstatSync(fd).nlink).toBeGreaterThan(0);
+      expect(fs.readdirSync(tmp)).toEqual([]);
+      expect(fs.readFileSync(path.join(outside, 'kept'), 'utf8')).toBe('x');
+      resident.stdin.end('\n');
+      expect(await once(resident, 'exit')).toEqual([0, null]);
+      expect(fs.readFileSync(path.join(tmp, 'probe'), 'utf8')).toBe('resident\n');
+    } finally {
+      fs.closeSync(fd);
+      resident.kill();
+    }
+  });
+
+  it('replaces a non-directory .tmp without following it', async () => {
+    const h = harness();
+    const first = await h.start();
+    const tmp = path.join(h.workspace, '.tmp');
+    const outside = path.join(path.dirname(h.workspace), 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept'), 'x');
+    await first.shutdown();
+    fs.rmSync(tmp, { recursive: true });
+    fs.symlinkSync(outside, tmp);
+    const second = await h.start();
+    expect(fs.lstatSync(tmp).isDirectory()).toBe(true);
+    expect(fs.readdirSync(tmp)).toEqual([]);
+    expect(fs.readdirSync(outside)).toEqual(['kept']);
+    await second.shutdown();
+    fs.rmSync(tmp, { recursive: true });
+    fs.writeFileSync(tmp, 'a file');
+    await h.start();
+    expect(fs.lstatSync(tmp).isDirectory()).toBe(true);
+    expect(fs.readdirSync(tmp)).toEqual([]);
   });
 
   it('records an unclean stop when the marker is missing', async () => {

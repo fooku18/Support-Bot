@@ -77,8 +77,9 @@ deployment's operator.
   - `/workspace` (emptyDir) and the container's own filesystem are on node
     disk. The kubelet evicts the pod when the emptyDir passes its
     `sizeLimit`.
-  - `/tmp` is an in-memory tmpfs under gVisor and counts against the memory
-    limit, so it must be redirected.
+  - Without a volume there, `/tmp` is an in-memory tmpfs under gVisor and
+    counts against the memory limit, so it must be redirected (`TMPDIR`) or
+    backed by a volume (the claim's `.tmp`, or a disk-backed `emptyDir`).
   - A **generic ephemeral volume** (a per-pod PVC on a balanced persistent
     disk, deleted with the pod) works under gVisor. It appears as a gVisor
     file-proxy mount, not as ext4.
@@ -639,8 +640,10 @@ A Node HTTP server, PID 1 of the sandbox image:
   - the daemon bundle, the sentinel tar (built without Docker) and tini as
     PID 1;
   - `TMPDIR=/workspace/.tmp` on the claim for commands; `/tmp` stays a
-    plain directory, because runsc mounts its own tmpfs there (the first
-    gVisor qualification refused a `/tmp` link); `SANDBOX_RUNC_COMPAT=1` lets it run nested
+    plain directory (the first gVisor qualification refused a `/tmp`
+    link): a template may mount the claim's `.tmp` or a disk-backed volume
+    there, otherwise runsc mounts its own memory-backed tmpfs. The daemon
+    empties `.tmp` in place, so such a mount stays valid; `SANDBOX_RUNC_COMPAT=1` lets it run nested
     containers under runc (contract test, Compose test host).
     Details: [the sandbox docs](../docs/sandbox.md#the-sandbox-image).
 - **Publishing:** `publish-runtime-image.yml` builds and qualifies **both**
@@ -707,8 +710,10 @@ The deployment repo owns the template. Its shape:
   - The per-workspace claim (`pvc.yaml`, 20Gi in the reference deployment)
     is mounted as the volume `workspace` at `/workspace`. It holds the
     working copy, the Docker data root and the commands' `TMPDIR`
-    (`/workspace/.tmp`; a template may mount a small disk-backed `emptyDir`
-    at `/tmp` for tools that hard-code it), and
+    (`/workspace/.tmp`; for tools that hard-code `/tmp`, dockerd and
+    containerd among them, a template may mount the claim's `.tmp` there,
+    which the daemon empties in place, or a small disk-backed `emptyDir`),
+    and
     survives suspend and resume.
   - The template must not use an `ephemeral` volume; the agent refuses it.
   - Ephemeral-storage requests stay small (about 1Gi), for logs and the

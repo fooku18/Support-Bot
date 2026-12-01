@@ -68,12 +68,13 @@ build argument `REVISION`; `unknown` for a local build).
   `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. The system `ffmpeg` converts a
   recording to H.264 MP4.
 - **`/tmp`:** under gVisor a write outside a volume counts against the pod's
-  memory, and runsc mounts its own tmpfs at `/tmp` unless the pod mounts a
-  volume there, so `/tmp` stays a plain directory in the image. Commands get
-  `TMPDIR=/workspace/.tmp` on the claim, which the daemon empties and hands
-  to uid 1000 on every start. Tools that hard-code `/tmp` write to memory; a
-  template may mount a small disk-backed `emptyDir` at `/tmp` to avoid
-  that.
+  memory. `/tmp` stays a plain directory in the image: a template may mount
+  the claim's `.tmp` (a `subPath` mount) or a disk-backed volume there;
+  otherwise runsc mounts its own memory-backed tmpfs at `/tmp`, and tools
+  that hard-code `/tmp` (dockerd and containerd among them) write to memory.
+  Commands get `TMPDIR=/workspace/.tmp` on the claim, which the daemon
+  empties in place (it removes the entries, never the directory, so a mount
+  of it stays valid) and hands to uid 1000 on every start.
 - **Sentinel:** `/usr/local/share/sandbox/sentinel.tar`, a static C program
   ([`deploy/sandbox/sentinel.c`](../deploy/sandbox/sentinel.c)) packed as a
   `docker save` archive without Docker

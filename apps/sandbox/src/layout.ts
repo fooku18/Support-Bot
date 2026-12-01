@@ -73,22 +73,32 @@ export type PreviousStop = 'new' | 'clean' | 'unclean';
 /**
  * A real directory at `dir` (a link or file there is replaced; the daemon
  * never writes through a link a command planted), optionally emptied.
+ * Emptying removes the entries but keeps the directory itself: a mount of
+ * it (the pod template may mount the claim's `.tmp` at `/tmp`) would
+ * otherwise point at a deleted directory.
  */
 export function realDirectory(dir: string, runAs: RunAs, options: { empty?: boolean } = {}): void {
   let stat = lstatIfPresent(dir);
-  if (stat !== null && (!stat.isDirectory() || options.empty === true)) {
+  if (stat !== null && !stat.isDirectory()) {
     fs.rmSync(dir, { recursive: true, force: true });
     stat = null;
   }
   if (stat === null) fs.mkdirSync(dir, { mode: 0o755 });
+  else if (options.empty === true) {
+    // rmSync removes a link, never what it points to.
+    for (const name of fs.readdirSync(dir)) {
+      fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    }
+  }
   ownPath(dir, runAs);
 }
 
 /**
  * The start sequence's file system part: the daemon's state directory, the
- * command account's home, an empty `.tmp` (`/tmp` is memory under gVisor) and
- * the git dependency directory. Removes the clean-stop marker and says
- * whether it was there.
+ * command account's home, an empty `.tmp` (emptied in place, so a template
+ * that mounts it at `/tmp` keeps a valid mount; without such a mount, runsc
+ * gives `/tmp` its own memory-backed tmpfs) and the git dependency
+ * directory. Removes the clean-stop marker and says whether it was there.
  */
 export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
   fs.mkdirSync(layout.root, { recursive: true });
