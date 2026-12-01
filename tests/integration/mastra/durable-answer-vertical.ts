@@ -1737,6 +1737,36 @@ try {
         }
       },
     );
+    await check('follow-up-reuses-only-the-requester-action-token', async () => {
+      const input = makeInput('TOKEN_BASE', '1794740054.100054', 'token-reuse');
+      const initial = await service.start({ ...input, actionToken: 'synthetic-thread-token' });
+      await service.result(initial.runId, 'UOWNER', initial.owner);
+      await adapter.deliver(wireArgs(initial));
+      assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
+      const reply = (suffix: string, userId: string) => ({
+        ...input,
+        userId,
+        eventId: input.eventId + '-' + suffix,
+        messageTs: baseTs + '.1000' + (suffix === 'own' ? '56' : '57'),
+        text: 'MORE',
+        canonicalText: 'MORE',
+      });
+      const own = await service.followup(reply('own', 'UOWNER'), initial.owner);
+      await service.result(own.runId, 'UOWNER', own.owner);
+      await adapter.deliver(wireArgs(own));
+      assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
+      const participant = await service.followup(reply('participant', 'UOTHER'), own.owner, true);
+      await service.result(participant.runId, 'UOTHER', participant.owner);
+      await adapter.deliver({ ...wireArgs(participant), actor: 'UOTHER' });
+      assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
+      const other = await service.start({
+        ...makeInput('OTHER_THREAD', '1794740055.100055', 'token-other-thread'),
+      });
+      await service.result(other.runId, 'UOWNER', other.owner);
+      await adapter.deliver(wireArgs(other));
+      assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
+      return { reusedInThread: true, otherParticipant: 'none', otherThread: 'none' };
+    });
     // Ported from the retained admin-channel-disable and admin-revocation
     // live scenarios.
     await check('disabled-channel-refuses-start-without-inference', async () => {

@@ -84,7 +84,7 @@ export const SLACK_ERROR_TEXT: Record<SlackErrorCategory, string> = {
   forbidden_scope:
     'Slack refused the lookup: the bot token lacks the needed scope (users:read / users:read.email).',
   action_token_invalid:
-    'Slack message search is no longer available for this turn; ask again in a new message.',
+    'Slack rejected the search permission of this request (it expired). Tell the user to mention the bot again in a new message to search Slack.',
   not_found: 'No Slack user matches in this workspace.',
   rate_limit: 'Slack rate limit reached; do not retry now.',
   timeout: 'The Slack request timed out.',

@@ -312,7 +312,10 @@ it('asks the agent to start a new thread with the newThread flag and surfaces it
   expect(String(url)).toBe('http://native.internal/agents/start');
   expect(JSON.parse(String(init?.body))).toMatchObject({ newThread: true });
 });
-it('keeps the action token of an unmentioned reply out of the request', () => {
+it('forwards the action token of an unmentioned reply as a follow-up', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ runId: 'run', owner: 'owner' }));
   const reply = nativeThreadReply(
     {
       type: 'message',
@@ -325,6 +328,12 @@ it('keeps the action token of an unmentioned reply out of the request', () => {
     },
     identity,
   );
-  expect(reply).not.toBeNull();
-  expect(reply?.action_token).toBeUndefined();
+  expect(reply?.action_token).toBe('scoped-never-retain');
+  await adapter().mention(reply!, 'EV2', 'owner');
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe('http://native.internal/agents/followup');
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    actionToken: 'scoped-never-retain',
+    expectedOwner: 'owner',
+  });
 });
