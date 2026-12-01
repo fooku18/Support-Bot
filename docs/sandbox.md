@@ -304,7 +304,10 @@ is uploaded from the mirror, which removes transferable files the mirror
 doesn't have and keeps git-ignored ones (`.env`, `node_modules`). A new
 claim in place of a lost one gets every checkout from the mirror, and the
 next tool result says what was lost: git-ignored setup files, the Docker
-state and the git dependencies a run provided. A resume, a Docker state
+state and the git dependencies a run provided. That notice is kept in
+`workspaces/<id>/sandbox-session.json` with the new claim's UID until a tool
+result carries it, so an agent restart in between doesn't lose it, even when
+the new pod reports no Docker reset. A resume, a Docker state
 reset and an old data root that could not be deleted are reported the same
 way. A pod's Docker notice counts as delivered once a tool result has
 carried it (`workspaces/<id>/sandbox-session.json` records the pod UID):

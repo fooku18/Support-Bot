@@ -8,7 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  claimLossDelivered,
   composeOverrideRecorded,
+  pendingClaimLoss,
+  recordClaimLoss,
   readRunStoreState,
   recordComposeOverride,
   updateRunStoreState,
@@ -70,5 +73,20 @@ describe('the Compose overrides compose_up wrote', () => {
     expect(() => recordComposeOverride(p, 'app/docker-compose.support-agent.yml')).toThrow(
       /can't be read/,
     );
+  });
+});
+
+describe('a lost sandbox’s notice owed to the model', () => {
+  it('is owed for the claim that replaced the lost one until it is delivered for that claim', () => {
+    const p = paths();
+    expect(pendingClaimLoss(p, 'claim-2')).toBeNull();
+    recordClaimLoss(p, { claimUid: 'claim-2', cause: 'claimLost' });
+    expect(pendingClaimLoss(p, 'claim-2')).toBe('claimLost');
+    expect(pendingClaimLoss(p, 'claim-3')).toBeNull();
+    // Delivered for another claim: still owed.
+    claimLossDelivered(p, 'claim-3');
+    expect(pendingClaimLoss(p, 'claim-2')).toBe('claimLost');
+    claimLossDelivered(p, 'claim-2');
+    expect(pendingClaimLoss(p, 'claim-2')).toBeNull();
   });
 });

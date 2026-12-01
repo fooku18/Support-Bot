@@ -58,8 +58,11 @@ import {
 } from './daemon-client.js';
 import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
 import {
+  claimLossDelivered,
   dockerNoticeDelivered,
+  pendingClaimLoss,
   readRunStoreState,
+  recordClaimLoss,
   recordDockerNotice,
   updateRunStoreState,
 } from './session-state.js';
@@ -142,10 +145,14 @@ function formatBytes(bytes: number): string {
   return `${bytes} bytes`;
 }
 
-/** A notice for the next tool result; `podUid` marks the Docker notice of that pod. */
+/**
+ * A notice for the next tool result; `podUid` marks the Docker notice of that
+ * pod, `lossClaimUid` the loss notice owed for that claim.
+ */
 interface Notice {
   text: string;
   podUid?: string;
+  lossClaimUid?: string | null;
 }
 
 /**
@@ -161,11 +168,14 @@ function startNotices(
   dockerDelivered: boolean,
 ): Notice[] {
   const notices: Notice[] = [];
-  const docker = (text: string) =>
-    notices.push(handle.podUid === null ? { text } : { text, podUid: handle.podUid });
+  const docker = (text: string, extra: Partial<Notice> = {}) =>
+    notices.push(
+      handle.podUid === null ? { text, ...extra } : { text, podUid: handle.podUid, ...extra },
+    );
   if (lost !== null)
     docker(
       `This is a new sandbox: the previous one is gone (${lost}), and its checkouts were restored from the mirror. Gone with it: git-ignored setup files (such as .env files, node_modules and build output), the Docker state (images, containers, volumes and build cache) and the provided git dependencies (/workspace/.git-deps; run provide_git_dependency again). Run the repositories' setup again.`,
+      { lossClaimUid: handle.claimUid },
     );
   else if (handle.resumed)
     notices.push({
@@ -280,6 +290,9 @@ export class SandboxSession {
     const taken = this.notices.splice(0);
     const delivered = taken.findLast((notice) => notice.podUid !== undefined)?.podUid;
     if (delivered !== undefined) recordDockerNotice(this.options.paths, delivered);
+    for (const notice of taken)
+      if (notice.lossClaimUid !== undefined)
+        claimLossDelivered(this.options.paths, notice.lossClaimUid);
     return taken.map((notice) => notice.text);
   }
 
@@ -481,6 +494,11 @@ export class SandboxSession {
     if (handle.loss !== null) lost = handle.loss.dataLost ? handle.loss.cause : null;
     else if (previous.claimUid !== null && handle.claimUid !== previous.claimUid)
       lost = 'it was closed or its volume was lost';
+    // Kept until a tool result carries it: claim.json names the new claim below, and the
+    // provider reports a loss once, so after an agent restart only this record knows of it.
+    if (lost !== null)
+      recordClaimLoss(this.options.paths, { claimUid: handle.claimUid, cause: lost });
+    else lost = pendingClaimLoss(this.options.paths, handle.claimUid);
     // The git dependencies' records stay (`git-dependencies.ts`): files built from them may
     // live on in the mirror, which the new claim gets back.
     const restored: string[] = [];

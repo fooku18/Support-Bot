@@ -10,6 +10,10 @@
  * - The pod UID whose Docker notice (state reset, volumes lost, a leftover
  *   aside root, the agent's own reset) a tool result has carried: a run that
  *   adopts the same pod reports it unless that delivery was recorded.
+ * - A lost sandbox's notice not yet delivered, with the new claim's UID:
+ *   the provider reports a loss once, and `mirror/claim.json` names the new
+ *   claim right after, so an agent restart before a tool result carried it
+ *   would otherwise lose it (a clean new pod reports no Docker reset).
  *
  * - The Compose override files `compose_up` wrote (`<slug>/<path>`): it
  *   replaces an existing file of that name only when it is one of these and
@@ -44,6 +48,16 @@ interface SessionState {
   dockerNoticePodUid: string | null;
   /** The override files compose_up wrote, `<slug>/<path>`. */
   composeOverrides?: string[];
+  /** The loss a tool result still owes the model, against the claim that replaced it. */
+  claimLoss?: ClaimLoss | null;
+}
+
+/** A lost sandbox's notice owed to the model. */
+export interface ClaimLoss {
+  /** The claim that replaced the lost one (null for a provider without claims). */
+  claimUid: string | null;
+  /** Why the previous sandbox is gone. */
+  cause: string;
 }
 
 const emptyState = (): SessionState => ({
@@ -74,6 +88,13 @@ function read(paths: WorkspacePaths): SessionState | null {
         parsed.composeOverrides === undefined ||
         (Array.isArray(parsed.composeOverrides) &&
           parsed.composeOverrides.every((entry) => typeof entry === 'string'))
+      ) ||
+      !(
+        parsed.claimLoss === undefined ||
+        parsed.claimLoss === null ||
+        (typeof parsed.claimLoss === 'object' &&
+          typeof parsed.claimLoss.cause === 'string' &&
+          (parsed.claimLoss.claimUid === null || typeof parsed.claimLoss.claimUid === 'string'))
       )
     )
       return null;
@@ -135,6 +156,29 @@ export function dockerNoticeDelivered(paths: WorkspacePaths, podUid: string): bo
 export function recordDockerNotice(paths: WorkspacePaths, podUid: string | null): void {
   const state = read(paths);
   if (state !== null) write(paths, { ...state, dockerNoticePodUid: podUid });
+}
+
+/**
+ * Records a loss the next tool result must report, before the new claim is
+ * taken as the mirror's (a later loss replaces it). An unreadable file is
+ * left as it is: the notice then lives in the session only, as without this.
+ */
+export function recordClaimLoss(paths: WorkspacePaths, loss: ClaimLoss): void {
+  const state = read(paths);
+  if (state !== null) write(paths, { ...state, claimLoss: loss });
+}
+
+/** The cause of a loss still owed for this claim; null when none. */
+export function pendingClaimLoss(paths: WorkspacePaths, claimUid: string | null): string | null {
+  const loss = read(paths)?.claimLoss;
+  return loss && loss.claimUid === claimUid ? loss.cause : null;
+}
+
+/** A tool result carried the loss notice of this claim. */
+export function claimLossDelivered(paths: WorkspacePaths, claimUid: string | null): void {
+  const state = read(paths);
+  if (state?.claimLoss && state.claimLoss.claimUid === claimUid)
+    write(paths, { ...state, claimLoss: null });
 }
 
 /**

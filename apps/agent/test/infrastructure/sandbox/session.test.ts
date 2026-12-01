@@ -286,7 +286,7 @@ describe('the sandbox session', () => {
     ]);
   });
 
-  it('reports a Docker reset to the run that adopts the pod until a tool result carried it, also after an agent restart', async () => {
+  it('reports a Docker reset or a lost claim to the run that adopts the pod until a tool result carried it, also after an agent restart', async () => {
     const f = await sessionFixture();
     await f.session().clone(PROJECT);
     const digest = (await f.client().workspace()).checkouts[SLUG]?.digest ?? null;
@@ -324,6 +324,28 @@ describe('the sandbox session', () => {
       reset,
       leftover,
     ]);
+
+    // A replaced claim whose clean new pod reports no Docker reset: the loss is the only notice.
+    f.provider.loseClaim(WORKSPACE_ID, { cause: 'claimLost', dataLost: true });
+    await f.replaceClaim();
+    f.provider.daemon = {
+      ...f.provider.daemon,
+      workspace: { ...SETTLED, dockerStateReset: false, volumesReset: false, dockerReset: null },
+    };
+    // The run that met the new claim restarts before a tool result carried the loss.
+    await f.session().ensure();
+    const afterRestart = f.session();
+    await afterRestart.ensure();
+    const loss = afterRestart.takeNotices();
+    expect(loss).toEqual([
+      expect.stringMatching(/^This is a new sandbox: the previous one is gone \(claimLost\)/),
+    ]);
+    for (const lost of ['git-ignored setup files', 'the Docker state', 'provided git dependencies'])
+      expect(loss[0]).toContain(lost);
+    // Exactly once.
+    const later = f.session();
+    await later.ensure();
+    expect(later.takeNotices()).toEqual([]);
   });
 
   it('refuses a dedicated sandbox holding a checkout without a record; the static sandbox, shared by every thread, is not checked', async () => {
