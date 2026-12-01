@@ -26,6 +26,9 @@
  * - Decision 89: a failing command whose own output shows the content-store
  *   signature makes the next step check Docker's store first, and a check
  *   that names a reason a reset repairs resets it, at most once per run.
+ *   Both are kept against the durable run ID (`session-state.ts`), so a
+ *   question's resume or an agent restart neither forgets a pending check
+ *   nor allows a second reset.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +53,7 @@ import {
   type WorkspaceReport,
 } from './daemon-client.js';
 import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
+import { readRunStoreState, updateRunStoreState } from './session-state.js';
 import {
   SandboxError,
   type SandboxHandle,
@@ -75,6 +79,11 @@ export class SandboxSessionError extends Error {
 
 export interface SandboxSessionOptions {
   workspaceId: string;
+  /**
+   * The durable run ID: a question's resume builds a new session for the
+   * same run, which keeps decision 89's state (`session-state.ts`).
+   */
+  runId: string;
   /** The thread workspace `workspaces/<id>`: the mirror and its records. */
   paths: WorkspacePaths;
   provider: SandboxProvider;
@@ -183,10 +192,6 @@ export class SandboxSession {
   private held: SandboxLease | null = null;
   private released = false;
   private notices: string[] = [];
-  /** A failing command showed the content-store signature: check before the next step. */
-  private storeCheckPending = false;
-  /** The run's one Docker data-root reset happened (decision 89: at most once per run). */
-  private dockerResetDone = false;
 
   constructor(private readonly options: SandboxSessionOptions) {
     this.checkouts = new CheckoutManager({
@@ -301,19 +306,28 @@ export class SandboxSession {
 
   /** A failed command's own output showed the signature (scanned by the caller, e.g. page by page). */
   reportContentStoreSignature(): void {
-    if (this.dockerResetDone) {
+    if (this.storeState().resetDone) {
       this.notices.push(
         "The failed command's output again shows a broken Docker content store, but Docker's store was already reset in this run (at most once per run). Report the failure instead of resetting again.",
       );
       return;
     }
-    this.storeCheckPending = true;
+    this.updateStoreState({ checkPending: true });
+  }
+
+  /** Decision 89's state of this run, kept against its durable run ID. */
+  private storeState() {
+    return readRunStoreState(this.options.paths, this.options.runId);
+  }
+
+  private updateStoreState(change: Parameters<typeof updateRunStoreState>[2]): void {
+    updateRunStoreState(this.options.paths, this.options.runId, change);
   }
 
   private async readyLocked(): Promise<DaemonClient> {
     const client = await this.startedLocked();
-    if (!this.storeCheckPending) return client;
-    this.storeCheckPending = false;
+    if (!this.storeState().checkPending) return client;
+    this.updateStoreState({ checkPending: false });
     await this.checkStoreLocked(client);
     return client;
   }
@@ -354,7 +368,8 @@ export class SandboxSession {
       );
       return;
     }
-    this.dockerResetDone = true;
+    // Recorded before the reset starts: a crash during it still used the run's one reset.
+    this.updateStoreState({ resetDone: true });
     this.options.log.warn(
       `sandbox docker store reset workspace=${this.options.workspaceId.slice(0, 16)} reason=${reason}`,
     );

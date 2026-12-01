@@ -285,6 +285,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   const sessionFor = (provider: SandboxProvider) =>
     (session ??= new SandboxSession({
       workspaceId: context.workspaceId,
+      runId: context.runId,
       paths,
       provider,
       checkouts: cloneOptions,

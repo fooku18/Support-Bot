@@ -1,0 +1,99 @@
+/**
+ * What a thread's sandbox sessions keep beyond one session object
+ * (`workspaces/<id>/sandbox-session.json`): a question's resume builds a new
+ * session for the same run, and an agent restart starts from nothing.
+ *
+ * Decision 89 per durable run ID: a store check the next step owes, and
+ * whether the run's one Docker reset has happened. A run that resets, asks
+ * the user and resumes never resets a second time, and a pending check
+ * survives the question.
+ *
+ * Written whole and atomically (temporary file, fsync, rename). A file that
+ * exists but can't be read counts as the safe answer: the run's reset is
+ * used up.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { WorkspacePaths } from '../storage/workspace-paths.js';
+
+const STATE_VERSION = 1;
+/** Run entries kept, the last changed: one run at a time per thread, so a few suffice. */
+const MAX_RUNS = 32;
+
+/** Decision 89's state of one run. */
+export interface RunStoreState {
+  /** A failing command showed the content-store signature: the next step checks first. */
+  checkPending: boolean;
+  /** The run's one Docker data-root reset has started (at most once per run). */
+  resetDone: boolean;
+}
+
+interface SessionState {
+  version: typeof STATE_VERSION;
+  runs: Record<string, RunStoreState & { atMs: number }>;
+}
+
+const emptyState = (): SessionState => ({
+  version: STATE_VERSION,
+  runs: {},
+});
+
+const stateFile = (paths: WorkspacePaths) => path.join(paths.root, 'sandbox-session.json');
+
+/** The stored state; null when the file exists but can't be read. */
+function read(paths: WorkspacePaths): SessionState | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(stateFile(paths), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyState();
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<SessionState>;
+    if (parsed.version !== STATE_VERSION || parsed.runs === null || typeof parsed.runs !== 'object')
+      return null;
+    return parsed as SessionState;
+  } catch {
+    return null;
+  }
+}
+
+function write(paths: WorkspacePaths, state: SessionState): void {
+  const file = stateFile(paths);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.writing`;
+  const fd = fs.openSync(temp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(state));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(temp, file);
+}
+
+/** Decision 89's state of `runId`; an unreadable file means its reset is used up. */
+export function readRunStoreState(paths: WorkspacePaths, runId: string): RunStoreState {
+  const state = read(paths);
+  if (state === null) return { checkPending: false, resetDone: true };
+  const run = state.runs[runId];
+  return { checkPending: run?.checkPending === true, resetDone: run?.resetDone === true };
+}
+
+/** Changes decision 89's state of `runId`, keeping the runs changed last. */
+export function updateRunStoreState(
+  paths: WorkspacePaths,
+  runId: string,
+  change: Partial<RunStoreState>,
+): void {
+  const stored = read(paths);
+  const state = stored ?? emptyState();
+  // An unreadable file lost the run's own state too: keep its reset used up.
+  const current = state.runs[runId] ?? { checkPending: false, resetDone: stored === null, atMs: 0 };
+  // Re-inserted last: the entries stay in the order of their last change.
+  delete state.runs[runId];
+  state.runs[runId] = { ...current, ...change, atMs: Date.now() };
+  state.runs = Object.fromEntries(Object.entries(state.runs).slice(-MAX_RUNS));
+  write(paths, state);
+}

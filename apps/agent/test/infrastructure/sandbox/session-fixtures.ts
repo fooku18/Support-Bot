@@ -71,9 +71,12 @@ export async function sessionFixture(
     ...createStageLogger('sandbox-session-test'),
     warn: (m: string) => warnings.push(m),
   };
+  let sessions = 0;
+  /** A new run's session (its own run ID). */
   const session = (signal?: AbortSignal) =>
     new SandboxSession({
       workspaceId: WORKSPACE_ID,
+      runId: `run-${++sessions}`,
       paths,
       provider,
       checkouts: {

@@ -362,19 +362,26 @@ channel's current GitLab access.
 lost sandbox (what was lost), a Docker reset. The status line shows
 "Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.
 
-**A broken Docker store** (decision 89). When `exec`, `verify`,
-`compose_up` or a background process (as `process_logs` reads it) fails and
-its own output contains the content-store signature (`content digest … not
-found`, `parent snapshot … not found`, `failed to get reader from content
-store`), the agent checks the store (`POST /v1/docker/check`) before the next
-sandbox step. A check that fails with `store-suspect` or `image:<id>` leads
-to one `POST /v1/docker/reset` per run; the tool result then says that
-images, containers and build cache are gone (named volumes kept unless the
-report says otherwise) and setup must run again. A passing check, a second
+**A broken Docker store** (decision 89). When `exec`, `verify`, `compose_up`
+or a background process (as `process_logs` reads it) fails and its own
+output contains the content-store signature (`content digest … not found`,
+`parent snapshot … not found`, `failed to get reader from content store`),
+the agent checks the store (`POST /v1/docker/check`) before the next sandbox
+step. Only the process's non-zero exit and its raw output count: not the
+result text around it (the command, the mirror's diagnostics), and a check
+that exits 0 but whose changes were too large to mirror is no failed command
+here. `process_logs` reads a finished process's output to its end before it
+decides, and scans it page by page. A check that fails with `store-suspect`
+or `image:<id>` leads to one `POST /v1/docker/reset` per run, counted
+against the run's ID in `workspaces/<id>/sandbox-session.json` together with
+a pending check, so neither a question's resume nor an agent restart allows
+a second reset or forgets the check; the tool result then says that images,
+containers and build cache are gone (named volumes kept unless the report
+says otherwise) and setup must run again. A passing check, a second
 signature in the run, and a check that fails with `ENOSPC` or `mount` (which
-a reset doesn't repair) are only reported. The daemon's
-`dockerStoreSuspect` alone never triggers anything. A failed reset ends the
-daemon (`docker-reset-failed`); that step fails, and the next one resumes the
+a reset doesn't repair) are only reported. The daemon's `dockerStoreSuspect`
+alone never triggers anything. A failed reset ends the daemon
+(`docker-reset-failed`); that step fails, and the next one resumes the
 sandbox on its volume.
 
 **Compose override.** `compose_up` reads the compose file (default: the

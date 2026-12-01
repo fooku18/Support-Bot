@@ -792,6 +792,39 @@ describe('a broken Docker store (decision 89)', () => {
     expect(resets(t)).toBe(0);
   });
 
+  it('a question and its resume between two qualifying failures: still one reset per run', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    await t.text('exec', { command: 'true' });
+    expect(resets(t)).toBe(1);
+    // The run asks the user and is suspended meanwhile, and the store breaks again;
+    // the answer resumes the same run (run-2) with a new binding and session.
+    await t.nextRun({ runId: 'run-2' });
+    await t.suspend(() => t.harness().damage((engine) => engine.images.push(BROKEN)));
+    expect(await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` })).toMatch(
+      /already reset in this run/,
+    );
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    // Another run of the thread has its own reset.
+    await t.nextRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    await t.text('exec', { command: 'true' });
+    expect(resets(t)).toBe(2);
+  });
+
+  it('a pending store check survives a question and its resume', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    expect(checks(t)).toBe(0);
+    await t.nextRun({ runId: 'run-2' });
+    const next = await t.text('exec', { command: 'echo next' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    expect(next).toMatch(/^Docker's content store was broken/);
+  });
+
   it('exit 0 with the signature and a change set too large to mirror: no check, no reset', async () => {
     const t = await confirmedRun();
     // The check fails (its changes were not mirrored), but its process exited 0.
