@@ -373,8 +373,10 @@ recorded origin: the checkouts in `checkouts.json` and the dependencies in
 be readable with its current access as the same project ID and canonical
 path. Any that fails, a dependency as much as a checkout, refuses the whole
 workspace: the agent can't take a repository back out of the sandbox, so
-the user starts a new thread. A lost sandbox drops its dependency records
-with it.
+the user starts a new thread. A dependency's record lasts as long as the
+workspace: a lost sandbox takes the repository in `/workspace/.git-deps` with
+it, but what a build made from it can live on in a checkout, and so in the
+mirror the next claim gets back.
 
 **Tool results** start with what changed since the last step: a resume, a
 lost sandbox (what was lost), a Docker reset. The status line shows
@@ -427,7 +429,8 @@ agent's trusted Git transport, packs it as a `git bundle` and uploads it
 repository's `.git` URLs to the local copy; every other repository on the
 host, including `<path>-client.git`, is still cloned over the network through
 the proxy. No credential reaches the sandbox. The dependency's origin is
-recorded in `workspaces/<id>/git-deps.json` before the upload.
+recorded in `workspaces/<id>/git-deps.json` before the upload, and before
+the call's acquire, which may find a replaced claim; no claim loss removes it.
 
 ## `admin-cli sandbox-check`
 

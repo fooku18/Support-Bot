@@ -14,6 +14,7 @@ import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
+import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import {
   planSha256,
@@ -41,6 +42,7 @@ type Executable = { execute(args: unknown, context: unknown): Promise<unknown> }
 const GITLAB_TOKEN = 'glpat-synthetic-credential-0123456789';
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cleanupHarnesses();
   cleanupSessionFixtures();
 });
@@ -800,17 +802,78 @@ describe('the trusted origin of a thread’s checkouts and git dependencies', ()
     error: '404 Project Not Found',
   });
 
+  /** The dependency records as each daemon upload of a dependency found them, at its start. */
+  function recordsAtUpload(t: Awaited<ReturnType<typeof toolsFixture>>) {
+    const seen: unknown[] = [];
+    const upload = DaemonClient.prototype.provideGitDependency;
+    vi.spyOn(DaemonClient.prototype, 'provideGitDependency').mockImplementation(function (
+      this: DaemonClient,
+      ...args: Parameters<DaemonClient['provideGitDependency']>
+    ) {
+      seen.push(readGitDependencies(t.paths));
+      return upload.apply(this, args);
+    });
+    return seen;
+  }
+
   it('records each provided dependency’s host, project ID and path before the upload', async () => {
     const t = await toolsFixture({ projects: [API] });
     t.confirm();
     await t.nextRun();
+    const seen = recordsAtUpload(t);
     await t.text('provide_git_dependency', { project: 'group/api' });
+    // There before the daemon is asked to take the bundle.
+    expect(seen).toEqual([
+      [
+        {
+          host: '127.0.0.1',
+          projectId: 90,
+          project: 'group/api',
+          providedAtMs: expect.any(Number),
+        },
+      ],
+    ]);
     expect(
       JSON.parse(fs.readFileSync(path.join(t.paths.root, 'git-deps.json'), 'utf8')),
     ).toMatchObject({
       version: 1,
       dependencies: [{ host: '127.0.0.1', projectId: 90, project: 'group/api' }],
     });
+  });
+
+  it('a claim replaced during the very provide_git_dependency call keeps the provenance: a later run without access to the dependency is refused', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    // Between runs the claim is lost; this run's first tool is the dependency.
+    await t.nextRun();
+    t.provider.loseClaim(WORKSPACE_ID, { cause: 'claimLost', dataLost: true });
+    await t.replaceClaim();
+    const seen = recordsAtUpload(t);
+    const provided = await t.text('provide_git_dependency', { project: 'group/api' });
+    // Its acquire found the replaced claim, and the upload still went to the new one.
+    expect(provided).toMatch(/^This is a new sandbox: the previous one is gone \(claimLost\)/);
+    expect(provided).toMatch(/Provided group\/api \(main at [0-9a-f]{12}\)/);
+    expect(seen).toEqual([[expect.objectContaining({ projectId: 90, project: 'group/api' })]]);
+    expect(readGitDependencies(t.paths)).toMatchObject([{ projectId: 90, project: 'group/api' }]);
+    // The next run's access still reads the application, but no longer the dependency.
+    await t.nextRun({
+      gitlab: async (operation) =>
+        operation.kind === 'get_project' &&
+        String((operation as { project?: unknown }).project) === '90'
+          ? notFound(operation)
+          : t.gitlab(operation),
+    });
+    const before = t.acquires();
+    for (const [name, args] of [
+      ['exec', { command: 'ls /workspace/.git-deps' }],
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(
+        /group\/api \(provided as a git dependency in this thread earlier\) is not readable with this channel's current GitLab access/,
+      );
+    expect(t.acquires()).toBe(before);
   });
 
   it('a dependency the current access no longer reads refuses the workspace before anything is exposed', async () => {

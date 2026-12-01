@@ -195,8 +195,8 @@ describe('the sandbox session', () => {
     await f.replaceClaim();
     const next = f.session();
     await next.ensure();
-    // Gone with it: nothing of it is left to re-authorize.
-    expect(readGitDependencies(f.paths)).toEqual([]);
+    // Its repositories are gone, but their provenance stays: files built from them may not be.
+    expect(readGitDependencies(f.paths)).toMatchObject([{ projectId: 90, project: 'group/api' }]);
     expect(f.uploads()).toBe(2);
     expect(files(f.sandboxDir())).toEqual({ ...FILES, 'README.md': 'accepted\n' });
     const notices = next.takeNotices();

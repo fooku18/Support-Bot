@@ -2,11 +2,15 @@
  * The git dependencies a thread's sandbox was given (`provide_git_dependency`,
  * decision 68), recorded in `workspaces/<id>/git-deps.json` before each
  * upload: the trusted origin (GitLab host, project ID, canonical path) of
- * every repository whose full history `/workspace/.git-deps` may hold, so
- * each run re-authorizes them with its current GitLab access, like its
- * checkouts, before it exposes the workspace. A record that outlived a failed
- * upload only costs a re-check; a lost sandbox (its dependencies gone with
- * it) drops them all.
+ * every repository whose history the workspace may hold, so each run
+ * re-authorizes them with its current GitLab access, like its checkouts,
+ * before it exposes the workspace.
+ *
+ * The provenance lasts as long as the workspace. A lost sandbox takes the
+ * bare repositories in `/workspace/.git-deps` with it, but what a build made
+ * from them (generated code, vendored files) can live on in a checkout and
+ * so in the mirror, which the next claim gets back; so no claim loss drops a
+ * record. A record that outlived a failed upload only costs a re-check.
  *
  * Fails closed like the checkout records: a file that exists but can't be
  * read throws instead of answering "no dependencies".
@@ -80,9 +84,4 @@ export function recordGitDependency(paths: WorkspacePaths, record: GitDependency
     (entry) => entry.host !== record.host || entry.projectId !== record.projectId,
   );
   write(paths, [...others, record]);
-}
-
-/** The sandbox's dependencies are gone (a lost sandbox): nothing is left to re-authorize. */
-export function clearGitDependencies(paths: WorkspacePaths): void {
-  fs.rmSync(stateFile(paths), { force: true });
 }

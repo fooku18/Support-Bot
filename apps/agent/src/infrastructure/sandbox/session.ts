@@ -43,7 +43,6 @@ import {
   type CommandOutcome,
   type VerificationReplacement,
 } from '../../domain/publication/checkouts.js';
-import { clearGitDependencies } from '../../domain/sandbox/git-dependencies.js';
 import { CheckoutMirror, MirrorRefusal } from '../../domain/sandbox/mirror.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from '../storage/workspace-paths.js';
@@ -468,8 +467,8 @@ export class SandboxSession {
     if (handle.loss !== null) lost = handle.loss.dataLost ? handle.loss.cause : null;
     else if (previous.claimUid !== null && handle.claimUid !== previous.claimUid)
       lost = 'it was closed or its volume was lost';
-    // Its git dependencies are gone with it: nothing is left to re-authorize.
-    if (lost !== null) clearGitDependencies(this.options.paths);
+    // The git dependencies' records stay (`git-dependencies.ts`): files built from them may
+    // live on in the mirror, which the new claim gets back.
     const restored: string[] = [];
     try {
       for (const record of records) {

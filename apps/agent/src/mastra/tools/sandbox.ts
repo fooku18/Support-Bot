@@ -1129,7 +1129,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             branch,
             context.transportUrl,
           );
-          // Recorded before the sandbox can hold it, so every later run re-checks it.
+          // Recorded before the sandbox can hold it (before the acquire, which may find a
+          // replaced claim), and kept for the workspace's lifetime: every later run re-checks it.
           recordGitDependency(paths, {
             host: identity.host,
             projectId: identity.projectId,
