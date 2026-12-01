@@ -2,6 +2,7 @@ import { createDurableAgent } from '@mastra/core/agent/durable';
 import { Agent, type ToolsInput } from '@mastra/core/agent';
 import type { AnyWorkspace } from '@mastra/core/workspace';
 import { ToolSearchProcessor } from '@mastra/core/processors';
+import { chartTool } from '../tools/chart.js';
 import { nativeAgentConfiguration, type NativeAgentConfiguration } from './shared.js';
 
 export const NATIVE_AGENT_ID = 'coding';
@@ -34,7 +35,7 @@ export function createNativeAgent(
       tools: { ...options.coding?.tools, ...common.tools },
       inputProcessors: [
         new ToolSearchProcessor({
-          tools: { ...options.tools, ...options.codeMode },
+          tools: { ...options.tools, ...options.codeMode, chart: chartTool },
           storage: 'context',
           search: { topK: 3, autoLoad: true },
           filter: async () => {

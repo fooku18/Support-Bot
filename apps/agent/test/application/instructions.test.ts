@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { nativeInstructions } from '../../src/application/instructions.js';
-import { CHART_INSTRUCTIONS } from '../../src/domain/delivery/slack-charts.js';
 
 const staging = { maxSteps: 12, timeoutMs: 120000 };
 const text = nativeInstructions(staging);
@@ -41,12 +40,13 @@ describe('built-in instructions', () => {
     );
   });
 
-  it('keeps the chart contract', () => {
-    expect(text).toContain(CHART_INSTRUCTIONS);
+  it('points at the chart tool instead of carrying the chart format', () => {
+    expect(text).toContain('load the chart tool');
+    expect(text).not.toContain('"categories"');
   });
 
   it('stays compact because it is sent on every step', () => {
-    expect(nativeInstructions(staging, { explore: true }).length).toBeLessThanOrEqual(6000);
+    expect(nativeInstructions(staging, { explore: true }).length).toBeLessThanOrEqual(5000);
   });
 });
 
