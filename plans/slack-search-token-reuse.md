@@ -59,10 +59,26 @@ their newest token, and measures how long Slack accepts one.
 
 ## Verification
 
-- Deterministic: pending.
-- Live: pending. The local harness sender's mentions carry no
-  `action_token`, so only a person's mention on the productive app can show
-  reuse and the token lifetime (see the open items).
+- Deterministic, branch `feat/slack-search-token-reuse` at `302e76f` (on `main`
+  `d6618d0`), Windows 11 with T1 to T3 in a Linux container
+  (`node:26.13.1-bookworm`):
+  - T0: pass.
+  - T1: pass except `coding-config` "explore with a read-only store", which
+    also fails on `main` in a root container.
+  - T2: pass (170 tests).
+  - T3 `application`: pass, 86 records, including
+    `follow-up-reuses-only-the-requester-action-token`.
+  - T4 stub suite on the test instance: 7 of 8.
+    `stub-cancel-control-stops-a-held-run` failed with
+    `expected_answer_fact_missing`, as it has on `main` since 2026-11-27.
+    `stub-channel-settings-disable-model-prompt` first failed with
+    `answer_footer_model_mismatch` on every run: since #89 the harness
+    expected the footer to start with `✅`, but Slack returns
+    `:white_check_mark:`. Fixed in `302e76f`; the scenario then passed.
+- Live, test instance in gateway mode, images from `144b679`:
+  - T5 `answer-continuity`: pass.
+  - Reuse and the token lifetime: blocked locally. The harness sender's
+    mentions carry no `action_token`; see the open items.
 
 ## Rollout
 
