@@ -45,7 +45,7 @@ const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
 
 function verdictDetail(
   verdict: { reason: string; failure?: string; probability?: number },
-  event: { channel: string; ts: string },
+  event: { channel: string; ts?: string },
 ) {
   return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
 }
