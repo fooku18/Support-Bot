@@ -50,7 +50,6 @@ async function fileText(file: string): Promise<string> {
   return fs.readFileSync(file, 'utf8');
 }
 
-/** A leader that exits 0 once its TERM-ignoring child has set its trap and written its pid to `file`. */
 const stubbornChild = (file: string) =>
   `(trap '' TERM; echo $BASHPID > ${file}; sleep 30) & until [ -s ${file} ]; do sleep 0.01; done; exit 0`;
 
@@ -187,13 +186,9 @@ describe('processes', () => {
       json: { command: 'sleep 30 & echo $! > child; wait' },
     });
     const id = (started.body as { id: string }).id;
-    const childFile = path.join(h.workspace, 'child');
-    for (let i = 0; i < 100 && !fs.existsSync(childFile); i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    const child = Number(await fileText(path.join(h.workspace, 'child')));
     const stopped = await call(daemon, 'DELETE', `/v1/processes/${id}`);
     expect(stopped.body).toMatchObject({ running: false, signal: 'SIGTERM', timedOut: false });
-    const child = Number(fs.readFileSync(childFile, 'utf8'));
     for (let i = 0; i < 50 && alive(child); i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
