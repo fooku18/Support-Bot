@@ -1,8 +1,11 @@
 /**
- * `admin-cli sandbox-check`, base level (handover section 8a): one sandbox
- * under the check's own owner and a fresh random workspace id, the steps
- * 1–7 including suspend and resume (6a), and a close that always runs, also
- * after a failed step or an interrupt.
+ * `admin-cli sandbox-check` (handover section 8a): one sandbox under the
+ * check's own owner and a fresh random workspace id, the base steps 1–6,
+ * with `develop` the develop level's steps d1–d11 (`develop-check.ts`), then
+ * suspend and resume (6a) and a close (7) that always runs, also after a
+ * failed step or an interrupt. The develop steps come after step 6, as the
+ * handover adds them, and before 6a, so the suspend and resume also carry
+ * their state and the close stays last.
  *
  * Owner isolation: the check never lists, reaps or deletes anything but its
  * own workspace's pod and claim. It never calls the provider's `reconcile`
@@ -30,6 +33,7 @@ import {
   type ProbeResult,
 } from './probes.js';
 import { errorText, safeText, StepFailure } from './check-failure.js';
+import { developSteps } from './develop-check.js';
 import { SandboxError, type SandboxHandle } from './provider.js';
 import { claimName, podName } from './templates.js';
 
@@ -56,6 +60,8 @@ export interface CheckSettings {
   commandTimeoutMs: number;
   /** The agent image's source commit (`SUPPORT_AGENT_REVISION`). */
   agentRevision: string;
+  /** `--develop`: the registry `npm ci` uses instead of npm's default. */
+  npmRegistry?: URL | null;
 }
 
 export interface CheckOptions {
@@ -73,6 +79,14 @@ export interface CheckOptions {
   signal?: AbortSignal;
   /** One progress line per step (stderr). */
   progress?: (line: string) => void;
+  /** `--develop`: the develop steps after step 6. */
+  develop?: boolean;
+  /** The develop fixture tree (tests); default `DEVELOP_FIXTURE`. */
+  developFixture?: Readonly<Record<string, string>>;
+  /** The develop level's long command (tests); default more than 300 s. */
+  longCommandSeconds?: number;
+  /** No poll of the long command may take this long (tests); default 30 s. */
+  silentBoundMs?: number;
 }
 
 export type StepStatus = 'pass' | 'fail' | 'skipped' | 'not-run';
@@ -165,6 +179,9 @@ export async function runSandboxCheck(
     pulledImage: null as string | null,
   };
 
+  /** The develop steps' temp directory (their mirror and git bundle). */
+  let scratch: string | null = null;
+
   const use = (next: SandboxHandle) => {
     state.daemon = new DaemonClient(next.endpoint, next.token, { pollMs });
     if (next.podName) report.podName = next.podName;
@@ -181,12 +198,13 @@ export async function runSandboxCheck(
     id: string,
     name: string,
     body: () => Promise<Record<string, unknown> & { status?: 'skipped'; detail?: string }>,
+    requires: () => string | null = () => null,
   ): Promise<void> {
     const skip = signal.aborted
       ? errorText(signal.reason)
       : id !== '1' && !state.daemon
         ? 'no sandbox: step 1 failed'
-        : null;
+        : requires();
     if (skip !== null) {
       report.steps.push({ step: id, name, status: 'not-run', ms: 0, detail: skip });
       progress(`sandbox-check: step ${id} ${name}: not-run: ${skip}`);
@@ -530,6 +548,27 @@ export async function runSandboxCheck(
       return { services: 2, screenshotBytes: png.length, consoleErrors };
     });
 
+    if (options.develop) {
+      scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-check-develop-'));
+      await developSteps({
+        settings,
+        ws16,
+        signal,
+        pollMs,
+        connectTimeoutMs,
+        answerTimeoutMs,
+        scratch,
+        fixture: options.developFixture,
+        longCommandSeconds: options.longCommandSeconds,
+        silentBoundMs: options.silentBoundMs,
+        step,
+        client,
+        progress,
+        run,
+        ok,
+      });
+    }
+
     await step('6a', 'suspend-resume', async () => {
       const marker = randomBytes(8).toString('hex');
       const markerFile = '"$HOME/sandbox-check/marker"';
@@ -610,6 +649,7 @@ export async function runSandboxCheck(
       return data;
     });
   } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     // Step 7 always runs: after a failed step and after an interrupt.
     const started = Date.now();
     let entry: StepReport;

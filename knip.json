@@ -28,7 +28,8 @@
         "src/bootstrap/gitlab-probe.ts",
         "src/bootstrap/sandbox-check.ts",
         "src/bootstrap/studio-observability.ts",
-        "test/telemetry-postgres.ts"
+        "test/telemetry-postgres.ts",
+        "test/infrastructure/sandbox/*.mjs"
       ],
       "ignoreDependencies": ["@hono/node-server", "@slack/web-api", "mastra"]
     },

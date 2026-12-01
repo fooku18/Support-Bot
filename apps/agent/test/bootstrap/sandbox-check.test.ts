@@ -9,12 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runSandboxCheckCli, sandboxCheckSettings } from '../../src/bootstrap/sandbox-check.js';
+import { DEVELOP_FIXTURE } from '../../src/infrastructure/sandbox/develop-fixture.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { checkCluster, type CheckCluster } from '../infrastructure/sandbox/check-cluster.js';
 import {
   certificate,
   cleanupFixtures,
   egressProxy,
+  freePort,
   httpsOrigin,
 } from '../infrastructure/sandbox/check-fixtures.js';
 import { POD_YAML, PVC_YAML } from '../infrastructure/sandbox/template-fixtures.js';
@@ -101,11 +103,14 @@ describe('settings', () => {
   });
 
   it('reads the optional URLs and the registry image', () => {
+    expect(parse().check.npmRegistry).toBeNull();
     const { check } = parse({
       SANDBOX_CHECK_RUNTIME_URL: 'https://shop.example.com/health',
       SANDBOX_CHECK_CLUSTER_URL: 'http://api.ns.svc.cluster.local:8080/',
       SANDBOX_CHECK_REGISTRY_IMAGE: 'registry.example.com/team/app@sha256:abcd',
+      SANDBOX_CHECK_NPM_REGISTRY: 'https://npm.example.com/repository/npm/',
     });
+    expect(check.npmRegistry?.href).toBe('https://npm.example.com/repository/npm/');
     expect(check.runtimeUrl?.host).toBe('shop.example.com');
     expect(check.clusterUrl?.port).toBe('8080');
     expect(check.registryImage).toBe('registry.example.com/team/app@sha256:abcd');
@@ -128,6 +133,11 @@ describe('settings', () => {
     ],
     [{ SANDBOX_CHECK_DENIED_URLS: 'ftp://a.example.org/' }, 'entry 1 must be http:// or https://'],
     [{ SANDBOX_CHECK_RUNTIME_URL: 'not a url' }, 'SANDBOX_CHECK_RUNTIME_URL must be a URL'],
+    [{ SANDBOX_CHECK_NPM_REGISTRY: 'http://npm.example.com/' }, 'must be https://'],
+    [
+      { SANDBOX_CHECK_NPM_REGISTRY: 'https://user:hunter2@npm.example.com/' },
+      'SANDBOX_CHECK_NPM_REGISTRY must not carry credentials',
+    ],
     [
       { SANDBOX_CHECK_REGISTRY_IMAGE: 'image; rm -rf /' },
       'SANDBOX_CHECK_REGISTRY_IMAGE must be an image reference',
@@ -182,11 +192,23 @@ describe('the command', () => {
     });
   });
 
-  it('answers a usage error with 64', async () => {
+  it.each([['--bogus'], ['--develop', 'extra'], ['--develop=yes']])(
+    'answers the usage error %o with 64',
+    async (...argv) => {
+      const { out, err, io: streams } = io();
+      expect(await runSandboxCheckCli(argv, env, streams)).toBe(64);
+      expect(out).toEqual([]);
+      expect(err).toEqual(['sandbox-check: usage: admin-cli sandbox-check [--develop]']);
+    },
+  );
+
+  it('refuses --develop like the base level without a Kubernetes connection', async () => {
     const { out, err, io: streams } = io();
-    expect(await runSandboxCheckCli(['--develop'], env, streams)).toBe(64);
-    expect(out).toEqual([]);
-    expect(err).toEqual(['sandbox-check: usage: admin-cli sandbox-check']);
+    expect(await runSandboxCheckCli(['--develop'], env, streams, { serviceAccountDir })).toBe(1);
+    expect(err).toEqual([
+      'sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset',
+    ]);
+    expect(JSON.parse(out.join('\n')).steps).toHaveLength(1);
   });
 
   it('runs every step without CODING_MODE: report on stdout, progress on stderr, exit 0', async () => {
@@ -238,6 +260,77 @@ describe('the command', () => {
     expect(err.some((line) => /step 5 registry: skipped/.test(line))).toBe(true);
     // The temp record store (it held the daemon token) is gone.
     expect(fs.existsSync(storageDir)).toBe(false);
+    expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
+  });
+
+  it('runs the develop level with --develop: its steps between 6 and 6a', async () => {
+    const cert = certificate(['allowed.example.com']);
+    const egress = await egressProxy({
+      build: ['allowed.example.com'],
+      routes: { 'allowed.example.com': await httpsOrigin(cert, 200) },
+    });
+    cluster = await checkCluster({
+      proxy: egress,
+      ca: cert.file,
+      dns: {
+        'allowed.example.com': '10.255.255.1',
+        'denied.example.org': '10.255.255.2',
+        'metadata.example.org': '10.255.255.3',
+      },
+    });
+    // No dependency (npm ci offline) and ports free here; the steps are the develop tests'.
+    const [web, api] = [await freePort(), await freePort()];
+    const lock = JSON.parse(DEVELOP_FIXTURE['package-lock.json']!);
+    lock.packages = { '': { name: lock.name, version: lock.version } };
+    const fixture = {
+      ...DEVELOP_FIXTURE,
+      'package.json': JSON.stringify({ name: lock.name, version: lock.version, private: true }),
+      'package-lock.json': JSON.stringify(lock),
+      'uses-dependency.cjs': "console.log('sandbox-check dependency ok');\n",
+      'compose.yaml': DEVELOP_FIXTURE['compose.yaml']!.replaceAll('24780', String(web)).replaceAll(
+        '24781',
+        String(api),
+      ),
+    };
+    const { out, err, io: streams } = io();
+    const code = await runSandboxCheckCli(['--develop'], env, streams, {
+      serviceAccountDir,
+      provider: (config) => cluster!.provider(config.owner),
+      options: {
+        connectTimeoutMs: 300,
+        answerTimeoutMs: 3000,
+        pollMs: 50,
+        watchMs: 20,
+        developFixture: fixture,
+        longCommandSeconds: 1,
+      },
+    });
+    expect(code, out.join('\n')).toBe(0);
+    const report = JSON.parse(out[0]!);
+    expect(report.steps.map((s: { step: string }) => s.step)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      'd1',
+      'd2',
+      'd3',
+      'd4',
+      'd5',
+      'd6',
+      'd7',
+      'd8',
+      'd9',
+      'd10',
+      'd11',
+      '6a',
+      '7',
+    ]);
+    expect(err[0]).toBe(`sandbox-check: owner ${report.owner}, develop level`);
+    // The optional settings are unset: registry (5) and the Compose service's call (d6) skip.
+    expect(err.filter((line) => /: skipped \(/.test(line))).toHaveLength(2);
     expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
   });
 });
