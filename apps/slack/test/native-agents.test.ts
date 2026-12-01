@@ -297,3 +297,19 @@ it('asks the agent to start a new thread with the newThread flag and surfaces it
   expect(String(url)).toBe('http://native.internal/agents/start');
   expect(JSON.parse(String(init?.body))).toMatchObject({ newThread: true });
 });
+it('keeps the action token of an unmentioned reply out of the request', () => {
+  const reply = nativeThreadReply(
+    {
+      type: 'message',
+      channel: 'CTEST',
+      user: 'UACTOR',
+      ts: '1794740000.2',
+      thread_ts: '1794740000.1',
+      text: 'more detail',
+      action_token: 'scoped-never-retain',
+    },
+    identity,
+  );
+  expect(reply).not.toBeNull();
+  expect(reply?.action_token).toBeUndefined();
+});

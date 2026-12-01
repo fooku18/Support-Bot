@@ -11,6 +11,7 @@ import { answerBefore } from '../mastra/agents/shared.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey } from '../contracts/protocol.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
+import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import {
   nativeInputFiles,
   NATIVE_INPUT_VERSION,
@@ -683,7 +684,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         r,
         {
           prompt: accepted.canonicalText ?? accepted.text,
-          actionToken: accepted.actionToken,
+          ...(typeof accepted.actionToken === 'string' &&
+          ACTION_TOKEN_SHAPE.test(accepted.actionToken)
+            ? { actionToken: accepted.actionToken }
+            : {}),
         },
         tx,
       );

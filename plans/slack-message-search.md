@@ -17,10 +17,13 @@ the asking user's permissions.
 
 ## Decisions and approach
 
-- The adapter forwards `event.action_token` in the `/agents/start` and
-  `/agents/followup` body as `actionToken`, only when it is a printable string
-  of at most 4,096 characters. `decideMention` and the `IntakeRequest` it
-  builds for other routes (`/agents/thread`) stay without it.
+- The adapter forwards a mention's `event.action_token` in the `/agents/start`
+  and `/agents/followup` body as `actionToken`. An unmentioned reply or new
+  thread never forwards one, even if Slack attached it. `decideMention` and the
+  `IntakeRequest` it builds for other routes (`/agents/thread`) stay without it.
+- `start` keeps the token only when it matches `ACTION_TOKEN_SHAPE` (printable,
+  at most 4,096 characters), the same constant the tool runtime checks, so a
+  malformed token never switches the tool on.
 - The agent never stores the token. `start` already copies only the public
   identity into `native_agents.requests.accepted`; the token now travels
   beside it in the in-memory launch input (`{ prompt, actionToken }`) and
@@ -45,11 +48,11 @@ the asking user's permissions.
 
 ## Work
 
-- [x] Adapter: forward a well-formed `action_token` as `actionToken`
+- [x] Adapter: forward a mention's `action_token` as `actionToken`
 - [x] Agent: carry the token in the launch input, pass it to the read binding,
       drop the `slackSearch: false` override
 - [x] Read binding: offer and implement `slackSearchMessages`
-- [x] Tests: adapter forwarding and malformed tokens, binding with and without
+- [x] Tests: adapter forwarding and unmentioned replies, binding with and without
       token and scope, T3 `application` asserts the token reaches the binding
       and stays out of the database and model input
 - [x] Docs: [Slack tool](../docs/slack-tool.md#message-search)
