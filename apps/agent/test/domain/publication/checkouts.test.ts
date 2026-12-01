@@ -103,6 +103,27 @@ describe('multi-repository checkouts', () => {
     expect(resolveCheckout([records[0]!], undefined).slug).toBe('example-group__test');
   });
 
+  it('reads no records as none, and records it cannot read as an error, never as none', async () => {
+    expect(readCheckouts(paths)).toEqual([]);
+    await manager().clone('example-group/test');
+    const file = path.join(paths.root, 'checkouts.json');
+    const valid = fs.readFileSync(file, 'utf8');
+    for (const [content, why] of [
+      ['{"version":1,"checkouts":[', 'not JSON'],
+      ['{"version":2,"checkouts":[]}', 'an unknown format'],
+      ['{"version":1,"checkouts":[{"project":"example-group/test"}]}', 'an incomplete record'],
+    ]) {
+      fs.writeFileSync(file, content!);
+      expect(() => readCheckouts(paths), why).toThrow(
+        new RegExp(`checkout records can't be read \\(${why}\\)`),
+      );
+      // Nothing that reads the records goes on without them.
+      await expect(manager().clone('example-group/test2'), why).rejects.toThrow(/can't be read/);
+    }
+    fs.writeFileSync(file, valid);
+    expect(readCheckouts(paths)).toHaveLength(1);
+  });
+
   it('refuses a missing ref and cleans interrupted clones', async () => {
     const checkouts = manager();
     await expect(checkouts.clone('example-group/test', 'no-such-branch')).rejects.toThrow(

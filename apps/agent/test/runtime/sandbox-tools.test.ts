@@ -250,6 +250,71 @@ describe('the plan gate', () => {
     expect(fs.existsSync(t.sandboxDir())).toBe(false);
   });
 
+  it('a restarted run with a clone in the mirror but no record: no read access to it, with a clear message', async () => {
+    const t = await toolsFixture({
+      projects: [{ id: 77, path: 'group/second', files: { 'SECRET.md': 'second secret\n' } }],
+    });
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('clone_repository', { project: 'group/second' });
+    // The agent died between moving the second clone into checkouts/ and recording it.
+    const file = path.join(t.paths.root, 'checkouts.json');
+    const state = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      checkouts: Array<{ slug: string }>;
+    };
+    state.checkouts = state.checkouts.filter((record) => record.slug !== 'group__second');
+    fs.writeFileSync(file, JSON.stringify(state));
+    expect(fs.existsSync(path.join(t.paths.checkouts, 'group__second', 'SECRET.md'))).toBe(true);
+    await t.nextRun();
+    const outcome = (name: string, args: unknown) =>
+      t.text(name, args).catch((error: unknown) => `threw: ${(error as Error).message}`);
+    const listing = await outcome('mastra_workspace_list_files', { path: '/' });
+    expect(listing).toContain(SLUG);
+    expect(listing).not.toContain('group__second');
+    for (const [name, args] of [
+      ['mastra_workspace_read_file', { path: 'group__second/SECRET.md' }],
+      ['mastra_workspace_file_stat', { path: '/group__second/SECRET.md' }],
+      ['mastra_workspace_list_files', { path: 'group__second' }],
+      ['mastra_workspace_grep', { pattern: 'secret', path: 'group__second' }],
+    ] as Array<[string, unknown]>)
+      expect(await outcome(name, args), name).toMatch(
+        /group__second is not a recorded checkout of this thread/,
+      );
+    for (const where of ['/', '**/*.md'])
+      expect(
+        await outcome('mastra_workspace_grep', { pattern: 'second secret', path: where }),
+        where,
+      ).not.toMatch(/SECRET\.md/);
+    // A root glob still searches the recorded checkouts.
+    expect(await outcome('mastra_workspace_grep', { pattern: 'readme', path: '**/*.md' })).toMatch(
+      /README\.md/,
+    );
+    // A link in a recorded checkout doesn't lead into it either.
+    fs.symlinkSync('../group__second/SECRET.md', path.join(t.mirrorDir, 'peek.md'));
+    expect(await outcome('mastra_workspace_read_file', { path: `${SLUG}/peek.md` })).toMatch(
+      /group__second is not a recorded checkout of this thread/,
+    );
+    // The recorded checkout stays readable.
+    expect(await t.text('mastra_workspace_read_file', { path: `${SLUG}/README.md` })).toContain(
+      'readme',
+    );
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('checkout records that cannot be read refuse every mirror read instead of allowing all', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    fs.writeFileSync(path.join(t.paths.root, 'checkouts.json'), '{"version":1,"checkouts":[{');
+    await t.nextRun();
+    for (const [name, args] of [
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }],
+      ['mastra_workspace_list_files', { path: '/' }],
+      ['clone_repository', { project: PROJECT }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(
+        /checkout records can't be read \(not JSON\)/,
+      );
+  });
+
   it('after cancellation: zero sandbox acquire and zero mutating calls', async () => {
     const t = await toolsFixture();
     t.confirm();

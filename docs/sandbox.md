@@ -348,7 +348,11 @@ the run's resume admits. Anything else, and "Change it", goes back to the model 
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`). The confirmation holds for the
 thread: follow-up runs, and runs after a cancel, use the sandbox without a
-new plan.
+new plan. Before it, the read tools read only the mirror's recorded
+checkouts: a directory in `checkouts/` without a record in `checkouts.json`
+(a clone interrupted before its record) is refused by name and left out of
+listings, a link must resolve into a recorded checkout, and records that
+can't be read refuse every read instead of counting as none.
 
 **Lifecycle.** A run of a confirmed thread holds the workspace's lifecycle
 lock from its start (or, when confirmed during the run, from its first

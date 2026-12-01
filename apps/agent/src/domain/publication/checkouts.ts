@@ -145,14 +145,45 @@ function stateFile(paths: WorkspacePaths): string {
   return path.join(paths.root, 'checkouts.json');
 }
 
+/**
+ * The workspace's checkout records: none without `checkouts.json`. A file
+ * that exists but can't be read (damaged, another version, a record without
+ * its slug, path or ID) fails closed: it throws instead of answering an empty
+ * list, so no caller mistakes it for a workspace without checkouts.
+ */
 export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
+  const unreadable = (why: string) =>
+    new CheckoutError(
+      `this thread's checkout records can't be read (${why}), so its checkouts can't be used. Tell the user; a new thread starts from scratch.`,
+    );
+  let raw: string;
   try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile(paths), 'utf8')) as Partial<CheckoutsState>;
-    if (parsed.version !== CHECKOUTS_STATE_VERSION || !Array.isArray(parsed.checkouts)) return [];
-    return parsed.checkouts;
-  } catch {
-    return [];
+    raw = fs.readFileSync(stateFile(paths), 'utf8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return [];
+    throw unreadable(code ?? 'read failed');
   }
+  let parsed: Partial<CheckoutsState>;
+  try {
+    parsed = JSON.parse(raw) as Partial<CheckoutsState>;
+  } catch {
+    throw unreadable('not JSON');
+  }
+  if (parsed.version !== CHECKOUTS_STATE_VERSION || !Array.isArray(parsed.checkouts))
+    throw unreadable('an unknown format');
+  for (const record of parsed.checkouts as unknown[]) {
+    const entry = record as Partial<CheckoutRecord> | null;
+    if (
+      typeof entry?.slug !== 'string' ||
+      entry.slug === '' ||
+      typeof entry.project !== 'string' ||
+      !Number.isSafeInteger(entry.projectId) ||
+      !Array.isArray(entry.verifications)
+    )
+      throw unreadable('an incomplete record');
+  }
+  return parsed.checkouts;
 }
 
 function writeCheckouts(paths: WorkspacePaths, checkouts: CheckoutRecord[]): void {

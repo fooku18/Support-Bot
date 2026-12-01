@@ -37,7 +37,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
 import { createTool } from '@mastra/core/tools';
-import { createWorkspaceTools, Workspace } from '@mastra/core/workspace';
+import {
+  createWorkspaceTools,
+  FileNotFoundError,
+  PermissionError,
+  Workspace,
+  type FileEntry,
+  type ListOptions,
+  type ReadOptions,
+} from '@mastra/core/workspace';
 import { z } from 'zod';
 import { SANDBOX_VIDEO_MAX_SECONDS, type ProcessStatus } from '../../../../sandbox/src/protocol.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
@@ -250,6 +258,117 @@ function mirrorPath(input: unknown): unknown {
   return { ...input, path: raw.replace(/^\/+/, '') || '.' };
 }
 
+/**
+ * The mirror as the read tools see it before the plan's confirmation: only
+ * the checkouts this thread recorded (and the run re-authorized). A directory
+ * without a record (a clone interrupted between its move into `checkouts/`
+ * and its record, a lost record) is never readable, and the root lists the
+ * recorded checkouts only; a link must resolve into a recorded checkout too.
+ * `recorded` throws when the records can't be read, so nothing is readable.
+ */
+class MirrorFilesystem extends BoundedFilesystem {
+  constructor(
+    private readonly base: string,
+    private readonly recorded: () => Set<string>,
+  ) {
+    super({ basePath: base, contained: true, allowedPaths: [] });
+  }
+
+  /** The checkout a mirror path is in; '' for the root. */
+  private static checkoutOf(raw: string): string {
+    const relative = path.posix.normalize(raw.replace(/\\/g, '/').replace(/^\/+/, '') || '.');
+    return relative === '.' ? '' : (relative.split('/')[0] ?? '');
+  }
+
+  /**
+   * Refuses a path in an unrecorded checkout directory or one that resolves
+   * outside the recorded checkouts; true for the root. Anything else at the
+   * root (such as the `.gitignore` the tools look for, or a glob) is absent,
+   * not refused.
+   */
+  private async check(raw: string, operation: string): Promise<boolean> {
+    const slugs = this.recorded();
+    const refuse = (slug: string) =>
+      new PermissionError(
+        raw,
+        `${operation} (${slug.slice(0, 120)} is not a recorded checkout of this thread; clone_repository clones it)`,
+      );
+    const slug = MirrorFilesystem.checkoutOf(raw);
+    if (slug === '') return true;
+    if (!slugs.has(slug)) {
+      const entry = fs.lstatSync(path.join(this.base, slug), { throwIfNoEntry: false });
+      throw entry?.isDirectory() ? refuse(slug) : new FileNotFoundError(raw);
+    }
+    let real: string;
+    try {
+      real = await super.realpath(raw);
+    } catch {
+      // Not there (or refused by the containment): the operation itself says so.
+      return false;
+    }
+    const target = MirrorFilesystem.checkoutOf(real);
+    if (!slugs.has(target)) throw refuse(target || '/');
+    return false;
+  }
+
+  /**
+   * A tool's own refusal for a path in an unrecorded checkout: some tools
+   * (grep) only count a refused path as skipped.
+   */
+  async refuseUnrecorded(raw: unknown): Promise<void> {
+    if (typeof raw !== 'string') return;
+    try {
+      await this.check(raw, 'read');
+    } catch (error) {
+      if (!(error instanceof FileNotFoundError)) throw error;
+    }
+  }
+
+  override async readFile(raw: string, options?: ReadOptions) {
+    await this.check(raw, 'read');
+    return super.readFile(raw, options);
+  }
+
+  override async readdir(raw: string, options?: ListOptions): Promise<FileEntry[]> {
+    if (!(await this.check(raw, 'list'))) return super.readdir(raw, options);
+    const slugs = this.recorded();
+    const entries = (await super.readdir(raw, { ...options, recursive: false })).filter(
+      (entry) => entry.type === 'directory' && !entry.isSymlink && slugs.has(entry.name),
+    );
+    if (!options?.recursive || (options.maxDepth ?? 100) <= 0) return entries;
+    const all: FileEntry[] = [];
+    for (const entry of entries) {
+      all.push(entry);
+      const below = await this.readdir(entry.name, {
+        ...options,
+        maxDepth: (options.maxDepth ?? 100) - 1,
+      });
+      all.push(...below.map((child) => ({ ...child, name: `${entry.name}/${child.name}` })));
+    }
+    return all;
+  }
+
+  override async exists(raw: string) {
+    try {
+      await this.check(raw, 'stat');
+    } catch (error) {
+      if (error instanceof FileNotFoundError) return false;
+      throw error;
+    }
+    return super.exists(raw);
+  }
+
+  override async stat(raw: string) {
+    await this.check(raw, 'stat');
+    return super.stat(raw);
+  }
+
+  override async realpath(raw: string) {
+    await this.check(raw, 'stat');
+    return super.realpath(raw);
+  }
+}
+
 function processState(status: ProcessStatus): string {
   if (status.running) return 'running';
   if (status.timedOut) return 'timed out';
@@ -300,7 +419,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   let access: Promise<string | null> | null = null;
   const accessProblem = () =>
     (access ??= (async () => {
-      for (const record of readCheckouts(paths)) {
+      let records: CheckoutRecord[];
+      try {
+        records = readCheckouts(paths);
+      } catch (error) {
+        if (error instanceof CheckoutError) return `Refused: ${error.message}`;
+        throw error;
+      }
+      for (const record of records) {
         const found = await context.gitlab({
           kind: 'get_project',
           project: String(record.projectId),
@@ -353,13 +479,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     afterToolCall: () => context.authorize(),
   };
   // The mirror on the agent: what the read tools read before the confirmation.
+  const mirrorFilesystem = new MirrorFilesystem(
+    paths.checkouts,
+    () => new Set(readCheckouts(paths).map((record) => record.slug)),
+  );
   const mirrorWorkspace = new Workspace({
     id: `sandbox-mirror-${context.workspaceId}`,
-    filesystem: new BoundedFilesystem({
-      basePath: paths.checkouts,
-      contained: true,
-      allowedPaths: [],
-    }),
+    filesystem: mirrorFilesystem,
     tools: {
       enabled: false,
       ...Object.fromEntries(SANDBOX_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
@@ -392,7 +518,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           context.signal.throwIfAborted();
           if (!READ_TOOLS.has(name)) throw new SandboxRefusal(NOT_CONFIRMED);
           await precheck({ authorize: false });
-          return shape.execute(mirrorPath(input), toolContext);
+          const relative = mirrorPath(input);
+          await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
+          return shape.execute(relative, toolContext);
         }
         return sandboxed(
           async (s) => {
