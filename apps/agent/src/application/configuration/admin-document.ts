@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { parseAuthorizationPolicy } from '../../domain/authorization/policy.js';
 import type { ChannelToolAssignment } from '../../contracts/tool-kinds.js';
 import { parseToolAssignments } from '../../domain/authorization/tool-assignments.js';
+import { isApplicationIdentity } from '../../domain/authorization/trusted-bot-sender.js';
 
 interface Installation {
   teamId: string;
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
+  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
   installedAt: number | null;
 }
 
@@ -51,7 +52,7 @@ export function parseCoordinatorAdminDocument(value: unknown) {
     if (!Array.isArray(input.installations) || input.installations.length > 2000) fail();
     const installations = input.installations.map((raw) => {
       const row = object(raw);
-      keys(row, ['teamId', 'teamName', 'botUserId', 'botId', 'trustedBotSender', 'installedAt']);
+      keys(row, ['teamId', 'teamName', 'botUserId', 'botId', 'trustedBotSenders', 'installedAt']);
       id(row.teamId, /^T[A-Z0-9]{1,31}$/);
       id(row.botUserId, /^U[A-Z0-9]{1,31}$/);
       id(row.botId, /^B[A-Z0-9]{1,31}$/);
@@ -62,14 +63,19 @@ export function parseCoordinatorAdminDocument(value: unknown) {
           (!Number.isSafeInteger(row.installedAt) || (row.installedAt as number) < 0))
       )
         fail();
-      if (row.trustedBotSender !== null) {
-        const sender = object(row.trustedBotSender);
+      if (!Array.isArray(row.trustedBotSenders) || row.trustedBotSenders.length > 100) fail();
+      const senderBots = new Set<unknown>();
+      for (const raw of row.trustedBotSenders as unknown[]) {
+        const sender = object(raw);
         keys(sender, ['botId', 'userId', 'channelIds']);
         id(sender.botId, /^B[A-Z0-9]{1,31}$/);
         id(sender.userId, /^U[A-Z0-9]{1,31}$/);
         if (!Array.isArray(sender.channelIds) || sender.channelIds.length === 0) fail();
         for (const channel of sender.channelIds as unknown[]) id(channel, /^[CG][A-Z0-9]{1,31}$/);
-        if (sender.botId === row.botId || sender.userId === row.botUserId) fail();
+        const ids = { botId: row.botId as string, botUserId: row.botUserId as string };
+        if (isApplicationIdentity(sender as { botId: string; userId: string }, ids)) fail();
+        if (senderBots.has(sender.botId)) fail();
+        senderBots.add(sender.botId);
       }
       return row as unknown as Installation;
     });
@@ -116,7 +122,7 @@ export function parseCoordinatorAdminDocument(value: unknown) {
       sourceJson: JSON.stringify(document),
       policySource,
       trustedEditSenders: installations.flatMap((row) =>
-        row.trustedBotSender ? [{ teamId: row.teamId, ...row.trustedBotSender }] : [],
+        row.trustedBotSenders.map((sender) => ({ teamId: row.teamId, ...sender })),
       ),
     };
   } catch {

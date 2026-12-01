@@ -46,7 +46,7 @@ async function setup(env: Record<string, string> = {}) {
   const open = vi.fn().mockResolvedValue({ ok: true });
   const update = vi.fn().mockResolvedValue({ ok: true });
   const installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1' },
+    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       chat: { postEphemeral, update },
       views: { open },

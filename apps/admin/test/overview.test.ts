@@ -8,7 +8,7 @@ const installation = (teamId: string, patch: Partial<Installation> = {}): Instal
   teamName: `Team ${teamId}`,
   botUserId: 'U0BOT',
   botId: 'B0BOT',
-  trustedBotSender: null,
+  trustedBotSenders: [],
   scopes: '',
   installedBy: 'alice',
   installedAt: 0,

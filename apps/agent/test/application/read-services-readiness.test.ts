@@ -83,7 +83,7 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
     ],
     channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],

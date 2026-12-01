@@ -81,7 +81,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect(await store.modelAssignment('T1', null)).toBe('sonnet');
     expect(await store.promptAssignment('T1', null)).toBe('Workspace fixture prompt.');
     expect(await store.installation('T1')).toMatchObject({
-      trustedBotSender: { userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] },
+      trustedBotSenders: [{ userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] }],
     });
     expect(await store.channel('T1', 'C1')).toMatchObject({ enabled: true, botMember: true });
     expect(await store.all('SELECT user_id FROM blocked_members')).toEqual([

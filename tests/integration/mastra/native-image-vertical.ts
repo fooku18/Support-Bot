@@ -129,7 +129,7 @@ function document() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
     ],
     channels: [{ teamId: 'TASSEMBLED', channelId: 'CASSEMBLED', enabled: !revoked }],
