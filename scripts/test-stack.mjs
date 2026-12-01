@@ -94,6 +94,18 @@ try {
       compose(d, ['up', '-d', '--no-build', '--pull', 'never', '--wait', 'native-postgres']);
       compose(d, ['run', '--no-deps', 'native-provision']);
     } else compose(d, ['run', '--rm', '--pull', 'never', 'native-upgrade']);
+    // Leaving sandbox mode removes the sandbox's containers (its volume stays for
+    // the next sandbox start): a stack without the overlay, also another
+    // checkout's, then finds only services it knows and adopts the project.
+    if (
+      coding !== 'sandbox' &&
+      found.some((c) => ['sandbox', 'sandbox-egress'].includes(c.service))
+    ) {
+      compose(
+        deployment(path.join(dir, '.env.testing'), { modelMode: mode, codingMode: 'sandbox' }),
+        ['rm', '--stop', '--force', 'sandbox', 'sandbox-egress'],
+      );
+    }
     // Recorded before the start: containers may carry this mode's configuration
     // even if the start fails.
     writeModelMode(dir, mode);

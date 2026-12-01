@@ -1003,6 +1003,62 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     expect(f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]).status).toBe(0);
   });
 
+  it('an up outside sandbox mode removes stopped sandbox containers, so a stack without the overlay adopts the project', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'coding-mode'), 'sandbox\n');
+    // The state a sandbox scenario leaves after its switch back: both sandbox containers stopped.
+    fs.writeFileSync(
+      path.join(f.dir, 'services.json'),
+      JSON.stringify(
+        ['native-answer', 'sandbox', 'sandbox-egress'].map((service) => ({
+          Id: service,
+          Config: { Labels: { 'com.docker.compose.service': service } },
+          State: { Running: false },
+        })),
+      ),
+    );
+    const mark = f.calls().length;
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'off']);
+    expect(up.status, up.stderr).toBe(0);
+    const compose = f
+      .calls()
+      .slice(mark)
+      .filter((c) => c.args[0] === 'compose')
+      .map((c) => c.args);
+    const removal = compose.find((args) => args.includes('rm'))!;
+    expect(removal.slice(removal.indexOf('rm'))).toEqual([
+      'rm',
+      '--stop',
+      '--force',
+      'sandbox',
+      'sandbox-egress',
+    ]);
+    expect(removal).toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
+    // The removal comes before the start, and the start itself has no overlay.
+    const start = compose.findIndex((args) => args.includes('up'));
+    expect(compose.indexOf(removal)).toBeLessThan(start);
+    expect(compose[start]).not.toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
+    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('off\n');
+  });
+
+  it('an up in sandbox mode keeps the sandbox containers', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'coding-mode'), 'sandbox\n');
+    const mark = f.calls().length;
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'sandbox']);
+    expect(up.status, up.stderr).toBe(0);
+    expect(
+      f
+        .calls()
+        .slice(mark)
+        .some((c) => c.args.includes('rm')),
+    ).toBe(false);
+  });
+
   it('down stops the sandbox with the agent, also when the record says another mode', () => {
     for (const recorded of ['sandbox', 'off']) {
       const f = fixture();
