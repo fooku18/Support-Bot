@@ -142,8 +142,9 @@ export interface GitDependencyResult {
 
 /**
  * `DELETE /v1/git-deps` (NDJSON result): removes every provided repository
- * and whatever else is in `/workspace/.git-deps` (links removed, never
- * followed), after rewriting `gitconfig` without any rewrite, so their URLs
+ * and whatever else is in `/workspace/.git-deps` through descriptors (links
+ * removed, never followed, also one that replaces a directory meanwhile),
+ * after rewriting `gitconfig` without any rewrite, so their URLs
  * no longer resolve to a local copy. `removed` counts the repositories.
  * The `static` provider's close, like `DELETE /v1/checkouts/<slug>`.
  */

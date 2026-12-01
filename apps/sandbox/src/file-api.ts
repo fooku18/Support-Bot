@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { RequestError } from './errors.js';
-import { Pacer } from './files.js';
+import { Dir, DIR_FLAGS, Pacer, removeContents } from './files.js';
 import { grepInWorker, GrepTimeout } from './grep.js';
 import type { RunAs } from './identity.js';
 import { reservedName } from './layout.js';
@@ -31,8 +31,6 @@ import {
 } from './protocol.js';
 
 const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
-/** A directory, opened only if the name is a real directory (never a link). */
-const DIR_FLAGS = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
 /** A file to read: never through a link, never blocking on a FIFO. */
 const READ_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK;
 /** A new temporary file: created here, never through a link. */
@@ -136,31 +134,6 @@ export function parseFilePath(raw: unknown, what = 'path'): FilePath | null {
     throw refused(`${shown}: git control data is not part of the file API`);
   }
   return { raw, slug, parts };
-}
-
-/** An open directory; its children are reached through `/proc/self/fd/<fd>`, never by path. */
-class Dir {
-  constructor(
-    readonly fd: number,
-    /** Relative to `/workspace`, for messages and answers. */
-    readonly rel: string,
-  ) {}
-
-  get proc(): string {
-    return `/proc/self/fd/${this.fd}`;
-  }
-
-  child(name: string): string {
-    return `${this.proc}/${name}`;
-  }
-
-  childRel(name: string): string {
-    return this.rel === '' ? name : `${this.rel}/${name}`;
-  }
-
-  close(): void {
-    fs.closeSync(this.fd);
-  }
 }
 
 /** The mode a written file gets: a replaced one keeps its permission bits, a new one 0644. */
@@ -698,7 +671,7 @@ export class WorkspaceFiles {
       if (request.recursive === true) {
         const child = this.openChild(dir, name);
         try {
-          await removeContents(child, new Pacer());
+          await removeContents(child, new Pacer(), mapped);
         } finally {
           child.close();
         }
@@ -988,40 +961,6 @@ function readBounded(fd: number, max: number, where: string): Buffer {
     if (total > max) throw tooLarge(`${where} exceeds ${max} bytes`);
   }
   return Buffer.concat(chunks);
-}
-
-/**
- * Removes everything below an open directory, by names relative to it: a
- * link is unlinked (never followed), a directory is opened with
- * `O_NOFOLLOW` before it is entered. Names are bytes, so a name that isn't
- * valid UTF-8 goes too.
- */
-async function removeContents(dir: Dir, pacer: Pacer): Promise<void> {
-  const prefix = Buffer.from(`${dir.proc}/`);
-  for (const name of fs.readdirSync(dir.proc, { encoding: 'buffer' })) {
-    await pacer.step();
-    const target = Buffer.concat([prefix, name]);
-    try {
-      fs.unlinkSync(target);
-      continue;
-    } catch (err) {
-      if (code(err) === 'ENOENT') continue;
-      if (code(err) !== 'EISDIR' && code(err) !== 'EPERM') throw mapped(err, dir.rel);
-    }
-    let child: number;
-    try {
-      child = fs.openSync(target, DIR_FLAGS);
-    } catch (err) {
-      if (code(err) === 'ENOENT') continue;
-      throw mapped(err, dir.rel);
-    }
-    try {
-      await removeContents(new Dir(child, `${dir.rel}/${name.toString('utf8')}`), pacer);
-    } finally {
-      fs.closeSync(child);
-    }
-    fsCall(dir.rel, () => fs.rmdirSync(target));
-  }
 }
 
 /** Counts a directory tree against the copy bounds, never through a link. */

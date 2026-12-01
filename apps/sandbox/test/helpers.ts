@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { vi } from 'vitest';
 import {
   buildTreeManifest,
   encodeTreeStream,
@@ -424,4 +425,97 @@ export async function run(
   const reply = await call(daemon, 'POST', '/v1/processes', { json: request });
   if (reply.status !== 200) throw new Error(`start failed: ${reply.text}`);
   return waitProcess(daemon, (reply.body as { id: string }).id);
+}
+
+/**
+ * Every entry below `dir`, never through a link: `path/` for a directory,
+ * `path -> text` for a link, `path: content` for a file.
+ */
+export function treeOf(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (relative: string) => {
+    for (const name of fs.readdirSync(path.join(dir, relative)).sort()) {
+      const entry = relative === '' ? name : `${relative}/${name}`;
+      const full = path.join(dir, entry);
+      const stat = fs.lstatSync(full);
+      if (stat.isSymbolicLink()) out.push(`${entry} -> ${fs.readlinkSync(full)}`);
+      else if (stat.isDirectory()) {
+        out.push(`${entry}/`);
+        walk(entry);
+      } else out.push(`${entry}: ${fs.readFileSync(full, 'utf8')}`);
+    }
+  };
+  walk('');
+  return out;
+}
+
+type FsMutation = 'renameSync' | 'rmSync' | 'unlinkSync' | 'rmdirSync';
+
+/**
+ * A command racing the daemon: the first call of one of `calls` (a spied
+ * `fs` function and the index of its path argument) whose path `matches`
+ * runs `swap` first, then the call itself. Returns how often it swapped.
+ */
+export function swapBefore(
+  calls: Array<[FsMutation, number]>,
+  matches: (target: string) => boolean,
+  swap: (target: string) => void,
+): () => number {
+  let swapped = 0;
+  for (const [name, index] of calls) {
+    const original = fs[name] as (...args: unknown[]) => unknown;
+    vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+      const target = String(args[index]);
+      if (swapped === 0 && matches(target)) {
+        swapped += 1;
+        swap(target);
+      }
+      return original(...args);
+    }) as never);
+  }
+  return () => swapped;
+}
+
+/**
+ * Runs `swap` once, right before the listing of the directory `dir` (by its
+ * path, or through a `/proc/self/fd/<fd>` that leads to it) after `skip`
+ * earlier ones. It hooks Node's fs binding below `fs.readdir`, so it also
+ * reaches the listings inside Node's own recursive `fs.promises.rm`, which
+ * no spy on `fs` sees. Call `restore` when done.
+ */
+export function swapBeforeListing(
+  dir: string,
+  swap: () => void,
+  skip = 0,
+): { swapped: () => number; restore: () => void } {
+  const real = fs.realpathSync(dir);
+  const binding = (
+    process as unknown as { binding(name: string): Record<string, unknown> }
+  ).binding('fs');
+  const original = binding.readdir as (...args: unknown[]) => unknown;
+  let swapped = 0;
+  binding.readdir = function (this: unknown, ...args: unknown[]) {
+    if (swapped === 0) {
+      const raw = args[0];
+      let target = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+      if (target.startsWith('/proc/self/fd/')) {
+        try {
+          target = fs.readlinkSync(target);
+        } catch {
+          // Not a descriptor of this process: not the directory.
+        }
+      }
+      if ((target === dir || target === real) && (skip -= 1) < 0) {
+        swapped += 1;
+        swap();
+      }
+    }
+    return original.apply(this, args);
+  };
+  return {
+    swapped: () => swapped,
+    restore: () => {
+      binding.readdir = original;
+    },
+  };
 }

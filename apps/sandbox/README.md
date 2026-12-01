@@ -106,23 +106,32 @@ in the repository the upload committed to: if the checkout directory or its
 `.git` is no longer the same directory (device and inode recorded when the
 upload began), it is skipped and logged as `upload-restore-skipped`.
 
-**Unsafe paths.** A running build may change a checkout while an upload
-replaces its files, so no check is reused across operations: right before
-each removal, each `rmdir` of a directory it leaves empty and each placement,
-the daemon checks synchronously (one `lstat` per component, nothing awaited
-in between) that the checkout directory is still the one the upload started
-in (same inode) and that every parent from it down to the path is a real
-directory, not a link. A parent that has become a link or a file since fails
-the upload with `unsafe-path` (`main` and the index go back, no new manifest);
-the linked directory is never touched. (Placement itself replaces a link or
-file in the way of an uploaded directory with a directory, inspecting each
-component right before it acts on it.) Node has no `openat2` or `unlinkat`,
-so the check and the system call it guards are separate path lookups: in the
-moment between them, within the same synchronous step, a process running
-concurrently in the sandbox could still swap a parent for a link. Commands
-already run as the checkout's owner and hold the Docker socket, so this is
-not a privilege boundary; the check keeps a build's own churn from turning an
-upload's removal into one outside the checkout.
+**Unsafe paths.** Commands run as uid 1000 and may change a checkout or
+`.git-deps` while the root daemon works in it, so the daemon never makes a
+change there by a full path. It opens the checkout directory once per upload
+(below `/workspace`, `O_DIRECTORY | O_NOFOLLOW`) and keeps that descriptor;
+every removal, `rmdir`, `mkdir`, rename and replacement opens the parents of
+its path one after the other from it, each with `O_DIRECTORY | O_NOFOLLOW`,
+and acts on the last name in the last one (`/proc/self/fd/<fd>/<name>`, the
+file API's walk): the kernel resolves only that name, in that directory. A
+parent a command swaps for a link after it was opened is therefore never
+followed; the change lands in the directory that was opened, wherever the
+command moved it. Nothing is reused across operations: right before each
+removal the parents are opened again, and a parent that is a link or a file
+by then fails the upload with `unsafe-path` (`main` and the index go back,
+no new manifest); the linked directory is never touched. Placement replaces a
+link or file in the way of an uploaded directory with a directory (unlinking
+the link itself), and fails with `unsafe-path` if a command keeps swapping
+it. A directory in the way of an uploaded file, a non-directory `.git`, and
+the whole checkout on `DELETE /v1/checkouts/<slug>` are removed by a walk on
+descriptors: a link is unlinked, a directory is opened with `O_NOFOLLOW`,
+emptied by names relative to it and removed by name from its pinned parent;
+one that became a link or was refilled meanwhile is tried again from its
+parent (three tries). The checkout's name must still lead to the directory
+the upload started in (same inode) before each placement and removal, or the
+upload fails with `unsafe-path`. The daemon's git calls run as uid 1000 with
+the pinned descriptor as their working directory (`/proc/self/fd/<fd>`), so
+they start in the upload's checkout; they can do nothing a command can't.
 
 **Bounds** (in `protocol.ts`, shared with the agent): an upload has at most
 100,000 files, 64 MiB per file and 1 GiB in total (`SANDBOX_TREE_POLICY`); one
@@ -187,7 +196,7 @@ _Links._ Every operation reaches its target by opening one directory after
 the other from the checkout with `O_NOFOLLOW | O_DIRECTORY` and acting on
 names relative to the last one (`/proc/self/fd/<fd>/<name>`), so no
 component on the way is a link, also when a command swaps one at the same
-moment (unlike the upload's check above, there is no gap). A write, append,
+moment (as the upload's changes above). A write, append,
 mkdir, delete, move, copy target or the parents of any of them never go
 through a link (`refused`), and a write never replaces a link with a file;
 a delete or move of a link acts on the link itself. A read, stat, list root,
@@ -294,8 +303,16 @@ a `safe.directory`. Git matches prefixes, so a sibling such as
 `<path>.git…` is captured, which then fails loudly. `DELETE /v1/git-deps`
 (the `static` provider's close) first rewrites `gitconfig` without any
 rewrite, so no URL resolves to a local copy any more, then removes
-everything else in `.git-deps` (a link is removed, never followed) and
-counts the repositories it removed. It and the provides run one at a time.
+everything else in `.git-deps` with the descriptor walk above (a link is
+removed, never followed, also one a command puts in a directory's place
+meanwhile) and counts the repositories it removed. It and the provides run
+one at a time. A provide pins the repository's parent before the clone: each
+directory from `.git-deps` down is opened (or made, owned by uid 1000) below
+the previous one with `O_DIRECTORY | O_NOFOLLOW`, a link or file on the way
+is `unsafe-destination`; git clones into that descriptor
+(`/proc/self/fd/<fd>`), and moving the old repository aside, renaming the
+clone into place and removing the old one all go by name through it, so a
+directory a command swaps for a link while git runs redirects nothing.
 
 ## Docker
 

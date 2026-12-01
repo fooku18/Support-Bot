@@ -18,9 +18,19 @@ import {
 import type { DigestCache } from './digest-cache.js';
 import { EntryReader, TooLarge, UnreadablePath, type Observation } from './entries.js';
 import { RequestError } from './errors.js';
-import { absentError, lstatIfPresent, Pacer } from './files.js';
+import {
+  absentError,
+  Dir,
+  errorCode,
+  lstatIfPresent,
+  openChildDir,
+  openDir,
+  Pacer,
+  realChildDir,
+  removeEntry,
+} from './files.js';
 import { writeChunk, type Git } from './git.js';
-import { ownNewDirectory, ownPath, type RunAs } from './identity.js';
+import { ownPath, type RunAs } from './identity.js';
 import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
 import {
@@ -49,9 +59,14 @@ export function validateSlug(raw: string): string {
   return raw;
 }
 
-/** The checkout directory an upload acts in, by identity. */
+/**
+ * The checkout directory an upload acts in: pinned by its descriptor (every
+ * change and every git call goes through it) and its identity, to check that
+ * its name still leads to it.
+ */
 interface CheckoutRoot {
-  dir: string;
+  path: string;
+  dir: Dir;
   dev: number;
   ino: number;
 }
@@ -69,6 +84,15 @@ function inspect(target: string, entryPath: string): fs.Stats | null {
   } catch (err) {
     throw new UnreadablePath(entryPath, err);
   }
+}
+
+function notADirectory(slug: string): RequestError {
+  return new RequestError(409, 'not-a-directory', `the checkout ${slug} is not a directory`);
+}
+
+/** A link (`ELOOP`) or a file (`ENOTDIR`) where a directory was opened. */
+function blocked(err: unknown): boolean {
+  return errorCode(err) === 'ELOOP' || errorCode(err) === 'ENOTDIR';
 }
 
 function unsafePath(entryPath: string): RequestError {
@@ -194,10 +218,28 @@ export class Checkouts {
     const dir = path.join(this.deps.layout.root, slug);
     const stat = lstatIfPresent(dir);
     if (stat === null) return null;
-    if (!stat.isDirectory()) {
-      throw new RequestError(409, 'not-a-directory', `the checkout ${slug} is not a directory`);
-    }
+    if (!stat.isDirectory()) throw notADirectory(slug);
     return dir;
+  }
+
+  /**
+   * Opens the checkout directory through a descriptor of `/workspace`,
+   * making it (owned by the command account) when absent; a link or file
+   * there is refused.
+   */
+  private openRoot(slug: string): CheckoutRoot {
+    const workspace = openDir(this.deps.layout.root);
+    let dir: Dir;
+    try {
+      dir = realChildDir(workspace, slug, this.deps.runAs, false);
+    } catch (err) {
+      if (blocked(err)) throw notADirectory(slug);
+      throw err;
+    } finally {
+      workspace.close();
+    }
+    const { dev, ino } = fs.fstatSync(dir.fd);
+    return { path: path.join(this.deps.layout.root, slug), dir, dev, ino };
   }
 
   private statePath(slug: string): string {
@@ -253,8 +295,9 @@ export class Checkouts {
   /**
    * `DELETE /v1/checkouts/<slug>`: removes the upload state first (the file
    * API and the report stop seeing the checkout at once), then the
-   * directory, whatever a command left in it; a link there is removed, never
-   * followed. Runs alone for the slug, like an upload.
+   * directory, whatever a command left in it, through descriptors (a link
+   * there or below it is removed, never followed). Runs alone for the slug,
+   * like an upload.
    */
   async removeCheckout(slug: string): Promise<RemoveCheckoutResult> {
     return this.withLock(slug, async () => {
@@ -263,7 +306,12 @@ export class Checkouts {
         const removed =
           lstatIfPresent(this.statePath(slug)) !== null || lstatIfPresent(dir) !== null;
         await fs.promises.rm(this.statePath(slug), { force: true });
-        await fs.promises.rm(dir, { recursive: true, force: true });
+        const workspace = openDir(this.deps.layout.root);
+        try {
+          await removeEntry(workspace, slug, new Pacer());
+        } finally {
+          workspace.close();
+        }
         this.deps.cache.prune(`${slug}/`, new Set());
         await this.deps.cache.save();
         this.deps.log('checkout-removed', { slug, removed });
@@ -284,29 +332,43 @@ export class Checkouts {
    * failed replacement left, and the next upload replaces them.
    */
   private async apply(slug: string, tree: string, manifest: TreeManifest): Promise<UploadResult> {
-    const { runAs, git } = this.deps;
-    let dir = this.directory(slug);
-    if (dir === null) {
-      dir = path.join(this.deps.layout.root, slug);
-      fs.mkdirSync(dir, { mode: 0o755 });
-      ownNewDirectory(dir, runAs);
+    const root = this.openRoot(slug);
+    try {
+      return await this.applyIn(slug, root, tree, manifest);
+    } finally {
+      root.dir.close();
     }
-    const { dev, ino } = fs.lstatSync(dir);
-    const root: CheckoutRoot = { dir, dev, ino };
+  }
+
+  /**
+   * `apply` in the pinned checkout: git runs in it (`/proc/self/fd/<fd>` as
+   * its working directory) and every removal and placement opens its parents
+   * from it, so a command that moves or swaps a directory meanwhile never
+   * redirects a change outside the checkout (README, "Unsafe paths").
+   */
+  private async applyIn(
+    slug: string,
+    root: CheckoutRoot,
+    tree: string,
+    manifest: TreeManifest,
+  ): Promise<UploadResult> {
+    const { git } = this.deps;
+    const cwd = root.dir.proc;
     await this.ensureRepository(root);
-    const dotGit = fs.lstatSync(path.join(dir, '.git'));
+    const dotGit = fs.lstatSync(root.dir.child('.git'));
     const repository: Repository = { dev: dotGit.dev, ino: dotGit.ino };
     const incoming = new Set(manifest.files.map((entry) => entry.path));
     const pacer = new Pacer();
-    const reader = new EntryReader(dir, null);
+    // Reads only (the inspection before the commit); every change below goes through `root.dir`.
+    const reader = new EntryReader(root.path, null);
     const obsolete: string[] = [];
-    for (const entryPath of await this.transferable(dir)) {
+    for (const entryPath of await this.transferable(cwd)) {
       await pacer.step();
       if (!incoming.has(entryPath) && reader.stat(entryPath) !== null) obsolete.push(entryPath);
     }
     const digest = manifestDigest(manifest);
     // Commit first: if git refuses, the checkout is still untouched.
-    const parent = await this.commit(dir, tree, manifest, digest);
+    const parent = await this.commit(cwd, tree, manifest, digest);
     let indexReplaced = false;
     let removed = 0;
     try {
@@ -316,11 +378,11 @@ export class Checkouts {
       }
       for (const entry of manifest.files) {
         await pacer.step();
-        this.place(root, tree, entry);
+        await this.place(root, tree, entry, pacer);
       }
-      await git.run(['symbolic-ref', 'HEAD', UPLOAD_REF], { cwd: dir });
+      await git.run(['symbolic-ref', 'HEAD', UPLOAD_REF], { cwd });
       indexReplaced = true;
-      await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
+      await git.run(['read-tree', UPLOAD_REF], { cwd });
       // No hash is cached for the placed files: a command may already have
       // rewritten one. The next walk hashes them from what is on disk.
       // A fixed-length name: a slug may take the whole name limit.
@@ -332,10 +394,10 @@ export class Checkouts {
       fs.renameSync(temp, this.statePath(slug));
     } catch (err) {
       // Roll back only in the repository this upload started in: if the
-      // checkout root or its .git was replaced meanwhile, git in `dir` would
-      // act on another repository's refs, so the rollback is skipped.
+      // checkout root or its .git was replaced meanwhile, git in the checkout
+      // would act on another repository's refs, so the rollback is skipped.
       if (this.sameRepository(root, repository)) {
-        await this.restoreMain(dir, parent, indexReplaced).catch((restoreErr: unknown) => {
+        await this.restoreMain(cwd, parent, indexReplaced).catch((restoreErr: unknown) => {
           this.deps.log('upload-restore-failed', { slug, error: String(restoreErr) });
         });
       } else this.deps.log('upload-restore-skipped', { slug, reason: 'checkout replaced' });
@@ -343,7 +405,7 @@ export class Checkouts {
     }
     // In the foreground: a detached gc would outlive the request.
     await git
-      .run(['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'], { cwd: dir })
+      .run(['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'], { cwd })
       .catch((err: unknown) => {
         this.deps.log('git-gc-failed', { slug, error: String(err) });
       });
@@ -364,7 +426,7 @@ export class Checkouts {
   private sameRepository(root: CheckoutRoot, repository: Repository): boolean {
     try {
       this.checkRoot(root, '.git');
-      const stat = fs.lstatSync(path.join(root.dir, '.git'));
+      const stat = fs.lstatSync(root.dir.child('.git'));
       return stat.isDirectory() && stat.dev === repository.dev && stat.ino === repository.ino;
     } catch {
       return false;
@@ -372,27 +434,26 @@ export class Checkouts {
   }
 
   /** Points `main` (and the index, if it was replaced) back at the previous upload. */
-  private async restoreMain(dir: string, parent: string, index: boolean): Promise<void> {
+  private async restoreMain(cwd: string, parent: string, index: boolean): Promise<void> {
     const { git } = this.deps;
     if (parent === '') {
-      await git.run(['update-ref', '-d', UPLOAD_REF], { cwd: dir });
-      if (index) await git.run(['read-tree', '--empty'], { cwd: dir });
+      await git.run(['update-ref', '-d', UPLOAD_REF], { cwd });
+      if (index) await git.run(['read-tree', '--empty'], { cwd });
       return;
     }
-    await git.run(['update-ref', UPLOAD_REF, parent], { cwd: dir });
-    if (index) await git.run(['read-tree', UPLOAD_REF], { cwd: dir });
+    await git.run(['update-ref', UPLOAD_REF, parent], { cwd });
+    if (index) await git.run(['read-tree', UPLOAD_REF], { cwd });
   }
 
   /** A real `.git` directory (anything else there is replaced by a fresh repository). */
   private async ensureRepository(root: CheckoutRoot): Promise<void> {
-    const dotGit = path.join(root.dir, '.git');
-    const stat = lstatIfPresent(dotGit);
+    const stat = lstatIfPresent(root.dir.child('.git'));
     if (stat?.isDirectory() === true) return;
     if (stat !== null) {
       this.checkRoot(root, '.git');
-      fs.rmSync(dotGit, { recursive: true, force: true });
+      await removeEntry(root.dir, '.git', new Pacer());
     }
-    await this.deps.git.run(['init', '--quiet', `--initial-branch=main`], { cwd: root.dir });
+    await this.deps.git.run(['init', '--quiet', `--initial-branch=main`], { cwd: root.dir.proc });
   }
 
   /**
@@ -400,18 +461,18 @@ export class Checkouts {
    * loose objects); resolves the previous `main` commit ('' when none).
    */
   private async commit(
-    dir: string,
+    cwd: string,
     tree: string,
     manifest: TreeManifest,
     digest: string,
   ): Promise<string> {
     const { git } = this.deps;
     const parent = await git
-      .run(['rev-parse', '--quiet', '--verify', `${UPLOAD_REF}^{commit}`], { cwd: dir })
+      .run(['rev-parse', '--quiet', '--verify', `${UPLOAD_REF}^{commit}`], { cwd })
       .then((out) => out.toString('utf8').trim())
       .catch(() => '');
     const message = `sandbox upload ${digest}\n`;
-    await git.feed(['fast-import', '--quiet'], { cwd: dir }, async (stdin: Writable) => {
+    await git.feed(['fast-import', '--quiet'], { cwd }, async (stdin: Writable) => {
       const when = Math.floor(Date.now() / 1000);
       await writeChunk(
         stdin,
@@ -449,99 +510,135 @@ export class Checkouts {
   }
 
   /**
-   * Checks, synchronously and right before a destructive operation on
-   * `entryPath`, that the checkout directory is still the one the upload
-   * started in and that every parent of `entryPath` below it is a real
-   * directory, never a link: nothing is awaited between this check and the
-   * operation, and nothing is cached across operations (README, "Unsafe
-   * paths"). False when a parent is gone (nothing below it to act on). A
-   * parent that exists but is no real directory any more fails the upload
-   * with `unsafe-path`; one that can't be inspected with `UnreadablePath`.
+   * Opens every parent of `entryPath` below the pinned checkout, one after
+   * the other with `O_DIRECTORY | O_NOFOLLOW` (README, "Unsafe paths"),
+   * right before a removal: nothing is reused across operations. Null when a
+   * parent is gone (nothing below it to act on). A parent that is a link or
+   * file now fails the upload with `unsafe-path`; one that can't be opened
+   * otherwise with `UnreadablePath`. The caller closes the directories.
    */
-  private ancestryIntact(root: CheckoutRoot, entryPath: string): boolean {
-    this.checkRoot(root, entryPath);
-    let current = root.dir;
-    for (const part of entryPath.split('/').slice(0, -1)) {
-      current = path.join(current, part);
-      const stat = inspect(current, entryPath);
-      if (stat === null) return false;
-      if (!stat.isDirectory()) throw unsafePath(entryPath);
+  private openParents(root: CheckoutRoot, parts: string[], entryPath: string): Dir[] | null {
+    const chain: Dir[] = [];
+    try {
+      for (const part of parts) {
+        try {
+          chain.push(openChildDir(chain.at(-1) ?? root.dir, part));
+        } catch (err) {
+          if (errorCode(err) === 'ENOENT') {
+            for (const dir of chain) dir.close();
+            return null;
+          }
+          if (blocked(err)) throw unsafePath(entryPath);
+          throw new UnreadablePath(entryPath, err);
+        }
+      }
+      return chain;
+    } catch (err) {
+      for (const dir of chain) dir.close();
+      throw err;
     }
-    return true;
   }
 
-  /** The checkout directory is still the real directory the upload started in. */
+  /** The checkout's name still leads to the directory the upload started in. */
   private checkRoot(root: CheckoutRoot, entryPath: string): void {
-    const stat = inspect(root.dir, entryPath);
+    const stat = inspect(root.path, entryPath);
     if (stat?.isDirectory() !== true || stat.dev !== root.dev || stat.ino !== root.ino) {
       throw unsafePath(entryPath);
     }
   }
 
   /**
-   * Makes every parent of `entryPath` a real directory (anything else in the
-   * way goes, never what a link points to): each component is inspected
-   * right before it is acted on, after its own parents in the same
-   * synchronous pass.
+   * Opens every parent of `entryPath` below the pinned checkout as a real
+   * directory, making a missing one and replacing a link or file in the way
+   * (never what a link points to); one a command keeps swapping fails the
+   * upload with `unsafe-path`. The caller closes the result unless it is the
+   * checkout itself.
    */
-  private realParents(dir: string, entryPath: string): void {
-    const parts = entryPath.split('/');
-    let current = dir;
-    for (const part of parts.slice(0, -1)) {
-      current = path.join(current, part);
-      const stat = lstatIfPresent(current);
-      if (stat?.isDirectory() === true) continue;
-      if (stat !== null) fs.rmSync(current, { force: true });
-      fs.mkdirSync(current, { mode: 0o755 });
-      ownNewDirectory(current, this.deps.runAs);
+  private realParents(root: CheckoutRoot, parts: string[], entryPath: string): Dir {
+    let dir = root.dir;
+    try {
+      for (const part of parts) {
+        const next = realChildDir(dir, part, this.deps.runAs, true);
+        if (dir !== root.dir) dir.close();
+        dir = next;
+      }
+      return dir;
+    } catch (err) {
+      if (dir !== root.dir) dir.close();
+      if (blocked(err)) throw unsafePath(entryPath);
+      throw err;
     }
   }
 
-  /** Moves one staged entry into place; synchronous from the root check to the rename. */
-  private place(root: CheckoutRoot, tree: string, entry: TreeManifestEntry): void {
-    const { dir } = root;
+  /**
+   * Moves one staged entry into place: by its name in its pinned parent, so
+   * a parent a command swaps for a link meanwhile is never followed. A
+   * directory in the way (holding files a build left) is removed through
+   * descriptors first.
+   */
+  private async place(
+    root: CheckoutRoot,
+    tree: string,
+    entry: TreeManifestEntry,
+    pacer: Pacer,
+  ): Promise<void> {
     const staged = path.join(tree, entry.path);
     if (entry.kind === 'file') fs.chmodSync(staged, entry.mode === '100755' ? 0o755 : 0o644);
     ownPath(staged, this.deps.runAs);
     this.checkRoot(root, entry.path);
-    this.realParents(dir, entry.path);
-    const target = path.join(dir, entry.path);
-    if (lstatIfPresent(target)?.isDirectory() === true) {
-      fs.rmSync(target, { recursive: true, force: true });
+    const parts = entry.path.split('/');
+    const name = parts.pop() ?? entry.path;
+    const parent = this.realParents(root, parts, entry.path);
+    try {
+      if (lstatIfPresent(parent.child(name))?.isDirectory() === true) {
+        await removeEntry(parent, name, pacer);
+      }
+      fs.renameSync(staged, parent.child(name));
+    } finally {
+      if (parent !== root.dir) parent.close();
     }
-    fs.renameSync(staged, target);
   }
 
   /**
    * Removes one transferable file or link and the directories it leaves
-   * empty. One that exists but can't be inspected throws `UnreadablePath`.
-   * A parent that can't be removed stays: an empty directory is nothing
-   * transferable. The ancestry is checked again right before the removal
-   * and before every `rmdir`, never taken from an earlier check.
+   * empty, each by its name in its pinned parent. One that exists but can't
+   * be inspected throws `UnreadablePath`. A parent that can't be removed
+   * stays: an empty directory is nothing transferable.
    */
   private remove(root: CheckoutRoot, entryPath: string): boolean {
-    if (!this.ancestryIntact(root, entryPath)) return false;
-    const target = path.join(root.dir, entryPath);
-    const stat = inspect(target, entryPath);
-    if (stat === null || !(stat.isFile() || stat.isSymbolicLink())) return false;
-    fs.rmSync(target, { force: true });
-    let parent = path.dirname(entryPath);
-    while (parent !== '.' && this.ancestryIntact(root, parent)) {
+    this.checkRoot(root, entryPath);
+    const parts = entryPath.split('/');
+    const name = parts.pop() ?? entryPath;
+    const chain = this.openParents(root, parts, entryPath);
+    if (chain === null) return false;
+    try {
+      const parent = chain.at(-1) ?? root.dir;
+      const stat = inspect(parent.child(name), entryPath);
+      if (stat === null || !(stat.isFile() || stat.isSymbolicLink())) return false;
       try {
-        fs.rmdirSync(path.join(root.dir, parent));
-      } catch {
-        break;
+        fs.unlinkSync(parent.child(name));
+      } catch (err) {
+        if (!absentError(err)) throw err;
       }
-      parent = path.dirname(parent);
+      // Deepest first; a directory that isn't empty (or not one any more) stays.
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        try {
+          fs.rmdirSync((chain[i - 1] ?? root.dir).child(parts[i] ?? ''));
+        } catch {
+          break;
+        }
+      }
+      return true;
+    } finally {
+      for (const dir of chain) dir.close();
     }
-    return true;
   }
 
-  /** `git ls-files --cached --others --exclude-standard`: the transferable paths. */
-  private async transferable(dir: string): Promise<string[]> {
+  /** `git ls-files --cached --others --exclude-standard` in `cwd`: the transferable paths. */
+  private async transferable(cwd: string): Promise<string[]> {
     const out = await this.deps.git.run(
       ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      { cwd: dir },
+      { cwd },
     );
     const paths = new Set<string>();
     for (const entryPath of out.toString('utf8').split('\0')) {
