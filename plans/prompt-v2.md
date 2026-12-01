@@ -39,11 +39,13 @@ records and opens the reply with the bottom line.
 
 ## Verification
 
-- Deterministic (Linux container, `node:26.13.1-bookworm`): T0 passes. T1/T2 pass except `coding-config.test.ts`
-  "explore with a read-only store" (fails the same way on `main` in that container, which runs as root) and one flaky
-  process-group test in `processes.test.ts` (passes on rerun). T3 `application` passes (85 records).
-- Offline replay: pending (Sonnet, two runs each of the old and the new text on the operator's replay catalogue; it
-  runs without explore mode).
+- Deterministic (Linux container, `node:26.13.1-bookworm`, head of this branch): T0 passes. T1/T2 pass except
+  `coding-config.test.ts` "explore with a read-only store" (fails the same way on `main` in that container, which runs
+  as root) and one flaky process-group test in `processes.test.ts` (passes on rerun). T3 `application` passes (85
+  records) and T3 `tools` passes (22 records, images built from this branch).
+- Offline replay: one Sonnet run of the new text on the operator's replay catalogue v3 (31 cases, non-explore),
+  compared with an earlier run of the old text on catalogue v2. The comparison also differs in thread format, Slack
+  reads and one channel prompt, so a difference shows prompt and setup together. Pending.
 - Live: T5 pending.
 
 ## Rollout
