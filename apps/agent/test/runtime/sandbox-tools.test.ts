@@ -8,12 +8,13 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
+import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import {
   planSha256,
   readPlanConfirmation,
@@ -718,5 +719,100 @@ describe('provide_git_dependency', () => {
       /insteadOf = (git@|ssh:\/\/git@|https:\/\/)127\.0\.0\.1[/:]?$/m,
     );
     expect(files.gitconfig).not.toMatch(/proxy/i);
+  });
+});
+
+describe('a broken Docker store (decision 89)', () => {
+  const BROKEN = {
+    id: `sha256:${'b7'.repeat(32)}`,
+    tags: ['app:dev'],
+    labels: null,
+    fault: 'snapshot' as const,
+  };
+  const SIGNATURE = 'failed to get reader from content store: content digest sha256:ab not found';
+  const checks = (t: Awaited<ReturnType<typeof toolsFixture>>) =>
+    t.harness().lines.filter((l) => l.event === 'docker-check' && l.at === 'request').length;
+  const resets = (t: Awaited<ReturnType<typeof toolsFixture>>) =>
+    t.events().filter((e) => e === 'docker-reset-requested').length;
+
+  async function confirmedRun(images = [BROKEN]) {
+    const t = await toolsFixture({ images });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    return t;
+  }
+
+  it('a failing command with the signature and a failing check: exactly one reset per run', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    expect(checks(t)).toBe(0);
+    // The next sandbox step checks first; the check names the image, so the agent resets.
+    const next = await t.text('exec', { command: 'echo next' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    expect(next).toMatch(
+      /^Docker's content store was broken \(image:sha256:(?:b7){32}\) and has been reset: Docker's images, containers and build cache are gone \(named volumes are kept\)\. Run the setup/,
+    );
+    expect(next).toContain('next');
+    // A second signature in the same run is only reported, with the failed command itself.
+    const reported = await t.text('verify', { command: `echo '${SIGNATURE}'; exit 1` });
+    expect(reported).toMatch(/already reset in this run/);
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+  });
+
+  it('a reset that fails ends this step; the next step acquires (resumes) the sandbox again', async () => {
+    const t = await confirmedRun();
+    // The daemon's reset failed: it exits with docker-reset-failed (B1-2).
+    const reset = vi
+      .spyOn(DaemonClient.prototype, 'dockerReset')
+      .mockResolvedValue({ running: false, ok: false, error: 'rename failed: EBUSY' });
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    const acquires = t.provider.calls.filter((c) => c.startsWith('acquire')).length;
+    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(
+      /its reset failed \(rename failed: EBUSY\)\. The sandbox restarts: the next sandbox step resumes it/,
+    );
+    reset.mockRestore();
+    expect(await t.text('exec', { command: 'echo resumed' })).toContain('resumed');
+    expect(t.provider.calls.filter((c) => c.startsWith('acquire'))).toHaveLength(acquires + 1);
+    // At most once per run: the next signature is only reported.
+    expect(await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` })).toMatch(
+      /already reset in this run/,
+    );
+  });
+
+  it('a signature in the output of a command that exits 0 leads to no check at all', async () => {
+    const t = await confirmedRun();
+    await t.text('verify', { command: `echo 'expected: ${SIGNATURE}'` });
+    await t.text('exec', { command: `echo '${SIGNATURE}'` });
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(0);
+    expect(resets(t)).toBe(0);
+  });
+
+  it('a signature with a passing check leads to no reset', async () => {
+    const t = await confirmedRun([]);
+    await t.text('exec', { command: `echo '${SIGNATURE}' >&2; exit 2` });
+    const next = await t.text('exec', { command: 'echo next' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(0);
+    expect(next).toMatch(/store check passed: the store is intact/);
+  });
+
+  it('scans a background process that failed, as process_logs reads it', async () => {
+    const t = await confirmedRun();
+    const id = /Started process (\S+) /.exec(
+      await t.text('start_process', { command: `echo '${SIGNATURE}'; exit 3` }),
+    )?.[1];
+    let logs = '';
+    for (let i = 0; i < 100 && !/exited/.test(logs); i += 1) {
+      logs = await t.text('process_logs', { id });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(logs).toMatch(/exited with code 3/);
+    await t.text('exec', { command: 'true' });
+    expect(resets(t)).toBe(1);
   });
 });

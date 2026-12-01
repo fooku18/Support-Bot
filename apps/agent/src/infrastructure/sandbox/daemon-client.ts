@@ -2,7 +2,8 @@
  * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
  * protocol 2): health and the workspace report (the providers), the tree
  * upload, processes, ports, screenshots and changes (`sandbox-check`), and
- * the file API, videos and media (B2's remote workspace and tools). Every
+ * the file API, videos, media, git dependencies and the Docker store's check
+ * and reset (B2's remote workspace and tools). Every
  * request carries the bearer token and goes over direct
  * `node:http(s)`, never the egress proxy: the daemon is a pod IP or, for the
  * static provider, a service name.
@@ -36,6 +37,8 @@ import {
   TREE_MEDIA_TYPE,
   type ChangesResponse,
   type CopyRequest,
+  type DockerCheckResult,
+  type DockerResetStatus,
   type FileInfo,
   type GrepRequest,
   type GitDependencyResult,
@@ -486,6 +489,30 @@ export class DaemonClient {
   /** Records a page as H.264 MP4 into the media directory (bounded length and size). */
   video(request: VideoRequest, signal?: AbortSignal) {
     return this.ndjson<VideoResult>({ method: 'POST', path: 'v1/video', json: request, signal });
+  }
+
+  /** `POST /v1/docker/check`: the store's positive-evidence integrity check (NDJSON). */
+  dockerCheck(signal?: AbortSignal) {
+    return this.ndjson<DockerCheckResult>({ method: 'POST', path: 'v1/docker/check', signal });
+  }
+
+  /**
+   * `POST /v1/docker/reset`, then polls `GET /v1/docker/reset` until it has
+   * ended (start-then-poll); the last status. A daemon whose reset failed
+   * exits, so a poll then fails without an answer (status 0).
+   */
+  async dockerReset(signal?: AbortSignal): Promise<DockerResetStatus> {
+    await this.json<{ id: string }>({ method: 'POST', path: 'v1/docker/reset', signal });
+    for (;;) {
+      const status = await this.json<DockerResetStatus>({
+        method: 'GET',
+        path: 'v1/docker/reset',
+        timeoutMs: STATUS_TIMEOUT_MS,
+        signal,
+      });
+      if (!status.running) return status;
+      await sleep(this.pollMs, signal);
+    }
   }
 
   /** One file of the media directory, by the name a screenshot or video answered. */

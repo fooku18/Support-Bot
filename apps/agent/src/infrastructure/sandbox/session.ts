@@ -23,6 +23,9 @@
  * - The run holds the workspace's lifecycle lock through the provider's
  *   lease (`hold`, at the latest at its first acquire) until `release` at
  *   its end; the sandbox stays hot then, for the idle sweep.
+ * - Decision 89: a failing command whose own output shows the content-store
+ *   signature makes the next step check Docker's store first, and a check
+ *   that names a reason a reset repairs resets it, at most once per run.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +43,13 @@ import {
 import { CheckoutMirror, MirrorRefusal } from '../../domain/sandbox/mirror.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from '../storage/workspace-paths.js';
-import { DaemonClient, DaemonError, type WorkspaceReport } from './daemon-client.js';
+import {
+  DaemonClient,
+  DaemonError,
+  workspaceSettled,
+  type WorkspaceReport,
+} from './daemon-client.js';
+import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
 import {
   SandboxError,
   type SandboxHandle,
@@ -145,6 +154,17 @@ function startNotices(handle: SandboxHandle, lost: string | null): string[] {
   return notices;
 }
 
+/**
+ * Decision 89: the content-store signature in a failing command's own output
+ * (`content digest … not found`, `parent snapshot … not found`, `failed to
+ * get reader from content store`).
+ */
+const CONTENT_STORE_SIGNATURE =
+  /content digest .{1,300}? not found|parent snapshot .{1,300}? not found|failed to get reader from content store/i;
+
+/** Check reasons a data-root reset repairs; a full volume or a broken mount it does not. */
+const RESETTABLE = /^(?:store-suspect|image:\S+)$/;
+
 export class SandboxSession {
   /** The clone, command and verification half; its commands run in this sandbox. */
   readonly checkouts: CheckoutManager;
@@ -155,6 +175,10 @@ export class SandboxSession {
   private held: SandboxLease | null = null;
   private released = false;
   private notices: string[] = [];
+  /** A failing command showed the content-store signature: check before the next step. */
+  private storeCheckPending = false;
+  /** The run's one Docker data-root reset happened (decision 89: at most once per run). */
+  private dockerResetDone = false;
 
   constructor(private readonly options: SandboxSessionOptions) {
     this.checkouts = new CheckoutManager({
@@ -254,7 +278,112 @@ export class SandboxSession {
     this.held = null;
   }
 
+  /**
+   * Decision 89: a failed command's own output (non-zero exit of `exec`,
+   * `verify`, `compose_up`, or a background process's logs) is scanned for
+   * the content-store signature; a match makes the next sandbox step check
+   * the store first (the agent does it, never the model). Output of a
+   * command that succeeded never counts, and neither does the daemon's
+   * `dockerStoreSuspect`. After this run's one reset a match is only
+   * reported.
+   */
+  reportFailedCommand(output: string): void {
+    if (!CONTENT_STORE_SIGNATURE.test(output)) return;
+    if (this.dockerResetDone) {
+      this.notices.push(
+        "The failed command's output again shows a broken Docker content store, but Docker's store was already reset in this run (at most once per run). Report the failure instead of resetting again.",
+      );
+      return;
+    }
+    this.storeCheckPending = true;
+  }
+
   private async readyLocked(): Promise<DaemonClient> {
+    const client = await this.startedLocked();
+    if (!this.storeCheckPending) return client;
+    this.storeCheckPending = false;
+    await this.checkStoreLocked(client);
+    return client;
+  }
+
+  /**
+   * `POST /v1/docker/check`; only a failure that names a reason a reset
+   * repairs (`store-suspect`, `image:<id>`) leads to `POST /v1/docker/reset`
+   * (start-then-poll, then the settled workspace report). A reset that fails
+   * ends the daemon (`docker-reset-failed`): this step fails, and the next
+   * one resumes the sandbox on its volume.
+   */
+  private async checkStoreLocked(client: DaemonClient): Promise<void> {
+    const signal = this.options.signal;
+    let check: DockerCheckResult;
+    try {
+      check = await client.dockerCheck(signal);
+    } catch (error) {
+      if (error instanceof DaemonError && error.status !== 0) {
+        this.notices.push(
+          `A failed command's output named a broken Docker content store, but the store check could not run (${error.message}).`,
+        );
+        return;
+      }
+      throw this.wrapUnreachable(error);
+    }
+    if (check.ok) {
+      this.notices.push(
+        "A failed command's output named a broken Docker content store, but Docker's store check passed: the store is intact, and the failure is the command's own.",
+      );
+      return;
+    }
+    const reason = check.reason ?? 'unknown';
+    if (!RESETTABLE.test(reason)) {
+      this.notices.push(
+        reason === 'ENOSPC'
+          ? "Docker's store check failed: the sandbox's volume is full (ENOSPC). Free space: docker system prune -af, remove build leftovers, then check freeBytes."
+          : `Docker's store check failed (${reason}); a reset does not repair that. Report it.`,
+      );
+      return;
+    }
+    this.dockerResetDone = true;
+    this.options.log.warn(
+      `sandbox docker store reset workspace=${this.options.workspaceId.slice(0, 16)} reason=${reason}`,
+    );
+    let failure: string | null = null;
+    try {
+      const status = await client.dockerReset(signal);
+      if (status.ok !== true) failure = status.error ?? 'the reset failed';
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (!(error instanceof DaemonError)) throw error;
+      failure = error.message;
+    }
+    if (failure !== null) {
+      // The daemon ends with `docker-reset-failed`; the next step resumes the sandbox.
+      this.client = null;
+      throw new SandboxSessionError(
+        'unreachable',
+        `Docker's content store was broken (${reason}) and its reset failed (${failure}). The sandbox restarts: the next sandbox step resumes it on its volume; repeat this step then.`,
+      );
+    }
+    let report: WorkspaceReport;
+    try {
+      report = await this.settledReport(client);
+    } catch (error) {
+      throw this.wrapUnreachable(error);
+    }
+    this.notices.push(
+      `Docker's content store was broken (${reason}) and has been reset: Docker's images, containers and build cache are gone${report.volumesReset ? ', and so are its named volumes' : ' (named volumes are kept)'}. Run the setup that builds or pulls them again (installs, builds, compose_up) before you retry.`,
+    );
+  }
+
+  /** The workspace report once the daemon's start or reset work has settled. */
+  private async settledReport(client: DaemonClient): Promise<WorkspaceReport> {
+    for (;;) {
+      const report = await client.workspace(this.options.signal);
+      if (workspaceSettled(report)) return report;
+      await new Promise((resolve) => setTimeout(resolve, this.options.pollMs ?? 1000));
+    }
+  }
+
+  private async startedLocked(): Promise<DaemonClient> {
     if (this.client !== null) return this.client;
     const records = this.records();
     for (const record of records) this.mirror(record.slug).recover();

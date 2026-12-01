@@ -21,6 +21,9 @@
  *   GitLab access, once per run.
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
+ * - **Broken Docker store (decision 89):** a failing command's own output is
+ *   scanned (`SandboxSession.reportFailedCommand`); the session checks, and
+ *   at most once per run resets, the store before the next step.
  *
  * The model never touches `.git`: the Compose override's ignore entry is
  * written by the agent through the daemon, and git dependencies are cloned
@@ -103,6 +106,8 @@ const READ_TOOLS = new Set<string>([
 export const PLAN_MAX_CHARS = 2500;
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
+/** Output kept per background process for the content-store scan. */
+const PROCESS_SCAN_CHARS = 64 * 1024;
 /** A screenshot larger than this is stored but not shown to the model. */
 const SCREENSHOT_MODEL_MAX_BYTES = 4 * 1024 ** 2;
 /** The YAML of the Compose override shown to the model. */
@@ -398,7 +403,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   }
 
   // ---- processes and ports ----------------------------------------------------
-  const processes = new Map<string, { project: string; offset: number }>();
+  const processes = new Map<
+    string,
+    { project: string; offset: number; scan: string; scanned?: boolean }
+  >();
   /** Ports something outside a Compose stack holds (a dev server), for `compose_up`. */
   const heldPorts = new Map<number, string>();
   /** Each checkout's stack brought up in this run: its listening ports. */
@@ -407,12 +415,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   const recordFor = (s: SandboxSession, project: unknown) => s.checkouts.resolve(project);
 
   const pollProcess = async (s: SandboxSession, id: string) => {
-    const known = processes.get(id) ?? { project: 'unknown', offset: 0 };
+    const known = processes.get(id) ?? { project: 'unknown', offset: 0, scan: '' };
     const status = await s.daemon((client, signal) =>
       client.processStatus(id, known.offset, signal),
     );
     known.offset = status.nextOffset;
+    known.scan = (known.scan + status.output).slice(-PROCESS_SCAN_CHARS);
     processes.set(id, known);
+    // A failed process's output is scanned once, when its end is first seen.
+    if (!status.running && status.exitCode !== 0 && !known.scanned) {
+      known.scanned = true;
+      s.reportFailedCommand(known.scan);
+    }
     return status;
   };
 
@@ -632,6 +646,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             cwd: args.cwd,
             ...(args.timeoutSeconds ? { timeoutMs: args.timeoutSeconds * 1000 } : {}),
           });
+          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
           return commandText('The command', outcome);
         }),
     }),
@@ -658,6 +673,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             deadlineAt: context.deadlineAt,
             replaces: args.replaces,
           });
+          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
           return commandText('The check', outcome);
         }),
     }),
@@ -685,7 +701,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               signal,
             ),
           );
-          processes.set(id, { project: record.project, offset: 0 });
+          processes.set(id, { project: record.project, offset: 0, scan: '' });
           return `Started process ${id} in ${record.slug}/${cwd}. Read its output with process_logs, wait for its port with wait_for_port, end it with stop_process.`;
         }),
     }),
@@ -795,6 +811,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             ),
           );
           const outcome = await composeCommand(s, record, override.upArgv, override.cwd);
+          if (!outcome.ok && !outcome.uncertain) s.reportFailedCommand(outcome.output);
           stacks.set(
             record.slug,
             override.report.services
