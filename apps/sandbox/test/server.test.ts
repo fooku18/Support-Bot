@@ -296,15 +296,20 @@ describe('start and stop', () => {
     expect((await run(first, { command: `chmod 0555 "$TMPDIR"` })).status).toMatchObject({
       exitCode: 0,
     });
-    await first.shutdown();
-    const inode = fs.lstatSync(tmp).ino;
-    const second = await h.start();
-    expect(fs.lstatSync(tmp).ino).toBe(inode);
-    expect(fs.lstatSync(tmp).mode & 0o7777).toBe(0o755);
-    expect(fs.readdirSync(tmp)).toEqual([]);
-    const done = await run(second, { command: 'mktemp' });
-    expect(done.status).toMatchObject({ exitCode: 0 });
-    expect(done.output.trim().startsWith(`${tmp}/`)).toBe(true);
+    try {
+      await first.shutdown();
+      const inode = fs.lstatSync(tmp).ino;
+      const second = await h.start();
+      expect(fs.lstatSync(tmp).ino).toBe(inode);
+      expect(fs.lstatSync(tmp).mode & 0o7777).toBe(0o755);
+      expect(fs.readdirSync(tmp)).toEqual([]);
+      const done = await run(second, { command: 'mktemp' });
+      expect(done.status).toMatchObject({ exitCode: 0 });
+      expect(done.output.trim().startsWith(`${tmp}/`)).toBe(true);
+    } finally {
+      // A regression must fail only this test, not the teardown's removal too.
+      fs.chmodSync(tmp, fs.lstatSync(tmp).mode | 0o200);
+    }
   });
 
   it('empties entries whose names are not valid UTF-8', async () => {
