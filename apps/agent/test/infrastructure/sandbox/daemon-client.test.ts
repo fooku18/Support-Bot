@@ -4,6 +4,7 @@
  * stub server: tree upload, start-then-poll with offsets, `noProxy`, ports,
  * NDJSON keep-alives and final lines, and the idle bound on every call.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -11,7 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTreeManifest, manifestDigest } from '../../../../tree-transfer/src/transfer.js';
-import { SANDBOX_FILE_MAX_BYTES, SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
+import {
+  SANDBOX_FILE_MAX_BYTES,
+  SANDBOX_GIT_BUNDLE_MAX_BYTES,
+  SANDBOX_TREE_POLICY,
+} from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
 import { DaemonClient, DaemonError } from '../../../src/infrastructure/sandbox/daemon-client.js';
 
@@ -196,6 +201,63 @@ describe('against the daemon', () => {
     expect(invalid).toMatchObject({ status: 400, code: 'invalid-video' });
     const missing = await client.media('video-20260101T000000Z-00000000.mp4').catch((e) => e);
     expect(missing).toMatchObject({ status: 404, code: 'no-such-media' });
+  });
+});
+
+describe('git dependencies through the client', () => {
+  /** A bundle of a one-commit repository. */
+  function bundle(): string {
+    const repo = tree({ 'README.md': 'the api\n' });
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env });
+    git('init', '--quiet', '--initial-branch=main');
+    git('add', 'README.md');
+    git('commit', '--quiet', '-m', 'initial');
+    const file = path.join(tree({}), 'api.bundle');
+    git('bundle', 'create', file, '--all');
+    return file;
+  }
+
+  it('provides a bundle under its host and nested path, and names a refused path', async () => {
+    const client = await daemon();
+    const result = await client.provideGitDependency(
+      'gitlab.example.com',
+      'group/sub/api',
+      bundle(),
+    );
+    expect(result.repository).toMatch(/\/\.git-deps\/gitlab\.example\.com\/group\/sub\/api\.git$/);
+    expect(result.urls).toEqual([
+      'git@gitlab.example.com:group/sub/api.git',
+      'ssh://git@gitlab.example.com/group/sub/api.git',
+      'https://gitlab.example.com/group/sub/api.git',
+    ]);
+    // `..` is refused before URL resolution could collapse it; `%2e%2e` by the daemon.
+    for (const project of ['group/../x', 'group//x', 'group/%2e%2e/x']) {
+      const refused = await Promise.resolve()
+        .then(() => client.provideGitDependency('gitlab.example.com', project, bundle()))
+        .catch((e: unknown) => e);
+      expect(refused, project).toBeInstanceOf(DaemonError);
+      expect((refused as DaemonError).status, project).toBe(400);
+    }
+  });
+
+  it('refuses a bundle above the bound before sending it', async () => {
+    const client = await daemon();
+    const file = path.join(tree({}), 'big.bundle');
+    fs.writeFileSync(file, '');
+    fs.truncateSync(file, SANDBOX_GIT_BUNDLE_MAX_BYTES + 1);
+    const error = await Promise.resolve()
+      .then(() => client.provideGitDependency('gitlab.example.com', 'group/api', file))
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DaemonError);
+    expect((error as DaemonError).code).toBe('too-large');
   });
 });
 

@@ -14,6 +14,7 @@
  * line at least every 15 s); a command is start-then-poll and polled with
  * offsets.
  */
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
@@ -27,7 +28,9 @@ import {
 import {
   FILE_MEDIA_TYPE,
   FILE_MTIME_HEADER,
+  GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_CHANGE_BOUNDS,
+  SANDBOX_GIT_BUNDLE_MAX_BYTES,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_TREE_POLICY,
   TREE_MEDIA_TYPE,
@@ -35,6 +38,7 @@ import {
   type CopyRequest,
   type FileInfo,
   type GrepRequest,
+  type GitDependencyResult,
   type GrepResult,
   type HealthResponse,
   type ListEntry,
@@ -319,6 +323,39 @@ export class DaemonClient {
       path: `v1/checkouts/${encodeURIComponent(slug)}/tree`,
       stream: encodeTreeStream(manifest, dir),
       contentType: TREE_MEDIA_TYPE,
+      signal,
+    });
+  }
+
+  /**
+   * Provides a git dependency from a `git bundle` file (`PUT
+   * /v1/git-deps/<host>/<path>`): the daemon clones it bare into
+   * `/workspace/.git-deps/<host>/<path>.git` and rewrites that repository's
+   * `.git` URLs to it. A bundle above the bound never leaves.
+   */
+  provideGitDependency(
+    host: string,
+    project: string,
+    bundleFile: string,
+    signal?: AbortSignal,
+  ): Promise<GitDependencyResult> {
+    const { size } = fs.statSync(bundleFile);
+    if (size > SANDBOX_GIT_BUNDLE_MAX_BYTES)
+      throw new DaemonError(
+        413,
+        `git bundle has ${size} bytes, above the ${SANDBOX_GIT_BUNDLE_MAX_BYTES} byte limit`,
+        'too-large',
+      );
+    const parts = [host, ...project.split('/')];
+    // URL resolution would collapse `.`/`..` and send another, valid path.
+    if (parts.some((part) => part === '' || part === '.' || part === '..'))
+      throw new DaemonError(400, `invalid git dependency ${host}/${project}`, 'invalid-path');
+    const segments = parts.map(encodeURIComponent).join('/');
+    return this.ndjson<GitDependencyResult>({
+      method: 'PUT',
+      path: `v1/git-deps/${segments}`,
+      stream: fs.createReadStream(bundleFile),
+      contentType: GIT_BUNDLE_MEDIA_TYPE,
       signal,
     });
   }
