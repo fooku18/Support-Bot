@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { policyFromEnv } from '../src/policy.js';
+import { policyFromEnv, sandboxPolicyFromEnv } from '../src/policy.js';
 import { createProxyServer, parseTarget, type ProxyServer } from '../src/proxy.js';
 
 const LOCAL_ENV: Record<string, string> = {
@@ -421,6 +421,226 @@ describe('CONNECT proxy', () => {
     unresolved.write('CONNECT api.extra.example.net:443 HTTP/1.1\r\n\r\n');
     expect(await read(unresolved)).toMatch(/^HTTP\/1\.1 502 /);
     expect(p.stats().active.frontend).toBe(0);
+  });
+});
+
+describe('CONNECT proxy, sandbox mode', () => {
+  const SANDBOX_ENV: Record<string, string> = {
+    EXECUTOR_EGRESS_HOSTS: 'registry.npmjs.org',
+    EXECUTOR_EGRESS_RUNTIME_HOSTS: 'shop.example.com',
+  };
+
+  async function sandboxProxy(
+    overrides: Partial<Parameters<typeof createProxyServer>[0]> = {},
+  ): Promise<{ port: number; proxy: ProxyServer; lines: Record<string, unknown>[] }> {
+    const lines: Record<string, unknown>[] = [];
+    const p = createProxyServer({
+      policy: sandboxPolicyFromEnv((n) => SANDBOX_ENV[n]),
+      log: (line) => lines.push(line),
+      ...overrides,
+    });
+    await new Promise<void>((r) => p.server.listen(0, '127.0.0.1', r));
+    cleanup.push(() => p.close());
+    return { port: (p.server.address() as net.AddressInfo).port, proxy: p, lines };
+  }
+
+  it('tunnels a host of each list, also to a cluster-private address, and names the list', async () => {
+    const target = await echoServer();
+    const dialed: string[] = [];
+    const {
+      port,
+      proxy: p,
+      lines,
+    } = await sandboxProxy({
+      // The runtime host resolves in-cluster, like an ingress Service.
+      resolve: async (host) => (host === 'shop.example.com' ? ['10.43.0.10'] : ['93.184.216.34']),
+      dial: (address, upstreamPort, timeout) => {
+        dialed.push(`${address}:${upstreamPort}`);
+        return defaultDial('127.0.0.1', target, timeout);
+      },
+    });
+    for (const host of ['registry.npmjs.org', 'shop.example.com']) {
+      const client = await connect(port);
+      client.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+      expect(await read(client), host).toMatch(/^HTTP\/1\.1 200 Connection Established\r\n\r\n$/);
+      client.write('ping');
+      expect(await read(client)).toBe('ping');
+      client.destroy();
+      await closed(client);
+    }
+    expect(dialed).toEqual(['93.184.216.34:443', '10.43.0.10:443']);
+    expect(lines.filter((l) => l.event === 'allowed')).toEqual([
+      {
+        event: 'allowed',
+        source: 'sandbox',
+        host: 'registry.npmjs.org',
+        port: 443,
+        list: 'build',
+        client: '127.0.0.1',
+      },
+      {
+        event: 'allowed',
+        source: 'sandbox',
+        host: 'shop.example.com',
+        port: 443,
+        list: 'runtime',
+        client: '127.0.0.1',
+      },
+    ]);
+    expect(lines.filter((l) => l.event === 'open').map((l) => l.list)).toEqual([
+      'build',
+      'runtime',
+    ]);
+    await expect
+      .poll(() => lines.filter((l) => l.event === 'tunnel').map((l) => [l.host, l.list]))
+      .toEqual([
+        ['registry.npmjs.org', 'build'],
+        ['shop.example.com', 'runtime'],
+      ]);
+    expect(p.stats()).toEqual({
+      active: { sandbox: 0 },
+      tunnels: { sandbox: 2 },
+      denied: { sandbox: 0 },
+    });
+  });
+
+  it('refuses a host outside the allowlist with a 403 that names it, and logs no list', async () => {
+    let resolved = 0;
+    const {
+      port,
+      proxy: p,
+      lines,
+    } = await sandboxProxy({
+      resolve: async () => {
+        resolved += 1;
+        return ['93.184.216.34'];
+      },
+    });
+    const client = await connect(port);
+    client.write('CONNECT Blocked.Example.org:443 HTTP/1.1\r\n\r\n');
+    const response = await read(client);
+    await closed(client);
+    const body =
+      'egress denied: blocked.example.org:443: the host is not on the sandbox egress allowlist\n';
+    expect(response).toBe(
+      'HTTP/1.1 403 Forbidden (egress denied blocked.example.org:443)\r\n' +
+        'Connection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+        `Content-Length: ${body.length}\r\n\r\n${body}`,
+    );
+    expect(resolved).toBe(0);
+    expect(lines).toEqual([
+      {
+        event: 'denied',
+        status: 403,
+        source: 'sandbox',
+        reason: 'host',
+        host: 'blocked.example.org',
+        port: 443,
+        client: '127.0.0.1',
+      },
+    ]);
+    expect(p.stats().denied).toEqual({ sandbox: 1 });
+  });
+
+  it('refuses an admitted host on any port but 443', async () => {
+    const { port, lines } = await sandboxProxy({ resolve: async () => ['93.184.216.34'] });
+    for (const target of ['shop.example.com:80', 'registry.npmjs.org:8443']) {
+      const client = await connect(port);
+      client.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+      const response = await read(client);
+      expect(response.startsWith(`HTTP/1.1 403 Forbidden (egress denied ${target})\r\n`)).toBe(
+        true,
+      );
+      expect(response).toContain(`egress denied: ${target}: only port 443 is allowed\n`);
+      await closed(client);
+    }
+    expect(lines.map((l) => [l.event, l.reason, l.port, 'list' in l])).toEqual([
+      ['denied', 'port', 80, false],
+      ['denied', 'port', 8443, false],
+    ]);
+  });
+
+  it('refuses plain HTTP and logs its host and port but never its path or query', async () => {
+    const { port, proxy: p, lines } = await sandboxProxy();
+    const client = await connect(port);
+    client.write(
+      'GET http://shop.example.com/account?token=opaque-value HTTP/1.1\r\nHost: shop.example.com\r\n\r\n',
+    );
+    const response = await read(client);
+    expect(response).toMatch(/^HTTP\/1\.1 405 /);
+    expect(response.toLowerCase()).toContain('allow: connect');
+    expect(response).toContain(
+      'egress denied: plain HTTP is not forwarded (shop.example.com:80); use HTTPS (CONNECT to port 443)\n',
+    );
+    expect(lines).toEqual([
+      {
+        event: 'denied',
+        status: 405,
+        source: 'sandbox',
+        reason: 'plain-http',
+        method: 'GET',
+        host: 'shop.example.com',
+        port: 80,
+        client: '127.0.0.1',
+      },
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/account|token|opaque/);
+    expect(p.stats().denied).toEqual({ sandbox: 1 });
+    const origin = await connect(port);
+    origin.write('GET /healthz HTTP/1.1\r\nHost: egress\r\n\r\n');
+    expect(await read(origin)).toContain('egress denied: plain HTTP is not forwarded; use HTTPS');
+    expect(lines.at(-1)).not.toHaveProperty('host');
+  });
+
+  it('refuses an admitted host that resolves to a local or metadata address', async () => {
+    let dialed = 0;
+    const { port, lines } = await sandboxProxy({
+      resolve: async () => ['10.43.0.10', '169.254.169.254'],
+      dial: async () => {
+        dialed += 1;
+        throw new Error('must not dial');
+      },
+    });
+    const client = await connect(port);
+    client.write('CONNECT shop.example.com:443 HTTP/1.1\r\n\r\n');
+    const response = await read(client);
+    expect(response).toMatch(/^HTTP\/1\.1 403 Forbidden \(egress denied shop\.example\.com:443\)/);
+    expect(response).toContain('the host resolves to a refused address');
+    expect(dialed).toBe(0);
+    expect(lines.at(-1)).toMatchObject({
+      event: 'denied',
+      reason: 'private-address',
+      host: 'shop.example.com',
+      list: 'runtime',
+    });
+  });
+
+  it('tells an upstream failure (502, 504) apart from a policy refusal (403)', async () => {
+    const { port, lines } = await sandboxProxy({
+      resolve: async (host) => (host === 'shop.example.com' ? [] : ['93.184.216.34']),
+      dial: () => Promise.reject(new Error('connect timeout')),
+    });
+    const unresolved = await connect(port);
+    unresolved.write('CONNECT shop.example.com:443 HTTP/1.1\r\n\r\n');
+    expect(await read(unresolved)).toMatch(
+      /^HTTP\/1\.1 502 Bad Gateway \(egress failed shop\.example\.com:443\)[^]*egress failed: shop\.example\.com:443: the host does not resolve\n$/,
+    );
+    const timeout = await connect(port);
+    timeout.write('CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n');
+    expect(await read(timeout)).toMatch(
+      /^HTTP\/1\.1 504 Gateway Timeout \(egress failed registry\.npmjs\.org:443\)[^]*the host is unreachable\n$/,
+    );
+    expect(lines.map((l) => [l.event, l.reason ?? null, l.list])).toEqual([
+      ['allowed', null, 'runtime'],
+      ['denied', 'unresolved', 'runtime'],
+      ['allowed', null, 'build'],
+      ['denied', 'upstream', 'build'],
+    ]);
+  });
+
+  it('leaves the subnet mode metrics at their four sources', async () => {
+    const { proxy: p } = await proxy();
+    expect(p.stats().denied).toEqual({ frontend: 0, tools: 0, web: 0, unknown: 0 });
   });
 });
 

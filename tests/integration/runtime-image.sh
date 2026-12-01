@@ -11,6 +11,10 @@ run() {
   docker run --rm --network none --read-only --tmpfs /tmp:exec --cap-drop ALL \
     --security-opt no-new-privileges "$@"
 }
+# sandbox-check reports SUPPORT_AGENT_REVISION: the build's revision label.
+revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+run --env "EXPECTED_REVISION=$revision" --entrypoint sh "$image" -ec \
+  'test "${SUPPORT_AGENT_REVISION-unset}" = "$EXPECTED_REVISION"'
 run --entrypoint sh "$image" -ec '
   test "$(id -u)" = 1000
   test "$(stat -c %u:%g /var/lib/support-agent-admin)" = 1000:1000
@@ -20,26 +24,31 @@ run --entrypoint sh "$image" -ec '
   printf "%s\n" "#!/bin/sh" "test -f \"\$1\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
   chmod +x /tmp/node
   export PATH=/tmp:$PATH
-  for role in agent provision upgrade telemetry admin admin-cli adapter cli-runtime; do
+  for role in agent provision upgrade telemetry admin admin-cli adapter egress cli-runtime; do
     case "$role" in
       agent) expected=/app/apps/agent/dist/native/main.mjs ;;
       provision|upgrade|telemetry) expected=/app/apps/agent/dist/native/$role.mjs ;;
       admin) expected=/app/apps/admin/dist/index.js ;;
       admin-cli) expected=/app/apps/admin/dist/cli.js ;;
       adapter) expected=/app/apps/slack/dist/index.js ;;
+      egress) expected=/app/apps/egress/dist/index.js ;;
       cli-runtime) expected=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
     esac
     test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
   done
   test "$(support-agent cli-runtime)" = "$(printf "%s\n" "$expected" --serve)"
-  # admin-cli config-check is served by the bundle of the checked role; every other
-  # admin-cli subcommand still reaches the admin CLI.
+  # admin-cli config-check is served by the bundle of the checked role, gitlab-probe
+  # and sandbox-check by the agent bundle; every other admin-cli subcommand still
+  # reaches the admin CLI.
   test "$(support-agent admin-cli config-check --offline)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --offline)"
   test "$(support-agent admin-cli config-check --role agent)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --role agent)"
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
   test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
+  test "$(support-agent admin-cli sandbox-check)" = /app/apps/agent/dist/native/sandbox-check.mjs
+  test "$(support-agent admin-cli sandbox-check --develop)" = "$(printf "%s\n" /app/apps/agent/dist/native/sandbox-check.mjs --develop)"
   test "$(support-agent admin-cli create-admin someone)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js create-admin someone)"
+  test "$(support-agent admin-cli sandbox-checks)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js sandbox-checks)"
   if support-agent admin-cli config-check --role bogus 2>/tmp/error; then exit 1; fi
   grep -q "config-check: unknown role" /tmp/error
   test "$(support-agent adapter)" = "$(printf "%s\n" /app/apps/slack/dist/index.js --process-env)"
@@ -77,6 +86,68 @@ run --entrypoint sh "$image" -ec '
   grep -Fq "gitlab-probe: usage:" /tmp/result
   if support-agent admin-cli gitlab-probe --project a/b --service upload-pack > /tmp/result; then exit 1; fi
   grep -Fqx "gitlab-probe: refused: CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN required" /tmp/result
+  # sandbox-check without a cluster: a clean refusal (the reason on stderr, the
+  # JSON report on stdout), exit 1, no stack trace and no configured secret.
+  clean() {
+    if grep -Eq "^ +at |ERR_MODULE_NOT_FOUND|SyntaxError|s3cr3t-fixture" /tmp/result /tmp/error; then exit 1; fi
+  }
+  report() {
+    node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(\"/tmp/result\", \"utf8\"));
+      const s = r.steps[0];
+      if (r.result !== \"fail\" || r.owner !== null || r.steps.length !== 1 || s.step !== process.argv[1] || s.detail !== process.argv[2]) process.exit(1);" "$1" "$2"
+  }
+  if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
+  report settings "SANDBOX_PROVIDER required"
+  clean
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
+  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check" /tmp/error
+  test ! -s /tmp/result
+  # Complete settings without CODING_MODE: refused only for the missing cluster.
+  cat > /tmp/pod.yaml <<"YAML"
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: sandbox-
+  labels:
+    support-agent/sandbox: "true"
+spec:
+  runtimeClassName: gvisor
+  restartPolicy: Never
+  containers:
+    - name: sandbox
+      image: placeholder.example.com/sandbox:replace
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: replaced
+YAML
+  cat > /tmp/pvc.yaml <<"YAML"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  generateName: sandbox-ws-
+  labels:
+    support-agent/sandbox: "true"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 20Gi
+YAML
+  export SANDBOX_PROVIDER=kubernetes-pods SANDBOX_NAMESPACE=sandboxes SUPPORT_AGENT_INSTANCE=fixture \
+    SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
+    SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml SANDBOX_CHECK_ALLOWED_URL=https://allowed.example.com/ \
+    SANDBOX_CHECK_BLOCKED_URL=https://blocked.example.org/ SANDBOX_CHECK_DENIED_URLS=tcp://metadata.example.org:80
+  if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
+  report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
+  clean
+  if SANDBOX_CHECK_BLOCKED_URL=https://check:s3cr3t-fixture@blocked.example.org/ \
+    support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  report settings "SANDBOX_CHECK_BLOCKED_URL must not carry credentials"
+  clean
 '
 run --entrypoint sh "$image" -ec '
   export ADMIN_DB=/tmp/settings.sqlite ADMIN_PUBLIC_URL=https://admin.invalid
@@ -93,6 +164,61 @@ run --env CLI_RUNTIME_TOKEN=synthetic --entrypoint sh "$image" -ec '
   child=$!
   trap "kill $child" EXIT
   node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9877/healthz\");if((await r.json()).ok)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
+'
+# The egress role in sandbox mode: refuses a bad configuration, then listens
+# on 3128 and decides by its one allowlist. Without a network the admitted
+# hosts cannot resolve, so they get past the policy to a 502 (an upstream
+# failure); refused targets get the policy's 403 naming them.
+run --entrypoint sh "$image" -ec '
+  test "$(id -u)" = 1000
+  if EGRESS_MODE=bogus support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "egress startup refused: EGRESS_MODE: unknown mode \"bogus\"; expected sandbox or unset" /tmp/result
+  if EGRESS_MODE=sandbox support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fq "egress startup refused: EGRESS_MODE=sandbox needs at least one host" /tmp/result
+  EGRESS_MODE=sandbox EXECUTOR_EGRESS_HOSTS=registry.npmjs.org \
+    EXECUTOR_EGRESS_RUNTIME_HOSTS=shop.example.com support-agent egress > /tmp/egress.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node --input-type=module <<"JS"
+    import net from "node:net";
+    import assert from "node:assert/strict";
+    const ask = (request) => new Promise((resolve, reject) => {
+      const socket = net.connect(3128, "127.0.0.1", () => socket.write(request));
+      let data = "";
+      socket.setEncoding("latin1");
+      socket.on("data", (chunk) => { data += chunk; });
+      socket.on("close", () => resolve(data));
+      socket.on("error", reject);
+      socket.setTimeout(20000, () => socket.destroy(new Error("no answer to " + request)));
+    });
+    const connect = (target) => ask("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n");
+    for (let i = 0; ; i += 1) {
+      try {
+        await new Promise((ok, fail) => net.connect(3128, "127.0.0.1").on("connect", function () { this.destroy(); ok(); }).on("error", fail));
+        break;
+      } catch (error) {
+        if (i >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    for (const target of ["registry.npmjs.org:443", "shop.example.com:443"]) {
+      const answer = await connect(target);
+      assert.match(answer, /^HTTP\/1\.1 50[24] [^\r]* \(egress failed /, target);
+      assert.match(answer, /the host (does not resolve|is unreachable)\n$/, target);
+    }
+    const denied = await connect("blocked.example.org:443");
+    assert.match(denied, /^HTTP\/1\.1 403 Forbidden \(egress denied blocked\.example\.org:443\)\r\n/);
+    assert.match(denied, /egress denied: blocked\.example\.org:443: the host is not on the sandbox egress allowlist\n$/);
+    const port80 = await connect("registry.npmjs.org:80");
+    assert.match(port80, /^HTTP\/1\.1 403 Forbidden \(egress denied registry\.npmjs\.org:80\)\r\n[^]*only port 443 is allowed\n$/);
+    const plain = await ask("GET http://shop.example.com/ HTTP/1.1\r\nHost: shop.example.com\r\nConnection: close\r\n\r\n");
+    assert.match(plain, /^HTTP\/1\.1 405 [^]*plain HTTP is not forwarded \(shop\.example\.com:80\)/);
+JS
+  grep -q "\"event\":\"listening\",\"mode\":\"sandbox\",\"port\":3128," /tmp/egress.log
+  grep -q "\"event\":\"allowed\",\"source\":\"sandbox\",\"host\":\"registry.npmjs.org\",\"port\":443,\"list\":\"build\"" /tmp/egress.log
+  grep -q "\"event\":\"allowed\",\"source\":\"sandbox\",\"host\":\"shop.example.com\",\"port\":443,\"list\":\"runtime\"" /tmp/egress.log
+  grep -q "\"event\":\"denied\",\"status\":403,\"source\":\"sandbox\",\"reason\":\"host\",\"host\":\"blocked.example.org\",\"port\":443,\"client\"" /tmp/egress.log
+  grep -q "\"reason\":\"port\",\"host\":\"registry.npmjs.org\",\"port\":80," /tmp/egress.log
 '
 # Explore clones with the image's own git over HTTPS: a real checkout as UID
 # 1000 on the read-only root into a writable store, from a smart-HTTP fixture

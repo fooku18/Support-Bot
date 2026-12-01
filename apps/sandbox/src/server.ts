@@ -1,0 +1,217 @@
+import http from 'node:http';
+import { PassThrough } from 'node:stream';
+import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
+import { validateSlug, type Checkouts } from './checkouts.js';
+import type { DockerSupervisor } from './docker/supervisor.js';
+import { RequestError } from './errors.js';
+import { validateDependency, type GitDependencies } from './git-deps.js';
+import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
+import type { Logger } from './log.js';
+import { portOpen } from './ports.js';
+import type { Processes } from './processes.js';
+import { GIT_BUNDLE_MEDIA_TYPE, type HealthResponse, type PortStatus } from './protocol.js';
+import { validateScreenshot, type Browser } from './screenshot.js';
+import type { WorkspaceReporter } from './workspace.js';
+
+/** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
+export const KEEP_ALIVE_TIMEOUT_MS = 310_000;
+
+interface Context {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  /** Capture groups of the route's pattern (raw, not decoded). */
+  params: string[];
+  query: URLSearchParams;
+}
+
+export interface Route {
+  method: string;
+  pattern: RegExp;
+  handle: (context: Context) => Promise<void>;
+}
+
+export interface ServerDeps {
+  token: string;
+  health: HealthResponse;
+  workspace: WorkspaceReporter;
+  checkouts: Checkouts;
+  processes: Processes;
+  gitDeps: GitDependencies;
+  browser: Browser;
+  docker: DockerSupervisor;
+  /** NDJSON keep-alive interval (15 s in production). */
+  keepAliveIntervalMs: number;
+  log: Logger;
+}
+
+/**
+ * The request body for a consumer that may stop early: stopping destroys
+ * only this copy, never the request, so the connection survives to carry the
+ * final NDJSON line (the rest of the body is drained). A request that breaks
+ * off fails the copy.
+ */
+function detachedBody(req: http.IncomingMessage): AsyncIterable<Uint8Array> {
+  const body = new PassThrough();
+  req.on('error', (err) => body.destroy(err));
+  req.on('close', () => {
+    if (!req.complete) body.destroy(new RequestError(400, 'aborted', 'the request broke off'));
+  });
+  req.pipe(body);
+  return body;
+}
+
+const json = (status: number, body: () => unknown | Promise<unknown>) => async (ctx: Context) =>
+  sendJson(ctx.res, status, await body());
+
+/** The protocol's routes (`protocol.ts`). Paths are matched raw: nothing is decoded. */
+export function sandboxRoutes(deps: ServerDeps): Route[] {
+  const { log, keepAliveIntervalMs: interval } = deps;
+  return [
+    { method: 'GET', pattern: /^\/v1\/health$/, handle: json(200, () => deps.health) },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/workspace$/,
+      handle: json(200, () => deps.workspace.report()),
+    },
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/checkouts\/([^/]+)\/tree$/,
+      handle: async ({ req, res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        requireMediaType(req, TREE_MEDIA_TYPE);
+        await ndjson(res, interval, log, () => deps.checkouts.upload(slug, detachedBody(req)));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/checkouts\/([^/]+)\/changes$/,
+      handle: async ({ res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        await ndjson(res, interval, log, () => deps.checkouts.changes(slug));
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/processes$/,
+      handle: async ({ req, res }) => sendJson(res, 200, deps.processes.start(await readJson(req))),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/processes\/([^/]+)$/,
+      handle: async ({ res, params, query }) =>
+        sendJson(res, 200, deps.processes.status(params[0] ?? '', query.get('offset'))),
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/processes\/([^/]+)$/,
+      handle: async ({ res, params }) =>
+        sendJson(res, 200, await deps.processes.stop(params[0] ?? '')),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/ports\/(\d{1,5})$/,
+      handle: async ({ res, params }) => {
+        const port = Number(params[0]);
+        if (port < 1 || port > 65535) {
+          throw new RequestError(400, 'invalid-port', 'port must be 1–65535');
+        }
+        sendJson(res, 200, { open: await portOpen(port) } satisfies PortStatus);
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/screenshot$/,
+      handle: async ({ req, res }) => {
+        const job = validateScreenshot(await readJson(req));
+        await ndjson(res, interval, log, () => deps.browser.screenshot(job));
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/docker\/check$/,
+      handle: async ({ res }) => {
+        // A reset in flight is refused before the stream starts: a 503, not a failed check.
+        const refusal = deps.docker.commandRefusal();
+        if (refusal !== null) throw refusal;
+        await ndjson(res, interval, log, () => deps.docker.check());
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/docker\/reset$/,
+      handle: json(200, () => deps.docker.startReset(() => deps.processes.stopAll())),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/docker\/reset$/,
+      handle: json(200, () => deps.docker.resetStatus()),
+    },
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/git-deps\/([^/]+)\/(.+)$/,
+      handle: async ({ req, res, params }) => {
+        const dep = validateDependency(params[0] ?? '', params[1] ?? '');
+        requireMediaType(req, GIT_BUNDLE_MEDIA_TYPE);
+        await ndjson(res, interval, log, () => deps.gitDeps.provide(dep, detachedBody(req)));
+      },
+    },
+  ];
+}
+
+/**
+ * The daemon's HTTP server. Every request is authenticated, `/v1/health`
+ * too; headers a sidecar adds (`x-envoy-*`) are never read. Socket errors of
+ * accepted connections (the kubelet's TCP probe resets its connection) only
+ * close that connection: with `restartPolicy: Never` a crash would be final.
+ */
+export function createSandboxServer(
+  options: { token: string; log: Logger },
+  routes: Route[],
+): http.Server {
+  const server = http.createServer({
+    keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
+    headersTimeout: KEEP_ALIVE_TIMEOUT_MS + 10_000,
+    // Uploads may stream for many minutes; silence is bounded by keep-alives instead.
+    requestTimeout: 0,
+  });
+  server.on('clientError', (_err, socket) => socket.destroy());
+  server.on('request', (req: http.IncomingMessage, res: http.ServerResponse) => {
+    req.on('error', () => undefined);
+    res.on('error', () => undefined);
+    void dispatch(options, routes, req, res);
+  });
+  return server;
+}
+
+async function dispatch(
+  options: { token: string; log: Logger },
+  routes: Route[],
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+): Promise<void> {
+  try {
+    if (!authorized(req, options.token)) {
+      throw new RequestError(401, 'unauthorized', 'missing or wrong bearer token');
+    }
+    const [rawPath = '', rawQuery = ''] = (req.url ?? '').split('?', 2);
+    const matching = routes.filter((route) => route.pattern.test(rawPath));
+    const route = matching.find((candidate) => candidate.method === req.method);
+    if (route === undefined) {
+      throw matching.length > 0
+        ? new RequestError(405, 'method-not-allowed', 'method not allowed')
+        : new RequestError(404, 'not-found', 'no such endpoint');
+    }
+    const params = (route.pattern.exec(rawPath) ?? []).slice(1);
+    await route.handle({ req, res, params, query: new URLSearchParams(rawQuery) });
+  } catch (err) {
+    if (!res.headersSent) {
+      const { status, body } = errorBody(err, options.log);
+      sendJson(res, status, body);
+    } else if (!res.writableEnded) {
+      res.destroy();
+    }
+  } finally {
+    // A refused or failed request may leave its body unread: drain it so the reply arrives.
+    if (!req.complete) req.resume();
+  }
+}

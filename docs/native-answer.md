@@ -95,6 +95,11 @@ the reader model's answer to one question, not the page. It fails unless the
 API itself reports the requested page as retrieved. The URL and the question go
 to Google; pages behind a login or in a private network cannot be read. Reader
 requests are not in the cost ledger. Configure either this or the web runtime.
+On the Compose stack, `native-deployment.mjs` selects
+`deploy/compose.web-reader.yaml` in gateway mode when `NATIVE_WEB_FETCH_MODEL`
+is set: the key comes only from `NATIVE_WEB_FETCH_API_KEY_FILE` as a Compose
+secret, and the egress proxy admits the reader's API host on 443 from the
+tools network.
 
 The pinned Mastra built-in fetch tool cannot use this transport: it owns raw
 Node HTTP requests and DNS lookup with no proxy injection. Native fetch

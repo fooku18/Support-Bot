@@ -194,20 +194,31 @@ describe('Support Agent image label', () => {
     name: m[2]!,
   }));
 
-  it('is set in the base stage', () => {
-    const start = dockerfile.search(/^FROM\s+\S+\s+AS\s+base$/m);
-    expect(start).toBeGreaterThanOrEqual(0);
+  // The two root stages: base (Node, every application target) and
+  // sandbox-base (Ubuntu, the sandbox image).
+  const ROOTS = ['base', 'sandbox-base'];
+  const body = (name: string) => {
+    const start = dockerfile.search(new RegExp(`^FROM\\s+\\S+\\s+AS\\s+${name}$`, 'm'));
+    expect(start, name).toBeGreaterThanOrEqual(0);
     const rest = dockerfile.slice(start + 1);
     const end = rest.search(/^FROM\s/m);
-    const base = end === -1 ? rest : rest.slice(0, end);
-    expect(base).toMatch(/^LABEL org\.support-agent\.image=1$/m);
+    return end === -1 ? rest : rest.slice(0, end);
+  };
+
+  it('is set in each root stage', () => {
+    for (const root of ROOTS)
+      expect(body(root), root).toMatch(/^LABEL org\.support-agent\.image=1$/m);
   });
 
-  it('reaches every stage: each one derives from base', () => {
+  it('reaches every stage: each one derives from a root stage', () => {
     expect(stages[0]?.name).toBe('base');
     const derived = new Set(['base']);
     for (const stage of stages.slice(1)) {
-      expect(derived.has(stage.parent), `${stage.name} FROM ${stage.parent}`).toBe(true);
+      if (ROOTS.includes(stage.name)) {
+        expect(stage.parent, stage.name).toMatch(/@sha256:[0-9a-f]{64}$/);
+      } else {
+        expect(derived.has(stage.parent), `${stage.name} FROM ${stage.parent}`).toBe(true);
+      }
       derived.add(stage.name);
     }
     expect(dockerfile.match(/^FROM\s/gim)).toHaveLength(stages.length);
