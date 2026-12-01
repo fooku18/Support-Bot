@@ -365,9 +365,7 @@ export class SandboxSession {
 
   private async readyLocked(): Promise<DaemonClient> {
     const client = await this.startedLocked();
-    if (!this.storeState().checkPending) return client;
-    this.updateStoreState({ checkPending: false });
-    await this.checkStoreLocked(client);
+    if (this.storeState().checkPending) await this.checkStoreLocked(client);
     return client;
   }
 
@@ -377,6 +375,11 @@ export class SandboxSession {
    * (start-then-poll, then the settled workspace report). A reset that fails
    * ends the daemon (`docker-reset-failed`): this step fails, and the next
    * one resumes the sandbox on its volume.
+   *
+   * The pending check is consumed only by a conclusive answer: the daemon's
+   * verdict, its refusal to check, or the reset's start (in the same write
+   * that uses up the run's reset). A daemon that stops answering, or an
+   * abort, leaves it pending, so the next acquire checks before anything runs.
    */
   private async checkStoreLocked(client: DaemonClient): Promise<void> {
     const signal = this.options.signal;
@@ -385,6 +388,7 @@ export class SandboxSession {
       check = await client.dockerCheck(signal);
     } catch (error) {
       if (error instanceof DaemonError && error.status !== 0) {
+        this.updateStoreState({ checkPending: false });
         this.notice(
           `A failed command's output named a broken Docker content store, but the store check could not run (${error.message}).`,
         );
@@ -393,6 +397,7 @@ export class SandboxSession {
       throw this.wrapUnreachable(error);
     }
     if (check.ok) {
+      this.updateStoreState({ checkPending: false });
       this.notice(
         "A failed command's output named a broken Docker content store, but Docker's store check passed: the store is intact, and the failure is the command's own.",
       );
@@ -400,6 +405,7 @@ export class SandboxSession {
     }
     const reason = check.reason ?? 'unknown';
     if (!RESETTABLE.test(reason)) {
+      this.updateStoreState({ checkPending: false });
       this.notice(
         reason === 'ENOSPC'
           ? "Docker's store check failed: the sandbox's volume is full (ENOSPC). Free space: docker system prune -af, remove build leftovers, then check freeBytes."
@@ -409,7 +415,7 @@ export class SandboxSession {
     }
     // Recorded before the reset starts: a crash during it still used the run's one reset,
     // and the pod's report then names a reset no tool result has carried yet.
-    this.updateStoreState({ resetDone: true });
+    this.updateStoreState({ checkPending: false, resetDone: true });
     recordDockerNotice(this.options.paths, null);
     this.options.log.warn(
       `sandbox docker store reset workspace=${this.options.workspaceId.slice(0, 16)} reason=${reason}`,

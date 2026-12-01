@@ -1115,6 +1115,42 @@ describe('a broken Docker store (decision 89)', () => {
     );
   });
 
+  it('a daemon that disconnects during the store check keeps it pending: after the reacquire it runs before any command', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    // The pod dies just as the check is sent.
+    const check = DaemonClient.prototype.dockerCheck;
+    vi.spyOn(DaemonClient.prototype, 'dockerCheck').mockImplementationOnce(async function (
+      this: DaemonClient,
+      ...args: Parameters<DaemonClient['dockerCheck']>
+    ) {
+      await t.kill();
+      return check.apply(this, args);
+    });
+    await expect(t.call('exec', { command: 'touch ran-unchecked' })).rejects.toThrow(
+      /^The sandbox stopped answering/,
+    );
+    expect(checks(t)).toBe(0);
+    await t.resume();
+    const mark = t.harness().lines.length;
+    const next = await t.text('exec', { command: 'echo next' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    expect(next).toMatch(/^Docker's content store was broken/);
+    // The check came before the reacquired sandbox ran anything.
+    const order = t
+      .harness()
+      .lines.slice(mark)
+      .filter(
+        (line) =>
+          (line.event === 'docker-check' && line.at === 'request') ||
+          line.event === 'process-started',
+      )
+      .map((line) => line.event);
+    expect(order[0]).toBe('docker-check');
+    expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+  });
+
   it('a signature in the output of a command that exits 0 leads to no check at all', async () => {
     const t = await confirmedRun();
     await t.text('verify', { command: `echo 'expected: ${SIGNATURE}'` });

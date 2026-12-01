@@ -408,7 +408,10 @@ decides, and scans it page by page. A check that fails with `store-suspect`
 or `image:<id>` leads to one `POST /v1/docker/reset` per run, counted
 against the run's ID in `workspaces/<id>/sandbox-session.json` together with
 a pending check, so neither a question's resume nor an agent restart allows
-a second reset or forgets the check; the tool result then says that images,
+a second reset or forgets the check. The check stays pending until it is
+conclusive (the daemon's verdict or refusal, or the reset's start, recorded
+together with the used-up reset): if the daemon stops answering during it,
+the next acquire checks before anything runs. After a reset the tool result says that images,
 containers and build cache are gone (named volumes kept unless the report
 says otherwise) and setup must run again. A passing check, a second
 signature in the run, and a check that fails with `ENOSPC` or `mount` (which
