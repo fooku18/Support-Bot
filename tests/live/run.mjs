@@ -904,6 +904,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
         footer = block.elements
           .map((e) => (typeof e?.text === 'string' ? e.text : ''))
           .join(' ')
+          .replace(/^:white_check_mark:/, '✅')
           .slice(0, 300);
       else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
         const sectionText = (section) => {

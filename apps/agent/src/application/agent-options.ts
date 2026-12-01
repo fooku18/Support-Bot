@@ -12,6 +12,11 @@ import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/lon
 import type { StageLogger } from '../infrastructure/logger.js';
 
 type ServiceBinding = Parameters<typeof createReadServiceTools>[0];
+export interface SearchRun {
+  actionToken: string;
+  searched(outcome: string): void;
+}
+
 export interface NativeAgentOptions {
   /** Credential-owning adapter closure. No model-driven fetch. */
   inputs?: NativeInputClient;
@@ -49,7 +54,7 @@ export interface NativeAgentOptions {
   services(
     identity: IntakeRequest,
     signal: AbortSignal,
-    run?: { actionToken?: string },
+    run?: SearchRun,
   ): Promise<
     Omit<ServiceBinding, 'authorize'> & {
       unavailable: Array<{ tool: string; reason: string }>;

@@ -68,19 +68,31 @@ the bot, or anything past the limits) and says so when it matters.
 public channels, with the asking user's permissions. It takes a query in
 Slack search syntax and returns up to 20 messages per page, at most 3 pages.
 
-Slack attaches a short-lived `action_token` to a mention of an app with the
-Agents & AI Apps feature. The adapter passes it to the run, and the agent
-holds it in memory for that run only: it is never stored, logged or shown to
-the model, and the tool runtime redacts it from results. So the tool is
-offered only when all of these hold:
+Slack attaches an `action_token` to a mention of an app with the Agents &
+AI Apps feature, and the adapter forwards any token Slack attaches to an
+unmentioned thread reply or, where the channel answers new threads, an
+unmentioned new message as well. The agent keeps the newest token of each person in
+each thread in process memory: it is never stored, logged or shown to the
+model, and the tool runtime redacts it from results. A later request of the
+same person in the same thread, such as an automatic reply without a
+mention or the answer to a question button, reuses it. Another person's
+reply never does. Slack does not document how long a token stays valid:
+when Slack rejects one, the agent forgets it and the model asks the person
+to mention the bot again. A restart forgets all tokens, and none is kept
+longer than 24 hours.
+
+The tool is offered only when all of these hold:
 
 - the channel has a ready Slack instance assigned,
 - the bot token has `search:read.public` (readiness shows "message search:
   scope granted"),
-- the run started from a mention that carried an `action_token`.
+- the request, or an earlier one of the same person in the thread, carried
+  an `action_token`.
 
-A run without a token, such as an automatic reply without a mention, the
-answer to a question button, or Studio, has no message search.
+Studio passes no token and has no message search. The agent logs which
+token a run got (`native search token source=request|thread`) and each
+search's outcome with the token's age (`native slack search`, with
+`age_s` and `outcome`), never the token.
 
 ## User lookup
 

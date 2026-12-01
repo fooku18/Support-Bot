@@ -12,6 +12,7 @@ import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey } from '../contracts/protocol.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
+import { createActionTokenMemory } from './action-tokens.js';
 import {
   nativeInputFiles,
   NATIVE_INPUT_VERSION,
@@ -30,7 +31,12 @@ import {
 } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
 import { CoordinatorError } from './errors.js';
-import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
+import type {
+  IdentityRow,
+  NativeAgentInput,
+  NativeAgentOptions,
+  SearchRun,
+} from './agent-options.js';
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
 import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -42,7 +48,7 @@ const FINAL_ANSWER_MS = 90_000;
 const INPUT_RECHECK_MS = 60_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
-type RunInput = { prompt: string; actionToken?: string } | { answer: string; toolCallId: string };
+type RunInput = { prompt: string } | { answer: string; toolCallId: string };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -67,6 +73,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const authority = createNativeAgentAuthority(options, receipts);
   const { authorize, authorizeInputSource, definition, inputIdentity, checkInputs } = authority;
   const active = new Map<string, ActiveRun>();
+  const actionTokens = createActionTokenMemory();
   /** Threads (workspace IDs) with a registered run; retention never removes them. */
   const running = new Map<string, number>();
   const pending = new Set<Promise<unknown>>();
@@ -119,6 +126,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { seen: false, request: prompt };
     }
   }
+  const tokenOwner = (r: IdentityRow) => ({
+    taskKey: r.task_key,
+    userId: r.accepted.userId,
+    authorBotId: r.accepted.authorBotId,
+  });
+  function searchRun(r: IdentityRow, input: RunInput): SearchRun | undefined {
+    const owner = tokenOwner(r);
+    const remembered = actionTokens.recall(owner);
+    if (!remembered) return undefined;
+    const source =
+      'prompt' in input && remembered.messageTs === r.accepted.messageTs ? 'request' : 'thread';
+    const age = () => Math.round((Date.now() - remembered.receivedAt) / 1000);
+    options.log.info(`native search token run_id=${r.run_id} source=${source} age_s=${age()}`);
+    return {
+      actionToken: remembered.token,
+      searched(outcome) {
+        options.log.info(
+          `native slack search run_id=${r.run_id} token=${source} age_s=${age()} outcome=${outcome}`,
+        );
+        if (outcome === 'action_token_invalid') actionTokens.forget(owner, remembered.token);
+      },
+    };
+  }
   async function execute(r: IdentityRow, input: RunInput, handle: ActiveRun, started: () => void) {
     // Runs before the first await, so a cancellation during preparation aborts it.
     const signal = new AbortController();
@@ -138,9 +168,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // changes apply to new requests. Authorization, cancellation, input
     // receipts and each tool's pinned instance still apply immediately.
     let admitted = false;
-    const binding = await options.services(r.accepted, signal.signal, {
-      actionToken: 'prompt' in input ? input.actionToken : undefined,
-    });
+    const binding = await options.services(r.accepted, signal.signal, searchRun(r, input));
     for (const { tool, reason } of binding.unavailable)
       options.log.warn(`native tool left out run_id=${r.run_id} tool=${tool} reason=${reason}`);
     // Bind only exact current instance/version. A later replacement is revocation,
@@ -583,7 +611,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       fail('native_input_invalid_unsupported_or_over_bounds');
     }
     // Store only the authenticated author's public identity. The action token
-    // stays in the launch input; it and other transport properties are never stored.
+    // stays in process memory; it and other transport properties are never stored.
     const safe: NativeAgentInput = {
       installationId: accepted.installationId,
       teamId: accepted.teamId,
@@ -680,17 +708,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('COMMIT');
       if (!inserted.rowCount) return duplicate((await previous())!);
       handedOff = true;
-      return launch(
-        r,
-        {
-          prompt: accepted.canonicalText ?? accepted.text,
-          ...(typeof accepted.actionToken === 'string' &&
-          ACTION_TOKEN_SHAPE.test(accepted.actionToken)
-            ? { actionToken: accepted.actionToken }
-            : {}),
-        },
-        tx,
-      );
+      if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
+        actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
+      return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
     } catch (error) {
       await tx.query('ROLLBACK');
       throw error;
