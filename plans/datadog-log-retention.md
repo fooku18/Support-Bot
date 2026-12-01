@@ -1,6 +1,6 @@
 # Datadog log retention guard
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -73,12 +73,22 @@ error text for windows older than its limit).
   `list_datadog_log_indexes` answer (8 indexes, 3 to 30 days) and on the four
   log calls of the evaluation case: all four would have been answered
   `outside_retention` without a query; a `now-5d` query gets the note.
-- Live: pending (after deployment).
+- Live (staging, 2026-12-01 13:54 UTC, upstream `1e21c01`): in the test
+  channel, "Were there checkout errors in the production Datadog logs
+  (service:checkout, status:error) on 15 July 2026 between 07:00 and 08:15
+  UTC? … how many" got an answer in 24 s: both log calls (count and raw
+  search) came back `outside_retention` without a query, and the answer said
+  the logs for that window have expired (window ended 139 days ago, indexes
+  keep 3 to 30 days), that an empty result would not mean zero, and named
+  archives, metrics, tickets and chat as places to look. The staging token
+  can read the index list.
 
 ## Rollout
 
-Ships with the next image; no settings or schema change.
+Merged as `1e21c01` (#98). Deployed to staging 2026-12-01 13:46 UTC with
+the deployment pin of `1e21c01`; no settings or schema change. Rollback: pin
+`ecc7fac` again.
 
 ## Open items
 
-- [ ] Live check after deployment: an old-incident question in the test channel gets `outside_retention` instead of empty log results.
+- [x] Live check after deployment: an old-incident question in the test channel gets `outside_retention` instead of empty log results.
