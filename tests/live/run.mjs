@@ -1852,7 +1852,10 @@ export async function runScenario({
           if (
             Object.keys(report.channelSettings?.changed ?? {}).includes('model') &&
             ![label, ...['Low', 'Mid', 'High', 'XHigh', 'Max'].map((w) => `${label} ${w}`)].some(
-              (name) => answer.footer?.startsWith(`✅ Done · *${name}*`),
+              (name) =>
+                ['✅', ':white_check_mark:'].some((mark) =>
+                  answer.footer?.startsWith(`${mark} Done · *${name}*`),
+                ),
             )
           )
             throw new LiveError('answer_footer_model_mismatch');
