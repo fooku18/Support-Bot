@@ -848,12 +848,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         else if (/^continue(?:\s|$)/i.test(command)) {
           const answer = command.slice('continue'.length).trim();
           if (!answer) throw new Error('native continuation requires an answer');
-          const inspected = (await adapter.inspect(who)) as { suspended?: { toolCallId: string } };
+          const inspected = (await adapter.inspect(who)) as {
+            suspended?: { toolCallId: string; tool?: 'propose_plan' };
+          };
           if (!inspected.suspended) throw new Error('no native question awaits an answer');
+          // A plan question is decided on the reply as typed, never on the
+          // text after `continue` (`continue Confirm plan` is feedback), and
+          // answered as the replier this control admitted: the agent's
+          // resume authorization decides whether they may confirm.
+          const plan = inspected.suspended.tool === 'propose_plan';
           await adapter.resume({
             ...who,
+            ...(plan ? { actor: decision.request.userId } : {}),
             toolCallId: inspected.suspended.toolCallId,
-            answer,
+            answer: plan ? reply : answer,
             via: 'reply',
           });
         }

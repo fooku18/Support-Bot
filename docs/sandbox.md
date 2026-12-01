@@ -343,8 +343,11 @@ answers the pending plan too. The adapter decides on, and forwards, a reply
 to the plan as typed, so `Confirm plan @assistant` (a trailing mention) does
 not confirm; like any other explicit mention it starts a request. While an
 ordinary `ask_user` question waits, `@assistant Confirm plan` starts a
-request as in the other modes. A confirmation must come from the requester
-the run's resume admits. Anything else, and "Change it", goes back to the model as
+request as in the other modes. A `continue` control on a pending plan
+forwards the reply as typed too, so `@assistant continue Confirm plan` is
+feedback, and answers as the participant who sent it, never in the
+requester's name. A confirmation must come from the requester the run's
+resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`). The confirmation holds for the
 thread: follow-up runs, and runs after a cancel, use the sandbox without a

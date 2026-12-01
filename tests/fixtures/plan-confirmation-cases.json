@@ -61,6 +61,16 @@
       "confirms": false,
       "why": "the phrase is not the first line"
     },
+    {
+      "text": "<@UBOT> continue Confirm plan",
+      "confirms": false,
+      "why": "the continue control: the first line without its leading mention is 'continue Confirm plan'"
+    },
+    {
+      "text": "continue Confirm plan",
+      "confirms": false,
+      "why": "the continue control as a plain reply"
+    },
     { "text": "confirm plan please", "confirms": false, "why": "a near miss" },
     { "text": "<@UBOT> ok", "confirms": false, "why": "a near miss" },
     {

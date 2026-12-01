@@ -373,7 +373,12 @@ The tools, all bound to the task's sandbox:
   (`tests/fixtures/plan-confirmation-cases.json`). Only a plan
   question routes so: the thread state names `propose_plan` as the pending
   question's tool, and with an `ask_user` question pending the same mention
-  starts a request as before (review B2-R1-08).
+  starts a request as before (review B2-R1-08). A `continue` control on a
+  pending plan resumes it with the reply as typed, not the text after
+  `continue`, so `continue Confirm plan` is feedback; it resumes as the
+  replier the control admitted, never as the requester in a participant's
+  place, and the agent's resume authorization decides. For an `ask_user`
+  question `continue` is unchanged (review B2-R2-01).
 - **Broken Docker store (decision 89):** only a check that fails with
   `store-suspect` or `image:<id>` resets; `ENOSPC` and `mount` are
   reported, as the daemon itself doesn't reset for them either.
