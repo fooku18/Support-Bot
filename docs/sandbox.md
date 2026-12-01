@@ -400,6 +400,24 @@ unrecorded directory of its name first. The `static` sandbox is not
 checked: every thread of the test instance shares it, so other threads'
 checkouts are expected there, and it isolates no thread anyway.
 
+A missing record never reads as "none" on a workspace sandbox mode has
+used. Every sandbox-mode run, at its start, creates `checkouts.json`,
+`git-deps.json` and `sandbox-session.json` empty (create-only) while the
+workspace isn't established yet, so they exist before any clone,
+confirmation, acquire or `provide_git_dependency`. Established means a
+`plan.json`, the mirror's state `mirror/`, the provider's `sandbox.json`, or
+a record in `checkouts.json` or `git-deps.json`. On an established workspace
+a missing record file refuses the workspace at the run's access check and at
+the session's start, before anything is exposed, and is not created again;
+a later confirmation doesn't start it over either. The user starts a new
+thread. The readers of `checkouts.json` and `git-deps.json` throw rather
+than answer an empty list, and a missing `sandbox-session.json` read in
+between gets the answer of an unreadable one (the run's reset used up, no
+notice delivered, no override recorded). Not detectable: every local file of
+a workspace lost while its claim survives holding a git dependency but no
+checkout, since the daemon reports checkouts but not dependencies; the
+provider reaps a claim without a lease record at its next start.
+
 **Tool results** start with what changed since the last step: a resume, a
 lost sandbox (what was lost), a Docker reset. The status line shows
 "Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.

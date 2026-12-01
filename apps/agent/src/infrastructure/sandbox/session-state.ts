@@ -21,10 +21,17 @@
  *
  * Written whole and atomically (temporary file, fsync, rename). A file that
  * exists but can't be read counts as the safe answer: the run's reset is
- * used up, and no notice was delivered.
+ * used up, and no notice was delivered. Sandbox mode creates the file empty
+ * before anything else (`workspace-records.ts`), so on a workspace it has
+ * used a missing file is a loss: a session's start refuses the workspace,
+ * and a reader in between gets the same safe answer.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  createRecordFile,
+  sandboxWorkspaceEstablished,
+} from '../../domain/sandbox/workspace-records.js';
 import type { WorkspacePaths } from '../storage/workspace-paths.js';
 
 const STATE_VERSION = 1;
@@ -68,14 +75,17 @@ const emptyState = (): SessionState => ({
 
 const stateFile = (paths: WorkspacePaths) => path.join(paths.root, 'sandbox-session.json');
 
-/** The stored state; null when the file exists but can't be read. */
+/**
+ * The stored state; null when the file exists but can't be read, or is
+ * missing from a workspace sandbox mode has used.
+ */
 function read(paths: WorkspacePaths): SessionState | null {
   let raw: string;
   try {
     raw = fs.readFileSync(stateFile(paths), 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyState();
-    return null;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+    return sandboxWorkspaceEstablished(paths) ? null : emptyState();
   }
   try {
     const parsed = JSON.parse(raw) as Partial<SessionState>;
@@ -102,6 +112,11 @@ function read(paths: WorkspacePaths): SessionState | null {
   } catch {
     return null;
   }
+}
+
+/** Sandbox mode's initialization: an empty state unless one exists. */
+export function createSessionState(paths: WorkspacePaths): void {
+  createRecordFile(stateFile(paths), JSON.stringify(emptyState()));
 }
 
 function write(paths: WorkspacePaths, state: SessionState): void {

@@ -377,14 +377,15 @@ describe('the plan gate', () => {
 });
 
 describe('a sandbox that holds more than this thread recorded', () => {
-  it('a confirmed restart with checkouts.json deleted, a warm sandbox still holding the checkout and revoked access: nothing of it is readable', async () => {
+  it('a confirmed restart with checkouts.json rolled back, a warm sandbox still holding the checkout and revoked access: nothing of it is readable', async () => {
     const t = await toolsFixture();
     t.confirm();
     await t.nextRun();
     await t.call('clone_repository', { project: PROJECT });
     await t.text('exec', { command: 'echo token=from-a-revoked-project > .env' });
-    // The records are lost; the sandbox stays hot with the checkout, and the access is revoked.
-    fs.rmSync(path.join(t.paths.root, 'checkouts.json'));
+    // The records are rolled back to before the clone (a deleted file is refused earlier,
+    // see below); the sandbox stays hot with the checkout, and the access is revoked.
+    fs.writeFileSync(path.join(t.paths.root, 'checkouts.json'), '{"version":1,"checkouts":[]}');
     await t.nextRun({
       gitlab: async (operation) => ({
         ok: false,
@@ -1048,6 +1049,123 @@ describe('the trusted origin of a thread’s checkouts and git dependencies', ()
       /group\/api \(provided as a git dependency in this thread earlier\) comes from another GitLab instance/,
     );
     expect(d.acquires()).toBe(before);
+  });
+});
+
+describe('the record files of a workspace sandbox mode has used', () => {
+  const API = { id: 90, path: 'group/api', files: { 'README.md': 'the api\n' } };
+  const revoked = (t: Awaited<ReturnType<typeof toolsFixture>>, id: string) =>
+    (async (operation) =>
+      operation.kind === 'get_project' &&
+      String((operation as { project?: unknown }).project) === id
+        ? {
+            ok: false,
+            operation: operation.kind,
+            project: id,
+            data: null,
+            pagination: {},
+            truncated: false,
+            warnings: [],
+            error: '404 Project Not Found',
+          }
+        : t.gitlab(operation)) as SandboxToolsContext['gitlab'];
+  const missing = (name: string) =>
+    new RegExp(
+      `^Refused: this thread's sandbox records \\(${name.replace('.', '\\.')}\\) are missing although its workspace was used, .*a new thread starts from scratch\\.$`,
+    );
+  const stored = (t: Awaited<ReturnType<typeof toolsFixture>>, file: string) =>
+    JSON.parse(fs.readFileSync(path.join(t.paths.root, file), 'utf8')) as unknown;
+
+  it('a fresh workspace: the first run creates the empty records before any tool, and they work', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    // There once the run's tools exist: before a clone, a confirmation or a dependency.
+    expect(stored(t, 'git-deps.json')).toEqual({ version: 1, dependencies: [] });
+    expect(stored(t, 'checkouts.json')).toEqual({ version: 1, checkouts: [] });
+    expect(stored(t, 'sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
+    expect(readGitDependencies(t.paths)).toEqual([]);
+    expect(await t.text('clone_repository', { project: PROJECT })).toContain(`into ${SLUG}/`);
+    t.confirm();
+    await t.nextRun();
+    expect(await t.text('exec', { command: 'cat README.md' })).toContain('readme');
+    await t.text('provide_git_dependency', { project: 'group/api' });
+    expect(readGitDependencies(t.paths)).toMatchObject([{ projectId: 90 }]);
+    // A later run's initialization replaces nothing.
+    await t.nextRun();
+    expect(readGitDependencies(t.paths)).toMatchObject([{ projectId: 90 }]);
+    expect(await t.text('exec', { command: 'true' })).toBeDefined();
+  });
+
+  it('a restart after git-deps.json was lost, on a workspace that had a provided dependency whose access is revoked: refused before anything is exposed', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.text('provide_git_dependency', { project: 'group/api' });
+    const deps = tree(path.join(t.harness().workspace, '.git-deps'));
+    // The inventory is lost; the claim keeps the dependency, and the access to it is revoked.
+    fs.rmSync(path.join(t.paths.root, 'git-deps.json'));
+    await t.nextRun({ gitlab: revoked(t, '90') });
+    const before = t.acquires();
+    for (const [name, args] of [
+      ['exec', { command: 'ls /workspace/.git-deps' }],
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }],
+      ['mastra_workspace_list_files', { path: '/' }],
+      ['clone_repository', { project: PROJECT }],
+      ['provide_git_dependency', { project: PROJECT }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(missing('git-deps.json'));
+    // A new confirmation does not start the workspace over either.
+    fs.rmSync(path.join(t.paths.root, 'plan.json'));
+    await t.nextRun({ gitlab: revoked(t, '90') });
+    await expect(
+      t.call('mastra_workspace_read_file', { path: `${SLUG}/README.md` }),
+    ).rejects.toThrow(missing('git-deps.json'));
+    t.confirm();
+    await t.nextRun({ gitlab: revoked(t, '90') });
+    await expect(t.call('exec', { command: 'ls /workspace/.git-deps' })).rejects.toThrow(
+      missing('git-deps.json'),
+    );
+    expect(t.acquires()).toBe(before);
+    expect(fs.existsSync(path.join(t.paths.root, 'git-deps.json'))).toBe(false);
+    expect(tree(path.join(t.harness().workspace, '.git-deps'))).toEqual(deps);
+  });
+
+  it('checkouts.json lost on a used workspace whose claim is gone too: refused, and the mirror keeps its unpublished edit', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.text('exec', { command: 'echo unpublished > EDITED.md' });
+    expect(fs.readFileSync(path.join(t.mirrorDir, 'EDITED.md'), 'utf8')).toBe('unpublished\n');
+    // The records are lost and the claim with them: the new sandbox reports no checkout.
+    fs.rmSync(path.join(t.paths.root, 'checkouts.json'));
+    t.provider.loseClaim(WORKSPACE_ID, { cause: 'claimLost', dataLost: true });
+    await t.replaceClaim();
+    await t.nextRun({ gitlab: revoked(t, '4242') });
+    const before = t.acquires();
+    for (const [name, args] of [
+      ['clone_repository', { project: PROJECT }],
+      ['mastra_workspace_read_file', { path: `${SLUG}/EDITED.md` }],
+      ['exec', { command: 'true' }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(missing('checkouts.json'));
+    expect(t.acquires()).toBe(before);
+    expect(fs.readFileSync(path.join(t.mirrorDir, 'EDITED.md'), 'utf8')).toBe('unpublished\n');
+  });
+
+  it('sandbox-session.json lost on a used workspace: refused, not started over', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    fs.rmSync(path.join(t.paths.root, 'sandbox-session.json'));
+    await t.nextRun();
+    const before = t.acquires();
+    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(
+      missing('sandbox-session.json'),
+    );
+    expect(t.acquires()).toBe(before);
+    expect(fs.existsSync(path.join(t.paths.root, 'sandbox-session.json'))).toBe(false);
   });
 });
 

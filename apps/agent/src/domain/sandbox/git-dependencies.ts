@@ -13,12 +13,16 @@
  * record. A record that outlived a failed upload only costs a re-check.
  *
  * Fails closed like the checkout records: a file that exists but can't be
- * read throws instead of answering "no dependencies".
+ * read throws instead of answering "no dependencies", and so does a missing
+ * one once sandbox mode has used the workspace (`workspace-records.ts`): the
+ * empty inventory is created before anything could be provided, so a missing
+ * file is a loss, never a workspace without dependencies.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { CheckoutError } from '../publication/checkouts.js';
+import { createRecordFile, sandboxWorkspaceEstablished } from './workspace-records.js';
 
 const STATE_VERSION = 1;
 
@@ -43,8 +47,9 @@ export function readGitDependencies(paths: WorkspacePaths): GitDependencyRecord[
     raw = fs.readFileSync(stateFile(paths), 'utf8');
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return [];
-    throw unreadable(code ?? 'read failed');
+    if (code !== 'ENOENT') throw unreadable(code ?? 'read failed');
+    if (sandboxWorkspaceEstablished(paths)) throw unreadable('the file is missing');
+    return [];
   }
   let parsed: { version?: unknown; dependencies?: unknown };
   try {
@@ -62,6 +67,11 @@ export function readGitDependencies(paths: WorkspacePaths): GitDependencyRecord[
     )
       throw unreadable('an incomplete record');
   return parsed.dependencies as GitDependencyRecord[];
+}
+
+/** Sandbox mode's initialization: an empty inventory unless one exists. */
+export function createGitDependencyRecords(paths: WorkspacePaths): void {
+  createRecordFile(stateFile(paths), JSON.stringify({ version: STATE_VERSION, dependencies: [] }));
 }
 
 function write(paths: WorkspacePaths, dependencies: GitDependencyRecord[]): void {

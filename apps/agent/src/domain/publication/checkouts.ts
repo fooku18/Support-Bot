@@ -48,6 +48,7 @@ import { cloneApprovedProject } from './publisher.js';
 import { buildCandidateManifestAsync, type WorkExecResult } from './candidate-manifest.js';
 import type { TransferPolicy } from '../../../../tree-transfer/src/transfer.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { createRecordFile, sandboxWorkspaceEstablished } from '../sandbox/workspace-records.js';
 
 export const CHECKOUTS_STATE_VERSION = 1;
 
@@ -151,10 +152,12 @@ function stateFile(paths: WorkspacePaths): string {
 }
 
 /**
- * The workspace's checkout records: none without `checkouts.json`. A file
+ * The workspace's checkout records: none without `checkouts.json`, unless
+ * sandbox mode has used the workspace (`workspace-records.ts`): there the
+ * file was created empty first, so its absence is a loss and throws. A file
  * that exists but can't be read (damaged, another version, a record without
- * its slug, path or ID) fails closed: it throws instead of answering an empty
- * list, so no caller mistakes it for a workspace without checkouts.
+ * its slug, path or ID) fails closed too: it throws instead of answering an
+ * empty list, so no caller mistakes it for a workspace without checkouts.
  */
 export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
   const unreadable = (why: string) =>
@@ -166,8 +169,9 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
     raw = fs.readFileSync(stateFile(paths), 'utf8');
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return [];
-    throw unreadable(code ?? 'read failed');
+    if (code !== 'ENOENT') throw unreadable(code ?? 'read failed');
+    if (sandboxWorkspaceEstablished(paths)) throw unreadable('the file is missing');
+    return [];
   }
   let parsed: Partial<CheckoutsState>;
   try {
@@ -190,6 +194,14 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
       throw unreadable('an incomplete record');
   }
   return parsed.checkouts;
+}
+
+/** Sandbox mode's initialization: an empty `checkouts.json` unless one exists. */
+export function createCheckoutRecords(paths: WorkspacePaths): void {
+  createRecordFile(
+    stateFile(paths),
+    JSON.stringify({ version: CHECKOUTS_STATE_VERSION, checkouts: [] } satisfies CheckoutsState),
+  );
 }
 
 function writeCheckouts(paths: WorkspacePaths, checkouts: CheckoutRecord[]): void {

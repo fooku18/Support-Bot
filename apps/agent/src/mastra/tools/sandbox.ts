@@ -24,6 +24,9 @@
  *   fails it refuses the workspace like a checkout does (the agent can't
  *   take one back out of the sandbox). A dedicated sandbox that holds a
  *   checkout without a record is refused by the session at its acquire.
+ *   The records are created empty when a run first initializes the
+ *   workspace (`workspace-records.ts`), so a record file missing from a
+ *   workspace sandbox mode has used refuses it too, never reads as "none".
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
  * - **Broken Docker store (decision 89):** a failing command's own output is
@@ -80,6 +83,10 @@ import {
 } from '../../domain/sandbox/compose-override.js';
 import { readGitDependencies, recordGitDependency } from '../../domain/sandbox/git-dependencies.js';
 import {
+  missingRecordsRefusal,
+  missingSandboxRecords,
+} from '../../domain/sandbox/workspace-records.js';
+import {
   planSha256,
   readPlanConfirmation,
   recordPlanConfirmation,
@@ -91,6 +98,7 @@ import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import {
   CONTENT_STORE_SIGNATURE_SPAN,
   hasContentStoreSignature,
+  initializeSandboxWorkspace,
   SandboxSession,
 } from '../../infrastructure/sandbox/session.js';
 import {
@@ -393,6 +401,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     throw new Error('Trusted native workspace identity required');
   const paths = workspacePaths(context.storageDir, context.workspaceId);
   markWorkspaceUsed(paths);
+  // Before anything else of sandbox mode: the empty records, so a missing one is a loss later.
+  initializeSandboxWorkspace(paths);
   fs.mkdirSync(paths.checkouts, { recursive: true });
   const cloneOptions = {
     gitlabHost: context.gitlabHost,
@@ -430,6 +440,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   let access: Promise<string | null> | null = null;
   const accessProblem = () =>
     (access ??= (async () => {
+      const missing = missingRecordsRefusal(missingSandboxRecords(paths));
+      if (missing !== null) return missing;
       let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
       try {
         origins = [

@@ -49,6 +49,20 @@ describe('decision 89 state per run', () => {
     expect(readRunStoreState(p, 'run-1')).toEqual({ checkPending: true, resetDone: true });
   });
 
+  it('a file missing from a workspace sandbox mode has used gets the same safe answer, not an empty state', () => {
+    const p = paths();
+    updateRunStoreState(p, 'run-1', { checkPending: true });
+    recordComposeOverride(p, 'app/docker-compose.support-agent.yml');
+    // The workspace was used (a confirmed plan); then the file is lost.
+    fs.writeFileSync(path.join(p.root, 'plan.json'), '{}');
+    fs.rmSync(path.join(p.root, 'sandbox-session.json'));
+    expect(readRunStoreState(p, 'run-1')).toEqual({ checkPending: false, resetDone: true });
+    expect(composeOverrideRecorded(p, 'app/docker-compose.support-agent.yml')).toBe(false);
+    expect(() => recordComposeOverride(p, 'app/docker-compose.support-agent.yml')).toThrow(
+      /can't be read/,
+    );
+  });
+
   it('keeps the newest runs only', () => {
     const p = paths();
     for (let i = 0; i < 40; i += 1) updateRunStoreState(p, `run-${i}`, { resetDone: true });

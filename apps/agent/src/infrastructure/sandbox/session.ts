@@ -33,6 +33,9 @@
  *   checkouts only. One it reports without a record (the records were lost
  *   or damaged) can't be re-authorized, so the session is refused before
  *   anything of it reaches the model, and the sandbox is left as it is.
+ * - Before its first acquire the session initializes the workspace's record
+ *   files (`initializeSandboxWorkspace`; the run's binding has done it
+ *   already), and refuses a workspace that was used but lacks one.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +43,7 @@ import { TransferError } from '../../../../tree-transfer/src/transfer.js';
 import {
   CheckoutError,
   CheckoutManager,
+  createCheckoutRecords,
   readCheckouts,
   type CheckoutManagerOptions,
   type CheckoutRecord,
@@ -47,7 +51,13 @@ import {
   type CommandOutcome,
   type VerificationReplacement,
 } from '../../domain/publication/checkouts.js';
+import { createGitDependencyRecords } from '../../domain/sandbox/git-dependencies.js';
 import { CheckoutMirror, MirrorRefusal } from '../../domain/sandbox/mirror.js';
+import {
+  missingRecordsRefusal,
+  missingSandboxRecords,
+  sandboxWorkspaceEstablished,
+} from '../../domain/sandbox/workspace-records.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from '../storage/workspace-paths.js';
 import {
@@ -59,6 +69,7 @@ import {
 import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
 import {
   claimLossDelivered,
+  createSessionState,
   dockerNoticeDelivered,
   pendingClaimLoss,
   readRunStoreState,
@@ -122,6 +133,18 @@ export interface SyncResult {
 /** The claim the mirror was last uploaded to (`workspaces/<id>/mirror/claim.json`). */
 interface ClaimState {
   claimUid: string | null;
+}
+
+/**
+ * Sandbox mode's start in a workspace (`workspace-records.ts`): until it is
+ * established, its record files are created empty (create-only), so a
+ * record file missing later is a loss. A no-op on an established workspace.
+ */
+export function initializeSandboxWorkspace(paths: WorkspacePaths): void {
+  if (sandboxWorkspaceEstablished(paths)) return;
+  createCheckoutRecords(paths);
+  createGitDependencyRecords(paths);
+  createSessionState(paths);
 }
 
 const locks = new Map<string, Promise<unknown>>();
@@ -472,6 +495,12 @@ export class SandboxSession {
   private async startedLocked(): Promise<DaemonClient> {
     if (this.client !== null) return this.client;
     if (this.refusal !== null) throw new SandboxSessionError('refused', this.refusal);
+    initializeSandboxWorkspace(this.options.paths);
+    const missing = missingRecordsRefusal(missingSandboxRecords(this.options.paths));
+    if (missing !== null) {
+      this.refusal = missing;
+      throw new SandboxSessionError('refused', missing);
+    }
     const records = this.records();
     for (const record of records) this.mirror(record.slug).recover();
     let handle: SandboxHandle;

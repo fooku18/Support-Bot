@@ -351,7 +351,8 @@ describe('the sandbox session', () => {
   it('refuses a dedicated sandbox holding a checkout without a record; the static sandbox, shared by every thread, is not checked', async () => {
     const f = await sessionFixture();
     await f.session().clone(PROJECT);
-    fs.rmSync(path.join(f.paths.root, 'checkouts.json'));
+    // Rolled back to before the clone (a deleted file is refused before the acquire).
+    fs.writeFileSync(path.join(f.paths.root, 'checkouts.json'), '{"version":1,"checkouts":[]}');
     const next = f.session();
     for (let i = 0; i < 2; i += 1) {
       const refused = await next.ensure().catch((error: unknown) => error);
@@ -367,6 +368,37 @@ describe('the sandbox session', () => {
     // The static provider's one sandbox holds every thread's checkouts.
     Object.defineProperty(f.provider, 'kind', { value: 'static' });
     await expect(f.session().ensure()).resolves.toBeUndefined();
+  });
+
+  it('creates the record files empty before its first acquire, and refuses a used workspace that lost one, before any acquire', async () => {
+    for (const name of ['git-deps.json', 'checkouts.json', 'sandbox-session.json']) {
+      const f = await sessionFixture();
+      const first = f.session();
+      await first.ensure();
+      const stored = (file: string) =>
+        JSON.parse(fs.readFileSync(path.join(f.paths.root, file), 'utf8')) as unknown;
+      expect(stored('git-deps.json')).toEqual({ version: 1, dependencies: [] });
+      expect(stored('checkouts.json')).toEqual({ version: 1, checkouts: [] });
+      expect(stored('sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
+      await first.clone(PROJECT);
+      fs.rmSync(path.join(f.paths.root, name));
+      const acquires = f.provider.calls.filter((call) => call.startsWith('acquire')).length;
+      const refused = await f
+        .session()
+        .ensure()
+        .catch((error: unknown) => error);
+      expect(refused, name).toBeInstanceOf(SandboxSessionError);
+      expect((refused as SandboxSessionError).kind, name).toBe('refused');
+      expect((refused as Error).message, name).toBe(
+        `Refused: this thread's sandbox records (${name}) are missing although its workspace was used, so what it holds can't be re-authorized and this thread's workspace can't be used. Tell the user; a new thread starts from scratch.`,
+      );
+      // Not re-created, and nothing acquired.
+      expect(fs.existsSync(path.join(f.paths.root, name)), name).toBe(false);
+      expect(
+        f.provider.calls.filter((call) => call.startsWith('acquire')),
+        name,
+      ).toHaveLength(acquires);
+    }
   });
 
   it('acquires again after the daemon stopped answering', async () => {
