@@ -55,13 +55,23 @@ ID and channels.
 
 ## Verification
 
-- Deterministic: T0 passes. T1 and T2 pass except
-  `coding-config.test.ts` "explore with a read-only store", which fails in
-  the root test container because root can write a read-only directory
-  (unrelated to this change). T3 `settings` (including a PostgreSQL store
-  from before migrations with a stored sender) and `application` pass.
-- Live: pending.
-- Evidence: pending.
+- Deterministic (`cee6e85` plus the admission test): T0 passes. T1 and T2
+  pass except `coding-config.test.ts` "explore with a read-only store",
+  which fails in the root test container because root can write a read-only
+  directory (unrelated to this change). T3 `settings` (including a
+  PostgreSQL store from before migrations with a stored sender) and
+  `application` pass.
+- Local stack (replay instance, images from `cee6e85`, gateway mode,
+  2026-12-01): migration `0008` moved the stored harness sender into
+  `trustedBotSenders`; `PATCH` with a second sender saved config v634 and the
+  adapter logged `trusted_bot_senders=<harness>,<second>`; the old
+  `trustedBotSender` field answers 400; removing the second sender saved
+  v635.
+- Live: BLOCKED on the test instance with the Slack round trip, which
+  another session holds until 15:44 UTC. Live acceptance follows on staging:
+  the next alert in the alerts channel after the alert bot is added.
+- Evidence: local instance logs `stack-refresh-20261201-144525.log`; no
+  retained live report.
 
 ## Rollout
 
