@@ -1,6 +1,6 @@
 # Admin-selectable reasoning effort
 
-Status: Human review
+Status: Done
 
 ## Summary
 
