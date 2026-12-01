@@ -1,0 +1,95 @@
+# New thread decider
+
+Status: In progress
+
+## Summary
+
+With **Answer every new thread** on and a monitoring bot as a trusted
+sender, every top-level post of that bot starts a run. Opsgenie posts each
+step of an alert as its own top-level message: the alert, "X acknowledged
+alert", "System closed alert", "System added note … to alert" and
+"Escalation … added responder". In the first channel that used it, one
+alert produced four runs: one useful triage, two "FYI noted" answers and a
+second full triage of the same incident, because the note repeats the
+alert's description. Over the channel's history, 266 of 365 Opsgenie roots
+were such status updates.
+
+The adapter now asks the [reply decider](thread-reply-decider.md) whether a
+new top-level message needs an answer before it starts the run.
+
+## Decisions and approach
+
+- **Scope (operator, 2026-12-01):** extend the existing reply decider; no
+  per-bot skip patterns and no change to the alerting integration.
+- **Where:** the adapter's `reply` handler, after `nativeNewThread` accepted
+  the message and before `intake`. Only channels with the setting on reach
+  it; mentions keep the mention path and skip the model.
+- **Fail open:** a model failure, a timeout (5 s) or a message without
+  text starts the run, as before this change. Unlike follow-ups, nobody
+  will mention the bot on an alert at night, and the clef-flash pilot is
+  documented for office hours only, so the decider may only remove answers.
+- **Question:** one `choice` question, `reply` or `silent`. `reply`: a new
+  alert, a problem report or a question. `silent`: a status update on an
+  alert, named by who acted on it ("X acknowledged alert", "System closed
+  alert", "System added note", "Escalation added responder"), or an
+  announcement, greeting or thanks.
+- **Input:** "An app" or "A person" (the event's `bot_id`) and the first
+  120 characters of the readable message with whitespace collapsed. The
+  whole message lets a note that repeats the alert's description pass as a
+  new alert; the first line alone drops "Hi team,\n<question>".
+- **Logging:** `new thread accepted|skipped reason= p= channel= message_ts=`,
+  a warning when the decider is unavailable. No message text.
+- **Configuration:** none new. The thread reply decider's variables turn
+  both questions on.
+
+### Evaluation (2026-12-01, clef-flash staging, from the office network)
+
+Roots from #team-frontend-foundation-alerts as Slack search returns them
+(attachment text, excerpts up to 1,200 characters), labelled by their
+first words, plus synthetic person posts and other bot formats. Message
+texts stay out of Git.
+
+| Wording / input | Sample (127) | Holdout (12) |
+| --- | --- | --- |
+| Generic criteria, whole message | 38 | not run |
+| "First words" criteria, whole message | 105–107 | not run |
+| Same criteria, first line only | 102 | not run |
+| Named examples, first line only | 127 | 7 (greeting lines dropped) |
+| Named examples, first 200 characters | 125 | 12 |
+| **Named examples, first 120 characters (built)** | **126** | **12** |
+
+The sample is 25 alerts, 25 each of acknowledgements, closes and notes, 13
+escalations and 14 person posts (English and German). The holdout is six
+multi-line person posts that open with a greeting, Datadog-style
+`[Triggered]`/`[Recovered]` posts, an incident card and its resolution, a
+plain alert and a daily report.
+
+On all 365 Opsgenie roots: 359 correct. All 117 closes, 27
+acknowledgements and 13 escalations stay silent; 104 of 109 notes stay
+silent and 5 still start a run; 98 of 99 alerts start a run. The missed
+alert is a preview deployment's availability monitor (`p=0.498`).
+
+## Work
+
+- [x] `createNewThreadDecider` next to the follow-up decider, sharing one
+      Jev API caller (`apps/slack/src/reply-decider.ts`)
+- [x] Adapter: ask before a new thread starts; log the decision
+- [x] Tests: decider unit tests, adapter call site
+- [x] Docs: `docs/thread-replies.md`
+- [ ] Review: Sol
+- [ ] Live check after deployment: the next Opsgenie alert in the alerts
+      channel starts one run; its acknowledgement, close and note start none
+
+## Verification
+
+- Deterministic: pending.
+- Live: pending.
+
+## Rollout
+
+Adapter image only; no migration and no new configuration. Staging already
+sets the decider variables.
+
+## Open items
+
+- [ ] Live check in the alerts channel after deployment
