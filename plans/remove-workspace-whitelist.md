@@ -1,6 +1,6 @@
 # Remove the workspace whitelist
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -101,14 +101,19 @@ checked 2026-11-30), so serving every paired workspace changes nothing there.
 
 ## Rollout
 
-Merge to `main` publishes `ghcr.io/fooku18/support-bot:main`; the deployment
-picks it up through its digest-bump MR.
+Merged as #83 (`7e42474`). It reached production with the deployment pin
+of `f57fa76`, together with #80's settings migrations: `0005` set the
+`'whitelisted'` default and `0007` dropped `status` and `last_seen_at`.
+Checked 2026-12-01: the production `installations` table has neither column,
+all seven settings migrations are applied, the one installation (`T04T612MR`)
+has a bot token, and the Workspaces page lists it without status lamp or
+Whitelist/Disable buttons.
 
 ## Open items
 
-- [ ] Verification and rollout record
+- [x] Verification and rollout record
 - [x] Contract step: drop `status` and `last_seen_at` (settings migration
       `0007-drop-retired-access-columns`).
 - [ ] Make `bot_token_enc` `NOT NULL`: a later migration, after checking that
       no stored installation lacks a token (`SET NOT NULL` fails the
-      migration otherwise).
+      migration otherwise). Production has none (2026-12-01).
