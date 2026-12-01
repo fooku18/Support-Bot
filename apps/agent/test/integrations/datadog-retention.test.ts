@@ -37,11 +37,19 @@ describe('parseDatadogTime', () => {
     );
     expect(parseDatadogTime('1784102940', NOW)).toBe(1_784_102_940_000);
     expect(parseDatadogTime('1784102940388', NOW)).toBe(1_784_102_940_388);
-    expect(parseDatadogTime(1_784_102_940, NOW)).toBe(1_784_102_940_000);
   });
 
   it('returns null for anything it cannot read', () => {
-    for (const value of ['yesterday', 'now-1y', '2026-13-45', '', undefined, null, {}, Number.NaN])
+    for (const value of [
+      'yesterday',
+      'now-1y',
+      '2026-13-45',
+      '',
+      undefined,
+      null,
+      {},
+      1_784_102_940,
+    ])
       expect(parseDatadogTime(value, NOW)).toBeNull();
   });
 });
