@@ -7,6 +7,7 @@ const identity: BotIdentity = {
   installationId: 'UBOTSELF',
   botUserId: 'UBOTSELF',
   botId: 'BSELF',
+  trustedBotSenders: [],
 };
 
 describe('decideMention', () => {
@@ -66,9 +67,16 @@ const automationMention: MentionEvent = {
   text: '<@UBOTSELF> test',
 };
 
-describe('configured trusted bot sender', () => {
+const alertSender = {
+  teamId: identity.teamId,
+  channelIds: ['CALERTS'],
+  botId: 'BALERT',
+  userId: 'UALERT',
+};
+
+describe('configured trusted bot senders', () => {
   it('accepts only the exact bot/user pair in its workspace and channel', () => {
-    const configured = { ...identity, trustedBotSender };
+    const configured = { ...identity, trustedBotSenders: [trustedBotSender] };
     expect(decideMention(automationMention, configured).kind).toBe('accept');
     expect(decideMention(automationMention, identity).kind).toBe('ignore');
     expect(decideMention({ ...automationMention, channel: 'CSECOND' }, configured).kind).toBe(
@@ -91,7 +99,7 @@ describe('configured trusted bot sender', () => {
     expect(
       decideMention(
         { ...automationMention, user: 'UBOTSELF' },
-        { ...configured, trustedBotSender: { ...trustedBotSender, userId: 'UBOTSELF' } },
+        { ...configured, trustedBotSenders: [{ ...trustedBotSender, userId: 'UBOTSELF' }] },
       ).kind,
     ).toBe('ignore');
     expect(
@@ -99,10 +107,22 @@ describe('configured trusted bot sender', () => {
         { ...automationMention, bot_id: identity.botId },
         {
           ...configured,
-          trustedBotSender: { ...trustedBotSender, botId: identity.botId },
+          trustedBotSenders: [{ ...trustedBotSender, botId: identity.botId }],
         },
       ).kind,
     ).toBe('ignore');
+  });
+
+  it('accepts each of several senders only in its own channels', () => {
+    const configured = { ...identity, trustedBotSenders: [trustedBotSender, alertSender] };
+    const alert = { ...automationMention, channel: 'CALERTS', user: 'UALERT', bot_id: 'BALERT' };
+    expect(decideMention(automationMention, configured).kind).toBe('accept');
+    expect(decideMention(alert, configured).kind).toBe('accept');
+    expect(decideMention({ ...alert, channel: 'CTEST' }, configured).kind).toBe('ignore');
+    expect(decideMention({ ...automationMention, channel: 'CALERTS' }, configured).kind).toBe(
+      'ignore',
+    );
+    expect(decideMention({ ...alert, user: 'UTEST' }, configured).kind).toBe('ignore');
   });
 
   it('refuses a configured sender that is the application itself', () => {

@@ -285,7 +285,7 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSender: null,
+            trustedBotSenders: [],
           },
         ],
         channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: !revoked }],

@@ -56,7 +56,7 @@ interface DocumentInstallation {
   teamId: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: { botId: string; userId: string; channelIds: string[] } | null;
+  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
   /** Last OAuth install: a reinstall (possibly a new bot token) re-keys the team. */
   installedAt: number | null;
 }
@@ -251,7 +251,7 @@ export class InstallationRegistry implements InstallationLookup {
       const key = identityKey(entry);
       const current = this.ready.get(entry.teamId);
       if (current !== undefined && current.key === key) {
-        if (!sameSender(current.installation.identity.trustedBotSender, entry)) {
+        if (!sameSenders(current.installation.identity.trustedBotSenders, entry)) {
           this.updateSender(entry, current.installation);
         }
         continue;
@@ -277,7 +277,7 @@ export class InstallationRegistry implements InstallationLookup {
         key: identityKey(entry),
       });
       this.options.log.info(
-        `installation updated team=${entry.teamId} trusted_bot_sender=${identity.trustedBotSender === undefined ? 'none' : identity.trustedBotSender.botId} config_version=${this.version ?? 'n/a'}`,
+        `installation updated team=${entry.teamId} trusted_bot_senders=${identity.trustedBotSenders.map((sender) => sender.botId).join(',') || 'none'} config_version=${this.version ?? 'n/a'}`,
       );
     } catch (err) {
       this.ready.delete(entry.teamId);
@@ -402,15 +402,16 @@ function buildIdentity(entry: DocumentInstallation): BotIdentity {
     installationId: entry.botUserId,
     botUserId: entry.botUserId,
     botId: entry.botId,
+    trustedBotSenders: [],
   };
-  if (entry.trustedBotSender !== null) {
-    const sender: TrustedBotSender = { teamId: entry.teamId, ...entry.trustedBotSender };
+  for (const listed of entry.trustedBotSenders) {
+    const sender: TrustedBotSender = { teamId: entry.teamId, ...listed };
     // The admin service checks this too; the application must never be
     // able to trigger itself.
     if (isApplicationIdentity(sender, identity)) {
-      throw new InstallationSetupError('the trusted bot sender is the application itself');
+      throw new InstallationSetupError('a trusted bot sender is the application itself');
     }
-    identity.trustedBotSender = sender;
+    identity.trustedBotSenders.push(sender);
   }
   return identity;
 }
@@ -419,13 +420,16 @@ function identityKey(entry: DocumentInstallation): string {
   return `${entry.botUserId}:${entry.botId}:${entry.installedAt ?? ''}`;
 }
 
-function sameSender(current: TrustedBotSender | undefined, entry: DocumentInstallation): boolean {
-  const next = entry.trustedBotSender;
-  if (current === undefined || next === null) return current === undefined && next === null;
+function sameSenders(current: TrustedBotSender[], entry: DocumentInstallation): boolean {
+  const next = entry.trustedBotSenders;
   return (
-    current.botId === next.botId &&
-    current.userId === next.userId &&
-    current.channelIds.join() === next.channelIds.join()
+    current.length === next.length &&
+    current.every(
+      (sender, index) =>
+        sender.botId === next[index]!.botId &&
+        sender.userId === next[index]!.userId &&
+        sender.channelIds.join() === next[index]!.channelIds.join(),
+    )
   );
 }
 
@@ -445,7 +449,7 @@ function parseDocument(raw: unknown): ConfigDocument | null {
   const teams = new Set<string>();
   for (const item of body.installations as unknown[]) {
     const row = (item ?? {}) as Record<string, unknown>;
-    const sender = row.trustedBotSender as Record<string, unknown> | null | undefined;
+    const senders = row.trustedBotSenders as unknown;
     if (
       typeof row.teamId !== 'string' ||
       !TEAM_ID.test(row.teamId) ||
@@ -456,12 +460,14 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       !BOT_ID.test(row.botId) ||
       (row.installedAt !== undefined &&
         row.installedAt !== null &&
-        !Number.isSafeInteger(row.installedAt))
+        !Number.isSafeInteger(row.installedAt)) ||
+      !Array.isArray(senders)
     ) {
       return null;
     }
-    let trustedBotSender: DocumentInstallation['trustedBotSender'] = null;
-    if (sender !== null && sender !== undefined) {
+    const trustedBotSenders: DocumentInstallation['trustedBotSenders'] = [];
+    for (const item of senders as unknown[]) {
+      const sender = (item ?? {}) as Record<string, unknown>;
       if (
         typeof sender.botId !== 'string' ||
         !BOT_ID.test(sender.botId) ||
@@ -473,18 +479,18 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       ) {
         return null;
       }
-      trustedBotSender = {
+      trustedBotSenders.push({
         botId: sender.botId,
         userId: sender.userId,
         channelIds: [...(sender.channelIds as string[])],
-      };
+      });
     }
     teams.add(row.teamId);
     installations.push({
       teamId: row.teamId,
       botUserId: row.botUserId,
       botId: row.botId,
-      trustedBotSender,
+      trustedBotSenders,
       installedAt: typeof row.installedAt === 'number' ? row.installedAt : null,
     });
   }

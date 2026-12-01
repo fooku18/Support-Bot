@@ -1,6 +1,6 @@
 # Slack message search in native runs
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -86,4 +86,11 @@ the field.
 
 ## Open items
 
-- [ ] Confirm live that the productive app's mentions carry `action_token`
+- [x] Confirm live that the productive app's mentions carry `action_token`:
+      deployed `ecc7fac` on 2026-12-01 11:18 UTC; a person's mention in the
+      productive test channel was answered after four searches that linked
+      earlier Slack messages.
+
+Follow-up runs reuse the requester's token since
+[token reuse](slack-search-token-reuse.md), which replaces the rule that an
+unmentioned reply never forwards a token.

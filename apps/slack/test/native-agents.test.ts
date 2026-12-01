@@ -1,7 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createNativeAgentAdapter, nativeThreadReply } from '../src/native-agents.js';
 import type { SlackDeps } from '../src/slackclient.js';
-const identity = { teamId: 'TTEST', installationId: 'UBOT', botUserId: 'UBOT', botId: 'BBOT' };
+const identity = {
+  teamId: 'TTEST',
+  installationId: 'UBOT',
+  botUserId: 'UBOT',
+  botId: 'BBOT',
+  trustedBotSenders: [],
+};
 const slack = {} as SlackDeps;
 const adapter = () =>
   createNativeAgentAdapter({
@@ -166,12 +172,14 @@ it('routes only eligible unmentioned thread messages through the existing sender
     expect(nativeThreadReply({ ...message, ...changed }, identity)).toBeNull();
   const trusted = {
     ...identity,
-    trustedBotSender: {
-      teamId: 'TTEST',
-      userId: 'UACTOR',
-      botId: 'BTRUSTED',
-      channelIds: ['CTEST'],
-    },
+    trustedBotSenders: [
+      {
+        teamId: 'TTEST',
+        userId: 'UACTOR',
+        botId: 'BTRUSTED',
+        channelIds: ['CTEST'],
+      },
+    ],
   };
   expect(
     nativeThreadReply({ ...message, bot_id: 'BTRUSTED', subtype: 'bot_message' }, trusted),
@@ -265,15 +273,22 @@ it('turns an unmentioned top-level message into a new-thread request', async () 
     expect(nativeNewThread({ ...message, ...changed }, identity)).toBeNull();
   const trusted = {
     ...identity,
-    trustedBotSender: {
-      teamId: 'TTEST',
-      userId: 'UINCIDENT',
-      botId: 'BINCIDENT',
-      channelIds: ['CRED', 'CTEST'],
-    },
+    trustedBotSenders: [
+      {
+        teamId: 'TTEST',
+        userId: 'UINCIDENT',
+        botId: 'BINCIDENT',
+        channelIds: ['CRED', 'CTEST'],
+      },
+      { teamId: 'TTEST', userId: 'UALERT', botId: 'BALERT', channelIds: ['CTEST'] },
+    ],
   };
   const card = { ...message, user: 'UINCIDENT', bot_id: 'BINCIDENT', subtype: 'bot_message' };
   expect(nativeNewThread(card, trusted)).not.toBeNull();
+  const alert = { ...message, user: 'UALERT', bot_id: 'BALERT', text: '', subtype: 'bot_message' };
+  expect(
+    nativeNewThread({ ...alert, attachments: [{ text: 'Monitor alert' }] }, trusted),
+  ).not.toBeNull();
   expect(nativeNewThread({ ...card, channel: 'COTHER' }, trusted)).toBeNull();
 });
 
@@ -297,7 +312,10 @@ it('asks the agent to start a new thread with the newThread flag and surfaces it
   expect(String(url)).toBe('http://native.internal/agents/start');
   expect(JSON.parse(String(init?.body))).toMatchObject({ newThread: true });
 });
-it('keeps the action token of an unmentioned reply out of the request', () => {
+it('forwards the action token of an unmentioned reply as a follow-up', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ runId: 'run', owner: 'owner' }));
   const reply = nativeThreadReply(
     {
       type: 'message',
@@ -310,6 +328,12 @@ it('keeps the action token of an unmentioned reply out of the request', () => {
     },
     identity,
   );
-  expect(reply).not.toBeNull();
-  expect(reply?.action_token).toBeUndefined();
+  expect(reply?.action_token).toBe('scoped-never-retain');
+  await adapter().mention(reply!, 'EV2', 'owner');
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe('http://native.internal/agents/followup');
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    actionToken: 'scoped-never-retain',
+    expectedOwner: 'owner',
+  });
 });

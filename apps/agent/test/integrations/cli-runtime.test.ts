@@ -1273,7 +1273,7 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSender: null,
+            trustedBotSenders: [],
           },
         ],
         channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],

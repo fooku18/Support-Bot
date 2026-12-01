@@ -31,7 +31,7 @@ async function setup(assigned = true, configured = true, reader?: WebReader) {
           teamName: 'Synthetic',
           botUserId: 'UBOT',
           botId: 'BBOT',
-          trustedBotSender: null,
+          trustedBotSenders: [],
         },
       ],
       channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],

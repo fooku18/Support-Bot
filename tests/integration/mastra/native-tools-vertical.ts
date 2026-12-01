@@ -229,7 +229,7 @@ async function client(): Promise<void> {
           teamName: 'Tools',
           botUserId: SLACK_BOT_USER,
           botId: 'BTOOLS',
-          trustedBotSender: null,
+          trustedBotSenders: [],
         },
       ],
       channels: [{ teamId: TEAM_ID, channelId: CHANNEL_ID, enabled: true }],

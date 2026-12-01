@@ -24,6 +24,24 @@ still looks mutating (`execute_code`, names starting with `create_`,
 `update_`, `delete_` and similar, unless Datadog marks them read-only) or has
 an unusable name is excluded; `/readyz` lists them under `excludedTools`.
 
+### Log retention
+
+Datadog answers a log query whose window has expired with an empty result, so
+the model could not tell "nothing happened" from "the logs are gone". Before
+`search_datadog_logs` or `analyze_datadog_logs` runs, the runtime reads the
+retention of each log index with `list_datadog_log_indexes` (cached for an
+hour) and compares it with the query's `from` and `to`:
+
+- No index (or none of the indexes the query names) still covers the end of
+  the window: the call is not sent, and the result is `outside_retention`
+  with the retention per index and a pointer to sources with longer history.
+- The start of the window is past some indexes' retention: the query runs and
+  its result starts with a `[log retention: …]` note naming those indexes.
+- Flex Logs and online archives (`storage_tier` other than `indexes`), an
+  unreadable time and an unreadable index list leave the query unchanged.
+  Reading the index list needs the `logs_read_config` scope; without it the
+  guard stays off.
+
 There is no approval button: Datadog reads are always available in a thread
 whose tool config enables them. The agent sees everything the token's owner
 can see in Datadog.
@@ -54,6 +72,7 @@ sites (`ddog-gov.com`) are not supported by Datadog's MCP server.
    | ------------------------ | ---------------------------------------- |
    | Logs (search)            | `logs_read_data`, `logs_read_index_data` |
    | Logs (analyze/aggregate) | the above plus `timeseries_query`        |
+   | Log retention guard      | `logs_read_config`                       |
    | Monitors                 | `monitors_read`                          |
    | Metrics                  | `metrics_read`, `timeseries_query`       |
    | APM spans and traces     | `apm_read`                               |

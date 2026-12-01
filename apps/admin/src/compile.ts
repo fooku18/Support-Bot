@@ -39,7 +39,7 @@ export interface InstallationRow {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: TrustedBotSender | null;
+  trustedBotSenders: TrustedBotSender[];
   /** Last OAuth install; a reinstall (new bot token) changes the document. */
   installedAt?: number | null;
 }
@@ -55,7 +55,7 @@ export interface CompiledInstallation {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSender: TrustedBotSender | null;
+  trustedBotSenders: TrustedBotSender[];
   /** Consumers refetch the bot token when this changes. */
   installedAt: number | null;
 }
@@ -405,7 +405,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     teamName: row.teamName,
     botUserId: row.botUserId,
     botId: row.botId,
-    trustedBotSender: row.trustedBotSender,
+    trustedBotSenders: row.trustedBotSenders,
     installedAt: row.installedAt ?? null,
   }));
   const body = {

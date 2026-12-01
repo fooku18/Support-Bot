@@ -387,23 +387,31 @@ export class AdminStore {
     return (await this.installation(install.teamId)) as Installation;
   }
 
-  async setTrustedBotSender(
+  async setTrustedBotSenders(
     actor: string,
     teamId: string,
-    sender: TrustedBotSender | null,
+    change: TrustedBotSender[] | ((current: TrustedBotSender[]) => TrustedBotSender[]),
   ): Promise<CompiledDocument> {
+    const detail: { senders?: TrustedBotSender[] } = {};
     return (
-      await this.mutate(actor, 'installation.trustedBotSender', teamId, { sender }, async () => {
+      await this.mutate(actor, 'installation.trustedBotSenders', teamId, detail, async () => {
         const existing = await this.requireInstallation(teamId);
+        const senders = typeof change === 'function' ? change(existing.trustedBotSenders) : change;
+        detail.senders = senders;
+        if (senders.length > 100) throw new StoreError('at most 100 trusted bot senders');
         if (
-          sender !== null &&
-          (sender.botId === existing.botId || sender.userId === existing.botUserId)
+          senders.some(
+            (sender) => sender.botId === existing.botId || sender.userId === existing.botUserId,
+          )
         ) {
-          throw new StoreError('the trusted bot sender must not be the application itself');
+          throw new StoreError('a trusted bot sender must not be the application itself');
+        }
+        if (new Set(senders.map((sender) => sender.botId)).size !== senders.length) {
+          throw new StoreError('each trusted bot sender needs its own bot ID');
         }
         await this.run(
-          'UPDATE installations SET trusted_bot_sender_json = ?, updated_at = ? WHERE team_id = ?',
-          sender === null ? null : JSON.stringify(sender),
+          'UPDATE installations SET trusted_bot_senders_json = ?, updated_at = ? WHERE team_id = ?',
+          JSON.stringify(senders),
           Date.now(),
           teamId,
         );
@@ -1845,23 +1853,13 @@ function checkPrompt(value: unknown): string | null {
   }
 }
 
-function storedSender(value: TrustedBotSender & { channelId?: string }): TrustedBotSender {
-  const { channelId, ...sender } = value;
-  return sender.channelIds === undefined && channelId !== undefined
-    ? { ...sender, channelIds: [channelId] }
-    : sender;
-}
-
 function installationFromRow(row: Row): Installation {
   return {
     teamId: String(row.team_id),
     teamName: String(row.team_name),
     botUserId: String(row.bot_user_id),
     botId: String(row.bot_id),
-    trustedBotSender:
-      row.trusted_bot_sender_json === null
-        ? null
-        : storedSender(JSON.parse(String(row.trusted_bot_sender_json))),
+    trustedBotSenders: JSON.parse(String(row.trusted_bot_senders_json)) as TrustedBotSender[],
     scopes: String(row.scopes),
     installedBy: String(row.installed_by),
     installedAt: row.installed_at === null ? null : Number(row.installed_at),

@@ -38,11 +38,9 @@ export async function createSettingsFixture(file: string, key: Buffer): Promise<
       botToken: 'xoxb-synthetic-fixture',
       scopes: 'app_mentions:read,chat:write',
     });
-    await store.setTrustedBotSender('fixture', 'T1', {
-      userId: 'UTEST',
-      botId: 'BTEST',
-      channelIds: ['C1'],
-    });
+    await store.setTrustedBotSenders('fixture', 'T1', [
+      { userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] },
+    ]);
     await store.setChannel('fixture', {
       teamId: 'T1',
       channelId: 'C1',

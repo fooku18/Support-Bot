@@ -255,8 +255,7 @@ export function createApp(deps: AppDeps): AdminApp {
     });
   };
 
-  const parseSender = (value: unknown): TrustedBotSender | null => {
-    if (value === null) return null;
+  const parseSender = (value: unknown): TrustedBotSender => {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
     const userId = String(body.userId ?? '').trim();
@@ -270,7 +269,6 @@ export function createApp(deps: AppDeps): AdminApp {
           .filter(Boolean),
       ),
     ];
-    if (!botId && !userId && channelIds.length === 0) return null;
     if (
       !BOT_ID.test(botId) ||
       !USER_ID.test(userId) ||
@@ -281,6 +279,10 @@ export function createApp(deps: AppDeps): AdminApp {
     }
     return { botId, userId, channelIds };
   };
+  const parseSenders = (value: unknown): TrustedBotSender[] => {
+    if (!Array.isArray(value)) throw new HttpError(400, 'trustedBotSenders must be a list');
+    return value.map(parseSender);
+  };
 
   const installationView = (row: Installation): Record<string, unknown> => ({
     teamId: row.teamId,
@@ -290,7 +292,7 @@ export function createApp(deps: AppDeps): AdminApp {
     scopes: row.scopes,
     installedBy: row.installedBy,
     installedAt: row.installedAt,
-    trustedBotSender: row.trustedBotSender,
+    trustedBotSenders: row.trustedBotSenders,
   });
 
   const requireTeam = async (teamId: string): Promise<Installation> => {
@@ -972,16 +974,16 @@ export function createApp(deps: AppDeps): AdminApp {
         return;
       case 'PATCH /installations/:id': {
         const teamId = (await requireTeam(parts[1] as string)).teamId;
-        if (Object.keys(req.body).some((key) => key !== 'trustedBotSender')) {
-          throw new HttpError(400, 'only trustedBotSender can be changed');
+        if (Object.keys(req.body).some((key) => key !== 'trustedBotSenders')) {
+          throw new HttpError(400, 'only trustedBotSenders can be changed');
         }
         const document =
-          req.body.trustedBotSender === undefined
+          req.body.trustedBotSenders === undefined
             ? await store.currentDocument()
-            : await store.setTrustedBotSender(
+            : await store.setTrustedBotSenders(
                 actor,
                 teamId,
-                parseSender(req.body.trustedBotSender),
+                parseSenders(req.body.trustedBotSenders),
               );
         json(res, 200, {
           installation: installationView(await requireTeam(teamId)),
@@ -1170,9 +1172,22 @@ export function createApp(deps: AppDeps): AdminApp {
       const installation = await requireTeam(parts[1]);
       const teamId = installation.teamId;
       const tail = parts.slice(2).join('/');
-      if (req.method === 'POST' && tail === 'trusted-sender') {
-        const document = await store.setTrustedBotSender(actor, teamId, parseSender(req.body));
-        back('/workspaces', 'ok', `Trusted bot sender saved (config v${document.version}).`);
+      if (req.method === 'POST' && tail === 'trusted-senders') {
+        const sender = parseSender(req.body);
+        const document = await store.setTrustedBotSenders(actor, teamId, (current) => {
+          if (current.some((row) => row.botId === sender.botId))
+            throw new StoreError(`${sender.botId} is listed already; remove it first`, 409);
+          return [...current, sender];
+        });
+        back('/workspaces', 'ok', `Trusted bot sender added (config v${document.version}).`);
+        return;
+      }
+      const removed = /^trusted-senders\/(B[A-Z0-9]+)\/delete$/.exec(tail);
+      if (req.method === 'POST' && removed !== null) {
+        const document = await store.setTrustedBotSenders(actor, teamId, (current) =>
+          current.filter((row) => row.botId !== removed[1]),
+        );
+        back('/workspaces', 'ok', `Trusted bot sender removed (config v${document.version}).`);
         return;
       }
       if (req.method === 'POST' && tail === 'delete') {

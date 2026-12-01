@@ -124,14 +124,14 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
       {
         teamId: 'TOTHER',
         teamName: 'Other synthetic',
         botUserId: 'UBOT2',
         botId: 'BBOT2',
-        trustedBotSender: null,
+        trustedBotSenders: [],
       },
     ],
     channels: [
@@ -494,7 +494,13 @@ const peer = http.createServer(async (req, res) => {
 });
 await new Promise<void>((r) => peer.listen(0, '127.0.0.1', r));
 const port = (peer.address() as any).port;
-const identity = { teamId: 'TDURABLE', installationId: 'UBOT', botUserId: 'UBOT', botId: 'BBOT' };
+const identity = {
+  teamId: 'TDURABLE',
+  installationId: 'UBOT',
+  botUserId: 'UBOT',
+  botId: 'BBOT',
+  trustedBotSenders: [],
+};
 const slack = {
   webClient: createSlackClient('synthetic-slack', { slackApiUrl: `http://127.0.0.1:${port}/api/` }),
   botUserId: 'UBOT',
@@ -1732,6 +1738,36 @@ try {
         }
       },
     );
+    await check('follow-up-reuses-only-the-requester-action-token', async () => {
+      const input = makeInput('TOKEN_BASE', '1794740054.100054', 'token-reuse');
+      const initial = await service.start({ ...input, actionToken: 'synthetic-thread-token' });
+      await service.result(initial.runId, 'UOWNER', initial.owner);
+      await adapter.deliver(wireArgs(initial));
+      assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
+      const reply = (suffix: string, userId: string) => ({
+        ...input,
+        userId,
+        eventId: input.eventId + '-' + suffix,
+        messageTs: baseTs + '.1000' + (suffix === 'own' ? '56' : '57'),
+        text: 'MORE',
+        canonicalText: 'MORE',
+      });
+      const own = await service.followup(reply('own', 'UOWNER'), initial.owner);
+      await service.result(own.runId, 'UOWNER', own.owner);
+      await adapter.deliver(wireArgs(own));
+      assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
+      const participant = await service.followup(reply('participant', 'UOTHER'), own.owner, true);
+      await service.result(participant.runId, 'UOTHER', participant.owner);
+      await adapter.deliver({ ...wireArgs(participant), actor: 'UOTHER' });
+      assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
+      const other = await service.start({
+        ...makeInput('OTHER_THREAD', '1794740055.100055', 'token-other-thread'),
+      });
+      await service.result(other.runId, 'UOWNER', other.owner);
+      await adapter.deliver(wireArgs(other));
+      assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
+      return { reusedInThread: true, otherParticipant: 'none', otherThread: 'none' };
+    });
     // Ported from the retained admin-channel-disable and admin-revocation
     // live scenarios.
     await check('disabled-channel-refuses-start-without-inference', async () => {

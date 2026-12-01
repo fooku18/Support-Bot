@@ -12,7 +12,10 @@ function document() {
         botUserId: 'UBOT',
         botId: 'BBOT',
         installedAt: 100,
-        trustedBotSender: { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
+        trustedBotSenders: [
+          { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
+          { botId: 'BALERT', userId: 'UALERT', channelIds: ['CCHAN'] },
+        ],
       },
     ],
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
@@ -57,6 +60,7 @@ it('retains every compiled admin section, source identity and exact channel choi
   expect(parsed.policySource).toBe(JSON.stringify(source.authorizationPolicy));
   expect(parsed.trustedEditSenders).toEqual([
     { teamId: 'TTEAM', botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
+    { teamId: 'TTEAM', botId: 'BALERT', userId: 'UALERT', channelIds: ['CCHAN'] },
   ]);
   expect(parsed.document.toolAssignments[0]).toMatchObject({
     modelKey: 'small',
@@ -75,10 +79,19 @@ it('refuses malformed or omitted sections even when their document hash is recom
       Reflect.deleteProperty(v, 'toolAssignments');
     },
     (v) => {
-      v.installations[0]!.trustedBotSender!.channelIds = ['*'];
+      v.installations[0]!.trustedBotSenders[0]!.channelIds = ['*'];
     },
     (v) => {
-      v.installations[0]!.trustedBotSender!.channelIds = [];
+      v.installations[0]!.trustedBotSenders[0]!.channelIds = [];
+    },
+    (v) => {
+      v.installations[0]!.trustedBotSenders[1]!.botId = 'BTEST';
+    },
+    (v) => {
+      v.installations[0]!.trustedBotSenders[1]!.botId = 'BBOT';
+    },
+    (v) => {
+      Reflect.deleteProperty(v.installations[0]!, 'trustedBotSenders');
     },
     (v) => {
       v.installations.push(v.installations[0]!);
