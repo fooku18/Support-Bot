@@ -93,7 +93,7 @@ import {
 } from '../../domain/sandbox/plan.js';
 import { parseProjectRef } from '../../integrations/gitlab/gitlab-operations.js';
 import { hintProjectPaths } from '../../integrations/gitlab/gitlab-rest-adapter.js';
-import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
+import { DaemonError, daemonRefused } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import {
   CONTENT_STORE_SIGNATURE_SPAN,
@@ -394,7 +394,7 @@ class MirrorFilesystem extends BoundedFilesystem {
  * a file appeared (`exists`), the generated file changed (`stale`), a link
  * (`refused`) or a directory took its place.
  */
-const PLACEMENT_REFUSALS = new Set(['exists', 'stale', 'refused', 'is-a-directory']);
+const PLACEMENT_REFUSALS = ['exists', 'stale', 'refused', 'is-a-directory'];
 
 /** compose_up's refusal to write its override where something else is. */
 function overrideCollision(target: string, what: string): SandboxRefusal {
@@ -832,7 +832,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           signal,
         );
       } catch (error) {
-        if (error instanceof DaemonError && PLACEMENT_REFUSALS.has(error.code ?? '')) {
+        if (daemonRefused(error, ...PLACEMENT_REFUSALS)) {
           if (!recordedBefore) forgetComposeOverride(paths, target);
           throw overrideCollision(
             target,

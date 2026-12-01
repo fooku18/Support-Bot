@@ -7,6 +7,8 @@
  * dependencies.
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
@@ -626,6 +628,33 @@ describe('the lifecycle in a run', () => {
 });
 
 describe('commands and processes', () => {
+  it('a gateway’s 503 to a command’s start is no daemon refusal: the step fails instead of reporting it not run', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    const server = http.createServer((_req, res) => {
+      res.writeHead(503, { 'content-type': 'text/plain' });
+      res.end('no healthy upstream');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const exec = DaemonClient.prototype.exec;
+    vi.spyOn(DaemonClient.prototype, 'exec').mockImplementationOnce((request, signal) =>
+      exec.call(new DaemonClient(url, 'token'), request, signal),
+    );
+    try {
+      const outcome = await t
+        .text('exec', { command: 'true' })
+        .catch((error: unknown) => `threw: ${(error as Error).message}`);
+      // Whether the command started behind the gateway is unknown, so it is not reported as not run.
+      expect(outcome).toMatch(/^threw: sandbox daemon answered 503 without its error body/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it('a verify longer than SANDBOX_COMMAND_TIMEOUT_MS completes; exec stays capped', async () => {
     const t = await toolsFixture({ commandTimeoutMs: 1000 });
     t.confirm();
@@ -1349,6 +1378,95 @@ describe('a broken Docker store (decision 89)', () => {
       .map((line) => line.event);
     expect(order[0]).toBe('docker-check');
     expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+  });
+
+  /** A server that answers every request with `answer`: what stands in for the daemon's check. */
+  async function badCheckAnswer(answer: (res: http.ServerResponse) => void) {
+    const server = http.createServer((_req, res) => answer(res));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    // The next check goes through the real client to that answer.
+    vi.spyOn(DaemonClient.prototype, 'dockerCheck').mockImplementationOnce((signal) =>
+      check.call(new DaemonClient(url, 'token'), signal),
+    );
+  }
+  const check = DaemonClient.prototype.dockerCheck;
+  const servers: http.Server[] = [];
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  const NO_VERDICT: Record<string, (res: http.ServerResponse) => void> = {
+    'an NDJSON stream that ends without a result': (res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.end('{}\n');
+    },
+    'a gateway’s 502 without the daemon’s error body': (res) => {
+      res.writeHead(502, { 'content-type': 'text/plain' });
+      res.end('upstream connect error or disconnect/reset before headers');
+    },
+    'a malformed final line': (res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.end('{}\n{"result":{"ok":fal\n');
+    },
+    'the daemon’s refusal while it stops (not a refusal of the check)': (res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end('{"error":{"code":"stopping","message":"the sandbox is stopping"}}');
+    },
+  };
+  for (const [what, answer] of Object.entries(NO_VERDICT))
+    it(`${what} during the store check keeps it pending: the step fails, and after the reacquire the check runs before any command`, async () => {
+      const t = await confirmedRun();
+      await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+      await badCheckAnswer(answer);
+      const acquires = t.acquires();
+      await expect(t.call('exec', { command: 'touch ran-unchecked' })).rejects.toThrow(
+        /^Docker's store check, owed after a failed command, got no answer from the sandbox's daemon \(sandbox daemon .*\)\. It runs first at the next sandbox step/,
+      );
+      expect(checks(t)).toBe(0);
+      expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+      const mark = t.harness().lines.length;
+      const next = await t.text('exec', { command: 'echo next' });
+      expect(t.acquires()).toBe(acquires + 1);
+      expect(checks(t)).toBe(1);
+      expect(resets(t)).toBe(1);
+      expect(next).toMatch(/^Docker's content store was broken/);
+      const order = t
+        .harness()
+        .lines.slice(mark)
+        .filter(
+          (line) =>
+            (line.event === 'docker-check' && line.at === 'request') ||
+            line.event === 'process-started',
+        )
+        .map((line) => line.event);
+      expect(order[0]).toBe('docker-check');
+      expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+    });
+
+  it('the daemon’s explicit refusal of the check (docker-unavailable) answers it: reported once, not checked again', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    await badCheckAnswer((res) => {
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.end(
+        '{}\n{"error":{"code":"docker-unavailable","message":"the Docker API does not answer"}}\n',
+      );
+    });
+    const acquires = t.acquires();
+    const step = await t.text('exec', { command: 'echo next' });
+    expect(step).toMatch(
+      /^A failed command's output named a broken Docker content store, but the store check could not run \(sandbox daemon: docker-unavailable: the Docker API does not answer\)\./,
+    );
+    expect(step).toContain('next');
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(0);
+    expect(resets(t)).toBe(0);
+    expect(t.acquires()).toBe(acquires);
   });
 
   it('a signature in the output of a command that exits 0 leads to no check at all', async () => {

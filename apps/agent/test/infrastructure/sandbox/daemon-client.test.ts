@@ -18,7 +18,11 @@ import {
   SANDBOX_TREE_POLICY,
 } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
-import { DaemonClient, DaemonError } from '../../../src/infrastructure/sandbox/daemon-client.js';
+import {
+  DaemonClient,
+  DaemonError,
+  daemonRefused,
+} from '../../../src/infrastructure/sandbox/daemon-client.js';
 
 const dirs: string[] = [];
 const servers: http.Server[] = [];
@@ -438,6 +442,85 @@ describe('protocol edges', () => {
     expect(result.outputTruncated).toBe(true);
     expect(Buffer.byteLength(result.output)).toBe(4 * MiB - 1);
     expect(result.output === pieces[1]! + pieces[2]!).toBe(true);
+  });
+
+  it('tells the daemon’s own refusal from a transport, gateway or protocol failure', async () => {
+    const answers: Record<string, (res: http.ServerResponse) => void> = {
+      'an NDJSON stream that ends without a final line': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('{}\n{}\n');
+      },
+      'a final line cut short (no newline)': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('{}\n{"result":{"ok":true,"reason":null}}');
+      },
+      'a malformed final line': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('{}\n{"result":{"ok":tr\n');
+      },
+      'a malformed line before the final one': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('[]\n{"result":{"ok":true,"reason":null}}\n');
+      },
+      'two final lines': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end(
+          '{"result":{"ok":false,"reason":"store-suspect"}}\n{"result":{"ok":true,"reason":null}}\n',
+        );
+      },
+      'an error line without the protocol’s code': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('{"error":"docker-unavailable"}\n');
+      },
+      'a result of the wrong shape': (res) => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.end('{"result":{"ok":"yes"}}\n');
+      },
+      'a gateway’s 502 without the daemon’s body': (res) => {
+        res.writeHead(502, { 'content-type': 'text/plain' });
+        res.end('upstream connect error or disconnect/reset before headers');
+      },
+      'a gateway’s 504 with an HTML page': (res) => {
+        res.writeHead(504, { 'content-type': 'text/html' });
+        res.end('<html><body>Gateway Timeout</body></html>');
+      },
+      'a 503 whose JSON is not the protocol’s error body': (res) => {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end('{"message":"no healthy upstream"}');
+      },
+    };
+    for (const [what, answer] of Object.entries(answers)) {
+      const url = await stub((_req, res) => answer(res));
+      const error = await new DaemonClient(url, 'token').dockerCheck().catch((e: unknown) => e);
+      expect(error, what).toBeInstanceOf(DaemonError);
+      expect((error as DaemonError).kind, what).toBe('protocol');
+      expect((error as DaemonError).code, what).toBeNull();
+      expect(daemonRefused(error), what).toBe(false);
+    }
+    // The daemon's own answers: a JSON error body before the stream, or the final line.
+    const refusals: Array<[number, string, string]> = [
+      [503, 'application/json', '{"error":{"code":"docker-reset","message":"a reset runs"}}'],
+      [
+        200,
+        'application/x-ndjson',
+        '{}\n{"error":{"code":"docker-unavailable","message":"down"}}\n',
+      ],
+    ];
+    for (const [status, type, body] of refusals) {
+      const url = await stub((_req, res) => {
+        res.writeHead(status, { 'content-type': type });
+        res.end(body);
+      });
+      const error = await new DaemonClient(url, 'token').dockerCheck().catch((e: unknown) => e);
+      expect(error, body).toMatchObject({ kind: 'refusal', status });
+      expect(daemonRefused(error, 'docker-reset', 'docker-unavailable'), body).toBe(true);
+      expect(daemonRefused(error, 'stopping'), body).toBe(false);
+    }
+    // No answer at all.
+    const closed = await stub((req) => req.socket.destroy());
+    expect(
+      await new DaemonClient(closed, 'token').dockerCheck().catch((e: unknown) => e),
+    ).toMatchObject({ kind: 'unreachable', status: 0 });
   });
 
   it('names the error code of a plain JSON refusal', async () => {

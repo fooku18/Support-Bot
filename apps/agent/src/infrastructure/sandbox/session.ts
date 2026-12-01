@@ -63,6 +63,7 @@ import type { WorkspacePaths } from '../storage/workspace-paths.js';
 import {
   DaemonClient,
   DaemonError,
+  daemonRefused,
   workspaceSettled,
   type WorkspaceReport,
 } from './daemon-client.js';
@@ -240,6 +241,15 @@ export const CONTENT_STORE_SIGNATURE_SPAN = 400;
 /** Check reasons a data-root reset repairs; a full volume or a broken mount it does not. */
 const RESETTABLE = /^(?:store-suspect|image:\S+)$/;
 
+/**
+ * The protocol's refusals of `POST /v1/docker/check` that answer it for good:
+ * a data-root reset is in flight (503 `docker-reset`: the store is being
+ * replaced) or Docker's API doesn't answer (`docker-unavailable`, the final
+ * line). Any other refusal (`stopping`, `unauthorized`, `internal`) leaves
+ * the check owed.
+ */
+const CHECK_REFUSALS = ['docker-reset', 'docker-unavailable'];
+
 export class SandboxSession {
   /** The clone, command and verification half; its commands run in this sandbox. */
   readonly checkouts: CheckoutManager;
@@ -412,10 +422,13 @@ export class SandboxSession {
    * ends the daemon (`docker-reset-failed`): this step fails, and the next
    * one resumes the sandbox on its volume.
    *
-   * The pending check is consumed only by a conclusive answer: the daemon's
-   * verdict, its refusal to check, or the reset's start (in the same write
-   * that uses up the run's reset). A daemon that stops answering, or an
-   * abort, leaves it pending, so the next acquire checks before anything runs.
+   * The pending check is consumed only by an explicit answer of the daemon:
+   * its verdict, one of `CHECK_REFUSALS` in its own error body, or the
+   * reset's start (in the same write that uses up the run's reset).
+   * Anything else leaves it pending: no answer, an abort, a gateway's status
+   * without the daemon's body, a stream without a final line, a malformed
+   * line or result, or another refusal. The step then fails and the session
+   * forgets the sandbox, so the next step acquires again and checks first.
    */
   private async checkStoreLocked(client: DaemonClient): Promise<void> {
     const signal = this.options.signal;
@@ -423,14 +436,21 @@ export class SandboxSession {
     try {
       check = await client.dockerCheck(signal);
     } catch (error) {
-      if (error instanceof DaemonError && error.status !== 0) {
+      if (daemonRefused(error, ...CHECK_REFUSALS)) {
         this.updateStoreState({ checkPending: false });
         this.notice(
           `A failed command's output named a broken Docker content store, but the store check could not run (${error.message}).`,
         );
         return;
       }
-      throw this.wrapUnreachable(error);
+      if (!(error instanceof DaemonError) || signal?.aborted) throw error;
+      if (error.status === 0) throw this.wrapUnreachable(error);
+      // An answer, but not the daemon's verdict or refusal: forget this sandbox like a silent one.
+      this.client = null;
+      throw new SandboxSessionError(
+        'unreachable',
+        `Docker's store check, owed after a failed command, got no answer from the sandbox's daemon (${error.message}). It runs first at the next sandbox step, which starts or resumes the sandbox again; repeat this step then.`,
+      );
     }
     if (check.ok) {
       this.updateStoreState({ checkPending: false });
@@ -749,12 +769,12 @@ export class SandboxSession {
       try {
         changes = await client.changes(slug, this.options.signal);
       } catch (error) {
-        if (error instanceof DaemonError && error.status === 200 && error.code === null)
+        if (error instanceof DaemonError && error.kind === 'invalid')
           throw new MirrorRefusal(
             'invalid',
             `The sandbox's changes to ${slug} were not mirrored: ${error.message}. Nothing was applied; the mirror keeps its last accepted state. Undo that change in the sandbox and run the step again.`,
           );
-        if (error instanceof DaemonError && error.code === 'no-checkout') {
+        if (daemonRefused(error, 'no-checkout')) {
           // The next step acquires again, which uploads the checkout from the mirror.
           this.client = null;
           throw new MirrorRefusal(
@@ -856,12 +876,14 @@ export class SandboxSession {
             signal,
           );
         } catch (error) {
-          if (error instanceof DaemonError && error.code === 'invalid-cwd')
+          if (daemonRefused(error, 'invalid-cwd'))
             throw new CheckoutError(
               `cwd "${String(cwd).slice(0, 120)}" is not a directory of ${record.project} in the sandbox; cwd is relative to its checkout ${record.slug}/. This refusal did not count as a tool call.`,
               { uncounted: true },
             );
-          if (error instanceof DaemonError && error.status === 503)
+          // The daemon's own refusal to start it (`docker-reset`, `stopping`); a gateway's 503
+          // says nothing of whether it started.
+          if (daemonRefused(error) && error.status === 503)
             return {
               result: {
                 status: 'not_run',

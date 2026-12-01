@@ -435,10 +435,21 @@ decides, and scans it page by page. A check that fails with `store-suspect`
 or `image:<id>` leads to one `POST /v1/docker/reset` per run, counted
 against the run's ID in `workspaces/<id>/sandbox-session.json` together with
 a pending check, so neither a question's resume nor an agent restart allows
-a second reset or forgets the check. The check stays pending until it is
-conclusive (the daemon's verdict or refusal, or the reset's start, recorded
-together with the used-up reset): if the daemon stops answering during it,
-the next acquire checks before anything runs. After a reset the tool result says that images,
+a second reset or forgets the check. The check stays pending until the daemon
+itself answers it: its verdict, its refusal in the protocol's own error body
+with `docker-reset` (a reset is in flight) or `docker-unavailable` (Docker's
+API doesn't answer), or the reset's start, recorded together with the
+used-up reset. Anything else leaves it pending, fails the step and makes the
+next step acquire again and check before anything runs: no answer, an
+abort, a status without the daemon's error body (a gateway's 502, 503 or
+504), an NDJSON stream that ends without a final line, a malformed or second
+final line, a result of the wrong shape, or another refusal such as
+`stopping`. The agent's daemon client tells these apart: only an
+`application/json` error body with a 4xx or 5xx status, or a stream's final
+`{"error": {code, message}}` line, counts as the daemon's refusal. The same
+distinction decides elsewhere: only the daemon's own 503 reports a command
+as not run, and only its own 401 (`unauthorized`) counts as a refused token
+for the providers. After a reset the tool result says that images,
 containers and build cache are gone (named volumes kept unless the report
 says otherwise) and setup must run again. A passing check, a second
 signature in the run, and a check that fails with `ENOSPC` or `mount` (which

@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { SANDBOX_PORT, SANDBOX_PROTOCOL } from '../../../../sandbox/src/protocol.js';
 import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
-import { DaemonClient, DaemonError, workspaceSettled } from './daemon-client.js';
+import { DaemonClient, daemonRefused, workspaceSettled } from './daemon-client.js';
 import type { HealthResponse, WorkspaceReport } from './daemon-client.js';
 import {
   claimView,
@@ -902,7 +902,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
           try {
             await new DaemonClient(this.endpoint(pod!), record.token ?? '').health();
           } catch (error) {
-            if (error instanceof DaemonError && error.status === 401) {
+            if (daemonRefused(error, 'unauthorized')) {
               record = await this.deletePod(record, pod!);
               return { record: await this.markSuspended(record), live: null };
             }
@@ -1182,7 +1182,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
           const report = await daemon.workspace();
           if (workspaceSettled(report)) return { ok: true, pod, health, workspace: report };
         } catch (error) {
-          if (error instanceof DaemonError && error.status === 401)
+          if (daemonRefused(error, 'unauthorized'))
             return { ok: false, kind: 'unauthorized', pod, detail: 'the daemon refused the token' };
         }
       }

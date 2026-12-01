@@ -25,7 +25,7 @@ import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
 import {
   DaemonClient,
-  DaemonError,
+  daemonRefused,
   workspaceSettled,
   type HealthResponse,
   type WorkspaceReport,
@@ -116,7 +116,7 @@ export class StaticSandboxProvider implements SandboxProvider {
         last = 'start work pending';
       } catch (error) {
         if (error instanceof SandboxError) throw error;
-        if (error instanceof DaemonError && error.status === 401)
+        if (daemonRefused(error, 'unauthorized'))
           throw new SandboxError('unavailable', 'the static sandbox refused SANDBOX_STATIC_TOKEN');
         last = (error as Error).message;
       }
