@@ -21,7 +21,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { DaemonClient } from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
+import {
+  DaemonClient,
+  DaemonError,
+} from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
 import {
   GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_PROTOCOL,
@@ -419,6 +422,11 @@ server.listen(0, '127.0.0.1', async () => {
 });
 `;
 
+/** A page that moves a box, so a video of it has frames that differ. */
+const ANIMATED_PAGE =
+  '<html><body style="margin:0;background:#fff"><div id="box" style="position:absolute;width:80px;height:80px;background:#c33"></div>' +
+  '<script>let x = 0; setInterval(() => { x = (x + 9) % 560; box.style.left = x + "px"; }, 40);</script></body></html>';
+
 const SERVER_SCRIPT = (port: number, body: string) =>
   `require('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.end(${JSON.stringify(body)}); })` +
   `.listen(${port}, '127.0.0.1', () => console.log('listening on ${port}'));`;
@@ -600,6 +608,57 @@ async function main(): Promise<void> {
     return `digest ${upload.digest.slice(0, 19)}…`;
   });
 
+  await check('file API: write, read, edit, list, stat, grep, delete; no link escape', async () => {
+    const written = await client.writeFile('demo/api/notes.txt', 'one\n');
+    equal(written.size, 4, 'written size');
+    // Owned by the command account like an uploaded checkout; the new directory too.
+    equal(
+      await sh(client, 'stat -c %u:%g:%a /workspace/demo/api/notes.txt /workspace/demo/api'),
+      '1000:1000:644\n1000:1000:755',
+      'owners and modes',
+    );
+    const read = await client.readFile('demo/api/notes.txt');
+    equal(read.content.toString(), 'one\n', 'read back');
+    // An edit as Mastra's edit_file does it: read, change, write with the mtime it read.
+    await client.writeFile('demo/api/notes.txt', 'two\n', { expectedMtimeMs: read.mtimeMs });
+    equal(await sh(client, 'cat /workspace/demo/api/notes.txt'), 'two', 'edited on disk');
+    const stale = await client
+      .writeFile('demo/api/notes.txt', 'three\n', { expectedMtimeMs: 1 })
+      .catch((error: DaemonError) => error.code);
+    equal(stale, 'stale', 'a stale edit');
+    equal(
+      (await client.listFiles('demo/api')).map((entry) => entry.path).join(','),
+      'notes.txt',
+      'list',
+    );
+    equal((await client.stat('demo/api/notes.txt')).size, 4, 'stat size');
+    // The grep worker runs from the bundle.
+    const found = await client.grep({ pattern: 'tw(o)', path: 'demo/api' });
+    equal(
+      JSON.stringify(found.files),
+      '[{"path":"notes.txt","matches":[{"line":1,"column":0,"text":"two"}]}]',
+      'grep',
+    );
+    await client.remove({ path: 'demo/api/notes.txt', directory: false });
+    const gone = await client.stat('demo/api/notes.txt').catch((error: DaemonError) => error.code);
+    equal(gone, 'no-such-path', 'deleted');
+    // A link a command planted out of the checkout is never followed.
+    await sh(client, 'ln -s /etc /workspace/demo/escape && ln -s /etc/passwd /workspace/demo/pw');
+    const escapes = await Promise.all([
+      client.readFile('demo/escape/passwd').catch((error: DaemonError) => error.code),
+      client.readFile('demo/pw').catch((error: DaemonError) => error.code),
+      client.writeFile('demo/escape/contract.txt', 'x').catch((error: DaemonError) => error.code),
+      client.writeFile('demo/pw', 'x').catch((error: DaemonError) => error.code),
+    ]);
+    equal(escapes.join(','), 'refused,refused,refused,refused', 'link escapes');
+    equal(
+      await sh(client, 'test ! -e /etc/contract.txt && head -c 5 /etc/passwd'),
+      'root:',
+      '/etc untouched',
+    );
+    await sh(client, 'rm /workspace/demo/escape /workspace/demo/pw && rmdir /workspace/demo/api');
+  });
+
   await check('background process: port, logs, stop', async () => {
     const id = await client.startProcess({
       command: `node -e ${shellQuote(SERVER_SCRIPT(34567, 'ok'))}`,
@@ -768,7 +827,58 @@ async function main(): Promise<void> {
       equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'PNG signature');
       equal(png.readUInt32BE(16), 800, 'width');
       equal(png.readUInt32BE(20), 600, 'height');
-      return `${png.length} bytes, ${shot.consoleErrors.length} console errors`;
+      // The copy in the media directory, which belongs to the daemon.
+      const copy = await client.media(shot.name);
+      equal(copy.contentType, 'image/png', 'media type');
+      expect(copy.content.equals(png), 'the media copy differs from the answered PNG');
+      equal(
+        await sh(client, `stat -c %u:%a /workspace/.media /workspace/.media/${shot.name}`),
+        '0:755\n0:644',
+        'media owners',
+      );
+      const planted = await client.exec({
+        command: 'touch /workspace/.media/x',
+        timeoutMs: 10_000,
+      });
+      expect(planted.exitCode !== 0, 'a command could write into the media directory');
+      return `${png.length} bytes, ${shot.consoleErrors.length} console errors, ${shot.name}`;
+    } finally {
+      await client.stopProcess(id).catch(() => undefined);
+    }
+  });
+
+  await check('video: POST /v1/video keeps an H.264 MP4 in the media directory', async () => {
+    const id = await client.startProcess({
+      command: `node -e ${shellQuote(SERVER_SCRIPT(34569, ANIMATED_PAGE))}`,
+    });
+    try {
+      expect(await client.waitForPort(34569, 60_000), 'port 34569 never opened');
+      const video = await client.video({
+        url: 'http://127.0.0.1:34569/',
+        seconds: 2,
+        width: 640,
+        height: 360,
+      });
+      const file = `/workspace/.media/${video.name}`;
+      // ffprobe prints the fields in its own order: codec, width, height, pixel format.
+      const [stream, box] = (
+        await sh(
+          client,
+          `ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,pix_fmt -of csv=p=0 ${file} | tr , ' '; ` +
+            `dd if=${file} bs=1 skip=4 count=4 2>/dev/null`,
+        )
+      ).split('\n');
+      equal(stream, 'h264 640 360 yuv420p', 'codec, size and pixel format');
+      equal(box, 'ftyp', 'MP4 header');
+      const fetched = await client.media(video.name);
+      equal(fetched.contentType, 'video/mp4', 'media type');
+      equal(fetched.content.length, video.bytes, 'bytes');
+      expect(video.durationMs >= 2000, `recorded ${video.durationMs} ms`);
+      const tooLong = await client
+        .video({ url: 'http://127.0.0.1:34569/', seconds: 31 })
+        .catch((error: DaemonError) => error.code);
+      equal(tooLong, 'invalid-video', 'over the length bound');
+      return `${video.bytes} bytes, ${video.durationMs} ms`;
     } finally {
       await client.stopProcess(id).catch(() => undefined);
     }

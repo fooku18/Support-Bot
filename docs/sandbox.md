@@ -135,7 +135,11 @@ revision, or the image's revision label). The checks:
    `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `TMPDIR`
    on the volume, `/tmp` the volume's `.tmp`;
 4. upload, files owned by uid 1000, a clean `git status`, then an edit, a
-   deletion and an ignored file reported as changes;
+   deletion and an ignored file reported as changes; the file API: a write
+   (uid 1000, 0644, its new directory 0755), read back, an edit with
+   `expectedMtimeMs` (a stale one refused), list, stat, grep (the worker
+   from the bundle), delete, and links to `/etc` refused for reads and
+   writes;
 5. a background process: its port, its log, its stop;
 6. `dockerd` and the sentinel: loaded with its label, running, `--exit`,
    stopped within a second, back after `docker stop` plus
@@ -145,8 +149,11 @@ revision, or the image's revision label). The checks:
    proxy settings, with the shim's `GIT_SSH_COMMAND` and `GIT_CONFIG_GLOBAL`;
 9. a git dependency: a bundle uploaded, cloned inside a `docker run` over its
    `git@` URL; an unprovided SSH URL fails within seconds;
-10. a screenshot (PNG signature and size) and a Playwright video converted
-    to H.264 MP4;
+10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
+    (root-owned; a command can't write there); `POST /v1/video` of an
+    animated page: an H.264, `yuv420p` MP4 of the requested size in
+    `.media`, fetched by name, and a length over the bound refused; a
+    Playwright video recorded by a command and converted to H.264 MP4;
 11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
     `networkStateReset: true`, a `restart: unless-stopped` container, the
     sentinel and an image back; `/tmp` still the emptied `.tmp`, and a new
