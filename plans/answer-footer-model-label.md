@@ -85,8 +85,16 @@ the effort the run used:
 
 ## Verification
 
-- Deterministic: pending.
-- Live: pending.
+- Deterministic (2026-12-01, `975d276`): T0 passes. T1 in a Linux container
+  passes except `coding-config.test.ts` "config-check and startup agree:
+  explore with a read-only store", which fails the same way on `main` (agent
+  837 of 838). T2 passes (129). T3 `application` passes (85 records),
+  including the Slack wire footer `✅ Done · *Synthetic Alt 2 Mid*` for an
+  answer held until after the channel was reset to Inherit.
+- T4: not run. T3 checks the footer on the Slack wire; the staging check below
+  covers Slack's rendering.
+- Live: T5 BLOCKED (no gateway test instance). Staging check in #test-1234:
+  pending.
 
 ## Rollout
 
