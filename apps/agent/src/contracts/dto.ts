@@ -21,7 +21,7 @@ export interface IntakeRequest {
   /**
    * Slack's per-event `action_token` (apps with Agents & AI Apps enabled):
    * lets the run's Slack message search act with this user's permissions.
-   * Held on the inbox row until the run ends; never inspected or logged.
+   * Passed to the run in memory; never stored, inspected or logged.
    */
   actionToken?: string;
 }

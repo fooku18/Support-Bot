@@ -51,13 +51,6 @@ function unmentionedRequest(event: MentionEvent, identity: BotIdentity): Mention
   return normalized;
 }
 
-const ACTION_TOKEN = /^[\x21-\x7e]{1,4096}$/;
-
-function actionToken(event: MentionEvent): { actionToken?: string } {
-  const token = event.action_token;
-  return typeof token === 'string' && ACTION_TOKEN.test(token) ? { actionToken: token } : {};
-}
-
 /** Native agent transport for the authenticated Slack receiver. */
 export function createNativeAgentAdapter(options: {
   baseUrl: string;
@@ -100,7 +93,7 @@ export function createNativeAgentAdapter(options: {
       );
       return call(expectedOwner ? 'followup' : 'start', {
         ...accepted,
-        ...actionToken(event),
+        ...(typeof event.action_token === 'string' ? { actionToken: event.action_token } : {}),
         eventId,
         ...(files.length ? { files } : {}),
         ...(expectedOwner ? { expectedOwner } : {}),

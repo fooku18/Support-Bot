@@ -42,7 +42,10 @@ import {
   validateCloudflareGet,
   validateCloudflareGraphql,
 } from '../../integrations/cloudflare/cloudflare-api-adapter.js';
-import { validateSlackRequest } from '../../integrations/slack/slack-api-adapter.js';
+import {
+  validateSlackRequest,
+  type SlackOperation,
+} from '../../integrations/slack/slack-api-adapter.js';
 import {
   readSlackMessage,
   type NativeMessageClient,
@@ -169,6 +172,27 @@ export function nativeReadServices(options: {
     };
     const unavailable = async (): Promise<never> => {
       throw new Error('Unavailable in native answer candidate');
+    };
+    const slackCall = async (
+      operation: SlackOperation,
+      args: unknown,
+      actionToken?: string,
+    ): Promise<BrokerToolResult> => {
+      if (!cli || !slack) return unavailable();
+      return reply(
+        await slackViaRuntime(
+          {
+            ...ref(sl?.instanceId),
+            operation,
+            arguments: validateSlackRequest(operation, args),
+            binding: slack,
+            ...(actionToken ? { actionToken } : {}),
+          },
+          cli.url,
+          cli.token,
+          signal,
+        ),
+      );
     };
     return {
       unavailable: leftOut,
@@ -387,55 +411,10 @@ export function nativeReadServices(options: {
             ),
           );
         },
-        async slackGetUser(args) {
-          if (!cli || !slack) return unavailable();
-          return reply(
-            await slackViaRuntime(
-              {
-                ...ref(sl?.instanceId),
-                operation: 'getUser',
-                arguments: validateSlackRequest('getUser', args),
-                binding: slack,
-              },
-              cli.url,
-              cli.token,
-              signal,
-            ),
-          );
-        },
-        async slackLookupUserByEmail(args) {
-          if (!cli || !slack) return unavailable();
-          return reply(
-            await slackViaRuntime(
-              {
-                ...ref(sl?.instanceId),
-                operation: 'lookupByEmail',
-                arguments: validateSlackRequest('lookupByEmail', args),
-                binding: slack,
-              },
-              cli.url,
-              cli.token,
-              signal,
-            ),
-          );
-        },
-        async slackSearchMessages(args) {
-          if (!cli || !slack || !searchToken) return unavailable();
-          return reply(
-            await slackViaRuntime(
-              {
-                ...ref(sl?.instanceId),
-                operation: 'searchMessages',
-                arguments: validateSlackRequest('searchMessages', args),
-                binding: slack,
-                actionToken: searchToken,
-              },
-              cli.url,
-              cli.token,
-              signal,
-            ),
-          );
-        },
+        slackGetUser: (args) => slackCall('getUser', args),
+        slackLookupUserByEmail: (args) => slackCall('lookupByEmail', args),
+        slackSearchMessages: (args) =>
+          searchToken ? slackCall('searchMessages', args, searchToken) : unavailable(),
         async slackReadMessage(args) {
           if (!slack || !options.messages) return unavailable();
           return {

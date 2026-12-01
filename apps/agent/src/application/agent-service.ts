@@ -137,11 +137,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // changes apply to new requests. Authorization, cancellation, input
     // receipts and each tool's pinned instance still apply immediately.
     let admitted = false;
-    const binding = await options.services(
-      r.accepted,
-      signal.signal,
-      'actionToken' in input ? { actionToken: input.actionToken } : undefined,
-    );
+    const binding = await options.services(r.accepted, signal.signal, {
+      actionToken: 'prompt' in input ? input.actionToken : undefined,
+    });
     for (const { tool, reason } of binding.unavailable)
       options.log.warn(`native tool left out run_id=${r.run_id} tool=${tool} reason=${reason}`);
     // Bind only exact current instance/version. A later replacement is revocation,
@@ -583,8 +581,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } catch {
       fail('native_input_invalid_unsupported_or_over_bounds');
     }
-    // Store only the authenticated author's public identity. Action tokens and
-    // arbitrary transport properties never enter application/framework memory.
+    // Store only the authenticated author's public identity. The action token
+    // stays in the launch input; it and other transport properties are never stored.
     const safe: NativeAgentInput = {
       installationId: accepted.installationId,
       teamId: accepted.teamId,
@@ -685,9 +683,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         r,
         {
           prompt: accepted.canonicalText ?? accepted.text,
-          ...(typeof accepted.actionToken === 'string'
-            ? { actionToken: accepted.actionToken }
-            : {}),
+          actionToken: accepted.actionToken,
         },
         tx,
       );

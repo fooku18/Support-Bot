@@ -34,25 +34,6 @@ it('native ingress forwards the action token and uses the authenticated event id
   expect(body.teamId).toBe('TTEST');
   expect(body.actionToken).toBe('scoped-never-retain');
 });
-it('drops an action token that is not a bounded printable string', async () => {
-  const fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(async () => Response.json({ runId: 'run', owner: 'owner' }));
-  for (const [n, token] of [7, '', 'two words', 'x'.repeat(4097)].entries())
-    await adapter().mention(
-      {
-        type: 'app_mention',
-        channel: 'CTEST',
-        user: 'UACTOR',
-        ts: '1794740000.1',
-        text: 'Question',
-        action_token: token,
-      },
-      `EVT${n}`,
-    );
-  for (const [, init] of fetch.mock.calls)
-    expect(JSON.parse(String(init?.body)).actionToken).toBeUndefined();
-});
 it('rejects bot impersonation before any native service call', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   await expect(
