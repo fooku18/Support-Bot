@@ -1,6 +1,6 @@
 # Readable model and effort in the answer footer
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -56,8 +56,8 @@ the effort the run used:
 - [x] Tests: footer table, parser, delivery unit, T3 vertical (label, effort,
       held answer after a reset to Inherit).
 - [x] Docs: `docs/kubernetes-runtime.md`, `docs/native-answer.md`.
-- [ ] T0 to T3 `application`, PR.
-- [ ] Deploy with labels in staging's `MODEL_CATALOG`, live check in #test-1234.
+- [x] T0 to T3 `application`, PR [#89](https://github.com/fooku18/Support-Bot/pull/89).
+- [x] Deploy with labels in staging's `MODEL_CATALOG`, live check in #test-1234.
 
 ## Reviews
 
@@ -93,14 +93,22 @@ the effort the run used:
   answer held until after the channel was reset to Inherit.
 - T4: not run. T3 checks the footer on the Slack wire; the staging check below
   covers Slack's rendering.
-- Live: T5 BLOCKED (no gateway test instance). Staging check in #test-1234:
-  pending.
+- `main` CI on the merge commit `f57fa76`: T3 `tools` failed once with
+  "tools client exited 1" and 0 records; the tree is identical to the PR head,
+  whose CI passed, and the rerun passed.
+- Live: T5 BLOCKED (no gateway test instance). Staging, #test-1234 (Inherit
+  model and effort, config v51), 2026-12-01 08:58 UTC: "what is 17 times 3?
+  Answer in one line." (`1796115524.672769`) answered "17 × 3 = 51." in 12 s
+  (`1796115536.536909`) with the footer `✅ Done · Claude Sonnet 5.5`. An
+  effort word was not checked live; T3 covers it.
 
 ## Rollout
 
-Deployment repo: add `label`s to staging's `MODEL_CATALOG` in the same MR as the
-image pin.
-
-## Open items
-
-- [ ] Deploy and live check.
+Deployed 2026-12-01 08:50 UTC with deployment MR
+[!52](https://gitlab.real-digital.de/code/support-agent-backend/app/-/merge_requests/52)
+(merge `ac8312c2`), which pins `f57fa76` and adds the labels `Claude Sonnet 5.5`
+(`claude`) and `Claude Opus 5.5` (`opus`) to staging's `MODEL_CATALOG`. The
+agent was idle at the merge; all four workloads came up on the new digest with
+0 restarts. Rollback: revert !52 as a whole (pin `164c58a`, digest
+`75fa2fc`, and the labels), because older images refuse a catalog entry with
+`label`.
