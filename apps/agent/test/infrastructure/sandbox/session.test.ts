@@ -13,6 +13,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, writeTree } from '../../../../sandbox/test/helpers.js';
 import { checkoutDigest, readCheckouts } from '../../../src/domain/publication/checkouts.js';
+import {
+  readGitDependencies,
+  recordGitDependency,
+} from '../../../src/domain/sandbox/git-dependencies.js';
 import { SandboxSessionError } from '../../../src/infrastructure/sandbox/session.js';
 import { SETTLED } from './fake-daemon.js';
 import {
@@ -180,10 +184,19 @@ describe('the sandbox session', () => {
     await first.clone(PROJECT);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'accepted\n');
     await first.syncMirror();
+    // A run provided a git dependency to the lost sandbox.
+    recordGitDependency(f.paths, {
+      host: '127.0.0.1',
+      projectId: 90,
+      project: 'group/api',
+      providedAtMs: Date.now(),
+    });
     f.provider.loseClaim(WORKSPACE_ID, { cause: 'claimLost', dataLost: true });
     await f.replaceClaim();
     const next = f.session();
     await next.ensure();
+    // Gone with it: nothing of it is left to re-authorize.
+    expect(readGitDependencies(f.paths)).toEqual([]);
     expect(f.uploads()).toBe(2);
     expect(files(f.sandboxDir())).toEqual({ ...FILES, 'README.md': 'accepted\n' });
     const notices = next.takeNotices();

@@ -787,6 +787,82 @@ describe('provide_git_dependency', () => {
   });
 });
 
+describe('the trusted origin of a thread’s checkouts and git dependencies', () => {
+  const API = { id: 90, path: 'group/api', files: { 'README.md': 'the api\n' } };
+  const notFound = (operation: { kind: 'get_project' }) => ({
+    ok: false,
+    operation: operation.kind,
+    project: '90',
+    data: null,
+    pagination: {},
+    truncated: false,
+    warnings: [],
+    error: '404 Project Not Found',
+  });
+
+  it('records each provided dependency’s host, project ID and path before the upload', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await t.text('provide_git_dependency', { project: 'group/api' });
+    expect(
+      JSON.parse(fs.readFileSync(path.join(t.paths.root, 'git-deps.json'), 'utf8')),
+    ).toMatchObject({
+      version: 1,
+      dependencies: [{ host: '127.0.0.1', projectId: 90, project: 'group/api' }],
+    });
+  });
+
+  it('a dependency the current access no longer reads refuses the workspace before anything is exposed', async () => {
+    const t = await toolsFixture({ projects: [API] });
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.text('provide_git_dependency', { project: 'group/api' });
+    // The channel's access still reads the application, but no longer its dependency.
+    await t.nextRun({
+      gitlab: async (operation) =>
+        operation.kind === 'get_project' &&
+        String((operation as { project?: unknown }).project) === '90'
+          ? notFound(operation)
+          : t.gitlab(operation),
+    });
+    const before = t.acquires();
+    for (const [name, args] of [
+      ['exec', { command: 'ls /workspace/.git-deps' }],
+      ['mastra_workspace_read_file', { path: `${SLUG}/README.md` }],
+      ['provide_git_dependency', { project: 'group/api' }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(
+        /group\/api \(provided as a git dependency in this thread earlier\) is not readable with this channel's current GitLab access/,
+      );
+    expect(t.acquires()).toBe(before);
+  });
+
+  it('another GitLab instance with a matching project ID and path is another project: the workspace is refused', async () => {
+    // A checkout.
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.nextRun({ gitlabHost: 'gitlab.example.org' });
+    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(
+      /example-group\/app \(cloned in this thread earlier\) comes from another GitLab instance than this channel's current one/,
+    );
+    // A dependency alone.
+    const d = await toolsFixture({ projects: [API] });
+    d.confirm();
+    await d.nextRun();
+    await d.text('provide_git_dependency', { project: 'group/api' });
+    await d.nextRun({ gitlabHost: 'gitlab.example.org' });
+    const before = d.acquires();
+    await expect(d.call('provide_git_dependency', { project: 'group/api' })).rejects.toThrow(
+      /group\/api \(provided as a git dependency in this thread earlier\) comes from another GitLab instance/,
+    );
+    expect(d.acquires()).toBe(before);
+  });
+});
+
 describe('a broken Docker store (decision 89)', () => {
   const BROKEN = {
     id: `sha256:${'b7'.repeat(32)}`,

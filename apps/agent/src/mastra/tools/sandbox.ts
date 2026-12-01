@@ -16,9 +16,13 @@
  *   The confirmation holds for the thread: follow-up runs and runs after a
  *   cancel use the (resumed) sandbox without a new plan.
  * - **Access re-check:** a sandbox thread's checkouts carry edits across
- *   runs, so before a run exposes them (reads, commands, clones) each
- *   recorded project must still be readable with the channel's current
- *   GitLab access, once per run.
+ *   runs and its git dependencies full histories, so before a run exposes
+ *   them (mirror reads, the sandbox's resume, commands, clones) each
+ *   recorded origin, checkout or dependency, must still be readable with
+ *   the channel's current GitLab access, once per run: the same GitLab host,
+ *   and the same project ID with the same canonical path. A dependency that
+ *   fails it refuses the workspace like a checkout does (the agent can't
+ *   take one back out of the sandbox).
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
  * - **Broken Docker store (decision 89):** a failing command's own output is
@@ -72,6 +76,7 @@ import {
   type ComposeReport,
   type ReservedPort,
 } from '../../domain/sandbox/compose-override.js';
+import { readGitDependencies, recordGitDependency } from '../../domain/sandbox/git-dependencies.js';
 import {
   planSha256,
   readPlanConfirmation,
@@ -415,25 +420,44 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       onAcquire: () => context.status?.('Starting the sandbox (up to 2 min)…'),
     }));
 
-  // Once per run: every checkout this thread carries must still be readable.
+  // Once per run: every origin this thread's workspace holds must still be readable.
   let access: Promise<string | null> | null = null;
   const accessProblem = () =>
     (access ??= (async () => {
-      let records: CheckoutRecord[];
+      let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
       try {
-        records = readCheckouts(paths);
+        origins = [
+          ...readCheckouts(paths).map((record) => ({
+            ...record,
+            what: 'cloned in this thread earlier',
+          })),
+          ...readGitDependencies(paths).map((record) => ({
+            ...record,
+            what: 'provided as a git dependency in this thread earlier',
+          })),
+        ];
       } catch (error) {
         if (error instanceof CheckoutError) return `Refused: ${error.message}`;
         throw error;
       }
-      for (const record of records) {
+      const host = context.gitlabHost.trim().toLowerCase();
+      const unusable =
+        "so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.";
+      for (const origin of origins) {
+        // A project ID and path name another project on another instance.
+        if (origin.host !== host)
+          return `Refused: ${origin.project} (${origin.what}) comes from another GitLab instance than this channel's current one, ${unusable}`;
         const found = await context.gitlab({
           kind: 'get_project',
-          project: String(record.projectId),
+          project: String(origin.projectId),
         });
-        const data = found.data as { path_with_namespace?: unknown } | null;
-        if (!found.ok || data?.path_with_namespace !== record.project)
-          return `Refused: ${record.project} (cloned in this thread earlier) is not readable with this channel's current GitLab access any more, so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.`;
+        const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
+        if (
+          !found.ok ||
+          data?.id !== origin.projectId ||
+          data.path_with_namespace !== origin.project
+        )
+          return `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`;
       }
       return null;
     })());
@@ -1105,6 +1129,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             branch,
             context.transportUrl,
           );
+          // Recorded before the sandbox can hold it, so every later run re-checks it.
+          recordGitDependency(paths, {
+            host: identity.host,
+            projectId: identity.projectId,
+            project: identity.canonicalPath,
+            providedAtMs: Date.now(),
+          });
           const workDir = path.join(
             paths.tmp,
             `git-dep-${identity.projectId}-${randomBytes(4).toString('hex')}`,

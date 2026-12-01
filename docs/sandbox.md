@@ -361,9 +361,16 @@ end the sandbox stays hot and the idle sweep (every minute) suspends it after
 `SANDBOX_IDLE_TTL_SECONDS`. A user's cancel suspends it once the cancelled run
 has stopped. Close happens through the park TTL, the parked limit and
 workspace retention, which closes the sandbox (pod, then claim) before it
-deletes the workspace. A thread's checkouts carry edits across runs, so each
-run first checks that every recorded project is still readable with the
-channel's current GitLab access.
+deletes the workspace. A thread's checkouts carry edits across runs and its
+git dependencies their full history, so before a run exposes any of it
+(mirror reads, the sandbox's resume, commands, clones) it checks every
+recorded origin: the checkouts in `checkouts.json` and the dependencies in
+`git-deps.json` must come from the channel's current GitLab host and still
+be readable with its current access as the same project ID and canonical
+path. Any that fails, a dependency as much as a checkout, refuses the whole
+workspace: the agent can't take a repository back out of the sandbox, so
+the user starts a new thread. A lost sandbox drops its dependency records
+with it.
 
 **Tool results** start with what changed since the last step: a resume, a
 lost sandbox (what was lost), a Docker reset. The status line shows
@@ -415,7 +422,8 @@ agent's trusted Git transport, packs it as a `git bundle` and uploads it
 (`PUT /v1/git-deps/<host>/<path>`). The daemon rewrites only that
 repository's `.git` URLs to the local copy; every other repository on the
 host, including `<path>-client.git`, is still cloned over the network through
-the proxy. No credential reaches the sandbox.
+the proxy. No credential reaches the sandbox. The dependency's origin is
+recorded in `workspaces/<id>/git-deps.json` before the upload.
 
 ## `admin-cli sandbox-check`
 

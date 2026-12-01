@@ -78,6 +78,11 @@ export function activeVerifications(record: CheckoutRecord): VerificationRecord[
 }
 
 export interface CheckoutRecord {
+  /**
+   * The normalized GITLAB_HOST it was cloned from: a project ID and path are
+   * only unique on one instance, so a re-check compares the host first.
+   */
+  host: string;
   /** Canonical `path_with_namespace`. */
   project: string;
   projectId: number;
@@ -177,6 +182,7 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
     if (
       typeof entry?.slug !== 'string' ||
       entry.slug === '' ||
+      typeof entry.host !== 'string' ||
       typeof entry.project !== 'string' ||
       !Number.isSafeInteger(entry.projectId) ||
       !Array.isArray(entry.verifications)
@@ -504,6 +510,7 @@ export class CheckoutManager {
       );
     }
     const record: CheckoutRecord = {
+      host: identity.host,
       project: identity.canonicalPath,
       projectId: identity.projectId,
       slug,
