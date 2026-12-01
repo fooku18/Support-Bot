@@ -1,6 +1,6 @@
 # New thread decider
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -95,13 +95,25 @@ alert is a preview deployment's availability monitor (`p=0.498`).
       model call (above). Open: incident cards whose generic top-level
       `text` precedes the distinguishing blocks would show the decider only
       the fallback; no channel with such cards answers new threads yet.
+- [x] Live check on the test instance; T5 `--tools none`
 - [ ] Live check after deployment: the next Opsgenie alert in the alerts
       channel starts one run; its acknowledgement, close and note start none
 
 ## Verification
 
-- Deterministic: pending.
-- Live: pending.
+- Deterministic (`8f21706`): T0 to T2 pass (`scripts/test.ps1` on the
+  operator's machine; Slack 234 tests); T3 `application` passes, 86
+  records.
+- Live, test instance (`8f21706`, gateway mode, decider clef-flash,
+  "Answer every new thread" on in the test channel, 2026-12-01): an
+  unmentioned top-level "Felix Graf acknowledged alert #352540 …" got no
+  answer within 90 s (`new thread skipped reason=decider p=0.066`); "Hi
+  team,
+  what is 17 times 3? …" was answered "51" in 5 s (`new thread
+accepted reason=decider p=0.963`). The test sender is a person; the
+  app label only changes the decider's first words.
+- T5 (`8f21706`): gateway suite `--tools none` passes on the test
+  instance (suite `511193ee`).
 
 ## Rollout
 
