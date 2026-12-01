@@ -8,7 +8,7 @@ On `main`, a separate promote job then records the pair and moves both `main` ta
 
 **Consumers pin both images by digest.** The deployment pins builds of one commit and its `pins:check` compares the two revision labels. To find the current `main` pair, read the promotion record; never deploy the `main` tags themselves.
 
-**The promotion record** is the single source of the current `main` pair. It is the tag `main-pair` in the runtime repository: an OCI image index that references the runtime manifest and carries three annotations:
+**The promotion record** is the single source of the current `main` pair. It is the tag `main-pair` in the runtime repository: a small image of its own (one file that repeats the record), pushed with OCI media types so that its manifest carries three annotations:
 
 | Annotation                                     | Value                                         |
 | ---------------------------------------------- | --------------------------------------------- |
@@ -16,7 +16,7 @@ On `main`, a separate promote job then records the pair and moves both `main` ta
 | `io.github.fooku18.support-bot.runtime.digest` | The runtime manifest's `sha256:` digest       |
 | `io.github.fooku18.support-bot.sandbox.digest` | The sandbox image manifest's `sha256:` digest |
 
-GHCR cannot update two repositories in one write, but the record is one tag in one repository, so a reader sees either the previous pair or the new one. Read it with:
+GHCR cannot update two repositories in one write, but the record is one tag in one repository, so a reader sees either the previous pair or the new one. It does not wrap the runtime manifest: the pair is pushed with Docker media types, and a Docker manifest list cannot carry annotations. Read it with:
 
 ```sh
 docker buildx imagetools inspect ghcr.io/fooku18/support-bot:main-pair --raw | jq .annotations

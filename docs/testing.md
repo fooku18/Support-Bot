@@ -313,6 +313,15 @@ gVisor where `runsc` is registered with Docker. The publish workflow runs
 both runtimes before it publishes the runtime and sandbox images together.
 [The image contract test](sandbox.md#the-image-contract-test)
 
+For changes to the image promotion (`scripts/publish-images.mjs`, the
+publish workflow's promote job), run
+`bash tests/integration/publish-promote.sh` (needs Docker with buildx, git
+and Node). It runs the real `promote` against a throwaway local registry and
+a local Git history standing in for `main`, with a Docker-typed pair as the
+workflow publishes it: the record and both `main` tags are created, move
+forward with the next commit and stay put for a late older run. CI runs it
+with T3, so a promotion is exercised before it reaches `main`.
+
 Package tests cover the agent, Slack adapter, settings service, egress proxy
 and model stub. Settings-store preservation tests reopen a populated database
 from the previous implementation and compare its schema and every table,

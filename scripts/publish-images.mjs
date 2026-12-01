@@ -22,11 +22,14 @@
  * `promote` runs only for `main`, after `publish`, serialized across commits
  * by the workflow. Two registry repositories cannot change atomically, so
  * the authority for "the current main pair" is one record in one
- * repository: the tag `<runtime image>:main-pair`, an image index of the
- * runtime manifest whose annotations name the commit
+ * repository: the tag `<runtime image>:main-pair`, a small image of its own
+ * (built from scratch with OCI media types; its one file repeats the record)
+ * whose manifest annotations name the commit
  * (`org.opencontainers.image.revision`) and both digests
- * (`io.github.fooku18.support-bot.<key>.digest`). One tag write replaces
- * it, so a reader sees the old pair or the new one. It moves forward only,
+ * (`io.github.fooku18.support-bot.<key>.digest`). It doesn't wrap the
+ * runtime manifest: the pair is pushed with Docker media types, and a Docker
+ * manifest list cannot carry annotations. One tag write replaces it, so a
+ * reader sees the old pair or the new one. It moves forward only,
  * to the newest qualified pair on `main`: walking origin/main's history
  * from its head down to this run's commit, the first commit that is the
  * record's or descends from it and has both `sha-` tags published (a newer
@@ -36,7 +39,9 @@
  * promotion. The job then fails and names the record and both tags.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
@@ -273,10 +278,10 @@ function readRecord(plan, home, run) {
   const ref = `${home.image}:${RECORD_TAG}`;
   const digest = tagDigest(ref, run);
   if (!digest) return null;
-  const index = JSON.parse(
+  const manifest = JSON.parse(
     ok(run, ['buildx', 'imagetools', 'inspect', `${home.image}@${digest}`, '--raw']),
   );
-  const annotations = index?.annotations ?? {};
+  const annotations = manifest?.annotations ?? {};
   const revision = annotations[REVISION_LABEL];
   if (typeof revision !== 'string' || !COMMIT_RE.test(revision))
     throw new Error(`${ref}: the ${REVISION_LABEL} annotation is not a commit`);
@@ -303,27 +308,45 @@ function retried(run, args, sleep) {
 }
 
 /**
- * Writes the record with one tag write: an image index of the runtime
- * manifest whose annotations name the commit and both digests.
+ * Writes the record with one tag write: a one-file image built from
+ * scratch, with OCI media types so its manifest can carry the annotations
+ * that name the commit and both digests. Not an index over the runtime
+ * manifest: that manifest has Docker media types (`docker push`), and
+ * buildx makes a Docker manifest list of it, which takes no annotations
+ * (some buildx versions refuse, others drop them).
  */
 function writeRecord(plan, home, target, run, sleep) {
-  const annotations = [
-    `${REVISION_LABEL}=${target.revision}`,
-    ...plan.map((item) => `${recordKey(item.key)}=${target.pair[item.key]}`),
-  ];
-  return retried(
-    run,
-    [
-      'buildx',
-      'imagetools',
-      'create',
-      ...annotations.flatMap((value) => ['--annotation', `index:${value}`]),
-      '-t',
-      `${home.image}:${RECORD_TAG}`,
-      `${home.image}@${target.pair[home.key]}`,
-    ],
-    sleep,
-  );
+  const values = {
+    [REVISION_LABEL]: target.revision,
+    ...Object.fromEntries(plan.map((item) => [recordKey(item.key), target.pair[item.key]])),
+  };
+  const context = mkdtempSync(path.join(os.tmpdir(), 'main-pair-'));
+  try {
+    // One small file rather than no layer at all: every registry accepts it.
+    writeFileSync(path.join(context, 'Dockerfile'), 'FROM scratch\nCOPY main-pair.json /\n');
+    writeFileSync(path.join(context, 'main-pair.json'), `${JSON.stringify(values, null, 2)}\n`);
+    return retried(
+      run,
+      [
+        'buildx',
+        'build',
+        '--platform',
+        'linux/amd64',
+        '--provenance=false',
+        '--sbom=false',
+        ...Object.entries(values).flatMap(([key, value]) => [
+          '--annotation',
+          `manifest:${key}=${value}`,
+        ]),
+        '--output',
+        `type=image,name=${home.image}:${RECORD_TAG},push=true,oci-mediatypes=true`,
+        context,
+      ],
+      sleep,
+    );
+  } finally {
+    rmSync(context, { recursive: true, force: true });
+  }
 }
 
 function moveTag(item, digest, run, sleep) {
