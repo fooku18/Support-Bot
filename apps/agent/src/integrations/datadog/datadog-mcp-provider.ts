@@ -10,6 +10,7 @@ import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
   DatadogMcpSession,
+  boundDatadogOutput,
   classifyDatadogError,
   datadogCatalogHash,
   datadogEndpoint,
@@ -226,20 +227,22 @@ export class DatadogMcpProvider {
       const reason = err instanceof DatadogArgumentError ? err.message : 'invalid arguments';
       return { status: 'not_run', output: reason, refused: reason };
     }
-    const indexes = DATADOG_LOG_QUERY_TOOLS.has(name) ? await this.logIndexes(bounds) : null;
+    const started = performance.now();
+    const indexes = DATADOG_LOG_QUERY_TOOLS.has(name) ? await this.logIndexes() : null;
     const retention = indexes ? checkDatadogLogRetention(validated, indexes, this.now()) : null;
     if (retention?.kind === 'expired') {
-      const output = `${name}: outside_retention: ${retention.detail}`;
+      const { output } = boundDatadogOutput(
+        `${name}: outside_retention: ${retention.detail}`,
+        bounds.maxOutputBytes,
+      );
       return { status: 'not_run', output, refused: 'outside_retention' };
     }
-    const prefix =
-      retention?.kind === 'partial'
-        ? `${retention.note}
-`
-        : '';
+    const note = retention?.kind === 'partial' ? retention.note + '\n' : '';
+    const prefix = Buffer.byteLength(note) <= bounds.maxOutputBytes / 4 ? note : '';
     const prefixBytes = Buffer.byteLength(prefix);
     const result = await this.session.callTool(name, validated, {
       ...bounds,
+      timeoutMs: Math.max(1_000, bounds.timeoutMs - Math.round(performance.now() - started)),
       maxOutputBytes: bounds.maxOutputBytes - prefixBytes,
     });
     // A rejected credential turns readiness stale at once (next /readyz re-probes).
@@ -252,10 +255,7 @@ export class DatadogMcpProvider {
     };
   }
 
-  private async logIndexes(bounds: {
-    timeoutMs: number;
-    signal?: AbortSignal;
-  }): Promise<DatadogLogIndexRetention[] | null> {
+  private async logIndexes(): Promise<DatadogLogIndexRetention[] | null> {
     if (!this.session || !this.catalog.tools.some((entry) => entry.name === DATADOG_LOG_INDEX_TOOL))
       return null;
     const cached = this.retention;
@@ -265,7 +265,7 @@ export class DatadogMcpProvider {
         (cached.indexes ? DATADOG_RETENTION_REFRESH_MS : DATADOG_RETENTION_RETRY_MS)
     )
       return cached.indexes;
-    this.retentionLoading ??= this.loadLogIndexes(this.session, bounds).finally(() => {
+    this.retentionLoading ??= this.loadLogIndexes(this.session).finally(() => {
       this.retentionLoading = null;
     });
     return this.retentionLoading;
@@ -273,22 +273,17 @@ export class DatadogMcpProvider {
 
   private async loadLogIndexes(
     session: DatadogMcpSession,
-    bounds: { timeoutMs: number; signal?: AbortSignal },
   ): Promise<DatadogLogIndexRetention[] | null> {
     const result = await session.callTool(
       DATADOG_LOG_INDEX_TOOL,
       { telemetry: { intent: 'Read log index retention before a log query' } },
-      {
-        timeoutMs: Math.min(bounds.timeoutMs, RETENTION_TIMEOUT_MS),
-        maxOutputBytes: 200_000,
-        signal: bounds.signal,
-      },
+      { timeoutMs: RETENTION_TIMEOUT_MS, maxOutputBytes: 200_000 },
     );
     const indexes =
       result.status === 'completed' && !result.truncated
         ? parseDatadogLogIndexes(result.output)
         : null;
-    if (indexes || !bounds.signal?.aborted) this.retention = { indexes, atMs: this.now() };
+    this.retention = { indexes, atMs: this.now() };
     return indexes;
   }
 }

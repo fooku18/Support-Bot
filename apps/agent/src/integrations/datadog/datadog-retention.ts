@@ -29,9 +29,9 @@ export function parseDatadogLogIndexes(text: string): DatadogLogIndexRetention[]
   } catch {
     return null;
   }
-  if (!Array.isArray(parsed)) return null;
+  if (!Array.isArray(parsed) || parsed.length > MAX_INDEXES) return null;
   const indexes: DatadogLogIndexRetention[] = [];
-  for (const entry of parsed.slice(0, MAX_INDEXES)) {
+  for (const entry of parsed) {
     const record = entry as { name?: unknown; num_retention_days?: unknown } | null;
     const name = record?.name;
     const days = record?.num_retention_days;
@@ -63,7 +63,7 @@ export function parseDatadogTime(value: unknown, now: number): number | null {
   }
   if (/^\d{9,13}$/.test(text)) return epochMs(Number(text));
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
-    const ms = Date.parse(text);
+    const ms = Date.parse(/T.*(?:Z|[+-]\d{2}:?\d{2})$|^[^T]*$/i.test(text) ? text : `${text}Z`);
     return Number.isNaN(ms) ? null : ms;
   }
   return null;

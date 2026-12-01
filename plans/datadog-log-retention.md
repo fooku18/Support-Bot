@@ -55,13 +55,20 @@ error text for windows older than its limit).
 
 ## Verification
 
-- Deterministic (branch on `ecc7fac`, Linux container): T0 typecheck, lint,
-  knip and format pass. T1: all workspaces pass except
-  `coding-config.test.ts` "explore with a read-only store", which fails the
-  same way on `main` `ecc7fac` (the container runs as root, which can write to
-  a read-only store). T2: 9 of 9 files pass. T3 `tools` with images built
-  from the branch: passed, 22 records. T4 and T5 do not apply (no stack,
-  settings, intake or delivery change).
+- Deterministic (branch rebased on `d6618d0`, after the review fixes, Linux
+  container): T0 typecheck, lint, knip and format pass. T1: all workspaces
+  pass except `coding-config.test.ts` "explore with a read-only store", which
+  fails the same way on `main` `ecc7fac` (the container runs as root, which
+  can write to a read-only store). T2: 9 of 9 files pass. T3 `tools` with
+  images built from the branch: passed, 22 records. T4 and T5 do not apply
+  (no stack, settings, intake or delivery change).
+- Review: one cleanup pass and one code review. Fixed: refusal as `not_run`
+  instead of a new adapter error category, the note's bytes reserved in the
+  output bound, the index lookup on its own timeout (not the first caller's
+  signal), the lookup time deducted from the query timeout, fail open above
+  200 indexes, times without an offset read as UTC. Not changed: the note
+  in front of the result would break JSON parsing of a JSON result, but
+  Datadog's log tools answer in XML-like text (checked 2026-12-01).
 - Real data: the parser and the check run on a real
   `list_datadog_log_indexes` answer (8 indexes, 3 to 30 days) and on the four
   log calls of the evaluation case: all four would have been answered
