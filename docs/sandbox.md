@@ -15,13 +15,17 @@ its status are in [the plan](../plans/k8s-coding-sandbox.md).
 ## The daemon
 
 The [sandbox image](#the-sandbox-image) runs the sandbox daemon under tini. It serves the agent an authenticated HTTP API on port 8080:
-checkout uploads and changes, tree digests, start-then-poll commands, port
-checks, screenshots and git dependencies, and it supervises `dockerd`. Every
+checkout uploads and changes, tree digests, a file API on the checkouts
+(stat, read, write, list, mkdir, move, remove, copy and grep, for the
+agent's remote workspace), start-then-poll commands, port checks,
+screenshots and videos kept in the media directory `/workspace/.media`, and
+git dependencies, and it supervises `dockerd`. Every
 request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
 The daemon listens only once `dockerd` is ready, so a `tcpSocket` readiness
 probe on 8080 means "ready for work".
 
-`GET /v1/health` answers `{protocol, version, revision}`. The agent refuses a
+`GET /v1/health` answers `{protocol, version, revision}` (protocol 2 since
+PR B2 added the file API, the media directory and videos). The agent refuses a
 daemon whose `protocol` differs from its own (the pod is deleted and both
 values are reported) and logs a different `revision`. The wire contract is
 [`apps/sandbox/src/protocol.ts`](../apps/sandbox/src/protocol.ts); the
@@ -29,8 +33,11 @@ endpoints, the workspace layout and the Docker supervisor are described in
 [the daemon's README](../apps/sandbox/README.md).
 
 No request is silent for 30 s or more: long work is start-then-poll, and long
-synchronous calls (an upload, a checkout's changes, a screenshot) stream NDJSON
-keep-alive lines.
+synchronous calls (an upload, a checkout's changes, a screenshot, a video, a
+file removal, copy or grep) stream NDJSON keep-alive lines. The file API
+never goes through a symbolic link to write, reads one only when it resolves
+inside the same checkout, and bounds every answer
+([README](../apps/sandbox/README.md#the-workspace), "File API").
 The agent's client gives up on a connection that stays silent for 30 s.
 
 ## The sandbox image

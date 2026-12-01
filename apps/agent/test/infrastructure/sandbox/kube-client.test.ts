@@ -190,7 +190,7 @@ describe('daemon client', () => {
 
   it('authenticates health and workspace with the bearer token', async () => {
     const good = new DaemonClient(daemon.url('k'), 'daemon-token');
-    expect(await good.health()).toEqual({ protocol: 1, version: '0.1.0', revision: 'rev-a' });
+    expect(await good.health()).toEqual({ protocol: 2, version: '0.1.0', revision: 'rev-a' });
     expect(await good.workspace()).toEqual(SETTLED);
     const bad = new DaemonClient(daemon.url('k'), 'other');
     await expect(bad.health()).rejects.toMatchObject({ status: 401 });

@@ -147,7 +147,7 @@ describe('the base level', () => {
       attempts: 1,
       readyMs: expect.any(Number),
       readyTimeoutSeconds: 300,
-      protocol: 1,
+      protocol: 2,
       nodeName: 'node-a',
     });
     expect(step(report, '2')).toMatchObject({

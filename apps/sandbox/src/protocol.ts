@@ -1,23 +1,28 @@
 /**
- * The sandbox daemon's wire contract (PR B1), shared by the daemon
- * (`apps/sandbox`) and its clients in the agent (providers, `sandbox-check`).
+ * The sandbox daemon's wire contract, shared by the daemon (`apps/sandbox`)
+ * and its clients in the agent (providers, `sandbox-check`, the remote
+ * workspace and the sandbox tools). Protocol 1 was PR B1; protocol 2 (PR B2)
+ * adds the file API on the checkouts (`/v1/files/…`), the media directory
+ * (`GET /v1/media/<name>`, the screenshot's `name`) and `POST /v1/video`.
+ * The agent and sandbox images are built from the same commit; the agent
+ * refuses a daemon with another protocol (the pod is deleted).
  *
  * Every request carries `Authorization: Bearer <SANDBOX_TOKEN>`, also
  * `GET /v1/health`; anything else is 401. Sidecar headers such as
  * `x-envoy-*` are ignored. No request is silent for 30 s or more: long work
  * is start-then-poll (`POST` returns an id at once, `GET` polls), and a
  * synchronous call that may take longer (a tree upload, a checkout's
- * changes, a git bundle, a screenshot, a Docker check) answers 200 at once
- * with an NDJSON body: `{}` keep-alive lines at most 15 s apart, then
- * exactly one final line, `{"result": …}` or `{"error": {"code",
- * "message"}}`. Errors of plain JSON endpoints are `{"error": {"code",
- * "message"}}` with a 4xx or 5xx status.
+ * changes, a git bundle, a screenshot, a video, a Docker check, a file
+ * removal, copy or grep) answers 200 at once with an NDJSON body: `{}`
+ * keep-alive lines at most 15 s apart, then exactly one final line,
+ * `{"result": …}` or `{"error": {"code", "message"}}`. Errors of plain JSON
+ * endpoints are `{"error": {"code", "message"}}` with a 4xx or 5xx status.
  */
 
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
 
 /** Integer the agent and the daemon must agree on; a mismatch deletes the pod. */
-export const SANDBOX_PROTOCOL = 1;
+export const SANDBOX_PROTOCOL = 2;
 /** The daemon listens here, only after dockerd is ready. */
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */

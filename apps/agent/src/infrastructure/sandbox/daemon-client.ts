@@ -1,13 +1,15 @@
 /**
- * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`):
- * health and the workspace report (the providers), and the tree upload,
- * processes, ports, screenshots and changes (`sandbox-check`, later B2's
- * tools). Every request carries the bearer token and goes over direct
+ * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
+ * protocol 2): health and the workspace report (the providers), the tree
+ * upload, processes, ports, screenshots and changes (`sandbox-check`), and
+ * the file API, videos and media (B2's remote workspace and tools). Every
+ * request carries the bearer token and goes over direct
  * `node:http(s)`, never the egress proxy: the daemon is a pod IP or, for the
  * static provider, a service name.
  *
- * No call can hang: plain JSON calls have a total bound; NDJSON calls (the
- * upload, the changes, the screenshot) and every other request end when the
+ * No call can hang: plain JSON and raw calls have a total bound; NDJSON
+ * calls (the upload, the changes, the screenshot, the video, a file removal,
+ * copy or grep) and every other request end when the
  * connection is silent for `IDLE_TIMEOUT_MS` (the daemon sends a keep-alive
  * line at least every 15 s); a command is start-then-poll and polled with
  * offsets.
@@ -23,18 +25,33 @@ import {
   validateWorkChanges,
 } from '../../../../tree-transfer/src/transfer.js';
 import {
+  FILE_MEDIA_TYPE,
+  FILE_MTIME_HEADER,
   SANDBOX_CHANGE_BOUNDS,
+  SANDBOX_FILE_MAX_BYTES,
   SANDBOX_TREE_POLICY,
   TREE_MEDIA_TYPE,
   type ChangesResponse,
+  type CopyRequest,
+  type FileInfo,
+  type GrepRequest,
+  type GrepResult,
   type HealthResponse,
+  type ListEntry,
+  type ListResult,
+  type MkdirRequest,
+  type MoveRequest,
   type PortStatus,
   type ProcessStatus,
+  type RemoveRequest,
   type ScreenshotRequest,
   type ScreenshotResult,
   type StartProcessRequest,
   type UploadResult,
+  type VideoRequest,
+  type VideoResult,
   type WorkspaceReport,
+  type WriteOptions,
 } from '../../../../sandbox/src/protocol.js';
 
 export type { ChangesResponse, HealthResponse, StartProcessRequest, UploadResult, WorkspaceReport };
@@ -45,7 +62,10 @@ const STATUS_TIMEOUT_MS = 10_000;
 const JSON_TIMEOUT_MS = 60_000;
 /** No request may be silent this long (the protocol's keep-alives come every 15 s). */
 const IDLE_TIMEOUT_MS = 30_000;
-/** A changes answer is at most 32 MiB of content, base64 in JSON. */
+/**
+ * A changes answer is at most 32 MiB of content, base64 in JSON; a file read
+ * at most 16 MiB, a media file 32 MiB, a screenshot's PNG 32 MiB in base64.
+ */
 const MAX_RESPONSE_BYTES = 64 * 1024 ** 2;
 const DEFAULT_POLL_MS = 1000;
 /**
@@ -74,6 +94,8 @@ interface RequestOptions {
   json?: unknown;
   /** A streamed body (the tree upload). */
   stream?: AsyncIterable<Uint8Array>;
+  /** Raw bytes (a file's content). */
+  raw?: Buffer;
   contentType?: string;
   /** Total bound; absent: only the idle bound. */
   timeoutMs?: number;
@@ -134,20 +156,29 @@ export class DaemonClient {
   private request(
     options: RequestOptions,
     onLine?: (line: unknown) => void,
-  ): Promise<{ status: number; text: string }> {
+  ): Promise<{ status: number; text: string; bytes: Buffer; headers: http.IncomingHttpHeaders }> {
     const base = this.endpoint.endsWith('/') ? this.endpoint : `${this.endpoint}/`;
     const url = new URL(options.path, base);
     const transport = url.protocol === 'https:' ? https : http;
     const signals = [options.signal, options.timeoutMs && AbortSignal.timeout(options.timeoutMs)];
     const signal = AbortSignal.any(signals.filter((s): s is AbortSignal => !!s));
-    const body = options.json === undefined ? undefined : Buffer.from(JSON.stringify(options.json));
+    const body =
+      options.raw ??
+      (options.json === undefined ? undefined : Buffer.from(JSON.stringify(options.json)));
     const headers: Record<string, string> = {
-      accept: 'application/json, application/x-ndjson',
+      accept: 'application/json, application/x-ndjson, application/octet-stream',
       authorization: `Bearer ${this.token}`,
     };
-    if (body) headers['content-type'] = 'application/json';
-    if (options.stream) headers['content-type'] = options.contentType ?? 'application/octet-stream';
-    return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    if (options.json !== undefined) headers['content-type'] = 'application/json';
+    if (options.stream || options.raw) {
+      headers['content-type'] = options.contentType ?? 'application/octet-stream';
+    }
+    return new Promise<{
+      status: number;
+      text: string;
+      bytes: Buffer;
+      headers: http.IncomingHttpHeaders;
+    }>((resolve, reject) => {
       const request = transport.request(
         url,
         { method: options.method, headers, agent: false, signal },
@@ -188,12 +219,15 @@ export class DaemonClient {
               newline = pending.indexOf('\n');
             }
           });
-          response.on('end', () =>
+          response.on('end', () => {
+            const bytes = Buffer.concat(chunks);
             resolve({
               status,
-              text: ndjson ? pending + decoder.end() : Buffer.concat(chunks).toString('utf8'),
-            }),
-          );
+              text: ndjson ? pending + decoder.end() : bytes.toString('utf8'),
+              bytes,
+              headers: response.headers,
+            });
+          });
           response.on('error', reject);
         },
       );
@@ -222,15 +256,20 @@ export class DaemonClient {
       if (status !== 200) throw new DaemonError(status, `sandbox daemon answered ${status}`);
       throw new DaemonError(status, 'sandbox daemon answered invalid JSON');
     }
-    if (status !== 200) {
-      const error = errorOf(parsed);
-      throw new DaemonError(
-        status,
-        `sandbox daemon answered ${status}${error ? ` ${error.code}: ${error.message}` : ''}`,
-        error?.code ?? null,
-      );
-    }
+    if (status !== 200) throw answerError(status, parsed);
     return parsed as T;
+  }
+
+  /** A call whose 200 answer is raw bytes (a file, a media file); errors are JSON. */
+  private async bytes(
+    options: RequestOptions,
+  ): Promise<{ bytes: Buffer; headers: http.IncomingHttpHeaders }> {
+    const { status, text, bytes, headers } = await this.request({
+      timeoutMs: JSON_TIMEOUT_MS,
+      ...options,
+    });
+    if (status === 200) return { bytes, headers };
+    throw answerError(status, parseOrNull(text));
   }
 
   /** An NDJSON call: `{}` keep-alives, then one `{"result"}` or `{"error"}` line. */
@@ -241,19 +280,7 @@ export class DaemonClient {
       else if (line !== null && typeof line === 'object' && Object.keys(line).length > 0)
         final = line;
     });
-    if (status !== 200) {
-      let error: { code: string; message: string } | null = null;
-      try {
-        error = errorOf(JSON.parse(text));
-      } catch {
-        // a non-JSON error body: the status says enough
-      }
-      throw new DaemonError(
-        status,
-        `sandbox daemon answered ${status}${error ? ` ${error.code}: ${error.message}` : ''}`,
-        error?.code ?? null,
-      );
-    }
+    if (status !== 200) throw answerError(status, parseOrNull(text));
     if (final === undefined)
       throw new DaemonError(status, 'sandbox daemon ended the stream without a result');
     const error = errorOf(final);
@@ -409,6 +436,7 @@ export class DaemonClient {
     }
   }
 
+  /** A screenshot; the PNG is answered and kept in the media directory as `name`. */
   screenshot(request: ScreenshotRequest, signal?: AbortSignal) {
     return this.ndjson<ScreenshotResult>({
       method: 'POST',
@@ -417,6 +445,155 @@ export class DaemonClient {
       signal,
     });
   }
+
+  /** Records a page as H.264 MP4 into the media directory (bounded length and size). */
+  video(request: VideoRequest, signal?: AbortSignal) {
+    return this.ndjson<VideoResult>({ method: 'POST', path: 'v1/video', json: request, signal });
+  }
+
+  /** One file of the media directory, by the name a screenshot or video answered. */
+  async media(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; contentType: string }> {
+    const { bytes, headers } = await this.bytes({
+      method: 'GET',
+      path: `v1/media/${encodeURIComponent(name)}`,
+      signal,
+    });
+    return { content: bytes, contentType: String(headers['content-type'] ?? '') };
+  }
+
+  // --- the file API (paths relative to /workspace; README "File API") -------
+
+  /** A file's or directory's `FileInfo`; a link is followed only inside its checkout. */
+  stat(filePath: string, signal?: AbortSignal) {
+    return this.json<FileInfo>({
+      method: 'GET',
+      path: fileQuery('stat', { path: filePath }),
+      signal,
+    });
+  }
+
+  /** A regular file's bytes (at most `SANDBOX_FILE_MAX_BYTES`) and its `mtimeMs`. */
+  async readFile(
+    filePath: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; mtimeMs: number }> {
+    const { bytes, headers } = await this.bytes({
+      method: 'GET',
+      path: fileQuery('content', { path: filePath }),
+      signal,
+    });
+    return { content: bytes, mtimeMs: Number(headers[FILE_MTIME_HEADER]) };
+  }
+
+  /**
+   * Writes a file atomically (overwrite and parents by default); answers its
+   * `FileInfo`. Content above `SANDBOX_FILE_MAX_BYTES` is refused here,
+   * before anything is sent.
+   */
+  writeFile(
+    filePath: string,
+    content: Buffer | Uint8Array | string,
+    options: WriteOptions = {},
+    signal?: AbortSignal,
+  ): Promise<FileInfo> {
+    const raw = typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content);
+    if (raw.length > SANDBOX_FILE_MAX_BYTES) {
+      return Promise.reject(
+        new DaemonError(
+          413,
+          `${filePath} has ${raw.length} bytes, more than ${SANDBOX_FILE_MAX_BYTES}`,
+          'too-large',
+        ),
+      );
+    }
+    const query: Record<string, string> = { path: filePath };
+    for (const key of ['overwrite', 'parents', 'append'] as const) {
+      if (options[key] !== undefined) query[key] = options[key] ? '1' : '0';
+    }
+    if (options.expectedMtimeMs !== undefined) {
+      query.expectedMtimeMs = String(Math.trunc(options.expectedMtimeMs));
+    }
+    return this.json<FileInfo>({
+      method: 'PUT',
+      path: fileQuery('content', query),
+      raw,
+      contentType: FILE_MEDIA_TYPE,
+      signal,
+    });
+  }
+
+  /** The entries below a directory (`depth` 1 is a readdir); `""` lists the checkouts. */
+  async listFiles(
+    filePath: string,
+    options: { depth?: number; hidden?: boolean; gitignores?: boolean; skip?: string[] } = {},
+    signal?: AbortSignal,
+  ): Promise<ListEntry[]> {
+    const query = new URLSearchParams({ path: filePath });
+    if (options.depth !== undefined) query.set('depth', String(options.depth));
+    if (options.hidden !== undefined) query.set('hidden', options.hidden ? '1' : '0');
+    if (options.gitignores !== undefined) query.set('gitignores', options.gitignores ? '1' : '0');
+    for (const name of options.skip ?? []) query.append('skip', name);
+    const result = await this.json<ListResult>({
+      method: 'GET',
+      path: `v1/files/list?${query.toString()}`,
+      signal,
+    });
+    return result.entries;
+  }
+
+  async mkdir(request: MkdirRequest, signal?: AbortSignal): Promise<void> {
+    await this.json<object>({ method: 'POST', path: 'v1/files/mkdir', json: request, signal });
+  }
+
+  async move(request: MoveRequest, signal?: AbortSignal): Promise<void> {
+    await this.json<object>({ method: 'POST', path: 'v1/files/move', json: request, signal });
+  }
+
+  /** Deletes a file or link, or a directory (NDJSON: a recursive removal may take long). */
+  async remove(request: RemoveRequest, signal?: AbortSignal): Promise<void> {
+    await this.ndjson<object>({ method: 'POST', path: 'v1/files/remove', json: request, signal });
+  }
+
+  /** Copies a file or, recursively, a directory (NDJSON). */
+  async copy(request: CopyRequest, signal?: AbortSignal): Promise<void> {
+    await this.ndjson<object>({ method: 'POST', path: 'v1/files/copy', json: request, signal });
+  }
+
+  /** A regular-expression search below a path, run by the daemon (NDJSON). */
+  grep(request: GrepRequest, signal?: AbortSignal) {
+    return this.ndjson<GrepResult>({
+      method: 'POST',
+      path: 'v1/files/grep',
+      json: request,
+      signal,
+    });
+  }
+}
+
+function fileQuery(endpoint: 'stat' | 'content', query: Record<string, string>): string {
+  return `v1/files/${endpoint}?${new URLSearchParams(query).toString()}`;
+}
+
+/** An error body; null when it isn't JSON (the status says enough then). */
+function parseOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** A non-200 answer as a `DaemonError` with the protocol's code. */
+function answerError(status: number, parsed: unknown): DaemonError {
+  const error = errorOf(parsed);
+  return new DaemonError(
+    status,
+    `sandbox daemon answered ${status}${error ? ` ${error.code}: ${error.message}` : ''}`,
+    error?.code ?? null,
+  );
 }
 
 /** The last at most `maxBytes` of `text` in UTF-8, starting at a whole character. */
