@@ -33,6 +33,7 @@ import { buildTaskKey, parseTaskKey, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
 import { createReplyDecider, withoutAttribution, type ThreadMessage } from './reply-decider.js';
 import { flattenMessageContent } from './generated/slack-message-content.js';
+import { isPlanConfirmation } from './generated/plan-confirmation.js';
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
@@ -486,6 +487,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                   decision.request.rootTs,
                   normalized,
                   installation,
+                  'reply',
                 ));
               if (decideReply && current.autoReplies && current.delivered && !control) {
                 const verdict = await decideReply(
@@ -579,6 +581,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     rootTs: string,
     event: MentionEvent,
     installation: Installation,
+    via: 'button' | 'reply',
   ) {
     const adapter = createNativeAgentAdapter({
       baseUrl,
@@ -588,7 +591,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     });
     const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
     try {
-      await adapter.resume({ ...who, toolCallId: current.question, answer });
+      await adapter.resume({ ...who, toolCallId: current.question, answer, via });
     } catch (error) {
       log.info(
         `question answer refused reason=${error instanceof NativeAgentRefusal ? error.code : error instanceof Error ? error.message : 'unknown'} run_id=${current.runId} message_ts=${event.ts}`,
@@ -598,6 +601,36 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
     void present(current, who.actor, { event, installation });
+    return true;
+  }
+
+  /**
+   * An explicit mention that confirms a plan (`@assistant Confirm plan`)
+   * while the requester's question is pending answers that question, as a
+   * thread reply without the mention would; anything else starts a request
+   * as before. False when no question of the requester waits.
+   */
+  async function confirmPendingPlan(
+    request: Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'],
+    command: string,
+    event: MentionEvent,
+    installation: Installation,
+  ): Promise<boolean> {
+    let current: ThreadState;
+    try {
+      current = (await transport('/agents/thread', request)) as ThreadState;
+    } catch {
+      return false;
+    }
+    if (!current.requester || !current.question) return false;
+    await answerQuestion(
+      { ...current, question: current.question },
+      command,
+      request.rootTs,
+      event,
+      installation,
+      'reply',
+    );
     return true;
   }
 
@@ -715,6 +748,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         rootTs,
         event,
         installation,
+        'button',
       ))
     ) {
       answering.delete(key);
@@ -781,6 +815,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             ...who,
             toolCallId: inspected.suspended.toolCallId,
             answer,
+            via: 'reply',
           });
         }
         void present(
@@ -788,6 +823,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           who.actor,
           /^continue/i.test(command) ? { event, installation } : undefined,
         );
+      } else if (
+        !newThread &&
+        isPlanConfirmation(command) &&
+        (await confirmPendingPlan(decision.request, command, event, installation))
+      ) {
+        return;
       } else {
         const accepted = (await adapter.mention(
           event,

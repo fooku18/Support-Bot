@@ -471,7 +471,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
     const resumes = () => calls.filter((c) => c.path === '/agents/resume');
     await reply('De');
     expect(resumes().map((c) => c.body)).toEqual([
-      { runId: 'synthetic-run', owner: 'owner', actor: 'U1', toolCallId: 'tool-1', answer: 'De' },
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U1',
+        toolCallId: 'tool-1',
+        answer: 'De',
+        via: 'reply',
+      },
     ]);
     expect(calls.filter((c) => c.path === '/v1/systemone')).toEqual([]);
     expect(calls.filter((c) => c.path === '/agents/followup')).toEqual([]);
@@ -492,6 +499,52 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await reply('CZ');
     expect(resumes()).toHaveLength(2);
     expect(postEphemeral).toHaveBeenCalledOnce();
+  });
+
+  it('answers a pending plan with an explicit mention that confirms it (as the reply arrives)', async () => {
+    const { send, calls, responses } = await setup();
+    const thread = (requester: boolean, question?: string) =>
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: 'synthetic-run',
+          owner: 'owner',
+          autoReplies: false,
+          delivered: false,
+          requester,
+          requesterId: 'U1',
+          question,
+        }),
+      );
+    const resumes = () => calls.filter((c) => c.path === '/agents/resume').map((c) => c.body);
+    const started = () => calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).length;
+    const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
+    thread(true, 'tool-plan');
+    // A test sender's message: the bot's mention first, its app's attribution on a second line.
+    await mention('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
+    expect(resumes()).toEqual([
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U1',
+        toolCallId: 'tool-plan',
+        // As the reply arrives: the bot's mention removed, the later line kept; the
+        // agent's rule reads the first line only (plan-confirmation.test.ts).
+        answer: 'Confirm plan\n*Sent using* <@A0SENDER>',
+        via: 'reply',
+      },
+    ]);
+    expect(started()).toBe(0);
+    // Anything else with a mention starts a request as before.
+    await mention('<@UBOT> Confirm plan, but use yarn');
+    expect(resumes()).toHaveLength(1);
+    expect(started()).toBe(1);
+    // No question waits (or not the requester's): a request as before.
+    thread(true);
+    await mention('<@UBOT> confirm plan');
+    thread(false, 'tool-plan');
+    await mention('<@UBOT> Confirm plan');
+    expect(resumes()).toHaveLength(1);
+    expect(started()).toBe(3);
   });
 
   it('stores a feedback click through admin and confirms it privately', async () => {
@@ -603,7 +656,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
       userId: 'U1',
     });
     expect(resumes().map((c) => c.body)).toEqual([
-      { runId: 'synthetic-run', owner: 'owner', actor: 'U1', toolCallId: 'tool-1', answer: 'PL' },
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U1',
+        toolCallId: 'tool-1',
+        answer: 'PL',
+        via: 'button',
+      },
     ]);
     expect(update).toHaveBeenCalledExactlyOnceWith({
       channel: 'C1',

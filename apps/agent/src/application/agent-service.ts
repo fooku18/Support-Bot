@@ -42,7 +42,9 @@ const FINAL_ANSWER_MS = 90_000;
 const INPUT_RECHECK_MS = 60_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
-type RunInput = { prompt: string; actionToken?: string } | { answer: string; toolCallId: string };
+type RunInput =
+  | { prompt: string; actionToken?: string }
+  | { answer: string; toolCallId: string; via?: 'button' | 'reply' };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 /** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
@@ -714,6 +716,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     owner: string,
     toolCallId: string,
     answer: string,
+    via?: 'button' | 'reply',
   ) {
     const r = await row(runId, actor, owner);
     if (
@@ -725,7 +728,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     )
       fail('invalid_resume');
     const current = await authorize(r, 'task.steer');
-    return launch(r, { answer, toolCallId }, await taskLock(r.task_key, current.admission.global));
+    return launch(
+      r,
+      { answer, toolCallId, ...(via === 'button' || via === 'reply' ? { via } : {}) },
+      await taskLock(r.task_key, current.admission.global),
+    );
   }
   async function result(runId: string, actor: string, owner: string) {
     const r = await row(runId, actor, owner);
@@ -849,8 +856,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');
       return accept(() => start(accepted, expectedOwner, anyParticipant));
     },
-    resume(runId: string, actor: string, owner: string, toolCallId: string, answer: string) {
-      return accept(() => resume(runId, actor, owner, toolCallId, answer));
+    /** `via`: how the answer came (a button or a thread reply), for the plan confirmation. */
+    resume(
+      runId: string,
+      actor: string,
+      owner: string,
+      toolCallId: string,
+      answer: string,
+      via?: 'button' | 'reply',
+    ) {
+      return accept(() => resume(runId, actor, owner, toolCallId, answer, via));
     },
     async close() {
       closing = true;

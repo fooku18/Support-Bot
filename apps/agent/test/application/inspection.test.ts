@@ -137,6 +137,25 @@ describe('inert durable inspection', () => {
     });
   });
 
+  it("projects propose_plan's plan question with its button choices (sandbox mode)", async () => {
+    const value = snapshot();
+    const step = value.context[executionStep] as { suspendPayload: Record<string, unknown> };
+    step.suspendPayload.toolName = 'propose_plan';
+    step.suspendPayload.toolCallSuspended = {
+      question: 'The plan.\n\nTo start, press *Confirm plan* or reply `Confirm plan`.',
+      options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
+    };
+    const { storage } = readonlyStorage({ [runId]: stored(value) });
+    expect((await readNativeRun(storage, runId)).suspended).toEqual({
+      toolCallId: question.toolCallId,
+      question: 'The plan.\n\nTo start, press *Confirm plan* or reply `Confirm plan`.',
+      options: ['Confirm plan', 'Change it'],
+    });
+    // Any other suspended tool is not a question.
+    step.suspendPayload.toolName = 'exec';
+    expect((await readNativeRun(storage, runId)).suspended).toBeUndefined();
+  });
+
   it.each(['running', 'pending', 'paused', 'success', 'failed', 'canceled', 'tripwire'] as const)(
     'keeps %s distinct from a suspended question despite a retained tool payload',
     async (status) => {
