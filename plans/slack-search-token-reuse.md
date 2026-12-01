@@ -33,6 +33,8 @@ their newest token, and measures how long Slack accepts one.
   longer strips a token Slack attaches to an unmentioned reply. Slack lists
   `message.channels` as carrying one only "when the app is mentioned", so
   this is expected to be rare; the agent's log line shows whether it happens.
+  The same applies to an unmentioned new message in a channel that answers
+  new threads, since both go through `unmentionedRequest`.
 - **In memory only.** `createActionTokenMemory` holds one entry per person and
   thread and drops entries older than 24 hours whenever it stores a new one,
   which bounds it by a day of mentions (YAGNI review: no size cap). A restart
@@ -44,7 +46,13 @@ their newest token, and measures how long Slack accepts one.
   the user to mention the bot again.
 - Log lines (never the token), per segment with a token:
   `native search token run_id= source=request|thread age_s=`; per
-  search: `native slack search run_id= token= age_s= outcome=ok|<category>`.
+  search: `native slack search run_id= token= age_s= outcome=` with
+  `completed`, `not_run`, `timed_out`, `runtime_error` or the error category.
+
+- Accepted after review: a typed answer to a question resumes the run without
+  forwarding its own token, so it uses the remembered one. After a rejection,
+  the rest of that run still offers search; each further search fails the same
+  way, and the model is told to ask for a new mention.
 
 ## Work
 
@@ -60,7 +68,7 @@ their newest token, and measures how long Slack accepts one.
 
 ## Verification
 
-- Deterministic, branch `feat/slack-search-token-reuse` at `302e76f` (on `main`
+- Deterministic, branch `feat/slack-search-token-reuse` after the review fixes (on `main`
   `d6618d0`), Windows 11 with T1 to T3 in a Linux container
   (`node:26.13.1-bookworm`):
   - T0: pass.
@@ -68,7 +76,9 @@ their newest token, and measures how long Slack accepts one.
     also fails on `main` in a root container.
   - T2: pass (170 tests).
   - T3 `application`: pass, 86 records, including
-    `follow-up-reuses-only-the-requester-action-token`.
+    `follow-up-reuses-only-the-requester-action-token` (the requester's
+    reply reuses the token; another participant's reply and another thread
+    get none).
   - T4 stub suite on the test instance: 7 of 8.
     `stub-cancel-control-stops-a-held-run` failed with
     `expected_answer_fact_missing`, as it has on `main` since 2026-11-27.
@@ -76,7 +86,8 @@ their newest token, and measures how long Slack accepts one.
     `answer_footer_model_mismatch` on every run: since #89 the harness
     expected the footer to start with `✅`, but Slack returns
     `:white_check_mark:`. Fixed in `302e76f`; the scenario then passed.
-- Live, test instance in gateway mode, images from `144b679`:
+- Live, test instance in gateway mode, images from `144b679` (before the
+  review cleanup, which changed no Slack or delivery path):
   - T5 `answer-continuity`: pass.
   - Reuse and the token lifetime: blocked locally. The harness sender's
     mentions carry no `action_token`; see the open items.

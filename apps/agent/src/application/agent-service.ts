@@ -126,9 +126,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { seen: false, request: prompt };
     }
   }
-  /** The newest action token of this requester in this thread: the request's
-   * own, or one an earlier message of theirs carried. Slack decides how long it
-   * stays valid; a rejection drops it. */
   const tokenOwner = (r: IdentityRow) => ({
     taskKey: r.task_key,
     userId: r.accepted.userId,

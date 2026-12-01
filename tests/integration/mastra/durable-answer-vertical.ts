@@ -1737,20 +1737,29 @@ try {
       await service.result(initial.runId, 'UOWNER', initial.owner);
       await adapter.deliver(wireArgs(initial));
       assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
-      const own = await service.followup(
-        { ...input, eventId: input.eventId + '-own', text: 'MORE', canonicalText: 'MORE' },
-        initial.owner,
-      );
+      const reply = (suffix: string, userId: string) => ({
+        ...input,
+        userId,
+        eventId: input.eventId + '-' + suffix,
+        messageTs: baseTs + '.1000' + (suffix === 'own' ? '56' : '57'),
+        text: 'MORE',
+        canonicalText: 'MORE',
+      });
+      const own = await service.followup(reply('own', 'UOWNER'), initial.owner);
       await service.result(own.runId, 'UOWNER', own.owner);
       await adapter.deliver(wireArgs(own));
       assert.equal(serviceRuns.at(-1)?.actionToken, 'synthetic-thread-token');
+      const participant = await service.followup(reply('participant', 'UOTHER'), own.owner, true);
+      await service.result(participant.runId, 'UOTHER', participant.owner);
+      await adapter.deliver({ ...wireArgs(participant), actor: 'UOTHER' });
+      assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
       const other = await service.start({
         ...makeInput('OTHER_THREAD', '1794740055.100055', 'token-other-thread'),
       });
       await service.result(other.runId, 'UOWNER', other.owner);
       await adapter.deliver(wireArgs(other));
       assert.equal(serviceRuns.at(-1)?.actionToken, undefined);
-      return { reusedInThread: true, otherThread: 'none' };
+      return { reusedInThread: true, otherParticipant: 'none', otherThread: 'none' };
     });
     // Ported from the retained admin-channel-disable and admin-revocation
     // live scenarios.

@@ -1,4 +1,3 @@
-/** The newest Slack `action_token` of each person in each thread, in memory only. */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 interface RememberedActionToken {

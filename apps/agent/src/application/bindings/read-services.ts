@@ -190,7 +190,10 @@ export function nativeReadServices(options: {
         cli.url,
         cli.token,
         signal,
-      );
+      ).catch((error: unknown) => {
+        if (operation === 'searchMessages') run?.searched('runtime_error');
+        throw error;
+      });
       if (operation === 'searchMessages') run?.searched(response.errorCategory ?? response.status);
       return reply(response);
     };

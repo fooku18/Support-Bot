@@ -69,8 +69,9 @@ public channels, with the asking user's permissions. It takes a query in
 Slack search syntax and returns up to 20 messages per page, at most 3 pages.
 
 Slack attaches an `action_token` to a mention of an app with the Agents &
-AI Apps feature, and the adapter forwards any token Slack attaches to a
-thread reply as well. The agent keeps the newest token of each person in
+AI Apps feature, and the adapter forwards any token Slack attaches to an
+unmentioned thread reply or, where the channel answers new threads, an
+unmentioned new message as well. The agent keeps the newest token of each person in
 each thread in process memory: it is never stored, logged or shown to the
 model, and the tool runtime redacts it from results. A later request of the
 same person in the same thread, such as an automatic reply without a

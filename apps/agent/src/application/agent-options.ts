@@ -12,8 +12,6 @@ import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/lon
 import type { StageLogger } from '../infrastructure/logger.js';
 
 type ServiceBinding = Parameters<typeof createReadServiceTools>[0];
-/** A run's Slack search permission: the requester's action token, and a
- * report of each search's outcome (`completed` or the error category). */
 export interface SearchRun {
   actionToken: string;
   searched(outcome: string): void;
