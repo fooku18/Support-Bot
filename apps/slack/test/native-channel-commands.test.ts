@@ -7,7 +7,8 @@ import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js
 import { FEEDBACK_ACTION, QUESTION_ACTION } from '../src/slackclient.js';
 import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
-import { isPlanConfirmation } from '../src/generated/plan-confirmation.js';
+// The agent's rule, to read what the adapter forwards as the agent will.
+import { isPlanConfirmation } from '../../agent/src/contracts/plan-confirmation.js';
 
 const receiver = vi.hoisted(() => ({ deps: undefined as ReceiverDeps | undefined }));
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, newThreads: false }));
@@ -534,7 +535,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).toHaveBeenCalledOnce();
   });
 
-  it('answers a pending plan with an explicit mention that confirms it (as the reply arrives)', async () => {
+  it("answers a pending plan with the requester's explicit mention, a confirmation or feedback, as typed", async () => {
     const { send, calls, responses } = await setup();
     const thread = (requester: boolean, question?: string) =>
       responses.set('/agents/thread', () =>
@@ -549,36 +550,40 @@ describe('native startup command routing at the Socket Mode call site', () => {
           ...(question ? { questionTool: 'propose_plan' } : {}),
         }),
       );
-    const resumes = () => calls.filter((c) => c.path === '/agents/resume').map((c) => c.body);
+    const resumes = () =>
+      calls.filter((c) => c.path === '/agents/resume').map((c) => c.body as { answer: string });
     const started = () => calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).length;
     const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
+    const answered = (answer: string) => ({
+      runId: 'synthetic-run',
+      owner: 'owner',
+      actor: 'U1',
+      toolCallId: 'tool-plan',
+      answer,
+      via: 'reply',
+    });
     thread(true, 'tool-plan');
     // A test sender's message: the bot's mention first, its app's attribution on a second line.
     await mention('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
-    expect(resumes()).toEqual([
-      {
-        runId: 'synthetic-run',
-        owner: 'owner',
-        actor: 'U1',
-        toolCallId: 'tool-plan',
-        // As typed: the leading mention and the later line kept; the agent's
-        // rule reads the first line only (plan-confirmation.test.ts).
-        answer: '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
-        via: 'reply',
-      },
-    ]);
-    expect(started()).toBe(0);
-    // Anything else with a mention starts a request as before.
+    // Anything else is feedback for the same tool (review B2-R2-06).
     await mention('<@UBOT> Confirm plan, but use yarn');
-    expect(resumes()).toHaveLength(1);
-    expect(started()).toBe(1);
+    await mention('<@UBOT> please use pnpm');
+    // As typed: the leading mention and the later line kept; the agent's
+    // rule reads the first line only (plan-confirmation.test.ts).
+    expect(resumes()).toEqual([
+      answered('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>'),
+      answered('<@UBOT> Confirm plan, but use yarn'),
+      answered('<@UBOT> please use pnpm'),
+    ]);
+    expect(resumes().map((r) => isPlanConfirmation(r.answer))).toEqual([true, false, false]);
+    expect(started()).toBe(0);
     // No question waits (or not the requester's): a request as before.
     thread(true);
     await mention('<@UBOT> confirm plan');
     thread(false, 'tool-plan');
     await mention('<@UBOT> Confirm plan');
-    expect(resumes()).toHaveLength(1);
-    expect(started()).toBe(3);
+    expect(resumes()).toHaveLength(3);
+    expect(started()).toBe(2);
   });
 
   it('starts a request for `@bot Confirm plan` while an ordinary ask_user question waits (off/answer mode)', async () => {
@@ -602,13 +607,17 @@ describe('native startup command routing at the Socket Mode call site', () => {
     const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
     thread('tool-ask');
     await mention('<@UBOT> Confirm plan');
+    await mention('<@UBOT> please use pnpm');
     thread();
     await mention('<@UBOT> Confirm plan');
+    await mention('<@UBOT> please use pnpm');
     expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
-    // The same request as with no question pending.
-    expect(started()).toHaveLength(2);
-    expect(started()[0]).toEqual(started()[1]);
+    // The same requests as with no question pending.
+    expect(started()).toHaveLength(4);
+    expect(started()[0]).toEqual(started()[2]);
+    expect(started()[1]).toEqual(started()[3]);
     expect(started()[0]).toMatchObject({ text: '<@UBOT> Confirm plan' });
+    expect(started()[1]).toMatchObject({ text: '<@UBOT> please use pnpm' });
   });
 
   it('stores a feedback click through admin and confirms it privately', async () => {
@@ -957,18 +966,24 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.postEphemeral).not.toHaveBeenCalled();
   });
 
-  it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line', async () => {
+  it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line, and the reply is feedback', async () => {
     const { post, resumes, started } = await planPending();
     await post('Confirm plan <@UBOT>');
-    expect(resumes()).toEqual([]);
-    expect(started()).toHaveLength(1);
+    expect(resumes()).toEqual([
+      expect.objectContaining({ toolCallId: 'tool-plan', answer: 'Confirm plan <@UBOT>' }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
   });
 
-  it('refuses a mention-only first line before `Confirm plan`: without its leading mention the first non-empty line is empty, and later lines are ignored', async () => {
+  it('refuses a mention-only first line before `Confirm plan`: without its leading mention the first non-empty line is empty, later lines are ignored, and the reply is feedback', async () => {
     const { post, resumes, started } = await planPending();
     await post('<@UBOT>\nConfirm plan');
-    expect(resumes()).toEqual([]);
-    expect(started()).toHaveLength(1);
+    expect(resumes()).toEqual([
+      expect.objectContaining({ toolCallId: 'tool-plan', answer: '<@UBOT>\nConfirm plan' }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
   });
 
   it('confirms `<@UBOT> Confirm plan` with a "Sent using" line, forwarding the reply as typed', async () => {
@@ -988,24 +1003,13 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
     const { post, resumes, started } = await planPending();
     await post(text);
-    if (/^(<@UBOT>\s*)?continue\s/i.test(text)) {
-      // A `continue` control answers the plan with the reply as typed.
-      expect(resumes()).toHaveLength(1);
-      expect(started()).toHaveLength(0);
-    } else if (text.includes('<@UBOT>')) {
-      // An explicit mention answers the plan only when it confirms it, and
-      // starts a request otherwise.
-      expect(resumes()).toHaveLength(confirms ? 1 : 0);
-      expect(started()).toHaveLength(confirms ? 0 : 1);
-    } else {
-      // A plain reply answers the plan either way; the agent decides.
-      expect(resumes()).toHaveLength(1);
-    }
-    for (const resumed of resumes()) {
-      // As typed; Slack's message flattening trims only the outer whitespace.
-      expect(resumed.answer).toBe(text.trim());
-      expect(isPlanConfirmation(resumed.answer)).toBe(confirms);
-    }
+    // A plain reply, an explicit mention and a `continue` control alike
+    // answer the plan, confirming or not, and start nothing; the agent decides.
+    expect(resumes()).toHaveLength(1);
+    expect(started()).toHaveLength(0);
+    // As typed; Slack's message flattening trims only the outer whitespace.
+    expect(resumes()[0]!.answer).toBe(text.trim());
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
   });
 });
 

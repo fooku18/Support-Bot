@@ -338,12 +338,13 @@ mutation and tells the model to call `propose_plan` and wait. A confirmation
 is a press of "Confirm plan", or a thread reply whose first non-empty line,
 without leading user mentions (`<@U…>`, `@assistant`) and surrounding
 whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
-…") are ignored. An explicit mention that says so (`@assistant Confirm plan`)
-answers the pending plan too. The adapter decides on, and forwards, a reply
-to the plan as typed, so `Confirm plan @assistant` (a trailing mention) does
-not confirm; like any other explicit mention it starts a request. While an
-ordinary `ask_user` question waits, `@assistant Confirm plan` starts a
-request as in the other modes. A `continue` control on a pending plan
+…") are ignored. While the plan waits, the requester's explicit mention
+answers it like a plain reply and starts no request: `@assistant Confirm
+plan` confirms, and `@assistant Confirm plan, but use yarn` or
+`@assistant please use pnpm` is feedback. The adapter forwards every reply
+to the plan as typed and the agent decides, so `Confirm plan @assistant` (a
+trailing mention) does not confirm. While an ordinary `ask_user` question
+waits, an explicit mention starts a request as in the other modes. A `continue` control on a pending plan
 forwards the reply as typed too, so `@assistant continue Confirm plan` is
 feedback, and answers as the participant who sent it, never in the
 requester's name. A confirmation must come from the requester the run's

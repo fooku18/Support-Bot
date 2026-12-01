@@ -1,5 +1,5 @@
 {
-  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) and the Slack adapter's explicit-mention and plain-reply routes (apps/slack/test/native-channel-commands.test.ts) must agree on every case. Rule (2026-12-01): the first non-empty line, without leading user mentions and surrounding whitespace, equals 'Confirm plan', case-insensitive; later lines are ignored.",
+  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) decides every case; the Slack adapter's plain-reply, explicit-mention and continue routes (apps/slack/test/native-channel-commands.test.ts) forward every case as typed to the pending plan. Rule (2026-12-01): the first non-empty line, without leading user mentions and surrounding whitespace, equals 'Confirm plan', case-insensitive; later lines are ignored.",
   "cases": [
     { "text": "Confirm plan", "confirms": true, "why": "the exact phrase" },
     { "text": "  confirm PLAN  ", "confirms": true, "why": "any case, surrounding spaces" },
@@ -73,6 +73,12 @@
     },
     { "text": "confirm plan please", "confirms": false, "why": "a near miss" },
     { "text": "<@UBOT> ok", "confirms": false, "why": "a near miss" },
+    {
+      "text": "<@UBOT> please use pnpm",
+      "confirms": false,
+      "why": "feedback with a leading bot mention"
+    },
+    { "text": "please use pnpm", "confirms": false, "why": "feedback as a plain reply" },
     {
       "text": "<!here> Confirm plan",
       "confirms": false,

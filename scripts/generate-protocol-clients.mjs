@@ -345,11 +345,6 @@ async function main() {
       '/** GENERATED from apps/agent/src/contracts/slack-messages.ts; run npm run generate:protocol. */\n' +
         readFileSync(path.join(REPO_ROOT, 'apps/agent/src/contracts/slack-messages.ts'), 'utf8'),
     ],
-    [
-      'apps/slack/src/generated/plan-confirmation.ts',
-      '/** GENERATED from apps/agent/src/contracts/plan-confirmation.ts; run npm run generate:protocol. */\n' +
-        readFileSync(path.join(REPO_ROOT, 'apps/agent/src/contracts/plan-confirmation.ts'), 'utf8'),
-    ],
     ...['apps/admin', 'apps/slack'].map((pkg) => [
       `${pkg}/src/generated/channel-commands.ts`,
       commandMirror,

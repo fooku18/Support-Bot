@@ -38,7 +38,6 @@ import {
   type ThreadMessage,
 } from './reply-decider.js';
 import { flattenMessageContent } from './generated/slack-message-content.js';
-import { isPlanConfirmation } from './generated/plan-confirmation.js';
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
@@ -638,13 +637,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   }
 
   /**
-   * An explicit mention that confirms a plan (`@assistant Confirm plan`)
-   * while the requester's plan question is pending answers that question, as
-   * a thread reply without the mention would; anything else, including the
-   * same mention while an `ask_user` question waits, starts a request as
-   * before. False when no plan question of the requester waits.
+   * The requester's explicit mention in a thread whose plan question is
+   * pending answers that question, as a thread reply without the mention
+   * would: the agent confirms the plan only if the reply as typed passes the
+   * rule, and takes anything else as feedback, so the model revises the plan.
+   * False (a request as before) when no plan question of the requester
+   * waits, including while an `ask_user` question waits.
    */
-  async function confirmPendingPlan(
+  async function answerPendingPlan(
     request: Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'],
     answer: string,
     event: MentionEvent,
@@ -827,9 +827,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const command = controlText(decision.request)
       .replace(new RegExp(`<@${installation.identity.botUserId}>`, 'g'), '')
       .trim();
-    // The plan confirmation decides on, and forwards, the reply as typed: the
-    // rule removes only leading mentions, and `command` drops the bot's
-    // mention anywhere (`Confirm plan <@bot>` must not confirm).
+    // A plan question is answered with the reply as typed: the agent's rule
+    // removes only leading mentions, and `command` drops the bot's mention
+    // anywhere (`Confirm plan <@bot>` must not confirm).
     const reply = replyText(decision.request);
     try {
       if (!newThread && REQUEST_CONTROL.test(command)) {
@@ -872,8 +872,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         );
       } else if (
         !newThread &&
-        isPlanConfirmation(reply) &&
-        (await confirmPendingPlan(decision.request, reply, event, installation))
+        // Only a reply in a thread can answer its question.
+        decision.request.messageTs !== decision.request.rootTs &&
+        command &&
+        !event.files?.length &&
+        (await answerPendingPlan(decision.request, reply, event, installation))
       ) {
         return;
       } else {
