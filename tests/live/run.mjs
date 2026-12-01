@@ -42,7 +42,7 @@ export const TOOL_KINDS = [
   'webFetch',
 ];
 /** Coding modes a scenario can require; the test instance rests in `off`. */
-export const CODING_SCENARIO_MODES = ['explore'];
+export const CODING_SCENARIO_MODES = ['explore', 'sandbox'];
 export class LiveError extends Error {
   constructor(code, blocked = false) {
     super(code);
@@ -287,6 +287,7 @@ export function validateScenario(value) {
         'messageAttachments',
         'discovery',
         'explore',
+        'sandbox',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
@@ -294,6 +295,7 @@ export function validateScenario(value) {
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
+      (step.sandbox !== undefined && (step.sandbox !== true || value.coding !== 'sandbox')) ||
       !validPrompt(step.prompt) ||
       // A held or refused step has no answer of its own; it may only name what
       // must never appear.
@@ -348,7 +350,14 @@ export function validateScenario(value) {
     // search, fetch or question.
     if (
       value.mode === 'tools' &&
-      !(step.webSearch || step.webFetch || step.question || step.discovery || step.explore)
+      !(
+        step.webSearch ||
+        step.webFetch ||
+        step.question ||
+        step.discovery ||
+        step.explore ||
+        step.sandbox
+      )
     )
       fail('tool_step_evidence_required');
   }
@@ -1176,6 +1185,31 @@ export function nativeRead(d, operation, body, execute = compose) {
     );
   }
 }
+/**
+ * Empties the test instance's static sandbox (`sandbox-reset.mjs` in the
+ * agent's container, which holds the daemon's token): every process, every
+ * container but the sentinel, unused volumes and networks, every checkout.
+ * Only the counts leave the container. A failure is BLOCKED.
+ */
+export function sandboxReset(d, execute = compose) {
+  let result;
+  try {
+    const out = execute(d, [
+      'exec',
+      '-T',
+      'native-answer',
+      'node',
+      '/app/apps/agent/dist/native/sandbox-reset.mjs',
+    ]);
+    result = JSON.parse(String(out).trim().split('\n').at(-1));
+  } catch {
+    fail('sandbox_reset_failed');
+  }
+  const counts = ['processes', 'containers', 'checkouts'];
+  if (result?.reset !== true || !counts.every((k) => Number.isSafeInteger(result[k])))
+    fail('sandbox_reset_failed');
+  return Object.fromEntries(counts.map((k) => [k, result[k]]));
+}
 /** The agent's cost ledger posts request rows every few seconds. Reads the
  * count until two reads a flush interval apart agree. */
 export async function settledRequestCount(read, delay, attempts = 8) {
@@ -1214,6 +1248,25 @@ export function assertExplore(inspection) {
   if (!tools.has('clone_repository')) throw new LiveError('explore_clone_missing');
   if (!tools.has('mastra_workspace_read_file')) throw new LiveError('explore_read_missing');
   return { clones: calls.filter((c) => c.tool === 'clone_repository').length, calls: calls.length };
+}
+
+/**
+ * A `sandbox` step's run ran a command in the sandbox: its recorded tool
+ * calls hold an `exec` or a `verify`, never the wording. In explore mode
+ * neither tool exists, so the step fails there.
+ */
+export function assertSandbox(inspection) {
+  const calls = inspection.coding;
+  const valid = (c) => typeof c?.tool === 'string' && /^[a-f0-9]{64}$/.test(c.id ?? '');
+  if (!Array.isArray(calls) || !calls.every(valid))
+    throw new LiveError('sandbox_tool_evidence_missing');
+  const commands = calls.filter((c) => c.tool === 'exec' || c.tool === 'verify');
+  if (!commands.length) throw new LiveError('sandbox_command_missing');
+  return {
+    commands: commands.length,
+    tools: [...new Set(calls.map((c) => c.tool))].sort(),
+    calls: calls.length,
+  };
 }
 
 export function assertWebFetch(inspection, step) {
@@ -1841,6 +1894,7 @@ export async function runScenario({
               : undefined;
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
           const explore = value.explore ? assertExplore(current) : undefined;
+          const sandbox = value.sandbox ? assertSandbox(current) : undefined;
           const expected = withChannel(value);
           const answer = assertAnswer(
             await threadMessages(slack, channel, rootTs),
@@ -1891,6 +1945,7 @@ export async function runScenario({
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
             ...(explore ? { explore } : {}),
+            ...(sandbox ? { sandbox } : {}),
           });
           save();
           return rootTs;
@@ -2058,7 +2113,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       fail('model_stub_running_in_gateway_mode');
     report.images = imageIds(services);
     // The agent's effective coding mode, read in its container, must be the
-    // scenario's: explore for a coding scenario, off for every other one.
+    // scenario's: its `coding` mode for a coding scenario, off for every other one.
     report.codingMode = (deps.nativeRead ?? nativeRead)(d, 'coding', {})?.mode;
     if (report.codingMode !== (scenario.coding ?? 'off'))
       fail(scenario.coding ? 'coding_mode_required' : 'coding_mode_off_required');
@@ -2123,6 +2178,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
         fail('retained_report_scope_mismatch');
       report.resumedFrom = path.resolve(values['resume-report']);
       report.attempts = prior.attempts;
+    }
+    // A sandbox scenario starts on an empty static sandbox (handover: reset
+    // between scenarios); a resumed report continues on the sandbox it left.
+    if (scenario.coding === 'sandbox' && !values['resume-report']) {
+      report.sandboxReset = (deps.sandboxReset ?? sandboxReset)(d);
+      save();
     }
     report.before = before;
     save();

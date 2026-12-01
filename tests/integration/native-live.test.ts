@@ -8,6 +8,8 @@ import {
   assertWebSearch,
   assertWebFetch,
   assertExplore,
+  assertSandbox,
+  sandboxReset,
   inCodingMode,
   inModelMode,
   holdEnvironment,
@@ -2919,6 +2921,78 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it('empties the static sandbox before a sandbox scenario, only then, and blocks when it fails', async () => {
+    const s = stackFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sandboxScenario = `${s.root}/repo/tests/live/scenarios/sandbox.json`;
+    fs.writeFileSync(
+      sandboxScenario,
+      JSON.stringify({
+        name: 'sandbox flow',
+        covers: ['synthetic sandbox flow'],
+        budget: { turns: 1, modelRequests: 6 },
+        mode: 'tools',
+        coding: 'sandbox',
+        requires: ['gitlab'],
+        steps: [{ prompt: 'change and run', contains: ['ran'], sandbox: true }],
+      }),
+    );
+    const order: string[] = [];
+    let coding = 'sandbox';
+    let resetFails = false;
+    const deps = {
+      ...s.deps,
+      services: () =>
+        ['native-answer', 'native-postgres', 'adapter', 'sandbox', 'sandbox-egress'].map(
+          (service) => ({ service, running: true, image: 'sha256:same' }),
+        ),
+      nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+        op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+      sandboxReset: () => {
+        order.push('reset');
+        if (resetFails) throw new LiveError('sandbox_reset_failed', true);
+        return { processes: 2, containers: 1, checkouts: 1 };
+      },
+      runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
+        order.push('steps');
+        report.attempts.push({ runId: 'r1' });
+      },
+    };
+    const values = { run: true, 'gateway-ready': true };
+    type Ran = { code: number; report: { reason?: string; sandboxReset?: unknown } };
+    try {
+      const ran = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(order, JSON.stringify(ran.report)).toEqual(['reset', 'steps']);
+      expect(ran.report.sandboxReset).toEqual({ processes: 2, containers: 1, checkouts: 1 });
+      // A failed reset blocks before any step.
+      order.length = 0;
+      resetFails = true;
+      const blocked = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(blocked.code).toBe(2);
+      expect(blocked.report.reason).toBe('sandbox_reset_failed');
+      expect(order).toEqual(['reset']);
+      // An instance in explore mode blocks the scenario before the reset.
+      order.length = 0;
+      coding = 'explore';
+      const wrongMode = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(wrongMode.report.reason).toBe('coding_mode_required');
+      expect(order).toEqual([]);
+      // Every other scenario never resets the sandbox.
+      coding = 'off';
+      const plain = `${s.root}/repo/tests/live/scenarios/gateway.json`;
+      await s.withDocker(() => runOne({ root: s.root, file: plain, values, deps }));
+      expect(order).toEqual(['steps']);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('releases the lock when the scenario report cannot be written (D-01)', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -3225,6 +3299,143 @@ describe('step correlation and the idle wait', () => {
     expect(first.idleWaitMs).toBe(IDLE_WAIT_MS);
     expect(first.before).toMatchObject({ idle: false, admitted: 1 });
     expect(waits.filter((ms) => ms === 5000)).toHaveLength((IDLE_WAIT_MS / 5000) * 2);
+  });
+});
+
+describe('sandbox scenarios', () => {
+  const scenario = () =>
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-sandbox.json', 'utf8'));
+  const id = (n: number) => String(n).repeat(64);
+
+  it('validates the shipped sandbox scenario: plan question, a plain "Confirm plan" reply, a sandbox step', () => {
+    const value = scenario();
+    expect(validateScenario(value)).toEqual(value);
+    expect(value.coding).toBe('sandbox');
+    expect(value.steps[0]).toMatchObject({ question: true });
+    // The confirmation is a thread reply whose first line is `Confirm plan`.
+    expect(value.steps[1]).toMatchObject({
+      prompt: 'Confirm plan',
+      mention: false,
+      resume: true,
+      sandbox: true,
+    });
+    expect(neededTools(value)).toEqual(['gitlab']);
+    // A sandbox step belongs to a sandbox scenario, with GitLab and real tools.
+    for (const change of [
+      { coding: 'explore' },
+      { coding: 'sandbox', mode: 'answer', isolation: true },
+      { coding: 'sandbox', requires: [] },
+      { coding: 'sandbox', model: 'stub' },
+    ])
+      expect(() => validateScenario({ ...scenario(), ...change })).toThrow();
+    const plain = scenario();
+    delete plain.coding;
+    expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
+    const notTrue = scenario();
+    notTrue.steps[1].sandbox = 'yes';
+    expect(() => validateScenario(notTrue)).toThrow('invalid_native_scenario');
+    // The fixtures it uses resolve from .env.e2e.
+    const resolved = resolveScenarioFixtures(value, {
+      E2E_GITLAB_PROJECT: 'group/project',
+      E2E_GITLAB_TARGET_BRANCH: 'main',
+    });
+    expect(JSON.stringify(resolved)).not.toContain('{{');
+  });
+
+  it('accepts a run only with a recorded exec or verify, never from the wording', () => {
+    expect(
+      assertSandbox({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_write_file', id: id(2) },
+          { tool: 'exec', id: id(3) },
+        ],
+      }),
+    ).toEqual({
+      commands: 1,
+      tools: ['clone_repository', 'exec', 'mastra_workspace_write_file'],
+      calls: 3,
+    });
+    expect(assertSandbox({ coding: [{ tool: 'verify', id: id(4) }] }).commands).toBe(1);
+    // CODING_MODE=explore: a clone and a read are all a run can record; the step fails.
+    expect(() =>
+      assertSandbox({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_read_file', id: id(2) },
+        ],
+      }),
+    ).toThrow('sandbox_command_missing');
+    // A plan run that only proposed: nothing ran in the sandbox.
+    expect(() => assertSandbox({ coding: [{ tool: 'clone_repository', id: id(1) }] })).toThrow(
+      'sandbox_command_missing',
+    );
+    expect(() => assertSandbox({ coding: [] })).toThrow('sandbox_command_missing');
+    expect(() => assertSandbox({})).toThrow('sandbox_tool_evidence_missing');
+    expect(() => assertSandbox({ coding: [{ tool: 'exec', id: 'x' }] })).toThrow(
+      'sandbox_tool_evidence_missing',
+    );
+  });
+
+  it('resets the static sandbox in the agent container and keeps only the counts', () => {
+    const d = { project: 'p' };
+    const calls: string[][] = [];
+    const ok = (out: string) => (_: unknown, args: string[]) => {
+      calls.push(args);
+      return out;
+    };
+    expect(
+      sandboxReset(
+        d,
+        ok('progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3}\n'),
+      ),
+    ).toEqual({ processes: 1, containers: 2, checkouts: 3 });
+    expect(calls[0]).toEqual([
+      'exec',
+      '-T',
+      'native-answer',
+      'node',
+      '/app/apps/agent/dist/native/sandbox-reset.mjs',
+    ]);
+    for (const out of ['', 'not json', '{"reset":false}', '{"reset":true,"processes":"1"}'])
+      expect(() => sandboxReset(d, ok(out))).toThrow('sandbox_reset_failed');
+    expect(() =>
+      sandboxReset(d, () => {
+        throw new Error('Docker operation failed');
+      }),
+    ).toThrow('sandbox_reset_failed');
+  });
+
+  it('switches to sandbox mode for the scenario and always restores off', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'sandbox-mode-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      const calls: string[] = [];
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: true };
+      };
+      let state: Record<string, unknown> | undefined;
+      expect(
+        await inCodingMode(
+          {
+            root: dir,
+            needed: 'sandbox',
+            values: { 'switch-mode': true },
+            deps: {
+              testStack,
+              composeProject: `native-sandbox-${path.basename(dir).toLowerCase()}`,
+            },
+            record: (s: never) => (state = s),
+          },
+          async () => 0,
+        ),
+      ).toBe(0);
+      expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'sandbox', switched: true, restored: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
