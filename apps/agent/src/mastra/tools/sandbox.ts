@@ -73,7 +73,11 @@ import { parseProjectRef } from '../../integrations/gitlab/gitlab-operations.js'
 import { hintProjectPaths } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
-import { SandboxSession } from '../../infrastructure/sandbox/session.js';
+import {
+  CONTENT_STORE_SIGNATURE_SPAN,
+  hasContentStoreSignature,
+  SandboxSession,
+} from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import { BoundedFilesystem } from './coding.js';
@@ -109,8 +113,6 @@ const READ_TOOLS = new Set<string>([
 export const PLAN_MAX_CHARS = 2500;
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
-/** Output kept per background process for the content-store scan. */
-const PROCESS_SCAN_CHARS = 64 * 1024;
 /** A screenshot larger than this is stored but not shown to the model. */
 const SCREENSHOT_MODEL_MAX_BYTES = 4 * 1024 ** 2;
 /** The YAML of the Compose override shown to the model. */
@@ -408,7 +410,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   // ---- processes and ports ----------------------------------------------------
   const processes = new Map<
     string,
-    { project: string; offset: number; scan: string; scanned?: boolean }
+    {
+      project: string;
+      offset: number;
+      /** The end of the output read so far: a signature may span two pages. */
+      carry: string;
+      /** The process's output so far showed the content-store signature. */
+      signature: boolean;
+      /** Its failure was reported to the session (once per process). */
+      reported?: boolean;
+    }
   >();
   /** Ports something outside a Compose stack holds (a dev server), for `compose_up`. */
   const heldPorts = new Map<number, string>();
@@ -417,20 +428,41 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   const recordFor = (s: SandboxSession, project: unknown) => s.checkouts.resolve(project);
 
+  /**
+   * A background process's new output: one page while it runs; once it has
+   * ended, every page up to the end (the daemon answers in bounded pages),
+   * so the content-store scan has seen all of a failed process's output
+   * before it decides. The scan runs page by page, so nothing is missed
+   * that scrolled out of what the model is shown.
+   */
   const pollProcess = async (s: SandboxSession, id: string) => {
-    const known = processes.get(id) ?? { project: 'unknown', offset: 0, scan: '' };
-    const status = await s.daemon((client, signal) =>
-      client.processStatus(id, known.offset, signal),
-    );
-    known.offset = status.nextOffset;
-    known.scan = (known.scan + status.output).slice(-PROCESS_SCAN_CHARS);
+    const known = processes.get(id) ?? {
+      project: 'unknown',
+      offset: 0,
+      carry: '',
+      signature: false,
+    };
     processes.set(id, known);
-    // A failed process's output is scanned once, when its end is first seen.
-    if (!status.running && status.exitCode !== 0 && !known.scanned) {
-      known.scanned = true;
-      s.reportFailedCommand(known.scan);
+    let output = '';
+    let truncated = false;
+    for (;;) {
+      const status = await s.daemon((client, signal) =>
+        client.processStatus(id, known.offset, signal),
+      );
+      known.offset = status.nextOffset;
+      const window = known.carry + status.output;
+      known.signature ||= hasContentStoreSignature(window);
+      known.carry = window.slice(-CONTENT_STORE_SIGNATURE_SPAN);
+      output += status.output;
+      truncated ||= status.outputTruncated;
+      if (status.running || status.output.length === 0) {
+        if (!status.running && status.exitCode !== 0 && known.signature && !known.reported) {
+          known.reported = true;
+          s.reportContentStoreSignature();
+        }
+        return { ...status, output, outputTruncated: truncated };
+      }
     }
-    return status;
   };
 
   const syncNote = async (s: SandboxSession) => {
@@ -704,7 +736,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               signal,
             ),
           );
-          processes.set(id, { project: record.project, offset: 0, scan: '' });
+          processes.set(id, { project: record.project, offset: 0, carry: '', signature: false });
           return `Started process ${id} in ${record.slug}/${cwd}. Read its output with process_logs, wait for its port with wait_for_port, end it with stop_process.`;
         }),
     }),

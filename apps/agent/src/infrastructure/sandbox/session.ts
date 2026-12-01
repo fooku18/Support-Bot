@@ -162,6 +162,14 @@ function startNotices(handle: SandboxHandle, lost: string | null): string[] {
 const CONTENT_STORE_SIGNATURE =
   /content digest .{1,300}? not found|parent snapshot .{1,300}? not found|failed to get reader from content store/i;
 
+/** Whether a failing command's own output shows decision 89's content-store signature. */
+export function hasContentStoreSignature(output: string): boolean {
+  return CONTENT_STORE_SIGNATURE.test(output);
+}
+
+/** At least the longest signature match: what a scan of paged output carries into the next page. */
+export const CONTENT_STORE_SIGNATURE_SPAN = 400;
+
 /** Check reasons a data-root reset repairs; a full volume or a broken mount it does not. */
 const RESETTABLE = /^(?:store-suspect|image:\S+)$/;
 
@@ -288,7 +296,11 @@ export class SandboxSession {
    * reported.
    */
   reportFailedCommand(output: string): void {
-    if (!CONTENT_STORE_SIGNATURE.test(output)) return;
+    if (hasContentStoreSignature(output)) this.reportContentStoreSignature();
+  }
+
+  /** A failed command's own output showed the signature (scanned by the caller, e.g. page by page). */
+  reportContentStoreSignature(): void {
     if (this.dockerResetDone) {
       this.notices.push(
         "The failed command's output again shows a broken Docker content store, but Docker's store was already reset in this run (at most once per run). Report the failure instead of resetting again.",

@@ -838,4 +838,25 @@ describe('a broken Docker store (decision 89)', () => {
     await t.text('exec', { command: 'true' });
     expect(resets(t)).toBe(1);
   });
+
+  it('drains a failed background process: the signature on its second terminal page counts', async () => {
+    const t = await confirmedRun();
+    // More than one page (256 KiB) of output before the diagnostic.
+    const id = /Started process (\S+) /.exec(
+      await t.text('start_process', {
+        command: `head -c 300000 /dev/zero | tr '\\0' x; echo; echo '${SIGNATURE}'; exit 3`,
+      }),
+    )?.[1];
+    expect(id).toBeTruthy();
+    // It has ended before its first process_logs: every page is a terminal one.
+    for (let i = 0; i < 200 && (await t.client().processStatus(id!, 0)).running; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    const logs = await t.text('process_logs', { id });
+    expect(logs).toMatch(/exited with code 3/);
+    await t.text('exec', { command: 'true' });
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    // The model got the drained end too.
+    expect(logs).toContain(SIGNATURE);
+  });
 });
