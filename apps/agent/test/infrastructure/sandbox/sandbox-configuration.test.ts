@@ -160,8 +160,24 @@ it('configures the static provider with its endpoint and token (also from a file
   ).toThrow('SANDBOX_STATIC_URL');
 });
 
-it('leaves startup refusing CODING_MODE=sandbox (B2 enables it)', () => {
-  expect(() => codingConfiguration({ ...env, CODING_MODE: 'sandbox' })).toThrow(
-    'CODING_MODE=sandbox is not available in this release',
-  );
+it('is part of the coding configuration in sandbox mode, and ignored otherwise', () => {
+  const store = path.join(dir, 'store');
+  fs.mkdirSync(store);
+  const coding = { CODING_MODE: 'sandbox', NATIVE_CODING_STORE: store, SANDBOX_NAMESPACE: 'ns' };
+  expect(codingConfiguration({ ...env, ...coding }, { cli: true })).toMatchObject({
+    mode: 'sandbox',
+    storageDir: store,
+    workspaceTtlDays: 7,
+    sandbox: { provider: 'kubernetes-pods', owner: 'instance-a', namespace: 'ns' },
+  });
+  // Offline without SANDBOX_NAMESPACE the pod's own namespace stays unresolved.
+  expect(
+    codingConfiguration({ ...env, ...coding, SANDBOX_NAMESPACE: '' }, { cli: true, offline: true }),
+  ).toMatchObject({ mode: 'sandbox', sandbox: { namespace: '' } });
+  expect(
+    codingConfiguration(
+      { ...env, CODING_MODE: 'explore', NATIVE_CODING_STORE: store },
+      { cli: true },
+    ),
+  ).toEqual({ mode: 'explore', storageDir: store, workspaceTtlDays: 7 });
 });

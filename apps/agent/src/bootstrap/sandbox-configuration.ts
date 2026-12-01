@@ -1,8 +1,7 @@
 /**
- * The `SANDBOX_*` settings (handover section 8, "Sandbox settings"). Startup
- * still refuses `CODING_MODE=sandbox` until B2; these rules serve
- * `admin-cli sandbox-check`, which works without `CODING_MODE`, and B2's
- * startup. Like every configuration rule they need no network; the template
+ * The `SANDBOX_*` settings (handover section 8, "Sandbox settings"): startup
+ * and `admin-cli config-check` with `CODING_MODE=sandbox`, and
+ * `admin-cli sandbox-check`, which works without `CODING_MODE`. Like every configuration rule they need no network; the template
  * files are read and validated here, and no value is ever printed.
  */
 import fs from 'node:fs';
@@ -32,7 +31,7 @@ import {
   required,
   serviceUrl,
   setting,
-} from './configuration.js';
+} from './settings.js';
 
 /** `kubernetes-claims` (v2) is not implemented; the in-process fake is test code. */
 export const SANDBOX_PROVIDERS = ['kubernetes-pods', 'static'] as const;
@@ -79,8 +78,10 @@ function template(env: NodeJS.ProcessEnv, name: string, parse: (text: string) =>
   }
 }
 
-function namespace(env: NodeJS.ProcessEnv, serviceAccountDir: string): string {
+function namespace(env: NodeJS.ProcessEnv, serviceAccountDir: string, offline: boolean): string {
   let value = setting(env, 'SANDBOX_NAMESPACE');
+  // Offline (config-check outside the pod) the pod's own namespace is unknown.
+  if (value === undefined && offline) return '';
   if (value === undefined) {
     try {
       value = fs.readFileSync(path.join(serviceAccountDir, 'namespace'), 'utf8').trim();
@@ -97,11 +98,12 @@ function namespace(env: NodeJS.ProcessEnv, serviceAccountDir: string): string {
 
 /**
  * Validates the sandbox settings. `owner` overrides `SUPPORT_AGENT_INSTANCE`
- * (sandbox-check runs under its own owner); `serviceAccountDir` is for tests.
+ * (sandbox-check runs under its own owner); `serviceAccountDir` is for tests;
+ * `offline` leaves an unset `SANDBOX_NAMESPACE` unresolved (empty).
  */
 export function sandboxConfiguration(
   env: NodeJS.ProcessEnv,
-  options: { owner?: string; serviceAccountDir?: string } = {},
+  options: { owner?: string; serviceAccountDir?: string; offline?: boolean } = {},
 ): SandboxConfiguration {
   const provider = setting(env, 'SANDBOX_PROVIDER');
   if (provider === undefined) throw new RuntimeConfigurationError('SANDBOX_PROVIDER required');
@@ -148,7 +150,11 @@ export function sandboxConfiguration(
     provider: kind,
     owner,
     limits,
-    namespace: namespace(env, options.serviceAccountDir ?? SERVICE_ACCOUNT_DIR),
+    namespace: namespace(
+      env,
+      options.serviceAccountDir ?? SERVICE_ACCOUNT_DIR,
+      options.offline === true,
+    ),
     image,
     templates: { pod, claim },
   };

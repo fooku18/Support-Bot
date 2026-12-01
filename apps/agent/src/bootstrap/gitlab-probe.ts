@@ -19,7 +19,8 @@ import {
   resolveGitlabCredential,
   type GitlabCredentialSource,
 } from '../application/bindings/gitlab-credential.js';
-import { agentConfiguration, PLACEHOLDER } from './configuration.js';
+import { agentConfiguration } from './configuration.js';
+import { PLACEHOLDER } from './settings.js';
 
 const SERVICES = ['upload-pack', 'receive-pack'] as const;
 type Service = (typeof SERVICES)[number];

@@ -28,7 +28,7 @@ import {
   type CheckReport,
   type CheckSettings,
 } from '../infrastructure/sandbox/self-check.js';
-import { required, setting } from './configuration.js';
+import { required, setting } from './settings.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,

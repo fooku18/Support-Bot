@@ -12,12 +12,16 @@ import { startNativeAnswerProcess } from '../../src/bootstrap/application.js';
 import { runConfigCheck } from '../../src/bootstrap/config-check.js';
 import { codingConfiguration } from '../../src/bootstrap/configuration.js';
 import { RuntimeConfigurationError } from '../../src/infrastructure/configuration-error.js';
+import { POD_YAML, PVC_YAML } from '../infrastructure/sandbox/template-fixtures.js';
 
 const root = mkdtempSync(join(tmpdir(), 'coding-config-'));
 const store = join(root, 'store');
 const file = join(root, 'file');
 const readonly = join(root, 'readonly');
 writeFileSync(file, '');
+writeFileSync(join(root, 'pod.yaml'), POD_YAML);
+writeFileSync(join(root, 'pvc.yaml'), PVC_YAML);
+writeFileSync(join(root, 'bad-pod.yaml'), POD_YAML.replace('  runtimeClassName: gvisor\n', ''));
 mkdirSync(store);
 mkdirSync(readonly);
 chmodSync(readonly, 0o500);
@@ -44,15 +48,31 @@ const service: Record<string, string> = {
 
 const cli = { CLI_RUNTIME_URL: 'http://cli-runtime:9877', CLI_RUNTIME_TOKEN: 'fixture' };
 const explore = { ...cli, CODING_MODE: 'explore', NATIVE_CODING_STORE: store };
+/** Every sandbox prerequisite: the explore ones plus the `SANDBOX_*` settings and templates. */
+const sandbox = {
+  ...explore,
+  CODING_MODE: 'sandbox',
+  SANDBOX_PROVIDER: 'kubernetes-pods',
+  SANDBOX_NAMESPACE: 'agent-ns',
+  SANDBOX_IMAGE: 'registry.example.com/sandbox@sha256:0000',
+  SANDBOX_TEMPLATE_FILE: join(root, 'pod.yaml'),
+  SANDBOX_CLAIM_TEMPLATE_FILE: join(root, 'pvc.yaml'),
+};
+/** Sandbox settings that would be refused, ignored while their mode is not sandbox. */
+const brokenSandboxSettings = {
+  SANDBOX_PROVIDER: 'kubernetes-claims',
+  SANDBOX_MAX: 'many',
+  SANDBOX_TEMPLATE_FILE: join(root, 'missing.yaml'),
+};
 
 interface Case {
   name: string;
   env: Record<string, string>;
   /** Refusal reason; `undefined` means accepted with this coding mode. */
   refused?: string;
-  mode?: 'off' | 'explore';
+  mode?: 'off' | 'explore' | 'sandbox';
   /** Only the store's filesystem check differs offline. */
-  offline?: { refused?: string; mode?: 'off' | 'explore' };
+  offline?: { refused?: string; mode?: 'off' | 'explore' | 'sandbox' };
 }
 
 const cases: Case[] = [
@@ -102,15 +122,124 @@ const cases: Case[] = [
     env: { CI_FIX_MAX_ATTEMPTS: '3' },
     refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
   },
+  { name: 'sandbox', env: sandbox, mode: 'sandbox' },
   {
-    name: 'sandbox before it is available',
-    env: { ...explore, CODING_MODE: 'sandbox' },
-    refused: 'CODING_MODE=sandbox is not available in this release',
+    name: 'sandbox with the static provider',
+    env: {
+      ...explore,
+      CODING_MODE: 'sandbox',
+      SANDBOX_PROVIDER: 'static',
+      SANDBOX_STATIC_URL: 'http://sandbox:8080',
+      SANDBOX_STATIC_TOKEN: 't'.repeat(40),
+    },
+    mode: 'sandbox',
+  },
+  {
+    name: 'sandbox with publish before it is available',
+    env: { ...sandbox, CODING_PUBLISH: 'on' },
+    refused: 'CODING_PUBLISH=on is not available in this release',
   },
   {
     name: 'sandbox with publish and babysit before they are available',
-    env: { ...explore, CODING_MODE: 'sandbox', CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '3' },
-    refused: 'CODING_MODE=sandbox is not available in this release',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '3' },
+    refused: 'CODING_PUBLISH=on is not available in this release',
+  },
+  {
+    name: 'sandbox with babysit but without publish',
+    env: { ...sandbox, CI_FIX_MAX_ATTEMPTS: '3' },
+    refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'sandbox without the CLI runtime',
+    env: { ...sandbox, CLI_RUNTIME_URL: '', CLI_RUNTIME_TOKEN: '' },
+    refused: 'CODING_MODE=sandbox requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN',
+  },
+  {
+    name: 'sandbox without a store',
+    env: { ...sandbox, NATIVE_CODING_STORE: '' },
+    refused: 'CODING_MODE=sandbox requires NATIVE_CODING_STORE',
+  },
+  {
+    name: 'sandbox with a read-only store',
+    env: { ...sandbox, NATIVE_CODING_STORE: readonly },
+    refused: 'NATIVE_CODING_STORE must be a writable directory',
+    offline: { mode: 'sandbox' },
+  },
+  {
+    name: 'sandbox holding the CLI runtime secret token',
+    env: { ...sandbox, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
+    refused:
+      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+  },
+  ...(
+    [
+      ['SANDBOX_PROVIDER', '', 'SANDBOX_PROVIDER required'],
+      [
+        'SANDBOX_PROVIDER',
+        'kubernetes-claims',
+        'SANDBOX_PROVIDER must be one of kubernetes-pods, static',
+      ],
+      ['SANDBOX_IMAGE', '', 'SANDBOX_IMAGE required'],
+      ['SANDBOX_TEMPLATE_FILE', '', 'SANDBOX_TEMPLATE_FILE required'],
+      ['SANDBOX_TEMPLATE_FILE', join(root, 'missing.yaml'), 'SANDBOX_TEMPLATE_FILE unreadable'],
+      [
+        'SANDBOX_TEMPLATE_FILE',
+        join(root, 'bad-pod.yaml'),
+        'SANDBOX_TEMPLATE_FILE must set runtimeClassName',
+      ],
+      ['SANDBOX_CLAIM_TEMPLATE_FILE', '', 'SANDBOX_CLAIM_TEMPLATE_FILE required'],
+      [
+        'SANDBOX_NAMESPACE',
+        'Not_A_Namespace',
+        'SANDBOX_NAMESPACE must be a Kubernetes namespace name',
+      ],
+      ['SANDBOX_MAX', '0', 'SANDBOX_MAX must be an integer from 1 to 100'],
+      ['SANDBOX_MAX_PARKED', '101', 'SANDBOX_MAX_PARKED must be an integer from 1 to 100'],
+      [
+        'SANDBOX_IDLE_TTL_SECONDS',
+        '59',
+        'SANDBOX_IDLE_TTL_SECONDS must be an integer from 60 to 86400',
+      ],
+      [
+        'SANDBOX_PARK_TTL_DAYS',
+        '8',
+        'SANDBOX_PARK_TTL_DAYS must not exceed CODING_WORKSPACE_TTL_DAYS',
+      ],
+      [
+        'SANDBOX_READY_TIMEOUT_SECONDS',
+        '10',
+        'SANDBOX_READY_TIMEOUT_SECONDS must be an integer from 30 to 3600',
+      ],
+      [
+        'SANDBOX_COMMAND_TIMEOUT_MS',
+        '999',
+        'SANDBOX_COMMAND_TIMEOUT_MS must be an integer from 1000 to 3600000',
+      ],
+      [
+        'SUPPORT_AGENT_INSTANCE',
+        'not a label',
+        'SUPPORT_AGENT_INSTANCE must be a valid Kubernetes label value for the sandbox owner',
+      ],
+    ] as const
+  ).map(([name, value, refused]) => ({
+    name: `sandbox with ${name}=${JSON.stringify(value)}`,
+    env: { ...sandbox, [name]: value },
+    refused,
+  })),
+  {
+    name: 'sandbox with the static provider but no endpoint',
+    env: { ...sandbox, SANDBOX_PROVIDER: 'static', SANDBOX_STATIC_TOKEN: 't'.repeat(40) },
+    refused: 'SANDBOX_STATIC_URL required',
+  },
+  {
+    name: 'sandbox settings are ignored while off',
+    env: { CODING_MODE: 'off', ...brokenSandboxSettings },
+    mode: 'off',
+  },
+  {
+    name: 'sandbox settings are ignored in explore',
+    env: { ...explore, ...brokenSandboxSettings },
+    mode: 'explore',
   },
   {
     name: 'explore without the CLI runtime',
