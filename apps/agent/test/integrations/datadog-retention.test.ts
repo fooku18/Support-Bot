@@ -68,8 +68,7 @@ describe('parseDatadogLogIndexes', () => {
 });
 
 describe('checkDatadogLogRetention', () => {
-  const check = (args: Record<string, unknown>, tool = 'search_datadog_logs') =>
-    checkDatadogLogRetention(tool, args, INDEXES, NOW);
+  const check = (args: Record<string, unknown>) => checkDatadogLogRetention(args, INDEXES, NOW);
 
   it('refuses a window that no index still covers', () => {
     const result = check({
@@ -84,7 +83,7 @@ describe('checkDatadogLogRetention', () => {
       'at most 30 days: esp-logs (30 days); main (7 days); audit, main-non-error (3 days).',
     );
     expect(detail).toContain('the evidence has expired');
-    expect(check({ from: 'now-60d', to: 'now-40d' }, 'analyze_datadog_logs')?.kind).toBe('expired');
+    expect(check({ from: 'now-60d', to: 'now-40d' })?.kind).toBe('expired');
   });
 
   it('notes the indexes that no longer cover the start of a partly expired window', () => {
@@ -107,10 +106,9 @@ describe('checkDatadogLogRetention', () => {
     expect(check({ from: 'now-10d', to: 'now-8d', indexes: ['*'] })?.kind).toBe('partial');
   });
 
-  it('stays out of the way for recent windows, other tools, other tiers and unknown times', () => {
+  it('stays out of the way for recent windows, other tiers and unknown times', () => {
     expect(check({ query: 'x' })).toBeNull();
     expect(check({ from: 'now-2d' })).toBeNull();
-    expect(check({ from: 'now-60d', to: 'now-40d' }, 'get_datadog_metric')).toBeNull();
     expect(check({ from: 'now-60d', to: 'now-40d', storage_tier: 'flex_and_indexes' })).toBeNull();
     expect(check({ from: 'now-60d', to: 'now-40d', storage_tier: 'indexes' })?.kind).toBe(
       'expired',
@@ -189,7 +187,7 @@ describe('Datadog provider log retention guard', () => {
       from: '2026-07-15T05:00:00Z',
       to: '2026-07-15T08:15:00Z',
     });
-    expect(result).toMatchObject({ status: 'failed', errorCategory: 'outside_retention' });
+    expect(result).toMatchObject({ status: 'not_run', refused: 'outside_retention' });
     expect(result.output).toMatch(
       /^search_datadog_logs: outside_retention: Datadog no longer keeps logs for this time window\. The window ends 2026-07-15T08:15:00Z/,
     );

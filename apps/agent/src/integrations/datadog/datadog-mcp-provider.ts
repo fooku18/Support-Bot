@@ -10,10 +10,8 @@ import {
   DATADOG_ADAPTER,
   DATADOG_CONTRACT_VERSION,
   DatadogMcpSession,
-  boundDatadogOutput,
   classifyDatadogError,
   datadogCatalogHash,
-  datadogFailure,
   datadogEndpoint,
   normalizeDatadogSite,
   normalizeDatadogToolsets,
@@ -229,25 +227,28 @@ export class DatadogMcpProvider {
       return { status: 'not_run', output: reason, refused: reason };
     }
     const indexes = DATADOG_LOG_QUERY_TOOLS.has(name) ? await this.logIndexes(bounds) : null;
-    const retention = indexes
-      ? checkDatadogLogRetention(name, validated, indexes, this.now())
-      : null;
-    if (retention?.kind === 'expired')
-      return datadogFailure(name, 'outside_retention', retention.detail);
-    const result = await this.session.callTool(name, validated, bounds);
+    const retention = indexes ? checkDatadogLogRetention(validated, indexes, this.now()) : null;
+    if (retention?.kind === 'expired') {
+      const output = `${name}: outside_retention: ${retention.detail}`;
+      return { status: 'not_run', output, refused: 'outside_retention' };
+    }
+    const prefix =
+      retention?.kind === 'partial'
+        ? `${retention.note}
+`
+        : '';
+    const prefixBytes = Buffer.byteLength(prefix);
+    const result = await this.session.callTool(name, validated, {
+      ...bounds,
+      maxOutputBytes: bounds.maxOutputBytes - prefixBytes,
+    });
     // A rejected credential turns readiness stale at once (next /readyz re-probes).
     if (result.errorCategory === 'invalid_auth') this.checkedAtMs = 0;
-    if (retention?.kind !== 'partial' || result.status !== 'completed') return result;
-    const bounded = boundDatadogOutput(
-      `${retention.note}
-${result.output}`,
-      bounds.maxOutputBytes,
-    );
+    if (!prefix || result.status !== 'completed') return result;
     return {
       ...result,
-      output: bounded.output,
-      truncated: result.truncated === true || bounded.truncated,
-      bytes: Buffer.byteLength(bounded.output),
+      output: `${prefix}${result.output}`,
+      bytes: (result.bytes ?? Buffer.byteLength(result.output)) + prefixBytes,
     };
   }
 
@@ -255,8 +256,8 @@ ${result.output}`,
     timeoutMs: number;
     signal?: AbortSignal;
   }): Promise<DatadogLogIndexRetention[] | null> {
-    const tool = this.catalog.tools.find((entry) => entry.name === DATADOG_LOG_INDEX_TOOL);
-    if (!tool || !this.session) return null;
+    if (!this.session || !this.catalog.tools.some((entry) => entry.name === DATADOG_LOG_INDEX_TOOL))
+      return null;
     const cached = this.retention;
     if (
       cached &&
@@ -264,31 +265,30 @@ ${result.output}`,
         (cached.indexes ? DATADOG_RETENTION_REFRESH_MS : DATADOG_RETENTION_RETRY_MS)
     )
       return cached.indexes;
-    const session = this.session;
-    const properties = tool.inputSchema.properties as Record<string, unknown> | undefined;
-    const args =
-      properties && 'telemetry' in properties
-        ? { telemetry: { intent: 'Read log index retention before a log query' } }
-        : {};
-    this.retentionLoading ??= session
-      .callTool(DATADOG_LOG_INDEX_TOOL, args, {
+    this.retentionLoading ??= this.loadLogIndexes(this.session, bounds).finally(() => {
+      this.retentionLoading = null;
+    });
+    return this.retentionLoading;
+  }
+
+  private async loadLogIndexes(
+    session: DatadogMcpSession,
+    bounds: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<DatadogLogIndexRetention[] | null> {
+    const result = await session.callTool(
+      DATADOG_LOG_INDEX_TOOL,
+      { telemetry: { intent: 'Read log index retention before a log query' } },
+      {
         timeoutMs: Math.min(bounds.timeoutMs, RETENTION_TIMEOUT_MS),
         maxOutputBytes: 200_000,
         signal: bounds.signal,
-      })
-      .then((result) =>
-        result.status === 'completed' && !result.truncated
-          ? parseDatadogLogIndexes(result.output)
-          : null,
-      )
-      .catch(() => null)
-      .then((indexes) => {
-        if (indexes || !bounds.signal?.aborted) this.retention = { indexes, atMs: this.now() };
-        return indexes;
-      })
-      .finally(() => {
-        this.retentionLoading = null;
-      });
-    return this.retentionLoading;
+      },
+    );
+    const indexes =
+      result.status === 'completed' && !result.truncated
+        ? parseDatadogLogIndexes(result.output)
+        : null;
+    if (indexes || !bounds.signal?.aborted) this.retention = { indexes, atMs: this.now() };
+    return indexes;
   }
 }

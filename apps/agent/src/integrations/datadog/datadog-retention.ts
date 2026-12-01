@@ -49,9 +49,10 @@ export function parseDatadogLogIndexes(text: string): DatadogLogIndexRetention[]
   return indexes.length > 0 ? indexes : null;
 }
 
+const epochMs = (n: number) => (n >= 1e12 ? n : n * 1000);
+
 export function parseDatadogTime(value: unknown, now: number): number | null {
-  if (typeof value === 'number')
-    return Number.isFinite(value) ? (value >= 1e12 ? value : value * 1000) : null;
+  if (typeof value === 'number') return Number.isFinite(value) ? epochMs(value) : null;
   if (typeof value !== 'string') return null;
   const text = value.trim();
   if (text === 'now') return now;
@@ -60,10 +61,7 @@ export function parseDatadogTime(value: unknown, now: number): number | null {
     const delta = Number(relative[2]) * UNIT_MS[relative[3]!]!;
     return relative[1] === '-' ? now - delta : now + delta;
   }
-  if (/^\d{9,13}$/.test(text)) {
-    const n = Number(text);
-    return n >= 1e12 ? n : n * 1000;
-  }
+  if (/^\d{9,13}$/.test(text)) return epochMs(Number(text));
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
     const ms = Date.parse(text);
     return Number.isNaN(ms) ? null : ms;
@@ -76,8 +74,11 @@ export type DatadogRetentionCheck =
 
 function groupByDays(indexes: readonly DatadogLogIndexRetention[]): string {
   const groups = new Map<number, string[]>();
-  for (const index of indexes)
-    groups.set(index.days, [...(groups.get(index.days) ?? []), index.name]);
+  for (const index of indexes) {
+    const names = groups.get(index.days) ?? [];
+    names.push(index.name);
+    groups.set(index.days, names);
+  }
   return [...groups.entries()]
     .sort((a, b) => b[0] - a[0])
     .map(([days, names]) => {
@@ -97,12 +98,10 @@ function age(ms: number): string {
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 export function checkDatadogLogRetention(
-  tool: string,
   args: Record<string, unknown>,
   indexes: readonly DatadogLogIndexRetention[],
   now: number,
 ): DatadogRetentionCheck {
-  if (!DATADOG_LOG_QUERY_TOOLS.has(tool)) return null;
   if (args.storage_tier !== undefined && args.storage_tier !== 'indexes') return null;
   const from = parseDatadogTime(args.from ?? 'now-1h', now);
   const to = parseDatadogTime(args.to ?? 'now', now);
@@ -122,12 +121,13 @@ export function checkDatadogLogRetention(
     const longest = Math.max(...relevant.map((index) => index.days));
     return {
       kind: 'expired',
-      detail: ` The window ends ${iso(to)}, ${age(now - to)} ago, but the log indexes keep logs for at most ${longest} days: ${groupByDays(relevant)}. Datadog would answer with an empty result, which would not mean that nothing happened: the evidence has expired. Older logs exist only in Datadog log archives, which this tool cannot read. Say that the logs for this time have expired, and look in sources with longer history instead, such as Datadog metrics, deployments, merge requests, tickets or chat history.`,
+      detail: `Datadog no longer keeps logs for this time window. The window ends ${iso(to)}, ${age(now - to)} ago, but the log indexes keep logs for at most ${longest} days: ${groupByDays(relevant)}. Datadog would answer with an empty result, which would not mean that nothing happened: the evidence has expired. Older logs exist only in Datadog log archives, which this tool cannot read. Say that the logs for this time have expired, and look in sources with longer history instead, such as Datadog metrics, deployments, merge requests, tickets or chat history.`,
     };
   }
-  const expired = relevant.filter((index) => !covers(index, from));
+  const expired: DatadogLogIndexRetention[] = [];
+  const covering: DatadogLogIndexRetention[] = [];
+  for (const index of relevant) (covers(index, from) ? covering : expired).push(index);
   if (expired.length === 0) return null;
-  const covering = relevant.filter((index) => covers(index, from));
   return {
     kind: 'partial',
     note: `[log retention: the window starts ${iso(from)}, ${age(now - from)} ago. These indexes no longer hold logs from its start: ${groupByDays(expired)}. ${

@@ -35,9 +35,9 @@ error text for windows older than its limit).
   retention among the relevant indexes and never refuses data that still
   exists.
 - **Fully expired window** (its end is older than every relevant index's
-  retention): no upstream call. The result is `failed` with category
-  `outside_retention`, the retention per index, and a pointer to sources with
-  longer history (metrics, deployments, merge requests, tickets, chat).
+  retention): no upstream call. The result is `not_run`, refused
+  `outside_retention`, with the retention per index and a pointer to sources
+  with longer history (metrics, deployments, merge requests, tickets, chat).
 - **Partly expired window** (its start is older than some index's retention):
   the query runs and its output starts with a `[log retention: …]` note naming
   the indexes that no longer cover the start.
@@ -50,7 +50,6 @@ error text for windows older than its limit).
 
 - [x] `datadog-retention.ts`: time parsing (ISO 8601, Unix s/ms, `now-<n><unit>`), index list parsing, retention check
 - [x] `DatadogMcpProvider.call`: index cache, refusal and note
-- [x] `outside_retention` error category
 - [x] Tests: `apps/agent/test/integrations/datadog-retention.test.ts`
 - [x] `docs/datadog.md`: behaviour and the `logs_read_config` scope
 
