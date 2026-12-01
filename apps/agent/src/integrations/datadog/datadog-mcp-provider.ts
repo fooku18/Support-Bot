@@ -227,7 +227,6 @@ export class DatadogMcpProvider {
       const reason = err instanceof DatadogArgumentError ? err.message : 'invalid arguments';
       return { status: 'not_run', output: reason, refused: reason };
     }
-    const started = performance.now();
     const indexes = DATADOG_LOG_QUERY_TOOLS.has(name) ? await this.logIndexes() : null;
     const retention = indexes ? checkDatadogLogRetention(validated, indexes, this.now()) : null;
     if (retention?.kind === 'expired') {
@@ -242,7 +241,6 @@ export class DatadogMcpProvider {
     const prefixBytes = Buffer.byteLength(prefix);
     const result = await this.session.callTool(name, validated, {
       ...bounds,
-      timeoutMs: Math.max(1_000, bounds.timeoutMs - Math.round(performance.now() - started)),
       maxOutputBytes: bounds.maxOutputBytes - prefixBytes,
     });
     // A rejected credential turns readiness stale at once (next /readyz re-probes).
