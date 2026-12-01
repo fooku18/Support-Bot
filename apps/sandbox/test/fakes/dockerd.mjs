@@ -100,7 +100,9 @@ for (const container of state.containers) {
 const subscribers = new Set();
 
 function save() {
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
+  const tmp = `${stateFile}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 1));
+  fs.renameSync(tmp, stateFile);
 }
 
 function emit(Type, Action, attributes) {
