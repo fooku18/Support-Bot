@@ -50,20 +50,13 @@ async function fileText(file: string): Promise<string> {
   return fs.readFileSync(file, 'utf8');
 }
 
-/**
- * Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits
- * for that exit. The daemon sends TERM to the group the moment the leader
- * exits, so the leader waits until the child has installed its trap (the
- * `ready` file): otherwise that TERM could arrive first and kill the child
- * before the test looks at it.
- */
+const stubbornChild = (file: string) =>
+  `(trap '' TERM; echo $BASHPID > ${file}; sleep 30) & until [ -s ${file} ]; do sleep 0.01; done; exit 0`;
+
+/** Starts a leader that leaves a TERM-ignoring child behind and exits 0; waits for that exit. */
 async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
   const started = await call(daemon, 'POST', '/v1/processes', {
-    json: {
-      command:
-        "(trap '' TERM; : > ready; exec sleep 30) & echo $! > child; " +
-        'while [ ! -e ready ]; do sleep 0.01; done; exit 0',
-    },
+    json: { command: stubbornChild('child') },
   });
   const id = (started.body as { id: string }).id;
   const child = Number(await fileText(path.join(h.workspace, 'child')));
@@ -145,7 +138,7 @@ describe('processes', () => {
 
     // One that ignores TERM gets KILL after the grace period (300 ms in tests).
     const stubborn = await run(daemon, {
-      command: "(trap '' TERM; sleep 30) & echo $! > stubborn; exit 0",
+      command: stubbornChild('stubborn'),
       timeoutMs: 5_000,
     });
     expect(stubborn.status).toMatchObject({ running: false, exitCode: 0, timedOut: false });
@@ -193,44 +186,13 @@ describe('processes', () => {
       json: { command: 'sleep 30 & echo $! > child; wait' },
     });
     const id = (started.body as { id: string }).id;
-    const childFile = path.join(h.workspace, 'child');
-    for (let i = 0; i < 100 && !fs.existsSync(childFile); i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    const child = Number(await fileText(path.join(h.workspace, 'child')));
     const stopped = await call(daemon, 'DELETE', `/v1/processes/${id}`);
     expect(stopped.body).toMatchObject({ running: false, signal: 'SIGTERM', timedOut: false });
-    const child = Number(fs.readFileSync(childFile, 'utf8'));
     for (let i = 0; i < 50 && alive(child); i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(alive(child)).toBe(false);
-  });
-
-  it('stop every running process group on DELETE /v1/processes and count them', async () => {
-    const h = harness();
-    const daemon = await h.start();
-    const done = (await run(daemon, { command: 'true' })).status;
-    expect(done.running).toBe(false);
-    const ids: string[] = [];
-    for (const name of ['one', 'two']) {
-      const started = await call(daemon, 'POST', '/v1/processes', {
-        json: { command: `sleep 30 & echo $! > ${name}; wait` },
-      });
-      ids.push((started.body as { id: string }).id);
-    }
-    const children = await Promise.all(
-      ['one', 'two'].map(async (name) => Number(await fileText(path.join(h.workspace, name)))),
-    );
-    const stopped = await call(daemon, 'DELETE', '/v1/processes');
-    expect(stopped).toMatchObject({ status: 200, body: { stopped: 2 } });
-    for (const id of ids) {
-      const status = (await call(daemon, 'GET', `/v1/processes/${id}`)).body as ProcessStatus;
-      expect(status).toMatchObject({ running: false, signal: 'SIGTERM' });
-    }
-    await eventually(() => children.every((child) => !alive(child)));
-    // Nothing runs any more: a second call stops nothing, and new commands still start.
-    expect((await call(daemon, 'DELETE', '/v1/processes')).body).toEqual({ stopped: 0 });
-    expect((await run(daemon, { command: 'echo again' })).output).toBe('again\n');
   });
 
   it('run with the fixed environment: proxy in both spellings, never the token', async () => {

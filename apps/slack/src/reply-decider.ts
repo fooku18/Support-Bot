@@ -63,6 +63,7 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
 }
 
 const TIMEOUT_MS = 5000;
+const NEW_THREAD_TIMEOUT_MS = 2000;
 
 const QUESTION = {
   reply: {
@@ -76,13 +77,32 @@ const QUESTION = {
   },
 };
 
-const unavailable = (failure: string): ReplyDecision => ({
-  reply: false,
-  reason: 'decider_unavailable',
-  failure,
-});
+const NEW_THREAD_START = 120;
 
-export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null {
+const NEW_THREAD_QUESTION = {
+  reply: {
+    type: 'choice',
+    criteria: {
+      reply:
+        'A new alert, a problem report or a question: the start describes a problem or asks something.',
+      silent:
+        'A status update on an alert: the start names who acted on an alert, such as "X acknowledged alert", "System closed alert", "System added note" or "Escalation added responder". Also an announcement, greeting or thanks.',
+    },
+  },
+};
+
+type NewThreadDecision =
+  | { reply: boolean; reason: 'decider'; probability?: number; failure?: undefined }
+  | { reply: true; reason: 'empty'; probability?: undefined; failure?: undefined }
+  | { reply: true; reason: 'decider_unavailable'; failure: string; probability?: undefined };
+
+type NewThreadDecider = (text: string, fromApp: boolean) => Promise<NewThreadDecision>;
+
+type Choice =
+  | { choice: 'reply' | 'silent'; probability?: number; failure?: undefined }
+  | { choice?: undefined; probability?: undefined; failure: string };
+
+function createSystemOne(env: NodeJS.ProcessEnv) {
   const url = env.THREAD_REPLY_DECIDER_URL?.trim();
   if (!url) return null;
   const parsed = new URL(url);
@@ -91,12 +111,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
   const model = env.THREAD_REPLY_DECIDER_MODEL?.trim();
   if (!model) throw new Error('THREAD_REPLY_DECIDER_MODEL required');
   const clientId = env.THREAD_REPLY_DECIDER_CLIENT_ID?.trim();
-  return async (text, hasFiles, requester, recent = []) => {
-    const message = readable(text);
-    if (!message)
-      return hasFiles && requester
-        ? { reply: true, reason: 'files_only' }
-        : { reply: false, reason: 'empty' };
+  return async (state: string, questions: typeof QUESTION, timeoutMs: number): Promise<Choice> => {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -106,21 +121,17 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
           'content-type': 'application/json',
           ...(clientId ? { 'x-client-id': clientId } : {}),
         },
-        body: JSON.stringify({
-          model,
-          state: describe(message, requester, recent),
-          questions: QUESTION,
-        }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        body: JSON.stringify({ model, state, questions }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      return unavailable(
-        error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network',
-      );
+      return {
+        failure: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network',
+      };
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      return unavailable(`http_${response.status}`);
+      return { failure: `http_${response.status}` };
     }
     try {
       const body = (await response.json()) as {
@@ -129,11 +140,45 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
       const answer = body?.answers?.reply;
       const probability =
         typeof answer?.probabilities?.reply === 'number' ? answer.probabilities.reply : undefined;
-      if (answer?.choice === 'reply') return { reply: true, reason: 'decider', probability };
-      if (answer?.choice === 'silent') return { reply: false, reason: 'decider', probability };
+      if (answer?.choice === 'reply' || answer?.choice === 'silent')
+        return { choice: answer.choice, probability };
     } catch {
-      return unavailable('malformed');
+      return { failure: 'malformed' };
     }
-    return unavailable('malformed');
+    return { failure: 'malformed' };
+  };
+}
+
+export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null {
+  const ask = createSystemOne(env);
+  if (!ask) return null;
+  return async (text, hasFiles, requester, recent = []) => {
+    const message = readable(text);
+    if (!message)
+      return hasFiles && requester
+        ? { reply: true, reason: 'files_only' }
+        : { reply: false, reason: 'empty' };
+    const answer = await ask(describe(message, requester, recent), QUESTION, TIMEOUT_MS);
+    if (answer.failure !== undefined)
+      return { reply: false, reason: 'decider_unavailable', failure: answer.failure };
+    return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
+  };
+}
+
+/** Fails open: a new thread starts unless the model answers `silent`. */
+export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider | null {
+  const ask = createSystemOne(env);
+  if (!ask) return null;
+  return async (text, fromApp) => {
+    const start = head(readable(text).replace(/\s+/g, ' '), NEW_THREAD_START);
+    if (!start) return { reply: true, reason: 'empty' };
+    const answer = await ask(
+      `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`,
+      NEW_THREAD_QUESTION,
+      NEW_THREAD_TIMEOUT_MS,
+    );
+    if (answer.failure !== undefined)
+      return { reply: true, reason: 'decider_unavailable', failure: answer.failure };
+    return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
   };
 }

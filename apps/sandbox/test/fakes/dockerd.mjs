@@ -17,9 +17,7 @@
 // `<data root>/volumes/fake-refuse` (the volume store is refused).
 //
 // Commands in the sandbox may also `pull` (a name with `missing` fails),
-// `build -t`, `run --rm`, `compose -p -f up|ps|down`, `ps [-a] --format
-// '{{.ID}} {{.Names}}'`, `stop` and `rm --force` of several containers, and
-// `volume prune` and `network prune` (recorded; the fake has no networks).
+// `build -t`, `run --rm` and `compose -p -f up|ps|down`.
 //
 // Image faults (`fault` of an image in the store): `snapshot` (every create
 // fails with a snapshot error), `flaky` (the first create fails with one),
@@ -101,11 +99,10 @@ for (const container of state.containers) {
 }
 const subscribers = new Set();
 
-/** Atomic (a temporary file renamed over it): a test may read the store at any moment. */
 function save() {
-  const temp = `${stateFile}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 1));
-  fs.renameSync(temp, stateFile);
+  const tmp = `${stateFile}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 1));
+  fs.renameSync(tmp, stateFile);
 }
 
 function emit(Type, Action, attributes) {
@@ -346,33 +343,15 @@ function exec(argv) {
     emit('container', 'start', { id: container.id, name: container.name });
     return result(0, `${rest[0]}\n`);
   }
-  if (cmd === 'ps') {
-    const all = rest.includes('-a') || rest.includes('--all');
-    const format = rest[rest.indexOf('--format') + 1];
-    if (format !== '{{.ID}} {{.Names}}')
-      return result(2, '', `fake docker: unsupported: ps ${rest.join(' ')}`);
-    const listed = state.containers.filter((c) => all || c.running);
-    return result(
-      0,
-      listed.map((c) => `${c.id} ${c.name ?? `anon-${c.id.slice(0, 8)}`}\n`).join(''),
-    );
-  }
   if (cmd === 'stop') {
-    const refs = rest.filter((token) => !token.startsWith('-'));
-    for (const ref of refs) {
-      const container = findContainer(ref);
-      if (container === undefined) return result(1, '', `Error: No such container: ${ref}`);
-      container.running = false;
-      container.userStopped = true;
-      emit('container', 'die', { id: container.id, name: container.name });
-      emit('container', 'stop', { id: container.id, name: container.name });
-    }
+    const container = findContainer(rest[0]);
+    if (container === undefined) return result(1, '', `Error: No such container: ${rest[0]}`);
+    container.running = false;
+    container.userStopped = true;
     save();
-    return result(0, refs.map((ref) => `${ref}\n`).join(''));
-  }
-  if ((cmd === 'volume' || cmd === 'network') && sub === 'prune') {
-    fs.appendFileSync(path.join(recordDir, 'prunes.log'), `${cmd} ${rest.join(' ')}\n`);
-    return result(0, '');
+    emit('container', 'die', { id: container.id, name: container.name });
+    emit('container', 'stop', { id: container.id, name: container.name });
+    return result(0, `${rest[0]}\n`);
   }
   if (cmd === 'rm') {
     const force = rest.includes('--force') || rest.includes('-f');

@@ -31,13 +31,25 @@ import {
 } from './slackclient.js';
 import { buildTaskKey, parseTaskKey, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
-import { createReplyDecider, withoutAttribution, type ThreadMessage } from './reply-decider.js';
+import {
+  createNewThreadDecider,
+  createReplyDecider,
+  withoutAttribution,
+  type ThreadMessage,
+} from './reply-decider.js';
 import { flattenMessageContent } from './generated/slack-message-content.js';
 import { isPlanConfirmation } from './generated/plan-confirmation.js';
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
 const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
+
+function verdictDetail(
+  verdict: { reason: string; failure?: string; probability?: number },
+  event: { channel: string; ts?: string },
+) {
+  return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
+}
 
 function controlText(request: { text: string; canonicalText: string }) {
   return withoutAttribution(
@@ -94,6 +106,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   const baseUrl = privateUrl(required(env, 'NATIVE_APPLICATION_URL'));
   const log = createStageLogger('native-adapter');
   const decideReply = createReplyDecider(env);
+  const decideNewThread = createNewThreadDecider(env);
   configureOutbound(env.EGRESS_PROXY_URL);
   const dispatcher = createOutboundDispatcher(env.EGRESS_PROXY_URL);
   const installations = new InstallationRegistry({
@@ -447,8 +460,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 event.channel,
               );
               const root = answersNewThreads ? nativeNewThread(event, installation.identity) : null;
-              if (root)
+              if (root) {
+                if (decideNewThread) {
+                  const verdict = await decideNewThread(
+                    flattenMessageContent(root),
+                    Boolean(root.bot_id),
+                  );
+                  const detail = verdictDetail(verdict, event);
+                  if (verdict.reason === 'decider_unavailable')
+                    log.warn(`new thread decider unavailable; new thread accepted ${detail}`);
+                  else log.info(`new thread ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
+                  if (!verdict.reply) return;
+                }
                 return void (await intake(root, eventId, installation, undefined, false, true));
+              }
               if (answersNewThreads && event.bot_id) return;
               const normalized = nativeThreadReply(event, installation.identity);
               if (!normalized) return;
@@ -502,7 +527,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                     current.requesterId,
                   ),
                 );
-                const detail = `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
+                const detail = verdictDetail(verdict, event);
                 if (verdict.reason === 'decider_unavailable')
                   log.warn(`thread reply decider unavailable; automatic reply skipped ${detail}`);
                 else
