@@ -261,6 +261,30 @@ confirmed to be the instance's own, an operator may create the marker. A pod tha
 or dies is deleted and the claim kept; the next step resumes on it (a second
 consecutive schedule timeout or Docker reset failure closes the claim).
 
+### Mirror and resume
+
+The agent keeps its own copy of every checkout, the mirror, in
+`workspaces/<id>/checkouts/` with the records in `checkouts.json`; the
+sandbox holds the working copy. A clone goes into the mirror and is then
+uploaded. After every step that may change files (a file tool's write, a
+command, a stopped background process) the agent fetches the checkout's
+changes from the daemon (only files git doesn't ignore), validates them and
+applies them to the mirror as one batch, which counts only when the
+mirror's tree digest then equals the sandbox's. A change set that is
+incomplete (too large, unreadable), unsafe (a path out of the checkout, a
+link that leaves it, `.git`) or doesn't match is refused with what to do
+next, and the mirror stays as it was; an interrupted batch is rolled back on
+the next use (`workspaces/<id>/mirror/`). Before a run's first sandbox step
+the agent compares each checkout's digest in the resumed or re-adopted
+sandbox with the mirror's: equal checkouts are used as they are, any other
+is uploaded from the mirror, which removes transferable files the mirror
+doesn't have and keeps git-ignored ones (`.env`, `node_modules`). A new
+claim in place of a lost one gets every checkout from the mirror, and the
+next tool result says what was lost: git-ignored setup files, the Docker
+state and the git dependencies a run provided. A resume, a Docker state
+reset and an old data root that could not be deleted are reported the same
+way.
+
 ## `admin-cli sandbox-check`
 
 The deployment's self-test of the sandbox path: run from the runtime image as

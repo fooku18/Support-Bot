@@ -154,12 +154,25 @@ The sandbox holds the **working copy** and runs everything else.
     checkout, so the repo's own `.gitignore` decides what's ignored.
   - The agent validates the changes with the transfer policy, applies them
     to the mirror and computes the tree digest.
+  - The change set is relative to the last upload, so the mirror keeps the
+    base of every path it touched since then and applies base plus
+    changes. A batch is staged and journaled, and accepted only when the
+    mirror's digest equals the daemon's; a refused, failed or interrupted
+    batch leaves the last accepted mirror (`domain/sandbox/mirror.ts`).
   - `node_modules`, build output and Docker data never leave the sandbox.
+- **Resume:** before a run's first sandbox step the session compares each
+  mirror checkout's digest with the sandbox's: equal is used as is, a
+  difference or a missing checkout is uploaded from the mirror (extra
+  transferable files go, git-ignored ones stay). A re-adopted hot pod gets
+  the same compare (`infrastructure/sandbox/session.ts`).
 - **Publication:** commits the mirror to the task branch and opens or
   updates one task merge request (B3).
 - **Loss:** if the sandbox is evicted, OOM-killed or deleted, the next step
   creates a new one from the mirror. Installed dependencies and running
-  processes are lost, and the tool result says so.
+  processes are lost, and the tool result says so: a lost claim (the
+  provider's `loss`, or a claim other than the one the mirror was last
+  uploaded to) loses git-ignored setup files, the Docker state and the
+  provided git dependencies.
 
 ### Configuration (contract with deployments)
 
@@ -299,8 +312,9 @@ The tools, all bound to the task's sandbox:
 | `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                                 |
 | `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                                |
 
-- **Timeouts:** `verify` and `exec` are capped by
-  `SANDBOX_COMMAND_TIMEOUT_MS`.
+- **Timeouts:** `exec` is capped by `SANDBOX_COMMAND_TIMEOUT_MS`. `verify`
+  runs start-then-poll, bounded by the remaining run budget instead: a
+  repository's full check can take longer (decision 67).
 - **Compose override:** `compose_up` writes
   `docker-compose.support-agent.yml` next to the repo's compose file. The
   file is ignored and never mirrored. It:
@@ -548,6 +562,10 @@ from the task key). It holds:
 
 - the mirror checkouts and `checkouts.json`, the checkout and verification
   records;
+- the mirror's state under `mirror/`: per checkout the last accepted
+  digest, the touched paths' base (`mirror/<slug>/base/`) and a batch in
+  flight with its journal, and `mirror/claim.json`, the claim the mirror
+  was last uploaded to (a different claim means the sandbox was lost);
 - explore's own clones under `explore/`, which last for one run and never
   touch or show the mirror (PR A);
 - the publication intents (`publication/<slug>.json`), which must survive
@@ -931,8 +949,12 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
-- [ ] The remote `WorkspaceFilesystem`, the mirror, and `exec`, `verify` and
-      the process tools.
+- [x] B2-1: the remote `WorkspaceFilesystem` (`SandboxFilesystem`), the
+      mirror, the sandbox session (acquire, resume compare, loss notices,
+      serialized uploads, file calls and syncs) and the restored `exec` and
+      `verify` with a remote executor. Proven at T1 against the daemon in
+      process; T3 `sandbox` proves it on a real sandbox.
+- [ ] B2-2: the `exec`, `verify` and process tools on that session.
 - [ ] Compose and screenshot tools, the sandbox run budget and the status
       line.
 - [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
