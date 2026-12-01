@@ -25,6 +25,9 @@ import { configureOutbound } from '../infrastructure/outbound.js';
 
 import { agentStartupSettings } from './configuration.js';
 import { nativeCoding } from '../application/bindings/coding.js';
+import { SandboxRuntime } from '../application/bindings/sandbox-runtime.js';
+import { createSandboxProvider } from './sandbox-configuration.js';
+import { setting } from './settings.js';
 
 export function watchIdleConnections(pool: Pool, log: StageLogger) {
   pool.on('error', (error) => log.error(`idle database connection failed reason=${reason(error)}`));
@@ -183,6 +186,26 @@ export async function startNativeAnswerProcess(
       coding.mode === 'explore'
         ? { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }
         : { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
+    // Sandbox mode: one provider for the process, reconciled before coding
+    // runs use it. A failure leaves the sandbox tools refusing, never a crash.
+    let sandbox: SandboxRuntime | undefined;
+    if (coding.mode === 'sandbox') {
+      stage = 'sandbox';
+      const config = coding.sandbox;
+      const sandboxLog = createStageLogger('sandbox');
+      sandbox = new SandboxRuntime({
+        provider: () =>
+          createSandboxProvider(config, {
+            storageDir: coding.storageDir,
+            log: sandboxLog,
+            env,
+            agentRevision: setting(env, 'SUPPORT_AGENT_REVISION') ?? null,
+          }),
+        commandTimeoutMs: config.limits.commandTimeoutMs,
+        log: sandboxLog,
+      });
+      await sandbox.start();
+    }
     const messages = createNativeMessageClient({ baseUrl: adapterUrl, token });
     stage = 'dependency-readiness';
     application = await serve({
@@ -215,7 +238,7 @@ export async function startNativeAnswerProcess(
             },
           ),
         instructions: nativeInstructions(limits, { explore: coding.mode === 'explore' }),
-        ...(coding.mode === 'explore' && cli
+        ...(coding.mode !== 'off' && cli
           ? {
               coding: nativeCoding({
                 configuration,
@@ -225,6 +248,7 @@ export async function startNativeAnswerProcess(
                 adminToken,
                 ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
                 ...cli,
+                ...(sandbox ? { sandbox } : {}),
               }),
             }
           : {}),

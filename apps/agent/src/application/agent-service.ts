@@ -45,6 +45,8 @@ type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
 type RunInput = { prompt: string; actionToken?: string } | { answer: string; toolCallId: string };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+/** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
+const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
@@ -79,6 +81,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, RETENTION_INTERVAL_MS)
     : undefined;
   retention?.unref();
+  // Sandbox mode: idle TTL, park TTL, parked limit and stale intents.
+  const sandboxSweep = options.coding?.sandbox
+    ? setInterval(() => void options.coding!.sandbox!.pass(), SANDBOX_SWEEP_INTERVAL_MS)
+    : undefined;
+  sandboxSweep?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     void work.then(
@@ -179,11 +186,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
     // Explore: only for a channel whose GitLab instance is ready for this run.
-    const codingContext = await options.coding?.prepare({
-      identity: r.accepted,
-      signal: signal.signal,
-      authorize: () => guard('gitlab'),
-    });
+    const codingContext =
+      options.coding?.mode === 'explore'
+        ? await options.coding.prepare({
+            identity: r.accepted,
+            signal: signal.signal,
+            authorize: () => guard('gitlab'),
+          })
+        : undefined;
     let coding: Awaited<ReturnType<typeof createExploreBinding>> | undefined;
     if (codingContext) {
       try {
@@ -845,6 +855,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     async close() {
       closing = true;
       clearInterval(retention);
+      clearInterval(sandboxSweep);
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);
@@ -857,7 +868,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
         [runId, actor],
       );
+      const stopping = active.get(runId)?.completion;
       await active.get(runId)?.abort();
+      const sandbox = options.coding?.sandbox;
+      // Decision 85: the thread's sandbox is suspended once the cancelled run
+      // has stopped (and released it); this is the lifecycle's step, not the run's.
+      if (sandbox)
+        void track(
+          (stopping ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(() => sandbox.afterCancel(digest(r.task_key))),
+        );
       return {
         runId,
         receipt: 'Cancellation recorded. Unconfirmed work will not restart or deliver.',

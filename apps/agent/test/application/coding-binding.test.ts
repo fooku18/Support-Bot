@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeCoding } from '../../src/application/bindings/coding.js';
+import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 
@@ -219,6 +220,44 @@ it('says why a run with a GitLab assignment gets no coding tools, and stays quie
   } finally {
     warn.mockRestore();
   }
+});
+
+it('sandbox mode without a ready assignment: no coding context, zero sandbox acquire and zero mutating calls', async () => {
+  const calls: string[] = [];
+  const provider = new Proxy(
+    {},
+    {
+      get: (_target, name) => async () => {
+        calls.push(String(name));
+      },
+    },
+  );
+  const sandbox = new SandboxRuntime({
+    provider: () => provider as never,
+    commandTimeoutMs: 600_000,
+    log: { info() {}, warn() {}, error() {} },
+  });
+  const coding = nativeCoding({
+    codingToken: CODING_TOKEN,
+    configuration: async () => config(false),
+    storageDir: '/var/lib/support-agent/coding',
+    workspaceTtlDays: 7,
+    adminUrl: base,
+    adminToken: 'fixture-admin-token',
+    url: base,
+    token: 'fixture-cli-token',
+    sandbox,
+  });
+  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-1' });
+  const context = await coding.prepare({
+    identity,
+    signal: new AbortController().signal,
+    authorize: async () => {},
+  });
+  // The service builds the sandbox tools only from a context: none, so no step can run.
+  expect(context).toBeUndefined();
+  expect(calls).toEqual([]);
+  expect(secretReads).toBe(0);
 });
 
 it('stops when the run loses its authorization', async () => {

@@ -8,6 +8,9 @@
  * (`publication/*.json`) or a pipeline watch (`watch/*.json`). Those records
  * come with later coding steps; explore writes none of them, but retention
  * must never delete one. The markers are files, so they hold across restarts.
+ * In sandbox mode retention closes a workspace's sandbox through the provider
+ * first (handover section 7, A4 row): the workspace is deleted only after the
+ * pod and the claim are gone; without a provider it is kept.
  *
  * Removal renames the directory aside in the same synchronous step as the
  * final checks, so a run that starts concurrently either is seen as active or
@@ -95,6 +98,12 @@ export async function sweepWorkspaces(options: {
   storageDir: string;
   ttlDays: number;
   active(workspaceId: string): boolean;
+  /**
+   * Sandbox mode: closes the workspace's sandbox through the provider (pod,
+   * then claim; false while busy or unfinished). A workspace kept only for
+   * its sandbox is deleted once that close has ended, never before.
+   */
+  closeSandbox?(workspaceId: string): Promise<boolean>;
   log: StageLogger;
   now?: number;
 }): Promise<string[]> {
@@ -125,7 +134,13 @@ export async function sweepWorkspaces(options: {
     if (idleDays < options.ttlDays) continue;
     // The final checks and the rename run without an await in between.
     if (options.active(id)) continue;
-    const reason = keepReason(dir);
+    let reason = keepReason(dir);
+    if (reason === 'sandbox' && options.closeSandbox) {
+      const closed = await options.closeSandbox(id).catch(() => false);
+      // A run may have started during the close: check everything again.
+      if (closed) reason = options.active(id) ? 'active' : keepReason(dir);
+    }
+    if (reason === 'active') continue;
     if (reason !== null) {
       options.log.info(`workspace kept id=${id.slice(0, 16)} reason=${reason}`);
       continue;

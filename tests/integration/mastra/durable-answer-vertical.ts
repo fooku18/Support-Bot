@@ -535,6 +535,7 @@ if (phase === 'explore') {
 /** When set, the coding store is a file: every explore setup fails. */
 let exploreStoreBroken = false;
 const exploreCoding = {
+  mode: 'explore' as const,
   version: 'explore-1',
   async prepare({ authorize }: { authorize(): Promise<void> }) {
     await authorize();

@@ -17,6 +17,7 @@ import {
   SandboxError,
   type SandboxFailure,
   type SandboxHandle,
+  type SandboxLease,
   type SandboxLoss,
   type SandboxProvider,
 } from '../../../src/infrastructure/sandbox/provider.js';
@@ -96,6 +97,32 @@ export class FakeSandboxProvider implements SandboxProvider {
       readyMs: 0,
       loss,
     };
+  }
+
+  /** Workspaces whose lease a run holds now (the lifecycle lock). */
+  readonly leased = new Set<string>();
+
+  async lease(workspaceId: string, signal?: AbortSignal): Promise<SandboxLease> {
+    signal?.throwIfAborted();
+    this.calls.push(`lease ${workspaceId}`);
+    this.leased.add(workspaceId);
+    let held = true;
+    return {
+      acquire: (acquireSignal) => this.acquire(workspaceId, acquireSignal),
+      release: () => {
+        if (!held) return;
+        held = false;
+        this.leased.delete(workspaceId);
+        this.calls.push(`release ${workspaceId}`);
+      },
+    };
+  }
+
+  async closeForRetention(workspaceId: string): Promise<boolean> {
+    this.calls.push(`retention-close ${workspaceId}`);
+    if (this.leased.has(workspaceId)) return false;
+    if (this.states.has(workspaceId)) this.states.set(workspaceId, 'closed');
+    return true;
   }
 
   async suspend(workspaceId: string): Promise<void> {

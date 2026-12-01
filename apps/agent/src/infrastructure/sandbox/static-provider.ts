@@ -10,7 +10,7 @@ import { SANDBOX_PROTOCOL } from '../../../../sandbox/src/protocol.js';
 import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
 import { DaemonClient, DaemonError, workspaceSettled } from './daemon-client.js';
-import type { SandboxHandle, SandboxProvider } from './provider.js';
+import type { SandboxHandle, SandboxLease, SandboxProvider } from './provider.js';
 import { SandboxError } from './provider.js';
 
 export interface StaticProviderOptions {
@@ -73,6 +73,16 @@ export class StaticSandboxProvider implements SandboxProvider {
         throw new SandboxError('unavailable', `the static sandbox is not ready: ${last}`);
       await this.clock.sleep(this.options.pollMs ?? 2000, signal);
     }
+  }
+
+  /** One fixed daemon has no lifecycle to hold: the lease only acquires. */
+  async lease(workspaceId: string): Promise<SandboxLease> {
+    return { acquire: (signal) => this.acquire(workspaceId, signal), release: () => {} };
+  }
+
+  /** Nothing of a static sandbox belongs to one workspace. */
+  async closeForRetention(): Promise<boolean> {
+    return true;
   }
 
   async suspend(): Promise<void> {

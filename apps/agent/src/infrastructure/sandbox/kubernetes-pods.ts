@@ -32,7 +32,7 @@ import {
   type PodView,
 } from './decisions.js';
 import { KubeApiError, SANDBOX_ACCESS, type AccessCheck, type KubeClient } from './kube-client.js';
-import type { SandboxHandle, SandboxLimits, SandboxProvider } from './provider.js';
+import type { SandboxHandle, SandboxLease, SandboxLimits, SandboxProvider } from './provider.js';
 import { SandboxError } from './provider.js';
 import {
   newRecord,
@@ -198,6 +198,58 @@ export class KubernetesPodsProvider implements SandboxProvider {
     } finally {
       // A pod this acquire created now counts itself in the pod list.
       this.starting.delete(podName(workspace16(workspaceId)));
+      release();
+    }
+  }
+
+  async lease(workspaceId: string, signal?: AbortSignal): Promise<SandboxLease> {
+    this.loadOwn(workspaceId);
+    const release = await this.locks.lock(workspaceId, signal);
+    let held = true;
+    return {
+      acquire: async (acquireSignal) => {
+        if (!held) throw new SandboxError('busy', 'the run no longer holds its sandbox');
+        try {
+          return await this.acquireLocked(workspaceId, acquireSignal);
+        } finally {
+          this.starting.delete(podName(workspace16(workspaceId)));
+        }
+      },
+      release: () => {
+        if (!held) return;
+        held = false;
+        try {
+          // The idle TTL counts from the run's end, not from its acquire.
+          const record = this.options.records.read(workspaceId);
+          if (record && record.owner === this.options.owner && record.state === 'hot')
+            this.save(record, { lastStepAt: this.clock.now() });
+        } catch (error) {
+          this.options.log.warn(
+            `sandbox last step not recorded workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
+          );
+        } finally {
+          release();
+        }
+      },
+    };
+  }
+
+  async closeForRetention(workspaceId: string): Promise<boolean> {
+    const release = this.locks.tryLock(workspaceId);
+    if (!release) return false;
+    try {
+      const record = this.options.records.read(workspaceId);
+      if (record === null) return true;
+      if (record.owner !== this.options.owner) return false;
+      if (record.state === 'closed' && record.intent === null) return true;
+      const closed = await this.closeLocked(record, null);
+      return closed.state === 'closed' && closed.intent === null;
+    } catch (error) {
+      this.options.log.warn(
+        `sandbox retention close failed workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
+      );
+      return false;
+    } finally {
       release();
     }
   }

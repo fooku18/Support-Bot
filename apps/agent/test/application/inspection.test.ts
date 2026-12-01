@@ -355,7 +355,11 @@ describe('inspection application boundaries', () => {
     const off = await serviceFixture().service.inspect(runId, 'UOWNER', owner);
     // The answer-only projection, key for key, as on main.
     expect(Object.keys(off)).toEqual(ANSWER_ONLY_INSPECTION_KEYS);
-    const coding = { version: 'explore-1', prepare: async () => undefined };
+    const coding = {
+      mode: 'explore' as const,
+      version: 'explore-1',
+      prepare: async () => undefined,
+    };
     const on = await serviceFixture({ coding }).service.inspect(runId, 'UOWNER', owner);
     expect(on).toMatchObject({ coding: [] });
   });
