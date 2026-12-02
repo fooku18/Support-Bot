@@ -1198,7 +1198,7 @@ export function nativeRead(d, operation, body, execute = compose) {
  * Empties the test instance's static sandbox (`sandbox-reset.mjs` in the
  * agent's container, which holds the daemon's token): every process, every
  * container but the sentinel, unused volumes and networks, every checkout,
- * every provided git dependency and the media.
+ * every provided git dependency, the media and the stored Compose overrides.
  * Only the counts leave the container. A failure is BLOCKED.
  */
 export function sandboxReset(d, execute = compose) {
@@ -1215,7 +1215,14 @@ export function sandboxReset(d, execute = compose) {
   } catch {
     fail('sandbox_reset_failed');
   }
-  const counts = ['processes', 'containers', 'checkouts', 'gitDependencies', 'media'];
+  const counts = [
+    'processes',
+    'containers',
+    'checkouts',
+    'gitDependencies',
+    'media',
+    'composeOverrides',
+  ];
   if (result?.reset !== true || !counts.every((k) => Number.isSafeInteger(result[k])))
     fail('sandbox_reset_failed');
   return Object.fromEntries(counts.map((k) => [k, result[k]]));

@@ -1073,7 +1073,10 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       `deploy/compose.sandbox.yaml`), the `static` provider's suspend (every
       process stops, the volume stays) and close/reset (also containers,
       volumes, networks, checkouts, provided git dependencies with their URL
-      rewrites, and media; `sandbox-reset.mjs`), and
+      rewrites, media, and the stored Compose overrides, which a suspend
+      keeps (B2-R5-02, `DELETE /v1/compose-overrides`, additive in protocol
+      2); `sandbox-reset.mjs` and the live runner report and check each
+      count), and
       `coding-sandbox.json` with its `sandbox` step check. Adaptations: the
       fake GitLab serves reads only; the sandbox service is an overlay, so
       the default stack renders as before; the token travels through the env

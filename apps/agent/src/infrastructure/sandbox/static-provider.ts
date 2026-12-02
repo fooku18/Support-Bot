@@ -8,15 +8,16 @@
  * - **suspend** stops every process and keeps the volume, as a deleted pod
  *   on a kept claim does: the daemon's commands (`DELETE /v1/processes`) and
  *   every container but the sentinel (`docker stop`). Files, images, named
- *   volumes and the checkouts stay, so the next acquire's digest compare
- *   skips the upload. That acquire reports `resumed` for every workspace
- *   that held the sandbox before the suspend.
+ *   volumes, the checkouts and the stored Compose overrides stay, so the
+ *   next acquire's digest compare skips the upload. That acquire reports
+ *   `resumed` for every workspace that held the sandbox before the suspend.
  * - **close** (and `reset`, between test scenarios) also removes those
  *   containers, unused named volumes and networks, every checkout, every
- *   provided git dependency with its URL rewrites, and the media; images
- *   and the build cache stay as a cache. A closed workspace's next step
- *   uploads its checkouts from the mirror again, and a scenario never clones
- *   an earlier scenario's dependency or sees its screenshots.
+ *   provided git dependency with its URL rewrites, the media and the stored
+ *   Compose overrides; images and the build cache stay as a cache. A closed
+ *   workspace's next step uploads its checkouts from the mirror again, and a
+ *   scenario never clones an earlier scenario's dependency or sees its
+ *   screenshots or generated overrides.
  * - Retention never closes it: one old thread must not wipe the sandbox of
  *   the thread that runs now. There is no idle sweep; a cancel suspends.
  */
@@ -49,6 +50,7 @@ export interface StaticResetReport {
   checkouts: number;
   gitDependencies: number;
   media: number;
+  composeOverrides: number;
 }
 
 /** Bound of the Docker commands of a suspend or a reset. */
@@ -186,7 +188,7 @@ export class StaticSandboxProvider implements SandboxProvider {
   async close(workspaceId: string): Promise<void> {
     const report = await this.reset();
     this.options.log.info(
-      `static sandbox closed workspace=${workspaceId.slice(0, 16)} processes=${report.processes} containers=${report.containers} checkouts=${report.checkouts} gitDependencies=${report.gitDependencies} media=${report.media}`,
+      `static sandbox closed workspace=${workspaceId.slice(0, 16)} processes=${report.processes} containers=${report.containers} checkouts=${report.checkouts} gitDependencies=${report.gitDependencies} media=${report.media} composeOverrides=${report.composeOverrides}`,
     );
   }
 
@@ -205,9 +207,10 @@ export class StaticSandboxProvider implements SandboxProvider {
       if (await daemon.removeCheckout(slug, signal)) checkouts += 1;
     const gitDependencies = await daemon.removeGitDependencies(signal);
     const media = await daemon.removeMedia(signal);
+    const composeOverrides = await daemon.removeComposeOverrides(signal);
     this.holders.clear();
     this.suspended.clear();
-    return { processes, containers, checkouts, gitDependencies, media };
+    return { processes, containers, checkouts, gitDependencies, media, composeOverrides };
   }
 
   async reconcile(): Promise<void> {}

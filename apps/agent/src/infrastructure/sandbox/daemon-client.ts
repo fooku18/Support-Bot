@@ -54,6 +54,7 @@ import {
   type PortStatus,
   type ProcessStatus,
   type RemoveCheckoutResult,
+  type RemoveComposeOverridesResult,
   type RemoveGitDependenciesResult,
   type RemoveMediaResult,
   type RemoveRequest,
@@ -504,6 +505,16 @@ export class DaemonClient {
     const { removed } = await this.json<RemoveMediaResult>({
       method: 'DELETE',
       path: 'v1/media',
+      signal,
+    });
+    return removed;
+  }
+
+  /** Empties the stored Compose overrides (the `static` provider's close). */
+  async removeComposeOverrides(signal?: AbortSignal): Promise<number> {
+    const { removed } = await this.json<RemoveComposeOverridesResult>({
+      method: 'DELETE',
+      path: 'v1/compose-overrides',
       signal,
     });
     return removed;

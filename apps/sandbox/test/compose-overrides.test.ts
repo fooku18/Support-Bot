@@ -157,6 +157,35 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     expect(fs.readFileSync(stored, 'utf8')).toBe(YAML);
   });
 
+  // B2-R5-02: the `static` provider's close and reset.
+  it('DELETE /v1/compose-overrides empties the directory and counts the stored overrides', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const dir = path.join(h.workspace, '.sandbox', 'compose-overrides');
+    for (const id of ['stack-a', 'stack-b']) expect((await put(daemon, id, YAML)).status).toBe(200);
+    // Anything else there goes too, uncounted; a link is removed, never followed.
+    const outside = path.join(h.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept'), 'x');
+    fs.symlinkSync(outside, path.join(dir, 'link.yml'));
+    fs.writeFileSync(path.join(dir, '.writing-0123456789abcdef'), 'partial');
+    const reply = await call(daemon, 'DELETE', '/v1/compose-overrides');
+    expect([reply.status, reply.body]).toEqual([200, { removed: 2 }]);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(fs.readdirSync(outside)).toEqual(['kept']);
+    expect(fs.lstatSync(dir).mode & 0o777).toBe(0o755);
+    expect((await call(daemon, 'DELETE', '/v1/compose-overrides')).body).toEqual({ removed: 0 });
+    expect(h.events()).toContain('compose-overrides-removed');
+    // The parents are checked as for a store.
+    fs.chmodSync(h.workspace, 0o777);
+    const refused = await call(daemon, 'DELETE', '/v1/compose-overrides');
+    expect([refused.status, (refused.body as { error: { code: string } }).error.code]).toEqual([
+      500,
+      'workspace-unsafe',
+    ]);
+    fs.chmodSync(h.workspace, 0o755);
+  });
+
   // B2-R5-01: Compose opens the stored path later, so its parents must still be the daemon's.
   it('refuses with 500 workspace-unsafe while /workspace or .sandbox is no longer the daemon’s', async () => {
     const h = harness();

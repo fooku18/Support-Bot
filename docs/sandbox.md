@@ -279,15 +279,18 @@ T3) has no pod or claim, and every thread shares its one sandbox:
 
 - **Suspend** (after a cancel; there is no idle sweep) stops every process
   (`DELETE /v1/processes`) and every container but the sentinel, and keeps
-  the volume. Files, images, named volumes and checkouts stay, so the next
-  acquire resumes and its digest compare uploads nothing.
+  the volume. Files, images, named volumes, checkouts and the stored Compose
+  overrides stay, so the next acquire resumes and its digest compare
+  uploads nothing.
 - **Close** (and `sandbox-reset.mjs`, which the live runner runs before each
   sandbox scenario) also removes those containers, unused named volumes and
   networks, every checkout (`DELETE /v1/checkouts/<slug>`), every provided
-  git dependency with its URL rewrites (`DELETE /v1/git-deps`) and the
-  media (`DELETE /v1/media`), so a scenario never clones an earlier
-  scenario's dependency without providing it. Images and the build cache
-  stay as a cache.
+  git dependency with its URL rewrites (`DELETE /v1/git-deps`), the media
+  (`DELETE /v1/media`) and the stored Compose overrides (`DELETE
+/v1/compose-overrides`; they live outside the checkouts), so a scenario
+  never clones an earlier scenario's dependency without providing it, nor
+  reads its generated overrides. Images and the build cache stay as a
+  cache.
 - Retention never closes it: an old thread must not empty the sandbox of the
   thread that runs now.
 

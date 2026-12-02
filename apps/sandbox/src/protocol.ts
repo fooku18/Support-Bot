@@ -6,8 +6,9 @@
  * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
  * for the `static` provider `DELETE /v1/processes`,
  * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
- * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` (additive: an
- * older agent never calls it).
+ * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
+ * `DELETE /v1/compose-overrides` (additive: an older agent never calls
+ * them).
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -311,6 +312,15 @@ export interface RemoveMediaResult {
 export interface ComposeOverrideResult {
   /** The stored file's absolute path, to pass to `docker compose -f`. */
   path: string;
+}
+/**
+ * `DELETE /v1/compose-overrides` (additive in protocol 2): empties the
+ * override directory (the `static` provider's close and reset; a start and
+ * a suspend keep it). `removed` counts the stored overrides; 500
+ * `workspace-unsafe` as for a store.
+ */
+export interface RemoveComposeOverridesResult {
+  removed: number;
 }
 export const COMPOSE_OVERRIDE_MEDIA_TYPE = 'application/yaml';
 export const SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES = 1024 ** 2;

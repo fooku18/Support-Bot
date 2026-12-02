@@ -38,6 +38,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
 | `DELETE /v1/media`                  | `{removed}`: empties `.media`, counting the screenshots and videos (the `static` provider's close)                                                                                       |
 | `PUT /v1/compose-overrides/<id>`    | Body: a generated Compose override (`application/yaml`, at most 1 MiB); result `{path}`, the stored file to pass to `docker compose -f` (below); 500 `workspace-unsafe`                  |
+| `DELETE /v1/compose-overrides`      | `{removed}`: empties the override directory, counting the stored overrides (the `static` provider's close); 500 `workspace-unsafe`                                                       |
 | `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
 | `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
 | `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
@@ -347,7 +348,11 @@ temporary file (`O_EXCL | O_NOFOLLOW`, fsynced) and renames it over
 `<id>.yml` by names relative to that descriptor: a reader sees the old or
 the new file, and a link at the name is replaced, never followed. It then
 keeps the 32 overrides written last (`SANDBOX_COMPOSE_OVERRIDES_KEPT`, the
-new one always) and removes everything else in the directory.
+new one always) and removes everything else in the directory. Starts and
+suspends keep the overrides; only `DELETE /v1/compose-overrides` (the
+`static` provider's close and reset, so a test scenario can't read an
+earlier one's) empties the directory, with the same checks as a store, and
+answers `{removed}`, the number of stored overrides.
 
 **Git dependencies.** A bundle is unpacked with `git clone --bare` into
 `/workspace/.git-deps/<host>/<path>.git`; `gitconfig` (rewritten on every start

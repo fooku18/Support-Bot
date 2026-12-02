@@ -289,8 +289,9 @@ export function mediaRoutes(deps: {
 }
 
 /**
- * The generated Compose overrides (`PUT /v1/compose-overrides/<id>`,
- * additive in protocol 2). Exported for the agent's fake daemon.
+ * The generated Compose overrides (`PUT /v1/compose-overrides/<id>` and
+ * `DELETE /v1/compose-overrides`, additive in protocol 2). Exported for the
+ * agent's fake daemon.
  */
 export function composeOverrideRoutes(deps: { composeOverrides: ComposeOverrides }): Route[] {
   return [
@@ -307,6 +308,11 @@ export function composeOverrideRoutes(deps: { composeOverrides: ComposeOverrides
         );
         sendJson(res, 200, deps.composeOverrides.store(id, body));
       },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/compose-overrides$/,
+      handle: json(200, () => deps.composeOverrides.removeAll()),
     },
   ];
 }

@@ -4,8 +4,8 @@
  * container but the sentinel and keeps the volume, so the next acquire
  * resumes with the checkout as it was; close and the live runner's reset
  * also remove those containers, unused volumes and networks, every
- * checkout, every provided git dependency with its URL rewrites, and the
- * media.
+ * checkout, every provided git dependency with its URL rewrites, the media
+ * and the stored Compose overrides.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -104,6 +104,7 @@ describe('static provider lifecycle', () => {
       checkouts: 1,
       gitDependencies: 0,
       media: 0,
+      composeOverrides: 0,
     });
     expect(f.containers()).toEqual({ [SENTINEL_CONTAINER]: true });
     expect((await f.client.workspace()).checkouts).toEqual({});
@@ -116,7 +117,7 @@ describe('static provider lifecycle', () => {
     await f.client.startProcess({ command: 'sleep 30' });
     await f.provider.close(WS1);
     expect(f.logs.at(-1)).toBe(
-      `static sandbox closed workspace=${WS1.slice(0, 16)} processes=1 containers=0 checkouts=0 gitDependencies=0 media=0`,
+      `static sandbox closed workspace=${WS1.slice(0, 16)} processes=1 containers=0 checkouts=0 gitDependencies=0 media=0 composeOverrides=0`,
     );
     // Images stay as a cache.
     expect(f.h.engine().images.some((image) => image.tags.includes('app:1'))).toBe(true);
@@ -165,6 +166,7 @@ describe('static provider lifecycle', () => {
       checkouts: 1,
       gitDependencies: 1,
       media: 1,
+      composeOverrides: 0,
     });
     const second = await clone('second');
     expect(second.exitCode).not.toBe(0);
@@ -172,6 +174,31 @@ describe('static provider lifecycle', () => {
     expect(fs.readdirSync(path.join(f.h.workspace, '.git-deps'))).toEqual(['gitconfig']);
     expect(fs.readdirSync(path.join(f.h.workspace, '.media'))).toEqual([]);
     await expect(f.client.media(shot.name)).rejects.toMatchObject({ status: 404 });
+  });
+
+  // B2-R5-02: the overrides live outside the checkouts, so removing those doesn't remove them.
+  it("suspend keeps the stored Compose overrides; reset and close remove them, so a scenario can't read an earlier one's", async () => {
+    const f = await fixture();
+    const dir = path.join(f.h.workspace, '.sandbox', 'compose-overrides');
+    const yaml = 'services:\n  web:\n    extra_hosts: ["api:127.0.0.1"]\n';
+    const stored = await f.client.storeComposeOverride('group__app-0123abcd', yaml);
+    await f.provider.acquire(WS1);
+    await f.provider.suspend(WS1);
+    expect(fs.readFileSync(stored, 'utf8')).toBe(yaml);
+    expect((await f.provider.acquire(WS1)).resumed).toBe(true);
+    expect(await f.provider.reset()).toMatchObject({ composeOverrides: 1 });
+    expect(fs.existsSync(stored)).toBe(false);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    // The close does the same; the directory stays the daemon's for the next store.
+    await f.client.storeComposeOverride('group__app-0123abcd', yaml);
+    await f.client.storeComposeOverride('other-89abcdef', yaml);
+    await f.provider.close(WS1);
+    expect(f.logs.at(-1)).toMatch(/ composeOverrides=2$/);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(fs.lstatSync(dir).mode & 0o777).toBe(0o755);
+    expect(await f.client.storeComposeOverride('next-01234567', yaml)).toBe(
+      path.join(dir, 'next-01234567.yml'),
+    );
   });
 
   it('a daemon that does not answer fails the suspend (a cancel then only logs it)', async () => {
@@ -210,7 +237,15 @@ describe('sandbox-reset.mjs', () => {
     const o = io();
     expect(await runSandboxReset(env(f.client.endpoint), o.io)).toBe(0);
     expect(o.out.map((line) => JSON.parse(line) as unknown)).toEqual([
-      { reset: true, processes: 1, containers: 1, checkouts: 1, gitDependencies: 0, media: 0 },
+      {
+        reset: true,
+        processes: 1,
+        containers: 1,
+        checkouts: 1,
+        gitDependencies: 0,
+        media: 0,
+        composeOverrides: 0,
+      },
     ]);
     expect([...o.out, ...o.err].join('\n')).not.toContain(TOKEN);
     expect((await f.client.workspace()).checkouts).toEqual({});

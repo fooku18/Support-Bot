@@ -3,7 +3,8 @@
  * the Compose test instance: empties the `static` sandbox
  * (`StaticSandboxProvider.reset`: every process, every container but the
  * sentinel, unused named volumes and networks, every checkout, every
- * provided git dependency and the media; images and the build cache stay).
+ * provided git dependency, the media and the stored Compose overrides;
+ * images and the build cache stay).
  * The live runner runs it before each sandbox scenario, so a scenario never
  * sees an earlier one's work. It reads the
  * same `SANDBOX_*` settings as the agent, refuses every provider but

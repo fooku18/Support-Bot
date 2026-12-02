@@ -78,6 +78,10 @@ describe('the fake daemon, protocol 2', () => {
       .catch((error: DaemonError) => error);
     expect(big).toMatchObject({ kind: 'client', code: 'too-large' });
     expect(fake.requests).toHaveLength(before);
+    // The static provider's close empties them.
+    expect(await client.removeComposeOverrides()).toBe(1);
+    expect(fs.existsSync(stored)).toBe(false);
+    expect(await client.removeComposeOverrides()).toBe(0);
   });
 
   it('refuses a wrong token and an unknown pod', async () => {

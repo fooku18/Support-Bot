@@ -15,6 +15,7 @@ import {
   SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
   SANDBOX_COMPOSE_OVERRIDES_KEPT,
   type ComposeOverrideResult,
+  type RemoveComposeOverridesResult,
 } from './protocol.js';
 
 const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
@@ -47,12 +48,37 @@ export function validateOverrideId(raw: string): string {
  * at that name is replaced, never followed), all by names relative to the
  * directory opened with `O_NOFOLLOW`. It keeps the
  * `SANDBOX_COMPOSE_OVERRIDES_KEPT` written last and removes anything else.
+ * Only `DELETE /v1/compose-overrides` (the `static` provider's close and
+ * reset) empties the directory; a start keeps it.
  */
 export class ComposeOverrides {
   private readonly dir: string;
 
   constructor(private readonly deps: { layout: Layout; account: DaemonAccount; log: Logger }) {
     this.dir = deps.layout.composeOverrides;
+  }
+
+  /**
+   * `DELETE /v1/compose-overrides`: empties the directory (the same checks
+   * as a store), so a later test scenario can't read an earlier one's
+   * overrides; `removed` counts the stored overrides.
+   */
+  removeAll(): RemoveComposeOverridesResult {
+    const dir = this.openDirectory();
+    let removed = 0;
+    try {
+      for (const entry of fs.readdirSync(`/proc/self/fd/${dir}`)) {
+        const at = `/proc/self/fd/${dir}/${entry}`;
+        if (STORED_RE.test(entry) && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile())
+          removed += 1;
+        fs.rmSync(at, { recursive: true, force: true });
+      }
+      fs.fsyncSync(dir);
+    } finally {
+      fs.closeSync(dir);
+    }
+    this.deps.log('compose-overrides-removed', { removed });
+    return { removed };
   }
 
   /** Stores `content` as `<id>.yml`; answers the path to pass with `-f`. */

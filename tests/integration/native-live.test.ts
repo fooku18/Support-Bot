@@ -3072,7 +3072,14 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       sandboxReset: () => {
         order.push('reset');
         if (resetFails) throw new LiveError('sandbox_reset_failed', true);
-        return { processes: 2, containers: 1, checkouts: 1, gitDependencies: 1, media: 2 };
+        return {
+          processes: 2,
+          containers: 1,
+          checkouts: 1,
+          gitDependencies: 1,
+          media: 2,
+          composeOverrides: 1,
+        };
       },
       runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
         order.push('steps');
@@ -3092,6 +3099,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         checkouts: 1,
         gitDependencies: 1,
         media: 2,
+        composeOverrides: 1,
       });
       // A failed reset blocks before any step.
       order.length = 0;
@@ -3515,10 +3523,17 @@ describe('sandbox scenarios', () => {
       sandboxReset(
         d,
         ok(
-          'progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5}\n',
+          'progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5,"composeOverrides":6}\n',
         ),
       ),
-    ).toEqual({ processes: 1, containers: 2, checkouts: 3, gitDependencies: 4, media: 5 });
+    ).toEqual({
+      processes: 1,
+      containers: 2,
+      checkouts: 3,
+      gitDependencies: 4,
+      media: 5,
+      composeOverrides: 6,
+    });
     expect(calls[0]).toEqual([
       'exec',
       '-T',
@@ -3532,6 +3547,8 @@ describe('sandbox scenarios', () => {
       '{"reset":false}',
       '{"reset":true,"processes":"1"}',
       '{"reset":true,"processes":1,"containers":2,"checkouts":3}',
+      // Without the overrides' count.
+      '{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5}',
     ])
       expect(() => sandboxReset(d, ok(out))).toThrow('sandbox_reset_failed');
     expect(() =>
