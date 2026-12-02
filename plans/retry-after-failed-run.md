@@ -50,10 +50,11 @@ authorization, and the channel's **Automatic thread replies** setting.
 ## Verification
 
 - Deterministic: T0–T2 passed (Slack 286 tests, agent 1115). T3
-  `application` passed (83 records, 71 s) with both new checks. Before the
-  change the new adapter test fails (no decider call for a thread without
-  `delivered`) and the T3 retry check fails with
-  `thread_requires_explicit_control`.
+  `application` passed (83 records, 71 s), including
+  `follow-up-after-an-undelivered-run-is-admitted` and the new refusal at a
+  posted question. The new adapter test fails against `main`'s adapter. The
+  T3 retry check was not run against the old service; its old rule refused
+  every follow-up without a delivery row.
 - Live: BLOCKED until the image is deployed to staging; then in #test-1234 a
   run that ends without an answer, followed by a plain "try again".
 
