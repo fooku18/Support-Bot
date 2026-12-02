@@ -41,6 +41,8 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
 ];
+/** Polls a suspended question step waits for the question before it fails. */
+const QUESTION_POLLS = 4;
 /** Coding modes a scenario can require; the test instance rests in `off`.
  * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`). */
 export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish'];
@@ -2125,6 +2127,9 @@ export async function runScenario({
       }
     }
     const until = Date.now() + timeoutMs;
+    // Polls that saw the run suspended and app messages without the question:
+    // the question may still be on its way (a status line can come first).
+    let unmatchedQuestionPolls = 0;
     for (;;) {
       const current = await observe(rootTs, entry);
       if (own(current)) {
@@ -2152,7 +2157,8 @@ export async function runScenario({
             save();
             return rootTs;
           }
-          if (asked.length) throw new LiveError('expected_question_fact_missing');
+          if (asked.length && ++unmatchedQuestionPolls >= QUESTION_POLLS)
+            throw new LiveError('expected_question_fact_missing');
         } else if (current.delivery?.outcome === 'delivered') {
           // A step that declares no publication must create none.
           if (!value.publication && current.publications?.length)

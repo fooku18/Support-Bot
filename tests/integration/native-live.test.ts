@@ -1093,7 +1093,8 @@ describe('native live driver', () => {
       ],
     };
     let seq = 0,
-      askTs = '';
+      askTs = '',
+      pendingQuestion = () => {};
     const state = new Map<string, Record<string, unknown>>(),
       threads = new Map<string, Array<Record<string, unknown>>>(),
       sent: string[] = [];
@@ -1140,17 +1141,22 @@ describe('native live driver', () => {
             suspended: true,
             delivery: null,
           });
-          threads.get(root)!.push({
-            ts: `${seq}.5`,
-            user: 'UAPP',
-            text: 'Which colour?',
-          });
+          // The run is suspended before its question is posted; a status line
+          // shows first. The step waits for the question.
+          threads.get(root)!.push({ ts: `${seq}.4`, user: 'UAPP', text: 'Thinking…' });
+          let reads = 0;
+          pendingQuestion = () => {
+            if (++reads === 2)
+              threads.get(root)!.push({ ts: `${seq}.5`, user: 'UAPP', text: 'Which colour?' });
+          };
         } else if (text === 'teal-42') deliver(root, 'run-ask', 'STUB_ASK_RESULT teal-42', askTs);
         else deliver(root, `run-${seq}`, 'empty', ts);
         return { ts, channel: 'CTEST' };
       }
-      if (method === 'conversations.replies')
+      if (method === 'conversations.replies') {
+        pendingQuestion();
         return { messages: threads.get(String(body.ts)), response_metadata: { next_cursor: '' } };
+      }
       throw Error('unexpected');
     };
     const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
