@@ -478,10 +478,15 @@ Restored from `79f4c4a` and adapted:
   a person's text is never cut or rewritten (B3-R1-01, B3-R1-02). The read
   follows no redirect and must still be the open task merge request (project,
   IID, branches, marker, one pair of section markers), and the title is
-  set only while it is still the agent's (B3-R2-02 to B3-R2-04). GitLab has
-  no revision check for a merge request update: a person's edit saved
-  between the runtime's read and write (one round trip) is lost; this is
-  the remaining window (B3-R2-03).
+  set only while it is still the agent's (B3-R2-02 to B3-R2-04). The write
+  carries the read's `lock_version`, so GitLab refuses it (409) when a
+  person saved in between; the publisher has the runtime read and write
+  once more. Without a `lock_version` (GitLab before 19.7) the update is
+  refused (B3-R2-03, B3-R3-01). The read must also show the checkout's
+  project as source and target (no fork, B3-R3-03), and the task marker on
+  the section's last line (B3-R3-04). A merge request that appears during
+  creation goes through the same checked update before anything is
+  confirmed (B3-R3-02).
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.

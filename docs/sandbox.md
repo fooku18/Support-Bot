@@ -579,14 +579,20 @@ this order:
    already is this tree (a push whose answer was lost) is reused.
 6. **The task merge request.** One per (workspace, project), targeting the
    branch the checkout was cloned from, found by the source branch and the
-   `[task:<workspace>]` marker before one is created. The bot section of its
+   `[task:<workspace>]` marker before one is created. A merge request that
+   appears on the task branch meanwhile (GitLab answers the creation with a
+   conflict) is updated like a found one, so the tool runtime confirms its
+   section is the task's before anything is confirmed. Its source and target
+   are the checkout's project, never a fork. The bot section of its
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown
-   (uploaded to that project only), the task, run, commit and tree, and the
-   verification; follow-ups replace only that section and keep the title a
+   (uploaded to that project only), the task, run, commit and tree, the
+   verification, and the task marker as its last line; follow-ups replace only that section and keep the title a
    person changed. The tool runtime replaces the section in the description
-   it reads right before the write ([GitLab](gitlab.md)). The model's text
-   can't open or close the section; a description that holds the section
+   it reads right before the write, guarded by GitLab's `lock_version`; a
+   person's save in between makes GitLab refuse the write, and the step
+   reads and writes once more ([GitLab](gitlab.md)). The model's text and
+   the verification commands can't open or close the section; a description that holds the section
    markers more than once stops the update, and a person fixes it on
    GitLab. A merged, closed or retargeted task merge request stops
    publication; a person decides how to go on.

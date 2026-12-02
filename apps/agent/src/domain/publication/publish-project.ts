@@ -132,6 +132,9 @@ interface MrData {
   web_url: string;
   source_branch: string;
   target_branch: string;
+  /** Both the checkout's project: a fork's MR shows another repository's changes. */
+  source_project_id: number;
+  target_project_id: number;
   state: string;
   title: string;
   description: string;
@@ -153,6 +156,8 @@ function asMr(data: unknown): MrData {
     typeof record.web_url !== 'string' ||
     typeof record.source_branch !== 'string' ||
     typeof record.target_branch !== 'string' ||
+    !Number.isSafeInteger(record.source_project_id) ||
+    !Number.isSafeInteger(record.target_project_id) ||
     typeof record.state !== 'string'
   ) {
     throw new PublisherError('GitLab returned an unreadable merge request', true);
@@ -163,6 +168,8 @@ function asMr(data: unknown): MrData {
     web_url: record.web_url,
     source_branch: record.source_branch,
     target_branch: record.target_branch,
+    source_project_id: record.source_project_id as number,
+    target_project_id: record.target_project_id as number,
     state: record.state,
     title: typeof record.title === 'string' ? record.title : '',
     description: typeof record.description === 'string' ? record.description : '',
@@ -260,6 +267,8 @@ function validateTaskMr(
 ): MrData {
   if (
     mr.project_id !== record.projectId ||
+    mr.source_project_id !== record.projectId ||
+    mr.target_project_id !== record.projectId ||
     (expectedIid !== null && mr.iid !== expectedIid) ||
     mr.web_url !==
       `https://${options.gitlabHost.trim().toLowerCase()}/${record.project}/-/merge_requests/${mr.iid}` ||
@@ -608,9 +617,12 @@ async function publishVerifiedTree(
         : []),
       ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
       `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
-      `Verification: ${activeVerifications(verified)
-        .map((entry) => `\`${entry.command.replace(/`/g, "'").slice(0, 120)}\` ${entry.status}`)
-        .join(', ')}`,
+      neutralizeMarkers(
+        `Verification: ${activeVerifications(verified)
+          .map((entry) => `\`${entry.command.replace(/`/g, "'").slice(0, 120)}\` ${entry.status}`)
+          .join(', ')}`,
+      ),
+      // The task line is the section's last line before BOT_END (taskMarkerOf).
       marker,
       BOT_END,
     ].join('\n');
@@ -622,32 +634,13 @@ async function publishVerifiedTree(
       marker,
       existing?.iid ?? intent.mrIid,
     );
-    let mr: MrData;
+    let mr!: MrData;
     // GitLab acknowledged a merge request write: from then on every failure is uncertain.
     let wrote = false;
-    if (checked !== null) {
-      const updated = requireOk(
-        await write(
-          options.gitlab,
-          validateGitlabOperation('update_merge_request', {
-            project: String(verified.projectId),
-            merge_request_iid: checked.iid,
-            bot_section: botSection,
-            // The runtime checks this against the MR it reads right before the write.
-            expected_target_branch: targetBranch,
-            // A title a person changed stays theirs: the runtime sets it only
-            // while it is still the agent's last one.
-            ...(intent.mrTitle !== null ? { title, expected_title: intent.mrTitle } : {}),
-          }),
-          'task MR update',
-        ),
-        'task MR update',
-      );
-      wrote = true;
-      mr = acknowledged('task MR update', () =>
-        validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, checked.iid),
-      );
-    } else {
+    let createdMr = false;
+    // The MR to update: the one found, or one that appeared while creating.
+    let target: MrData | null = checked;
+    if (target === null) {
       persist({ state: 'mr_outcome_uncertain' });
       const created = await write(
         options.gitlab,
@@ -661,20 +654,55 @@ async function publishVerifiedTree(
         'task MR creation',
       );
       if (!created.ok && created.errorCategory === 'conflict') {
-        const found = await findTaskMr(options, verified, targetBranch, marker, null);
-        if (found === null)
+        // An open MR on the task branch appeared since the lookup. It is
+        // updated like a found one: the tool runtime checks its whole
+        // description for the task marker, and the update writes this run's
+        // section, before anything is confirmed.
+        target = await findTaskMr(options, verified, targetBranch, marker, null);
+        if (target === null)
           throw new PublisherError(
             'an open MR for the task branch exists without the task marker; operator decision required',
             true,
           );
-        mr = found;
       } else {
         const ok = requireOk(created, 'task MR creation');
         wrote = true;
+        createdMr = true;
         mr = acknowledged('task MR creation', () =>
           validateTaskMr(asMr(ok.data), options, verified, targetBranch, marker),
         );
       }
+    }
+    if (target !== null) {
+      const iid = target.iid;
+      const update = () =>
+        write(
+          options.gitlab,
+          validateGitlabOperation('update_merge_request', {
+            project: String(verified.projectId),
+            merge_request_iid: iid,
+            bot_section: botSection,
+            // The runtime checks this against the MR it reads right before the write.
+            expected_target_branch: targetBranch,
+            // A title a person changed stays theirs: the runtime sets it only
+            // while it is still the agent's last one.
+            ...(intent.mrTitle !== null ? { title, expected_title: intent.mrTitle } : {}),
+          }),
+          'task MR update',
+        );
+      let answer = await update();
+      // GitLab refused the write (409): a person saved the title or
+      // description after the runtime's read. Nothing was written; the
+      // runtime reads again and writes once more.
+      if (!answer.ok && answer.errorCategory === 'conflict') {
+        await options.authorize?.();
+        answer = await update();
+      }
+      const updated = requireOk(answer, 'task MR update');
+      wrote = true;
+      mr = acknowledged('task MR update', () =>
+        validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, iid),
+      );
     }
     try {
       // The task MR is known before the final check: a failure from here on
@@ -682,7 +710,7 @@ async function publishVerifiedTree(
       persist({
         mrIid: mr.iid,
         mrUrl: mr.web_url,
-        mrTitle: checked === null || mr.title === title ? title : intent.mrTitle,
+        mrTitle: createdMr || mr.title === title ? title : intent.mrTitle,
       });
       let finalHead: string | null;
       try {

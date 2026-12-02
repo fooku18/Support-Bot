@@ -21,16 +21,19 @@ const HOST = 'gitlab.example.invalid';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 const UPLOAD_URL = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/screenshot.png';
 const TASK = '0123456789abcdef'.repeat(2);
-const SECTION = `${BOT_START}\n[task:${TASK}]\nNew section.\n${BOT_END}`;
+const SECTION = `${BOT_START}\nNew section.\n[task:${TASK}]\n${BOT_END}`;
 /** The open task MR !3 as GitLab answers it; `description` around the stored section. */
 const taskMr = (fields: Record<string, unknown> = {}, before = '', after = '') => ({
   iid: 3,
   project_id: 4242,
+  source_project_id: 4242,
+  target_project_id: 4242,
+  lock_version: 5,
   title: 'support-agent: T',
   state: 'opened',
   source_branch: `support-agent/${TASK.slice(0, 16)}`,
   target_branch: 'main',
-  description: `${before}${BOT_START}\n[task:${TASK}]\nold\n${BOT_END}${after}`,
+  description: `${before}${BOT_START}\nold\n[task:${TASK}]\n${BOT_END}${after}`,
   ...fields,
 });
 
@@ -43,9 +46,13 @@ interface Seen {
 
 /**
  * A ready GitLab instance behind a fake GitLab that records every request.
- * `mr` answers the read of merge request !3.
+ * `mr` answers the read of merge request !3, `put` its update.
  */
-function runtime(codingPublish?: boolean, mr: () => Response = () => Response.json(taskMr())) {
+function runtime(
+  codingPublish?: boolean,
+  mr: () => Response = () => Response.json(taskMr()),
+  put?: () => Response,
+) {
   const seen: Seen[] = [];
   const fetchImpl: GitlabFetch = async (url, init) => {
     seen.push({
@@ -63,6 +70,7 @@ function runtime(codingPublish?: boolean, mr: () => Response = () => Response.js
         },
         { status: 201 },
       );
+    if (init.method === 'PUT' && put) return put();
     if (init.method === 'POST' || init.method === 'PUT')
       return Response.json({ iid: 3, title: 'T', state: 'opened' }, { status: 201 });
     if (url.pathname.endsWith('/merge_requests/3')) return mr();
@@ -185,7 +193,7 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
       'POST /api/v4/projects/group%2Fapp/uploads',
     ]);
     for (const s of seen) expect(s.headers['private-token']).toBe('runtime-held-secret');
-    expect(JSON.parse(seen[2]!.body as string)).toEqual({ description: SECTION });
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({ description: SECTION, lock_version: 5 });
     const file = (seen[3]!.body as FormData).get('file') as File;
     expect([file.name, file.type, file.size]).toEqual(['screenshot.png', 'image/png', PNG.length]);
     expect(await handleGitlab(read)).toMatchObject({ status: 'completed' });
@@ -237,7 +245,19 @@ describe("an update of the agent's section", () => {
     expect(seen.map((s) => s.method)).toEqual(['GET', 'PUT']);
     expect(JSON.parse(seen[1]!.body as string)).toEqual({
       description: `${before}${SECTION}${after}`,
+      // The version read: GitLab refuses the write if a person saved since.
+      lock_version: 5,
     });
+  });
+
+  it('a stale version GitLab refuses (409) is a failure the runtime does not repeat', async () => {
+    const seen = runtime(
+      true,
+      () => Response.json(taskMr()),
+      () => Response.json({ message: 'changed' }, { status: 409 }),
+    );
+    expect(await handleGitlab(update)).toMatchObject({ status: 'failed', httpStatus: 409 });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'PUT']);
   });
 
   it.each<[string, () => Response, string]>([
@@ -284,9 +304,24 @@ describe("an update of the agent's section", () => {
       "merge request update not sent: the merge request is not the section's task merge request",
     ],
     [
+      'a merge request from a fork',
+      () => Response.json(taskMr({ source_project_id: 977 })),
+      'merge request update not sent: the merge request comes from another project',
+    ],
+    [
+      'no lock_version (GitLab before 19.7)',
+      () => Response.json(taskMr({ lock_version: undefined })),
+      'merge request update not sent: GitLab answered no lock_version (GitLab 19.7 or later is needed)',
+    ],
+    [
       'a description without the task marker',
       () => Response.json(taskMr({ description: `Notes.\n${BOT_START}\nold\n${BOT_END}` })),
-      'merge request update not sent: its description no longer carries the task marker',
+      "merge request update not sent: its description no longer carries the task's section",
+    ],
+    [
+      'a description that quotes the marker without the task section',
+      () => Response.json(taskMr({ description: `A person's MR, like [task:${TASK}].` })),
+      "merge request update not sent: its description no longer carries the task's section",
     ],
     [
       'a quoted start marker above the section',

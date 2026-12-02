@@ -54,18 +54,22 @@ catalog above, so no answer, Code Mode script or exploration can reach them:
 
 The agent never sends a whole description in an update, only its section
 (from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`, with
-the `[task:<workspace>]` marker) and the target branch the task merge
+the `[task:<workspace>]` marker as its last line) and the target branch the task merge
 request must still have. Right before the write, the tool runtime reads the
 merge request itself, whole and unredacted, without following a redirect.
 It sends the update only when that read is still the open task merge
 request:
 
 - the same IID, and the same project for a numeric project;
+- source and target in that project (not a fork's merge request);
+- a `lock_version` (GitLab 19.7 or later);
 - `opened`, with the expected target branch, and with the marker's task
   branch (`support-agent/<first 16 characters of the workspace>`) as its
   source branch;
-- a description that carries the marker and holds the section markers
-  exactly once each, in order (none at all appends the section).
+- a description that holds the section markers exactly once each, in
+  order, and whose section ends with the same task marker. A marker quoted
+  elsewhere doesn't count, so a person's merge request on the task branch
+  is never taken for the task's.
 
 It then sends that description back with only the section replaced. A
 person's text around it reaches GitLab as read, even text the runtime's
@@ -76,10 +80,12 @@ the agent last set (`expected_title`), so a title a person changed stays
 theirs. The agent's markers can appear in a created description only as
 its one section.
 
-GitLab's merge request API has no revision check for an update. A person's
-edit saved between the runtime's read and its write (one round trip) is
-replaced by the read; the window is that short because the read happens
-right before the write.
+The update carries the `lock_version` of that read. GitLab refuses it with
+`409` when a person saved the merge request in between, so their edit is
+never replaced; nothing was written, and the runtime doesn't repeat the
+request. The publication step then has the runtime read and write once
+more. GitLab before 19.7 answers no `lock_version`; the runtime then
+refuses the update instead of writing without the check.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An

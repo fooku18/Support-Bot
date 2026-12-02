@@ -65,7 +65,7 @@ const mp4 = (brand = 'isom') =>
 const MP4 = mp4();
 const b64 = (bytes: Buffer) => bytes.toString('base64');
 const TASK = '0123456789abcdef'.repeat(2);
-const SECTION = `${BOT_START}\n[task:${TASK}]\nNew section.\n${BOT_END}`;
+const SECTION = `${BOT_START}\nNew section.\n[task:${TASK}]\n${BOT_END}`;
 const upload = (fields: Record<string, unknown> = {}) =>
   validateGitlabOperation('upload_project_file', {
     project: 'group/app',
@@ -222,9 +222,16 @@ describe('update_merge_request', () => {
       },
       /one marked section/,
     ],
-    // A section names its task.
+    // A section names its task on its last line; a marker above it is text.
     [
       { bot_section: `${BOT_START}\nNo task.\n${BOT_END}`, expected_target_branch: 'main' },
+      /one marked section/,
+    ],
+    [
+      {
+        bot_section: `${BOT_START}\n[task:${TASK}]\nText.\n${BOT_END}`,
+        expected_target_branch: 'main',
+      },
       /one marked section/,
     ],
     [{ bot_section: SECTION }, /bot_section and expected_target_branch go together/],
@@ -376,7 +383,7 @@ describe('REST requests of the writes', () => {
       bot_section: SECTION,
       expected_target_branch: 'main',
     });
-    const read = (description: string, title = 'Old') => ({ description, title });
+    const read = (description: string, title = 'Old') => ({ description, title, lockVersion: 5 });
     // The section replaces the agent's part of the description read; the rest stays.
     const current = `Basic setup by a reviewer.\n\n${BOT_START}\nold\n${BOT_END}\n\nMore notes.`;
     expect(buildGitlabRequest(sectionUpdate, read(current))).toMatchObject({
@@ -387,13 +394,18 @@ describe('REST requests of the writes', () => {
         value: {
           title: 'New',
           description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.`,
+          // GitLab refuses the write (409) if the MR changed since the read.
+          lock_version: 5,
         },
       },
     });
     // A title a person changed stays theirs.
     expect(buildGitlabRequest(sectionUpdate, read(current, 'Theirs')).body).toEqual({
       kind: 'json',
-      value: { description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.` },
+      value: {
+        description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.`,
+        lock_version: 5,
+      },
     });
     // No section yet: it is appended; an empty description becomes the section.
     expect(buildGitlabRequest(sectionUpdate, read('Notes.')).body).toMatchObject({

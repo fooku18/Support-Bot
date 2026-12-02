@@ -24,7 +24,7 @@ import {
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
-import { replaceBotSection, taskMarkerOf } from './mr-bot-section.js';
+import { currentBotSection, replaceBotSection, taskMarkerOf } from './mr-bot-section.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -348,6 +348,8 @@ export function buildGitlabRequest(
           value: {
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),
+            // GitLab refuses (409) a title or description changed since the read.
+            ...(current !== undefined ? { lock_version: current.lockVersion } : {}),
           },
         },
         `merge_request !${validated.merge_request_iid}${at}`,
@@ -402,6 +404,8 @@ const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
 export interface MergeRequestForUpdate {
   description: string;
   title: string;
+  /** GitLab's version of the title and description; the PUT sends it, so a later edit answers 409. */
+  lockVersion: number;
 }
 
 type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
@@ -447,6 +451,13 @@ export async function readMergeRequestForUpdate(
     (/^[0-9]+$/.test(validated.project) && mr.project_id !== Number(validated.project))
   )
     return { refused: 'GitLab answered another merge request' };
+  // A fork's merge request into the project shows another repository's changes.
+  if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
+    return { refused: 'the merge request comes from another project' };
+  // Without GitLab's version check, a person's edit saved between this read
+  // and the write would be replaced (GitLab 19.7 and later answer it).
+  if (!Number.isSafeInteger(mr.lock_version))
+    return { refused: 'GitLab answered no lock_version (GitLab 19.7 or later is needed)' };
   const section = validated.bot_section;
   if (section !== undefined) {
     const task = taskMarkerOf(section);
@@ -460,14 +471,17 @@ export async function readMergeRequestForUpdate(
     // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
     if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
       return { refused: "the merge request is not the section's task merge request" };
-    if (!description.includes(task.marker))
-      return { refused: 'its description no longer carries the task marker' };
     if (replaceBotSection(description, section) === null)
       return {
         refused: "its description holds the agent's section markers more than once or out of order",
       };
+    // The task MR's own section ends with this task's marker. A marker quoted
+    // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
+    const current = currentBotSection(description);
+    if (current === null || taskMarkerOf(current)?.marker !== task.marker)
+      return { refused: "its description no longer carries the task's section" };
   }
-  return { description, title: mr.title };
+  return { description, title: mr.title, lockVersion: mr.lock_version as number };
 }
 
 /**
@@ -1158,7 +1172,8 @@ function classifyHttpFailure(
   if (httpStatus === 409 || (rejected && /already exists/i.test(output)))
     return {
       errorCategory: 'conflict',
-      error: 'GitLab reported a conflict (resource already exists)',
+      error:
+        'GitLab reported a conflict (the resource already exists, or changed since it was read)',
     };
   if (rejected) {
     const detail = /"message"\s*:\s*("(?:[^"\\]|\\.)*"|\{[^}]*\}|\[[^\]]*\])/.exec(output);
@@ -1248,6 +1263,8 @@ const MR_FIELDS = [
   'state',
   'source_branch',
   'target_branch',
+  'source_project_id',
+  'target_project_id',
   'sha',
   'web_url',
   'created_at',

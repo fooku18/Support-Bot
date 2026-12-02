@@ -204,6 +204,8 @@ interface FakeMr {
   state: 'opened' | 'merged' | 'closed';
   source_branch: string;
   target_branch: string;
+  /** GitLab's revision of the title and description. */
+  lock_version: number;
   created_at: string;
   updated_at: string;
 }
@@ -299,6 +301,9 @@ export function serveGitlab(options: {
     id: project.id * 1000 + mr.iid,
     iid: mr.iid,
     project_id: project.id,
+    source_project_id: project.id,
+    target_project_id: project.id,
+    lock_version: mr.lock_version,
     title: mr.title,
     description: mr.description,
     state: mr.state,
@@ -388,6 +393,7 @@ export function serveGitlab(options: {
           state: 'opened',
           source_branch: source,
           target_branch: String(body.target_branch ?? ''),
+          lock_version: 0,
           created_at: now,
           updated_at: now,
         };
@@ -416,8 +422,12 @@ export function serveGitlab(options: {
         if (!mr) return json(res, 404, { message: '404 Not found' });
         if (take('refuse', 'update_merge_request'))
           return json(res, 403, { message: '403 Forbidden' });
+        // GitLab's version check (19.7+): a stale version changes nothing.
+        if (body.lock_version !== undefined && body.lock_version !== mr.lock_version)
+          return json(res, 409, { message: ['The merge request was changed by someone else'] });
         if (typeof body.title === 'string') mr.title = body.title;
         if (typeof body.description === 'string') mr.description = body.description;
+        mr.lock_version += 1;
         mr.updated_at = now;
         if (take('hang', 'update_merge_request')) {
           entry.hung = true;

@@ -39,7 +39,9 @@ import {
 import {
   BOT_END,
   BOT_START,
+  currentBotSection,
   replaceBotSection,
+  taskMarkerOf,
 } from '../../src/integrations/gitlab/mr-bot-section.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
@@ -79,6 +81,8 @@ afterEach(async () => {
 interface FakeMr {
   iid: number;
   project_id: number;
+  source_project_id: number;
+  target_project_id: number;
   web_url: string;
   source_branch: string;
   target_branch: string;
@@ -132,6 +136,8 @@ function publishingGitlab(
     const mr: FakeMr = {
       iid,
       project_id: 4242,
+      source_project_id: 4242,
+      target_project_id: 4242,
       web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/${iid}`,
       source_branch: validated.source_branch,
       target_branch: validated.target_branch,
@@ -147,6 +153,19 @@ function publishingGitlab(
     // As the tool runtime: the section goes into the description it reads
     // whole; the title only while it is still the expected one.
     const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
+    const notSent = (reason: string) =>
+      new GitlabNotSentError(`merge request update not sent: ${reason}`);
+    if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
+      throw notSent('the merge request comes from another project');
+    if (validated.bot_section !== undefined) {
+      const current = currentBotSection(mr.description);
+      if (
+        replaceBotSection(mr.description, validated.bot_section) !== null &&
+        (current === null ||
+          taskMarkerOf(current)?.marker !== taskMarkerOf(validated.bot_section)?.marker)
+      )
+        throw notSent("its description no longer carries the task's section");
+    }
     const description =
       validated.bot_section === undefined
         ? mr.description
@@ -211,6 +230,7 @@ function publishingGitlab(
     answers,
     /** GitLab's creation of an MR, for an answer that does more around it. */
     created,
+    failed,
     /** GitLab's update of an MR (as the tool runtime sends it), likewise. */
     updated,
     uploadsInto(prefix: string) {
@@ -598,6 +618,79 @@ describe('the publish tool', () => {
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'failed']);
   });
 
+  it('GitLab refusing a stale update (409) is read and written once more', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    // A person saved the description between the runtime's read and its write.
+    let refusals = 1;
+    t.gl.answers.set('update_merge_request', (validated) =>
+      refusals-- > 0 ? t.gl.failed(validated, 409, 'stale') : t.gl.updated(validated),
+    );
+    await t.call('publish', { ...publish, description: 'Now y.' });
+    const updates = t.gl.calls.filter((c) => c.kind === 'update_merge_request');
+    expect(updates).toHaveLength(2);
+    expect(t.gl.mrs[0]!.description).toContain('Now y.');
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed']);
+    // Refused again: nothing was written, so the failure is definite.
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'z\n' });
+    await t.call('verify', { command: 'true' });
+    refusals = 2;
+    await expect(t.call('publish', { ...publish, description: 'Now z.' })).rejects.toThrow(
+      /task MR update/,
+    );
+    expect(t.gl.mrs[0]!.description).not.toContain('Now z.');
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed', 'failed']);
+  });
+
+  it("an MR that appears on the task branch while creating is not confirmed unless its section is the task's", async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    // A person opens an MR on the task branch first; GitLab's reads cut its long text.
+    const theirs = `A person's notes.\n${'p'.repeat(20_000)}`;
+    t.gl.answers.set('create_merge_request', (validated) => {
+      t.gl.answers.delete('create_merge_request');
+      if (validated.kind !== 'create_merge_request') throw new Error('not a creation');
+      t.gl.mrs.push({
+        iid: 1,
+        project_id: 4242,
+        source_project_id: 4242,
+        target_project_id: 4242,
+        web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/1`,
+        source_branch: validated.source_branch,
+        target_branch: validated.target_branch,
+        state: 'opened',
+        title: 'Their MR',
+        description: theirs,
+      });
+      return t.gl.created(validated);
+    });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /task MR update refused: merge request update not sent: its description no longer carries the task's section/,
+    );
+    expect(t.gl.mrs).toHaveLength(1);
+    expect(t.gl.mrs[0]!).toMatchObject({ title: 'Their MR', description: theirs });
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
+  });
+
+  it('a task marker or section marker quoted in the text or a verification command is text; follow-ups still publish', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('verify', { command: `true '${BOT_END}'` });
+    await t.call('publish', { ...publish, description: `Like ${MARKER} before.` });
+    const mr = t.gl.mrs[0]!;
+    expect(mr.description.split(BOT_END)).toHaveLength(2);
+    expect(mr.description.endsWith(`\n${MARKER}\n${BOT_END}`)).toBe(true);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('verify', { command: `true '${BOT_END}'` });
+    await t.call('publish', { ...publish, description: 'Now y.' });
+    expect(mr.description).toContain('Now y.');
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed']);
+  });
+
   it('a failed branch check after an acknowledged MR write is uncertain; the intent keeps the task MR', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();
@@ -635,6 +728,11 @@ describe('the publish tool', () => {
     [
       'retargeted',
       (mr: FakeMr) => Object.assign(mr, { target_branch: 'release' }),
+      /was retargeted or replaced; publication stopped/,
+    ],
+    [
+      'opened from a fork',
+      (mr: FakeMr) => Object.assign(mr, { source_project_id: 9999 }),
       /was retargeted or replaced; publication stopped/,
     ],
   ])(

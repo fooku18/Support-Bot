@@ -7,12 +7,16 @@
 
 export const BOT_START = '<!-- support-agent:start -->';
 export const BOT_END = '<!-- support-agent:end -->';
-/** The task marker a task MR's section carries: `[task:<workspace id>]`. */
-const TASK_MARKER = /\[task:([0-9a-f]{32,64})\]/;
+/**
+ * The task marker a task MR's section carries on its last line, right
+ * before `BOT_END`: `[task:<workspace id>]`. Only that line counts; a marker
+ * quoted in the text above it is text.
+ */
+const TASK_FOOTER = /\n(\[task:([0-9a-f]{32,64})\])\n<!-- support-agent:end -->$/;
 
 const count = (text: string, marker: string) => text.split(marker).length - 1;
 
-/** A section starts with `BOT_START`, ends with `BOT_END`, holds neither elsewhere, and names its task. */
+/** A section starts with `BOT_START`, ends with its task line and `BOT_END`, and holds neither marker elsewhere. */
 export function isBotSection(text: string): boolean {
   return (
     text.startsWith(BOT_START) &&
@@ -24,10 +28,10 @@ export function isBotSection(text: string): boolean {
   );
 }
 
-/** The `[task:<id>]` marker of a section, or null. */
+/** The `[task:<id>]` marker on a section's last line, or null. */
 export function taskMarkerOf(section: string): { marker: string; workspaceId: string } | null {
-  const match = TASK_MARKER.exec(section);
-  return match === null ? null : { marker: match[0], workspaceId: match[1]! };
+  const match = TASK_FOOTER.exec(section);
+  return match === null ? null : { marker: match[1]!, workspaceId: match[2]! };
 }
 
 /**
@@ -36,6 +40,14 @@ export function taskMarkerOf(section: string): { marker: string; workspaceId: st
  */
 export function neutralizeMarkers(text: string): string {
   return text.replaceAll('<!-- support-agent:', '<!-- support-agent :');
+}
+
+/** The description's one section, or null when it has none or its markers are ambiguous. */
+export function currentBotSection(description: string): string | null {
+  if (count(description, BOT_START) !== 1 || count(description, BOT_END) !== 1) return null;
+  const start = description.indexOf(BOT_START);
+  const end = description.indexOf(BOT_END);
+  return end < start ? null : description.slice(start, end + BOT_END.length);
 }
 
 /**

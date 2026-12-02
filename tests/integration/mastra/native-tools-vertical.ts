@@ -496,7 +496,7 @@ async function client(): Promise<void> {
       {
         project: GITLAB_PROJECT,
         merge_request_iid: GITLAB_MR_IID,
-        bot_section: `<!-- support-agent:start -->\n[task:${GITLAB_TASK_ID}]\nTOOLS_FACT_gitlab_mr updated\n<!-- support-agent:end -->`,
+        bot_section: `<!-- support-agent:start -->\nTOOLS_FACT_gitlab_mr updated\n[task:${GITLAB_TASK_ID}]\n<!-- support-agent:end -->`,
         expected_target_branch: 'main',
       },
     ],
