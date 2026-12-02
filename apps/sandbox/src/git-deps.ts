@@ -2,17 +2,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { RequestError } from './errors.js';
-import { lstatIfPresent, readdirIfPresent } from './files.js';
+import {
+  Dir,
+  errorCode,
+  lstatIfPresent,
+  openChildDir,
+  openDir,
+  Pacer,
+  readdirIfPresent,
+  realChildDir,
+  removeEntry,
+} from './files.js';
 import type { Git } from './git.js';
-import { ownPath, type RunAs } from './identity.js';
+import { writeNewFile, type RunAs } from './identity.js';
 import type { Layout } from './layout.js';
 import type { Logger } from './log.js';
-import { SANDBOX_GIT_BUNDLE_MAX_BYTES, type GitDependencyResult } from './protocol.js';
+import {
+  SANDBOX_GIT_BUNDLE_MAX_BYTES,
+  type GitDependencyResult,
+  type RemoveGitDependenciesResult,
+} from './protocol.js';
 
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const HOST_RE = new RegExp(`^${LABEL}(?:\\.${LABEL})*$`);
 const SEGMENT_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const MAX_SEGMENTS = 20;
+
+function unsafeDestination(): RequestError {
+  return new RequestError(409, 'unsafe-destination', 'a link or file is in the way');
+}
 
 /** One provided repository: `<host>` and `<path>` without `.git`. */
 export interface Dependency {
@@ -63,7 +81,16 @@ function spellings(dep: Dependency): string[] {
  * local repository instead of reaching another one.
  */
 export class GitDependencies {
+  /** Provides and the removal run one after the other: a removal never meets a clone. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly deps: { layout: Layout; runAs: RunAs; git: Git; log: Logger }) {}
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
 
   private repository(dep: Dependency): string {
     return path.join(this.deps.layout.gitDeps, dep.host, `${dep.path}.git`);
@@ -95,13 +122,12 @@ export class GitDependencies {
       .sort((a, b) => `${a.host}/${a.path}`.localeCompare(`${b.host}/${b.path}`));
   }
 
-  /** Rewrites `gitconfig` from the provided repositories (on start and after each one). */
-  regenerate(): void {
+  /** Rewrites `gitconfig` from the provided repositories (on start and after each change). */
+  regenerate(deps: Dependency[] = this.list()): void {
     const lines = [
       '# Written by the sandbox daemon from the repositories in this directory.',
-      '# It is rewritten on every daemon start and every provided dependency.',
+      '# It is rewritten on every daemon start and every provided or removed dependency.',
     ];
-    const deps = this.list();
     for (const dep of deps) {
       lines.push(`[url "${this.repository(dep)}"]`);
       for (const url of spellings(dep)) lines.push(`\tinsteadOf = ${url}`);
@@ -111,31 +137,80 @@ export class GitDependencies {
       for (const dep of deps) lines.push(`\tdirectory = ${this.repository(dep)}`);
     }
     const { gitConfig, gitDeps } = this.deps.layout;
-    // A fresh name with O_EXCL: never written through a link a command planted.
     const temp = path.join(gitDeps, `.gitconfig-${randomBytes(6).toString('hex')}`);
-    fs.writeFileSync(temp, `${lines.join('\n')}\n`, { mode: 0o644, flag: 'wx' });
-    ownPath(temp, this.deps.runAs);
+    writeNewFile(temp, `${lines.join('\n')}\n`, 0o644, this.deps.runAs);
     fs.renameSync(temp, gitConfig);
     this.deps.log('git-deps-config', { repositories: deps.length });
   }
 
-  /** Real directories down to the repository's parent; a link or file on the way is refused. */
-  private parent(dep: Dependency): string {
-    let current = this.deps.layout.gitDeps;
-    for (const part of [dep.host, ...dep.path.split('/').slice(0, -1)]) {
-      current = path.join(current, part);
-      const stat = lstatIfPresent(current);
-      if (stat === null) {
-        fs.mkdirSync(current, { mode: 0o755 });
-        ownPath(current, this.deps.runAs);
-      } else if (!stat.isDirectory()) {
-        throw new RequestError(409, 'unsafe-destination', 'a link or file is in the way');
-      }
+  /** `/workspace/.git-deps`, opened from `/workspace` (never through a link). */
+  private openRoot(): Dir {
+    const workspace = openDir(this.deps.layout.root);
+    try {
+      return openChildDir(workspace, path.basename(this.deps.layout.gitDeps));
+    } finally {
+      workspace.close();
     }
-    return current;
   }
 
-  async provide(dep: Dependency, body: AsyncIterable<Uint8Array>): Promise<GitDependencyResult> {
+  /**
+   * The repository's parent, pinned: each directory down to it is opened
+   * (made when absent, owned by the command account) below the previous one
+   * with `O_DIRECTORY | O_NOFOLLOW`; a link or file on the way is refused.
+   * The caller closes it.
+   */
+  private openParent(dep: Dependency): Dir {
+    let dir = this.openRoot();
+    try {
+      for (const part of [dep.host, ...dep.path.split('/').slice(0, -1)]) {
+        const next = realChildDir(dir, part, this.deps.runAs, false);
+        dir.close();
+        dir = next;
+      }
+      return dir;
+    } catch (err) {
+      dir.close();
+      if (errorCode(err) === 'ELOOP' || errorCode(err) === 'ENOTDIR') throw unsafeDestination();
+      throw err;
+    }
+  }
+
+  /**
+   * `DELETE /v1/git-deps`: first a `gitconfig` without any rewrite, so no URL
+   * resolves to a local copy any more, then everything else in the
+   * directory goes, through descriptors (`removeEntry`): a command that swaps
+   * a directory for a link meanwhile has the link removed, never what it
+   * points to.
+   */
+  removeAll(): Promise<RemoveGitDependenciesResult> {
+    return this.serial(async () => {
+      const removed = this.list().length;
+      this.regenerate([]);
+      const keep = path.basename(this.deps.layout.gitConfig);
+      const root = this.openRoot();
+      try {
+        const pacer = new Pacer();
+        // Names as bytes: a name that isn't UTF-8 still goes.
+        for (const name of fs.readdirSync(root.proc, { encoding: 'buffer' })) {
+          if (name.toString('latin1') === keep) continue;
+          await removeEntry(root, name, pacer);
+        }
+      } finally {
+        root.close();
+      }
+      this.deps.log('git-deps-removed', { repositories: removed });
+      return { removed };
+    });
+  }
+
+  provide(dep: Dependency, body: AsyncIterable<Uint8Array>): Promise<GitDependencyResult> {
+    return this.serial(() => this.place(dep, body));
+  }
+
+  private async place(
+    dep: Dependency,
+    body: AsyncIterable<Uint8Array>,
+  ): Promise<GitDependencyResult> {
     const { layout, git } = this.deps;
     const bundle = path.join(layout.staging, `bundle-${randomBytes(8).toString('hex')}`);
     const handle = await fs.promises.open(bundle, 'wx', 0o644);
@@ -156,25 +231,35 @@ export class GitDependencies {
       } finally {
         await handle.close();
       }
-      const parent = this.parent(dep);
-      const final = this.repository(dep);
-      const incoming = path.join(parent, `.incoming-${randomBytes(6).toString('hex')}.git`);
+      // Pinned before the clone: a command that moves or swaps a directory on
+      // the way while git runs never redirects the renames and removals below.
+      const parent = this.openParent(dep);
+      const pacer = new Pacer();
+      const name = `${path.posix.basename(dep.path)}.git`;
+      const incoming = `.incoming-${randomBytes(6).toString('hex')}.git`;
       try {
-        await git.run(['clone', '--bare', '--quiet', bundle, incoming], { cwd: parent });
+        // git runs as the command account, in the pinned parent.
+        await git.run(['clone', '--bare', '--quiet', bundle, incoming], { cwd: parent.proc });
         // The bundle's path is the clone's origin; nothing points back at it.
-        await git.run(['remote', 'remove', 'origin'], { cwd: incoming });
-        const old = lstatIfPresent(final);
-        const aside = path.join(parent, `.old-${randomBytes(6).toString('hex')}.git`);
-        if (old?.isDirectory() === true) fs.renameSync(final, aside);
-        else if (old !== null) fs.rmSync(final, { force: true });
-        fs.renameSync(incoming, final);
-        fs.rmSync(aside, { recursive: true, force: true });
+        await git.run(['remote', 'remove', 'origin'], { cwd: parent.child(incoming) });
+        const aside = `.old-${randomBytes(6).toString('hex')}.git`;
+        if (lstatIfPresent(parent.child(name))?.isDirectory() === true) {
+          fs.renameSync(parent.child(name), parent.child(aside));
+        } else {
+          await removeEntry(parent, name, pacer);
+        }
+        fs.renameSync(parent.child(incoming), parent.child(name));
+        await removeEntry(parent, aside, pacer);
       } finally {
-        fs.rmSync(incoming, { recursive: true, force: true });
+        try {
+          await removeEntry(parent, incoming, pacer);
+        } finally {
+          parent.close();
+        }
       }
       this.regenerate();
       this.deps.log('git-dependency-provided', { host: dep.host, path: dep.path, bytes });
-      return { repository: final, urls: spellings(dep) };
+      return { repository: this.repository(dep), urls: spellings(dep) };
     } finally {
       fs.rmSync(bundle, { force: true });
     }

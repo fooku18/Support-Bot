@@ -1,0 +1,21 @@
+# A web app and its cache on a named network, with published ports.
+services:
+  web:
+    image: node:24
+    command: ['node', 'server.js']
+    ports:
+      - '8080:3000'
+    environment:
+      REDIS_URL: redis://redis:6379
+    networks:
+      - front
+    depends_on:
+      - redis
+  redis:
+    image: redis:7
+    ports:
+      - '127.0.0.1:6379:6379'
+    networks:
+      front: {}
+networks:
+  front: {}

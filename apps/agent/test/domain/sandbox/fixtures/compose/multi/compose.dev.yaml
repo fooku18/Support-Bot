@@ -1,0 +1,14 @@
+# Local development additions on top of compose.yaml.
+services:
+  web:
+    build: .
+    ports:
+      - '5173:5173'
+    environment:
+      LOG_LEVEL: debug
+      PORT: '5173'
+    networks: !reset []
+  mail:
+    image: axllent/mailpit:1
+  cache:
+    image: !override valkey/valkey:8

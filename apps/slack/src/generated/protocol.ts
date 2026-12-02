@@ -259,6 +259,13 @@ export type CancellationOutcome =
   | typeof CANCELLATION_CONVERTED_TO_STEERING;
 
 /**
+ * Upper bound of a question's answer the agent's resume accepts, in UTF-16
+ * code units. The Slack adapter forwards a reply to a pending plan whole or
+ * not at all, so it checks the same bound before the resume.
+ */
+export const MAX_RESUME_ANSWER_CHARS = 10_000;
+
+/**
  * The registry summary a task cell publishes: pending-work counters that let
  * pollers discover work after any restart without scanning every cell.
  */

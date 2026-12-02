@@ -398,3 +398,64 @@ describe('stale intents and busy workspaces', () => {
     expect([1, 2, 3].map((n) => h.record(n)?.state)).toEqual(['hot', 'closed', 'suspended']);
   });
 });
+
+describe("a run's lease (B2-2: a run holds the lifecycle lock)", () => {
+  it('holds the lock for the whole run: the sweepers skip it; at its end the idle TTL starts', async () => {
+    const provider = h.provider({ idleTtlSeconds: 600 });
+    const lease = await provider.lease(ws(1));
+    await lease.acquire();
+    // Far past the idle TTL while the run holds its lease: nothing happens.
+    h.clock.t += 3600_000;
+    await provider.sweep();
+    expect(h.record(1)?.state).toBe('hot');
+    expect(provider.locks.held(ws(1))).toBe(true);
+    lease.release();
+    expect(provider.locks.held(ws(1))).toBe(false);
+    expect(h.record(1)?.lastStepAt).toBe(h.clock.t);
+    // The idle TTL counts from the run's end, not from its acquire.
+    h.clock.t += 599_000;
+    await provider.sweep();
+    expect(h.record(1)?.state).toBe('hot');
+    h.clock.t += 1000;
+    await provider.sweep();
+    expect(h.record(1)?.state).toBe('suspended');
+  });
+
+  it('a second lease of the workspace waits for the first; an abort ends the wait', async () => {
+    const provider = h.provider();
+    const first = await provider.lease(ws(1));
+    const controller = new AbortController();
+    const second = provider.lease(ws(1), controller.signal);
+    controller.abort(new Error('cancelled'));
+    await expect(second).rejects.toThrow('cancelled');
+    let third = false;
+    const waiting = provider.lease(ws(1)).then((lease) => {
+      third = true;
+      return lease;
+    });
+    await Promise.resolve();
+    expect(third).toBe(false);
+    first.release();
+    (await waiting).release();
+    expect(third).toBe(true);
+    expect(provider.locks.held(ws(1))).toBe(false);
+  });
+});
+
+describe("retention's close (A4 with a provider)", () => {
+  it('closes a suspended sandbox (pod and claim gone) and answers true; a busy one is skipped', async () => {
+    const provider = h.provider();
+    await provider.acquire(ws(1));
+    await provider.suspend(ws(1));
+    const lease = await provider.lease(ws(1));
+    expect(await provider.closeForRetention(ws(1))).toBe(false);
+    expect(h.record(1)?.state).toBe('suspended');
+    lease.release();
+    expect(await provider.closeForRetention(ws(1))).toBe(true);
+    expect(h.record(1)?.state).toBe('closed');
+    expect(h.kube.claims.has(claimOf(1))).toBe(false);
+    expect(h.kube.pods.has(podOf(1))).toBe(false);
+    // No record (nothing ever existed): nothing to close.
+    expect(await provider.closeForRetention(ws(2))).toBe(true);
+  });
+});

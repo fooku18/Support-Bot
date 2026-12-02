@@ -28,6 +28,15 @@ const VOLUME_STORE_RE = /volume store|volumes\/metadata\.db/i;
 /** A container's termination message is at most 4096 bytes. */
 const TERMINATION_MESSAGE_BYTES = 4000;
 
+/** Writes the container's termination message (bounded); a failed write is only logged. */
+export function writeTerminationMessage(file: string, message: string, log: Logger): void {
+  try {
+    fs.writeFileSync(file, message.slice(0, TERMINATION_MESSAGE_BYTES));
+  } catch (err) {
+    log('termination-log-failed', { error: errorMessage(err) });
+  }
+}
+
 export interface DockerStoreOptions {
   /** The dockerd binary (tests: a fake). */
   binary: string;
@@ -364,12 +373,7 @@ export class DockerStore implements DockerSupervisor {
     const { log } = this.options;
     this.save({ ...record, phase: 'requested' });
     log('docker-reset-failed', { reason });
-    const message = `docker-reset-failed: ${reason}`.slice(0, TERMINATION_MESSAGE_BYTES);
-    try {
-      fs.writeFileSync(this.options.terminationLog, message);
-    } catch (err) {
-      log('termination-log-failed', { error: errorMessage(err) });
-    }
+    writeTerminationMessage(this.options.terminationLog, `docker-reset-failed: ${reason}`, log);
     await this.dockerd.stop();
     throw new DockerResetFailedError(reason);
   }

@@ -823,3 +823,241 @@ describe('native deployment conversion', () => {
     expect(last.join(' ')).toContain('--profile stub');
   });
 });
+
+describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
+  const SANDBOX_ENV = {
+    NATIVE_SANDBOX_TOKEN: 's'.repeat(40),
+    NATIVE_SANDBOX_EGRESS_HOSTS: 'registry.npmjs.org',
+  };
+  const running = (dir: string, names: string[]) =>
+    fs.writeFileSync(
+      path.join(dir, 'services.json'),
+      JSON.stringify(
+        names.map((service) => ({
+          Id: service,
+          Config: { Labels: { 'com.docker.compose.service': service } },
+          State: { Running: true },
+        })),
+      ),
+    );
+
+  it('runs the sandbox image of the same tag under runc with the 17 capabilities, behind its own proxy', () => {
+    const c = parse(fs.readFileSync('deploy/compose.sandbox.yaml', 'utf8'));
+    expect(Object.keys(c.services).sort()).toEqual(['native-answer', 'sandbox', 'sandbox-egress']);
+    const sandbox = c.services.sandbox;
+    expect(sandbox.image).toBe(
+      'support-agent/sandbox:${NATIVE_IMAGE_TAG:?explicit image tag required}',
+    );
+    expect(sandbox.build.target).toBe('sandbox');
+    expect(sandbox.runtime).toBe('runc');
+    expect(sandbox.privileged).toBeUndefined();
+    expect(sandbox.cap_drop).toEqual(['ALL']);
+    expect([...sandbox.cap_add].sort()).toEqual(
+      [
+        'AUDIT_WRITE',
+        'CHOWN',
+        'DAC_OVERRIDE',
+        'FOWNER',
+        'FSETID',
+        'KILL',
+        'MKNOD',
+        'NET_BIND_SERVICE',
+        'NET_ADMIN',
+        'NET_RAW',
+        'SETFCAP',
+        'SETGID',
+        'SETPCAP',
+        'SETUID',
+        'SYS_ADMIN',
+        'SYS_CHROOT',
+        'SYS_PTRACE',
+      ].sort(),
+    );
+    expect(sandbox.security_opt).toEqual(['apparmor=unconfined']);
+    expect(sandbox.environment.SANDBOX_RUNC_COMPAT).toBe('1');
+    expect(sandbox.environment.SANDBOX_TOKEN).toBe(
+      '${NATIVE_SANDBOX_TOKEN:?sandbox token required}',
+    );
+    expect(sandbox.environment.HTTPS_PROXY).toBe('http://sandbox-egress:3128');
+    expect(sandbox.volumes).toEqual(['native-sandbox:/workspace']);
+    // Its only route is its proxy: the internal sandbox network and nothing else.
+    expect(sandbox.networks).toEqual(['sandbox']);
+    expect(sandbox.ports).toBeUndefined();
+    expect(c.networks.sandbox.internal).toBe(true);
+    const egress = c.services['sandbox-egress'];
+    expect(egress.image).toBe(
+      'support-agent/egress:${NATIVE_IMAGE_TAG:?explicit image tag required}',
+    );
+    expect(egress.environment.EGRESS_MODE).toBe('sandbox');
+    expect(Object.keys(egress.networks).sort()).toEqual(['outbound', 'sandbox']);
+    expect(egress.cap_drop).toEqual(['ALL']);
+    expect(egress.read_only).toBe(true);
+    const agent = c.services['native-answer'];
+    expect(agent.environment).toEqual({
+      SANDBOX_PROVIDER: 'static',
+      SANDBOX_STATIC_URL: 'http://sandbox:8080',
+      SANDBOX_STATIC_TOKEN: '${NATIVE_SANDBOX_TOKEN:?sandbox token required}',
+    });
+    expect(agent.networks).toEqual({ sandbox: {} });
+    // The default stack names no sandbox at all.
+    expect(fs.readFileSync('deploy/compose.yaml', 'utf8')).not.toMatch(/sandbox|SANDBOX/);
+  });
+
+  it('applies the overlay only with --coding-mode sandbox; the default renders as before', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
+    const plain = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(plain.status, plain.stderr).toBe(0);
+    const before = f.calls().filter((c) => c.args[0] === 'compose');
+    // Neither the overlay file nor a sandbox service, compared by whole argument: the
+    // checkout's own path may contain "sandbox".
+    const args = before.flatMap((c) => c.args);
+    expect(
+      args.filter((arg) => arg.endsWith('compose.sandbox.yaml') || /^sandbox(-|$)/.test(arg)),
+    ).toEqual([]);
+    expect(before.every((c) => !c.env.includes('NATIVE_TEST_CODING_MODE'))).toBe(true);
+
+    const mark = f.calls().length;
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'sandbox']);
+    expect(up.status, up.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('sandbox\n');
+    const compose = f
+      .calls()
+      .slice(mark)
+      .filter((c) => c.args[0] === 'compose');
+    const overlay = path.join(repo, 'deploy/compose.sandbox.yaml');
+    expect(compose.every((c) => c.args.includes(overlay))).toBe(true);
+    expect(compose.every((c) => c.env.includes('NATIVE_TEST_CODING_MODE'))).toBe(true);
+    const start = compose.map((c) => c.args).find((a) => a.includes('up'))!;
+    expect(start.slice(start.indexOf('egress'))).toEqual([
+      'egress',
+      'admin',
+      'native-postgres',
+      'sandbox-egress',
+      'sandbox',
+      'native-answer',
+      'adapter',
+    ]);
+  });
+
+  it('refuses the sandbox without a token or an allowlist, before Docker', () => {
+    const cases: Array<[Record<string, string>, RegExp]> = [
+      [{}, /NATIVE_SANDBOX_TOKEN/],
+      [{ NATIVE_SANDBOX_TOKEN: 'short' }, /NATIVE_SANDBOX_TOKEN/],
+      [{ NATIVE_SANDBOX_TOKEN: 's'.repeat(40) }, /must name a host/],
+      [
+        {
+          NATIVE_SANDBOX_TOKEN: 's'.repeat(40),
+          NATIVE_SANDBOX_EGRESS_HOSTS: 'https://x.example.com',
+        },
+        /must list host names/,
+      ],
+    ];
+    for (const [env, message] of cases) {
+      const f = fixture();
+      Object.assign(f.env, env);
+      f.save();
+      const r = f.run('test-stack.mjs', [
+        'up',
+        '--instance-dir',
+        f.dir,
+        '--coding-mode',
+        'sandbox',
+      ]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(message);
+      expect(f.calls()).toEqual([]);
+      expect(fs.existsSync(path.join(f.dir, 'coding-mode'))).toBe(false);
+    }
+    // Without the opt-in the keys may stay empty.
+    const f = fixture();
+    f.env.NATIVE_SANDBOX_TOKEN = '';
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
+    expect(f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]).status).toBe(0);
+  });
+
+  it('an up outside sandbox mode removes stopped sandbox containers, so a stack without the overlay adopts the project', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'coding-mode'), 'sandbox\n');
+    // The state a sandbox scenario leaves after its switch back: both sandbox containers stopped.
+    fs.writeFileSync(
+      path.join(f.dir, 'services.json'),
+      JSON.stringify(
+        ['native-answer', 'sandbox', 'sandbox-egress'].map((service) => ({
+          Id: service,
+          Config: { Labels: { 'com.docker.compose.service': service } },
+          State: { Running: false },
+        })),
+      ),
+    );
+    const mark = f.calls().length;
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'off']);
+    expect(up.status, up.stderr).toBe(0);
+    const compose = f
+      .calls()
+      .slice(mark)
+      .filter((c) => c.args[0] === 'compose')
+      .map((c) => c.args);
+    const removal = compose.find((args) => args.includes('rm'))!;
+    expect(removal.slice(removal.indexOf('rm'))).toEqual([
+      'rm',
+      '--stop',
+      '--force',
+      'sandbox',
+      'sandbox-egress',
+    ]);
+    expect(removal).toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
+    // The removal comes before the start, and the start itself has no overlay.
+    const start = compose.findIndex((args) => args.includes('up'));
+    expect(compose.indexOf(removal)).toBeLessThan(start);
+    expect(compose[start]).not.toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
+    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('off\n');
+  });
+
+  it('an up in sandbox mode keeps the sandbox containers', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'coding-mode'), 'sandbox\n');
+    const mark = f.calls().length;
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'sandbox']);
+    expect(up.status, up.stderr).toBe(0);
+    expect(
+      f
+        .calls()
+        .slice(mark)
+        .some((c) => c.args.includes('rm')),
+    ).toBe(false);
+  });
+
+  it('down stops the sandbox with the agent, also when the record says another mode', () => {
+    for (const recorded of ['sandbox', 'off']) {
+      const f = fixture();
+      Object.assign(f.env, SANDBOX_ENV);
+      f.save();
+      fs.writeFileSync(path.join(f.dir, 'coding-mode'), `${recorded}\n`);
+      running(f.dir, ['native-answer', 'sandbox', 'sandbox-egress']);
+      const down = f.run('test-stack.mjs', ['down', '--instance-dir', f.dir]);
+      expect(down.status, down.stderr).toBe(0);
+      const last = f.calls().at(-1)!.args;
+      expect(last.slice(last.indexOf('stop'))).toEqual([
+        'stop',
+        'native-answer',
+        'sandbox',
+        'sandbox-egress',
+        'native-cli-runtime',
+        'native-postgres',
+        'admin',
+        'egress',
+      ]);
+      expect(last).toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
+      // down keeps the record.
+      expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe(`${recorded}\n`);
+    }
+  });
+});

@@ -1,0 +1,118 @@
+{
+  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) decides every case; the Slack adapter's plain-reply, explicit-mention and continue routes (apps/slack/test/native-channel-commands.test.ts) forward every case to the pending plan exactly as Slack delivered its text (event.text: raw mentions, entities escaped, nothing trimmed). Rule (2026-12-01): the first non-empty line, without leading user mentions and surrounding whitespace, equals 'Confirm plan', case-insensitive; later lines are ignored.",
+  "cases": [
+    { "text": "Confirm plan", "confirms": true, "why": "the exact phrase" },
+    { "text": "  confirm PLAN  ", "confirms": true, "why": "any case, surrounding spaces" },
+    { "text": "<@UBOT> Confirm plan", "confirms": true, "why": "a leading bot mention" },
+    {
+      "text": "<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>",
+      "confirms": true,
+      "why": "a leading bot mention, an app's attribution on the second line"
+    },
+    {
+      "text": "Confirm plan\nSent using <@U0SENDER|Sender>",
+      "confirms": true,
+      "why": "an app's attribution on the second line"
+    },
+    {
+      "text": "<@UOTHER> <@UBOT> confirm plan",
+      "confirms": true,
+      "why": "several leading mentions"
+    },
+    { "text": "<@UOTHER> Confirm plan", "confirms": true, "why": "a leading user mention" },
+    {
+      "text": "\n\nConfirm plan\nand use yarn",
+      "confirms": true,
+      "why": "the first non-empty line counts; later lines are ignored"
+    },
+    {
+      "text": "Confirm plan <@UBOT>",
+      "confirms": false,
+      "why": "a trailing mention is part of the line"
+    },
+    { "text": "Confirm <@UBOT> plan", "confirms": false, "why": "a mention inside the phrase" },
+    {
+      "text": "<@UBOT>\nConfirm plan",
+      "confirms": false,
+      "why": "a mention-only first line is empty without its mention, so it is not the phrase; the next line is ignored"
+    },
+    {
+      "text": "<@UBOT> Confirm plan *Sent using* <@U0SENDER>",
+      "confirms": false,
+      "why": "an attribution on the first line is part of it"
+    },
+    {
+      "text": "Confirm plan *Sent using* <@U0SENDER|Sender>",
+      "confirms": false,
+      "why": "an attribution on the first line is part of it"
+    },
+    {
+      "text": "Confirm plan, but use yarn",
+      "confirms": false,
+      "why": "a condition on the same line"
+    },
+    {
+      "text": "<@UBOT> Confirm plan, but use yarn",
+      "confirms": false,
+      "why": "a condition on the same line"
+    },
+    {
+      "text": "Looks good\nConfirm plan",
+      "confirms": false,
+      "why": "the phrase is not the first line"
+    },
+    {
+      "text": "<@UBOT> continue Confirm plan",
+      "confirms": false,
+      "why": "the continue control: the first line without its leading mention is 'continue Confirm plan'"
+    },
+    {
+      "text": "continue Confirm plan",
+      "confirms": false,
+      "why": "the continue control as a plain reply"
+    },
+    {
+      "text": "continue",
+      "confirms": false,
+      "why": "a bare continue control is feedback, not a confirmation"
+    },
+    {
+      "text": "<@UBOT> CONTINUE",
+      "confirms": false,
+      "why": "a bare continue control with a leading mention, any case"
+    },
+    { "text": "confirm plan please", "confirms": false, "why": "a near miss" },
+    { "text": "<@UBOT> ok", "confirms": false, "why": "a near miss" },
+    {
+      "text": "<@UBOT> please use pnpm",
+      "confirms": false,
+      "why": "feedback with a leading bot mention"
+    },
+    { "text": "please use pnpm", "confirms": false, "why": "feedback as a plain reply" },
+    {
+      "text": "<!here> Confirm plan",
+      "confirms": false,
+      "why": "a channel mention is not a user mention"
+    },
+    {
+      "text": "&lt;@UOTHER&gt; Confirm plan",
+      "confirms": false,
+      "why": "a mention typed as text arrives escaped and is not a mention; decoding it for display must not make it one"
+    },
+    {
+      "text": "<@UBOT> &lt;@UOTHER&gt; Confirm plan",
+      "confirms": false,
+      "why": "the same after a real leading mention"
+    },
+    {
+      "text": "continue Confirm plan &amp; deploy",
+      "confirms": false,
+      "why": "the continue control forwards Slack's text, entities still escaped"
+    },
+    {
+      "text": "\u3000Confirm plan\u3000",
+      "confirms": true,
+      "why": "wide spaces around the phrase are surrounding whitespace"
+    }
+  ]
+}

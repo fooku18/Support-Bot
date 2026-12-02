@@ -28,6 +28,45 @@ describe('run status lines', () => {
 
   it('shows nothing for a question to the user', () => {
     expect(toolStatus('ask_user', {})).toBeUndefined();
+    expect(toolStatus('propose_plan', {})).toBeUndefined();
+  });
+
+  it.each([
+    ['exec', 'Running a command in the sandbox…'],
+    ['verify', 'Running checks in the sandbox…'],
+    ['start_process', 'Starting a process in the sandbox…'],
+    ['process_logs', 'Checking a process in the sandbox…'],
+    ['stop_process', 'Stopping a process in the sandbox…'],
+    ['wait_for_port', 'Waiting for a server in the sandbox…'],
+    ['compose_up', 'Starting a Compose stack in the sandbox…'],
+    ['compose_down', 'Stopping a Compose stack in the sandbox…'],
+    ['screenshot', 'Taking a screenshot…'],
+    ['record_video', 'Recording a video…'],
+    ['provide_git_dependency', 'Providing a repository to the sandbox…'],
+    ['mastra_workspace_write_file', 'Editing files…'],
+    ['mastra_workspace_edit_file', 'Editing files…'],
+    // Unchanged for explore: its clone and read tools keep their lines.
+    ['clone_repository', 'Searching GitLab…'],
+    ['mastra_workspace_read_file', 'Working…'],
+  ])('sandbox step %s reads %s', (name, line) => {
+    expect(toolStatus(name, {})).toBe(line);
+  });
+
+  it('shows the sandbox start right after a tool’s line (urgent skips the interval only)', async () => {
+    const sent: string[] = [];
+    const status = createRunStatus(async (text) => void sent.push(text), {
+      intervalMs: 3000,
+      now: () => 0,
+    });
+    status.report('Running a command in the sandbox…');
+    status.report('Working…');
+    status.report('Starting the sandbox (up to 2 min)…', true);
+    status.report('Starting the sandbox (up to 2 min)…', true);
+    await status.settled();
+    expect(sent).toEqual([
+      'Running a command in the sandbox…',
+      'Starting the sandbox (up to 2 min)…',
+    ]);
   });
 
   it('throttles, skips repeats, caps the count and survives a failed send', async () => {

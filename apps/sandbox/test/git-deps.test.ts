@@ -4,7 +4,18 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { gitRunner } from '../src/git.js';
 import { GIT_BUNDLE_MEDIA_TYPE, type GitDependencyResult } from '../src/protocol.js';
-import { call, cleanupHarnesses, finalLine, harness, rawStatus, run } from './helpers.js';
+import {
+  call,
+  cleanupHarnesses,
+  finalLine,
+  harness,
+  rawStatus,
+  run,
+  swapBefore,
+  swapBeforeListing,
+  treeOf,
+  writeTree,
+} from './helpers.js';
 
 afterEach(cleanupHarnesses);
 
@@ -136,6 +147,61 @@ describe('git dependencies', () => {
     expect(leftovers).toEqual(['lib.git']);
   });
 
+  it('DELETE /v1/git-deps removes every repository and its rewrites, never what a link points to', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const put = (route: string, name: string) =>
+      call(daemon, 'PUT', route, {
+        raw: bundle(h.root, name, `${name}\n`),
+        type: GIT_BUNDLE_MEDIA_TYPE,
+      });
+    expect(
+      finalLine(await put('/v1/git-deps/gitlab.example.com/group/api', 'api')).result,
+    ).toBeDefined();
+    expect(
+      finalLine(await put('/v1/git-deps/git.example.org/team/sub/lib', 'lib')).result,
+    ).toBeDefined();
+    const deps = path.join(h.workspace, '.git-deps');
+    // What a command left there goes too; a link goes, never its target.
+    const outside = path.join(h.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n');
+    fs.symlinkSync(outside, path.join(deps, 'evil.example.com'));
+    fs.mkdirSync(path.join(deps, 'stray', 'deeper'), { recursive: true });
+    const getUrl = 'git ls-remote --get-url git@gitlab.example.com:group/api.git';
+    expect((await run(daemon, { command: getUrl })).output.trim()).toBe(
+      path.join(deps, 'gitlab.example.com', 'group', 'api.git'),
+    );
+
+    const reply = await call(daemon, 'DELETE', '/v1/git-deps');
+    expect(reply.status).toBe(200);
+    expect(finalLine(reply)).toEqual({ result: { removed: 2 } });
+    expect(fs.readdirSync(deps)).toEqual(['gitconfig']);
+    expect(fs.readFileSync(path.join(deps, 'gitconfig'), 'utf8')).not.toMatch(
+      /\[url|insteadOf|\[safe/,
+    );
+    expect(fs.readdirSync(outside)).toEqual(['keep.txt']);
+    // The URL is the network's again.
+    expect((await run(daemon, { command: getUrl })).output.trim()).toBe(
+      'git@gitlab.example.com:group/api.git',
+    );
+    expect(h.lines).toContainEqual({ event: 'git-deps-removed', repositories: 2 });
+
+    // Nothing left: nothing removed. A dependency can be provided again.
+    expect(finalLine(await call(daemon, 'DELETE', '/v1/git-deps'))).toEqual({
+      result: { removed: 0 },
+    });
+    expect(
+      finalLine(await put('/v1/git-deps/gitlab.example.com/group/api', 'again')).result,
+    ).toBeDefined();
+    const clone = await run(daemon, {
+      command:
+        'git clone --quiet https://gitlab.example.com/group/api.git api && cat api/README.md',
+      cwd: '.tmp',
+    });
+    expect(clone.output).toBe('again\n');
+  });
+
   it('refuse traversal, links and bad bundles', async () => {
     const h = harness();
     const daemon = await h.start();
@@ -225,5 +291,101 @@ describe('git dependencies', () => {
     const enough = gitRunner(null, { path: process.env.PATH ?? '', home: h.root });
     const out = await enough.run(['ls-files', '--others', '-z'], { cwd: repo });
     expect(out.toString('utf8').split('\0').filter(Boolean)).toHaveLength(50);
+  });
+});
+
+describe('git dependencies whose intermediate directory a command swaps for a link (B2-R2-04)', () => {
+  const route = '/v1/git-deps/gitlab.example.com/group/sub/lib';
+
+  /**
+   * `lib` provided once and a directory outside `.git-deps` holding
+   * `outside`; `linkAway` is the command: it moves `group` to `moved-group`
+   * (inside `.git-deps`) and puts a link to the outside directory in its place.
+   */
+  async function racing(outside: Record<string, string>) {
+    const h = harness();
+    const daemon = await h.start();
+    const put = (name: string) =>
+      call(daemon, 'PUT', route, {
+        raw: bundle(h.root, name, `${name}\n`),
+        type: GIT_BUNDLE_MEDIA_TYPE,
+      });
+    expect(finalLine(await put('one')).result).toBeDefined();
+    const host = path.join(h.workspace, '.git-deps', 'gitlab.example.com');
+    const elsewhere = path.join(h.root, 'outside');
+    writeTree(elsewhere, outside);
+    const linkAway = () => {
+      fs.renameSync(path.join(host, 'group'), path.join(host, 'moved-group'));
+      fs.symlinkSync(elsewhere, path.join(host, 'group'));
+    };
+    return { daemon, put, host, elsewhere, linkAway };
+  }
+
+  const readme = (repository: string) =>
+    git(repository, '--git-dir', repository, 'show', 'HEAD:README.md');
+
+  it('replace the repository in the parent pinned before the clone when a parent becomes a link', async () => {
+    const { put, host, elsewhere, linkAway } = await racing({
+      'sub/lib.git/marker': 'precious\n',
+    });
+    const before = treeOf(elsewhere);
+    // Right before the old repository is moved aside.
+    const swapped = swapBefore(
+      [['renameSync', 0]],
+      (target) => path.basename(target) === 'lib.git',
+      linkAway,
+    );
+    const reply = await put('two');
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply).result).toBeDefined();
+    expect(readme(path.join(host, 'moved-group', 'sub', 'lib.git'))).toBe('two\n');
+  });
+
+  it('remove the old repository through the parent it pinned when a parent becomes a link', async () => {
+    const { put, host, elsewhere, linkAway } = await racing({ 'sub/keep.txt': 'keep\n' });
+    let planted = '';
+    const swapped = swapBefore(
+      [
+        ['rmSync', 0],
+        ['unlinkSync', 0],
+      ],
+      (target) => path.basename(target).startsWith('.old-'),
+      (target) => {
+        // The outside directory holds a directory of the very name the removal goes for.
+        planted = path.join(elsewhere, 'sub', path.basename(target), 'precious.txt');
+        writeTree(elsewhere, { [path.relative(elsewhere, planted)]: 'precious\n' });
+        linkAway();
+      },
+    );
+    const reply = await put('two');
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(fs.readFileSync(planted, 'utf8')).toBe('precious\n');
+    expect(fs.readFileSync(path.join(elsewhere, 'sub', 'keep.txt'), 'utf8')).toBe('keep\n');
+    expect(finalLine(reply).result).toBeDefined();
+    expect(fs.readdirSync(path.join(host, 'moved-group', 'sub'))).toEqual(['lib.git']);
+  });
+
+  it('DELETE /v1/git-deps never lists or removes through a directory swapped for a link', async () => {
+    const { daemon, host, elsewhere, linkAway } = await racing({
+      'victim.txt': 'precious\n',
+      'sub/lib.git/marker': 'precious\n',
+    });
+    const before = treeOf(elsewhere);
+    // The command swaps `group` right before the removal lists it (after the
+    // walk that counts the provided repositories).
+    const hook = swapBeforeListing(path.join(host, 'group'), linkAway, 1);
+    let reply: Awaited<ReturnType<typeof call>>;
+    try {
+      reply = await call(daemon, 'DELETE', '/v1/git-deps');
+    } finally {
+      hook.restore();
+    }
+    expect(hook.swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply)).toEqual({ result: { removed: 1 } });
+    expect(fs.readdirSync(path.dirname(host))).toEqual(['gitconfig']);
   });
 });

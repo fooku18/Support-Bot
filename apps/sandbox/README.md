@@ -3,7 +3,8 @@
 The sandbox daemon is PID 1 of the sandbox image (under an init that reaps
 orphaned processes; Node does not). It serves the agent an authenticated HTTP
 API on port 8080 for one coding sandbox pod: checkout uploads, tree digests,
-commands, port checks, screenshots and git dependencies. It also supervises
+a file API on the checkouts, commands, port checks, screenshots, videos and
+git dependencies. It also supervises
 `dockerd`. The wire contract is [`src/protocol.ts`](src/protocol.ts); the agent's
 clients import it by relative path.
 
@@ -20,21 +21,38 @@ read. Errors are `{"error": {"code", "message"}}`. Calls that may take long
 answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 `{"result": …}` or `{"error": …}`.
 
-| Endpoint                            | Answer                                                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                             |
-| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                            |
-| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                            |
-| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)             |
-| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                      |
-| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                |
-| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                            |
-| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                        |
-| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks) |
-| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                      |
-| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset              |
-| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                            |
-| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any    |
+| Endpoint                            | Answer                                                                                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/health`                    | `{protocol, version, revision}`                                                                                                                                                          |
+| `GET /v1/workspace`                 | `freeBytes`, the Docker fields, `digestsPending` and each checkout's tree digest                                                                                                         |
+| `PUT /v1/checkouts/<slug>/tree`     | NDJSON; body: a tree-v2 stream (`application/x-support-agent-tree-v2`); result `{digest, files, bytes, removed}`                                                                         |
+| `GET /v1/checkouts/<slug>/changes`  | NDJSON; result: the transfer module's `WorkChanges` since the last upload, within `SANDBOX_CHANGE_BOUNDS` (error `no-checkout`)                                                          |
+| `DELETE /v1/checkouts/<slug>`       | NDJSON; result `{removed}`: removes the checkout and its upload state (the `static` provider's close)                                                                                    |
+| `POST /v1/processes`                | `{command, cwd?, env?, timeoutMs?, noProxy?}` → `{id}`                                                                                                                                   |
+| `GET /v1/processes/<id>?offset=<n>` | `{running, exitCode, signal, timedOut, output, nextOffset, outputTruncated}`                                                                                                             |
+| `DELETE /v1/processes/<id>`         | Kills the process group; answers the status once the command has ended (bounded)                                                                                                         |
+| `DELETE /v1/processes`              | `{stopped}`: ends every running process group, as the shutdown does (the `static` provider's suspend)                                                                                    |
+| `GET /v1/ports/<port>`              | `{open}`: whether something accepts TCP on 127.0.0.1                                                                                                                                     |
+| `POST /v1/screenshot`               | NDJSON; `{url, width?, height?}` → `{pngB64, consoleErrors, name}` (headless Chromium, without the proxy: the pages are the sandbox's own stacks; the PNG is kept in `.media` as `name`) |
+| `POST /v1/video`                    | NDJSON; `{url, seconds, width?, height?}` → `{name, bytes, durationMs, consoleErrors}`: a Playwright recording converted to H.264 MP4 in `.media` (below)                                |
+| `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
+| `DELETE /v1/media`                  | `{removed}`: empties `.media`, counting the screenshots and videos (the `static` provider's close)                                                                                       |
+| `PUT /v1/compose-overrides/<id>`    | Body: a generated Compose override (`application/yaml`, at most 1 MiB); result `{path}`, the stored file to pass to `docker compose -f` (below); 500 `workspace-unsafe`                  |
+| `DELETE /v1/compose-overrides`      | `{removed}`: empties the override directory, counting the stored overrides (the `static` provider's close); 500 `workspace-unsafe`                                                       |
+| `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
+| `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
+| `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
+| `GET /v1/files/list?path=&…`        | `{entries}`; query `depth` (1–64), `hidden`, `gitignores`, `skip` (repeatable)                                                                                                           |
+| `POST /v1/files/mkdir`              | `{path, recursive?}` → `{}`                                                                                                                                                              |
+| `POST /v1/files/move`               | `{from, to, overwrite?}` → `{}`                                                                                                                                                          |
+| `POST /v1/files/remove`             | NDJSON; `{path, directory, recursive?, force?}` → `{}`                                                                                                                                   |
+| `POST /v1/files/copy`               | NDJSON; `{from, to, overwrite?, recursive?}` → `{}`                                                                                                                                      |
+| `POST /v1/files/grep`               | NDJSON; `{pattern, path, caseSensitive?, includeHidden?, maxCountPerFile?, maxTotalMatches?, contextLines?, skipDirectoryNames?}` → `{files, incomplete, scanned}`                       |
+| `PUT /v1/git-deps/<host>/<path>`    | NDJSON; body: a `git bundle` (`application/x-git-bundle`); result `{repository, urls}`                                                                                                   |
+| `DELETE /v1/git-deps`               | NDJSON; result `{removed}`: every provided repository and its URL rewrites go (the `static` provider's close)                                                                            |
+| `POST /v1/docker/check`             | NDJSON; result `{ok, reason}`: the integrity check (below); `store-suspect` without looking; 503 `docker-reset` during a reset                                                           |
+| `POST /v1/docker/reset`             | `{id}`: stops the running commands, then resets the data root (below); 409 `docker-reset-running` while one runs                                                                         |
+| `GET /v1/docker/reset`              | `{running, ok, error}` of the last reset (`running` until the old root is deleted); `{running: false, ok: null, error: null}` before any                                                 |
 
 ## Settings
 
@@ -54,20 +72,47 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 
 ## The workspace
 
-| Path                   | Owner          | Content                                                                                   |
-| ---------------------- | -------------- | ----------------------------------------------------------------------------------------- |
-| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                            |
-| `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers (below) |
-| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
-| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`) |
-| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
-| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
+| Path                   | Owner          | Content                                                                                                          |
+| ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `/workspace`           | the daemon     | The claim's root, 0755 (below)                                                                                   |
+| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                                                   |
+| `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers, the Compose overrides (below) |
+| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                                             |
+| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`)                        |
+| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)                                      |
+| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, emptied only by `DELETE /v1/media`                          |
+| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                                             |
 
 A slug is one plain name component of at most 255 characters (letters,
 digits, `.`, `_` and `-`, not starting with `.` or `-`); the names above and
 `docker.aside-*` (a Docker data root being deleted after a reset) are
 reserved. The last upload's manifest is `/workspace/.sandbox/checkouts/<slug>`,
 written under a fixed-length temporary name and renamed into place.
+
+**The claim's root and the daemon's directories.** On every start, before
+it starts `dockerd` or listens, the daemon makes the claim's root its own
+(root:root in the image, whatever the volume brought: a provisioner may
+create it 0777 or for another uid) with mode 0755, through a descriptor
+opened without following a link. Commands (uid 1000) then traverse and read
+it to reach their checkouts, `.home`, `.tmp`, `.git-deps` and the overrides,
+but can't add anything at the top level or rename `.sandbox`, `.media` or
+the Docker data root. Nothing uid 1000 runs writes at the top level: the
+daemon creates checkouts and the command account's directories. `.sandbox`,
+its directories and `.media` are made real directories (a link or file in
+their place is replaced) with mode 0755; one that belongs to another uid
+fails the start, because only a claim whose root commands could once write
+can hold one, and its contents (the `docker-reset.json` record naming what
+to delete, upload manifests, markers) can't be trusted. Last, the start
+verifies the path `/workspace` → `.sandbox` → `compose-overrides`: each a
+real directory (not a link), owned by the daemon's uid, with neither group
+nor other write permission (no sticky-bit exception: the daemon sets these
+modes itself). A claim it can't make safe (a root that is a link, a root it
+can't take over, a file system that refuses a change of owner or mode, as a
+root-squashed volume does even for a root that is the daemon's) ends the start
+before anything listens: `workspace-unsafe: <reason>` goes to the
+termination message and the daemon exits 1. The root, `.sandbox` and its
+other contents (state, the reset record) are protected the same way as the
+overrides.
 
 **Checkouts.** Each checkout is a remote-less git repository at
 `/workspace/<slug>/.git` (owned by uid 1000), so repository tooling sees a
@@ -84,25 +129,37 @@ An extra transferable file that exists but can't be inspected (`EIO`) fails
 the upload (`unreadable-path`) before anything changes; if one fails after
 the commit, `main` and the index go back to the previous upload and no new
 manifest is written, so the previous upload stays the base of `changes` (the
-next upload replaces whatever the failed one left).
+next upload replaces whatever the failed one left). That rollback runs only
+in the repository the upload committed to: if the checkout directory or its
+`.git` is no longer the same directory (device and inode recorded when the
+upload began), it is skipped and logged as `upload-restore-skipped`.
 
-**Unsafe paths.** A running build may change a checkout while an upload
-replaces its files, so no check is reused across operations: right before
-each removal, each `rmdir` of a directory it leaves empty and each placement,
-the daemon checks synchronously (one `lstat` per component, nothing awaited
-in between) that the checkout directory is still the one the upload started
-in (same inode) and that every parent from it down to the path is a real
-directory, not a link. A parent that has become a link or a file since fails
-the upload with `unsafe-path` (`main` and the index go back, no new manifest);
-the linked directory is never touched. (Placement itself replaces a link or
-file in the way of an uploaded directory with a directory, inspecting each
-component right before it acts on it.) Node has no `openat2` or `unlinkat`,
-so the check and the system call it guards are separate path lookups: in the
-moment between them, within the same synchronous step, a process running
-concurrently in the sandbox could still swap a parent for a link. Commands
-already run as the checkout's owner and hold the Docker socket, so this is
-not a privilege boundary; the check keeps a build's own churn from turning an
-upload's removal into one outside the checkout.
+**Unsafe paths.** Commands run as uid 1000 and may change a checkout or
+`.git-deps` while the root daemon works in it, so the daemon never makes a
+change there by a full path. It opens the checkout directory once per upload
+(below `/workspace`, `O_DIRECTORY | O_NOFOLLOW`) and keeps that descriptor;
+every removal, `rmdir`, `mkdir`, rename and replacement opens the parents of
+its path one after the other from it, each with `O_DIRECTORY | O_NOFOLLOW`,
+and acts on the last name in the last one (`/proc/self/fd/<fd>/<name>`, the
+file API's walk): the kernel resolves only that name, in that directory. A
+parent a command swaps for a link after it was opened is therefore never
+followed; the change lands in the directory that was opened, wherever the
+command moved it. Nothing is reused across operations: right before each
+removal the parents are opened again, and a parent that is a link or a file
+by then fails the upload with `unsafe-path` (`main` and the index go back,
+no new manifest); the linked directory is never touched. Placement replaces a
+link or file in the way of an uploaded directory with a directory (unlinking
+the link itself), and fails with `unsafe-path` if a command keeps swapping
+it. A directory in the way of an uploaded file, a non-directory `.git`, and
+the whole checkout on `DELETE /v1/checkouts/<slug>` are removed by a walk on
+descriptors: a link is unlinked, a directory is opened with `O_NOFOLLOW`,
+emptied by names relative to it and removed by name from its pinned parent;
+one that became a link or was refilled meanwhile is tried again from its
+parent (three tries). The checkout's name must still lead to the directory
+the upload started in (same inode) before each placement and removal, or the
+upload fails with `unsafe-path`. The daemon's git calls run as uid 1000 with
+the pinned descriptor as their working directory (`/proc/self/fd/<fd>`), so
+they start in the upload's checkout; they can do nothing a command can't.
 
 **Bounds** (in `protocol.ts`, shared with the agent): an upload has at most
 100,000 files, 64 MiB per file and 1 GiB in total (`SANDBOX_TREE_POLICY`); one
@@ -152,6 +209,76 @@ more than one byte beyond them): one that grew past them makes the answer
 incomplete (`changed files exceed the size bounds at <path>`), and so does
 one whose content is no longer what the walk hashed.
 
+**File API.** `/v1/files/…` serves the agent's remote workspace file
+system (Mastra's `WorkspaceFilesystem`: every method is one bounded request).
+Paths are relative to `/workspace` and lie inside an uploaded checkout
+(`<slug>/…`, a slug as above; a valid slug without an upload is
+`no-such-path`, never created). A path has no empty, `.` or `..` component,
+no NUL or backslash and at most 4096 bytes (`invalid-path`). The reserved
+top-level names (above, `.media` included) and any `.git` component (any
+case; the daemon's repository and git control data the transfer never
+carries) are `refused` for every operation; `""` is `/workspace` itself,
+whose `stat` and `list` answer the checkouts only.
+
+_Links._ Every operation reaches its target by opening one directory after
+the other from the checkout with `O_NOFOLLOW | O_DIRECTORY` and acting on
+names relative to the last one (`/proc/self/fd/<fd>/<name>`), so no
+component on the way is a link, also when a command swaps one at the same
+moment (as the upload's changes above). A write, append,
+mkdir, delete, move, copy target or the parents of any of them never go
+through a link (`refused`), and a write never replaces a link with a file;
+a delete or move of a link acts on the link itself. A read, stat, list root,
+copy source or grep root follows links only when the path resolves inside
+the same checkout and outside its `.git` (then the resolved path is walked
+the same way), and is `refused` otherwise; `stat` reports the link's text
+(`symlinkTarget`) and the resolved path (`realPath`). Entries below a
+listed, copied, removed or searched directory are never followed: `list`
+reports them with `isSymlink` (`type` `directory` only when the target is a
+directory inside the checkout), a recursive copy copies them as links and a
+recursive removal unlinks them. Rule: reads follow in-checkout links, the
+way repositories use them (`README.md -> docs/README.md`), and the way
+Mastra's own contained local file system resolves them; writes don't, so a
+link can never redirect a change.
+
+_Writes_ are atomic: a temporary file (`.sandbox-write-<random>`, created
+with `O_EXCL | O_NOFOLLOW`) in the target's directory, owned by uid 1000
+(the command account, like an uploaded checkout), renamed over the target
+(or hard-linked when `overwrite=0`, so a file that appears meanwhile is
+`exists`). A new file is 0644, a replaced one keeps its permission bits, a
+created directory is 0755 and uid 1000. A new directory's mode and owner
+are set through a descriptor opened like every walked directory, and a
+copied link is handed to uid 1000 through an `O_PATH` descriptor of the
+link itself: a link or other file a command puts in the new name's place
+meanwhile is `refused`, never changed. `expectedMtimeMs` (whole
+milliseconds, as `FileInfo.mtimeMs`) refuses a changed file with `stale`.
+An append writes the old content plus the new one the same way.
+
+_Bounds_ (`protocol.ts`): a read and a write (an append's result too) at
+most 16 MiB (`too-large`, 413; a body is refused as soon as it exceeds it);
+a `list` at most 20,000 entries (413; list less deep); a recursive copy at
+most 20,000 entries and 1 GiB, measured before anything is written; a grep
+reads at most 20,000 files, skips files over 4 MiB or with a NUL byte in the
+first 8 KiB, and answers at most 1000 matches (`incomplete` says why it
+stopped early: `matches`, `files`, `time`). Content travels raw
+(`application/octet-stream`), so the API is binary-safe; everything else is
+JSON. Remove, copy and grep may take long and answer NDJSON.
+
+_Grep_ runs the request's JavaScript regular expression (as Mastra's grep
+tool does: the first match per line, `column` a UTF-16 index) in a worker
+thread over directory descriptors the daemon opened, so a pattern that
+backtracks for minutes never stalls the event loop: the worker stops by
+itself after 30 s between files and lines (`incomplete: 'time'`) and is
+ended after 60 s (`grep-timeout`). The bundle is also the worker's entry.
+
+_Errors_ (`ErrorBody` codes): `invalid-path` 400, `refused` 403,
+`permission-denied` 403, `no-such-path` 404, `exists`, `not-a-directory`,
+`is-a-directory`, `not-empty`, `stale` (all 409), `too-large` 413,
+`unsupported-media-type` 415, `no-space` 507, `invalid-pattern` 400,
+`grep-timeout` 504. The file API touches checkouts only, so it keeps
+working while a Docker data-root reset is in flight (commands are refused
+then). It doesn't serialize with an upload of the same checkout: the agent
+never runs both at once.
+
 **Commands** run with `bash -c` in a process group of their own (no
 terminal; stdin is `/dev/null`), as uid/gid 1000 when the daemon runs as root
 and as the current user otherwise. It is not a login shell: no profile is
@@ -171,13 +298,82 @@ its own whose leader doesn't exit: `POST /v1/processes` without `timeoutMs`
 (for example `exec npm run dev`), stopped with `DELETE`. Output is kept up to 4 MiB per command and returned in pieces of at
 most 256 KiB, never splitting a UTF-8 character.
 
+**Media.** `/workspace/.media` holds every screenshot (`POST /v1/screenshot`
+keeps its PNG) and video (`POST /v1/video`) under a generated name
+(`screenshot-<UTC time>-<8 hex>.png`, `video-<UTC time>-<8 hex>.mp4`), until
+B3 attaches them to a merge request. The daemon creates it on start (a link
+or file in its place is replaced, the directory is kept, so it survives a
+resume; only `DELETE /v1/media`, the `static` provider's close, empties it)
+and owns it (root, 0755 in the image): commands can't add
+anything there, so no link can be planted, and `GET /v1/media/<name>`
+answers only such a generated name, opened with `O_NOFOLLOW`, at most 32 MiB
+(`SANDBOX_MEDIA_MAX_BYTES`). Each file is staged and then hard-linked in, so
+a name never shows a partial file. The file API refuses `.media`. A video
+opens the URL in headless Chromium with Playwright's `recordVideo` (viewport
+and video size `width` × `height`, default 1280 × 800), waits `seconds`
+(1–30, `SANDBOX_VIDEO_MAX_SECONDS`) after the page loaded, closes the page
+and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -ss
+<load time> -t <seconds> -c:v libx264 -preset veryfast -pix_fmt yuv420p -vf
+scale=trunc(iw/2)*2:trunc(ih/2)*2 -movflags +faststart -an` (an MP4 that
+browsers and GitLab play inline; bounded at 180 s). The recording starts
+with the page, before the navigation: `-ss` cuts the load and `-t` bounds
+the MP4 to `seconds`, however long the page took to load. The result's
+`durationMs` is the MP4's length as `ffprobe -show_entries format=duration`
+measures it, rounded to whole milliseconds: the encoder may end a frame or two
+before `seconds`, never after. A probe that fails or finds no length fails
+with `video-failed` and keeps no file. An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BYTES`) fails with
+`too-large` and a failed conversion with `video-failed`; neither leaves a
+file, and the staging directory goes in every case. A screenshot's PNG over
+32 MiB fails with `too-large`.
+
+**Compose overrides.** `PUT /v1/compose-overrides/<id>` stores the
+override the agent's `compose_up` and `compose_down` generate outside every
+checkout, as `/workspace/.sandbox/compose-overrides/<id>.yml`, and answers
+that path; `docker compose` gets it with `-f` after the repository's own
+files. A command can therefore neither take the override's place nor lose a
+file of its own to it: nothing is ever written into a checkout. The id
+matches `[a-z0-9][a-z0-9_-]{0,62}` (400 `invalid-override-id`; the agent
+uses the Compose project name, one per checkout), the body is at most 1 MiB
+(`SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES`, 413 `too-large`) of
+`application/yaml` (415). The directory belongs to the daemon (root, 0755;
+created on start, a link or file in its place replaced, kept across
+starts) and each file is 0644: commands, which run `docker compose` as uid
+1000, read the overrides but can't add, replace or link anything there.
+Compose opens the returned path later, so its parents matter as much: the
+start makes and verifies them the daemon's (above), and each store checks
+`/workspace` and `.sandbox` again and refuses with 500 `workspace-unsafe` if
+either is no longer a real directory of the daemon's without group or other
+write (it never repairs them while commands run). A
+store opens the directory with `O_DIRECTORY | O_NOFOLLOW`, writes a
+temporary file (`O_EXCL | O_NOFOLLOW`, fsynced) and renames it over
+`<id>.yml` by names relative to that descriptor: a reader sees the old or
+the new file, and a link at the name is replaced, never followed. It then
+keeps the 32 overrides written last (`SANDBOX_COMPOSE_OVERRIDES_KEPT`, the
+new one always) and removes everything else in the directory. Starts and
+suspends keep the overrides; only `DELETE /v1/compose-overrides` (the
+`static` provider's close and reset, so a test scenario can't read an
+earlier one's) empties the directory, with the same checks as a store, and
+answers `{removed}`, the number of stored overrides.
+
 **Git dependencies.** A bundle is unpacked with `git clone --bare` into
 `/workspace/.git-deps/<host>/<path>.git`; `gitconfig` (rewritten on every start
 and dependency) maps exactly `git@<host>:<path>.git`,
 `ssh://git@<host>/<path>.git` and `https://<host>/<path>.git` to it and marks it
 a `safe.directory`. Git matches prefixes, so a sibling such as
 `<path>-client.git` is untouched, and only a repository literally named
-`<path>.git…` is captured, which then fails loudly.
+`<path>.git…` is captured, which then fails loudly. `DELETE /v1/git-deps`
+(the `static` provider's close) first rewrites `gitconfig` without any
+rewrite, so no URL resolves to a local copy any more, then removes
+everything else in `.git-deps` with the descriptor walk above (a link is
+removed, never followed, also one a command puts in a directory's place
+meanwhile) and counts the repositories it removed. It and the provides run
+one at a time. A provide pins the repository's parent before the clone: each
+directory from `.git-deps` down is opened (or made, owned by uid 1000) below
+the previous one with `O_DIRECTORY | O_NOFOLLOW`, a link or file on the way
+is `unsafe-destination`; git clones into that descriptor
+(`/proc/self/fd/<fd>`), and moving the old repository aside, renaming the
+clone into place and removing the old one all go by name through it, so a
+directory a command swaps for a link while git runs redirects nothing.
 
 ## Docker
 
@@ -343,6 +539,7 @@ stop was clean.
 | `/usr/local/lib/sandbox/bin`            | Created by the daemon (root, writable image layer); holds the generated shim     |
 | `/dev/termination-log`                  | The termination message (Kubernetes' default `terminationMessagePath`)           |
 | `umount`, `ip`, `bash`                  | util-linux's `umount -l`, iproute2's `ip link delete docker0`, the command shell |
+| `ffmpeg`, `ffprobe`                     | With libx264: a video's WebM → MP4 conversion, and the MP4's measured length     |
 
 The sentinel tar holds one image, tagged `support-agent/sentinel:1`
 (`SENTINEL_IMAGE` in `protocol.ts`) with the label `support-agent/sentinel=1`
@@ -376,7 +573,7 @@ fake Docker CLI ([`test/fakes/docker.mjs`](test/fakes/docker.mjs)). The reset's
 renames and deletes go through a seam (`ResetFs`) so tests can make them
 fail, stay silent or stop at a kill point.
 
-Commands as uid 1000, the real `dockerd`, the real sentinel and the real
+Commands as uid 1000, the real `dockerd`, the real sentinel, the real video and the real
 screenshot need the image; its contract test
 ([`tests/integration/sandbox-image.sh`](../../tests/integration/sandbox-image.sh),
 [docs](../../docs/sandbox.md#the-image-contract-test)) proves them under runc
@@ -384,7 +581,7 @@ and under gVisor (`runsc --platform=systrap`):
 
 1. **Sentinel:** the image's tar loads (tag and label as above); `docker run
 --rm support-agent/sentinel:1 --exit` exits 0; without it the container
-   runs and `docker stop` ends it within a second; after a start,
+   runs and ends on `SIGTERM` from `docker stop` (exit code 0); after a start,
    `support-agent-sentinel` is running, survives `docker system prune -af`,
    and is back within seconds after `docker stop` + `docker system prune
 -af` (the image reloaded) or `docker rm -f`.
@@ -421,3 +618,11 @@ dockerd failed on the fresh root: …`, and `docker-reset.json` stays
 git@<host>:<path>.git` inside a `docker run` of an image with git resolves
    to a provided git dependency; an unprovided SSH URL fails within seconds
    instead of hanging.
+7. **A claim root commands could write:** on a volume whose root is 0777
+   and owned by uid 1000, the daemon starts with the root and `.sandbox`
+   `0:0:755`; a command can't create anything at the top level, rename
+   `.sandbox` or move the override directory; an upload, a command in it
+   and a Compose stack with a stored override work. With `.sandbox` handed
+   to uid 1000 the next start exits 1 without starting `dockerd` or
+   listening, and the termination message says `workspace-unsafe:
+/workspace/.sandbox belongs to uid 1000, not the daemon's uid 0`.

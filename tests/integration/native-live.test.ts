@@ -8,6 +8,8 @@ import {
   assertWebSearch,
   assertWebFetch,
   assertExplore,
+  assertSandbox,
+  sandboxReset,
   inCodingMode,
   inModelMode,
   holdEnvironment,
@@ -1555,10 +1557,14 @@ function fakeWorld(
     answer?: (text: string, world: ReturnType<typeof fakeWorld>, memory: string[]) => string | null;
     long?: (text: string) => string | null;
     answerEdits?: boolean;
+    /** A held run's status line shows only after this many thread reads (admission first). */
+    statusAfterReads?: number;
   } = {},
 ) {
-  let seq = 0;
+  let seq = 0,
+    reads = 0;
   const threads = new Map<string, Array<Record<string, unknown>>>();
+  const statusLines: Array<{ root: string; due: number; line: Record<string, unknown> }> = [];
   // The app's thread memory: prompts and full answers as they were admitted.
   const memory = new Map<string, string[]>();
   const state = new Map<string, Record<string, unknown> | null>();
@@ -1613,8 +1619,14 @@ function fakeWorld(
       methods.push(method);
       if (method === 'auth.test')
         return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
-      if (method === 'conversations.replies')
+      if (method === 'conversations.replies') {
+        reads += 1;
+        for (const due of statusLines.filter((s) => s.due <= reads)) {
+          threads.get(due.root)!.push(due.line);
+          statusLines.splice(statusLines.indexOf(due), 1);
+        }
         return { messages: threads.get(String(body.ts)) ?? [], response_metadata: {} };
+      }
       if (method === 'files.info') {
         const bytes = files.get(String(body.file))!;
         return {
@@ -1664,6 +1676,17 @@ function fakeWorld(
       }
       if (text.includes('HOLD')) {
         state.set(root, { runId: `run-${seq}`, messageTs: ts, active: true, delivery: null });
+        // The running run's status line (apps/slack/src/run-status.ts), which
+        // the app posts after the run is admitted.
+        const line = {
+          ts: `${seq}.3`,
+          user: 'UAPP',
+          text: 'Thinking…',
+          blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: '_Thinking…_' }] }],
+        };
+        if (options.statusAfterReads)
+          statusLines.push({ root, due: reads + options.statusAfterReads, line });
+        else messages.push(line);
         return { ts, channel: 'CTEST' };
       }
       const prompt = text.replace('<@UAPP> ', '');
@@ -1824,6 +1847,106 @@ describe('stub-suite steps', () => {
     ];
     for (const [bad, code] of refused)
       expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
+  });
+
+  it("deletes a held request only once its run's status line shows", async () => {
+    // T4 regression (stub suite, message-lifecycle.json step 3): the held
+    // run was admitted, the driver took its thread snapshot and deleted the
+    // message, and only then did the run's status line appear; the delete's
+    // watch took it for an answer (changed_message_answered).
+    const world = fakeWorld({
+      answer: (p) => p.replace('reply ', '') + '-answer',
+      statusAfterReads: 2,
+    });
+    const value = {
+      name: 'late-status',
+      model: 'stub',
+      steps: [
+        { prompt: 'reply root', contains: ['root-answer'] },
+        { prompt: 'HOLD reply held', wait: false, excludes: ['held-answer'] },
+        { delete: { step: 1 }, settleSeconds: 6, excludes: ['held-answer'] },
+      ],
+      isolation: { prompt: 'reply iso', contains: ['iso-answer'] },
+    };
+    expect(validateScenario(value)).toBe(value);
+    const report: { attempts: Array<Record<string, unknown>>; unexpectedAppMessage?: unknown } = {
+      attempts: [],
+    };
+    await runScenario({
+      scenario: value,
+      slack: world.slack,
+      identity,
+      report,
+      save: () => {},
+      delay: async () => {},
+      inspect: async (root: string) => world.state.get(root) ?? null,
+    });
+    const held = report.attempts[1]!;
+    expect(held).toMatchObject({ state: 'held', statusLine: { ts: expect.any(String) } });
+    expect(Number((held.statusLine as { ts: string }).ts)).toBeGreaterThan(Number(held.messageTs));
+    expect(report.attempts[2]).toMatchObject({ change: 'delete', state: 'passed' });
+    expect(report.unexpectedAppMessage).toBeUndefined();
+
+    // An app message after the delete still fails the step, and the report
+    // says what it was without its text.
+    const late = fakeWorld({ answer: (p) => p.replace('reply ', '') + '-answer' });
+    const slack = async (method: string, body: Record<string, unknown> = {}) => {
+      const result = await late.slack(method, body);
+      if (method === 'chat.delete')
+        [...late.threads.values()][0]!.push({ ts: '99.9', user: 'UAPP', text: 'held-answer' });
+      return result;
+    };
+    const failed: { attempts: Array<Record<string, unknown>>; unexpectedAppMessage?: unknown } = {
+      attempts: [],
+    };
+    await expect(
+      runScenario({
+        scenario: value,
+        slack,
+        identity,
+        report: failed,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => late.state.get(root) ?? null,
+      }),
+    ).rejects.toThrow('changed_message_answered');
+    expect(failed.unexpectedAppMessage).toEqual({
+      ts: '99.9',
+      sha256: hash('held-answer'),
+      bytes: 11,
+      statusLine: false,
+    });
+  });
+
+  it('fails a held step whose run never shows its status line before the delete', async () => {
+    const world = fakeWorld({ answer: (p) => p + '-answer', statusAfterReads: 1e6 });
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await expect(
+        runScenario({
+          scenario: {
+            name: 'no-status',
+            model: 'stub',
+            steps: [
+              { prompt: 'HOLD reply held', wait: false },
+              { delete: { step: 0 }, settleSeconds: 6 },
+            ],
+            isolation: { prompt: 'reply iso', contains: ['reply iso-answer'] },
+          },
+          slack: world.slack,
+          identity,
+          report: { attempts: [] },
+          save: () => {},
+          delay: async (ms: number) => {
+            now += ms;
+          },
+          inspect: async (root: string) => world.state.get(root) ?? null,
+        }),
+      ).rejects.toThrow('held_run_status_not_shown');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('refuses to change a message the sender did not post', async () => {
@@ -2964,6 +3087,92 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it('empties the static sandbox before a sandbox scenario, only then, and blocks when it fails', async () => {
+    const s = stackFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sandboxScenario = `${s.root}/repo/tests/live/scenarios/sandbox.json`;
+    fs.writeFileSync(
+      sandboxScenario,
+      JSON.stringify({
+        name: 'sandbox flow',
+        covers: ['synthetic sandbox flow'],
+        budget: { turns: 1, modelRequests: 6 },
+        mode: 'tools',
+        coding: 'sandbox',
+        requires: ['gitlab'],
+        steps: [{ prompt: 'change and run', contains: ['ran'], sandbox: true }],
+      }),
+    );
+    const order: string[] = [];
+    let coding = 'sandbox';
+    let resetFails = false;
+    const deps = {
+      ...s.deps,
+      services: () =>
+        ['native-answer', 'native-postgres', 'adapter', 'sandbox', 'sandbox-egress'].map(
+          (service) => ({ service, running: true, image: 'sha256:same' }),
+        ),
+      nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+        op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+      sandboxReset: () => {
+        order.push('reset');
+        if (resetFails) throw new LiveError('sandbox_reset_failed', true);
+        return {
+          processes: 2,
+          containers: 1,
+          checkouts: 1,
+          gitDependencies: 1,
+          media: 2,
+          composeOverrides: 1,
+        };
+      },
+      runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
+        order.push('steps');
+        report.attempts.push({ runId: 'r1' });
+      },
+    };
+    const values = { run: true, 'gateway-ready': true };
+    type Ran = { code: number; report: { reason?: string; sandboxReset?: unknown } };
+    try {
+      const ran = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(order, JSON.stringify(ran.report)).toEqual(['reset', 'steps']);
+      expect(ran.report.sandboxReset).toEqual({
+        processes: 2,
+        containers: 1,
+        checkouts: 1,
+        gitDependencies: 1,
+        media: 2,
+        composeOverrides: 1,
+      });
+      // A failed reset blocks before any step.
+      order.length = 0;
+      resetFails = true;
+      const blocked = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(blocked.code).toBe(2);
+      expect(blocked.report.reason).toBe('sandbox_reset_failed');
+      expect(order).toEqual(['reset']);
+      // An instance in explore mode blocks the scenario before the reset.
+      order.length = 0;
+      coding = 'explore';
+      const wrongMode = await s.withDocker<Ran>(() =>
+        runOne({ root: s.root, file: sandboxScenario, values, deps }),
+      );
+      expect(wrongMode.report.reason).toBe('coding_mode_required');
+      expect(order).toEqual([]);
+      // Every other scenario never resets the sandbox.
+      coding = 'off';
+      const plain = `${s.root}/repo/tests/live/scenarios/gateway.json`;
+      await s.withDocker(() => runOne({ root: s.root, file: plain, values, deps }));
+      expect(order).toEqual(['steps']);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('releases the lock when the scenario report cannot be written (D-01)', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -3269,6 +3478,160 @@ describe('step correlation and the idle wait', () => {
     expect(first.idleWaitMs).toBe(IDLE_WAIT_MS);
     expect(first.before).toMatchObject({ idle: false, admitted: 1 });
     expect(waits.filter((ms) => ms === 5000)).toHaveLength((IDLE_WAIT_MS / 5000) * 2);
+  });
+});
+
+describe('sandbox scenarios', () => {
+  const scenario = () =>
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-sandbox.json', 'utf8'));
+  const id = (n: number) => String(n).repeat(64);
+
+  it('validates the shipped sandbox scenario: plan question, a plain "Confirm plan" reply, a sandbox step', () => {
+    const value = scenario();
+    expect(validateScenario(value)).toEqual(value);
+    expect(value.coding).toBe('sandbox');
+    expect(value.steps[0]).toMatchObject({ question: true });
+    // The confirmation is a thread reply whose first line is `Confirm plan`.
+    expect(value.steps[1]).toMatchObject({
+      prompt: 'Confirm plan',
+      mention: false,
+      resume: true,
+      sandbox: true,
+    });
+    expect(neededTools(value)).toEqual(['gitlab']);
+    // A sandbox step belongs to a sandbox scenario, with GitLab and real tools.
+    for (const change of [
+      { coding: 'explore' },
+      { coding: 'sandbox', mode: 'answer', isolation: true },
+      { coding: 'sandbox', requires: [] },
+      { coding: 'sandbox', model: 'stub' },
+    ])
+      expect(() => validateScenario({ ...scenario(), ...change })).toThrow();
+    const plain = scenario();
+    delete plain.coding;
+    expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
+    const notTrue = scenario();
+    notTrue.steps[1].sandbox = 'yes';
+    expect(() => validateScenario(notTrue)).toThrow('invalid_native_scenario');
+    // The fixtures it uses resolve from .env.e2e.
+    const resolved = resolveScenarioFixtures(value, {
+      E2E_GITLAB_PROJECT: 'group/project',
+      E2E_GITLAB_TARGET_BRANCH: 'main',
+    });
+    expect(JSON.stringify(resolved)).not.toContain('{{');
+  });
+
+  it('accepts a run only with a recorded exec or verify, never from the wording', () => {
+    expect(
+      assertSandbox({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_write_file', id: id(2) },
+          { tool: 'exec', id: id(3) },
+        ],
+      }),
+    ).toEqual({
+      commands: 1,
+      tools: ['clone_repository', 'exec', 'mastra_workspace_write_file'],
+      calls: 3,
+    });
+    expect(assertSandbox({ coding: [{ tool: 'verify', id: id(4) }] }).commands).toBe(1);
+    // CODING_MODE=explore: a clone and a read are all a run can record; the step fails.
+    expect(() =>
+      assertSandbox({
+        coding: [
+          { tool: 'clone_repository', id: id(1) },
+          { tool: 'mastra_workspace_read_file', id: id(2) },
+        ],
+      }),
+    ).toThrow('sandbox_command_missing');
+    // A plan run that only proposed: nothing ran in the sandbox.
+    expect(() => assertSandbox({ coding: [{ tool: 'clone_repository', id: id(1) }] })).toThrow(
+      'sandbox_command_missing',
+    );
+    expect(() => assertSandbox({ coding: [] })).toThrow('sandbox_command_missing');
+    expect(() => assertSandbox({})).toThrow('sandbox_tool_evidence_missing');
+    expect(() => assertSandbox({ coding: [{ tool: 'exec', id: 'x' }] })).toThrow(
+      'sandbox_tool_evidence_missing',
+    );
+  });
+
+  it('resets the static sandbox in the agent container and keeps only the counts', () => {
+    const d = { project: 'p' };
+    const calls: string[][] = [];
+    const ok = (out: string) => (_: unknown, args: string[]) => {
+      calls.push(args);
+      return out;
+    };
+    expect(
+      sandboxReset(
+        d,
+        ok(
+          'progress line\n{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5,"composeOverrides":6}\n',
+        ),
+      ),
+    ).toEqual({
+      processes: 1,
+      containers: 2,
+      checkouts: 3,
+      gitDependencies: 4,
+      media: 5,
+      composeOverrides: 6,
+    });
+    expect(calls[0]).toEqual([
+      'exec',
+      '-T',
+      'native-answer',
+      'node',
+      '/app/apps/agent/dist/native/sandbox-reset.mjs',
+    ]);
+    for (const out of [
+      '',
+      'not json',
+      '{"reset":false}',
+      '{"reset":true,"processes":"1"}',
+      '{"reset":true,"processes":1,"containers":2,"checkouts":3}',
+      // Without the overrides' count.
+      '{"reset":true,"processes":1,"containers":2,"checkouts":3,"gitDependencies":4,"media":5}',
+    ])
+      expect(() => sandboxReset(d, ok(out))).toThrow('sandbox_reset_failed');
+    expect(() =>
+      sandboxReset(d, () => {
+        throw new Error('Docker operation failed');
+      }),
+    ).toThrow('sandbox_reset_failed');
+  });
+
+  it('switches to sandbox mode for the scenario and always restores off', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'sandbox-mode-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      const calls: string[] = [];
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: true };
+      };
+      let state: Record<string, unknown> | undefined;
+      expect(
+        await inCodingMode(
+          {
+            root: dir,
+            needed: 'sandbox',
+            values: { 'switch-mode': true },
+            deps: {
+              testStack,
+              composeProject: `native-sandbox-${path.basename(dir).toLowerCase()}`,
+            },
+            record: (s: never) => (state = s),
+          },
+          async () => 0,
+        ),
+      ).toBe(0);
+      expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'sandbox', switched: true, restored: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -95,6 +95,37 @@ export function httpsOrigin(cert: Certificate, status: number): Promise<number> 
   );
 }
 
+/**
+ * An HTTPS file server (an npm registry's tarballs): `files` by path; the
+ * first `failFirst` requests get a 500.
+ */
+export function httpsFiles(
+  cert: Certificate,
+  files: Record<string, Buffer>,
+  options: { failFirst?: number } = {},
+): Promise<number> {
+  let failures = options.failFirst ?? 0;
+  return track(
+    https.createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
+      const file = files[req.url ?? ''];
+      if (failures > 0) {
+        failures -= 1;
+        res.writeHead(500).end();
+      } else if (file) res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(file);
+      else res.writeHead(404).end();
+    }),
+  );
+}
+
+/** A port free at the time of the call (bound once, released). */
+export async function freePort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
 /** A plain HTTP server answering `status` (or `html` with 200). */
 export function httpServer(status: number, html?: string): Promise<number> {
   return track(
@@ -228,9 +259,13 @@ dns.promises.lookup = async function (host, options) {
 
 /**
  * A `bin` directory for the sandbox's `PATH`: `node` (the real one, with the
- * DNS preload and the test CA). Docker comes from the daemon harness: its
- * command shim and fake engine (`apps/sandbox/test/fakes`). `crash` makes
- * `node <script>` print `output` and exit 1 at once.
+ * DNS preload and the test CA), an `npm` that runs npm's CLI with that
+ * `node` (an `npm` on the host's PATH may name its own node, which would
+ * not trust the test CA), and an `ldd` that lists no library (the develop
+ * level's image script copies the test `node`, a shell script).
+ * Docker comes from the daemon harness: its command shim and fake engine
+ * (`apps/sandbox/test/fakes`). `crash` makes `node <script>` print `output`
+ * and exit 1 at once.
  */
 export function fakeBin(options: {
   dns: DnsMap;
@@ -249,7 +284,36 @@ export function fakeBin(options: {
     `#!/bin/sh\n${crash}${ca}exec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(path.join(dir, 'dns-preload.mjs'))} "$@"\n`,
     { mode: 0o755 },
   );
+  const npmCli = npmCliScript();
+  if (npmCli !== null)
+    fs.writeFileSync(
+      path.join(dir, 'npm'),
+      // No retries of its own: the check's retry is the one under test.
+      `#!/bin/sh\nnpm_config_fetch_retries=0 exec ${JSON.stringify(path.join(dir, 'node'))} ${JSON.stringify(npmCli)} "$@"\n`,
+      { mode: 0o755 },
+    );
+  fs.writeFileSync(path.join(dir, 'ldd'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   return dir;
+}
+
+/**
+ * npm's CLI script: next to this Node (`<prefix>/lib/node_modules/npm`), or
+ * that of the first `npm` on the PATH (a link to the script, or a wrapper in
+ * `<prefix>/bin`); null when there is none.
+ */
+function npmCliScript(): string | null {
+  const script = 'lib/node_modules/npm/bin/npm-cli.js';
+  const candidates = [path.join(path.dirname(path.dirname(process.execPath)), script)];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    const npm = path.join(dir, 'npm');
+    if (!fs.existsSync(npm)) continue;
+    const real = fs.realpathSync(npm);
+    candidates.push(
+      real.endsWith('.js') ? real : path.join(path.dirname(path.dirname(real)), script),
+    );
+    break;
+  }
+  return candidates.find((file) => fs.existsSync(file)) ?? null;
 }
 
 /** Runs `command` with bash and `env` only (as the daemon does); the output. */

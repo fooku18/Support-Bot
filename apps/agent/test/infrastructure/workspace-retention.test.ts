@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   markWorkspaceUsed,
   sweepWorkspaces,
@@ -130,4 +130,71 @@ it('does nothing without a store', async () => {
   fs.rmSync(store, { recursive: true });
   expect(await sweep()).toEqual([]);
   fs.mkdirSync(store);
+});
+
+describe('with a sandbox provider (sandbox mode)', () => {
+  const sandbox = (root: string, record: object) =>
+    json(path.join(root, 'sandbox.json'), { intent: null, ...record });
+
+  it('closes a suspended sandbox before it deletes the workspace, in that order', async () => {
+    const dir = workspace(1, 30, (root) => sandbox(root, { state: 'suspended' }));
+    const order: string[] = [];
+    const removed = await sweepWorkspaces({
+      storageDir: store,
+      ttlDays: 7,
+      active: () => false,
+      log,
+      now: NOW,
+      closeSandbox: async (workspaceId) => {
+        // The workspace still exists while the provider closes its sandbox.
+        order.push(`close ${workspaceId === id(1)} exists=${fs.existsSync(dir)}`);
+        sandbox(dir, { state: 'closed' });
+        return true;
+      },
+    });
+    order.push(`after exists=${fs.existsSync(dir)}`);
+    expect(removed).toEqual([id(1)]);
+    expect(order).toEqual(['close true exists=true', 'after exists=false']);
+  });
+
+  it('keeps the workspace while the close is busy or unfinished', async () => {
+    for (const outcome of ['busy', 'unfinished'] as const) {
+      const dir = workspace(1, 30, (root) => sandbox(root, { state: 'suspended' }));
+      const removed = await sweepWorkspaces({
+        storageDir: store,
+        ttlDays: 7,
+        active: () => false,
+        log,
+        now: NOW,
+        closeSandbox: async () => {
+          if (outcome === 'busy') return false;
+          // The claim's delete is still pending: the intent stays.
+          sandbox(dir, { state: 'suspended', intent: 'closing' });
+          return true;
+        },
+      });
+      expect(removed).toEqual([]);
+      expect(fs.existsSync(dir)).toBe(true);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a workspace whose thread started a run during the close', async () => {
+    let running = false;
+    const dir = workspace(1, 30, (root) => sandbox(root, { state: 'hot' }));
+    const removed = await sweepWorkspaces({
+      storageDir: store,
+      ttlDays: 7,
+      active: () => running,
+      log,
+      now: NOW,
+      closeSandbox: async () => {
+        sandbox(dir, { state: 'closed' });
+        running = true;
+        return true;
+      },
+    });
+    expect(removed).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(true);
+  });
 });

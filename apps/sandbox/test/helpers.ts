@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { vi } from 'vitest';
 import {
   buildTreeManifest,
   encodeTreeStream,
@@ -13,6 +14,7 @@ import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.js';
 import { nodeResetFs } from '../src/docker/reset.js';
 import {
   SANDBOX_TREE_POLICY,
+  SANDBOX_VIDEO_MAX_BYTES,
   SENTINEL_IMAGE,
   SENTINEL_LABEL,
   TREE_MEDIA_TYPE,
@@ -79,7 +81,7 @@ export interface Harness {
   }>;
   /** Runs the fake Docker CLI against the running fake dockerd, as a command would. */
   cli(...args: string[]): { code: number | null; stdout: string; stderr: string };
-  /** The fake engine's store (persisted on every change). */
+  /** The fake engine's store (persisted atomically on every change). */
   engine(): FakeEngine;
   /** Edits the store; only while no fake dockerd runs on it. */
   damage(edit: (engine: FakeEngine) => void): void;
@@ -101,10 +103,28 @@ export async function cleanupHarnesses(): Promise<void> {
   }
 }
 
+/**
+ * A browser without Chromium: the screenshot is the bytes `png of <url>`; a
+ * recording writes `webm of <url>` (a URL containing `huge` records one byte
+ * more than a video may have) after 300 ms.
+ */
 export const fakeBrowser: Browser = {
   async screenshot(job) {
     await new Promise((resolve) => setTimeout(resolve, 300));
-    return { pngB64: Buffer.from(`png of ${job.url}`).toString('base64'), consoleErrors: [] };
+    return { png: Buffer.from(`png of ${job.url}`), consoleErrors: [] };
+  },
+  async record(job, dir) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const webm = path.join(dir, 'page.webm');
+    fs.writeFileSync(
+      webm,
+      job.url.includes('huge')
+        ? Buffer.alloc(SANDBOX_VIDEO_MAX_BYTES + 1)
+        : `webm of ${job.url} for ${job.seconds} s`,
+    );
+    // A page under `/slow` took 7 s to load; any other 1.25 s.
+    const loadMs = job.url.includes('/slow') ? 7000 : 1250;
+    return { webm, loadMs, consoleErrors: ['an error'] };
   },
 };
 
@@ -130,6 +150,29 @@ export function harness(scenario = 'ok'): Harness {
   fs.writeFileSync(
     sentinelTar,
     JSON.stringify({ id: SENTINEL_ID, tags: [SENTINEL_IMAGE], labels: { [SENTINEL_LABEL]: '1' } }),
+  );
+  // A fake ffmpeg: records its arguments, copies its input to its output
+  // (the last argument); fails while `<record>/ffmpeg-fails` exists.
+  const ffmpeg = path.join(root, 'ffmpeg');
+  fs.writeFileSync(
+    ffmpeg,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${record}/ffmpeg-args"\n` +
+      `if [ -e "${record}/ffmpeg-fails" ]; then echo 'Invalid data found when processing input' >&2; exit 1; fi\n` +
+      `in=; out=; while [ "$#" -gt 0 ]; do [ "$1" = -i ] && in=$2; out=$1; shift; done\n` +
+      `cp "$in" "$out"\n`,
+    { mode: 0o755 },
+  );
+  // A fake ffprobe: records its arguments and prints the length the fake
+  // ffmpeg was asked for (`-t`), or `<record>/ffprobe-duration` if it exists;
+  // fails while `<record>/ffprobe-fails` exists.
+  const ffprobe = path.join(root, 'ffprobe');
+  fs.writeFileSync(
+    ffprobe,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${record}/ffprobe-args"\n` +
+      `if [ -e "${record}/ffprobe-fails" ]; then echo 'moov atom not found' >&2; exit 1; fi\n` +
+      `if [ -e "${record}/ffprobe-duration" ]; then cat "${record}/ffprobe-duration"; exit 0; fi\n` +
+      `awk 'take { print $0 ".000000"; exit } $0 == "-t" { take = 1 }' "${record}/ffmpeg-args"\n`,
+    { mode: 0o755 },
   );
   const ip = path.join(root, 'ip');
   fs.writeFileSync(ip, `#!/bin/sh\necho "$@" >> "${record}/ip.log"\n`, { mode: 0o755 });
@@ -186,6 +229,8 @@ export function harness(scenario = 'ok'): Harness {
       keepAliveIntervalMs: 50,
       killGraceMs: 300,
       browser: () => fakeBrowser,
+      ffmpeg,
+      ffprobe,
       log: (event, fields = {}) => lines.push({ event, ...fields }),
       ...rest,
     };
@@ -224,7 +269,9 @@ export function harness(scenario = 'ok'): Harness {
         : { images: [], containers: [], seq: 0 };
       edit(engine);
       fs.mkdirSync(path.dirname(engineFile), { recursive: true });
-      fs.writeFileSync(engineFile, JSON.stringify(engine, null, 1));
+      // Atomic like the fake's own save, so no reader ever sees half a store.
+      fs.writeFileSync(`${engineFile}.tmp`, JSON.stringify(engine, null, 1));
+      fs.renameSync(`${engineFile}.tmp`, engineFile);
     },
     cliCalls() {
       const file = path.join(record, 'cli.log');
@@ -391,4 +438,97 @@ export async function run(
   const reply = await call(daemon, 'POST', '/v1/processes', { json: request });
   if (reply.status !== 200) throw new Error(`start failed: ${reply.text}`);
   return waitProcess(daemon, (reply.body as { id: string }).id);
+}
+
+/**
+ * Every entry below `dir`, never through a link: `path/` for a directory,
+ * `path -> text` for a link, `path: content` for a file.
+ */
+export function treeOf(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (relative: string) => {
+    for (const name of fs.readdirSync(path.join(dir, relative)).sort()) {
+      const entry = relative === '' ? name : `${relative}/${name}`;
+      const full = path.join(dir, entry);
+      const stat = fs.lstatSync(full);
+      if (stat.isSymbolicLink()) out.push(`${entry} -> ${fs.readlinkSync(full)}`);
+      else if (stat.isDirectory()) {
+        out.push(`${entry}/`);
+        walk(entry);
+      } else out.push(`${entry}: ${fs.readFileSync(full, 'utf8')}`);
+    }
+  };
+  walk('');
+  return out;
+}
+
+type FsMutation = 'renameSync' | 'rmSync' | 'unlinkSync' | 'rmdirSync';
+
+/**
+ * A command racing the daemon: the first call of one of `calls` (a spied
+ * `fs` function and the index of its path argument) whose path `matches`
+ * runs `swap` first, then the call itself. Returns how often it swapped.
+ */
+export function swapBefore(
+  calls: Array<[FsMutation, number]>,
+  matches: (target: string) => boolean,
+  swap: (target: string) => void,
+): () => number {
+  let swapped = 0;
+  for (const [name, index] of calls) {
+    const original = fs[name] as (...args: unknown[]) => unknown;
+    vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+      const target = String(args[index]);
+      if (swapped === 0 && matches(target)) {
+        swapped += 1;
+        swap(target);
+      }
+      return original(...args);
+    }) as never);
+  }
+  return () => swapped;
+}
+
+/**
+ * Runs `swap` once, right before the listing of the directory `dir` (by its
+ * path, or through a `/proc/self/fd/<fd>` that leads to it) after `skip`
+ * earlier ones. It hooks Node's fs binding below `fs.readdir`, so it also
+ * reaches the listings inside Node's own recursive `fs.promises.rm`, which
+ * no spy on `fs` sees. Call `restore` when done.
+ */
+export function swapBeforeListing(
+  dir: string,
+  swap: () => void,
+  skip = 0,
+): { swapped: () => number; restore: () => void } {
+  const real = fs.realpathSync(dir);
+  const binding = (
+    process as unknown as { binding(name: string): Record<string, unknown> }
+  ).binding('fs');
+  const original = binding.readdir as (...args: unknown[]) => unknown;
+  let swapped = 0;
+  binding.readdir = function (this: unknown, ...args: unknown[]) {
+    if (swapped === 0) {
+      const raw = args[0];
+      let target = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+      if (target.startsWith('/proc/self/fd/')) {
+        try {
+          target = fs.readlinkSync(target);
+        } catch {
+          // Not a descriptor of this process: not the directory.
+        }
+      }
+      if ((target === dir || target === real) && (skip -= 1) < 0) {
+        swapped += 1;
+        swap();
+      }
+    }
+    return original.apply(this, args);
+  };
+  return {
+    swapped: () => swapped,
+    restore: () => {
+      binding.readdir = original;
+    },
+  };
 }

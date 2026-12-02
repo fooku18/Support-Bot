@@ -1,23 +1,33 @@
 /**
- * The sandbox daemon's wire contract (PR B1), shared by the daemon
- * (`apps/sandbox`) and its clients in the agent (providers, `sandbox-check`).
+ * The sandbox daemon's wire contract, shared by the daemon (`apps/sandbox`)
+ * and its clients in the agent (providers, `sandbox-check`, the remote
+ * workspace and the sandbox tools). Protocol 1 was PR B1; protocol 2 (PR B2)
+ * adds the file API on the checkouts (`/v1/files/…`), the media directory
+ * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
+ * for the `static` provider `DELETE /v1/processes`,
+ * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
+ * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
+ * `DELETE /v1/compose-overrides` (additive: an older agent never calls
+ * them).
+ * The agent and sandbox images are built from the same commit; the agent
+ * refuses a daemon with another protocol (the pod is deleted).
  *
  * Every request carries `Authorization: Bearer <SANDBOX_TOKEN>`, also
  * `GET /v1/health`; anything else is 401. Sidecar headers such as
  * `x-envoy-*` are ignored. No request is silent for 30 s or more: long work
  * is start-then-poll (`POST` returns an id at once, `GET` polls), and a
  * synchronous call that may take longer (a tree upload, a checkout's
- * changes, a git bundle, a screenshot, a Docker check) answers 200 at once
- * with an NDJSON body: `{}` keep-alive lines at most 15 s apart, then
- * exactly one final line, `{"result": …}` or `{"error": {"code",
- * "message"}}`. Errors of plain JSON endpoints are `{"error": {"code",
- * "message"}}` with a 4xx or 5xx status.
+ * changes, a git bundle, a screenshot, a video, a Docker check, a file
+ * removal, copy or grep) answers 200 at once with an NDJSON body: `{}`
+ * keep-alive lines at most 15 s apart, then exactly one final line,
+ * `{"result": …}` or `{"error": {"code", "message"}}`. Errors of plain JSON
+ * endpoints are `{"error": {"code", "message"}}` with a 4xx or 5xx status.
  */
 
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
 
 /** Integer the agent and the daemon must agree on; a mismatch deletes the pod. */
-export const SANDBOX_PROTOCOL = 1;
+export const SANDBOX_PROTOCOL = 2;
 /** The daemon listens here, only after dockerd is ready. */
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */
@@ -133,6 +143,18 @@ export interface GitDependencyResult {
 }
 
 /**
+ * `DELETE /v1/git-deps` (NDJSON result): removes every provided repository
+ * and whatever else is in `/workspace/.git-deps` through descriptors (links
+ * removed, never followed, also one that replaces a directory meanwhile),
+ * after rewriting `gitconfig` without any rewrite, so their URLs
+ * no longer resolve to a local copy. `removed` counts the repositories.
+ * The `static` provider's close, like `DELETE /v1/checkouts/<slug>`.
+ */
+export interface RemoveGitDependenciesResult {
+  removed: number;
+}
+
+/**
  * `POST /v1/processes`: starts a command; `exec` is a process with a timeout.
  * Refused with 503 `docker-reset` while a Docker data-root reset is in
  * flight and 503 `stopping` during the shutdown.
@@ -171,14 +193,38 @@ export interface ProcessStatus {
   outputTruncated: boolean;
 }
 
+/**
+ * `DELETE /v1/processes`: ends every process group the daemon started (as
+ * its shutdown does) and answers how many were running. The `static`
+ * provider's suspend: processes stop, the volume stays.
+ */
+export interface StopAllResult {
+  stopped: number;
+}
+
+/**
+ * `DELETE /v1/checkouts/<slug>` (NDJSON result): removes the checkout's
+ * directory and its upload state, so it is gone from the workspace report
+ * and the file API; `removed` is false when there was none. The `static`
+ * provider's close (a reset of the one shared sandbox between test runs).
+ */
+export interface RemoveCheckoutResult {
+  removed: boolean;
+}
+
 /** `GET /v1/ports/<port>` → whether something accepts TCP on 127.0.0.1. */
 export interface PortStatus {
   open: boolean;
 }
 
-/** `POST /v1/screenshot` (NDJSON result). */
+/**
+ * `POST /v1/screenshot` (NDJSON result): headless Chromium; the PNG is
+ * answered and kept in the media directory. A PNG over
+ * `SANDBOX_MEDIA_MAX_BYTES` fails with `too-large`.
+ */
 export interface ScreenshotRequest {
   url: string;
+  /** Viewport, 64–4096 pixels; default 1280 × 800. */
   width?: number;
   height?: number;
 }
@@ -186,7 +232,100 @@ export interface ScreenshotResult {
   /** PNG bytes, base64. */
   pngB64: string;
   consoleErrors: string[];
+  /** The PNG's copy in the media directory (`GET /v1/media/<name>`). */
+  name: string;
 }
+
+/** Longest recording of `POST /v1/video`. */
+export const SANDBOX_VIDEO_MAX_SECONDS = 30;
+/** Largest MP4 `POST /v1/video` keeps; a larger one fails (`too-large`) and leaves no file. */
+export const SANDBOX_VIDEO_MAX_BYTES = 20 * 1024 ** 2;
+
+/**
+ * `POST /v1/video` (NDJSON result): opens `url` in headless Chromium with
+ * Playwright's `recordVideo`, records `seconds` after the page loaded, then
+ * converts the WebM to H.264 MP4 (libx264, `yuv420p`, even dimensions,
+ * `-movflags +faststart`, no audio) and keeps it in the media directory.
+ * The recording starts before the navigation, so the conversion cuts the
+ * load (`-ss` at the measured load time) and stops after `seconds` (`-t`):
+ * the MP4 is never longer than `seconds`, however long the page took to
+ * load. Errors: 400 `invalid-video`; final line `too-large`,
+ * `video-failed`.
+ */
+export interface VideoRequest {
+  url: string;
+  /** Whole seconds, 1–`SANDBOX_VIDEO_MAX_SECONDS`. */
+  seconds: number;
+  /** Viewport and video size, 64–4096 pixels; default 1280 × 800. */
+  width?: number;
+  height?: number;
+}
+export interface VideoResult {
+  /** The MP4 in the media directory (`GET /v1/media/<name>`). */
+  name: string;
+  bytes: number;
+  /**
+   * The MP4's length as `ffprobe` measures it (`format=duration`, rounded to
+   * whole milliseconds): `seconds` of the loaded page (its load is cut),
+   * possibly a frame or two less, never more.
+   */
+  durationMs: number;
+  consoleErrors: string[];
+}
+
+/**
+ * The media directory `/workspace/.media` holds what the screenshot and the
+ * video wrote, under generated names (`screenshot-<UTC time>-<hex>.png`,
+ * `video-<UTC time>-<hex>.mp4`); it survives a resume and only
+ * `DELETE /v1/media` empties it. `GET /v1/media/<name>` answers one file's
+ * bytes (`image/png` or `video/mp4`), at most `SANDBOX_MEDIA_MAX_BYTES`; 400
+ * `invalid-media-name` for anything but such a name, 404 `no-such-media`.
+ */
+export const SANDBOX_MEDIA_MAX_BYTES = 32 * 1024 ** 2;
+
+/**
+ * `DELETE /v1/media`: empties the media directory (the `static` provider's
+ * close; nothing else ever empties it). `removed` counts the screenshots
+ * and videos.
+ */
+export interface RemoveMediaResult {
+  removed: number;
+}
+
+/**
+ * `PUT /v1/compose-overrides/<id>` stores a generated Compose override
+ * outside every checkout, in the daemon's own directory
+ * `/workspace/.sandbox/compose-overrides` (root, 0755; each file 0644, so
+ * `docker compose` run as the command account reads it and no command can
+ * change it). The body is the YAML (`COMPOSE_OVERRIDE_MEDIA_TYPE`, at most
+ * `SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES`; 413 `too-large`, 415
+ * `unsupported-media-type`); the id matches
+ * `SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN` (400 `invalid-override-id`), the
+ * agent uses the Compose project name. It replaces `<id>.yml` atomically
+ * and keeps the `SANDBOX_COMPOSE_OVERRIDES_KEPT` stored last. Compose opens
+ * the answered path later, so its parents must stay the daemon's: the
+ * daemon makes `/workspace` and `.sandbox` its own (0755) before it listens
+ * (a claim it can't make safe ends the start with `workspace-unsafe: …` in
+ * the termination message), and a store that finds either no longer so
+ * fails with 500 `workspace-unsafe`.
+ */
+export interface ComposeOverrideResult {
+  /** The stored file's absolute path, to pass to `docker compose -f`. */
+  path: string;
+}
+/**
+ * `DELETE /v1/compose-overrides` (additive in protocol 2): empties the
+ * override directory (the `static` provider's close and reset; a start and
+ * a suspend keep it). `removed` counts the stored overrides; 500
+ * `workspace-unsafe` as for a store.
+ */
+export interface RemoveComposeOverridesResult {
+  removed: number;
+}
+export const COMPOSE_OVERRIDE_MEDIA_TYPE = 'application/yaml';
+export const SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES = 1024 ** 2;
+export const SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN = '[a-z0-9][a-z0-9_-]{0,62}';
+export const SANDBOX_COMPOSE_OVERRIDES_KEPT = 32;
 
 /**
  * `POST /v1/docker/check` (NDJSON result): positive-evidence integrity check
@@ -212,6 +351,218 @@ export interface DockerResetStatus {
   running: boolean;
   ok: boolean | null;
   error: string | null;
+}
+
+// --- File API (`/v1/files/…`) ----------------------------------------------
+//
+// Paths are relative to `/workspace` (`<slug>/<path>`) and lie inside an
+// uploaded checkout; `""` is `/workspace` itself, which only `stat` and
+// `list` accept (it lists the checkouts). A path has no empty, `.` or `..`
+// component, no NUL or backslash and at most `SANDBOX_FILE_MAX_PATH_BYTES`
+// bytes; reserved top-level names (`.sandbox`, `.home`, `.tmp`, `.git-deps`,
+// `.media`, `docker`, `docker.aside-*`) and any `.git` component (any case)
+// are refused for every operation.
+//
+// Links: a write, append, delete, move, copy target or mkdir never goes
+// through a symbolic link in any parent component (refused), and never
+// writes through one as its last component either (a delete or move acts on
+// the link itself). A read, stat, list root, copy source or grep root follows
+// links only while every step resolves inside the same checkout (outside its
+// `.git`) and is refused otherwise. Entries below a listed, copied, removed
+// or searched directory are never followed.
+//
+// Errors (`ErrorBody` code, status): `invalid-path` 400, `refused` 403
+// (reserved, outside the checkout, through a link, the checkout itself),
+// `no-such-path` 404 (also a valid slug without a checkout), `exists` 409,
+// `not-a-directory` 409, `is-a-directory` 409, `not-empty` 409, `stale` 409
+// (`expectedMtimeMs` differs), `too-large` 413, `unsupported-media-type` 415;
+// also `permission-denied` 403 and `no-space` 507 from the file system. The
+// file API touches checkouts only: it works during a Docker data-root reset.
+
+/** Bytes of one path in a request. */
+export const SANDBOX_FILE_MAX_PATH_BYTES = 4096;
+/** Bytes one read answers and one write (or an append's result) may hold. */
+export const SANDBOX_FILE_MAX_BYTES = 16 * 1024 ** 2;
+/** Entries one `list` answers; more is 413 `too-large`. */
+export const SANDBOX_LIST_MAX_ENTRIES = 20_000;
+/** Deepest `list` (`depth`). */
+export const SANDBOX_LIST_MAX_DEPTH = 64;
+/** Entries and bytes one recursive copy may create (checked before it writes). */
+export const SANDBOX_COPY_MAX_ENTRIES = 20_000;
+export const SANDBOX_COPY_MAX_BYTES = 1024 ** 3;
+/** Matches one grep answers at most (`maxTotalMatches` is clamped to it). */
+export const SANDBOX_GREP_MAX_MATCHES = 1000;
+/** Files one grep reads at most. */
+export const SANDBOX_GREP_MAX_FILES = 20_000;
+/** Larger files are skipped by grep. */
+export const SANDBOX_GREP_MAX_FILE_BYTES = 4 * 1024 ** 2;
+/** Longest grep pattern (UTF-16 units). */
+export const SANDBOX_GREP_MAX_PATTERN = 1000;
+/** Media type of a file body (`PUT /v1/files/content`) and of a read's answer. */
+export const FILE_MEDIA_TYPE = 'application/octet-stream';
+/** Header of a read's answer: the file's `mtimeMs`. */
+export const FILE_MTIME_HEADER = 'x-sandbox-mtime-ms';
+
+/** A directory, a regular file, or anything else (a FIFO, a socket, a device). */
+export type FileType = 'file' | 'directory' | 'other';
+
+/**
+ * `GET /v1/files/stat?path=<p>`, and the answer of a write. Of a link: the
+ * entry it resolves to, with `symlinkTarget` set.
+ */
+export interface FileInfo {
+  /** The requested path. */
+  path: string;
+  name: string;
+  type: FileType;
+  /** Bytes; 0 for a directory. */
+  size: number;
+  /** Modification time in whole milliseconds; `expectedMtimeMs` compares it. */
+  mtimeMs: number;
+  /** Birth time in whole milliseconds (0 when the file system keeps none). */
+  birthtimeMs: number;
+  /** Permission bits (`0o755` is 493). */
+  mode: number;
+  /** The link's text when the path itself is a symbolic link, else null. */
+  symlinkTarget: string | null;
+  /** The resolved path relative to `/workspace` (`path` itself without links). */
+  realPath: string;
+}
+
+/**
+ * `GET /v1/files/list?path=<p>&depth=<1–64>&hidden=0|1&gitignores=0|1&skip=<name>…`:
+ * the entries below a directory, depth first with names sorted, never
+ * through a link (a link's `type` is its target's when that resolves inside
+ * the checkout, else `file`). `depth` 1 (default) is a `readdir`; `hidden=0`
+ * (default 1) leaves out names starting with `.` (but keeps `.gitignore`
+ * files with `gitignores=1`); `skip` names directories neither entered nor
+ * listed (`node_modules`). `.git` is never listed. On `""` it answers the
+ * checkouts only. More than `SANDBOX_LIST_MAX_ENTRIES` is 413 `too-large`.
+ */
+export interface ListEntry {
+  /** Relative to the listed directory, `/`-separated. */
+  path: string;
+  name: string;
+  type: FileType;
+  /** Bytes of a regular file (not set for a link). */
+  size?: number;
+  isSymlink?: boolean;
+  symlinkTarget?: string;
+}
+export interface ListResult {
+  entries: ListEntry[];
+}
+
+/**
+ * `PUT /v1/files/content?path=<p>&overwrite=0|1&parents=0|1&append=0|1&expectedMtimeMs=<n>`
+ * with a `FILE_MEDIA_TYPE` body of at most `SANDBOX_FILE_MAX_BYTES` (413
+ * `too-large` above): written atomically (a temporary file in the same
+ * directory, renamed over the target), owned by the command account; a new
+ * file gets mode 0644, a replaced one keeps its permission bits. Answers
+ * the written file's `FileInfo`. `GET /v1/files/content?path=<p>` answers a
+ * regular file's bytes (at most `SANDBOX_FILE_MAX_BYTES`, else 413) as
+ * `FILE_MEDIA_TYPE` with its `mtimeMs` in `FILE_MTIME_HEADER`.
+ */
+export interface WriteOptions {
+  /** Default true; false: an existing file is `exists`. */
+  overwrite?: boolean;
+  /** Default true: missing directories are created (0755); false: `no-such-path`. */
+  parents?: boolean;
+  /** Appends to the existing content (or creates the file); the result is bounded like a write. */
+  append?: boolean;
+  /** An existing file whose `mtimeMs` differs is `stale`. */
+  expectedMtimeMs?: number;
+}
+
+/** `POST /v1/files/mkdir` → `{}`; an existing directory is no error. */
+export interface MkdirRequest {
+  path: string;
+  /** Default true: creates missing parents; false: a missing parent is `no-such-path`. */
+  recursive?: boolean;
+}
+
+/**
+ * `POST /v1/files/remove` (NDJSON, result `{}`: a recursive removal may take
+ * long). `directory: false` deletes a file or a link (a directory is
+ * `is-a-directory`); `directory: true` removes a directory (anything else
+ * is `not-a-directory`; a non-empty one without `recursive` is
+ * `not-empty`). A recursive removal never follows a link. With `force` a
+ * missing path is no error. The checkout directory itself is refused.
+ */
+export interface RemoveRequest {
+  path: string;
+  directory: boolean;
+  recursive?: boolean;
+  force?: boolean;
+}
+
+/**
+ * `POST /v1/files/copy` (NDJSON, result `{}`): a file, or with `recursive` a
+ * directory (links inside it are copied as links, each file atomically),
+ * within `SANDBOX_COPY_MAX_ENTRIES` and `SANDBOX_COPY_MAX_BYTES` (checked
+ * before anything is written). Missing parents of `to` are created.
+ * `overwrite` (default true) false: an existing target file is `exists`;
+ * inside a directory copy, existing files are then kept.
+ */
+export interface CopyRequest {
+  from: string;
+  to: string;
+  overwrite?: boolean;
+  recursive?: boolean;
+}
+
+/**
+ * `POST /v1/files/move` → `{}`: a rename (a link moves as the link). Missing
+ * parents of `to` are created. `overwrite` (default true) false: an existing
+ * target is `exists`. Into its own subtree is `invalid-path`.
+ */
+export interface MoveRequest {
+  from: string;
+  to: string;
+  overwrite?: boolean;
+}
+
+/**
+ * `POST /v1/files/grep` (NDJSON): a JavaScript regular expression (flag `i`
+ * unless `caseSensitive`), its first match per line, over the files below
+ * `path` (or that one file), in a worker thread: it stops by itself after
+ * 30 s (`incomplete: 'time'`) and is ended after 60 s (final line
+ * `grep-timeout`). Files over `SANDBOX_GREP_MAX_FILE_BYTES` or with a NUL
+ * byte in their first 8 KiB are skipped; `.git` and links below `path` are
+ * never entered. An invalid pattern is 400 `invalid-pattern`.
+ */
+export interface GrepRequest {
+  pattern: string;
+  path: string;
+  /** Default true. */
+  caseSensitive?: boolean;
+  /** Default false: names starting with `.` are skipped. */
+  includeHidden?: boolean;
+  maxCountPerFile?: number;
+  /** Clamped to `SANDBOX_GREP_MAX_MATCHES`. */
+  maxTotalMatches?: number;
+  /** 0–20 lines before and after each match. */
+  contextLines?: number;
+  /** Directory names not entered (`node_modules`). */
+  skipDirectoryNames?: string[];
+}
+export interface GrepMatch {
+  /** 1-based. */
+  line: number;
+  /** 0-based UTF-16 index of the match in the line. */
+  column: number;
+  /** The line, at most 2000 characters. */
+  text: string;
+  before?: string[];
+  after?: string[];
+}
+export interface GrepResult {
+  /** The files with matches, by path relative to `path` (`""`: `path` is that file). */
+  files: Array<{ path: string; matches: GrepMatch[] }>;
+  /** Why it stopped early (`matches`, `files`, `time`); null when it searched everything. */
+  incomplete: 'matches' | 'files' | 'time' | null;
+  /** Files read. */
+  scanned: number;
 }
 
 /** The error body of every endpoint. */

@@ -322,13 +322,15 @@ export class Processes {
   }
 
   /**
-   * Ends every process group that isn't empty yet (shutdown, Docker reset),
-   * also one whose leader has exited: TERM, then KILL to every group left.
+   * Ends every process group that isn't empty yet (shutdown, Docker reset,
+   * `DELETE /v1/processes`), also one whose leader has exited: TERM, then
+   * KILL to every group left. Answers how many groups were running.
    */
-  async stopAll(): Promise<void> {
+  async stopAll(): Promise<number> {
     const running = [...this.table.values()].filter((entry) => entry.running);
     await this.end(running);
     for (const entry of running) entry.kill();
+    return running.length;
   }
 
   private async end(entries: ManagedProcess[]): Promise<void> {

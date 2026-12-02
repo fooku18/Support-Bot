@@ -7,21 +7,26 @@ reaches the internet only through the [sandbox egress proxy](kubernetes-runtime.
 and holds no application credential. Its files live on a PersistentVolumeClaim, so
 a sandbox can be suspended (pod deleted, claim kept) and resumed warm.
 
-`CODING_MODE=sandbox` is not released yet: the agent still refuses it. The
-providers, the daemon and `admin-cli sandbox-check` exist so a deployment can
-prepare and prove the sandbox path before the agent uses it. The design and
-its status are in [the plan](../plans/k8s-coding-sandbox.md).
+With `CODING_MODE=sandbox` the agent develops in one sandbox per Slack
+thread, after the user confirmed its plan ([sandbox mode](#sandbox-mode)).
+`admin-cli sandbox-check` proves the sandbox path on its own. Publication
+(merge requests) is not released yet. The design and its status are in
+[the plan](../plans/k8s-coding-sandbox.md).
 
 ## The daemon
 
 The [sandbox image](#the-sandbox-image) runs the sandbox daemon under tini. It serves the agent an authenticated HTTP API on port 8080:
-checkout uploads and changes, tree digests, start-then-poll commands, port
-checks, screenshots and git dependencies, and it supervises `dockerd`. Every
+checkout uploads and changes, tree digests, a file API on the checkouts
+(stat, read, write, list, mkdir, move, remove, copy and grep, for the
+agent's remote workspace), start-then-poll commands, port checks,
+screenshots and videos kept in the media directory `/workspace/.media`, and
+git dependencies, and it supervises `dockerd`. Every
 request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
 The daemon listens only once `dockerd` is ready, so a `tcpSocket` readiness
 probe on 8080 means "ready for work".
 
-`GET /v1/health` answers `{protocol, version, revision}`. The agent refuses a
+`GET /v1/health` answers `{protocol, version, revision}` (protocol 2 since
+PR B2 added the file API, the media directory and videos). The agent refuses a
 daemon whose `protocol` differs from its own (the pod is deleted and both
 values are reported) and logs a different `revision`. The wire contract is
 [`apps/sandbox/src/protocol.ts`](../apps/sandbox/src/protocol.ts); the
@@ -29,8 +34,11 @@ endpoints, the workspace layout and the Docker supervisor are described in
 [the daemon's README](../apps/sandbox/README.md).
 
 No request is silent for 30 s or more: long work is start-then-poll, and long
-synchronous calls (an upload, a checkout's changes, a screenshot) stream NDJSON
-keep-alive lines.
+synchronous calls (an upload, a checkout's changes, a screenshot, a video, a
+file removal, copy or grep) stream NDJSON keep-alive lines. The file API
+never goes through a symbolic link to write, reads one only when it resolves
+inside the same checkout, and bounds every answer
+([README](../apps/sandbox/README.md#the-workspace), "File API").
 The agent's client gives up on a connection that stays silent for 30 s.
 
 ## The sandbox image
@@ -58,6 +66,17 @@ build argument `REVISION`; `unknown` for a local build).
   writes the clean-stop marker.
 - **Users:** the daemon runs as root (inside gVisor) and runs commands as
   `sandbox`, uid and gid 1000.
+- **The claim's root:** the template needs no `fsGroup` and no init step
+  for it. Before it starts `dockerd` or listens, the daemon makes
+  `/workspace` root:root 0755 whatever the volume brought (a provisioner
+  may create it 0777 or for another uid), so commands can traverse and read
+  it but not add, remove or rename anything at the top level; nothing uid
+  1000 runs needs to. It then verifies `/workspace` → `.sandbox` →
+  `compose-overrides` (each a real directory of root's without group or
+  other write) and refuses a `.sandbox` or `.media` of another uid. A claim
+  it can't make safe never serves: the container exits 1 with
+  `workspace-unsafe: <reason>` in its termination message
+  ([README](../apps/sandbox/README.md#the-workspace)).
 - **No ssh client:** port 22 is dropped, so an SSH clone fails at once
   instead of hanging; repositories get their git dependencies from the
   daemon. The build and the contract test assert it.
@@ -66,7 +85,7 @@ build argument `REVISION`; `unknown` for a local build).
   Firefox or WebKit. The daemon's screenshots use it; a command that drives
   `/app/node_modules/playwright-core` itself sets
   `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`. The system `ffmpeg` converts a
-  recording to H.264 MP4.
+  recording to H.264 MP4 and `ffprobe` (same package) measures its length.
 - **`/tmp`:** under gVisor a write outside a volume counts against the pod's
   memory. `/tmp` stays a plain directory in the image: a template may mount
   the claim's `.tmp` (a `subPath` mount) or a disk-backed volume there;
@@ -128,18 +147,41 @@ revision, or the image's revision label). The checks:
    `PATH`, both proxy spellings, `noProxy`, no `SANDBOX_` variable), `TMPDIR`
    on the volume, `/tmp` the volume's `.tmp`;
 4. upload, files owned by uid 1000, a clean `git status`, then an edit, a
-   deletion and an ignored file reported as changes;
+   deletion and an ignored file reported as changes; the file API: a write
+   (uid 1000, 0644, its new directory 0755), read back, an edit with
+   `expectedMtimeMs` (a stale one refused), list, stat, grep (the worker
+   from the bundle), delete, and links to `/etc` refused for reads and
+   writes;
 5. a background process: its port, its log, its stop;
 6. `dockerd` and the sentinel: loaded with its label, running, `--exit`,
-   stopped within a second, back after `docker stop` plus
+   ending on `SIGTERM` (exit code 0), back after `docker stop` plus
    `docker system prune -af` and after `docker rm -f`;
 7. a two-service Compose stack with host networking;
 8. a plain `docker run` reaching the proxy through the shim and the CLI's
    proxy settings, with the shim's `GIT_SSH_COMMAND` and `GIT_CONFIG_GLOBAL`;
 9. a git dependency: a bundle uploaded, cloned inside a `docker run` over its
    `git@` URL; an unprovided SSH URL fails within seconds;
-10. a screenshot (PNG signature and size) and a Playwright video converted
-    to H.264 MP4;
+   9a. `sandbox-check --develop`'s own parts, offline: its image script
+   (`docker import` of the sandbox's `node`, `git` and `sh`), its fixture stack
+   through the generated override stored by `PUT /v1/compose-overrides/<id>`
+   (each port the report names, `web` reaching `api` by service name, `web`
+   resolving inside `api`, every service on the host network; a command's
+   `docker-compose.support-agent.yml` in the checkout neither changed nor
+   merged) and that bundle cloned inside its image;
+   9b. the Compose override directory: root 0755, each override root 0644 and
+   readable by commands; a command (uid 1000) can't plant a link or file
+   there, nor change, remove or replace an override; and on a second volume
+   whose root is 0777 and owned by uid 1000, the started sandbox has the
+   root and `.sandbox` at root 0755, a command can't add anything at the top
+   level, rename `.sandbox` or move the override directory, and an upload, a
+   command and a Compose stack with a stored override work; with `.sandbox`
+   handed to uid 1000 the next start exits 1 without listening, with
+   `workspace-unsafe: …` in its termination message;
+10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
+    (root-owned; a command can't write there); `POST /v1/video` of an
+    animated page: an H.264, `yuv420p` MP4 of the requested size in
+    `.media`, fetched by name, and a length over the bound refused; a
+    Playwright video recorded by a command and converted to H.264 MP4;
 11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
     `networkStateReset: true`, a `restart: unless-stopped` container, the
     sentinel and an image back; `/tmp` still the emptied `.tmp`, and a new
@@ -178,7 +220,7 @@ setting, never its value.
 | `SANDBOX_IDLE_TTL_SECONDS`      | `1800`        | A hot sandbox without a step for this long is suspended                                |
 | `SANDBOX_PARK_TTL_DAYS`         | `2`           | A suspended sandbox is closed after this long; at most `CODING_WORKSPACE_TTL_DAYS`     |
 | `SANDBOX_READY_TIMEOUT_SECONDS` | `300`         | Bound of every wait: a pod Ready and healthy, an object gone                           |
-| `SANDBOX_COMMAND_TIMEOUT_MS`    | `600000`      | Default timeout of one command                                                         |
+| `SANDBOX_COMMAND_TIMEOUT_MS`    | `600000`      | Limit of one `exec` command; `verify` and Compose are bounded by the run's budget      |
 | `SANDBOX_STATIC_URL`            | –             | `static` only: the daemon's URL                                                        |
 | `SANDBOX_STATIC_TOKEN`          | –             | `static` only: its token (or `SANDBOX_STATIC_TOKEN_FILE`)                              |
 | `SUPPORT_AGENT_INSTANCE`        | (required)    | The owner label value; reaps and limits act only on objects with exactly this owner    |
@@ -232,6 +274,26 @@ only) or **closed** (neither):
   when the task is complete, after `SANDBOX_PARK_TTL_DAYS`, by the parked
   limit, or before workspace retention deletes the workspace.
 
+The `static` provider (one fixed daemon for the Compose test instance and
+T3) has no pod or claim, and every thread shares its one sandbox:
+
+- **Suspend** (after a cancel; there is no idle sweep) stops every process
+  (`DELETE /v1/processes`) and every container but the sentinel, and keeps
+  the volume. Files, images, named volumes, checkouts and the stored Compose
+  overrides stay, so the next acquire resumes and its digest compare
+  uploads nothing.
+- **Close** (and `sandbox-reset.mjs`, which the live runner runs before each
+  sandbox scenario) also removes those containers, unused named volumes and
+  networks, every checkout (`DELETE /v1/checkouts/<slug>`), every provided
+  git dependency with its URL rewrites (`DELETE /v1/git-deps`), the media
+  (`DELETE /v1/media`) and the stored Compose overrides (`DELETE
+/v1/compose-overrides`; they live outside the checkouts), so a scenario
+  never clones an earlier scenario's dependency without providing it, nor
+  reads its generated overrides. Images and the build cache stay as a
+  cache.
+- Retention never closes it: an old thread must not empty the sandbox of the
+  thread that runs now.
+
 A transition records its intent before its first change, so a restarted
 agent finishes it. On start the agent adopts its own hot pods, finishes
 interrupted transitions and reaps its own objects that no record names; it
@@ -247,6 +309,228 @@ confirmed to be the instance's own, an operator may create the marker. A pod tha
 or dies is deleted and the claim kept; the next step resumes on it (a second
 consecutive schedule timeout or Docker reset failure closes the claim).
 
+### Mirror and resume
+
+The agent keeps its own copy of every checkout, the mirror, in
+`workspaces/<id>/checkouts/` with the records in `checkouts.json`; the
+sandbox holds the working copy. A clone goes into the mirror and is then
+uploaded. After every step that may change files (a file tool's write, a
+command, a stopped background process) the agent fetches the checkout's
+changes from the daemon (only files git doesn't ignore), validates them and
+applies them to the mirror as one batch, which counts only when the
+mirror's tree digest then equals the sandbox's. A change set that is
+incomplete (too large, unreadable), unsafe (a path out of the checkout, a
+link that leaves it, `.git`) or doesn't match is refused with what to do
+next, and the mirror stays as it was; an interrupted batch is rolled back on
+the next use (`workspaces/<id>/mirror/`). Before a run's first sandbox step
+the agent compares each checkout's digest in the resumed or re-adopted
+sandbox with the mirror's: equal checkouts are used as they are, any other
+is uploaded from the mirror, which removes transferable files the mirror
+doesn't have and keeps git-ignored ones (`.env`, `node_modules`). A new
+claim in place of a lost one gets every checkout from the mirror, and the
+next tool result says what was lost: git-ignored setup files, the Docker
+state and the git dependencies a run provided. That notice is kept in
+`workspaces/<id>/sandbox-session.json` with the new claim's UID until a tool
+result carries it, so an agent restart in between doesn't lose it, even when
+the new pod reports no Docker reset. A resume, a Docker state
+reset and an old data root that could not be deleted are reported the same
+way. A pod's Docker notice counts as delivered once a tool result has
+carried it (`workspaces/<id>/sandbox-session.json` records the pod UID):
+until then a run that adopts the same pod, e.g. after an agent restart,
+reports it again.
+
+## Sandbox mode
+
+`CODING_MODE=sandbox` gives coding runs in channels with a ready GitLab
+assignment these tools, always all of them, so the tool list and the
+execution policy don't depend on a plan's state:
+
+| Tool                                                                      | What it does                                                                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                            | Posts the plan as a thread question with the buttons "Confirm plan" and "Change it", and waits                       |
+| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox |
+| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                     |
+| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                  |
+| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget             |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                      |
+| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                     |
+| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                     |
+| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access        |
+
+Web search is offered in every sandbox run whose model has it; web fetch only
+with a ready web-fetch assignment in the channel, as in answers.
+
+**Plan confirmation.** Until the thread's plan is confirmed, every tool that
+would start the sandbox or change anything refuses before any acquire or
+mutation and tells the model to call `propose_plan` and wait. A confirmation
+is a press of "Confirm plan", or a thread reply whose first non-empty line,
+without leading user mentions (`<@U…>`, `@assistant`) and surrounding
+whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
+…") are ignored. While the plan waits, the requester's explicit mention
+answers it like a plain reply and starts no request: `@assistant Confirm
+plan` confirms, and `@assistant Confirm plan, but use yarn` or
+`@assistant please use pnpm` is feedback, and so is a mention-only reply.
+The adapter forwards every reply to the plan exactly as Slack delivered its
+`text` and the agent decides, so `Confirm plan @assistant` (a trailing
+mention) does not confirm. That field is authoritative: the display text
+the model reads elsewhere decodes entities, falls back to blocks and is cut
+at 16 KiB, and blocks or attachments never decide. A reply without text, or
+longer than the resume's 10,000 characters, is never cut: it reaches nothing
+and the requester gets a notice. While an ordinary `ask_user` question
+waits, an explicit mention starts a request as in the other modes. A `continue` control on a pending plan
+forwards the reply as typed too, so `@assistant continue Confirm plan` is
+feedback, and so is a bare `continue` (for an `ask_user` question it still
+needs an answer after it). It answers as the participant who sent it, never in the
+requester's name. A confirmation must come from the requester the run's
+resume admits. Anything else, and "Change it", goes back to the model as
+feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
+the plan's hash and how (`button` or `reply`). The confirmation holds for the
+thread: follow-up runs, and runs after a cancel, use the sandbox without a
+new plan. Before it, the read tools read only the mirror's recorded
+checkouts: a directory in `checkouts/` without a record in `checkouts.json`
+(a clone interrupted before its record) is refused by name and left out of
+listings, a link must resolve into a recorded checkout, and records that
+can't be read refuse every read instead of counting as none.
+
+**Lifecycle.** A run of a confirmed thread holds the workspace's lifecycle
+lock from its start (or, when confirmed during the run, from its first
+sandbox step) to its end, so no sweep suspends its sandbox meanwhile; at the
+end the sandbox stays hot and the idle sweep (every minute) suspends it after
+`SANDBOX_IDLE_TTL_SECONDS`. A user's cancel suspends it once the cancelled run
+has stopped. Close happens through the park TTL, the parked limit and
+workspace retention, which closes the sandbox (pod, then claim) before it
+deletes the workspace. A thread's checkouts carry edits across runs and its
+git dependencies their full history, so before a run exposes any of it
+(mirror reads, the sandbox's resume, commands, clones) it checks every
+recorded origin: the checkouts in `checkouts.json` and the dependencies in
+`git-deps.json` must come from the channel's current GitLab host and still
+be readable with its current access as the same project ID and canonical
+path. Any that fails, a dependency as much as a checkout, refuses the whole
+workspace: the agent can't take a repository back out of the sandbox, so
+the user starts a new thread. A dependency's record lasts as long as the
+workspace: a lost sandbox takes the repository in `/workspace/.git-deps` with
+it, but what a build made from it can live on in a checkout, and so in the
+mirror the next claim gets back.
+
+A `kubernetes-pods` sandbox may hold only the checkouts the run
+re-authorized. If its daemon reports a checkout without a record in
+`checkouts.json` (the records were deleted or rolled back while the sandbox
+kept its files), the agent can't tell where it came from, so it refuses the
+session at the acquire, before any upload, read, command or clone (a clone
+acquires before it records its checkout); the tool result says how many
+checkouts lack a record, not their names, and nothing is removed: the user
+starts a new thread. The mirror needs no such check after the confirmation,
+since the agent uploads recorded checkouts only and a clone deletes an
+unrecorded directory of its name first. The `static` sandbox is not
+checked: every thread of the test instance shares it, so other threads'
+checkouts are expected there, and it isolates no thread anyway.
+
+A missing record never reads as "none" on a workspace sandbox mode has
+used. Every sandbox-mode run, at its start, creates `checkouts.json`,
+`git-deps.json` and `sandbox-session.json` empty (create-only) while the
+workspace isn't established yet, so they exist before any clone,
+confirmation, acquire or `provide_git_dependency`. Established means a
+`plan.json`, the mirror's state `mirror/`, the provider's `sandbox.json`, or
+a record in `checkouts.json` or `git-deps.json`. On an established workspace
+a missing record file refuses the workspace at the run's access check and at
+the session's start, before anything is exposed, and is not created again;
+a later confirmation doesn't start it over either. The user starts a new
+thread. The readers of `checkouts.json` and `git-deps.json` throw rather
+than answer an empty list, and a missing `sandbox-session.json` read in
+between gets the answer of an unreadable one (the run's reset used up, no
+notice delivered). Not detectable: every local file of
+a workspace lost while its claim survives holding a git dependency but no
+checkout, since the daemon reports checkouts but not dependencies; the
+provider reaps a claim without a lease record at its next start.
+
+**Tool results** start with what changed since the last step: a resume, a
+lost sandbox (what was lost), a Docker reset. The status line shows
+"Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.
+
+**A broken Docker store** (decision 89). When `exec`, `verify`, `compose_up`
+or a background process (as `process_logs` reads it) fails and its own
+output contains the content-store signature (`content digest … not found`,
+`parent snapshot … not found`, `failed to get reader from content store`),
+the agent checks the store (`POST /v1/docker/check`) before the next sandbox
+step. Only the process's non-zero exit and its raw output count: not the
+result text around it (the command, the mirror's diagnostics), and a check
+that exits 0 but whose changes were too large to mirror is no failed command
+here. `process_logs` reads a finished process's output to its end before it
+decides, and scans it page by page. A check that fails with `store-suspect`
+or `image:<id>` leads to one `POST /v1/docker/reset` per run, counted
+against the run's ID in `workspaces/<id>/sandbox-session.json` together with
+a pending check, so neither a question's resume nor an agent restart allows
+a second reset or forgets the check. The check stays pending until the daemon
+itself answers it: its verdict, its refusal in the protocol's own error body
+with `docker-reset` (a reset is in flight) or `docker-unavailable` (Docker's
+API doesn't answer), or the reset's start, recorded together with the
+used-up reset. Anything else leaves it pending, fails the step and makes the
+next step acquire again and check before anything runs: no answer, an
+abort, a status without the daemon's error body (a gateway's 502, 503 or
+504), an NDJSON stream that ends without a final line, a malformed or second
+final line, a result of the wrong shape, or another refusal such as
+`stopping`. The agent's daemon client tells these apart: only an
+`application/json` error body with a 4xx or 5xx status, or a stream's final
+`{"error": {code, message}}` line, counts as the daemon's refusal. The same
+distinction decides elsewhere: only the daemon's own 503 reports a command
+as not run, and only its own 401 (`unauthorized`) counts as a refused token
+for the providers. After a reset the tool result says that images,
+containers and build cache are gone (named volumes kept unless the report
+says otherwise) and setup must run again. A passing check, a second
+signature in the run, and a check that fails with `ENOSPC` or `mount` (which
+a reset doesn't repair) are only reported. The daemon's `dockerStoreSuspect`
+alone never triggers anything. A failed reset ends the daemon
+(`docker-reset-failed`); that step fails, and the next one resumes the
+sandbox on its volume.
+
+**Compose override.** `compose_up` reads the compose file (default: the
+directory's `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
+`docker-compose.yml`, plus the repository's own override file, which `-f`
+would otherwise skip) from the working copy, generates the override and has
+the daemon store it outside every checkout (`PUT
+/v1/compose-overrides/<project>`, [the daemon's
+README](../apps/sandbox/README.md)): `/workspace/.sandbox/compose-overrides/<project>.yml`,
+in a directory only the daemon can change and commands can read (its
+parents too: the daemon makes and verifies `/workspace` and `.sandbox` its
+own before it listens, and checks them again on every store). It runs
+`docker compose -p <project> -f <the repository's files> -f <that path> …`
+in the first compose file's directory, which stays Compose's project
+directory, so the repository's relative paths (build contexts, `env_file`,
+volumes, `.env`) resolve as before; the override has no relative path.
+Nothing is written into the checkout and nothing is added to git's ignore
+files, so no file in the checkout, the repository's or one a command makes
+at any moment (`docker-compose.support-agent.yml` included), is ever
+changed, lost or used as the override. The id is the Compose project name
+(`<slug>-<hash8>`), one per checkout: each `compose_up` stores it again
+(replaced atomically), and `compose_down` stores it again from the same
+files and runs `down` with the same path, so it uses the override of the
+matching `compose_up` (the same YAML for the same files and profiles, and
+one that still matches the repository's files if they changed since). The
+daemon keeps the 32 stored last. The result shows the YAML, its path and
+the command; the model can't edit the stored file. A change belongs in the
+repository's compose files or environment, or in a file of the model's own
+(for example in `$TMPDIR`) that it adds with another `-f` after the override
+when it runs the shown command itself with `exec`. The override sets host networking, maps the
+other services' names to 127.0.0.1, passes the proxy settings and
+`NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
+and resets `networks`, `ports`, `links`, `external_links` and `mac_address`
+(`!reset`). Each checkout's stack is its own Compose project; the ports of
+other checkouts' stacks and of dev servers the run waited for are reserved,
+and the result reports each service's port, conflicts and what wasn't
+analysed. Up is `up -d --build --remove-orphans`; down is
+`down --remove-orphans`, without `-v`, so named volumes survive.
+
+**Git dependencies** (decision 68). `provide_git_dependency` resolves the
+project through the channel's GitLab access (the same read policy as
+`clone_repository`), clones its default branch with full history through the
+agent's trusted Git transport, packs it as a `git bundle` and uploads it
+(`PUT /v1/git-deps/<host>/<path>`). The daemon rewrites only that
+repository's `.git` URLs to the local copy; every other repository on the
+host, including `<path>-client.git`, is still cloned over the network through
+the proxy. No credential reaches the sandbox. The dependency's origin is
+recorded in `workspaces/<id>/git-deps.json` before the upload, and before
+the call's acquire, which may find a replaced claim; no claim loss removes it.
+
 ## `admin-cli sandbox-check`
 
 The deployment's self-test of the sandbox path: run from the runtime image as
@@ -256,6 +540,16 @@ GitLab token, and without `CODING_MODE`.
 
 ```yaml
 args: ['admin-cli', 'sandbox-check']
+```
+
+The base level (steps 1–7, below) is the post-deploy canary. `--develop`
+adds the develop level: the steps the coding tools rely on, run before a
+merge of sandbox changes (handover section 6). Expect 15–25 minutes on a
+cluster, one long command alone takes 5.5 minutes; give the Job a 30-minute
+deadline.
+
+```yaml
+args: ['admin-cli', 'sandbox-check', '--develop']
 ```
 
 ### Settings
@@ -271,6 +565,7 @@ Besides the `SANDBOX_*` settings above (only `kubernetes-pods`):
 | `SANDBOX_CHECK_DENIED_URLS`    | yes      | Comma-separated `http(s)://` URLs or `tcp://host:port` entries the sandbox must not reach directly |
 | `SANDBOX_CHECK_CLUSTER_URL`    | no       | `http(s)://` or `tcp://` address of an in-cluster service the sandbox must reach directly          |
 | `SANDBOX_CHECK_REGISTRY_IMAGE` | no       | An image to `docker pull` through the proxy with the mounted registry configuration                |
+| `SANDBOX_CHECK_NPM_REGISTRY`   | no       | `--develop`: `https://` registry `npm ci` uses instead of `registry.npmjs.org` (npm's default)     |
 | `SUPPORT_AGENT_REVISION`       | no       | The runtime image's source commit, reported as `agentRevision` (`unknown` when unset)              |
 
 URLs must not carry credentials. The report names only `host:port` of each
@@ -323,6 +618,58 @@ close (pod and claim deletion, up to `SANDBOX_READY_TIMEOUT_SECONDS`).
    `dockerStateReset`.
 7. **close**: pod and claim deleted and gone. Always runs.
 
+With `--develop`, the develop steps run after step 6 and before 6a, so the
+suspend and resume carry their state and the close stays last. They work as
+the coding tools do, through the agent's own modules (the checkout mirror,
+the Compose override generator, the daemon client), on a fixture project
+that ships inside the agent bundle (`develop-fixture.ts`): a `package.json`
+with one tiny public package pinned in its lockfile with its registry
+integrity (`ms` 2.1.3), a two-service Compose file and its two Node servers.
+Containers run an image the check builds in the sandbox from the sandbox's
+own `node`, `git` and `sh` (`docker import`), so nothing is pulled.
+
+- d1. **mirror**: upload the fixture tree from a temp mirror (`CheckoutMirror`,
+  as the session uploads), change a tracked file and write an ignored `.env`
+  in the sandbox, then sync as the session does: the change comes back, the
+  ignored file doesn't, and the mirror's digest equals the daemon's.
+- d2. **npm-ci**: `npm ci` of the fixture through the proxy (a fresh cache,
+  `SANDBOX_CHECK_NPM_REGISTRY` when set), then the package loads.
+- d3. **image**: the check's container image, `sandbox-check/develop:<workspace16>`;
+  `docker run` of its `node` and `git`.
+- d4. **compose-up**: the generated override (host networking, `extra_hosts`,
+  the proxy variables) stored by the daemon outside the checkout
+  (`PUT /v1/compose-overrides/<project>`; the step reports its path),
+  `docker compose … -f <that path> up -d --build --remove-orphans`, a wait for each port
+  the override's report names, and the page of `web`, which answers only
+  after it reached `api` by its service name with the run's marker.
+- d5. **compose-screenshot**: a screenshot of that page; its copy in the media
+  directory is the same PNG.
+- d6. **compose-cluster**: from inside the `api` service, by `docker compose exec`,
+  the cluster URL is reachable directly (step 4's rule); `skipped` when
+  `SANDBOX_CHECK_CLUSTER_URL` is unset.
+- d7. **video**: a 3-second recording of the page: an MP4 in the media
+  directory, within `SANDBOX_VIDEO_MAX_BYTES`, whose measured length
+  (`durationMs`, from `ffprobe`) is at most 3 s and at most 200 ms short of it.
+- d8. **compose-down**: `docker compose … down --remove-orphans`; nothing of
+  the stack runs. Runs whenever d4 sent the `up`.
+- d9. **docker-run-proxy**: a plain `docker run` (not Compose) reaches the
+  allowed URL through the docker shim and the proxy (the container gets the
+  proxy variables from the Docker CLI's configuration).
+- d10. **git-dependency**: a bare repository with a random marker, made
+  agent-side and uploaded as a bundle (`provideGitDependency`, as
+  `provide_git_dependency` does), for `git.sandbox-check.invalid/sandbox-check/dependency`;
+  `git clone git@git.sandbox-check.invalid:sandbox-check/dependency.git`
+  inside a `docker run` gets that marker and commit. The host is reserved,
+  so a clone that misses the bundle fails.
+- d11. **long-command**: `sleep 330` started and polled to its end: it must
+  exit 0 after its whole sleep, and no poll may take 30 s or more (no request
+  is silent for 300 s: handover section 9).
+
+A develop step that needs an earlier one is `not-run` when that one failed
+(for example d5–d7 without the stack of d4). The network calls of the develop
+steps (`npm ci`, the probes from the `api` service and from `docker run`) are
+retried once.
+
 The network probes run **inside the sandbox**: a small Node script sent with
 the command. "Direct" means a command with `noProxy`, which removes the
 proxy variables for that command only. "Unreachable" means no TCP connection
@@ -372,7 +719,11 @@ revisions, then one line per step, then the result:
 Exit code: `0` when every step passed or was skipped; `1` when any step
 failed or did not run, and when the settings or the Kubernetes connection
 are refused (the report then has a single `settings` or `connection` step);
-`64` for an unknown argument. `--develop` (the B2 level) is not available yet.
+`64` for an unknown argument. With `--develop` the report has the develop
+steps `d1`–`d11` between steps 6 and 6a, with the same fields per step
+(`step`, `name`, `status`, `ms`, a `detail` when it failed, and the step's
+own data, such as d4's `services` and ports or d11's `polls` and
+`longestRequestMs`).
 
 The Compose-only `admin` image has neither `config-check`, `gitlab-probe`
 nor `sandbox-check`; run them from the runtime image.
@@ -387,3 +738,20 @@ image itself under runc and gVisor: real Docker and Compose, Chromium and a
 stop and start on one volume. Only a cluster proves the pod template, the
 NetworkPolicies, the claim across a suspend and the real resume time: the
 deployment's `sandbox-check` Job on staging.
+
+The develop level's T1 tests run each develop step with the same simulated
+cluster and the real daemon, the real mirror, override generator, npm
+(against a local registry through the real proxy) and git (a real bundle
+through the daemon's URL rewrite); a Docker CLI in front of the fake engine
+runs the imported image's containers and the Compose services as host
+processes, with their `extra_hosts` and the CLI's proxy variables. The image
+contract test (check 9a) runs the image script, the fixture stack through the
+stored override with real Docker and Compose, and a clone in that image. Each step
+also has a failing variant (an ignored file that comes back, a failed
+integrity, a service name without `extra_hosts`, an unreachable cluster
+service, a video above the bound, a container without the proxy, a clone
+that misses the bundle, a silent poll). `npm ci` from the real registry
+through the deployment's proxy, the cluster URL from a Compose service, a
+plain `docker run` through the real proxy, Chromium's recording of the stack
+and the 5.5-minute command through the agent's sidecar are proven only by
+`--develop` on staging.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
@@ -6,6 +7,8 @@ import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js
 import { FEEDBACK_ACTION, QUESTION_ACTION } from '../src/slackclient.js';
 import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
+// The agent's rule, to read what the adapter forwards as the agent will.
+import { isPlanConfirmation } from '../../agent/src/contracts/plan-confirmation.js';
 
 const receiver = vi.hoisted(() => ({ deps: undefined as ReceiverDeps | undefined }));
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, newThreads: false }));
@@ -502,7 +505,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
     const resumes = () => calls.filter((c) => c.path === '/agents/resume');
     await reply('De');
     expect(resumes().map((c) => c.body)).toEqual([
-      { runId: 'synthetic-run', owner: 'owner', actor: 'U1', toolCallId: 'tool-1', answer: 'De' },
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U1',
+        toolCallId: 'tool-1',
+        answer: 'De',
+        via: 'reply',
+      },
     ]);
     expect(calls.filter((c) => c.path === '/v1/systemone')).toEqual([]);
     expect(calls.filter((c) => c.path === '/agents/followup')).toEqual([]);
@@ -523,6 +533,91 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await reply('CZ');
     expect(resumes()).toHaveLength(2);
     expect(postEphemeral).toHaveBeenCalledOnce();
+  });
+
+  it("answers a pending plan with the requester's explicit mention, a confirmation or feedback, as typed", async () => {
+    const { send, calls, responses } = await setup();
+    const thread = (requester: boolean, question?: string) =>
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: 'synthetic-run',
+          owner: 'owner',
+          autoReplies: false,
+          delivered: false,
+          requester,
+          requesterId: 'U1',
+          question,
+          ...(question ? { questionTool: 'propose_plan' } : {}),
+        }),
+      );
+    const resumes = () =>
+      calls.filter((c) => c.path === '/agents/resume').map((c) => c.body as { answer: string });
+    const started = () => calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).length;
+    const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
+    const answered = (answer: string) => ({
+      runId: 'synthetic-run',
+      owner: 'owner',
+      actor: 'U1',
+      toolCallId: 'tool-plan',
+      answer,
+      via: 'reply',
+    });
+    thread(true, 'tool-plan');
+    // A test sender's message: the bot's mention first, its app's attribution on a second line.
+    await mention('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
+    // Anything else is feedback for the same tool (review B2-R2-06).
+    await mention('<@UBOT> Confirm plan, but use yarn');
+    await mention('<@UBOT> please use pnpm');
+    // As typed: the leading mention and the later line kept; the agent's
+    // rule reads the first line only (plan-confirmation.test.ts).
+    expect(resumes()).toEqual([
+      answered('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>'),
+      answered('<@UBOT> Confirm plan, but use yarn'),
+      answered('<@UBOT> please use pnpm'),
+    ]);
+    expect(resumes().map((r) => isPlanConfirmation(r.answer))).toEqual([true, false, false]);
+    expect(started()).toBe(0);
+    // No question waits (or not the requester's): a request as before.
+    thread(true);
+    await mention('<@UBOT> confirm plan');
+    thread(false, 'tool-plan');
+    await mention('<@UBOT> Confirm plan');
+    expect(resumes()).toHaveLength(3);
+    expect(started()).toBe(2);
+  });
+
+  it('starts a request for `@bot Confirm plan` while an ordinary ask_user question waits (off/answer mode)', async () => {
+    // The answer-only service names no question tool: the pending question is
+    // `ask_user`'s, which an explicit mention never answered.
+    const { send, calls, responses } = await setup();
+    const thread = (question?: string) =>
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: 'synthetic-run',
+          owner: 'owner',
+          autoReplies: false,
+          delivered: false,
+          requester: true,
+          requesterId: 'U1',
+          question,
+        }),
+      );
+    const started = () =>
+      calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).map((c) => c.body);
+    const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
+    thread('tool-ask');
+    await mention('<@UBOT> Confirm plan');
+    await mention('<@UBOT> please use pnpm');
+    thread();
+    await mention('<@UBOT> Confirm plan');
+    await mention('<@UBOT> please use pnpm');
+    expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    // The same requests as with no question pending.
+    expect(started()).toHaveLength(4);
+    expect(started()[0]).toEqual(started()[2]);
+    expect(started()[1]).toEqual(started()[3]);
+    expect(started()[0]).toMatchObject({ text: '<@UBOT> Confirm plan' });
+    expect(started()[1]).toMatchObject({ text: '<@UBOT> please use pnpm' });
   });
 
   it('stores a feedback click through admin and confirms it privately', async () => {
@@ -634,7 +729,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
       userId: 'U1',
     });
     expect(resumes().map((c) => c.body)).toEqual([
-      { runId: 'synthetic-run', owner: 'owner', actor: 'U1', toolCallId: 'tool-1', answer: 'PL' },
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U1',
+        toolCallId: 'tool-1',
+        answer: 'PL',
+        via: 'button',
+      },
     ]);
     expect(update).toHaveBeenCalledExactlyOnceWith({
       channel: 'C1',
@@ -725,6 +827,322 @@ describe('native startup command routing at the Socket Mode call site', () => {
 
 // Ported from the retained thread-root-deletion-coding live scenario: the live
 // driver may not delete Slack messages, so the deleted-root branch is proven here.
+/** Shared with the agent's matcher test (plan-confirmation.test.ts). */
+const planCases = (
+  JSON.parse(
+    readFileSync(
+      new URL('../../../tests/fixtures/plan-confirmation-cases.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { cases: Array<{ text: string; confirms: boolean; why: string }> }
+).cases;
+
+/**
+ * Plan confirmation from the adapter to the agent's resume: with a plan
+ * question pending, every route forwards Slack's `event.text` unchanged (or
+ * nothing), and the agent's rule reads the forwarded answer as it would read
+ * that text.
+ */
+describe('plan confirmation from the Slack reply to the resume', () => {
+  async function planPending() {
+    const t = await setup();
+    t.responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: false,
+        delivered: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-plan',
+        questionTool: 'propose_plan',
+      }),
+    );
+    t.responses.set('/agents/inspect', () =>
+      Response.json({ suspended: { toolCallId: 'tool-plan', tool: 'propose_plan' } }),
+    );
+    const resumes = () =>
+      t.calls
+        .filter((c) => c.path === '/agents/resume')
+        .map((c) => c.body as { answer: string; toolCallId: string; via: string });
+    const started = () => t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path));
+    // Slack sends an app_mention for a message that mentions the bot anywhere,
+    // and a plain thread message otherwise.
+    const post = (text: string) =>
+      t.send(text, {
+        thread_ts: '1792940000.000001',
+        ...(text.includes('<@UBOT>') ? {} : { type: 'message' }),
+      });
+    return { ...t, post, resumes, started };
+  }
+
+  /** The thread and the suspended question as `continue` sees them. */
+  function pendingQuestion(
+    t: Awaited<ReturnType<typeof setup>>,
+    { requester, tool }: { requester: boolean; tool?: 'propose_plan' },
+  ) {
+    const toolCallId = tool ? 'tool-plan' : 'tool-ask';
+    t.responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: false,
+        delivered: false,
+        requester,
+        requesterId: 'U1',
+        question: toolCallId,
+        ...(tool ? { questionTool: tool } : {}),
+      }),
+    );
+    t.responses.set('/agents/inspect', () =>
+      Response.json({ suspended: { toolCallId, ...(tool ? { tool } : {}) } }),
+    );
+  }
+
+  const thread = { thread_ts: '1792940000.000001' };
+
+  it('resumes `continue Confirm plan` on a pending plan as feedback, with the reply as typed', async () => {
+    // Review B2-R2-01: the control strips `continue`, and the plan must not
+    // be decided on what remains.
+    const t = await planPending();
+    await t.post('<@UBOT> continue Confirm plan');
+    await t.post('continue Confirm plan');
+    const feedback = (answer: string) => ({
+      runId: 'synthetic-run',
+      owner: 'owner',
+      actor: 'U1',
+      toolCallId: 'tool-plan',
+      answer,
+      via: 'reply',
+    });
+    expect(t.resumes()).toEqual([
+      feedback('<@UBOT> continue Confirm plan'),
+      feedback('continue Confirm plan'),
+    ]);
+    for (const resumed of t.resumes()) expect(isPlanConfirmation(resumed.answer)).toBe(false);
+    expect(t.started()).toHaveLength(0);
+  });
+
+  it("resumes a participant's `continue` on a pending plan as that participant, and the agent's authorization decides", async () => {
+    const t = await setup();
+    pendingQuestion(t, { requester: false, tool: 'propose_plan' });
+    // The agent's resume admits only the run's requester today.
+    t.responses.set('/agents/resume', () =>
+      Response.json({ error: 'stale_or_wrong_owner' }, { status: 403 }),
+    );
+    await t.send('<@UBOT> continue Confirm plan', { user: 'U2', ...thread });
+    expect(t.calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      userId: 'U2',
+      control: 'task.steer',
+    });
+    expect(t.calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
+      {
+        runId: 'synthetic-run',
+        owner: 'owner',
+        actor: 'U2',
+        toolCallId: 'tool-plan',
+        answer: '<@UBOT> continue Confirm plan',
+        via: 'reply',
+      },
+    ]);
+    // Refused: the participant learns it privately and nothing is presented.
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ user: 'U2' }));
+    expect(t.calls.filter((c) => c.path === '/agents/present')).toEqual([]);
+  });
+
+  it('keeps `continue` for an ordinary ask_user question: the text after it, answered as the requester', async () => {
+    const t = await setup();
+    const resumes = () => t.calls.filter((c) => c.path === '/agents/resume').map((c) => c.body);
+    pendingQuestion(t, { requester: true });
+    await t.send('<@UBOT> continue Confirm plan', thread);
+    pendingQuestion(t, { requester: false });
+    await t.send('<@UBOT> continue Confirm plan', { user: 'U2', ...thread });
+    const answer = {
+      runId: 'synthetic-run',
+      owner: 'owner',
+      actor: 'U1',
+      toolCallId: 'tool-ask',
+      answer: 'Confirm plan',
+      via: 'reply',
+    };
+    expect(resumes()).toEqual([answer, answer]);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('resumes a pending plan once on a bare `continue`, in any case and with or without a leading mention, with the reply as feedback', async () => {
+    // Review B2-R3-05: the empty text after `continue` was refused before the
+    // suspended tool was read, so the model never got the reply.
+    const texts = ['continue', 'CONTINUE', '<@UBOT> continue', '<@UBOT> Continue  '];
+    for (const text of texts) {
+      const t = await planPending();
+      await t.post(text);
+      expect(t.resumes()).toEqual([
+        {
+          runId: 'synthetic-run',
+          owner: 'owner',
+          actor: 'U1',
+          toolCallId: 'tool-plan',
+          answer: text,
+          via: 'reply',
+        },
+      ]);
+      expect(isPlanConfirmation(t.resumes()[0]!.answer)).toBe(false);
+      expect(t.started()).toHaveLength(0);
+      expect(t.postEphemeral).not.toHaveBeenCalled();
+      await adapter?.close();
+      adapter = undefined;
+    }
+  });
+
+  it('keeps refusing a bare `continue` on an ordinary ask_user question: it needs an answer after `continue`', async () => {
+    const t = await setup();
+    pendingQuestion(t, { requester: true });
+    await t.send('<@UBOT> continue', thread);
+    await t.send('continue', { type: 'message', ...thread });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    expect(t.postEphemeral).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
+  });
+
+  it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line, and the reply is feedback', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('Confirm plan <@UBOT>');
+    expect(resumes()).toEqual([
+      expect.objectContaining({ toolCallId: 'tool-plan', answer: 'Confirm plan <@UBOT>' }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
+  });
+
+  it('refuses a mention-only first line before `Confirm plan`: without its leading mention the first non-empty line is empty, later lines are ignored, and the reply is feedback', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('<@UBOT>\nConfirm plan');
+    expect(resumes()).toEqual([
+      expect.objectContaining({ toolCallId: 'tool-plan', answer: '<@UBOT>\nConfirm plan' }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
+  });
+
+  it('confirms `<@UBOT> Confirm plan` with a "Sent using" line, forwarding the reply as typed', async () => {
+    const { post, resumes, started } = await planPending();
+    await post('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
+    expect(resumes()).toEqual([
+      expect.objectContaining({
+        toolCallId: 'tool-plan',
+        answer: '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
+        via: 'reply',
+      }),
+    ]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(true);
+    expect(started()).toHaveLength(0);
+  });
+
+  it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
+    const { post, resumes, started, calls } = await planPending();
+    await post(text);
+    // A plain reply, an explicit mention and a `continue` control alike
+    // answer the plan, confirming or not, and start nothing; the agent decides.
+    expect(resumes()).toHaveLength(1);
+    expect(started()).toHaveLength(0);
+    // Only the `continue` route inspects the suspended tool.
+    expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
+    // Exactly Slack's text: not decoded, trimmed or cut (review B2-R3-01).
+    expect(resumes()[0]!.answer).toBe(text);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
+  });
+
+  /** Two characters past the 16 KiB display cap, well inside the resume's 10,000 characters. */
+  const wide = '\u3000'.repeat(5500);
+
+  it("decides a plan reply on Slack's text, not the 16 KiB display text: `Confirm plan`, wide spaces past the cap and a condition stay feedback on every route", async () => {
+    // Review B2-R3-01: the display cap cut the condition off the first line
+    // and put `[truncated]` on a line of its own.
+    const texts = [
+      `Confirm plan${wide}, but use yarn`,
+      `<@UBOT> Confirm plan${wide}, but use yarn`,
+      `<@UBOT> continue Confirm plan${wide}, but use yarn`,
+    ];
+    for (const text of texts) {
+      expect(Buffer.byteLength(text)).toBeGreaterThan(16 * 1024);
+      expect(text.length).toBeLessThanOrEqual(10_000);
+    }
+    const { post, resumes, started, postEphemeral } = await planPending();
+    for (const text of texts) await post(text);
+    expect(resumes().map((r) => r.answer)).toEqual(texts);
+    for (const resumed of resumes()) expect(isPlanConfirmation(resumed.answer)).toBe(false);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('never forwards a plan reply longer than the resume accepts, even one whose first line confirms: a notice on every route, no resume, no request', async () => {
+    const long = 'ü'.repeat(12_000);
+    const { post, resumes, started, postEphemeral } = await planPending();
+    // Plain reply, explicit mention, `continue` control.
+    for (const text of [
+      `Confirm plan\n${long}`,
+      `<@UBOT> Confirm plan\n${long}`,
+      `<@UBOT> continue please\n${long}`,
+    ])
+      await post(text);
+    // One character over the bound, too.
+    await post(`Confirm plan\n${'x'.repeat(10_000 - 'Confirm plan\n'.length + 1)}`);
+    expect(resumes()).toEqual([]);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).toHaveBeenCalledTimes(4);
+    for (const [notice] of postEphemeral.mock.calls)
+      expect(notice).toMatchObject({
+        user: 'U1',
+        thread_ts: '1792940000.000001',
+        text: expect.stringContaining('at most 10,000 characters'),
+      });
+    // At the bound the reply goes whole, and its first line decides.
+    const atBound = `Confirm plan\n${'x'.repeat(10_000 - 'Confirm plan\n'.length)}`;
+    await post(atBound);
+    expect(resumes().map((r) => r.answer)).toEqual([atBound]);
+    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(true);
+  });
+
+  it("reads a plan reply from Slack's text alone: the blocks never decide, and a reply without text is refused, never confirmed", async () => {
+    const richText = (...elements: unknown[]) => [
+      { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] },
+    ];
+    const confirmBlocks = richText({ type: 'text', text: 'Confirm plan' });
+    const { send, resumes, started, postEphemeral } = await planPending();
+    const reply = { type: 'message', ...thread };
+    // Text and blocks disagree: the text decides, either way round.
+    await send('Confirm plan, but use yarn', { ...reply, blocks: confirmBlocks });
+    await send('Confirm plan', {
+      ...reply,
+      blocks: richText({ type: 'text', text: 'Confirm plan, but use yarn' }),
+    });
+    expect(resumes().map((r) => r.answer)).toEqual(['Confirm plan, but use yarn', 'Confirm plan']);
+    expect(resumes().map((r) => isPlanConfirmation(r.answer))).toEqual([false, true]);
+    // No text: the blocks' `Confirm plan` (a plain reply, an explicit mention) confirms nothing.
+    await send('', { ...reply, blocks: confirmBlocks });
+    await send('', {
+      ...thread,
+      blocks: richText({ type: 'user', user_id: 'UBOT' }, { type: 'text', text: ' Confirm plan' }),
+    });
+    expect(resumes()).toHaveLength(2);
+    expect(started()).toHaveLength(0);
+    expect(postEphemeral).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers a pending plan with a mention-only reply as feedback; with no plan pending it starts a request as before', async () => {
+    const t = await planPending();
+    await t.post('<@UBOT>');
+    expect(t.resumes()).toEqual([expect.objectContaining({ answer: '<@UBOT>', via: 'reply' })]);
+    expect(isPlanConfirmation(t.resumes()[0]!.answer)).toBe(false);
+    expect(t.started()).toHaveLength(0);
+    pendingQuestion(t, { requester: true });
+    await t.post('<@UBOT>');
+    expect(t.resumes()).toHaveLength(1);
+    expect(t.started()).toHaveLength(1);
+  });
+});
+
 describe('native source authority', () => {
   it('refuses a thread whose root is gone and admits it while the root and source exist', async () => {
     const { installation } = await setup();

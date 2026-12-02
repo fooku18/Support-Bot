@@ -107,6 +107,8 @@ export function createNativeAgentAdapter(options: {
       owner: string;
       toolCallId: string;
       answer: string;
+      /** How the answer came: a question button or a thread reply (plan confirmation). */
+      via?: 'button' | 'reply';
     }) {
       return call('resume', input);
     },

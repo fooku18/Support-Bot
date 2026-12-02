@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 in progress)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 in review)
 
 ## Summary
 
@@ -154,12 +154,25 @@ The sandbox holds the **working copy** and runs everything else.
     checkout, so the repo's own `.gitignore` decides what's ignored.
   - The agent validates the changes with the transfer policy, applies them
     to the mirror and computes the tree digest.
+  - The change set is relative to the last upload, so the mirror keeps the
+    base of every path it touched since then and applies base plus
+    changes. A batch is staged and journaled, and accepted only when the
+    mirror's digest equals the daemon's; a refused, failed or interrupted
+    batch leaves the last accepted mirror (`domain/sandbox/mirror.ts`).
   - `node_modules`, build output and Docker data never leave the sandbox.
+- **Resume:** before a run's first sandbox step the session compares each
+  mirror checkout's digest with the sandbox's: equal is used as is, a
+  difference or a missing checkout is uploaded from the mirror (extra
+  transferable files go, git-ignored ones stay). A re-adopted hot pod gets
+  the same compare (`infrastructure/sandbox/session.ts`).
 - **Publication:** commits the mirror to the task branch and opens or
   updates one task merge request (B3).
 - **Loss:** if the sandbox is evicted, OOM-killed or deleted, the next step
   creates a new one from the mirror. Installed dependencies and running
-  processes are lost, and the tool result says so.
+  processes are lost, and the tool result says so: a lost claim (the
+  provider's `loss`, or a claim other than the one the mirror was last
+  uploaded to) loses git-ignored setup files, the Docker state and the
+  provided git dependencies.
 
 ### Configuration (contract with deployments)
 
@@ -288,22 +301,29 @@ its own deployment-controlled switch, off by default:
 
 The tools, all bound to the task's sandbox:
 
-| Tool                                                             | Purpose                                                                                                                                                                            |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clone_repository`                                               | Clone in the agent and upload to the sandbox (phase A's tool, extended)                                                                                                            |
-| File tools                                                       | `read_file`, `write_file`, `edit_file`, `apply_patch`, `list_files`, `grep`, `file_stat`, `mkdir` on the working copy, through a Mastra `WorkspaceFilesystem` backed by the daemon |
-| `exec`                                                           | Run a command and return its output. Not recorded. Used for setup, exploration and one-off checks                                                                                  |
-| `verify`                                                         | Run a check and record it against the mirror's tree digest. Publication requires every recorded check to pass at the published tree                                                |
-| `start_process`, `process_logs`, `stop_process`, `wait_for_port` | Background processes such as dev servers and `docker compose up`                                                                                                                   |
-| `compose_up` / `compose_down`                                    | Run a repo's compose file with a generated override (below)                                                                                                                        |
-| `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                                 |
-| `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                                |
+| Tool                                                             | Purpose                                                                                                                                                                       |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                   | Post the plan as a thread question and wait for its confirmation (below)                                                                                                      |
+| `clone_repository`                                               | Clone in the agent and upload to the sandbox (phase A's tool, extended); before the confirmation into the mirror only                                                         |
+| File tools                                                       | `read_file`, `write_file`, `edit_file`, `list_files`, `grep`, `file_stat`, `mkdir`, `delete` on the working copy, through a Mastra `WorkspaceFilesystem` backed by the daemon |
+| `exec`                                                           | Run a command and return its output. Not recorded. Used for setup, exploration and one-off checks                                                                             |
+| `verify`                                                         | Run a check and record it against the mirror's tree digest. Publication requires every recorded check to pass at the published tree                                           |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port` | Background processes such as dev servers and `docker compose up`                                                                                                              |
+| `compose_up` / `compose_down`                                    | Run a repo's compose file with a generated override (below)                                                                                                                   |
+| `screenshot`                                                     | Open a URL in headless Chromium in the sandbox, return a PNG to the model, plus the console errors                                                                            |
+| `record_video`                                                   | Record a page as an MP4 of 1–30 s; it stays in the sandbox's `.media` until B3 attaches it                                                                                    |
+| `provide_git_dependency`                                         | Clone a further repository the tooling needs with the agent's access and provide it as a `git bundle` (decision 68)                                                           |
+| `publish`                                                        | Commit the mirror to the task branch and open or update the task merge request (B3)                                                                                           |
 
-- **Timeouts:** `verify` and `exec` are capped by
-  `SANDBOX_COMMAND_TIMEOUT_MS`.
-- **Compose override:** `compose_up` writes
-  `docker-compose.support-agent.yml` next to the repo's compose file. The
-  file is ignored and never mirrored. It:
+- **Timeouts:** `exec` is capped by `SANDBOX_COMMAND_TIMEOUT_MS`. `verify`
+  runs start-then-poll, bounded by the remaining run budget instead: a
+  repository's full check can take longer (decision 67).
+- **Compose override:** `compose_up` generates an override and has the
+  sandbox daemon store it outside the checkout
+  (`/workspace/.sandbox/compose-overrides/<project>.yml`, B2-R4-01), then
+  passes it with `-f` after the repo's compose files. It never enters the
+  checkout, so nothing is ignored, mirrored or ever written over a file
+  there. It:
   - sets `network_mode: host` and `build.network: host`;
   - maps the other services' names to `127.0.0.1` with `extra_hosts`, so
     URLs like `redis:6379` keep working;
@@ -311,7 +331,95 @@ The tools, all bound to the task's sandbox:
   - passes the proxy settings as build arguments and as the services'
     environment.
 
-  The model sees the generated file and can adjust it.
+  The model sees the generated YAML, its path and the command in the tool
+  result. It can't edit the stored file, which is stored again on every
+  `compose_up` and `compose_down`. A change belongs in the repository's own
+  compose files or environment, or in a file of the model's own that it adds
+  with another `-f` after the override and runs the shown command with
+  `exec`. Decisions (B2-2):
+  - `!reset` of `networks`, `ports`, `links`, `external_links` and
+    `mac_address`; `NO_PROXY` gets the service names appended (and
+    `localhost`, `127.0.0.1`); `NODE_USE_ENV_PROXY=1`,
+    `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false` in every service and
+    as build args.
+  - Up is `up -d --build --remove-orphans`, down `down --remove-orphans`
+    without `-v`, so named volumes survive. Both are bounded by the run's
+    remaining budget (a build may take longer than `exec`'s limit).
+  - Port conflicts come from `ports`, `expose`, `PORT`/`APP_PORT`/
+    `HTTP_PORT`/`SERVER_PORT`, well-known images' default ports, replicas
+    and reserved ports: the listening ports of other checkouts' stacks and
+    of dev servers the run waited for with `wait_for_port`, both within the
+    run. What the generator can't analyse (`include`, `extends` it can't
+    resolve, ranges) is reported as `unanalysed`.
+  - The daemon stores the override (`PUT /v1/compose-overrides/<id>`,
+    additive in protocol 2): atomically, in a directory it owns (root, 0755,
+    files 0644, no link followed), readable but not writable by uid 1000;
+    it keeps the 32 stored last. Its parents are the daemon's too (B2-R5-01,
+    Jakob, 2026-12-02): before it listens the daemon makes the claim's root
+    root:root 0755 whatever the volume brought, refuses a `.sandbox` or
+    `.media` of another uid, and verifies `/workspace` → `.sandbox` →
+    `compose-overrides` (real directories of root's without group or other
+    write); a claim it can't make safe fails the start with
+    `workspace-unsafe: …` in the termination message, and each store checks
+    the parents again (500 `workspace-unsafe`). Nothing uid 1000 runs
+    writes at the claim's top level. The id is the Compose project name, one per
+    checkout: `compose_down` stores it again from the same files and runs
+    with the same path as `compose_up`. Compose's project directory stays
+    the first compose file's directory, and the override has no relative
+    path (decision of 2026-12-02, B2-R4-01: it replaces the checkout file,
+    its `.git/info/exclude` entry and the guarded placement of R2-05/R3-03,
+    which a process in the sandbox could still race).
+  - `-f` turns Compose's automatic override file off, so the repo's own
+    `compose.override.y(a)ml` is passed explicitly; the project name is per
+    checkout (`<slug>-<hash8>`).
+
+- **Plan confirmation (Jakob, 2026-12-01):** `propose_plan` posts the plan
+  through `ask_user`'s suspend and resume with the buttons "Confirm plan"
+  and "Change it". A press of "Confirm plan", or a reply whose first
+  non-empty line without leading user mentions is `Confirm plan`
+  (case-insensitive), from the requester the resume admits, confirms;
+  anything else is feedback. `workspaces/<id>/plan.json` records who, when,
+  the run, the plan's hash and `button` or `reply`. The confirmation holds
+  for the thread (follow-ups, after a cancel). The sandbox tools are always
+  registered and refuse before any acquire or mutation until then. The Slack
+  adapter hands the agent a reply as typed (raw `<@U…>`), so the rule strips
+  those and the adapter's `@assistant`. The requester's explicit mention
+  on a pending plan answers it instead of starting a request, confirming
+  or not: anything but a confirmation is feedback, so the model revises the
+  plan (review B2-R2-06). For a plan question the adapter forwards the
+  reply as typed, a plain reply and an explicit mention alike, and only
+  the agent decides: the control-command
+  normalization (the bot's mention removed anywhere, the app attribution
+  removed) applies to everything else only, so `Confirm plan <@bot>` does
+  not confirm (review B2-R1-01). The agent's matcher test and the adapter's
+  routing test share one case table
+  (`tests/fixtures/plan-confirmation-cases.json`); the adapter no longer
+  needs a mirror of the rule. Only a plan
+  question routes so: the thread state names `propose_plan` as the pending
+  question's tool, and with an `ask_user` question pending the same mention
+  starts a request as before (review B2-R1-08). "As typed" means Slack's
+  `event.text` exactly as delivered on every route (plain reply, explicit
+  mention, `continue`), never the display flattening: that decodes `&lt;`
+  (a typed `<@U…>` would become a mention), falls back to the blocks, and
+  caps at 16 KiB with `[truncated]` on a new line, which cut a condition off
+  a first line padded with wide spaces (review B2-R3-01). `text` is
+  authoritative because the composer derives the blocks from it and an API
+  sender can make them differ; the blocks never decide. A plan reply goes
+  whole or not at all: one without text or over the resume's 10,000
+  characters (`MAX_RESUME_ANSWER_CHARS`, shared from the protocol) is
+  refused with a notice. A mention-only reply on a pending plan is feedback
+  too. A `continue` control on a
+  pending plan resumes it with the reply as typed, not the text after
+  `continue`, so `continue Confirm plan` is feedback; it resumes as the
+  replier the control admitted, never as the requester in a participant's
+  place, and the agent's resume authorization decides. For an `ask_user`
+  question `continue` is unchanged (review B2-R2-01). The adapter reads the
+  suspended tool before it requires text after `continue`, so a bare
+  `continue` on a pending plan is feedback too, resumed once; an `ask_user`
+  question still refuses it (review B2-R3-05).
+- **Broken Docker store (decision 89):** only a check that fails with
+  `store-suspect` or `image:<id>` resets; `ENOSPC` and `mount` are
+  reported, as the daemon itself doesn't reset for them either.
 
 - **Several repositories:** one sandbox per task holds several checkouts
   (`/workspace/<project-slug>`).
@@ -320,7 +428,8 @@ The tools, all bound to the task's sandbox:
   exists. That's accepted for now; Vault access for sandboxes is planned
   outside this project.
 - **Progress:** the existing run status line shows sandbox steps, for
-  example "starting a sandbox (up to 2 min)".
+  example "Starting the sandbox (up to 2 min)…" (shown at once, past the
+  line's 3 s interval).
 
 ### Publication (B3)
 
@@ -548,6 +657,10 @@ from the task key). It holds:
 
 - the mirror checkouts and `checkouts.json`, the checkout and verification
   records;
+- the mirror's state under `mirror/`: per checkout the last accepted
+  digest, the touched paths' base (`mirror/<slug>/base/`) and a batch in
+  flight with its journal, and `mirror/claim.json`, the claim the mirror
+  was last uploaded to (a different claim means the sandbox was lost);
 - explore's own clones under `explore/`, which last for one run and never
   touch or show the mirror (PR A);
 - the publication intents (`publication/<slug>.json`), which must survive
@@ -759,9 +872,11 @@ The deployment repo owns the template. Its shape:
   - `application` gains an explore phase: clone over the loopback test
     transport and read.
   - The new `sandbox` image suite (B2) runs the runtime and sandbox images
-    with the `static` provider and a fake GitLab over HTTPS Git: clone,
-    upload, edit, exec, verify and mirror. In B3 it adds publication to the
-    same merge request.
+    with the `static` provider and a fake GitLab over HTTPS Git: the plan
+    gate, clone, upload, edit, exec, verify, mirror, background processes,
+    two apps on one default port, a screenshot, a Compose stack, a plain
+    `docker run`, a cancel's suspend and a resume without an upload. In B3
+    it adds publication to the same merge request.
   - `backup` covers the restored `publications` table and the upgrade.
   - `tools` covers the egress sandbox mode and the restored GitLab writes.
 - **Image contract test (GitHub Actions, no cluster):**
@@ -775,7 +890,8 @@ The deployment repo owns the template. Its shape:
   A failure under either runtime publishes neither image.
 - **T4/T5 (Compose test instance):**
   - A `sandbox` service and the `static` provider are added to the test
-    stack in B2.
+    stack in B2 (opt-in, `--coding-mode sandbox`); the driver empties the
+    static sandbox before each sandbox scenario.
   - The live runner gets back a `"mode": "coding"` with publication
     fixtures and read-back in B3, adapted from `2e37359`, the parent of
     #57.
@@ -931,13 +1047,51 @@ PR **B1: sandbox infrastructure** (the agent's behaviour is unchanged)
 
 PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
-- [ ] The remote `WorkspaceFilesystem`, the mirror, and `exec`, `verify` and
-      the process tools.
-- [ ] Compose and screenshot tools, the sandbox run budget and the status
-      line.
-- [ ] T3 `sandbox` suite; the Compose test stack's `sandbox` service; T5
-      `coding-sandbox`.
-- [ ] Web tools in coding runs (operator, 2026-11-30): web search in every
+- [x] B2-1: the remote `WorkspaceFilesystem` (`SandboxFilesystem`), the
+      mirror, the sandbox session (acquire, resume compare, loss notices,
+      serialized uploads, file calls and syncs) and the restored `exec` and
+      `verify` with a remote executor. Proven at T1 against the daemon in
+      process; T3 `sandbox` proves it on a real sandbox.
+- [x] B2-2: the sandbox tools on that session (`exec`, `verify`, the
+      process and port tools, Compose with the override generator,
+      `screenshot`, `record_video`, `provide_git_dependency`), the plan
+      confirmation gate (`propose_plan`), the broken-store rule, the sandbox
+      instructions, the run budget (80 / 3600 s) and the status line;
+      `CODING_MODE=sandbox` accepted with its prerequisites checked at
+      startup and by `config-check`; the lifecycle wiring (reconcile before
+      coding runs, the sweep every minute, a run's lease, the suspend after a
+      cancel, retention's close). Proven at T1 against the daemon in process
+      and the fake provider; T3 `sandbox` and T5 `coding-sandbox` (B2-4)
+      prove it on a real sandbox. Adaptations: a run holds the lifecycle lock
+      from its start when its thread's plan is confirmed, else from its first
+      sandbox step; each run re-checks that the thread's earlier checkouts
+      are still readable with the channel's current access (PR A's open
+      point); Compose commands are bounded by the run's budget, not by
+      `exec`'s limit. Since the sync with `main` at `0fc1e84`, the sandbox
+      instructions build on the built-in instructions v2 (#105): its shared
+      sections, a role and a reply that cover the work in the sandbox, then
+      `## Repositories`, `## Plan first` and `## Work in the sandbox`; the
+      sandbox execution-policy hash changed once with them.
+- [x] B2-4: the T3 `sandbox` suite (green, 16 records, about 55 s), the
+      Compose test stack's opt-in sandbox (`--coding-mode sandbox`,
+      `deploy/compose.sandbox.yaml`), the `static` provider's suspend (every
+      process stops, the volume stays) and close/reset (also containers,
+      volumes, networks, checkouts, provided git dependencies with their URL
+      rewrites, media, and the stored Compose overrides, which a suspend
+      keeps (B2-R5-02, `DELETE /v1/compose-overrides`, additive in protocol
+      2); `sandbox-reset.mjs` and the live runner report and check each
+      count), and
+      `coding-sandbox.json` with its `sandbox` step check. Adaptations: the
+      fake GitLab serves reads only; the sandbox service is an overlay, so
+      the default stack renders as before; the token travels through the env
+      file like the other service tokens (a secret file would be readable by
+      uid 1000 in the sandbox). An `up` outside sandbox mode removes the
+      sandbox's stopped containers, so a stack without the overlay (an older
+      checkout's) adopts the project again.
+- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
+      run on the images of `f905e9c` passed `coding-sandbox`; the final head
+      is still to run.
+- [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
       sandbox keeps only its egress allowlist. Whether runs that may publish
@@ -1018,6 +1172,35 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   T3); the old script fails it, and the unit fakes now refuse annotations
   on a Docker manifest list like the runner's buildx. Acceptance: a green
   `promote` on `main` after the merge.
+- **PR B2, deterministic (head `23cfd9c`):** T0–T2 (local and CI); T3
+  `application` 82, `settings` 2, `backup` 18, `telemetry` 8, `tools` 16
+  and the new `sandbox` 16 records (images built from `23cfd9c`);
+  `runtime-image.sh`; the sandbox image contract test 26/26 under runc
+  locally and 26/26 under runc and gVisor in the publish workflow (run
+  46856760591, attempt 2; attempt 1 failed the delayed-page video check
+  once under runc, a slow-runner timing issue carried into B3), which
+  published both images with the same revision label.
+- **PR B2, pre-merge staging check (`23cfd9c`):** pass. Both images carry
+  the revision; egress sandbox mode admits every allowlist category and
+  refuses the rest (one allowlist probe timed out once about 9 s after the
+  spike proxy became Ready and passed on repeat, attributed to the fresh
+  pod's network rules); `admin-cli sandbox-check --develop` passes base
+  steps 1–7 (incl. 6a: resume 22.7 s, `networkStateReset` true,
+  `dockerStateReset` false) and develop steps d1–d11 (d7 a 3 s video, d11
+  a 330 s command), Ready 143 s (mostly a new node), no
+  `workspace-unsafe`; the whole run took 9 min 42 s; pod and claim gone
+  afterwards. The daemon reports protocol 2, so both images move together.
+- **PR B2, live (Compose test instance, images of `23cfd9c`):**
+  - T4 stub suite: all scenarios pass except `cancel` (shared with
+    `main`). `message-lifecycle` was an intermittent race on `main` as
+    well (a run's first status line posted after its request was
+    deleted); the runner now waits for the status line before deleting.
+  - T5: `answer-continuity`, `coding-explore`, `coding-sandbox` (plan,
+    `Confirm plan` thread reply, a sandbox change and command),
+    `gitlab-discovery` and `web-search` pass; `service-tools` and
+    `web-fetch` fail as on `main`.
+- **PR B2, review:** seven rounds (Astra; rounds 5–7 deltas approved by
+  Jakob and the orchestrator); round 7 approved `23cfd9c`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1042,6 +1225,16 @@ through T5 and after merge, by switching them on in a test channel.
 
 ## Open items
 
+- [ ] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
+      load (`-ss <loadMs>`); on a slow machine the recording's own
+      timeline can be shorter and the cut empty (`video-failed`). Take the
+      last `seconds` of the recording (`-sseof`) instead.
+- [ ] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
+      shared "another team owns the topic: routing is the reply" sentence,
+      so a confirmed plan for another team's repository isn't contradicted.
+- [ ] **`main`, after B2 merges (separate PR):** the Slack adapter posts a
+      run's first status line even after its request message was deleted
+      (`/native-status` checks the root, not the request's message).
 - [ ] **Deployment:** check whether the store already has
       `native_agents.publications`. If not, run `upgrade` before B3 is
       enabled.

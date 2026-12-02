@@ -5,16 +5,26 @@ import {
 } from '../../application/configuration/config.js';
 import { channelToolGranted } from '../../application/tool-grant.js';
 
-/** Hosted search needs a granted assignment and a model that offers it. */
-export function providerSearchEnabled(
+/** The channel's model offers hosted web search. */
+export function modelOffersWebSearch(
   config: CoordinatorConfig,
-  identity: Pick<IntakeRequest, 'teamId' | 'channelId' | 'userId'>,
+  identity: Pick<IntakeRequest, 'teamId' | 'channelId'>,
 ) {
   const current = coordinatorRunConfiguration(config, identity.teamId, identity.channelId);
   const model = config.modelPolicy.models.find(
     ({ key }) => key === (current.channel.modelKey ?? config.modelPolicy.defaultKey),
   );
-  return model?.webSearch === true && channelToolGranted(config, identity, 'webSearch');
+  return model?.webSearch === true;
+}
+
+/** Hosted search needs a granted assignment and a model that offers it. */
+export function providerSearchEnabled(
+  config: CoordinatorConfig,
+  identity: Pick<IntakeRequest, 'teamId' | 'channelId' | 'userId'>,
+) {
+  return (
+    modelOffersWebSearch(config, identity) && channelToolGranted(config, identity, 'webSearch')
+  );
 }
 
 /** Counts-only evidence from actual framework call/result pairs. Text answers,

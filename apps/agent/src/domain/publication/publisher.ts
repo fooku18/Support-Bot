@@ -244,3 +244,50 @@ export async function cloneApprovedProject(
     baseTree: await git(['rev-parse', 'HEAD^{tree}'], checkoutDir, trustedGitEnv(null)),
   };
 }
+
+/**
+ * A git dependency for the sandbox (decision 68): the project's target
+ * branch with its whole history, through the same trusted transport and
+ * pinned identity as `cloneApprovedProject`, packed as a `git bundle` (a
+ * shallow clone's bundle can't be cloned: its parents are missing). The
+ * bundle holds that branch and `HEAD` only: no remote, configuration, hooks
+ * or credential; the credential stays in this process's environment.
+ */
+export async function bundleApprovedProject(
+  options: PublisherOptions & { workDir: string; bundleFile: string },
+): Promise<{ commit: string }> {
+  const { identity, token, workDir, bundleFile } = options;
+  assertDestination(identity);
+  if (fs.existsSync(workDir) && fs.readdirSync(workDir).length)
+    throw new PublisherError('clone target must be empty', true);
+  fs.mkdirSync(workDir, { recursive: true });
+  const timeoutMs = options.commandTimeoutMs ?? 300_000;
+  await git(
+    [
+      'clone',
+      '--bare',
+      '--single-branch',
+      '--no-tags',
+      '--branch',
+      identity.targetBranch,
+      identity.transportUrl,
+      '.',
+    ],
+    workDir,
+    trustedGitEnv(token),
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  const branch = `refs/heads/${identity.targetBranch}`;
+  await git(['symbolic-ref', 'HEAD', branch], workDir, trustedGitEnv(null));
+  await git(
+    ['bundle', 'create', '--quiet', bundleFile, 'HEAD', branch],
+    workDir,
+    trustedGitEnv(null),
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  return { commit: await git(['rev-parse', 'HEAD'], workDir, trustedGitEnv(null)) };
+}

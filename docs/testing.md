@@ -6,14 +6,14 @@ is cheaper to find.
 
 ## The test ladder
 
-| Tier                      | Command                                                                                                | Where it runs                                                    | What is real                                                                                                                                                                                      | Duration               | Cost                                   | When to run                                                                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **T0** Static checks      | `npm run typecheck:all`, `npm run lint`, `npm run knip`, `npm run format:check`                        | Any machine                                                      | Source, types, generated protocol clients and dead code                                                                                                                                           | about 18 s             | Free                                   | Before every commit                                                                                                            |
-| **T1** Package tests      | `npm run test:packages`                                                                                | A Linux host                                                     | Units of every workspace; Slack, model providers and services are synthetic                                                                                                                       | about 46 s             | Free                                   | Before every commit                                                                                                            |
-| **T2** Root tests         | `npm test`                                                                                             | A Linux host                                                     | Compose files, env checks, agent hooks, stack and driver logic with a fake `docker`                                                                                                               | about 5 s              | Free                                   | Before every commit                                                                                                            |
-| **T3** Native integration | `npm run test:native:integration -- --suite <suite>` (see [the suites](#native-integration-suites-t3)) | A Linux Docker host                                              | PostgreSQL, the Mastra agent and durable runs; for some suites the `native-answer` image; for `tools` the `cli-runtime` and `egress` images. Slack, providers and the tool services are synthetic | 10 s to 40 s per suite | Free                                   | Before a commit that changes the agent, storage, policy, Slack intake or delivery, a tool, the egress proxy or the CLI runtime |
-| **T4** Stub stack         | `npm run test:native:live -- --instance-dir D --suite stub --run --switch-mode`                        | A test instance; the driver switches it to stub mode             | The whole Compose stack from the built images, the Slack test app and the settings service; no tool instances; the model is scripted                                                              | a few minutes          | No model cost; real Slack calls        | After a change to Slack, delivery, settings or images, before you ask for review                                               |
-| **T5** Gateway live       | `npm run test:native:live -- --instance-dir D --suite gateway --run --gateway-ready`                   | A test instance in gateway mode with direct test provider access | Everything, including the model                                                                                                                                                                   | minutes per scenario   | Model tokens; bounded by each `budget` | Before release of a change to intake, delivery, orchestration, context, inference or tools                                     |
+| Tier                      | Command                                                                                                | Where it runs                                                    | What is real                                                                                                                                                                                                                                        | Duration               | Cost                                   | When to run                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **T0** Static checks      | `npm run typecheck:all`, `npm run lint`, `npm run knip`, `npm run format:check`                        | Any machine                                                      | Source, types, generated protocol clients and dead code                                                                                                                                                                                             | about 18 s             | Free                                   | Before every commit                                                                                                            |
+| **T1** Package tests      | `npm run test:packages`                                                                                | A Linux host                                                     | Units of every workspace; Slack, model providers and services are synthetic                                                                                                                                                                         | about 46 s             | Free                                   | Before every commit                                                                                                            |
+| **T2** Root tests         | `npm test`                                                                                             | A Linux host                                                     | Compose files, env checks, agent hooks, stack and driver logic with a fake `docker`                                                                                                                                                                 | about 5 s              | Free                                   | Before every commit                                                                                                            |
+| **T3** Native integration | `npm run test:native:integration -- --suite <suite>` (see [the suites](#native-integration-suites-t3)) | A Linux Docker host                                              | PostgreSQL, the Mastra agent and durable runs; for some suites the `native-answer` image; for `tools` the `cli-runtime` and `egress` images; for `sandbox` the `runtime` and `sandbox` images. Slack, providers and the tool services are synthetic | 10 s to 40 s per suite | Free                                   | Before a commit that changes the agent, storage, policy, Slack intake or delivery, a tool, the egress proxy or the CLI runtime |
+| **T4** Stub stack         | `npm run test:native:live -- --instance-dir D --suite stub --run --switch-mode`                        | A test instance; the driver switches it to stub mode             | The whole Compose stack from the built images, the Slack test app and the settings service; no tool instances; the model is scripted                                                                                                                | a few minutes          | No model cost; real Slack calls        | After a change to Slack, delivery, settings or images, before you ask for review                                               |
+| **T5** Gateway live       | `npm run test:native:live -- --instance-dir D --suite gateway --run --gateway-ready`                   | A test instance in gateway mode with direct test provider access | Everything, including the model                                                                                                                                                                                                                     | minutes per scenario   | Model tokens; bounded by each `budget` | Before release of a change to intake, delivery, orchestration, context, inference or tools                                     |
 
 The [runtime image workflow](../.github/workflows/publish-runtime-image.yml) builds, smoke-tests and publishes the unified image and the sandbox image as a pair. Run the required tiers locally before each commit. The pre-commit hook only runs ESLint and Prettier on staged files.
 
@@ -64,6 +64,11 @@ gives live acceptance. Keep live acceptance BLOCKED until a T5 run passes.
 - For `tools`: local `cli-runtime` and `egress` images with one tag, built the
   same way (`--target cli-runtime`, `--target egress`), and `openssl`. No tool
   account, credential or network access is needed.
+- For `sandbox`: local `runtime` and `sandbox` images with one tag
+  (`--target runtime`, `--target sandbox`; `--sandbox-image-tag` names
+  another sandbox tag), `openssl`, and Docker Engine 26 or later with runc
+  and cgroup v2 that can run the sandbox with its 17 capabilities (the image
+  contract test under `--runtime runc` proves it). No network access.
 
 ### T4
 
@@ -262,14 +267,15 @@ tool is gone at the next run and back once assigned again is T3
 
 Gateway suite (T5), `tests/live/scenarios/`:
 
-| Scenario                 | Tools                                         | Also needs                                                                               | What it shows, besides the stub suite                        |
-| ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `answer-continuity.json` | None                                          |                                                                                          | The model applies a correction and keeps another thread out  |
-| `gitlab-discovery.json`  | `gitlab`                                      | `E2E_GITLAB_*` including the trace job                                                   | Typed GitLab reads and the head and tail of a long job trace |
-| `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                               | Explore: a clone and a read in the thread's workspace        |
-| `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                              | The model picks each read-only service tool                  |
-| `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true` | Hosted search within the selected provider                   |
-| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6           | Direct page fetch                                            |
+| Scenario                 | Tools                                         | Also needs                                                                                 | What it shows, besides the stub suite                                         |
+| ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `answer-continuity.json` | None                                          |                                                                                            | The model applies a correction and keeps another thread out                   |
+| `gitlab-discovery.json`  | `gitlab`                                      | `E2E_GITLAB_*` including the trace job                                                     | Typed GitLab reads and the head and tail of a long job trace                  |
+| `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                 | Explore: a clone and a read in the thread's workspace                         |
+| `coding-sandbox.json`    | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox) | A plan, a confirming thread reply, then a change and a command in the sandbox |
+| `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                | The model picks each read-only service tool                                   |
+| `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`   | Hosted search within the selected provider                                    |
+| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6             | Direct page fetch                                                             |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.
@@ -287,6 +293,7 @@ npm run test:native:integration -- --suite application
 npm run test:native:integration -- --suite backup --image-tag <tag>
 npm run test:native:integration -- --suite telemetry --image-tag <tag>
 npm run test:native:integration -- --suite tools --image-tag <tag>
+npm run test:native:integration -- --suite sandbox --image-tag <tag>
 ```
 
 [Knip](https://knip.dev) reports unused files, exports, types and dependencies
@@ -341,6 +348,7 @@ that the PostgreSQL socket path is too long.
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
 | `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                  | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      16 |
+| `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume                                                                                                      | `--image-tag` (`runtime`, `sandbox`), `openssl`    | 55 s     |      16 |
 | `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                            | PostgreSQL image                                   | 25 s     |       2 |
 
 `application` provisions a store with the real `provision` and `upgrade`
@@ -456,6 +464,58 @@ writes logs, reports, a compressed logical dump per cluster and a
 `artifacts/native/<suite>/<id>`. Containers and volumes are named
 `native-test-<suite>-<id>-*`. They stay stopped; no cleanup runs. Files the
 root-run containers create are given back to your user at the end.
+
+`sandbox` bundles
+[`native-sandbox-vertical.ts`](../tests/integration/mastra/native-sandbox-vertical.ts)
+and runs five containers on three internal networks: the agent (`client`,
+the vertical in the runtime image) with PostgreSQL and the fake GitLab on
+`agent`; the agent, the sandbox and its proxy on `sandbox`; the proxy and the
+fake GitLab on `outbound`. The sandbox has no route but its proxy.
+
+- **`sandbox`**: the sandbox image as the image contract test runs it under
+  runc: the 17 capabilities, not privileged, `SANDBOX_RUNC_COMPAT=1`, a
+  named volume at `/workspace` and its `.tmp` at `/tmp`.
+- **`egress-sandbox`**: the runtime image's `egress` role with
+  `EGRESS_MODE=sandbox` and the build host `gitlab.example.com`.
+- **Fake GitLab** ([`native-sandbox-gitlab.ts`](../tests/integration/mastra/native-sandbox-gitlab.ts),
+  adapted from `79f4c4a`'s fixture): one project over HTTPS Git
+  (`git http-backend`, reads only) seeded from
+  `tests/fixtures/repository` plus two apps on one default port, a tiny
+  Compose stack, an image script, a probe and the run's CA.
+- **Client**: the real agent service, its sandbox tools and the `static`
+  provider from `SANDBOX_*` settings, with a scripted Messages API stub as
+  the model, so every tool runs through the real binding. The GitLab API
+  reads are a synthetic binding, as in `application`'s explore phase; the
+  clone is real HTTPS Git.
+
+One thread, three runs. The checks:
+
+1. Before the plan is confirmed the clone goes into the mirror only, a
+   command is refused, a read reads the mirror, and the provider sees no
+   acquire, lease, suspend or close; the sandbox holds no checkout.
+2. A thread reply `Confirm plan` resumes the run and records the
+   confirmation (`via: reply`); then every tool works:
+3. the first step uploads the clone, and `exec` runs in it;
+4. an edit and a write, and `verify` (`npm test`) recorded against the tree;
+5. the mirror holds the edits and a file a command wrote;
+6. two apps that default to one port: the backend moved by `PORT`, the
+   caller pointed at it by `BACKEND_URL`, and a request through the caller
+   reaches the backend (spike 8.9); `process_logs` of the background backend;
+7. a screenshot of the caller's page, kept in `.media`;
+8. a Compose stack on an image built in the sandbox: up, reached through a
+   service name, down;
+9. a plain `docker run` through the shim gets the proxy settings and reaches
+   the fake GitLab through the proxy, which refuses `example.org`;
+10. the run records its sandbox calls as receipts;
+11. a cancel suspends the static sandbox: the running backend stops, the
+    checkout stays;
+12. a follow-up in the thread resumes (the notice comes first) without an
+    upload: the file is still there, the backend is not.
+
+Post-checks read the containers' own logs: the daemon uploaded the checkout
+exactly once, the proxy admitted the build host and refused `example.org`,
+and the fake GitLab served only authenticated reads. No retained file holds
+the synthetic Git credential or the daemon's token.
 
 Image builds, image scans and the lockfile audit are not automated yet.
 Live qualification of the image against Slack and direct model providers is T4 and T5.
@@ -583,19 +643,27 @@ scenario needs and back:
 4. It always runs `down` and `up` into the previously recorded mode, also
    after a failure, a block or an interrupt.
 
-A scenario with `"coding": "explore"` runs only with the agent in explore
-mode, and every other scenario only with coding off. Before each scenario the
+A scenario with `"coding": "explore"` or `"coding": "sandbox"` runs only
+with the agent in that coding mode, and every other scenario only with
+coding off. Before each scenario the
 driver reads the agent's effective `CODING_MODE` in its container and is
 BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
 With `--switch-mode` it runs `test:stack:down` and
-`test:stack:up --coding-mode explore` (keeping the model mode) for that
+`test:stack:up --coding-mode <mode>` (keeping the model mode) for that
 scenario and always returns to coding `off` afterwards, holding the
 environment lock from the first `down` through that return; it keeps the
 coding mode when it switches the model mode. The report and the suite
 summary record `codingModeSwitch`; a failed return fails the suite
 (`coding_mode_not_restored`) and runs no further scenario. An `"explore": true` step passes only when the run
 recorded a `clone_repository` and a `mastra_workspace_read_file` call: the
-answer's wording never counts.
+answer's wording never counts. A `"sandbox": true` step passes only when its
+run recorded an `exec` or a `verify` (in explore mode neither exists).
+Before a sandbox scenario (not when it resumes a report) the driver empties
+the static sandbox with `sandbox-reset.mjs` in the agent's container and
+records the counts as `sandboxReset`; a failed reset is BLOCKED
+(`sandbox_reset_failed`). A sandbox scenario confirms its plan the way the
+deployment's acceptance tests do: a plain thread reply `Confirm plan` (a
+`resume` step with `"mention": false`).
 
 The summary (or the single scenario's report) records `modelModeSwitch`:
 `from`, `to`, `switched`, `restored` and `restoredMode`. If the restore
@@ -614,11 +682,11 @@ Scenario fields beyond prompts and expected text:
 | `requires`            | Gateway only: tool kinds the scenario needs besides those its steps imply (`webSearch`, `webFetch`); see [tools per scenario](#tools-per-scenario) |
 | `covers`, `budget`    | The gate fields of a gateway scenario (see below)                                                                                                  |
 | `question` / `resume` | The run asks with `ask_user`; the next step answers with `continue <answer>` and the same run resumes                                              |
-| `wait: false`         | The step's run is not awaited; the next step must be `cancel`                                                                                      |
+| `wait: false`         | The step's run is not awaited; the next step must be `cancel`, or a `delete` of it once the run's status line shows                                |
 | `cancel`              | Posts the `cancel` control; the held run must stop, post the Stopped notice and never deliver                                                      |
 | `channelSettings`     | Stub only: `enabled: false`, `blocked: true`, `model: "alternate"`, a `prompt` text, or `"restore"` each                                           |
 | `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                     |
-| `edit`, `delete`      | Stub only: a step that edits or deletes an earlier step's message, then watches for `settleSeconds`                                                |
+| `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                   |
 | `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                         |
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |
@@ -643,7 +711,10 @@ the channel or blocked the sender, is recorded on the attempt as
 `inspectionRefused` and never read as an absent or earlier run. It posts only as the harness
 sender in its channel. It never retries an uncertain write or replays
 execution. It edits or deletes only the sender's own messages of the same
-run, in stub `edit` and `delete` steps, and records their hash first. Reports and message timestamps stay under
+run, in stub `edit` and `delete` steps, and records their hash first. When
+such a step or a `refused` step sees a new app message, the report's
+`unexpectedAppMessage` names it by timestamp, hash and length, and says
+whether it is a run's status line; never its text. Reports and message timestamps stay under
 `artifacts/native-live/<id>`; failed and interrupted attempts stay visible.
 `--resume-report` rechecks a retained single-scenario report and continues
 it; it never reposts an uncertain request.

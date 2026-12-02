@@ -11,8 +11,29 @@ function iid(args: unknown, name: string) {
   return Number.isInteger(value) && (value as number) > 0 ? String(value) : undefined;
 }
 
+/** Sandbox mode's steps (the sandbox's own start reports "Starting the sandbox (up to 2 min)…"). */
+const SANDBOX_STATUS: Record<string, string> = {
+  exec: 'Running a command in the sandbox…',
+  verify: 'Running checks in the sandbox…',
+  start_process: 'Starting a process in the sandbox…',
+  process_logs: 'Checking a process in the sandbox…',
+  stop_process: 'Stopping a process in the sandbox…',
+  wait_for_port: 'Waiting for a server in the sandbox…',
+  compose_up: 'Starting a Compose stack in the sandbox…',
+  compose_down: 'Stopping a Compose stack in the sandbox…',
+  screenshot: 'Taking a screenshot…',
+  record_video: 'Recording a video…',
+  provide_git_dependency: 'Providing a repository to the sandbox…',
+  mastra_workspace_write_file: 'Editing files…',
+  mastra_workspace_edit_file: 'Editing files…',
+  mastra_workspace_mkdir: 'Editing files…',
+  mastra_workspace_delete: 'Editing files…',
+};
+
 export function toolStatus(toolName: string, args: unknown): string | undefined {
-  if (toolName === 'ask_user') return undefined;
+  if (toolName === 'ask_user' || toolName === 'propose_plan') return undefined;
+  const sandbox = SANDBOX_STATUS[toolName];
+  if (sandbox !== undefined) return sandbox;
   if (toolName.includes('merge_request')) {
     const mr = iid(args, 'merge_request_iid');
     return mr ? `Reading merge request !${mr}…` : 'Looking at merge requests…';
@@ -47,8 +68,9 @@ export function createRunStatus(
   let at = -Infinity;
   let sent = 0;
   return {
-    report(text: string | undefined) {
-      if (!text || text === last || sent >= limit || now() - at < intervalMs) return;
+    /** `urgent` skips the interval: a long wait (a sandbox start) right after a tool's line. */
+    report(text: string | undefined, urgent = false) {
+      if (!text || text === last || sent >= limit || (!urgent && now() - at < intervalMs)) return;
       last = text;
       at = now();
       sent += 1;

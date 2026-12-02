@@ -1,17 +1,24 @@
 /**
  * The in-process sandbox provider for T0–T2 tests of code that uses a
  * provider (B2's tools, sandbox-check): the lifecycle's states without a
- * cluster. It hands out one fixed daemon endpoint and records every call.
- * Test code only, so it is not a `SANDBOX_PROVIDER` value.
+ * cluster. It hands out one daemon endpoint (a test may switch it, e.g. to
+ * a fresh daemon for a lost claim) and records every call. The workspace
+ * report is fixed, or with `'live'` the daemon's own once it has settled,
+ * as the real providers wait for it. Test code only, so it is not a
+ * `SANDBOX_PROVIDER` value.
  */
-import type {
-  HealthResponse,
-  WorkspaceReport,
+import {
+  DaemonClient,
+  workspaceSettled,
+  type HealthResponse,
+  type WorkspaceReport,
 } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import {
   SandboxError,
   type SandboxFailure,
   type SandboxHandle,
+  type SandboxLease,
+  type SandboxLoss,
   type SandboxProvider,
 } from '../../../src/infrastructure/sandbox/provider.js';
 
@@ -24,19 +31,36 @@ export class FakeSandboxProvider implements SandboxProvider {
   private readonly claims = new Map<string, number>();
   private generation = 0;
   private failure: { kind: SandboxFailure; message: string } | null = null;
+  private loss: SandboxLoss | null = null;
 
   constructor(
-    private readonly daemon: {
+    public daemon: {
       endpoint: string;
       token: string;
       health: HealthResponse;
-      workspace: WorkspaceReport;
+      workspace: WorkspaceReport | 'live';
     },
   ) {}
 
   /** The next acquire fails with this lifecycle error. */
   failNextAcquire(kind: SandboxFailure, message = `fake ${kind}`) {
     this.failure = { kind, message };
+  }
+
+  /** The claim was lost: the next acquire creates a new one and reports the loss once. */
+  loseClaim(workspaceId: string, loss: SandboxLoss) {
+    this.states.set(workspaceId, 'closed');
+    this.loss = loss;
+  }
+
+  private async report(): Promise<WorkspaceReport> {
+    if (this.daemon.workspace !== 'live') return this.daemon.workspace;
+    const client = new DaemonClient(this.daemon.endpoint, this.daemon.token);
+    for (;;) {
+      const report = await client.workspace();
+      if (workspaceSettled(report)) return report;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
 
   async acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
@@ -55,6 +79,8 @@ export class FakeSandboxProvider implements SandboxProvider {
     if (!adopted) this.generation += 1;
     this.states.set(workspaceId, 'hot');
     const ws16 = workspaceId.slice(0, 16);
+    const loss = this.loss;
+    this.loss = null;
     return {
       workspaceId,
       endpoint: this.daemon.endpoint,
@@ -65,12 +91,38 @@ export class FakeSandboxProvider implements SandboxProvider {
       claimUid: `fake-claim-${this.claims.get(workspaceId)}`,
       nodeName: 'fake-node',
       health: this.daemon.health,
-      workspace: this.daemon.workspace,
+      workspace: await this.report(),
       resumed,
       adopted,
       readyMs: 0,
-      loss: null,
+      loss,
     };
+  }
+
+  /** Workspaces whose lease a run holds now (the lifecycle lock). */
+  readonly leased = new Set<string>();
+
+  async lease(workspaceId: string, signal?: AbortSignal): Promise<SandboxLease> {
+    signal?.throwIfAborted();
+    this.calls.push(`lease ${workspaceId}`);
+    this.leased.add(workspaceId);
+    let held = true;
+    return {
+      acquire: (acquireSignal) => this.acquire(workspaceId, acquireSignal),
+      release: () => {
+        if (!held) return;
+        held = false;
+        this.leased.delete(workspaceId);
+        this.calls.push(`release ${workspaceId}`);
+      },
+    };
+  }
+
+  async closeForRetention(workspaceId: string): Promise<boolean> {
+    this.calls.push(`retention-close ${workspaceId}`);
+    if (this.leased.has(workspaceId)) return false;
+    if (this.states.has(workspaceId)) this.states.set(workspaceId, 'closed');
+    return true;
   }
 
   async suspend(workspaceId: string): Promise<void> {

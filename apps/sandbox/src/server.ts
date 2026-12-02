@@ -2,15 +2,28 @@ import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
 import { validateSlug, type Checkouts } from './checkouts.js';
+import { validateOverrideId, type ComposeOverrides } from './compose-overrides.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { RequestError } from './errors.js';
+import { invalidPath, tooLarge, validateGrep, type WorkspaceFiles } from './file-api.js';
+import type { Media } from './media.js';
 import { validateDependency, type GitDependencies } from './git-deps.js';
 import { authorized, errorBody, ndjson, readJson, requireMediaType, sendJson } from './http.js';
 import type { Logger } from './log.js';
 import { portOpen } from './ports.js';
 import type { Processes } from './processes.js';
-import { GIT_BUNDLE_MEDIA_TYPE, type HealthResponse, type PortStatus } from './protocol.js';
-import { validateScreenshot, type Browser } from './screenshot.js';
+import {
+  COMPOSE_OVERRIDE_MEDIA_TYPE,
+  FILE_MEDIA_TYPE,
+  FILE_MTIME_HEADER,
+  GIT_BUNDLE_MEDIA_TYPE,
+  SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
+  SANDBOX_FILE_MAX_BYTES,
+  type HealthResponse,
+  type PortStatus,
+  type StopAllResult,
+} from './protocol.js';
+import { validateScreenshot, validateVideo, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
 
 /** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
@@ -35,9 +48,12 @@ export interface ServerDeps {
   health: HealthResponse;
   workspace: WorkspaceReporter;
   checkouts: Checkouts;
+  files: WorkspaceFiles;
   processes: Processes;
   gitDeps: GitDependencies;
   browser: Browser;
+  media: Media;
+  composeOverrides: ComposeOverrides;
   docker: DockerSupervisor;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
@@ -63,6 +79,270 @@ function detachedBody(req: http.IncomingMessage): AsyncIterable<Uint8Array> {
 const json = (status: number, body: () => unknown | Promise<unknown>) => async (ctx: Context) =>
   sendJson(ctx.res, status, await body());
 
+/** A boolean query flag (`1`/`true`, `0`/`false`); absent: undefined. */
+function flag(query: URLSearchParams, name: string): boolean | undefined {
+  const value = query.get(name);
+  if (value === null) return undefined;
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  throw invalidPath(`${name} must be 0 or 1`);
+}
+
+/** A whole-number query parameter; absent: undefined. */
+function integer(query: URLSearchParams, name: string): number | undefined {
+  const value = query.get(name);
+  if (value === null) return undefined;
+  if (!/^\d{1,16}$/.test(value)) throw invalidPath(`${name} must be a whole number`);
+  return Number(value);
+}
+
+/** A body of `mediaType`, refused with 413 as soon as it exceeds `max` (the rest is drained). */
+async function readBoundedBody(
+  req: http.IncomingMessage,
+  mediaType: string,
+  max: number,
+  what: string,
+): Promise<Buffer> {
+  requireMediaType(req, mediaType);
+  const tooBig = () => tooLarge(`${what} may have at most ${max} bytes`);
+  if (Number(req.headers['content-length'] ?? 0) > max) throw tooBig();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > max) throw tooBig();
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+const readFileBody = (req: http.IncomingMessage) =>
+  readBoundedBody(req, FILE_MEDIA_TYPE, SANDBOX_FILE_MAX_BYTES, 'a file body');
+
+/**
+ * The file API's routes (protocol 2): plain JSON, except the content
+ * (raw bytes both ways) and the calls that may take long (remove, copy,
+ * grep: NDJSON). Exported for the agent's fake daemon.
+ */
+export function fileRoutes(deps: {
+  files: WorkspaceFiles;
+  keepAliveIntervalMs: number;
+  log: Logger;
+}): Route[] {
+  const { files, log, keepAliveIntervalMs: interval } = deps;
+  return [
+    {
+      method: 'GET',
+      pattern: /^\/v1\/files\/stat$/,
+      handle: async ({ res, query }) => sendJson(res, 200, files.stat(query.get('path'))),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/files\/content$/,
+      handle: async ({ res, query }) => {
+        const { content, mtimeMs } = files.read(query.get('path'));
+        res.writeHead(200, {
+          'content-type': FILE_MEDIA_TYPE,
+          'content-length': content.length,
+          [FILE_MTIME_HEADER]: String(mtimeMs),
+        });
+        res.end(content);
+      },
+    },
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/files\/content$/,
+      handle: async ({ req, res, query }) => {
+        const options = {
+          overwrite: flag(query, 'overwrite'),
+          parents: flag(query, 'parents'),
+          append: flag(query, 'append'),
+          expectedMtimeMs: integer(query, 'expectedMtimeMs'),
+        };
+        const body = await readFileBody(req);
+        sendJson(res, 200, await files.write(query.get('path'), body, options));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/files\/list$/,
+      handle: async ({ res, query }) =>
+        sendJson(
+          res,
+          200,
+          await files.list(query.get('path'), {
+            depth: integer(query, 'depth') ?? 1,
+            hidden: flag(query, 'hidden') ?? true,
+            gitignores: flag(query, 'gitignores') ?? false,
+            skip: query.getAll('skip'),
+          }),
+        ),
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/files\/mkdir$/,
+      handle: async ({ req, res }) => {
+        files.mkdir(requestObject(await readJson(req), { path: 'string', recursive: 'boolean?' }));
+        sendJson(res, 200, {});
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/files\/move$/,
+      handle: async ({ req, res }) => {
+        files.move(
+          requestObject(await readJson(req), {
+            from: 'string',
+            to: 'string',
+            overwrite: 'boolean?',
+          }),
+        );
+        sendJson(res, 200, {});
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/files\/remove$/,
+      handle: async ({ req, res }) => {
+        const request = requestObject(await readJson(req), {
+          path: 'string',
+          directory: 'boolean',
+          recursive: 'boolean?',
+          force: 'boolean?',
+        });
+        await ndjson(res, interval, log, async () => {
+          await files.remove(request);
+          return {};
+        });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/files\/copy$/,
+      handle: async ({ req, res }) => {
+        const request = requestObject(await readJson(req), {
+          from: 'string',
+          to: 'string',
+          overwrite: 'boolean?',
+          recursive: 'boolean?',
+        });
+        await ndjson(res, interval, log, async () => {
+          await files.copy(request);
+          return {};
+        });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/files\/grep$/,
+      handle: async ({ req, res }) => {
+        const request = validateGrep(await readJson(req));
+        await ndjson(res, interval, log, () => files.grep(request));
+      },
+    },
+  ];
+}
+
+/**
+ * The screenshot, the video and the media directory (protocol 2's media
+ * copy, `POST /v1/video` and `DELETE /v1/media`). Exported for the agent's fake daemon.
+ */
+export function mediaRoutes(deps: {
+  browser: Browser;
+  media: Media;
+  keepAliveIntervalMs: number;
+  log: Logger;
+}): Route[] {
+  const { browser, media, log, keepAliveIntervalMs: interval } = deps;
+  return [
+    {
+      method: 'POST',
+      pattern: /^\/v1\/screenshot$/,
+      handle: async ({ req, res }) => {
+        const job = validateScreenshot(await readJson(req));
+        await ndjson(res, interval, log, () => media.screenshot(browser, job));
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/video$/,
+      handle: async ({ req, res }) => {
+        const job = validateVideo(await readJson(req));
+        await ndjson(res, interval, log, () => media.video(browser, job));
+      },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/media$/,
+      handle: json(200, () => media.removeAll()),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/media\/([^/]+)$/,
+      handle: async ({ res, params }) => {
+        const { content, contentType } = media.read(params[0] ?? '');
+        res.writeHead(200, { 'content-type': contentType, 'content-length': content.length });
+        res.end(content);
+      },
+    },
+  ];
+}
+
+/**
+ * The generated Compose overrides (`PUT /v1/compose-overrides/<id>` and
+ * `DELETE /v1/compose-overrides`, additive in protocol 2). Exported for the
+ * agent's fake daemon.
+ */
+export function composeOverrideRoutes(deps: { composeOverrides: ComposeOverrides }): Route[] {
+  return [
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/compose-overrides\/([^/]+)$/,
+      handle: async ({ req, res, params }) => {
+        const id = validateOverrideId(params[0] ?? '');
+        const body = await readBoundedBody(
+          req,
+          COMPOSE_OVERRIDE_MEDIA_TYPE,
+          SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
+          'an override',
+        );
+        sendJson(res, 200, deps.composeOverrides.store(id, body));
+      },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/compose-overrides$/,
+      handle: json(200, () => deps.composeOverrides.removeAll()),
+    },
+  ];
+}
+
+type FieldKind = 'string' | 'boolean' | 'boolean?';
+type Fields<T extends Record<string, FieldKind>> = {
+  [K in keyof T as T[K] extends 'boolean?' ? never : K]: T[K] extends 'string' ? string : boolean;
+} & { [K in keyof T as T[K] extends 'boolean?' ? K : never]?: boolean };
+
+/** A JSON object body with exactly these fields (unknown ones are refused). */
+function requestObject<T extends Record<string, FieldKind>>(body: unknown, shape: T): Fields<T> {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new RequestError(400, 'invalid-request', 'the body must be a JSON object');
+  }
+  for (const [key, value] of Object.entries(body)) {
+    const kind = shape[key];
+    if (kind === undefined) throw new RequestError(400, 'invalid-request', `unknown field ${key}`);
+    const expected = kind === 'string' ? 'string' : 'boolean';
+    if (typeof value !== expected) {
+      throw new RequestError(400, 'invalid-request', `${key} must be a ${expected}`);
+    }
+  }
+  for (const [key, kind] of Object.entries(shape)) {
+    if (!kind.endsWith('?') && !(key in body)) {
+      throw new RequestError(400, 'invalid-request', `${key} is required`);
+    }
+  }
+  return body as Fields<T>;
+}
+
 /** The protocol's routes (`protocol.ts`). Paths are matched raw: nothing is decoded. */
 export function sandboxRoutes(deps: ServerDeps): Route[] {
   const { log, keepAliveIntervalMs: interval } = deps;
@@ -83,6 +363,14 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       },
     },
     {
+      method: 'DELETE',
+      pattern: /^\/v1\/checkouts\/([^/]+)$/,
+      handle: async ({ res, params }) => {
+        const slug = validateSlug(params[0] ?? '');
+        await ndjson(res, interval, log, () => deps.checkouts.removeCheckout(slug));
+      },
+    },
+    {
       method: 'GET',
       pattern: /^\/v1\/checkouts\/([^/]+)\/changes$/,
       handle: async ({ res, params }) => {
@@ -94,6 +382,14 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       method: 'POST',
       pattern: /^\/v1\/processes$/,
       handle: async ({ req, res }) => sendJson(res, 200, deps.processes.start(await readJson(req))),
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/processes$/,
+      handle: async ({ res }) =>
+        sendJson(res, 200, {
+          stopped: await deps.processes.stopAll(),
+        } satisfies StopAllResult),
     },
     {
       method: 'GET',
@@ -118,14 +414,8 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
         sendJson(res, 200, { open: await portOpen(port) } satisfies PortStatus);
       },
     },
-    {
-      method: 'POST',
-      pattern: /^\/v1\/screenshot$/,
-      handle: async ({ req, res }) => {
-        const job = validateScreenshot(await readJson(req));
-        await ndjson(res, interval, log, () => deps.browser.screenshot(job));
-      },
-    },
+    ...mediaRoutes(deps),
+    ...composeOverrideRoutes(deps),
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/check$/,
@@ -139,13 +429,18 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/reset$/,
-      handle: json(200, () => deps.docker.startReset(() => deps.processes.stopAll())),
+      handle: json(200, () =>
+        deps.docker.startReset(async () => {
+          await deps.processes.stopAll();
+        }),
+      ),
     },
     {
       method: 'GET',
       pattern: /^\/v1\/docker\/reset$/,
       handle: json(200, () => deps.docker.resetStatus()),
     },
+    ...fileRoutes(deps),
     {
       method: 'PUT',
       pattern: /^\/v1\/git-deps\/([^/]+)\/(.+)$/,
@@ -153,6 +448,13 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
         const dep = validateDependency(params[0] ?? '', params[1] ?? '');
         requireMediaType(req, GIT_BUNDLE_MEDIA_TYPE);
         await ndjson(res, interval, log, () => deps.gitDeps.provide(dep, detachedBody(req)));
+      },
+    },
+    {
+      method: 'DELETE',
+      pattern: /^\/v1\/git-deps$/,
+      handle: async ({ res }) => {
+        await ndjson(res, interval, log, () => deps.gitDeps.removeAll());
       },
     },
   ];
@@ -178,12 +480,17 @@ export function createSandboxServer(
   server.on('request', (req: http.IncomingMessage, res: http.ServerResponse) => {
     req.on('error', () => undefined);
     res.on('error', () => undefined);
-    void dispatch(options, routes, req, res);
+    void serveRoute(options, routes, req, res);
   });
   return server;
 }
 
-async function dispatch(
+/**
+ * Answers one request from `routes`: authentication, matching (the raw
+ * path, nothing decoded), errors as `ErrorBody`. Exported for the agent's
+ * fake daemon.
+ */
+export async function serveRoute(
   options: { token: string; log: Logger },
   routes: Route[],
   req: http.IncomingMessage,

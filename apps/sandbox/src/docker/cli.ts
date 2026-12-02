@@ -56,16 +56,23 @@ export class DockerCli {
       child.stderr?.on('data', (chunk: Buffer) => {
         stderr = (stderr + err.write(chunk)).slice(-MAX_STDERR_BYTES);
       });
+      // At the end, a trailing partial character becomes U+FFFD instead of vanishing.
+      const flush = () => {
+        if (stdout.length < MAX_STDOUT_BYTES) stdout += out.end();
+        stderr = (stderr + err.end()).slice(-MAX_STDERR_BYTES);
+      };
       const timer = setTimeout(() => {
         stderr += `\ndocker ${args[0] ?? ''} timed out after ${this.options.timeoutMs} ms`;
         child.kill('SIGKILL');
       }, this.options.timeoutMs);
-      child.on('error', (err) => {
+      child.on('error', (error) => {
         clearTimeout(timer);
-        resolve({ code: null, stdout, stderr: `${stderr}\n${err.message}` });
+        flush();
+        resolve({ code: null, stdout, stderr: `${stderr}\n${error.message}` });
       });
       child.on('close', (code) => {
         clearTimeout(timer);
+        flush();
         resolve({ code, stdout, stderr });
       });
     });
