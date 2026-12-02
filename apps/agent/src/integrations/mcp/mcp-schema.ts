@@ -26,7 +26,7 @@ export function canonicalJson(value: unknown): unknown {
 }
 
 const options = { strict: false, allErrors: false, validateFormats: false, validateSchema: false };
-function schemaCache(createAjv: () => Ajv | Ajv2020) {
+function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
   let ajv = createAjv();
   const compiled = new Map<string, ValidateFunction | null>();
   return (key: string) => {
@@ -36,27 +36,39 @@ function schemaCache(createAjv: () => Ajv | Ajv2020) {
       compiled.clear();
       ajv = createAjv();
     }
-    const schema = JSON.parse(key) as object;
+    const schema = JSON.parse(key) as Record<string, unknown>;
     let validator: ValidateFunction | null = null;
     try {
-      const candidate = ajv.compile(schema);
-      if (!('$async' in candidate)) validator = candidate;
+      // Validate against the selected dialect, including nested schema positions.
+      const validKeywords = ['$id', '$schema', '$ref'].every(
+        (key) => !(key in schema) || typeof schema[key] === 'string',
+      );
+      // The selected Ajv instance supplies its canonical meta-schema URI.
+      const syntax = { ...schema };
+      delete syntax.$schema;
+      if (!checkSyntax || (validKeywords && ajv.validateSchema(syntax))) {
+        try {
+          const candidate = ajv.compile(schema);
+          if (!('$async' in candidate)) validator = candidate;
+        } finally {
+          ajv.removeSchema(schema);
+        }
+      }
     } catch {
-      // Uncompilable schemas are cached as refusals.
-    } finally {
-      ajv.removeSchema(schema);
+      validator = null;
     }
     compiled.set(key, validator);
     return validator;
   };
 }
 
+const legacy = schemaCache(() => new Ajv(options), false);
 const draft07 = schemaCache(() => new Ajv(options));
 const draft2020 = schemaCache(() => new Ajv2020(options));
 function cacheFor(schema: object, legacyDraft07: boolean) {
   const dialect = '$schema' in schema ? schema.$schema : undefined;
+  if (legacyDraft07) return legacy;
   if (
-    legacyDraft07 ||
     /^https?:\/\/json-schema\.org\/draft-07\/schema#?$/.test(
       typeof dialect === 'string' ? dialect : '',
     )

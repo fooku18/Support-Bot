@@ -407,3 +407,83 @@ it('removes synthetic credential echoes across discovery, readiness, catalog and
     await session.close();
   }
 });
+
+it.each([false, true])(
+  'isolates malformed peers in one discovery page (selected: %s)',
+  async (selectAll) => {
+    const peers = [
+      { name: 'healthy', inputSchema: { type: 'object' } },
+      { name: 'boolean_property', inputSchema: { type: 'object', properties: { extra: false } } },
+      null,
+      { name: 'bad_id', inputSchema: { type: 'object', $id: 1 } },
+      { name: 'bad_dialect', inputSchema: { type: 'object', $schema: 5 } },
+      { name: 'bad_ref', inputSchema: { type: 'object', $ref: {} } },
+      { name: 'nested_ref', inputSchema: { type: 'object', properties: { value: { $ref: 5 } } } },
+    ];
+    expect(compareProbeTools([{ name: 'healthy' }], peers).added).toBe(peers.length - 1);
+    const fake = fakeDatadog();
+    const endpoint = new URL('https://fixture.example/mcp');
+    const session = new McpSession({
+      endpoint: endpoint.href,
+      requestUrl: endpoint,
+      profile: MCP_PROFILE,
+      token: 'synthetic-fixture-token',
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetchImpl(url, init);
+        if (typeof init.body !== 'string') return response;
+        const request = JSON.parse(init.body);
+        if (request.method !== 'tools/list') return response;
+        return Response.json(
+          { jsonrpc: '2.0', id: request.id, result: { tools: peers } },
+          { headers: response.headers },
+        );
+      },
+    });
+    try {
+      const catalog = await session.listCatalog(1000, (raw) =>
+        partitionMcpCatalog(raw, {
+          mode: 'custom',
+          allowed: selectAll ? peers.flatMap((tool) => (tool ? [tool.name] : [])) : ['healthy'],
+          denied: [],
+        }),
+      );
+      expect(catalog.tools.map((tool) => tool.name)).toEqual(['healthy']);
+      expect(catalog.blockedTools).toEqual([
+        { name: '(unnamed)', reason: 'invalid_name' },
+        ...['bad_dialect', 'bad_id', 'bad_ref', 'boolean_property', 'nested_ref'].map((name) => ({
+          name,
+          reason: 'invalid_schema',
+        })),
+      ]);
+      expect(await session.callTool('healthy', {}, bounds)).toMatchObject({ status: 'completed' });
+    } finally {
+      await session.close();
+    }
+  },
+);
+it.each(['auto', 'custom'] as const)(
+  'blocks destructive verbs despite read-only annotations in %s',
+  (mode) => {
+    const names = [
+      'purge_records',
+      'APIWipeDisk',
+      'records.truncate',
+      'records-rollback',
+      'recordsArchive',
+      'invite_member',
+      'import-data',
+    ];
+    const catalog = partitionMcpCatalog(
+      names.map((name) => ({
+        name,
+        inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+      })),
+      { mode, allowed: names, denied: [] },
+    );
+    expect(catalog.tools).toEqual([]);
+    expect(catalog.blockedTools).toEqual(
+      [...names].sort().map((name) => ({ name, reason: 'mutating' })),
+    );
+  },
+);

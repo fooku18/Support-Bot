@@ -6,12 +6,7 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  ErrorCode,
-  McpError,
-  ListToolsResultSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError, ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
 import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
@@ -242,6 +237,62 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+type McpPermissionPolicy = {
+  mode: 'custom' | 'auto';
+  allowed: readonly string[];
+  denied: readonly string[];
+};
+
+function classifyTool(
+  tool: Record<string, unknown> | null,
+  name: string,
+  duplicates: Set<string>,
+  policy: McpPermissionPolicy,
+): McpCatalogTool | string {
+  const schema = record(tool?.inputSchema);
+  const outputSchema = record(tool?.outputSchema);
+  const hints = record(tool?.annotations);
+  if (tool && credentialEcho in tool) return 'credential_echo';
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) return 'invalid_name';
+  const normalizedName = name
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+  if (duplicates.has(name)) return 'duplicate';
+  if (!schema || schema.type !== 'object') return 'invalid_schema';
+  if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES) return 'schema_too_large';
+  if (!ToolSchema.safeParse(tool).success) return 'invalid_schema';
+  if (
+    !canValidateMcpSchema(schema) ||
+    (tool?.outputSchema !== undefined && (!outputSchema || !canValidateMcpSchema(outputSchema)))
+  )
+    return 'invalid_schema';
+  if (record(tool?.execution)?.taskSupport === 'required') return 'requires_task_execution';
+  if (hints?.destructiveHint === true) return 'destructive';
+  if (
+    hints?.readOnlyHint === false ||
+    /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import)(?:[._-]|$)/.test(
+      normalizedName,
+    )
+  )
+    return 'mutating';
+  if (
+    policy.mode === 'auto'
+      ? policy.denied.includes(name) || hints?.readOnlyHint !== true
+      : !policy.allowed.includes(name)
+  )
+    return 'not_allowed';
+  const description = typeof tool?.description === 'string' ? tool.description : '';
+  return {
+    name,
+    description: description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_CHARS),
+    inputSchema: schema,
+    ...(outputSchema
+      ? { outputSchema: canonicalJson(outputSchema) as Record<string, unknown> }
+      : {}),
+  };
+}
+
 /**
  * Splits a raw `tools/list` result into the registrable read catalog and
  * the excluded names. Unregistrable entries (bad name, non-object or
@@ -249,7 +300,7 @@ function record(value: unknown): Record<string, unknown> | null {
  */
 export function partitionMcpCatalog(
   rawTools: readonly unknown[],
-  policy: { mode: 'custom' | 'auto'; allowed: readonly string[]; denied: readonly string[] },
+  policy: McpPermissionPolicy,
 ): McpCatalog {
   const tools: McpCatalogTool[] = [];
   const blocked = new Map<string, string>();
@@ -263,57 +314,15 @@ export function partitionMcpCatalog(
   }
   for (const tool of entries) {
     const name = typeof tool?.name === 'string' ? tool.name : '';
-    const schema = record(tool?.inputSchema);
-    const outputSchema = record(tool?.outputSchema);
-    const hints = record(tool?.annotations);
-    const normalizedName = name
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-      .toLowerCase();
-    let reason: string | undefined;
-    if (tool && credentialEcho in tool) reason = 'credential_echo';
-    else if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) reason = 'invalid_name';
-    else if (duplicates.has(name)) reason = 'duplicate';
-    else if (!schema || schema.type !== 'object') reason = 'invalid_schema';
-    else if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES)
-      reason = 'schema_too_large';
-    else if (
-      !canValidateMcpSchema(schema) ||
-      (tool?.outputSchema !== undefined && (!outputSchema || !canValidateMcpSchema(outputSchema)))
-    )
-      reason = 'invalid_schema';
-    else if (record(tool?.execution)?.taskSupport === 'required')
-      reason = 'requires_task_execution';
-    else if (hints?.destructiveHint === true) reason = 'destructive';
-    else if (
-      hints?.readOnlyHint === false ||
-      /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke)(?:[._-]|$)/.test(
-        normalizedName,
-      )
-    )
-      reason = 'mutating';
-    else if (
-      policy.mode === 'auto'
-        ? policy.denied.includes(name) || hints?.readOnlyHint !== true
-        : !policy.allowed.includes(name)
-    )
-      reason = 'not_allowed';
-    if (reason || !schema) {
-      blocked.set(
-        name.slice(0, 128).replace(/[^A-Za-z0-9._-]/g, '?') || '(unnamed)',
-        reason ?? 'invalid_schema',
-      );
-      continue;
+    let entry: McpCatalogTool | string;
+    try {
+      entry = classifyTool(tool, name, duplicates, policy);
+    } catch {
+      entry = 'invalid_schema';
     }
-    const description = typeof tool?.description === 'string' ? tool.description : '';
-    tools.push({
-      name,
-      description: description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_CHARS),
-      inputSchema: schema,
-      ...(outputSchema
-        ? { outputSchema: canonicalJson(outputSchema) as Record<string, unknown> }
-        : {}),
-    });
+    if (typeof entry === 'string')
+      blocked.set(name.slice(0, 128).replace(/[^A-Za-z0-9._-]/g, '?') || '(unnamed)', entry);
+    else tools.push(entry);
   }
   tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const excludedTools = [...blocked.keys()].sort();
@@ -443,7 +452,9 @@ export class McpSession {
     return value;
   }
 
-  private cleanTool(tool: Tool): unknown {
+  private cleanTool(value: unknown): unknown {
+    const tool = record(value);
+    if (!tool) return null;
     let blocked = false;
     const mark = () => {
       blocked = true;
@@ -566,11 +577,24 @@ export class McpSession {
         const params = cursor ? { cursor } : undefined;
         const result = this.options.profile.legacyOutputValidator
           ? await client.listTools(params, { timeout: timeoutMs })
-          : await client.request({ method: 'tools/list', params }, ListToolsResultSchema, {
+          : await client.request({ method: 'tools/list', params }, ResultSchema, {
               timeout: timeoutMs,
             });
-        tools.push(...result.tools.map((tool) => this.cleanTool(tool)));
-        if (tools.length > MAX_TOOLS) throw new McpTransportError('output_limit');
+        if (
+          !Array.isArray(result.tools) ||
+          (result.nextCursor !== undefined && typeof result.nextCursor !== 'string')
+        )
+          throw new McpTransportError('invalid_shape');
+        if (tools.length + result.tools.length > MAX_TOOLS)
+          throw new McpTransportError('output_limit');
+        for (const tool of result.tools) {
+          try {
+            tools.push(this.cleanTool(tool));
+          } catch {
+            const name = record(tool)?.name;
+            tools.push({ name: typeof name === 'string' ? this.redact(name) : '' });
+          }
+        }
         cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
         if (!cursor) return tools;
       }

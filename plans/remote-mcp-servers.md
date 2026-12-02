@@ -277,3 +277,14 @@ Generic discovery recognizes acronym boundaries and defaults undeclared schemas 
 - T3 passed all [83 application checks](../artifacts/native/application/75f40b7a/summary.json), [19 tools checks](../artifacts/native/tools/a859f452/summary.json) and [2 settings checks](../artifacts/native/settings/0ab53b3c/summary.json).
 - One L1 probe matched all three recorded definitions. Authentication, initialization, listing, one depth-1 call and cleanup passed.
 - T1 passed 2,404 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.
+
+### M1 review round 3
+
+Base `231096a`. Generic discovery checks the page envelope, then validates and classifies each entry independently. A wire test combines a healthy tool, an unsupported boolean property schema, an unnamed entry and malformed schema identifiers or references. The healthy tool stays callable with either permission selection. Envelope, page, response-size and tool-count limits remain in force. Datadog keeps its existing SDK discovery and classifier.
+
+Generic schema validation checks identifier and reference types and the selected dialect's meta-schema before compilation. Compile and cleanup exceptions become cached refusals for that schema. The generic mutating-name filter also covers the additional destructive and state-changing verbs in the round 3 review.
+
+- T0 passed. T2 passed all 191 tests, including the CLI dependency-ownership check. The unchanged Datadog suites and the MCP regression suite passed all 83 focused tests.
+- T3 passed all [83 application checks](../artifacts/native/application/0ab4ef79/summary.json), [19 tools checks](../artifacts/native/tools/4590bcb5/summary.json) and [2 settings checks](../artifacts/native/settings/a4be81bc/summary.json).
+- One L1 probe matched all three definitions and passed the depth-1 call and cleanup. After that probe, the dependency-ownership check prompted a switch from a direct Zod import to the SDK result parser with explicit envelope checks. The final implementation passed offline wire verification and T3 replay.
+- T1 passed 2,408 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.
