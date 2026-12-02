@@ -16,7 +16,9 @@ import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
-import type { NativeAgentInput } from '../../src/application/agent-options.js';
+import type { NativeAgentInput, NativeAgentSender } from '../../src/application/agent-options.js';
+import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
+import type { CiWatch } from '../../src/domain/publication/ci-watch.js';
 
 const RUN = '7f0c6a3e-2b1d-4c5e-9a8f-0e1d2c3b4a59';
 const request: NativeAgentInput = {
@@ -34,7 +36,16 @@ const request: NativeAgentInput = {
 
 afterEach(() => vi.useRealTimers());
 
-function setup(extra: Partial<CodingBinding> = {}) {
+function setup(
+  extra: Partial<CodingBinding> = {},
+  more: {
+    send?: NativeAgentSender;
+    /** Answers queries the default handler doesn't know (null: not handled). */
+    query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
+    /** The task lock's advisory lock answer. */
+    held?: boolean;
+  } = {},
+) {
   const taskKey = buildTaskKey(request);
   const row = {
     run_id: RUN,
@@ -44,8 +55,10 @@ function setup(extra: Partial<CodingBinding> = {}) {
     execution_policy_hash: 'hash',
   };
   const queries: string[] = [];
-  const query = vi.fn(async (sql: string) => {
+  const query = vi.fn(async (sql: string, values: unknown[] = []) => {
     queries.push(sql);
+    const answered = more.query?.(sql, values);
+    if (answered) return answered;
     if (sql.startsWith('SELECT * FROM native_agents.requests WHERE run_id'))
       return { rows: [row], rowCount: 1 };
     if (sql.startsWith('SELECT owner FROM native_agents.tasks'))
@@ -53,7 +66,11 @@ function setup(extra: Partial<CodingBinding> = {}) {
     if (sql.includes("VALUES($1,'cancel',$2)")) return { rows: [], rowCount: 1 };
     throw new Error(`unexpected query: ${sql}`);
   });
-  const sandbox = { afterCancel: vi.fn(async () => {}), pass: vi.fn(async () => {}) };
+  const sandbox = {
+    afterCancel: vi.fn(async () => {}),
+    pass: vi.fn(async () => {}),
+    suspendForPipeline: vi.fn(async () => {}),
+  };
   const coding: CodingBinding = {
     mode: 'sandbox',
     version: 'sandbox-1',
@@ -62,8 +79,22 @@ function setup(extra: Partial<CodingBinding> = {}) {
     prepare: async () => undefined,
     ...extra,
   };
-  const connect = vi.fn();
+  const client = {
+    on: vi.fn(),
+    off: vi.fn(),
+    release: vi.fn(),
+    query: vi.fn(async (sql: string) => {
+      queries.push(sql);
+      if (sql.includes('pg_try_advisory_lock')) return { rows: [{ held: more.held ?? true }] };
+      // The admission of a new request (and its task) succeeds.
+      if (sql.trimStart().startsWith('INSERT INTO native_agents.'))
+        return { rows: [{ run_id: 'admitted' }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }),
+  };
+  const connect = vi.fn(async () => client);
   const service = createNativeAgentService({
+    ...(more.send ? { send: more.send } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
     log: { info() {}, warn() {}, error() {} },
     storage: {} as PostgresStore,
@@ -97,7 +128,7 @@ function setup(extra: Partial<CodingBinding> = {}) {
     limits: { outputTokens: 100, maxSteps: 2, timeoutMs: 1000 },
     coding,
   });
-  return { service, sandbox, connect, queries, workspaceId: digest(taskKey) };
+  return { service, sandbox, connect, client, queries, workspaceId: digest(taskKey), row };
 }
 
 it("a user's cancel suspends the thread's sandbox after the run stopped, outside the run", async () => {
@@ -161,4 +192,200 @@ it('without publication, the pass gets no task-completion sweep', async () => {
   await vi.advanceTimersByTimeAsync(60_000);
   expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined);
   await service.close();
+});
+
+/** A watch of the request's thread (phase C). */
+function watchOf(workspaceThread = request): CiWatch {
+  return {
+    version: 1,
+    slug: 'group__app',
+    host: 'gitlab.example.com',
+    projectId: 42,
+    canonicalPath: 'group/app',
+    mrIid: 7,
+    mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/7',
+    taskBranch: 'support-agent/x',
+    assignment: { teamId: 'T1', channelId: 'C1', instanceId: 'ti_1' },
+    sha: 'a'.repeat(40),
+    published: ['a'.repeat(40)],
+    publishedAtMs: 1,
+    startedAtMs: 1,
+    attempts: 1,
+    fix: { pipelineId: 100, eventId: 'ci-fix:group__app:100', sha: 'a'.repeat(40), startedAtMs: 1 },
+    thread: {
+      installationId: workspaceThread.installationId,
+      teamId: workspaceThread.teamId,
+      channelId: workspaceThread.channelId,
+      rootTs: workspaceThread.rootTs,
+      messageTs: workspaceThread.messageTs,
+      userId: workspaceThread.userId,
+      authorBotId: null,
+    },
+  };
+}
+
+/** A coding binding with a pipeline watch whose pass hands its hooks to the test. */
+function withWatch(watched = true) {
+  const order: string[] = [];
+  let hooks: CiWatchHooks | undefined;
+  const poller = {
+    watched: vi.fn(() => watched),
+    published: vi.fn(() => null),
+    pass: vi.fn(async (given: CiWatchHooks) => {
+      order.push('watch');
+      hooks = given;
+    }),
+  };
+  const recheck = vi.fn();
+  const completeTasks = vi.fn(async () => {
+    order.push('tasks');
+  });
+  return {
+    binding: {
+      publish: true,
+      version: 'sandbox-publish-ci-1',
+      completeTasks,
+      watch: { poller: poller as never, maxAttempts: 3, recheck },
+    } satisfies Partial<CodingBinding>,
+    order,
+    hooks: () => hooks!,
+    recheck,
+    poller,
+  };
+}
+
+async function passOnce(setupResult: ReturnType<typeof setup>) {
+  setupResult.sandbox.pass.mockImplementation(async (after?: (ready: unknown) => Promise<void>) => {
+    await after?.({ kind: 'fake' });
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+}
+
+it('with a pipeline watch, each pass runs the watch first, then the task-completion sweep (C)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding);
+  await passOnce(s);
+  expect(watch.order).toEqual(['watch', 'tasks']);
+  const hooks = watch.hooks();
+  expect(hooks.busy(s.workspaceId)).toBe(false);
+  // The end of a watch is the task-completion check of its workspace.
+  hooks.ended(s.workspaceId);
+  expect(watch.recheck).toHaveBeenCalledExactlyOnceWith(s.workspaceId);
+  // The pipeline wait suspends through the lifecycle, as a sweeper.
+  await hooks.suspend(s.workspaceId);
+  expect(s.sandbox.suspendForPipeline).toHaveBeenCalledOnce();
+  await s.service.close();
+});
+
+it("a watch's report goes to the thread once, as a notice of its current request, never again (C)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const sent: Array<Parameters<NativeAgentSender>[0]> = [];
+  const send: NativeAgentSender = async (value) => {
+    sent.push(value);
+    return { ts: '1794740099.000001' };
+  };
+  const actions = new Set<string>();
+  const s = setup(watch.binding, {
+    send,
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [setupRow], rowCount: 1 };
+      if (sql.startsWith('INSERT INTO native_agents.actions')) {
+        const key = `${values[0]}:${values[1]}`;
+        if (actions.has(key)) return { rows: [], rowCount: 0 };
+        actions.add(key);
+        return { rows: [{ action: values[1] }], rowCount: 1 };
+      }
+      return null;
+    },
+  });
+  const setupRow = s.row;
+  await passOnce(s);
+  const hooks = watch.hooks();
+  await hooks.report(s.workspaceId, watchOf(), 'group__app:aaaaaaaaaaaa:passed', 'CI passed.');
+  await hooks.report(s.workspaceId, watchOf(), 'group__app:aaaaaaaaaaaa:passed', 'CI passed.');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    channel: 'C1',
+    rootTs: request.rootTs,
+    requesterUserId: 'U1',
+    text: 'CI passed.',
+  });
+  expect([...actions].filter((a) => a.startsWith(`${RUN}:notice:ci-watch:`))).toHaveLength(1);
+  expect([...actions].filter((a) => a.startsWith(`${RUN}:ack:notice:ci-watch:`))).toHaveLength(1);
+  await s.service.close();
+});
+
+it('a fix run is refused for a watch of another thread and waits while the thread is busy (C)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    held: false,
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+        ? { rows: [], rowCount: 0 }
+        : null,
+  });
+  await passOnce(s);
+  const hooks = watch.hooks();
+  expect(
+    await hooks.admitFix(
+      s.workspaceId,
+      watchOf({ ...request, rootTs: '1794740012.999999' }),
+      'fix',
+    ),
+  ).toEqual({ outcome: 'refused', reason: 'the watch names another thread' });
+  // Another run holds the thread's task lock: the next pass tries again.
+  expect(await hooks.admitFix(s.workspaceId, watchOf(), 'fix')).toEqual({
+    outcome: 'busy',
+    reason: 'task_busy',
+  });
+  expect(s.client.release).toHaveBeenCalled();
+  await s.service.close();
+});
+
+it("a fix run needs the agent's own delivery to the thread (C)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding);
+  await passOnce(s);
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix')).toEqual({
+    outcome: 'refused',
+    reason: 'the agent has no delivery to the thread',
+  });
+  await s.service.close();
+});
+
+it('when a run of a watched thread ends, the sandbox is suspended for the pipeline wait (C, section 8b)', async () => {
+  for (const watched of [true, false]) {
+    const watch = withWatch(watched);
+    const s = setup(watch.binding, {
+      query: (sql) =>
+        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
+        sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'")
+          ? { rows: [], rowCount: 0 }
+          : null,
+    });
+    // The run ends early (its services are unavailable); its end is what counts here.
+    const started = await s.service.start({ ...request, eventId: `EvWatch${watched}` });
+    expect(started).toMatchObject({ runId: expect.any(String) });
+    await s.service.close();
+    expect(s.client.query).toHaveBeenCalledWith(
+      'SELECT pg_advisory_unlock(hashtextextended($1,1152))',
+      [buildTaskKey(request)],
+    );
+    if (watched) {
+      expect(s.sandbox.suspendForPipeline).toHaveBeenCalledOnce();
+      const [workspaceId, busy] = s.sandbox.suspendForPipeline.mock.calls[0] as unknown as [
+        string,
+        () => boolean,
+      ];
+      expect(workspaceId).toBe(s.workspaceId);
+      // The run is no longer registered when the suspend checks.
+      expect(busy()).toBe(false);
+    } else expect(s.sandbox.suspendForPipeline).not.toHaveBeenCalled();
+  }
 });

@@ -460,6 +460,41 @@ describe("retention's close (A4 with a provider)", () => {
   });
 });
 
+describe("phase C's pipeline wait (section 8b)", () => {
+  it('suspends a hot sandbox under a try-lock: pod deleted, claim kept; busy or leased keeps it hot', async () => {
+    const provider = h.provider();
+    await provider.acquire(ws(1));
+    // Checked again under the lock: a run registered without a lease keeps it.
+    expect(await provider.suspendUnlessBusy(ws(1), () => true)).toBe(false);
+    const lease = await provider.lease(ws(1));
+    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(false);
+    lease.release();
+    expect(h.record(1)?.state).toBe('hot');
+    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(true);
+    expect(h.record(1)?.state).toBe('suspended');
+    expect(h.kube.pods.has(podOf(1))).toBe(false);
+    expect(h.kube.claims.has(claimOf(1))).toBe(true);
+    expect(h.logs).toContain(
+      `info sandbox suspended workspace=${ws(1).slice(0, 16)} reason=pipeline-wait`,
+    );
+    // Already suspended, or never created: nothing to do.
+    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(true);
+    expect(await provider.suspendUnlessBusy(ws(2), () => false)).toBe(true);
+  });
+
+  it('makes room within the parked limit as the idle sweep does', async () => {
+    const provider = h.provider({ maxParked: 1 });
+    await provider.acquire(ws(1));
+    h.clock.t += 60_000;
+    await provider.acquire(ws(2));
+    await provider.suspend(ws(1));
+    expect(await provider.suspendUnlessBusy(ws(2), () => false)).toBe(true);
+    // The least recently used parked sandbox made room.
+    expect(h.record(1)?.state).toBe('closed');
+    expect(h.record(2)?.state).toBe('suspended');
+  });
+});
+
 describe("the task-completion sweep's close", () => {
   it('lists the hot and suspended sandboxes, never a closed one', async () => {
     const provider = h.provider();

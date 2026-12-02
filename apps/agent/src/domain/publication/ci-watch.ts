@@ -1,0 +1,308 @@
+/**
+ * Phase C's pipeline watch record (`workspaces/<id>/watch/<slug>.json`,
+ * decision of 2026-11-28: no schema change). One file per published
+ * checkout: the commit the agent last published to the task merge request,
+ * the thread a fix run is admitted in, and the fix attempts so far. A
+ * confirmed publication writes it (`watchPublication`); the poller
+ * (`application/bindings/ci-watch.ts`) reads, updates and removes it. The
+ * file survives a restart, and workspace retention keeps a workspace that
+ * has one.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { PublicationAssignment } from './publisher.js';
+
+/** The thread a fix run is admitted in: the requester of the publishing run. Never a token. */
+export interface WatchThread {
+  installationId: string;
+  teamId: string;
+  channelId: string;
+  rootTs: string;
+  /** The requester's message of the run that published (its authority is checked again). */
+  messageTs: string;
+  userId: string;
+  authorBotId: string | null;
+}
+
+/** A fix run admitted (or about to be) for one failed pipeline. */
+export interface WatchFix {
+  pipelineId: number;
+  /** The admission's event ID: one fix run per pipeline, also across a restart. */
+  eventId: string;
+  /** The commit the failed pipeline ran for; a fix run's publication changes `sha`. */
+  sha: string;
+  startedAtMs: number;
+}
+
+export interface CiWatch {
+  version: 1;
+  slug: string;
+  host: string;
+  projectId: number;
+  canonicalPath: string;
+  mrIid: number;
+  mrUrl: string;
+  taskBranch: string;
+  assignment: PublicationAssignment;
+  /** The commit the agent last published to the task branch. */
+  sha: string;
+  /** Every commit the agent published in this watch (GitLab may still show an older one). */
+  published: string[];
+  publishedAtMs: number;
+  startedAtMs: number;
+  /** Fix runs admitted in this watch. */
+  attempts: number;
+  fix: WatchFix | null;
+  thread: WatchThread;
+}
+
+/** The longest a watch waits after the agent's last publication (handover C1). */
+export const WATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** How long a published commit may go without a pipeline before the watch ends. */
+export const WATCH_NO_PIPELINE_MS = 30 * 60 * 1000;
+/** The commits kept in `published`. */
+const MAX_PUBLISHED = 12;
+
+const SLUG = /^[A-Za-z0-9._-]{1,128}$/;
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export function watchDir(storageDir: string, workspaceId: string): string {
+  return path.join(storageDir, 'workspaces', workspaceId, 'watch');
+}
+
+function watchFile(storageDir: string, workspaceId: string, slug: string): string {
+  if (!SLUG.test(slug) || slug.startsWith('.')) throw new Error('invalid watch slug');
+  return path.join(watchDir(storageDir, workspaceId), `${slug}.json`);
+}
+
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== '';
+const count = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
+function asThread(value: unknown): WatchThread | null {
+  if (value === null || typeof value !== 'object') return null;
+  const t = value as Record<string, unknown>;
+  if (
+    !['installationId', 'teamId', 'channelId', 'rootTs', 'messageTs', 'userId'].every((key) =>
+      nonEmpty(t[key]),
+    ) ||
+    !(t.authorBotId === null || nonEmpty(t.authorBotId))
+  )
+    return null;
+  return {
+    installationId: t.installationId as string,
+    teamId: t.teamId as string,
+    channelId: t.channelId as string,
+    rootTs: t.rootTs as string,
+    messageTs: t.messageTs as string,
+    userId: t.userId as string,
+    authorBotId: t.authorBotId as string | null,
+  };
+}
+
+function asFix(value: unknown): WatchFix | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'object') return undefined;
+  const f = value as Record<string, unknown>;
+  return count(f.pipelineId) &&
+    nonEmpty(f.eventId) &&
+    typeof f.sha === 'string' &&
+    SHA.test(f.sha) &&
+    count(f.startedAtMs)
+    ? {
+        pipelineId: f.pipelineId,
+        eventId: f.eventId,
+        sha: f.sha,
+        startedAtMs: f.startedAtMs,
+      }
+    : undefined;
+}
+
+/** A parsed watch, or null when the file isn't one (the poller ends it). */
+export function parseWatch(slug: string, raw: string): CiWatch | null {
+  let value: Record<string, unknown>;
+  try {
+    value = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== 'object') return null;
+  const assignment = value.assignment as Record<string, unknown> | null | undefined;
+  const thread = asThread(value.thread);
+  const fix = asFix(value.fix);
+  if (
+    value.version !== 1 ||
+    value.slug !== slug ||
+    !nonEmpty(value.host) ||
+    !count(value.projectId) ||
+    !nonEmpty(value.canonicalPath) ||
+    !count(value.mrIid) ||
+    !nonEmpty(value.mrUrl) ||
+    !nonEmpty(value.taskBranch) ||
+    assignment === null ||
+    typeof assignment !== 'object' ||
+    !['teamId', 'channelId', 'instanceId'].every((key) => nonEmpty(assignment[key])) ||
+    typeof value.sha !== 'string' ||
+    !SHA.test(value.sha) ||
+    !Array.isArray(value.published) ||
+    !value.published.every((sha) => typeof sha === 'string' && SHA.test(sha)) ||
+    !count(value.publishedAtMs) ||
+    !count(value.startedAtMs) ||
+    !count(value.attempts) ||
+    thread === null ||
+    fix === undefined
+  )
+    return null;
+  return {
+    version: 1,
+    slug,
+    host: value.host as string,
+    projectId: value.projectId as number,
+    canonicalPath: value.canonicalPath as string,
+    mrIid: value.mrIid as number,
+    mrUrl: value.mrUrl as string,
+    taskBranch: value.taskBranch as string,
+    assignment: {
+      teamId: assignment.teamId as string,
+      channelId: assignment.channelId as string,
+      instanceId: assignment.instanceId as string,
+    },
+    sha: value.sha,
+    published: value.published as string[],
+    publishedAtMs: value.publishedAtMs as number,
+    startedAtMs: value.startedAtMs as number,
+    attempts: value.attempts as number,
+    fix,
+    thread,
+  };
+}
+
+/** The workspace's watches by slug; `watch` is null for a file that isn't one. */
+export function listWatches(
+  storageDir: string,
+  workspaceId: string,
+): Array<{ slug: string; watch: CiWatch | null }> {
+  let names: string[];
+  try {
+    names = fs.readdirSync(watchDir(storageDir, workspaceId));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -'.json'.length))
+    .filter((slug) => SLUG.test(slug) && !slug.startsWith('.'))
+    .sort()
+    .map((slug) => {
+      let raw: string;
+      try {
+        raw = fs.readFileSync(watchFile(storageDir, workspaceId, slug), 'utf8');
+      } catch {
+        return { slug, watch: null };
+      }
+      return { slug, watch: parseWatch(slug, raw) };
+    });
+}
+
+/** The workspaces (IDs) that hold at least one watch file. */
+export function watchedWorkspaces(storageDir: string): string[] {
+  let ids: string[];
+  try {
+    ids = fs.readdirSync(path.join(storageDir, 'workspaces'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return ids
+    .filter((id) => /^[a-f0-9]{32,64}$/.test(id))
+    .filter((id) => {
+      try {
+        return fs.readdirSync(watchDir(storageDir, id)).some((name) => name.endsWith('.json'));
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
+/** Writes the watch atomically (temporary file, fsync, rename, directory fsync). */
+export function writeWatch(storageDir: string, workspaceId: string, watch: CiWatch): void {
+  const file = watchFile(storageDir, workspaceId, watch.slug);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.writing`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(watch));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, file);
+  const dir = fs.openSync(path.dirname(file), 'r');
+  try {
+    fs.fsyncSync(dir);
+  } finally {
+    fs.closeSync(dir);
+  }
+}
+
+export function removeWatch(storageDir: string, workspaceId: string, slug: string): void {
+  fs.rmSync(watchFile(storageDir, workspaceId, slug), { force: true });
+}
+
+/**
+ * The watch after a confirmed publication of `slug`. A fix run's
+ * publication (`fixRun`) continues the watch: the attempts and the fix
+ * stay, so the poller sees the fix published. Any other run's publication
+ * starts a new watch (attempts 0), also over an existing one: a person
+ * asked for this change.
+ */
+export function watchPublication(
+  previous: CiWatch | null,
+  publication: {
+    slug: string;
+    host: string;
+    projectId: number;
+    canonicalPath: string;
+    mrIid: number;
+    mrUrl: string;
+    taskBranch: string;
+    assignment: PublicationAssignment;
+    sha: string;
+    thread: WatchThread;
+    fixRun: boolean;
+    now: number;
+  },
+): CiWatch {
+  const { slug, host, projectId, canonicalPath, mrIid, mrUrl, taskBranch, assignment, sha } =
+    publication;
+  if (!SHA.test(sha)) throw new Error('a watch needs the published commit');
+  const same =
+    previous !== null &&
+    previous.projectId === projectId &&
+    previous.mrIid === mrIid &&
+    previous.host === host;
+  const continued = same && publication.fixRun;
+  return {
+    version: 1,
+    slug,
+    host,
+    projectId,
+    canonicalPath,
+    mrIid,
+    mrUrl,
+    taskBranch,
+    assignment,
+    sha,
+    published: [...(same ? previous.published : []), sha]
+      .filter((value, index, all) => all.lastIndexOf(value) === index)
+      .slice(-MAX_PUBLISHED),
+    publishedAtMs: publication.now,
+    startedAtMs: continued ? previous.startedAtMs : publication.now,
+    attempts: continued ? previous.attempts : 0,
+    fix: continued ? previous.fix : null,
+    // A fix run is admitted for the requester who asked for the change.
+    thread: continued ? previous.thread : publication.thread,
+  };
+}

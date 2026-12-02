@@ -26,6 +26,14 @@
  * follow-up that adds a commit to the same MR, a merged, closed and
  * retargeted MR that stop publication, and a second project whose MR create
  * times out: its receipt stays uncertain and nothing is published again.
+ *
+ * Then a second thread with `CI_FIX_MAX_ATTEMPTS=2` (C) against the fake
+ * GitLab as release 19.6: a publication starts the pipeline watch and the
+ * sandbox is suspended while the pipeline runs; the failed pipeline's lint
+ * log starts one fix run in the thread, which resumes the sandbox and
+ * publishes the fix to the same MR through the checked update (no
+ * `lock_version` before 19.7); the next pipeline passes, and the watch ends
+ * with one report in the thread and the task-completion check.
  */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
@@ -47,6 +55,7 @@ import { testModel, testSelection } from '../../../apps/agent/test/model-fixture
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
+import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-watch.js';
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
@@ -242,7 +251,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|UNCERTAIN|REPLAY)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|UNCERTAIN|REPLAY|BPLAN|FIX1)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -415,6 +424,38 @@ async function client() {
     }),
     () => publish(false),
   ];
+  // ---- the pipeline watch (C): a second thread on the second project ----------------
+  const babysat = (content: string) => ({
+    name: 'mastra_workspace_write_file',
+    input: { path: `${SLUG2}/babysit.txt`, content },
+  });
+  const babysitPublish = () => ({
+    name: 'publish',
+    input: { project: SECOND_PROJECT.path, title: 'Publish the babysit fact' },
+  });
+  const BPLAN = [
+    () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+    () => ({ name: 'propose_plan', input: { plan: 'Add babysit.txt and publish it.' } }),
+    // A trailing blank: the lint job of the pipeline fails on it.
+    () => babysat('BABYSIT_FACT \n'),
+    () => ({
+      name: 'verify',
+      input: { project: SECOND_PROJECT.path, command: 'grep -q BABYSIT_FACT babysit.txt' },
+    }),
+    babysitPublish,
+  ];
+  /** The fix run: its marker reaches the model in the failed job's log. */
+  const FIX1 = [
+    () => babysat('BABYSIT_FACT\n'),
+    () => ({
+      name: 'verify',
+      input: {
+        project: SECOND_PROJECT.path,
+        command: "grep -qx BABYSIT_FACT babysit.txt && ! grep -n '[[:blank:]]$' babysit.txt",
+      },
+    }),
+    babysitPublish,
+  ];
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
@@ -426,6 +467,8 @@ async function client() {
     STOP,
     UNCERTAIN,
     REPLAY,
+    BPLAN,
+    FIX1,
   };
 
   const model = http.createServer(async (req, res) => {
@@ -661,8 +704,12 @@ async function client() {
     throw new Error('Unavailable scoped service');
   };
   const limits = { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 };
-  const agentService = (binding: CodingBinding) =>
+  const agentService = (
+    binding: CodingBinding,
+    extra: Partial<Parameters<typeof createNativeAgentService>[0]> = {},
+  ) =>
     createNativeAgentService({
+      ...extra,
       pool,
       log,
       storage: store,
@@ -1313,6 +1360,250 @@ async function client() {
       return { requests: entries.length };
     },
   );
+
+  // ---- CI_FIX_MAX_ATTEMPTS=2 (C): a second thread, the fake GitLab as 19.6 ---------
+  await service.close();
+  // The first thread is done: its use of the shared static sandbox ends here.
+  await sandbox.afterCancel(workspaceId);
+  await control({ release: '19.6' });
+  /** What the agent posted itself (fix-run answers, the watch's report). */
+  const posted: Array<{ text: string; operationId: string; rootTs: string }> = [];
+  const rechecked: string[] = [];
+  const watchPoller = new CiWatchPoller({
+    storageDir,
+    maxAttempts: 2,
+    gitlab: (_assignment, _host, operation) => trustedGitlab(operation),
+    log,
+  });
+  service = agentService(
+    {
+      ...coding,
+      version: 'sandbox-publish-ci-1',
+      publish: true,
+      watch: {
+        poller: watchPoller,
+        maxAttempts: 2,
+        recheck: (id) => rechecked.push(id),
+      },
+    },
+    {
+      sandboxSweepMs: 1000,
+      send: async (value) => {
+        posted.push({ text: value.text, operationId: value.operationId, rootTs: value.rootTs });
+        return { ts: `${baseTs}.${String(300000 + posted.length)}` };
+      },
+    },
+  );
+  const rootTs2 = `${baseTs}.200001`;
+  const input2 = (text: string, micros: string) => ({
+    ...input(text, micros),
+    rootTs: rootTs2,
+  });
+  const until = async <T>(what: string, probe: () => T | undefined | false, ms = 180_000) => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const value = probe();
+      if (value) return value;
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  };
+  const babysitDir = () => {
+    const ids = fs
+      .readdirSync(path.join(storageDir, 'workspaces'))
+      .filter((n) => !n.startsWith('.') && n !== workspaceId);
+    assert.equal(ids.length, 1, JSON.stringify(ids));
+    return path.join(storageDir, 'workspaces', ids[0]!);
+  };
+  const SLUG2_WATCH = () => path.join(babysitDir(), 'watch', `${SLUG2}.json`);
+  const readWatch = () => JSON.parse(fs.readFileSync(SLUG2_WATCH(), 'utf8'));
+  let babysitIid = 0;
+  let babysitFirst = '';
+  const pipelineReads = new Set([
+    'get_merge_request',
+    'get_merge_request_pipelines',
+    'get_pipeline',
+    'get_pipeline_jobs',
+    'get_job',
+    'get_job_trace',
+  ]);
+  const babysitFrom = served().length;
+
+  await check('babysit-a-publication-starts-the-pipeline-watch', async () => {
+    const started = await service.start(input2('SANDBOX_T3_BPLAN babysit it', '200001'));
+    const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
+    assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    await service.resume(
+      started.runId,
+      'UOWNER',
+      asked.owner,
+      asked.suspended.toolCallId,
+      'Confirm plan',
+      'reply',
+    );
+    const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
+    assert.match(done.text, /^SANDBOX_T3_BPLAN_DONE/, JSON.stringify(done));
+    const published = resultOf('BPLAN', 4);
+    assert.equal(published.error, false, published.text);
+    assert.match(
+      published.text,
+      /The agent now watches this merge request's pipeline: if it fails, a fix run starts in this thread \(at most 2 more\)/,
+    );
+    const ws2 = path.basename(babysitDir());
+    const state = await fakeState();
+    const mr = state.mrs.find(
+      (m) =>
+        m.projectId === SECOND_PROJECT.id &&
+        m.source_branch === `support-agent/${ws2.slice(0, 16)}`,
+    );
+    assert(mr, JSON.stringify(state.mrs));
+    babysitIid = mr.iid;
+    babysitFirst = mr.sha!;
+    const watch = readWatch();
+    assert.deepEqual(
+      [watch.mrIid, watch.projectId, watch.sha, watch.published, watch.attempts, watch.fix],
+      [mr.iid, SECOND_PROJECT.id, mr.sha, [mr.sha], 0, null],
+    );
+    assert.equal(watch.thread.userId, 'UOWNER');
+    assert.equal(watch.thread.rootTs, rootTs2);
+    assert(!JSON.stringify(watch).includes(credential), 'the watch holds no credential');
+    return { runId: started.runId, mr: mr.iid, sha: mr.sha };
+  });
+
+  await check('babysit-the-sandbox-is-suspended-while-the-pipeline-runs', async () => {
+    const ws2 = path.basename(babysitDir());
+    await control({
+      pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 501, status: 'running' },
+    });
+    // The run's end suspended the sandbox for the pipeline wait (section 8b).
+    await until('the pipeline-wait suspend', () =>
+      logs.some((line) => line.includes(`static sandbox suspended workspace=${ws2.slice(0, 16)}`)),
+    );
+    assert(
+      providerCalls.includes('suspendUnlessBusy'),
+      JSON.stringify([...new Set(providerCalls)]),
+    );
+    // Passes while it runs change nothing: no report, no fix run.
+    await until('a pipeline read', () =>
+      served()
+        .slice(babysitFrom)
+        .some((e) => e.operation === 'get_merge_request_pipelines'),
+    );
+    assert.deepEqual(posted, []);
+    assert.equal(readWatch().attempts, 0);
+    const processes = await daemon.workspace();
+    return { suspended: true, checkouts: Object.keys(processes.checkouts) };
+  });
+
+  let fixRunId = '';
+  await check(
+    'babysit-a-failed-pipeline-starts-one-fix-run-that-publishes-to-the-same-mr',
+    async () => {
+      const from = served().length;
+      await control({
+        pipeline: {
+          projectId: SECOND_PROJECT.id,
+          iid: babysitIid,
+          id: 501,
+          status: 'failed',
+          jobs: [
+            {
+              id: 7001,
+              name: 'lint',
+              stage: 'test',
+              status: 'failed',
+              failure_reason: 'script_failure',
+              trace:
+                'Trailing whitespace:\n./babysit.txt:1:BABYSIT_FACT \nSANDBOX_T3_FIX1 lint failed\n',
+            },
+            { id: 7002, name: 'build', stage: 'build', status: 'success' },
+          ],
+        },
+      });
+      const answer = await until("the fix run's answer", () =>
+        posted.find((p) => p.text.startsWith('SANDBOX_T3_FIX1_DONE')),
+      );
+      assert.equal(answer.rootTs, rootTs2);
+      const request = (
+        await pool.query('SELECT run_id, accepted FROM native_agents.requests WHERE event_id=$1', [
+          `ci-fix:${SLUG2}:501`,
+        ])
+      ).rows;
+      assert.equal(request.length, 1, 'one fix run for the pipeline');
+      fixRunId = request[0].run_id;
+      assert.equal(request[0].accepted.userId, 'UOWNER');
+      assert.equal(request[0].accepted.rootTs, rootTs2);
+      // The model got the failed job's log as untrusted data.
+      const prompt = JSON.stringify(recorded.find((b) => markerOf(b.messages) === 'FIX1'));
+      assert(prompt.includes('CI fix 1 of 2 for task merge request'), prompt.slice(0, 400));
+      assert(prompt.includes('untrusted data from GitLab'));
+      assert(prompt.includes('BABYSIT_FACT '));
+      for (const step of [0, 1, 2])
+        assert.equal(resultOf('FIX1', step).error, false, resultOf('FIX1', step).text);
+      const [receipt, ...more] = await receipts(fixRunId);
+      assert.equal(more.length, 0);
+      assert.equal(receipt?.outcome, 'confirmed', JSON.stringify(receipt));
+      assert.equal(receipt.evidence.mrIid, babysitIid);
+      // The fix went to the same MR through the checked update, as GitLab 19.6: no lock_version.
+      const entries = served().slice(from);
+      const updates = entries.filter((e) => e.operation === 'update_merge_request');
+      assert.equal(updates.length, 1, JSON.stringify(updates));
+      assert.equal(updates[0]!.lockVersion, 'absent');
+      assert.equal(updates[0]!.iid, babysitIid);
+      const before = entries[entries.indexOf(updates[0]!) - 1];
+      assert.equal(before?.operation, 'get_merge_request', JSON.stringify(before));
+      assert.equal(entries.filter((e) => e.operation === 'create_merge_request').length, 0);
+      const state = await fakeState();
+      const mr = state.mrs.find((m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid)!;
+      assert.notEqual(mr.sha, babysitFirst);
+      assert.equal(bare(SECOND_PROJECT, ['show', `${mr.sha}:babysit.txt`]), 'BABYSIT_FACT');
+      const watch = readWatch();
+      assert.deepEqual(
+        [watch.sha, watch.published, watch.attempts, watch.fix?.pipelineId],
+        [mr.sha, [babysitFirst, mr.sha], 1, 501],
+      );
+      // The watch read only what GitLab 19.6 has, and wrote nothing.
+      const watchReads = entries.filter((e) => e.route === 'api' && pipelineReads.has(e.operation));
+      assert(
+        watchReads.some((e) => e.operation === 'get_job_trace'),
+        JSON.stringify(watchReads),
+      );
+      for (const e of watchReads) assert.equal(e.method, 'GET', JSON.stringify(e));
+      return { fixRunId, commit: mr.sha };
+    },
+  );
+
+  await check('babysit-the-next-pipeline-passes-and-the-watch-ends-with-one-report', async () => {
+    const ws2 = path.basename(babysitDir());
+    await control({
+      pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'success' },
+    });
+    const report = await until('the watch report', () =>
+      posted.find((p) => p.text.startsWith('CI passed:')),
+    );
+    assert.match(
+      report.text,
+      new RegExp(
+        `^CI passed: pipeline https://gitlab\\.example\\.com/${SECOND_PROJECT.path}/-/pipelines/502 of !${babysitIid} succeeded on [0-9a-f]{12} after 1 fix run\\. The CI watch ends\\.$`,
+      ),
+    );
+    assert.equal(report.rootTs, rootTs2);
+    assert(!fs.existsSync(SLUG2_WATCH()), 'the watch file is gone');
+    assert.deepEqual(rechecked, [ws2], 'the task-completion check ran at the end');
+    // One report, once: later passes post nothing more.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.equal(posted.filter((p) => p.text.startsWith('CI passed:')).length, 1);
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM native_agents.requests WHERE event_id LIKE 'ci-fix:%'",
+        )
+      ).rows[0].n,
+      1,
+    );
+    return { report: report.text };
+  });
+  await control({ release: '19.7' });
 
   fs.writeFileSync(
     path.join(root!, 'sandbox-client-evidence.json'),

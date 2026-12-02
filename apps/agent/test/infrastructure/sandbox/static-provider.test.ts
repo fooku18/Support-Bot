@@ -95,6 +95,23 @@ describe('static provider lifecycle', () => {
     expect((await f.provider.acquire(WS1)).resumed).toBe(true);
   });
 
+  it('the pipeline wait suspends the shared sandbox only while no other workspace used it (C)', async () => {
+    const f = await fixture();
+    await f.provider.acquire(WS1);
+    expect(await f.provider.suspendUnlessBusy(WS1, () => true)).toBe(false);
+    await f.provider.acquire(WS2);
+    // Another thread's work is never stopped.
+    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(false);
+    expect((await f.client.processStatus(f.processId)).running).toBe(true);
+    await f.provider.suspend(WS2);
+    await f.provider.acquire(WS1);
+    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(true);
+    expect(f.logs.at(-1)).toBe(
+      `static sandbox suspended workspace=${WS1.slice(0, 16)} processes=0 containers=0`,
+    );
+    expect((await f.provider.acquire(WS1)).resumed).toBe(true);
+  });
+
   it('reset (and close) empties the sandbox: processes, containers, volumes, networks, checkouts', async () => {
     const f = await fixture();
     await f.provider.acquire(WS1);

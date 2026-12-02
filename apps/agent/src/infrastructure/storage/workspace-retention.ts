@@ -8,6 +8,7 @@
  * (`publication/*.json`) or a pipeline watch (`watch/*.json`). Those records
  * come with later coding steps; explore writes none of them, but retention
  * must never delete one. The markers are files, so they hold across restarts.
+ * A watched workspace's sandbox isn't closed either: the next fix run needs it.
  * In sandbox mode retention closes a workspace's sandbox through the provider
  * first (handover section 7, A4 row): the workspace is deleted only after the
  * pod and the claim are gone; without a provider it is kept.
@@ -59,6 +60,10 @@ function jsonFiles(dir: string): string[] | null {
 function keepReason(dir: string): string | null {
   // Only a record known to be absent lets a workspace go: any other read
   // error keeps it (an I/O error must never pass for an empty directory).
+  // A pipeline watch first: its sandbox is not closed either (phase C).
+  const watches = jsonFiles(path.join(dir, 'watch'));
+  if (watches === null) return 'unreadable';
+  if (watches.length > 0) return 'watch';
   const sandbox = path.join(dir, 'sandbox.json');
   try {
     const record = JSON.parse(fs.readFileSync(sandbox, 'utf8')) as {
@@ -84,9 +89,6 @@ function keepReason(dir: string): string | null {
       return 'publication';
     }
   }
-  const watches = jsonFiles(path.join(dir, 'watch'));
-  if (watches === null) return 'unreadable';
-  if (watches.length > 0) return 'watch';
   return null;
 }
 

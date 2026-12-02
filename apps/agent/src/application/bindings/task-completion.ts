@@ -1,7 +1,8 @@
 /**
  * The task-completion sweep (handover section 8b, decision 73): a
  * workspace's sandbox is closed once **all** of its task merge requests are
- * merged or closed and no run (phase C: and no watch) is active.
+ * merged or closed and no run is active and no pipeline watch (phase C) is
+ * left.
  *
  * - Which workspaces: those whose sandbox is hot or suspended (the
  *   provider's records) and that hold a publication intent
@@ -19,7 +20,8 @@
  *   `TASK_CHECK_INTERVAL_MS` and at most `TASK_CHECKS_PER_PASS` workspaces
  *   per pass. A done verdict is kept until the interval passes or the
  *   intents change, so a busy workspace is closed on a later pass without a
- *   second read.
+ *   second read. The end of a pipeline watch (`recheck`) drops the
+ *   workspace's verdict, so the same pass reads it first.
  * - The close: the provider's try-lock close, which checks again under
  *   the lock that no run is active and that the intents are still the ones
  *   the verdict read (a run that published another project, or published
@@ -109,9 +111,13 @@ export class TaskCompletionSweep {
    * the workspace. Never throws: a workspace that fails is logged and
    * skipped.
    */
-  async pass(provider: SandboxProvider, active: (workspaceId: string) => boolean): Promise<void> {
-    // Phase C (babysit) adds "or a CI watch is active" to this check.
-    const busy = (workspaceId: string) => active(workspaceId);
+  async pass(
+    provider: SandboxProvider,
+    active: (workspaceId: string) => boolean,
+    watched: (workspaceId: string) => boolean = () => false,
+  ): Promise<void> {
+    // A run or a pipeline watch keeps the sandbox; both are checked again under the lock.
+    const busy = (workspaceId: string) => active(workspaceId) || watched(workspaceId);
     let open: string[];
     try {
       open = provider.openWorkspaces();
@@ -168,6 +174,15 @@ export class TaskCompletionSweep {
         this.options.log.warn(`task completion failed workspace=${ws16} reason=${message(error)}`);
       }
     }
+  }
+
+  /**
+   * Section 8b: at the end of a pipeline watch the task-completion check
+   * runs for its workspace. The verdict goes, so the next pass (the same
+   * one, right after the watch's) reads the workspace first.
+   */
+  recheck(workspaceId: string): void {
+    this.verdicts.delete(workspaceId);
   }
 
   /** The first task MR that keeps the sandbox, as a reason; null when all are done. */

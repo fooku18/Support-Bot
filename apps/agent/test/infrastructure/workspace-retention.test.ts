@@ -157,6 +157,29 @@ describe('with a sandbox provider (sandbox mode)', () => {
     expect(order).toEqual(['close true exists=true', 'after exists=false']);
   });
 
+  it('keeps a watched workspace without closing its sandbox: the next fix run needs it (C)', async () => {
+    const dir = workspace(1, 30, (root) => {
+      sandbox(root, { state: 'suspended' });
+      json(path.join(root, 'watch', 'group__app.json'), {});
+    });
+    const closes: string[] = [];
+    const removed = await sweepWorkspaces({
+      storageDir: store,
+      ttlDays: 7,
+      active: () => false,
+      log,
+      now: NOW,
+      closeSandbox: async (workspaceId) => {
+        closes.push(workspaceId);
+        return true;
+      },
+    });
+    expect(removed).toEqual([]);
+    expect(closes).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(lines).toEqual([`workspace kept id=${id(1).slice(0, 16)} reason=watch`]);
+  });
+
   it('keeps the workspace while the close is busy or unfinished', async () => {
     for (const outcome of ['busy', 'unfinished'] as const) {
       const dir = workspace(1, 30, (root) => sandbox(root, { state: 'suspended' }));

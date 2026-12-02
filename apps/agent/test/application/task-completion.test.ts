@@ -262,6 +262,50 @@ describe('the task-completion sweep', () => {
     expect(onlyReads()).toBe(true);
   });
 
+  it('keeps a workspace with a pipeline watch, also under the close lock, and recheck reads it at once (C)', async () => {
+    const p = provider(1);
+    publish(1, 11, 1);
+    mrs.set('11!1', 'merged');
+    const s = sweep();
+    let watched = true;
+    await s.pass(p, idle, () => watched);
+    expect(calls).toEqual([]);
+    expect(p.states.get(ws(1))).toBe('hot');
+    // The watch ends while GitLab is read: the close re-checks it under the lock.
+    watched = false;
+    const racing = sweep();
+    const close = p.closeUnlessBusy.bind(p);
+    p.closeUnlessBusy = (id, reason, busy) => {
+      watched = true;
+      return close(id, reason, busy);
+    };
+    await racing.pass(p, idle, () => watched);
+    expect(p.states.get(ws(1))).toBe('hot');
+    p.closeUnlessBusy = close;
+    // Once the watch is gone, the kept verdict closes it without a second read.
+    watched = false;
+    calls.length = 0;
+    await racing.pass(p, idle, () => watched);
+    expect(calls).toEqual([]);
+    expect(p.states.get(ws(1))).toBe('closed');
+  });
+
+  it("reads a workspace again at once after its watch's end (recheck), within the interval (C)", async () => {
+    const p = provider(1);
+    publish(1, 11, 1);
+    const s = sweep();
+    await s.pass(p, idle);
+    expect(calls).toHaveLength(1);
+    mrs.set('11!1', 'merged');
+    await s.pass(p, idle);
+    expect(calls).toHaveLength(1);
+    expect(p.states.get(ws(1))).toBe('hot');
+    s.recheck(ws(1));
+    await s.pass(p, idle);
+    expect(calls).toHaveLength(2);
+    expect(p.states.get(ws(1))).toBe('closed');
+  });
+
   it('keeps a publication without a recorded task MR without reading GitLab', async () => {
     const p = provider(1);
     publish(1, 11, null, { state: 'mr_outcome_uncertain' });

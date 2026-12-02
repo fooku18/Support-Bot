@@ -267,6 +267,38 @@ export class KubernetesPodsProvider implements SandboxProvider {
     }
   }
 
+  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
+    const release = this.locks.tryLock(workspaceId);
+    if (!release) return false;
+    let releaseSlot: (() => void) | null = null;
+    try {
+      if (busy()) return false;
+      const record = this.options.records.read(workspaceId);
+      if (record === null || record.owner !== this.options.owner) return true;
+      if (record.state !== 'hot' || record.intent !== null) return record.state !== 'hot';
+      releaseSlot = await this.makeParkedRoom(workspaceId, 0);
+      if (!releaseSlot) {
+        this.options.log.info(
+          `sandbox pipeline-wait suspend deferred workspace=${workspace16(workspaceId)}: the parked limit is reached`,
+        );
+        return false;
+      }
+      await this.suspendLocked(workspaceId);
+      this.options.log.info(
+        `sandbox suspended workspace=${workspace16(workspaceId)} reason=pipeline-wait`,
+      );
+      return true;
+    } catch (error) {
+      this.options.log.warn(
+        `sandbox pipeline-wait suspend failed workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
+      );
+      return false;
+    } finally {
+      release();
+      releaseSlot?.();
+    }
+  }
+
   openWorkspaces(): string[] {
     return this.options.records
       .list()

@@ -215,6 +215,12 @@ export interface SandboxToolsContext extends CodingContext {
    * `publish` tool is registered (always, whatever the plan's state).
    */
   publication?: PublicationGate;
+  /**
+   * `CI_FIX_MAX_ATTEMPTS` above 0: called after a confirmed publication of
+   * the checkout `slug`; starts or continues its pipeline watch and returns
+   * a line for the tool result (null: no watch).
+   */
+  published?(slug: string): string | null;
 }
 
 export interface SandboxBinding {
@@ -895,9 +901,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw errorWithNotices(notices, error);
         }
         await context.authorize();
+        let watching: string | null = null;
+        try {
+          watching = context.published?.(record.slug) ?? null;
+        } catch (error) {
+          // The publication stands; only its pipeline goes unwatched.
+          context.log.warn(
+            `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+          );
+        }
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
-          publishedText(published),
+          [publishedText(published), watching].filter(Boolean).join(' '),
         );
       },
     });

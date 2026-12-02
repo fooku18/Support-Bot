@@ -42,7 +42,10 @@ import type {
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
 import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
-import { createNativeAgentDelivery } from './agent-delivery.js';
+import { createNativeAgentDelivery, noticeOperationId } from './agent-delivery.js';
+import type { CiWatch } from '../domain/publication/ci-watch.js';
+import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
+import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
 import { publicationLine } from '../domain/delivery/long-answer.js';
 
@@ -57,6 +60,13 @@ type RunInput =
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 /** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
+/** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
+const FIX_BUSY = new Set([
+  'task_busy',
+  'native_capacity',
+  'native_agent_closing',
+  'thread_requires_explicit_control',
+]);
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
@@ -95,16 +105,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     : undefined;
   retention?.unref();
   // Sandbox mode: idle TTL, park TTL, parked limit and stale intents; with
-  // publication, then the task-completion sweep.
+  // publication, the pipeline watch (phase C) and then the task-completion sweep.
   const sandboxRuntime = options.coding?.sandbox;
   const completeTasks = options.coding?.completeTasks?.bind(options.coding);
+  const ciWatch = options.coding?.watch;
+  /** Runs this process admitted as fix runs: their publication continues the watch. */
+  const fixRuns = new Set<string>();
+  const afterSweep =
+    ciWatch || completeTasks
+      ? async (provider: SandboxProvider) => {
+          if (ciWatch) await ciWatch.poller.pass(watchHooks());
+          await completeTasks?.(provider, (id) => running.has(id));
+        }
+      : undefined;
   const sandboxSweep = sandboxRuntime
     ? setInterval(
-        () =>
-          void sandboxRuntime.pass(
-            completeTasks && ((provider) => completeTasks(provider, (id) => running.has(id))),
-          ),
-        SANDBOX_SWEEP_INTERVAL_MS,
+        () => void sandboxRuntime.pass(afterSweep),
+        options.sandboxSweepMs ?? SANDBOX_SWEEP_INTERVAL_MS,
       )
     : undefined;
   sandboxSweep?.unref();
@@ -288,6 +305,26 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
             ...(options.coding?.publish
               ? { publication: publicationGate(r, () => guard('gitlab')) }
+              : {}),
+            // CI_FIX_MAX_ATTEMPTS above 0: a confirmed publication starts the pipeline watch.
+            ...(ciWatch
+              ? {
+                  published: (slug: string) =>
+                    ciWatch.poller.published(
+                      digest(r.task_key),
+                      slug,
+                      {
+                        installationId: r.accepted.installationId,
+                        teamId: r.accepted.teamId,
+                        channelId: r.accepted.channelId,
+                        rootTs: r.accepted.rootTs,
+                        messageTs: r.accepted.messageTs,
+                        userId: r.accepted.userId,
+                        authorBotId: r.accepted.authorBotId ?? null,
+                      },
+                      fixRuns.has(r.run_id),
+                    ),
+                }
               : {}),
           });
           coding = { tools: binding.tools };
@@ -610,12 +647,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
-        execute(r, input, handle, done).finally(() => {
+        execute(r, input, handle, done).finally(async () => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
+          fixRuns.delete(r.run_id);
           const left = (running.get(workspaceId) ?? 1) - 1;
           if (left > 0) running.set(workspaceId, left);
           else running.delete(workspaceId);
-          return unlock(lock, r.task_key);
+          await unlock(lock, r.task_key);
+          // Section 8b: the sandbox is suspended while the published pipeline runs.
+          if (ciWatch && sandboxRuntime && ciWatch.poller.watched(workspaceId))
+            void track(
+              sandboxRuntime.suspendForPipeline(workspaceId, () => running.has(workspaceId)),
+            );
         }),
       );
       handle.completion = completion;
@@ -693,6 +736,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     expectedOwner?: string,
     anyParticipant = false,
     newThread = false,
+    /** Phase C: a fix run the pipeline watch admits in an existing thread. */
+    fix = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -764,6 +809,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let inserted;
     try {
       await tx.query('BEGIN');
+      if (fix) {
+        // A fix run continues an existing thread and never abandons a posted question.
+        const current = (
+          await tx.query<IdentityRow>(
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+            [r.task_key],
+          )
+        ).rows[0];
+        if (!current) fail('thread_owner_required');
+        if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
+      }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
         // An ordinary reply cannot hijack another requester or abandon a
@@ -797,6 +853,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('COMMIT');
       if (!inserted.rowCount) return duplicate((await previous())!);
       handedOff = true;
+      if (fix) fixRuns.add(r.run_id);
       if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
       return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
@@ -806,6 +863,112 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } finally {
       if (!handedOff) await unlock(tx, r.task_key);
     }
+  }
+  /**
+   * Phase C: admits a fix run in the watch's thread as the requester of the
+   * run that published, under that requester's current authority, and
+   * presents its answer through the adapter's delivery. The event ID names
+   * the failed pipeline, so a second admission is a duplicate.
+   */
+  async function startFix(
+    workspaceId: string,
+    watch: CiWatch,
+    prompt: string,
+  ): Promise<FixAdmission> {
+    const send = options.send;
+    if (!watch.fix) return { outcome: 'refused', reason: 'no fix is recorded' };
+    if (!send) return { outcome: 'refused', reason: 'the agent has no delivery to the thread' };
+    const accepted: NativeAgentInput = {
+      installationId: watch.thread.installationId,
+      teamId: watch.thread.teamId,
+      channelId: watch.thread.channelId,
+      rootTs: watch.thread.rootTs,
+      eventId: watch.fix.eventId,
+      messageTs: watch.thread.messageTs,
+      userId: watch.thread.userId,
+      authorBotId: watch.thread.authorBotId,
+      text: prompt,
+      canonicalText: prompt,
+    };
+    if (digest(buildTaskKey(accepted)) !== workspaceId)
+      return { outcome: 'refused', reason: 'the watch names another thread' };
+    let started: { runId: string; owner: string };
+    try {
+      started = await accept(() => start(accepted, undefined, false, false, true));
+    } catch (error) {
+      if (error instanceof CoordinatorError)
+        return FIX_BUSY.has(error.code)
+          ? { outcome: 'busy', reason: error.code }
+          : { outcome: 'refused', reason: error.code };
+      throw error;
+    }
+    void delivery
+      .present(started.runId, watch.thread.userId, started.owner, send)
+      .catch((error: unknown) =>
+        options.log.warn(
+          `native fix run presentation refused run_id=${started.runId} reason=${reason(error)}`,
+        ),
+      );
+    return { outcome: 'started' };
+  }
+  /**
+   * Phase C: a pipeline watch's end in its thread, once per `key` (an action
+   * on the thread's current request, as the other notices) and never
+   * retried; current recipient authority is checked first.
+   */
+  async function watchReport(watch: CiWatch, key: string, text: string) {
+    const send = options.send;
+    if (!send) return;
+    const taskKey = buildTaskKey(watch.thread);
+    const r = (
+      await options.pool.query<IdentityRow>(
+        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+        [taskKey],
+      )
+    ).rows[0];
+    if (!r) return;
+    await authorize(r, 'task.read');
+    const action = `notice:ci-watch:${digest(key)}`;
+    const admitted = await options.pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+      [r.run_id, action, r.accepted.userId, digest(text)],
+    );
+    if (!admitted.rowCount) return;
+    try {
+      const sent = await send({
+        operationId: noticeOperationId(r.run_id, action),
+        taskKey,
+        channel: r.accepted.channelId,
+        rootTs: r.accepted.rootTs,
+        requesterUserId: r.accepted.userId,
+        text,
+      });
+      if (sent.ts) await admit(r, `ack:${action}`);
+      else options.log.warn(`native notice unconfirmed run_id=${r.run_id} notice=ci-watch`);
+    } catch (error) {
+      options.log.warn(
+        `native notice unconfirmed run_id=${r.run_id} notice=ci-watch reason=${reason(error)}`,
+      );
+    }
+  }
+  /** The pipeline watch's view of this service (phase C). */
+  function watchHooks(): CiWatchHooks {
+    return {
+      busy: (workspaceId) => running.has(workspaceId),
+      admitted: async (watch, eventId) =>
+        !!(
+          await options.pool.query(
+            'SELECT 1 FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+            [buildTaskKey(watch.thread), eventId],
+          )
+        ).rowCount,
+      admitFix: startFix,
+      report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
+      suspend: async (workspaceId) => {
+        await sandboxRuntime?.suspendForPipeline(workspaceId, () => running.has(workspaceId));
+      },
+      ended: (workspaceId) => ciWatch?.recheck(workspaceId),
+    };
   }
   async function resume(
     runId: string,

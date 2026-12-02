@@ -160,6 +160,19 @@ export class StaticSandboxProvider implements SandboxProvider {
     return true;
   }
 
+  /**
+   * Phase C's pipeline wait: the shared sandbox is suspended (processes and
+   * containers stopped) only while no other workspace has used it since its
+   * last suspend, so another thread's work is never stopped. Otherwise it
+   * stays as it is (a static sandbox has no idle sweep).
+   */
+  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
+    if (busy() || [...this.holders].some((holder) => holder !== workspaceId)) return false;
+    if (!this.holders.has(workspaceId)) return true;
+    await this.suspend(workspaceId);
+    return true;
+  }
+
   /** No workspace holds a sandbox of its own. */
   openWorkspaces(): string[] {
     return [];
