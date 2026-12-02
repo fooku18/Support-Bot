@@ -3,7 +3,11 @@ import { timingSafeEqual } from 'node:crypto';
 import { InstallationRegistry, sameInstallation, type Installation } from './installations.js';
 import { safeErrorSummary } from './slackerrors.js';
 import { createStageLogger } from './logger.js';
-import { configureOutbound, createOutboundDispatcher } from './outbound.js';
+import {
+  configureOutbound,
+  createOutboundDispatcher,
+  createServiceDispatcher,
+} from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
 import { decideMention, type MentionEvent } from './intake.js';
 import {
@@ -141,6 +145,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   const decideNewThread = createNewThreadDecider(env);
   configureOutbound(env.EGRESS_PROXY_URL);
   const dispatcher = createOutboundDispatcher(env.EGRESS_PROXY_URL);
+  const serviceDispatcher = createServiceDispatcher();
   const installations = new InstallationRegistry({
     adminUrl: privateUrl(required(env, 'ADMIN_URL')),
     adminToken: required(env, 'ADMIN_INTERNAL_TOKEN'),
@@ -173,11 +178,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   }
   const transport = async (path: string, body?: unknown) => {
     const response = await fetch(`${baseUrl}${path}`, {
+      dispatcher: serviceDispatcher,
       method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(path === '/agents/present' ? 900000 : 180000),
+      signal: AbortSignal.timeout(path === '/agents/present' ? 3_900_000 : 180000),
     });
     if (!response.ok) {
       if (response.status === 409) {
@@ -464,6 +470,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       installations.stop();
       await installations.settled();
       await dispatcher?.close();
+      await serviceDispatcher.close();
     })());
   try {
     await installations.syncOnce();
