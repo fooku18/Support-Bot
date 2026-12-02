@@ -507,6 +507,7 @@ it('documents the pinned public inspection projections without inference', async
     contextTokens: 1000,
     outputTokens: 100,
     maxSteps: 1,
+    timeoutMs: 600000,
   });
   try {
     const publicRun = await runtime.agent

@@ -72,6 +72,7 @@ it('caps output per model step, so the text of several steps may exceed the step
     contextTokens: 100000,
     outputTokens: 64,
     maxSteps: 3,
+    timeoutMs: 600000,
   });
   const out = await runNativeSegment(
     await runtime.agent.stream('Question', { closeOnSuspend: true }),

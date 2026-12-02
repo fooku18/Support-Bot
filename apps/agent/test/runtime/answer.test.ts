@@ -84,6 +84,7 @@ describe('answer@2 native durable execution', () => {
       contextTokens,
       outputTokens: 64,
       maxSteps: 2,
+      timeoutMs: 600000,
     });
     return {
       ...runtime,
@@ -217,6 +218,7 @@ describe('answer@2 native durable execution', () => {
       contextTokens: 128,
       outputTokens: 64,
       maxSteps: 2,
+      timeoutMs: 600000,
     };
     expect(() =>
       createNativeRuntime({

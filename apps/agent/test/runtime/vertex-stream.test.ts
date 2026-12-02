@@ -110,6 +110,7 @@ it.each([
       contextTokens: 8000,
       outputTokens: 128,
       maxSteps: 2,
+      timeoutMs: 600000,
     });
     try {
       const receipt = { file: { mime: 'image/png' } } as NativeInputReceipt;

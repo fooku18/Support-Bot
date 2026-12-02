@@ -60,6 +60,7 @@ export async function nativeTelemetryScenario(storage: MastraCompositeStore) {
     contextTokens: 2000,
     outputTokens: 64,
     maxSteps: 2,
+    timeoutMs: 600000,
   });
   try {
     const out = await runNativeSegment(

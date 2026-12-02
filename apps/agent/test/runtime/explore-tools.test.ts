@@ -276,6 +276,7 @@ it('gives the agent the explore tools and workspace only with a coding binding',
     contextTokens: 200_000,
     outputTokens: 64,
     maxSteps: 3,
+    timeoutMs: 600000,
   };
   const names = async (runtime: ReturnType<typeof createNativeRuntime>) => {
     const agent = runtime.mastra.getAgentById('coding');

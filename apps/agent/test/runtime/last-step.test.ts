@@ -77,6 +77,7 @@ it('answers without tools on the last step instead of ending on a tool call', as
     contextTokens: 100_000,
     outputTokens: 64,
     maxSteps: 3,
+    timeoutMs: 600000,
   });
   try {
     const out = await runNativeSegment(
@@ -117,6 +118,7 @@ it('delivers the final step text without the narration of earlier tool steps', a
     contextTokens: 100_000,
     outputTokens: 64,
     maxSteps: 4,
+    timeoutMs: 600000,
   });
   try {
     const out = await runNativeSegment(
@@ -146,6 +148,7 @@ it('tells the model which assigned tools are unavailable in this run', async () 
     contextTokens: 100_000,
     outputTokens: 64,
     maxSteps: 3,
+    timeoutMs: 600000,
   });
   try {
     await runNativeSegment(
@@ -177,6 +180,7 @@ it('answers without tools once the run deadline has passed', async () => {
     contextTokens: 100_000,
     outputTokens: 64,
     maxSteps: 10,
+    timeoutMs: 600000,
   });
   try {
     let deadline = Date.now() + 60_000;
