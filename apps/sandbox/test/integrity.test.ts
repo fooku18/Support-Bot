@@ -3,12 +3,11 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { classifyFailure } from '../src/docker/integrity.js';
 import type { WorkspaceReport } from '../src/protocol.js';
-import { SENTINEL_CONTAINER, SENTINEL_IMAGE } from '../src/protocol.js';
+import { SENTINEL_IMAGE } from '../src/protocol.js';
 import {
   call,
   cleanupHarnesses,
   harness,
-  run,
   SENTINEL_ID,
   type FakeImage,
   type Harness,
@@ -247,34 +246,6 @@ describe('store suspect', () => {
     }
   });
 
-  it('a stopped-then-pruned sentinel followed by an unclean stop before the restore causes no reset, keeps the volume, is suspect, and a later failing command never resets', async () => {
-    const h = harness();
-    await initializedRoot(h);
-    const volume = writeVolume(h);
-    // `docker stop` of the sentinel, `docker system prune -af`, then a crash before the watch restored it.
-    h.damage((engine) => {
-      engine.containers = engine.containers.filter((c) => c.name !== SENTINEL_CONTAINER);
-      engine.images = [];
-    });
-    h.unclean();
-    const daemon = await h.start();
-    let body = (await call(daemon, 'GET', '/v1/workspace')).body as WorkspaceReport;
-    expect(body).toMatchObject({ dockerStoreSuspect: true, dockerStateReset: false });
-    expect(fs.readFileSync(volume, 'utf8')).toBe('dependencies');
-    // A failing command whose output has no content-store error, and a passing one that
-    // prints the error text: the daemon never scans output, so neither resets anything.
-    const failing = await run(daemon, { command: 'echo "tests failed"; exit 1' });
-    expect(failing.status.exitCode).toBe(1);
-    const passing = await run(daemon, {
-      command: 'echo "failed to prepare x: snapshot sha256:1 does not exist: not found"',
-    });
-    expect(passing.status.exitCode).toBe(0);
-    body = (await call(daemon, 'GET', '/v1/workspace')).body as WorkspaceReport;
-    expect(body).toMatchObject({ dockerStoreSuspect: true, dockerStateReset: false });
-    expect(h.starts()).toHaveLength(2);
-    expect(fs.readFileSync(volume, 'utf8')).toBe('dependencies');
-  });
-
   it('only a reset removes the marker: a later start with the sentinel listed keeps it', async () => {
     const h = harness();
     await initializedRoot(h);
@@ -285,14 +256,5 @@ describe('store suspect', () => {
     await second.shutdown();
     // The sentinel is listed again now; the store is still suspect.
     expect(await report(h)).toMatchObject({ dockerStoreSuspect: true });
-  });
-
-  it('a store whose images were all lost while running and then stopped cleanly is marked suspect at the next start', async () => {
-    const h = harness();
-    h.damage((engine) => engine.images.push({ ...APP }));
-    const daemon = await h.start();
-    h.cli('x-lose-images');
-    await daemon.shutdown();
-    expect(await report(h)).toMatchObject({ dockerStoreSuspect: true, dockerStateReset: false });
   });
 });

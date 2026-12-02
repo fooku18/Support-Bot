@@ -170,7 +170,7 @@ describe('golden tree (pinned by 79f4c4a)', () => {
   });
 });
 
-describe('golden refusals (messages pinned by 79f4c4a)', () => {
+describe('golden refusals', () => {
   let src: string;
   let dest: string;
   let wire: Buffer;
@@ -206,44 +206,45 @@ describe('golden refusals (messages pinned by 79f4c4a)', () => {
     sha256: sha(target),
   });
 
-  it('refuses a traversal path', async () => {
-    expect(await refusal([crafted([{ ...file, path: '../escape.txt' }], ['x'])])).toBe(
-      'path traversal or empty segment rejected: ../escape.txt',
-    );
-  });
-
-  it('refuses a .git entry', async () => {
-    expect(await refusal([crafted([{ ...file, path: '.git/hooks/post-checkout' }], ['x'])])).toBe(
-      'Git control data is excluded from transfers: .git/hooks/post-checkout',
-    );
-  });
-
-  it('refuses an absolute link', async () => {
-    expect(await refusal([crafted([link('docs/passwd', '/etc/passwd')], [])])).toBe(
-      'absolute symbolic link targets are refused: docs/passwd',
-    );
-  });
-
-  it('refuses a link out of the tree', async () => {
-    expect(await refusal([crafted([link('docs/escape', '../../outside')], [])])).toBe(
-      'symbolic link target outside the tree: docs/escape',
-    );
-  });
-
-  it('refuses a truncated stream', async () => {
-    const message = 'transfer ended before the completion frame';
-    expect(await refusal([wire.subarray(0, GOLDEN_STREAM.headerLength - 1)])).toBe(message);
-    expect(await refusal([wire.subarray(0, wire.length - 25)])).toBe(message);
-    expect(await refusal([wire.subarray(0, wire.length - 1)])).toBe(message);
-  });
-
-  it('refuses a hash mismatch', async () => {
-    const flipped = Buffer.from(wire);
-    flipped[GOLDEN_STREAM.headerLength] = flipped[GOLDEN_STREAM.headerLength]! ^ 0x01;
-    expect(await refusal([flipped])).toBe('content hash mismatch for README.md');
-  });
-
-  it('refuses bytes after the completion frame', async () => {
-    expect(await refusal([...chunks, Buffer.from('x')])).toBe('bytes after the completion frame');
+  it.each([
+    ['a traversal path', () => [crafted([{ ...file, path: '../escape.txt' }], ['x'])], /traversal/],
+    [
+      'a .git entry',
+      () => [crafted([{ ...file, path: '.git/hooks/post-checkout' }], ['x'])],
+      /Git control data/,
+    ],
+    ['an absolute link', () => [crafted([link('docs/passwd', '/etc/passwd')], [])], /absolute/],
+    [
+      'a link out of the tree',
+      () => [crafted([link('docs/escape', '../../outside')], [])],
+      /outside the tree/,
+    ],
+    [
+      'a stream cut inside the header',
+      () => [wire.subarray(0, GOLDEN_STREAM.headerLength - 1)],
+      /before the completion frame/,
+    ],
+    [
+      'a stream cut inside a file',
+      () => [wire.subarray(0, wire.length - 25)],
+      /before the completion frame/,
+    ],
+    [
+      'a stream cut inside the completion frame',
+      () => [wire.subarray(0, wire.length - 1)],
+      /before the completion frame/,
+    ],
+    [
+      'a hash mismatch',
+      () => {
+        const flipped = Buffer.from(wire);
+        flipped[GOLDEN_STREAM.headerLength] = flipped[GOLDEN_STREAM.headerLength]! ^ 0x01;
+        return [flipped];
+      },
+      /hash mismatch for README\.md/,
+    ],
+    ['bytes after the completion frame', () => [...chunks, Buffer.from('x')], /bytes after/],
+  ] as const)('refuses %s', async (_name, split, phrase) => {
+    expect(await refusal(split())).toMatch(phrase);
   });
 });

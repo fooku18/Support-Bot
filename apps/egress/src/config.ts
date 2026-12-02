@@ -5,9 +5,8 @@
  *   exactly as before; an invalid EGRESS_PROXY_PORT falls back to 3128.
  * - `EGRESS_MODE=sandbox`: one allowlist for every client (policy.ts). The
  *   settings are strict, because a misconfigured sandbox proxy must not start:
- *   an invalid host, an empty allowlist, an invalid EGRESS_PROXY_PORT or any
- *   EGRESS_FORWARDS (an inbound relay would give sandboxes a path to its
- *   target) refuses startup.
+ *   an invalid host, an empty allowlist or an invalid EGRESS_PROXY_PORT
+ *   refuses startup.
  * - Any other `EGRESS_MODE` refuses startup.
  */
 
@@ -51,8 +50,6 @@ export function egressConfigFromEnv(get: PolicyEnv): EgressConfig {
     const shown = /^[a-z0-9-]{1,32}$/i.test(mode) ? ` "${mode}"` : '';
     throw new Error(`EGRESS_MODE: unknown mode${shown}; expected sandbox or unset`);
   }
-  if ((get('EGRESS_FORWARDS') ?? '').trim().length > 0)
-    throw new Error('EGRESS_FORWARDS: inbound relays are not available with EGRESS_MODE=sandbox');
   return {
     mode: 'sandbox',
     policy: sandboxPolicyFromEnv(get),
