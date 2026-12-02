@@ -377,7 +377,10 @@ The tools, all bound to the task's sandbox:
   through `ask_user`'s suspend and resume with the buttons "Confirm plan"
   and "Change it". A press of "Confirm plan", or a reply whose first
   non-empty line without leading user mentions is `Confirm plan`
-  (case-insensitive), from the requester the resume admits, confirms;
+  (case-insensitive), followed by nothing or by one app attribution
+  (`*Sent using* <@U…>`, amendment of 2026-12-02, see
+  [plan-confirmation-app-attribution](plan-confirmation-app-attribution.md)),
+  from the requester the resume admits, confirms;
   anything else is feedback. `workspaces/<id>/plan.json` records who, when,
   the run, the plan's hash and `button` or `reply`. The confirmation holds
   for the thread (follow-ups, after a cancel). The sandbox tools are always
