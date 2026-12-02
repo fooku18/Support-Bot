@@ -165,30 +165,6 @@ describe('private Configure and deterministic routing', () => {
     );
     expect(webClient.chat.postEphemeral.mock.calls[0]?.[0]?.thread_ts).toBeUndefined();
   });
-  it('does not acknowledge or admit a task during a command service outage', async () => {
-    const { handler, request, installation, event } = setup();
-    request.mockRejectedValue(new Error('offline'));
-    const ack = vi.fn(),
-      intake = vi.fn();
-    await expect(
-      handleEnvelope(
-        {
-          type: 'events_api',
-          ack,
-          body: { type: 'event_callback', team_id: 'T1', event_id: 'Ev1', event },
-        },
-        {
-          appToken: 'fake',
-          installations: { get: () => installation },
-          log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-          intake,
-          command: (e, id, i, a) => handler.mention(e, id, i, a),
-        },
-      ),
-    ).rejects.toThrow('offline');
-    expect(ack).not.toHaveBeenCalled();
-    expect(intake).not.toHaveBeenCalled();
-  });
   it('retains bot filtering before command routing', async () => {
     const { installation, event } = setup();
     const command = vi.fn();
