@@ -592,8 +592,11 @@ this order:
 run's receipt in `native_agents.publications` is inserted `uncertain` before
 the first remote effect (the push) and confirmed with the record afterwards;
 a definite failure resolves it as `failed`. A push, upload or merge request
-write without a definite answer, and an upload GitLab accepted but placed
-outside the task merge request's project, leave it `uncertain`. Media
+write without a definite answer, an upload GitLab accepted but placed
+outside the task merge request's project, and a merge request write GitLab
+acknowledged whose answer doesn't match or whose final check of the task
+branch fails, leave it `uncertain`. The intent keeps the task merge request
+as soon as GitLab acknowledged it. Media
 uploaded before a failed merge request write stay on GitLab unattached.
 With an uncertain receipt, the answer says "Publication outcome
 unconfirmed", every later `publish` in the thread is refused (`publication_uncertain_do_not_replay`), and an operator settles it
@@ -628,7 +631,9 @@ sweep after its own, and only while the lifecycle is ready:
   publication changes), so a busy workspace is closed by a later pass
   without another read.
 - The close only try-locks the workspace and checks again under the lock
-  that no run is registered; it logs `sandbox close workspace=<16
+  that no run is registered and that the publication intents are the ones
+  it read (a run that published again, or published another project, while
+  GitLab was read keeps the sandbox); it logs `sandbox close workspace=<16
 characters> reason=task-complete`. The sweep never acquires a sandbox.
 
 ## `admin-cli sandbox-check`

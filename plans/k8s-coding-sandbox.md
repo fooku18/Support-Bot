@@ -472,8 +472,10 @@ Restored from `79f4c4a` and adapted:
   then starts again from the mirror. Phase C adds "no CI watch is active" at
   the marked hook.
 - **Description:** the model's text (redacted, at most 8,000 characters) in
-  the bot section; follow-ups replace only that section, keep a title a
-  person changed, and refuse to update a description GitLab answered cut.
+  the bot section; follow-ups replace only that section and keep a title a
+  person changed. The agent sends only the section; the tool runtime reads
+  the description whole and unredacted and replaces the section in it, so
+  a person's text is never cut or rewritten (B3-R1-01, B3-R1-02).
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.
@@ -492,7 +494,9 @@ Restored from `79f4c4a` and adapted:
     per project. Any uncertain receipt of the thread refuses later
     publication (`publication_uncertain_do_not_replay`).
 - **GitLab writes (contract v7):** `create_merge_request`,
-  `update_merge_request` (title and description) and `upload_project_file`
+  `update_merge_request` (the title and the agent's section of the
+  description, which the tool runtime puts into the description it reads
+  whole and unredacted) and `upload_project_file`
   (a PNG or MP4 by its magic bytes, at most 32 MiB), sent over the current
   REST transport on the agent's trusted path only. The CLI runtime refuses
   them unless its own `CODING_PUBLISH` is `on`. A write follows no redirect
