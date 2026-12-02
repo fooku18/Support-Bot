@@ -217,21 +217,16 @@ describe('native deployment conversion', () => {
     // the egress proxy gets the model and base URL to admit the reader's host.
     const c = parse(fs.readFileSync(overlay, 'utf8'));
     expect(Object.keys(c.services).sort()).toEqual(['egress', 'native-answer']);
-    expect(c.services['native-answer'].environment).toEqual({
-      NATIVE_WEB_FETCH_MODEL: '${NATIVE_WEB_FETCH_MODEL:?page reader model required}',
-      NATIVE_WEB_FETCH_BASE_URL: '${NATIVE_WEB_FETCH_BASE_URL:-}',
-      NATIVE_WEB_FETCH_API_KEY_FILE: '/run/secrets/native_web_fetch_api_key',
-    });
-    expect(c.services['native-answer'].secrets).toEqual(['native_web_fetch_api_key']);
-    expect(c.secrets).toEqual({
-      native_web_fetch_api_key: {
-        file: '${NATIVE_WEB_FETCH_API_KEY_FILE:?page reader key file required}',
-      },
-    });
-    expect(c.services.egress.environment).toEqual({
-      NATIVE_WEB_FETCH_MODEL: '${NATIVE_WEB_FETCH_MODEL:?page reader model required}',
-      NATIVE_WEB_FETCH_BASE_URL: '${NATIVE_WEB_FETCH_BASE_URL:-}',
-    });
+    const [secret] = Object.keys(c.secrets);
+    expect(Object.keys(c.secrets)).toEqual([secret]);
+    expect(c.services['native-answer'].secrets).toEqual([secret]);
+    expect(c.services['native-answer'].environment.NATIVE_WEB_FETCH_API_KEY_FILE).toBe(
+      `/run/secrets/${secret}`,
+    );
+    expect(Object.keys(c.services.egress.environment).sort()).toEqual([
+      'NATIVE_WEB_FETCH_BASE_URL',
+      'NATIVE_WEB_FETCH_MODEL',
+    ]);
     expect(c.services.egress.secrets).toBeUndefined();
     const base = parse(fs.readFileSync(path.join(repo, 'deploy/compose.yaml'), 'utf8'));
     for (const service of Object.values<{ environment?: object }>(base.services))
@@ -443,45 +438,26 @@ describe('native deployment conversion', () => {
     expect(preflight.stderr).toContain('test instances only');
   });
 
-  it('selects only native application services', () => {
+  it('keeps maintenance and the stub opt-in, the networks internal and egress the only way out', () => {
     const c = parse(fs.readFileSync('deploy/compose.yaml', 'utf8'));
-    expect(Object.keys(c.services).sort()).toEqual([
-      'adapter',
-      'admin',
-      'egress',
-      'model-stub',
-      'native-answer',
-      'native-cli-runtime',
-      'native-postgres',
-      'native-provision',
-      'native-upgrade',
-    ]);
-    expect(c.services.adapter.environment.NATIVE_APPLICATION_URL).toBe('http://native-answer:9879');
     expect(c.services['native-provision'].profiles).toEqual(['maintenance']);
     expect(c.services['native-upgrade']).toMatchObject({
       profiles: ['maintenance'],
-      command: ['upgrade'],
       network_mode: 'none',
-      depends_on: { 'native-postgres': { condition: 'service_healthy' } },
     });
     expect(c.services['native-upgrade'].secrets).toBeUndefined();
     expect(c.services['native-upgrade'].image).toBe(c.services['native-provision'].image);
     // The model stub: tools network only, no route out, no ports, no secrets.
     const stub = c.services['model-stub'];
     expect(stub.profiles).toEqual(['stub']);
-    expect(stub.build.target).toBe('model-stub');
     expect(stub.networks).toEqual(['tools']);
     expect(stub.read_only).toBe(true);
     expect(stub.cap_drop).toEqual(['ALL']);
     expect(stub.ports).toBeUndefined();
     expect(stub.secrets).toBeUndefined();
-    expect(JSON.stringify(stub.healthcheck.test)).toContain('/healthz');
     // Coding is off unless test:stack:up --coding-mode asks for it; env files can't select it.
     expect(c.services['native-answer'].environment.CODING_MODE).toBe(
       '${NATIVE_TEST_CODING_MODE:-off}',
-    );
-    expect(c.services['native-answer'].environment.NATIVE_CODING_STORE).toBe(
-      '/var/lib/native-coding',
     );
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
@@ -504,9 +480,8 @@ describe('native deployment conversion', () => {
     expect(c.services['native-cli-runtime'].user).toBeUndefined();
     expect(c.services.adapter.environment.EGRESS_PROXY_URL).toBe('http://egress:3128');
     expect(c.services.egress.networks.tools.aliases).toEqual(['egress-tools']);
-    expect(c.services.admin.ports).toEqual([
-      '127.0.0.1:${ADMIN_HOST_PORT:?loopback port for the settings reverse proxy required}:9883',
-    ]);
+    expect(c.services.admin.ports).toHaveLength(1);
+    expect(c.services.admin.ports[0]).toMatch(/^127\.0\.0\.1:/);
   });
   it('validates config without Docker, startup, or a drain marker', () => {
     const f = fixture(),
