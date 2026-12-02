@@ -2,7 +2,13 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { RequestError } from './errors.js';
-import { realDirectory } from './layout.js';
+import {
+  realDirectory,
+  UnsafeWorkspaceError,
+  verifyDaemonPath,
+  type DaemonAccount,
+  type Layout,
+} from './layout.js';
 import type { Logger } from './log.js';
 import {
   SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN,
@@ -34,13 +40,20 @@ export function validateOverrideId(raw: string): string {
  * lose its bytes to it. The directory belongs to the daemon (root, 0755 in
  * the image) and each file is 0644: `docker compose`, run as the command
  * account, reads them, and no command can add, replace or link anything
- * there. A store writes a new temporary file and renames it over `<id>.yml`
- * (a link at that name is replaced, never followed), all by names relative
- * to the directory opened with `O_NOFOLLOW`. It keeps the
+ * there, nor rename the directory or its parents (the start makes and
+ * verifies `/workspace` and `.sandbox` the daemon's; each store checks them
+ * again and refuses with 500 `workspace-unsafe` if they no longer are). A
+ * store writes a new temporary file and renames it over `<id>.yml` (a link
+ * at that name is replaced, never followed), all by names relative to the
+ * directory opened with `O_NOFOLLOW`. It keeps the
  * `SANDBOX_COMPOSE_OVERRIDES_KEPT` written last and removes anything else.
  */
 export class ComposeOverrides {
-  constructor(private readonly deps: { dir: string; log: Logger }) {}
+  private readonly dir: string;
+
+  constructor(private readonly deps: { layout: Layout; account: DaemonAccount; log: Logger }) {
+    this.dir = deps.layout.composeOverrides;
+  }
 
   /** Stores `content` as `<id>.yml`; answers the path to pass with `-f`. */
   store(id: string, content: Buffer): ComposeOverrideResult {
@@ -84,24 +97,41 @@ export class ComposeOverrides {
       fs.closeSync(dir);
     }
     this.deps.log('compose-override-stored', { id, bytes: content.length });
-    return { path: path.join(this.deps.dir, name) };
+    return { path: path.join(this.dir, name) };
   }
 
   /**
-   * The directory, opened without following a link; a link or file in its
-   * place is replaced by a directory (as at the start), and its mode is
-   * 0755 again.
+   * The directory, opened without following a link once its parents,
+   * `/workspace` and `.sandbox`, are verified to be the daemon's still
+   * (`verifyDaemonPath`); a link or file in its place is replaced by a
+   * directory (as at the start), one of another uid is refused, and its mode
+   * is 0755 again.
    */
   private openDirectory(): number {
-    const open = () => fs.openSync(this.deps.dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    const { layout, account } = this.deps;
+    const open = () => fs.openSync(this.dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     let fd: number;
     try {
-      fd = open();
+      verifyDaemonPath([layout.root, layout.state], account);
+      try {
+        fd = open();
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') throw err;
+        realDirectory(this.dir, null);
+        fd = open();
+      }
+      const { uid } = fs.fstatSync(fd);
+      if (uid !== account.uid) {
+        fs.closeSync(fd);
+        throw new UnsafeWorkspaceError(
+          `${this.dir} belongs to uid ${uid}, not the daemon's uid ${account.uid}`,
+        );
+      }
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') throw err;
-      realDirectory(this.deps.dir, null);
-      fd = open();
+      if (!(err instanceof UnsafeWorkspaceError)) throw err;
+      this.deps.log('workspace-unsafe', { error: err.message });
+      throw new RequestError(500, 'workspace-unsafe', err.message);
     }
     fs.fchmodSync(fd, 0o755);
     return fd;

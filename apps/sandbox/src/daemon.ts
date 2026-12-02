@@ -11,12 +11,18 @@ import { Media } from './media.js';
 import { writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
-import { DockerStore } from './docker/store.js';
+import { DockerStore, writeTerminationMessage } from './docker/store.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { gitRunner } from './git.js';
 import { GitDependencies } from './git-deps.js';
 import type { RunAs } from './identity.js';
-import { prepareWorkspace, workspaceLayout } from './layout.js';
+import {
+  daemonAccount,
+  prepareWorkspace,
+  UnsafeWorkspaceError,
+  workspaceLayout,
+  type PreviousStop,
+} from './layout.js';
 import { errorMessage, type Logger } from './log.js';
 import { Processes } from './processes.js';
 import { SANDBOX_PROTOCOL } from './protocol.js';
@@ -92,7 +98,10 @@ export interface Daemon {
 }
 
 /**
- * The start sequence: workspace directories, the Docker configuration and
+ * The start sequence: workspace directories (the claim's root and the
+ * daemon's directories made and verified its own; a claim it can't make
+ * safe ends the start with `workspace-unsafe: <reason>` in the termination
+ * message), the Docker configuration and
  * command shim, the git dependency configuration, dockerd and its store
  * (ready before anything listens), then the server, then the background
  * work (digests, the sentinel watch, an aside root's delete).
@@ -100,7 +109,18 @@ export interface Daemon {
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const { settings, runAs, log } = options;
   const layout = workspaceLayout(settings.workspace);
-  const previousStop = prepareWorkspace(layout, runAs);
+  const account = daemonAccount();
+  let previousStop: PreviousStop;
+  try {
+    previousStop = prepareWorkspace(layout, runAs, account);
+  } catch (err) {
+    // A claim the daemon can't make its own never serves: the pod fails with the reason.
+    if (err instanceof UnsafeWorkspaceError) {
+      log('workspace-unsafe', { error: err.message });
+      writeTerminationMessage(options.docker.terminationLog, err.message, log);
+    }
+    throw err;
+  }
   log('workspace-prepared', {
     workspace: layout.root,
     previousStop,
@@ -190,7 +210,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ffprobe: options.ffprobe,
       log,
     }),
-    composeOverrides: new ComposeOverrides({ dir: layout.composeOverrides, log }),
+    composeOverrides: new ComposeOverrides({ layout, account, log }),
     docker,
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,

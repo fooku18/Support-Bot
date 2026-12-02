@@ -301,7 +301,12 @@ export interface RemoveMediaResult {
  * `unsupported-media-type`); the id matches
  * `SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN` (400 `invalid-override-id`), the
  * agent uses the Compose project name. It replaces `<id>.yml` atomically
- * and keeps the `SANDBOX_COMPOSE_OVERRIDES_KEPT` stored last.
+ * and keeps the `SANDBOX_COMPOSE_OVERRIDES_KEPT` stored last. Compose opens
+ * the answered path later, so its parents must stay the daemon's: the
+ * daemon makes `/workspace` and `.sandbox` its own (0755) before it listens
+ * (a claim it can't make safe ends the start with `workspace-unsafe: …` in
+ * the termination message), and a store that finds either no longer so
+ * fails with 500 `workspace-unsafe`.
  */
 export interface ComposeOverrideResult {
   /** The stored file's absolute path, to pass to `docker compose -f`. */

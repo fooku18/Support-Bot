@@ -156,4 +156,39 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     await h.start();
     expect(fs.readFileSync(stored, 'utf8')).toBe(YAML);
   });
+
+  // B2-R5-01: Compose opens the stored path later, so its parents must still be the daemon's.
+  it('refuses with 500 workspace-unsafe while /workspace or .sandbox is no longer the daemon’s', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const state = path.join(h.workspace, '.sandbox');
+    const dir = path.join(state, 'compose-overrides');
+    const refused = async (reason: string) => {
+      const reply = await put(daemon, 'stack', YAML);
+      expect([reply.status, reply.body]).toEqual([
+        500,
+        { error: { code: 'workspace-unsafe', message: `workspace-unsafe: ${reason}` } },
+      ]);
+      expect(fs.readdirSync(dir)).toEqual([]);
+    };
+    fs.chmodSync(h.workspace, 0o777);
+    await refused(`${h.workspace} has mode 0777, writable by group or others`);
+    fs.chmodSync(h.workspace, 0o755);
+    fs.chmodSync(state, 0o775);
+    await refused(`${state} has mode 0775, writable by group or others`);
+    fs.chmodSync(state, 0o755);
+    // A .sandbox renamed and replaced by a link to it: refused, not followed or repaired.
+    fs.renameSync(state, path.join(h.workspace, 'renamed'));
+    fs.symlinkSync(path.join(h.workspace, 'renamed'), state);
+    const reply = await put(daemon, 'stack', YAML);
+    expect([reply.status, (reply.body as { error: { message: string } }).error.message]).toEqual([
+      500,
+      `workspace-unsafe: ${state} is a link`,
+    ]);
+    expect(fs.readdirSync(path.join(h.workspace, 'renamed', 'compose-overrides'))).toEqual([]);
+    expect(h.events()).toContain('workspace-unsafe');
+    fs.rmSync(state);
+    fs.renameSync(path.join(h.workspace, 'renamed'), state);
+    expect((await put(daemon, 'stack', YAML)).status).toBe(200);
+  });
 });

@@ -354,7 +354,15 @@ The tools, all bound to the task's sandbox:
   - The daemon stores the override (`PUT /v1/compose-overrides/<id>`,
     additive in protocol 2): atomically, in a directory it owns (root, 0755,
     files 0644, no link followed), readable but not writable by uid 1000;
-    it keeps the 32 stored last. The id is the Compose project name, one per
+    it keeps the 32 stored last. Its parents are the daemon's too (B2-R5-01,
+    Jakob, 2026-12-02): before it listens the daemon makes the claim's root
+    root:root 0755 whatever the volume brought, refuses a `.sandbox` or
+    `.media` of another uid, and verifies `/workspace` → `.sandbox` →
+    `compose-overrides` (real directories of root's without group or other
+    write); a claim it can't make safe fails the start with
+    `workspace-unsafe: …` in the termination message, and each store checks
+    the parents again (500 `workspace-unsafe`). Nothing uid 1000 runs
+    writes at the claim's top level. The id is the Compose project name, one per
     checkout: `compose_down` stores it again from the same files and runs
     with the same path as `compose_up`. Compose's project directory stays
     the first compose file's directory, and the override has no relative

@@ -939,6 +939,91 @@ async function main(): Promise<void> {
     },
   );
 
+  await check(
+    'compose overrides: a claim root commands could write is the daemon’s before it listens',
+    async () => {
+      // A claim as a provisioner may hand it over: root 0777, owned by uid 1000.
+      const open = `${prefix}-open`;
+      const openVolume = `${prefix}-open-workspace`;
+      created.volumes.add(openVolume);
+      onVolume(openVolume, ['sh', '-c', 'mkdir -p /w/.tmp && chmod 0777 /w && chown 1000:1000 /w']);
+      createSandbox(open, openVolume);
+      const openClient = await ready(open);
+      equal(
+        await sh(openClient, 'stat -c %u:%g:%a /workspace /workspace/.sandbox'),
+        '0:0:755\n0:0:755',
+        'the root and .sandbox',
+      );
+      // A command (uid 1000) can't add anything at the top level, nor rename
+      // `.sandbox` or substitute the override directory.
+      for (const command of [
+        'mkdir /workspace/planted',
+        'mv /workspace/.sandbox /workspace/.sandbox-moved',
+        'mv /workspace/.sandbox/compose-overrides /workspace/.sandbox/moved',
+        'mkdir /workspace/.sandbox/planted',
+        'ln -s /tmp /workspace/.sandbox/compose-overrides-planted',
+      ]) {
+        const result = await openClient.exec({ command, timeoutMs: 10_000 });
+        expect(result.exitCode !== 0, `a command could: ${command}`);
+      }
+      // The normal flows: an upload, a command in it, and a Compose stack with a stored override.
+      const openTree = path.join(scratch, 'open-tree');
+      fs.mkdirSync(openTree);
+      fs.writeFileSync(
+        path.join(openTree, 'compose.yaml'),
+        `services:\n  one:\n    image: ${SENTINEL_IMAGE}\n    pull_policy: never\n`,
+      );
+      equal((await openClient.uploadTree('open', openTree)).files, 1, 'uploaded files');
+      equal(await sh(openClient, 'id -u && ls', { cwd: 'open' }), '1000\ncompose.yaml', 'command');
+      const stored = await openClient.storeComposeOverride(
+        'contract-open',
+        'services:\n  one:\n    network_mode: host\n',
+      );
+      const compose = `docker compose -p contract-open -f compose.yaml -f ${stored}`;
+      equal(
+        await sh(
+          openClient,
+          `${compose} up -d --wait >/dev/null 2>&1 && ${compose} ps --format '{{.Service}}={{.State}}' && ` +
+            `docker inspect --format '{{.HostConfig.NetworkMode}}' contract-open-one-1 && ` +
+            `${compose} down --timeout 5 >/dev/null 2>&1`,
+          { cwd: 'open' },
+        ),
+        'one=running\nhost',
+        'compose up with the stored override',
+      );
+      dockerOk(['stop', '--time', '60', open], { timeoutMs: 120_000 });
+      // A `.sandbox` a command could have made there (uid 1000) is never trusted: the start fails.
+      onVolume(openVolume, ['chown', '1000:1000', '/w/.sandbox']);
+      const message = path.join(scratch, 'open-termination-log');
+      fs.writeFileSync(message, '');
+      fs.chmodSync(message, 0o666);
+      const refused = `${prefix}-open-refused`;
+      createSandbox(refused, openVolume, [
+        '--mount',
+        `type=bind,src=${message},dst=/dev/termination-log`,
+      ]);
+      await eventually(
+        'the refused sandbox to exit',
+        () => (running(refused) ? undefined : true),
+        READY_MS,
+      );
+      equal(inspect(refused, '{{.State.ExitCode}}'), '1', 'exit code');
+      expect(!logs(refused).includes('"event":"listening"'), 'it listened');
+      expect(!logs(refused).includes('"event":"dockerd-ready"'), 'it started dockerd');
+      const text = fs.readFileSync(message, 'utf8');
+      equal(
+        text,
+        "workspace-unsafe: /workspace/.sandbox belongs to uid 1000, not the daemon's uid 0",
+        'termination message',
+      );
+      for (const container of [open, refused]) {
+        docker(['rm', '--force', '--volumes', container]);
+        created.containers.delete(container);
+      }
+      return text;
+    },
+  );
+
   await check('screenshot: real Chromium, a PNG', async () => {
     const id = await client.startProcess({
       command: `node -e ${shellQuote(SERVER_SCRIPT(34568, '<html><body style="background:#2a6"><h1>contract</h1></body></html>'))}`,

@@ -37,7 +37,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `POST /v1/video`                    | NDJSON; `{url, seconds, width?, height?}` → `{name, bytes, durationMs, consoleErrors}`: a Playwright recording converted to H.264 MP4 in `.media` (below)                                |
 | `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
 | `DELETE /v1/media`                  | `{removed}`: empties `.media`, counting the screenshots and videos (the `static` provider's close)                                                                                       |
-| `PUT /v1/compose-overrides/<id>`    | Body: a generated Compose override (`application/yaml`, at most 1 MiB); result `{path}`, the stored file to pass to `docker compose -f` (below)                                          |
+| `PUT /v1/compose-overrides/<id>`    | Body: a generated Compose override (`application/yaml`, at most 1 MiB); result `{path}`, the stored file to pass to `docker compose -f` (below); 500 `workspace-unsafe`                  |
 | `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
 | `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
 | `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
@@ -73,6 +73,7 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 
 | Path                   | Owner          | Content                                                                                                          |
 | ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `/workspace`           | the daemon     | The claim's root, 0755 (below)                                                                                   |
 | `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                                                   |
 | `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers, the Compose overrides (below) |
 | `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                                             |
@@ -86,6 +87,30 @@ digits, `.`, `_` and `-`, not starting with `.` or `-`); the names above and
 `docker.aside-*` (a Docker data root being deleted after a reset) are
 reserved. The last upload's manifest is `/workspace/.sandbox/checkouts/<slug>`,
 written under a fixed-length temporary name and renamed into place.
+
+**The claim's root and the daemon's directories.** On every start, before
+it starts `dockerd` or listens, the daemon makes the claim's root its own
+(root:root in the image, whatever the volume brought: a provisioner may
+create it 0777 or for another uid) with mode 0755, through a descriptor
+opened without following a link. Commands (uid 1000) then traverse and read
+it to reach their checkouts, `.home`, `.tmp`, `.git-deps` and the overrides,
+but can't add anything at the top level or rename `.sandbox`, `.media` or
+the Docker data root. Nothing uid 1000 runs writes at the top level: the
+daemon creates checkouts and the command account's directories. `.sandbox`,
+its directories and `.media` are made real directories (a link or file in
+their place is replaced) with mode 0755; one that belongs to another uid
+fails the start, because only a claim whose root commands could once write
+can hold one, and its contents (the `docker-reset.json` record naming what
+to delete, upload manifests, markers) can't be trusted. Last, the start
+verifies the path `/workspace` → `.sandbox` → `compose-overrides`: each a
+real directory (not a link), owned by the daemon's uid, with neither group
+nor other write permission (no sticky-bit exception: the daemon sets these
+modes itself). A claim it can't make safe (a root that is a link, a root it
+can't take over, a file system that refuses the change) ends the start
+before anything listens: `workspace-unsafe: <reason>` goes to the
+termination message and the daemon exits 1. The root, `.sandbox` and its
+other contents (state, the reset record) are protected the same way as the
+overrides.
 
 **Checkouts.** Each checkout is a remote-less git repository at
 `/workspace/<slug>/.git` (owned by uid 1000), so repository tooling sees a
@@ -311,7 +336,12 @@ uses the Compose project name, one per checkout), the body is at most 1 MiB
 `application/yaml` (415). The directory belongs to the daemon (root, 0755;
 created on start, a link or file in its place replaced, kept across
 starts) and each file is 0644: commands, which run `docker compose` as uid
-1000, read the overrides but can't add, replace or link anything there. A
+1000, read the overrides but can't add, replace or link anything there.
+Compose opens the returned path later, so its parents matter as much: the
+start makes and verifies them the daemon's (above), and each store checks
+`/workspace` and `.sandbox` again and refuses with 500 `workspace-unsafe` if
+either is no longer a real directory of the daemon's without group or other
+write (it never repairs them while commands run). A
 store opens the directory with `O_DIRECTORY | O_NOFOLLOW`, writes a
 temporary file (`O_EXCL | O_NOFOLLOW`, fsynced) and renames it over
 `<id>.yml` by names relative to that descriptor: a reader sees the old or
@@ -582,3 +612,11 @@ dockerd failed on the fresh root: …`, and `docker-reset.json` stays
 git@<host>:<path>.git` inside a `docker run` of an image with git resolves
    to a provided git dependency; an unprovided SSH URL fails within seconds
    instead of hanging.
+7. **A claim root commands could write:** on a volume whose root is 0777
+   and owned by uid 1000, the daemon starts with the root and `.sandbox`
+   `0:0:755`; a command can't create anything at the top level, rename
+   `.sandbox` or move the override directory; an upload, a command in it
+   and a Compose stack with a stored override work. With `.sandbox` handed
+   to uid 1000 the next start exits 1 without starting `dockerd` or
+   listening, and the termination message says `workspace-unsafe:
+/workspace/.sandbox belongs to uid 1000, not the daemon's uid 0`.

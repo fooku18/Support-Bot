@@ -66,6 +66,17 @@ build argument `REVISION`; `unknown` for a local build).
   writes the clean-stop marker.
 - **Users:** the daemon runs as root (inside gVisor) and runs commands as
   `sandbox`, uid and gid 1000.
+- **The claim's root:** the template needs no `fsGroup` and no init step
+  for it. Before it starts `dockerd` or listens, the daemon makes
+  `/workspace` root:root 0755 whatever the volume brought (a provisioner
+  may create it 0777 or for another uid), so commands can traverse and read
+  it but not add, remove or rename anything at the top level; nothing uid
+  1000 runs needs to. It then verifies `/workspace` → `.sandbox` →
+  `compose-overrides` (each a real directory of root's without group or
+  other write) and refuses a `.sandbox` or `.media` of another uid. A claim
+  it can't make safe never serves: the container exits 1 with
+  `workspace-unsafe: <reason>` in its termination message
+  ([README](../apps/sandbox/README.md#the-workspace)).
 - **No ssh client:** port 22 is dropped, so an SSH clone fails at once
   instead of hanging; repositories get their git dependencies from the
   daemon. The build and the contract test assert it.
@@ -159,7 +170,13 @@ revision, or the image's revision label). The checks:
    merged) and that bundle cloned inside its image;
    9b. the Compose override directory: root 0755, each override root 0644 and
    readable by commands; a command (uid 1000) can't plant a link or file
-   there, nor change, remove or replace an override;
+   there, nor change, remove or replace an override; and on a second volume
+   whose root is 0777 and owned by uid 1000, the started sandbox has the
+   root and `.sandbox` at root 0755, a command can't add anything at the top
+   level, rename `.sandbox` or move the override directory, and an upload, a
+   command and a Compose stack with a stored override work; with `.sandbox`
+   handed to uid 1000 the next start exits 1 without listening, with
+   `workspace-unsafe: …` in its termination message;
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
@@ -470,7 +487,9 @@ would otherwise skip) from the working copy, generates the override and has
 the daemon store it outside every checkout (`PUT
 /v1/compose-overrides/<project>`, [the daemon's
 README](../apps/sandbox/README.md)): `/workspace/.sandbox/compose-overrides/<project>.yml`,
-in a directory only the daemon can change and commands can read. It runs
+in a directory only the daemon can change and commands can read (its
+parents too: the daemon makes and verifies `/workspace` and `.sandbox` its
+own before it listens, and checks them again on every store). It runs
 `docker compose -p <project> -f <the repository's files> -f <that path> …`
 in the first compose file's directory, which stays Compose's project
 directory, so the repository's relative paths (build contexts, `env_file`,

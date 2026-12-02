@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ComposeOverrides } from '../../../../sandbox/src/compose-overrides.js';
 import { WorkspaceFiles } from '../../../../sandbox/src/file-api.js';
-import { reservedName } from '../../../../sandbox/src/layout.js';
+import { daemonAccount, reservedName, workspaceLayout } from '../../../../sandbox/src/layout.js';
 import { Media } from '../../../../sandbox/src/media.js';
 import type { Browser } from '../../../../sandbox/src/screenshot.js';
 import {
@@ -133,8 +133,11 @@ export class FakeDaemon {
     this.root ??= fs.mkdtempSync(path.join(os.tmpdir(), 'fake-daemon-'));
     const dir = path.join(this.root, key, 'workspace');
     const staging = path.join(this.root, key, 'staging');
-    for (const sub of [dir, staging, path.join(dir, '.media'), path.join(dir, '.sandbox')])
+    // The workspace and `.sandbox` are the daemon's, 0755: the override store verifies them.
+    for (const sub of [dir, staging, path.join(dir, '.media'), path.join(dir, '.sandbox')]) {
       fs.mkdirSync(sub, { recursive: true });
+      fs.chmodSync(sub, 0o755);
+    }
     // A fake ffmpeg: copies its input (after -i) to its output (the last argument).
     const ffmpeg = path.join(this.root, key, 'ffmpeg');
     fs.writeFileSync(
@@ -176,7 +179,8 @@ export class FakeDaemon {
       ...mediaRoutes({ browser: fakeBrowser(this.browserCalls), media, ...shared }),
       ...composeOverrideRoutes({
         composeOverrides: new ComposeOverrides({
-          dir: path.join(dir, '.sandbox', 'compose-overrides'),
+          layout: workspaceLayout(dir),
+          account: daemonAccount(),
           log: () => undefined,
         }),
       }),
