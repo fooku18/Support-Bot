@@ -482,10 +482,12 @@ Restored from `79f4c4a` and adapted:
   carries the read's `lock_version`, so GitLab refuses it (409) when a
   person saved in between; the publisher has the runtime read and write
   once more (B3-R2-03, B3-R3-01). GitLab before 19.7 (the deployment's
-  19.6.2) answers no `lock_version` and ignores one; there the update is
-  sent without it, right after the runtime's read, and a save within that
-  one round trip is replaced (Premium keeps it in the description history). B3
-  needs GitLab 17.1 or later (the upload's `full_path` pattern). The read must also show the checkout's
+  19.6.2) has no `lock_version` field and ignores one; there the update is
+  sent without it, right after the runtime's read, and a description saved
+  between GitLab's answer to the read and its applying the update is
+  replaced (Premium keeps it in the description history). A present field
+  that isn't a number refuses the update (B3-R5-01). B3's chosen support
+  floor is GitLab 19.6, the behaviour the T3 fake emulates (B3-R5-02). The read must also show the checkout's
   project as source and target (no fork, B3-R3-03), and the task marker on
   the section's last line (B3-R3-04). A merge request that appears during
   creation goes through the same checked update before anything is

@@ -45,8 +45,9 @@ come from the same image; the agent refuses a tool runtime with another
 version. Besides the reads, it has three writes. Only the agent's publication
 step calls them. They are never model tools and never appear in the read
 catalog above, so no answer, Code Mode script or exploration can reach them.
-They need GitLab 17.1 or later (the upload's `full_path` pattern); GitLab
-19.7 adds the version check of an update (below).
+They are tested against the behaviour of GitLab 19.6 (the oldest release
+B3 supports, a chosen floor) and of 19.7, which adds the version check of an
+update (below).
 
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,11 +92,14 @@ request; the answer's category is `stale` (an update's `409` only). The
 publication step then has the runtime read and write once more; any other
 refusal ends it.
 
-GitLab before 19.7 has no such check: its read answers no `lock_version`
-and its update ignores one. The runtime then sends the update without it,
-right after the read with nothing in between. A person's save that lands in
-that one round trip is replaced by the read (GitLab Premium keeps the
-earlier description in the merge request's description history). Every other check above still
+GitLab before 19.7 has no such check: its read has no `lock_version` field
+and its update ignores one. Only when the field is absent does the runtime
+send the update without it, right after the read with nothing in between;
+a field that is present but not a number means the update is not sent. A
+person's description saved after GitLab answered the read and before it
+applies the update is replaced (GitLab Premium keeps the earlier
+description in the merge request's description history); their title only
+when the update sets one. Every other check above still
 applies.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the

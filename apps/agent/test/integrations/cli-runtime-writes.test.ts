@@ -332,6 +332,8 @@ describe("an update of the agent's section", () => {
       () => Response.json(taskMr({ lock_version: '5' })),
       unreadable,
     ],
+    // Only an absent field means a GitLab before 19.7; null is a broken answer.
+    ['a lock_version of null', () => Response.json(taskMr({ lock_version: null })), unreadable],
     [
       'a description without the task marker',
       () => Response.json(taskMr({ description: `Notes.\n${BOT_START}\nold\n${BOT_END}` })),

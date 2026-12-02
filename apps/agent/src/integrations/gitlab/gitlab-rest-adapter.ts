@@ -456,8 +456,9 @@ export async function readMergeRequestForUpdate(
   // GitLab 19.7 and later answer the version the PUT then sends. An earlier
   // GitLab answers none and has no check: the update goes without it, right
   // after this read (docs/gitlab.md names the remaining window).
-  const lockVersion = mr.lock_version === undefined ? null : mr.lock_version;
-  if (lockVersion !== null && !Number.isSafeInteger(lockVersion)) return unreadable;
+  // Only an absent field means such a GitLab; any value present must be a version.
+  const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
+  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return unreadable;
   const section = validated.bot_section;
   const task = taskMarkerOf(section);
   if (task === null) return { refused: 'the section names no task' };

@@ -1183,13 +1183,17 @@ async function client() {
         assert.deepEqual(
           updates.map((e) => [e.status, e.lockVersion]),
           [
-            [403, null],
-            [200, null],
+            [403, 'absent'],
+            [200, 'absent'],
           ],
           'no lock_version: this GitLab answers none',
         );
         // The runtime read the merge request right before each update.
-        assert.equal(entries.filter((e) => e.operation === 'get_merge_request').length >= 2, true);
+        for (const update of updates) {
+          const before = entries[entries.indexOf(update) - 1];
+          assert.equal(before?.operation, 'get_merge_request', JSON.stringify(before));
+          assert.equal(before.iid, update.iid);
+        }
         const state = await fakeState();
         assert.equal(state.mrs.length, 1);
         assert.equal(state.mrs[0]!.sha, third);

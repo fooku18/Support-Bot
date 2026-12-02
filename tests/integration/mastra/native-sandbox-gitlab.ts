@@ -427,7 +427,7 @@ export function serveGitlab(options: {
       if (method === 'PUT') {
         entry.operation = 'update_merge_request';
         const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
-        entry.lockVersion = body.lock_version ?? null;
+        entry.lockVersion = 'lock_version' in body ? body.lock_version : 'absent';
         if (!mr) return json(res, 404, { message: '404 Not found' });
         if (take('refuse', 'update_merge_request'))
           return json(res, 403, { message: '403 Forbidden' });
