@@ -255,10 +255,11 @@ it('adds the explore sentences only in explore mode', () => {
   expect(nativeInstructions(limits, { explore: false })).toBe(off);
   const explore = nativeInstructions(limits, { explore: true });
   expect(off).not.toContain('clone_repository');
-  expect(explore).toContain('clone_repository clones a GitLab project');
-  expect(explore).toContain('Say that carrying out the plan is not available yet.');
-  expect(explore).toContain('Do not ask the user to list repositories.');
-  expect(explore).toContain('Channels without a ready GitLab instance have no clone_repository');
+  expect(explore).toContain('Where clone_repository is available');
+  expect(explore).toContain('a clone lasts for the current reply');
+  expect(explore).toContain('Routes and declines need no clone.');
+  expect(explore).toContain('the reply is a plan');
+  expect(explore).toContain('carrying it out is for people');
 });
 
 it('gives the agent the explore tools and workspace only with a coding binding', async () => {
