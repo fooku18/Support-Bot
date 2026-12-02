@@ -39,7 +39,7 @@ export interface McpProviderRules {
   requireServedTool?: boolean;
   holdTransientFailures?: boolean;
   hash?(catalog: McpCatalog): string;
-  partition(raw: readonly unknown[]): McpCatalog;
+  partition(raw: readonly unknown[], redact: (text: string) => string): McpCatalog;
   readyDetail(state: McpProviderState): string;
   failureDetail(category: string): string;
 }
@@ -98,7 +98,7 @@ export class McpProvider<S extends McpProviderState> {
         );
         let category = probed;
         if (this.rules.holdTransientFailures && this.grace.hold(category, this.state.ready)) {
-          this.state.detail = `${this.readyDetail}${this.grace.note()}`;
+          this.state.detail = this.session!.redact(`${this.readyDetail}${this.grace.note()}`);
           this.checkedAtMs = this.now();
           this.state.checkedAt = new Date(this.checkedAtMs).toISOString();
           return this.state;
@@ -124,10 +124,11 @@ export class McpProvider<S extends McpProviderState> {
           this.state.excludedTools = [];
           this.state.toolCatalogHash = null;
         }
-        this.state.detail =
+        this.state.detail = this.session!.redact(
           category === null
             ? this.rules.readyDetail(this.state)
-            : this.rules.failureDetail(category);
+            : this.rules.failureDetail(category),
+        );
         if (category === null) this.readyDetail = this.state.detail;
         this.checkedAtMs = this.now();
         this.state.checkedAt = new Date(this.checkedAtMs).toISOString();

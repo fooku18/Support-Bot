@@ -248,6 +248,7 @@ function classifyTool(
   name: string,
   duplicates: Set<string>,
   policy: McpPermissionPolicy,
+  redact: (text: string) => string,
 ): McpCatalogTool | string {
   const schema = record(tool?.inputSchema);
   const outputSchema = record(tool?.outputSchema);
@@ -271,7 +272,7 @@ function classifyTool(
   if (hints?.destructiveHint === true) return 'destructive';
   if (
     hints?.readOnlyHint === false ||
-    /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import)(?:[._-]|$)/.test(
+    /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|book|schedule|notify|email|message|comment|reply|subscribe|unsubscribe|ban|block|unblock|register|unregister|install|uninstall|run|invoke|call)(?:[._-]|$)/.test(
       normalizedName,
     )
   )
@@ -285,7 +286,7 @@ function classifyTool(
   const description = typeof tool?.description === 'string' ? tool.description : '';
   return {
     name,
-    description: description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_CHARS),
+    description: redact(description.replace(/\s+/g, ' ').trim()).slice(0, MAX_DESCRIPTION_CHARS),
     inputSchema: schema,
     ...(outputSchema
       ? { outputSchema: canonicalJson(outputSchema) as Record<string, unknown> }
@@ -301,9 +302,10 @@ function classifyTool(
 export function partitionMcpCatalog(
   rawTools: readonly unknown[],
   policy: McpPermissionPolicy,
+  redact: (text: string) => string = (text) => text,
 ): McpCatalog {
   const tools: McpCatalogTool[] = [];
-  const blocked = new Map<string, string>();
+  const blockedTools: { name: string; reason: string }[] = [];
   const entries = rawTools.map(record);
   const names = new Set<string>();
   const duplicates = new Set<string>();
@@ -316,20 +318,23 @@ export function partitionMcpCatalog(
     const name = typeof tool?.name === 'string' ? tool.name : '';
     let entry: McpCatalogTool | string;
     try {
-      entry = classifyTool(tool, name, duplicates, policy);
+      entry = classifyTool(tool, name, duplicates, policy, redact);
     } catch {
       entry = 'invalid_schema';
     }
     if (typeof entry === 'string')
-      blocked.set(name.slice(0, 128).replace(/[^A-Za-z0-9._-]/g, '?') || '(unnamed)', entry);
+      blockedTools.push({
+        name: redact(name.replace(/[^A-Za-z0-9._-]/g, '?')).slice(0, 128) || '(unnamed)',
+        reason: entry,
+      });
     else tools.push(entry);
   }
   tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const excludedTools = [...blocked.keys()].sort();
+  blockedTools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return {
     tools,
-    excludedTools,
-    blockedTools: excludedTools.map((name) => ({ name, reason: blocked.get(name)! })),
+    excludedTools: blockedTools.map((tool) => tool.name),
+    blockedTools,
   };
 }
 
@@ -430,16 +435,31 @@ export class McpSession {
 
   private outputPins = new Map<string, ReturnType<typeof mcpOutputValidator.getValidator> | null>();
 
-  constructor(private readonly options: McpSessionOptions) {}
+  private readonly numericToken: number | null;
+
+  constructor(private readonly options: McpSessionOptions) {
+    // JSON numbers may already have lost precision or leading zeroes on the wire.
+    this.numericToken = /^\d+$/.test(options.token) ? Number(options.token) : null;
+  }
 
   /** Inspect JSON strings and keys before deriving display text, errors or bounded fields. */
   redact(value: string): string;
   redact(value: unknown, echo?: () => void): unknown;
   redact(value: unknown, echo?: () => void): unknown {
-    if (typeof value === 'string') {
-      if (!this.options.token || !value.includes(this.options.token)) return value;
+    if (typeof value === 'number' && value === this.numericToken) {
       echo?.();
-      return value.replaceAll(this.options.token, '[redacted]');
+      return '[redacted]';
+    }
+    if (
+      value === null ||
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      typeof value === 'string'
+    ) {
+      const rendered = typeof value === 'string' ? value : JSON.stringify(value);
+      if (!this.options.token || !rendered.includes(this.options.token)) return value;
+      echo?.();
+      return rendered.replaceAll(this.options.token, '[redacted]');
     }
     if (Array.isArray(value)) return value.map((item) => this.redact(item, echo));
     if (value && typeof value === 'object')
@@ -484,9 +504,11 @@ export class McpSession {
 
   async listCatalog(
     timeoutMs: number,
-    partition: (tools: readonly unknown[]) => McpCatalog,
+    partition: (tools: readonly unknown[], redact: (text: string) => string) => McpCatalog,
   ): Promise<McpCatalog> {
-    const catalog = partition(await this.discover(timeoutMs));
+    const catalog = this.redact(
+      partition(await this.discover(timeoutMs), (text) => this.redact(text)),
+    ) as McpCatalog;
     this.pin(catalog);
     return catalog;
   }
@@ -559,7 +581,11 @@ export class McpSession {
   async listTools(timeoutMs: number, allowed: readonly string[] = []): Promise<unknown[]> {
     const tools = await this.discover(timeoutMs);
     if (!this.options.profile.legacyOutputValidator) {
-      this.pin(partitionMcpCatalog(tools, { mode: 'custom', allowed, denied: [] }));
+      this.pin(
+        partitionMcpCatalog(tools, { mode: 'custom', allowed, denied: [] }, (text) =>
+          this.redact(text),
+        ),
+      );
     }
     return tools;
   }
@@ -648,7 +674,6 @@ export class McpSession {
     if (!profile.legacyOutputValidator && validateOutput === undefined)
       return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
     const hint = (text: string) => this.redact(profile.permissionHint?.(this.redact(text)) ?? '');
-    const safeName = this.redact(name);
     const attempt = async (): Promise<unknown> => {
       const client = await this.session(bounds.timeoutMs);
       return callSignal.run(signal, () =>
@@ -678,29 +703,32 @@ export class McpSession {
       )
         await this.reset();
       if (category === 'tool_error')
-        return mcpToolError(profile, safeName, this.redact(errorText(err)), bounds.maxOutputBytes);
-      return mcpFailure(profile, safeName, category, hint(errorText(err)));
+        return this.toolError(name, bounds.maxOutputBytes, errorText(err));
+      return this.failure(name, category, hint(errorText(err)));
     }
     const root = record(result);
     if (validateOutput && (!root?.isError || root.structuredContent !== undefined)) {
       if (root?.structuredContent === undefined || !validateOutput(root.structuredContent).valid)
-        return mcpToolError(
-          profile,
-          safeName,
-          'Structured content does not match the tool output schema.',
+        return this.toolError(
+          name,
           bounds.maxOutputBytes,
+          'Structured content does not match the tool output schema.',
         );
     }
     const text = renderMcpContent(this.redact(result));
-    if (text === null) return mcpFailure(profile, safeName, 'invalid_shape');
+    if (text === null) return this.failure(name, 'invalid_shape');
     if (record(result)?.isError === true) {
       const category = profile.classifyRefusal?.(text) ?? 'tool_error';
-      if (category !== 'tool_error') return mcpFailure(profile, safeName, category, hint(text));
+      if (category !== 'tool_error') return this.failure(name, category, hint(text));
       // The tool's own error text (e.g. a query syntax problem) helps the
       // model correct its call; it is bounded and labelled like any result.
-      return mcpToolError(profile, safeName, text, bounds.maxOutputBytes);
+      return this.toolError(name, bounds.maxOutputBytes, text);
     }
-    const bounded = boundMcpOutput(text, bounds.maxOutputBytes, profile.truncationMarker);
+    const bounded = boundMcpOutput(
+      this.redact(text),
+      bounds.maxOutputBytes,
+      profile.truncationMarker,
+    );
     return {
       status: 'completed',
       output: bounded.output,
@@ -708,41 +736,33 @@ export class McpSession {
       bytes: Buffer.byteLength(bounded.output),
     };
   }
-}
 
-function mcpToolError(
-  profile: McpProfile,
-  name: string,
-  text: string,
-  maxOutputBytes: number,
-): McpCallResult {
-  const bounded = boundMcpOutput(
-    `${name}: tool_error: ${profile.errorText.tool_error}\n${text}`,
-    Math.min(maxOutputBytes, 4_000),
-    profile.truncationMarker,
-  );
-  return {
-    status: 'failed',
-    errorCategory: 'tool_error',
-    output: bounded.output,
-    truncated: bounded.truncated,
-    bytes: Buffer.byteLength(bounded.output),
-  };
-}
+  private toolError(name: string, maxOutputBytes: number, text: string): McpCallResult {
+    const profile = this.options.profile;
+    const bounded = boundMcpOutput(
+      this.redact(`${name}: tool_error: ${profile.errorText.tool_error}\n${text}`),
+      Math.min(maxOutputBytes, 4_000),
+      profile.truncationMarker,
+    );
+    return {
+      status: 'failed',
+      errorCategory: 'tool_error',
+      output: bounded.output,
+      truncated: bounded.truncated,
+      bytes: Buffer.byteLength(bounded.output),
+    };
+  }
 
-export function mcpFailure(
-  profile: McpProfile,
-  name: string,
-  category: McpErrorCategory,
-  hint = '',
-): McpCallResult {
-  const output = `${name}: ${category}: ${profile.errorText[category]}${hint}`;
-  return {
-    status: category === 'timeout' ? 'timed_out' : 'failed',
-    errorCategory: category,
-    output,
-    bytes: Buffer.byteLength(output),
-  };
+  private failure(name: string, category: McpErrorCategory, hint = ''): McpCallResult {
+    const profile = this.options.profile;
+    const output = this.redact(`${name}: ${category}: ${profile.errorText[category]}${hint}`);
+    return {
+      status: category === 'timeout' ? 'timed_out' : 'failed',
+      errorCategory: category,
+      output,
+      bytes: Buffer.byteLength(output),
+    };
+  }
 }
 const MCP_ERROR_TEXT: Record<McpErrorCategory, string> = {
   invalid_auth: 'The MCP server rejected the bot token (wrong, expired or revoked).',

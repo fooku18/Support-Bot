@@ -288,3 +288,16 @@ Generic schema validation checks identifier and reference types and the selected
 - T3 passed all [83 application checks](../artifacts/native/application/0ab4ef79/summary.json), [19 tools checks](../artifacts/native/tools/4590bcb5/summary.json) and [2 settings checks](../artifacts/native/settings/a4be81bc/summary.json).
 - One L1 probe matched all three definitions and passed the depth-1 call and cleanup. After that probe, the dependency-ownership check prompted a switch from a direct Zod import to the SDK result parser with explicit envelope checks. The final implementation passed offline wire verification and T3 replay.
 - T1 passed 2,408 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.
+
+### M1 review round 4
+
+Rebased onto `main` at `c69a044`. Each uncached upstream schema compiles in a fresh dialect-specific Ajv instance. The bounded caches store the resulting validator or refusal. Regression tests cover reserved meta-schema identifiers in both dialects, a healthy sibling and a separate discovery afterwards.
+
+The session checks JSON primitive representations for credential echoes, including numeric values whose wire representation loses precision. Schema echoes block the tool. A final redaction pass covers catalog data, readiness detail and rendered call output. The blocked list retains an entry for each upstream occurrence even where several labels sanitize to the same string.
+
+All proposed round 4 verbs were added to the generic classifier. None matched a recorded n8n tool or a read tool in the Datadog fixtures. Datadog retains its separate classifier.
+
+- T0 passed. T2 passed all 191 tests. The unchanged Datadog suites and the MCP regression suite passed all 88 focused tests.
+- T3 passed all [83 application checks](../artifacts/native/application/90bd8a9e/summary.json), [19 tools checks](../artifacts/native/tools/61b064d4/summary.json) and [2 settings checks](../artifacts/native/settings/85003421/summary.json).
+- T1 passed 2,415 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.
+- One L1 probe ran after the final offline suites. All three live definitions matched the recording. Authentication, initialization, listing, one depth-1 call and cleanup passed.

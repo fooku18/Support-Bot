@@ -141,14 +141,17 @@ function record(value: unknown): Record<string, unknown> | null {
  * the excluded names. Unregistrable entries (bad name, non-object or
  * oversized schema) are excluded, never passed through.
  */
-export function partitionDatadogCatalog(rawTools: readonly unknown[]): DatadogCatalog {
+export function partitionDatadogCatalog(
+  rawTools: readonly unknown[],
+  redact: (text: string) => string = (text) => text,
+): DatadogCatalog {
   const tools: DatadogCatalogTool[] = [];
   const excluded = new Set<string>();
   const seen = new Set<string>();
   for (const raw of rawTools) {
     const tool = record(raw);
     const name = typeof tool?.name === 'string' ? tool.name : '';
-    const label = name.slice(0, 64).replace(/[^A-Za-z0-9_-]/g, '?') || '(unnamed)';
+    const label = redact(name.replace(/[^A-Za-z0-9_-]/g, '?')).slice(0, 64) || '(unnamed)';
     const schema = record(tool?.inputSchema);
     const readOnly = record(tool?.annotations)?.readOnlyHint === true;
     if (
@@ -166,7 +169,7 @@ export function partitionDatadogCatalog(rawTools: readonly unknown[]): DatadogCa
     const description = typeof tool?.description === 'string' ? tool.description : '';
     tools.push({
       name,
-      description: description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_CHARS),
+      description: redact(description.replace(/\s+/g, ' ').trim()).slice(0, MAX_DESCRIPTION_CHARS),
       inputSchema: schema,
     });
   }

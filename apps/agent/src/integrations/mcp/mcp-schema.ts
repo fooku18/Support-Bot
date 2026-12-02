@@ -27,18 +27,15 @@ export function canonicalJson(value: unknown): unknown {
 
 const options = { strict: false, allErrors: false, validateFormats: false, validateSchema: false };
 function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
-  let ajv = createAjv();
   const compiled = new Map<string, ValidateFunction | null>();
   return (key: string) => {
     const cached = compiled.get(key);
     if (cached !== undefined) return cached;
-    if (compiled.size >= MAX_COMPILED_SCHEMAS) {
-      compiled.clear();
-      ajv = createAjv();
-    }
+    if (compiled.size >= MAX_COMPILED_SCHEMAS) compiled.clear();
     const schema = JSON.parse(key) as Record<string, unknown>;
     let validator: ValidateFunction | null = null;
     try {
+      const ajv = createAjv();
       // Validate against the selected dialect, including nested schema positions.
       const validKeywords = ['$id', '$schema', '$ref'].every(
         (key) => !(key in schema) || typeof schema[key] === 'string',
@@ -47,12 +44,8 @@ function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
       const syntax = { ...schema };
       delete syntax.$schema;
       if (!checkSyntax || (validKeywords && ajv.validateSchema(syntax))) {
-        try {
-          const candidate = ajv.compile(schema);
-          if (!('$async' in candidate)) validator = candidate;
-        } finally {
-          ajv.removeSchema(schema);
-        }
+        const candidate = ajv.compile(schema);
+        if (!('$async' in candidate)) validator = candidate;
       }
     } catch {
       validator = null;
