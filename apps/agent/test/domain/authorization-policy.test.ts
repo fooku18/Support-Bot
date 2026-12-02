@@ -54,26 +54,6 @@ describe('authorization policy', () => {
     ).toBe(false);
   });
 
-  it('rejects the removed task.approveInternet action (web tools need no thread approval)', () => {
-    const withInternet = JSON.parse(policy()) as {
-      roles: Record<string, { grants: Array<{ actions: string[] }> }>;
-    };
-    withInternet.roles.web = { grants: [{ actions: ['task.approveInternet'] }] };
-    expect(() => parseAuthorizationPolicy(JSON.stringify(withInternet))).toThrow(
-      AuthorizationPolicyError,
-    );
-  });
-
-  it('rejects the removed task.approveGitlabWrites action (GitLab writes need no approval)', () => {
-    const withApproval = JSON.parse(policy()) as {
-      roles: Record<string, { grants: Array<{ actions: string[] }> }>;
-    };
-    withApproval.roles.approver = { grants: [{ actions: ['task.approveGitlabWrites'] }] };
-    expect(() => parseAuthorizationPolicy(JSON.stringify(withApproval))).toThrow(
-      AuthorizationPolicyError,
-    );
-  });
-
   it('lets environments grant different tools without code changes', () => {
     const e2e = parseAuthorizationPolicy(policy('webFetch'));
     const production = parseAuthorizationPolicy(policy('atlassian'));
@@ -89,41 +69,6 @@ describe('authorization policy', () => {
     expect(evaluateAuthorization(production, { ...request, resourceId: 'atlassian' }).allowed).toBe(
       true,
     );
-  });
-
-  it('rejects the removed repository actions and resource type', () => {
-    for (const action of ['repository.read', 'workspace.edit', 'gitlab.publish']) {
-      expect(() =>
-        parseAuthorizationPolicy(
-          JSON.stringify({
-            version: 2,
-            policyId: 'removed',
-            defaults: { decision: 'deny' },
-            roles: {
-              old: {
-                grants: [{ actions: [action], resourceType: 'repository', resources: ['*'] }],
-              },
-            },
-            bindings: [],
-          }),
-        ),
-      ).toThrow(AuthorizationPolicyError);
-    }
-    expect(() =>
-      parseAuthorizationPolicy(
-        JSON.stringify({
-          version: 2,
-          policyId: 'removed-type',
-          defaults: { decision: 'deny' },
-          roles: {
-            old: {
-              grants: [{ actions: ['tool.use'], resourceType: 'repository', resources: ['*'] }],
-            },
-          },
-          bindings: [],
-        }),
-      ),
-    ).toThrow(AuthorizationPolicyError);
   });
 
   it('rejects unknown fields, allow-by-default policies, and mismatched resource grants', () => {
@@ -167,9 +112,16 @@ describe('authorization policy', () => {
   });
 });
 
-it('rejects old schemas, the retired blocked list and per-user bindings', () => {
+it('rejects unknown actions and resource types, old schemas, blocked lists and user bindings', () => {
   const source = JSON.parse(policy());
+  const role = (grant: object) => ({ roles: { ...source.roles, old: { grants: [grant] } } });
   for (const change of [
+    role({ actions: ['task.approveInternet'] }),
+    role({ actions: ['task.approveGitlabWrites'] }),
+    ...['repository.read', 'workspace.edit', 'gitlab.publish'].map((action) =>
+      role({ actions: [action], resourceType: 'repository', resources: ['*'] }),
+    ),
+    role({ actions: ['tool.use'], resourceType: 'repository', resources: ['*'] }),
     { version: 1 },
     { blocked: [] },
     { blocked: [{ workspace: 'T1', channel: 'C1', user: 'U1' }] },

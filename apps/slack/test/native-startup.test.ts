@@ -18,7 +18,7 @@ beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
   fs.symlinkSync(fs.realpathSync(path.join(repo, 'node_modules')), path.join(root, 'node_modules'));
   bundle = path.join(root, 'index.mjs');
-  const result = await build({
+  await build({
     absWorkingDir: repo,
     entryPoints: ['src/index.ts'],
     bundle: true,
@@ -27,16 +27,7 @@ beforeAll(async () => {
     format: 'esm',
     target: 'node26',
     outfile: bundle,
-    metafile: true,
   });
-  fs.writeFileSync(path.join(root, 'metafile.json'), JSON.stringify(result.metafile));
-  const contributing = Object.entries(result.metafile.outputs).flatMap(([, output]) =>
-    Object.entries(output.inputs)
-      .filter(([, input]) => input.bytesInOutput > 0)
-      .map(([name]) => name),
-  );
-  for (const name of ['context', 'outbox', 'operations', 'scan', 'interactions'])
-    expect(contributing).not.toContain(`src/${name}.ts`);
 });
 
 function start(env: NodeJS.ProcessEnv, args = ['--process-env']) {
@@ -78,16 +69,9 @@ describe('native-only adapter startup', () => {
       expect(result.stderr).toContain('Native adapter startup refused');
       expect(result.stderr).not.toContain('synthetic-legacy-token');
       expect(requests).toBe(0);
+      expect((await start({})).code).toBe(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
-
-  it('refuses gated coding and missing native settings without fallback', async () => {
-    for (const env of [{ SERVICE_TOKEN: 'synthetic-private' }, {}]) {
-      const result = await start(env);
-      expect(result.code).toBe(1);
-      expect(result.stderr).not.toContain('synthetic-private');
     }
   });
 

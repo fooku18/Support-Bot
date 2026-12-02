@@ -54,26 +54,31 @@ export function codeModeReadResult(value: unknown): unknown {
   }
 }
 
+type CodeModeLimits = Record<keyof typeof CODE_MODE_LIMITS, number>;
+
 /** Bounds what one script may read and return. */
 class BoundedTransport extends IsolatedVmCodeModeTransport {
+  constructor(private readonly limits: CodeModeLimits) {
+    super({ memoryLimitMb: limits.memoryLimitMb });
+  }
+
   override async run(options: TransportRun) {
     let reads = 0;
+    const { maxReads, maxOutputBytes } = this.limits;
     const result = await super.run({
       ...options,
       dispatch: async (tool, args) => {
         reads += 1;
-        if (reads > CODE_MODE_LIMITS.maxReads)
-          throw new Error(`a script may make at most ${CODE_MODE_LIMITS.maxReads} read calls`);
+        if (reads > maxReads) throw new Error(`a script may make at most ${maxReads} read calls`);
         return codeModeReadResult(await options.dispatch(tool, args));
       },
     });
-    if (Buffer.byteLength(JSON.stringify(result) ?? '') <= CODE_MODE_LIMITS.maxOutputBytes)
-      return result;
+    if (Buffer.byteLength(JSON.stringify(result) ?? '') <= maxOutputBytes) return result;
     return {
       success: false,
       error: {
         name: 'OutputLimitError',
-        message: `the script's result and logs exceed ${CODE_MODE_LIMITS.maxOutputBytes} bytes; return only the data needed`,
+        message: `the script's result and logs exceed ${maxOutputBytes} bytes; return only the data needed`,
       },
     };
   }
@@ -84,11 +89,15 @@ class BoundedTransport extends IsolatedVmCodeModeTransport {
  * module access; its only capabilities are the `external_*` functions of
  * `reads`. Each read authorizes itself per call. `authorize` checks the
  * current authorization once before a script starts. */
-export function createNativeCodeMode(reads: ToolsInput, authorize: () => Promise<void>) {
+export function createNativeCodeMode(
+  reads: ToolsInput,
+  authorize: () => Promise<void>,
+  limits: CodeModeLimits = CODE_MODE_LIMITS,
+) {
   assertCodeModeRuntime();
   const code = createCodeMode(
-    { tools: reads, timeout: CODE_MODE_LIMITS.timeoutMs },
-    new BoundedTransport({ memoryLimitMb: CODE_MODE_LIMITS.memoryLimitMb }),
+    { tools: reads, timeout: limits.timeoutMs },
+    new BoundedTransport(limits),
   );
   const tool = code.tool as Tool;
   const execute = tool.execute!;

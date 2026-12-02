@@ -122,30 +122,15 @@ it('rejects stale hashes, unsupported top-level fields and duplicate or foreign 
   const source = document();
   source.toolAssignments[0]!.systemPrompt = 'tampered';
   expect(() => parseCoordinatorAdminDocument(source)).toThrow();
-  expect(() => parseCoordinatorAdminDocument({ ...document(), futurePolicy: {} })).toThrow();
+  expect(() => parseCoordinatorAdminDocument({ ...rehash(document()), futurePolicy: {} })).toThrow(
+    'Invalid coordinator admin document',
+  );
   const duplicate = document();
   duplicate.toolAssignments.push(duplicate.toolAssignments[0]!);
   expect(() => parseCoordinatorAdminDocument(rehash(duplicate))).toThrow();
   const foreign = document();
   foreign.toolAssignments[0]!.teamId = 'TFOREIGN';
   expect(() => parseCoordinatorAdminDocument(rehash(foreign))).toThrow();
-});
-
-it('refuses a document from the previous compiler that still carries runLimits', () => {
-  const { version, installations, authorizationPolicy, toolAssignments } = document();
-  const runLimits = {
-    maxToolCalls: 300,
-    maxCostUsd: 10,
-    maxActiveMinutes: 30,
-    pauseWaitMinutes: 30,
-    toolTimeoutMs: 60_000,
-    maxOutputBytes: 200_000,
-  };
-  const body = { version, installations, authorizationPolicy, toolAssignments, runLimits };
-  const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-  expect(() => parseCoordinatorAdminDocument({ ...body, hash })).toThrow(
-    'Invalid coordinator admin document',
-  );
 });
 
 it('accepts the real empty-admin deny-all document without inventing grants', () => {

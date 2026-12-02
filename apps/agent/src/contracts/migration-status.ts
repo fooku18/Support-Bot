@@ -37,6 +37,7 @@ export async function awaitMigrations(
   waitMs: number,
   log: (line: string) => void,
   behind: (pending: string[]) => Error,
+  pollMs = 2_000,
 ): Promise<void> {
   const deadline = Date.now() + waitMs;
   let waiting = false;
@@ -46,6 +47,6 @@ export async function awaitMigrations(
     if (Date.now() >= deadline) throw behind(missing);
     if (!waiting) log(`waiting for ${store} migrations: ${missing.join(', ')}`);
     waiting = true;
-    await sleep(Math.min(2_000, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
   }
 }

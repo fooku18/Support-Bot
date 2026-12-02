@@ -7,7 +7,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunAttribution } from '../../../src/integrations/providers/attribution.js';
 import { testSelection } from '../../model-fixture.js';
 import {
@@ -283,16 +283,23 @@ describe('cost ledger client', () => {
     let up = false;
     const admin = await fakeAdmin(() => (up ? 204 : 503));
     const { ledger } = ledgerFor(admin.url, { flushMs: 20 });
-    ledger.start();
-    ledger.recordRequest(RUN, OBSERVATION);
-    await ledger.flush();
-    expect(ledger.pending).toBe(1);
-    up = true;
-    await ledger.close();
-    expect(ledger.pending).toBe(0);
-    const posted = admin.posts.length;
-    ledger.recordRequest(RUN, OBSERVATION);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(admin.posts).toHaveLength(posted);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      ledger.start();
+      expect(vi.getTimerCount()).toBe(1);
+      ledger.recordRequest(RUN, OBSERVATION);
+      await ledger.flush();
+      expect(ledger.pending).toBe(1);
+      up = true;
+      await ledger.close();
+      expect(ledger.pending).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      const posted = admin.posts.length;
+      ledger.recordRequest(RUN, OBSERVATION);
+      await vi.advanceTimersByTimeAsync(80);
+      expect(admin.posts).toHaveLength(posted);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

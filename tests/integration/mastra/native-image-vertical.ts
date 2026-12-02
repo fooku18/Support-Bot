@@ -406,15 +406,8 @@ wss.on('connection', (ws: any) => {
 await new Promise<void>((r) => server.listen(9877, '127.0.0.1', r));
 const port = (server.address() as any).port,
   peer = `http://127.0.0.1:${port}`;
-async function freePort() {
-  const s = http.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  const p = (s.address() as any).port;
-  await new Promise<void>((r) => s.close(() => r()));
-  return p;
-}
-const appPort = await freePort(),
-  adapterPort = await freePort();
+const appPort = 9879,
+  adapterPort = 9881;
 // The image sets NODE_OPTIONS=--no-node-snapshot for Code Mode's isolated-vm.
 assert.match(process.env.NODE_OPTIONS ?? '', /--no-node-snapshot/, 'image NODE_OPTIONS');
 const baseEnv: Record<string, string> = {
@@ -550,10 +543,6 @@ try {
     async () => {
       assert.equal(connections, 1);
       assert.equal((await get('/healthz')).runtime, 'native-answer');
-      const r = await fetch(`http://127.0.0.1:${appPort}/tasks`, {
-        headers: { authorization: `Bearer ${secret}` },
-      });
-      assert(!r.ok);
       return { connections, noLegacyConfiguration: true };
     },
   );

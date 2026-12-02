@@ -131,8 +131,7 @@ describe('CONNECT proxy', () => {
     expect(await read(client)).toBe('ping');
     expect(p.stats().active.frontend).toBe(1);
     client.destroy();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(p.stats().active.frontend).toBe(0);
+    await expect.poll(() => p.stats().active.frontend).toBe(0);
     expect(p.stats().tunnels.frontend).toBe(1);
     expect(lines.find((l) => l.event === 'open')).toEqual({
       event: 'open',
@@ -253,8 +252,7 @@ describe('CONNECT proxy', () => {
         reason,
       });
     }
-    await new Promise((r) => setTimeout(r, 50));
-    expect(p.stats().tunnels.tools).toBe(4);
+    await expect.poll(() => p.stats().tunnels.tools).toBe(4);
     expect(p.stats().denied.tools).toBe(3);
     expect(p.stats().tunnels.frontend).toBe(0);
   });

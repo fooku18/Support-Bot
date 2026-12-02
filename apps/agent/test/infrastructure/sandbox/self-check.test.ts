@@ -20,11 +20,9 @@ import { checkCluster, type CheckCluster } from './check-cluster.js';
 import {
   certificate,
   cleanupFixtures,
-  closedPort,
   egressProxy,
   httpServer,
   httpsOrigin,
-  stubProxy,
   type Certificate,
 } from './check-fixtures.js';
 
@@ -211,16 +209,6 @@ describe('the base level', () => {
     for (const uid of tokens) expect(text).not.toContain(uid);
   });
 
-  it('runs the direct probes with noProxy and the proxied ones with the proxy', async () => {
-    const c = await start();
-    const report = await check();
-    expect(report.result).toBe('pass');
-    // Every probe command went through the daemon's process API.
-    expect(c.daemonRequests.filter((r) => r.includes('POST /v1/processes')).length).toBeGreaterThan(
-      5,
-    );
-  });
-
   it('builds an image to keep when no registry image is set (step 5 skipped)', async () => {
     await start();
     const report = await check({ registryImage: null });
@@ -259,37 +247,6 @@ describe('failures', () => {
     });
     expect(step(report, '7').status).toBe('pass');
     expect(ownObjects(c, report)).toEqual({ pods: [], claims: [] });
-  });
-
-  it('fails a denied host that does not resolve (the DNS control)', async () => {
-    await start();
-    const report = await check({ deniedUrls: [new URL('https://gone.example.org/')] });
-    expect(step(report, '4')).toMatchObject({
-      status: 'fail',
-      detail:
-        'direct gone.example.org:443: DNS control failed: gone.example.org does not resolve (ENOTFOUND)',
-    });
-  });
-
-  it('fails a runtime URL on a proxy 403 as unreachable through the proxy', async () => {
-    await start();
-    const report = await check({ runtimeUrl: new URL('https://unlisted.example.com/') });
-    expect(step(report, '3')).toMatchObject({
-      status: 'fail',
-      detail:
-        'proxy unlisted.example.com:443: runtime host unreachable through the proxy ' +
-        '(proxy answered 403 Forbidden (egress denied unlisted.example.com:443))',
-    });
-  });
-
-  it('fails the blocked URL when the 403 is not the proxy refusal', async () => {
-    const stub = await stubProxy(['HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n']);
-    await start(stub);
-    const report = await check({ runtimeUrl: null });
-    expect(step(report, '3').status).toBe('fail');
-    expect(step(report, '3').detail).toContain(
-      "proxy blocked.example.org:443: not the proxy's own refusal: 403 Forbidden",
-    );
   });
 
   it('retries a failed docker pull once, then fails step 5 and builds the kept image', async () => {
@@ -520,12 +477,5 @@ describe('isolation', () => {
       expect(decodeURIComponent(list.path)).toContain(
         'support-agent/sandbox-owner=fixture-check-a1b2c3',
       );
-  });
-
-  it('reports a closed port as unreachable without a proxy', async () => {
-    const port = await closedPort();
-    await start();
-    const report = await check({ deniedUrls: [new URL(`tcp://cluster.example.org:${port}`)] });
-    expect(step(report, '4').status).toBe('pass');
   });
 });

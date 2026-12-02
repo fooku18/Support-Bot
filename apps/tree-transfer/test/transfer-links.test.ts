@@ -13,8 +13,6 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  MAX_LINK_TARGET_BYTES,
-  TREE_MEDIA_TYPE,
   TREE_TRANSFER_VERSION,
   TransferError,
   buildTreeManifest,
@@ -70,20 +68,6 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<Buffer[]> {
   for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   return chunks;
 }
-
-describe('transfer v2', () => {
-  it('pins the protocol version and media type', () => {
-    expect(TREE_TRANSFER_VERSION).toBe(2);
-    expect(TREE_MEDIA_TYPE).toBe('application/x-support-agent-tree-v2');
-    expect(MAX_LINK_TARGET_BYTES).toBe(1024);
-  });
-
-  it('refuses a v1 manifest', () => {
-    expect(() =>
-      validateTreeManifest({ version: 1, root: 'checkout', files: [], totalBytes: 0 }, policy),
-    ).toThrow(/unsupported transfer manifest version: 1/);
-  });
-});
 
 describe('manifest union with committed symlinks', () => {
   let dir: string;
@@ -442,7 +426,7 @@ describe('v2 stream with links', () => {
         dest,
         policy,
       ),
-    ).rejects.toThrow(/version/);
+    ).rejects.toThrow(/unsupported transfer manifest version: 1/);
   });
 });
 

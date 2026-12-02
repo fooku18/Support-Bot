@@ -97,10 +97,10 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
   expect({ instructions: sha(instructions), hash: result.hash }).toEqual(PINNED);
 });
 
-// Taken on main 81f0980 (answer-only); coding off must reproduce them exactly.
+// The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '1348e62607fc33baba109ceaa7c8bdb3152f68c772a6ff31fac8cd096b192943',
-  hash: '2db0731fc7bc8d90f0b318610ec0b048df24d6ca614a02e348141a8dd8d22274',
+  instructions: '01f6b5a4365838e685950b7370844a5546acbe9673545993a511cca26896a062',
+  hash: '082a287231ce6f258ba13956e7fe0b593474e6aa1200f7e1ed46fbb4961dbf54',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
@@ -151,12 +151,12 @@ describe('the coding deployments pin their own instructions, limits and executio
   };
 
   it('explore: as on main (40 steps / 600 s)', async () => {
-    // Instructions taken on main 57c9a56 (explore); B2 leaves explore unchanged.
+    // Taken on main 3ee7f3a (explore, built-in instructions v2); B2 leaves explore unchanged.
     expect(
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
-      instructions: 'e1641aa1afa1dc31b6ba8b472fde394787fb3eab3ae04b4ce6ae8f1e079d769a',
-      hash: 'c13e4b2859ce81aea279f4fdc8ff0b2eedbf9db75efa49618619c0175abc6127',
+      instructions: 'bf3beff5991b0e89952757d948062296ee16859723c5b06ecb834cde034a55dd',
+      hash: '860cd0b2f2ea7554bf594c48c2e4dd7681caf8dc9d3d6c8091a6e29a82c95906',
     });
   });
 
@@ -168,8 +168,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '884d886220dddeca50304c1ce3ee9ad4ce3b49c35589b48f0661e649ce4c08a0',
-      hash: '39231af4ca3856421551ed4b55f463cb2de35a1e21db261f1dd9dd8b52c8abf0',
+      instructions: 'd84994abade78ec5b96e0d4c6197cf7460464770efd8bcfc3ef449cc952d3bc6',
+      hash: '459175631043e9ff315029f5e6f284a733a42586bb9de34a97f0287b766c2f56',
     });
   });
 });

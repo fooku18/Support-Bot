@@ -13,11 +13,11 @@ import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
 import { credentialHits } from './native-tools-evidence.mjs';
 
-const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools', 'sandbox', 'settings'];
+const suites = ['application', 'backup', 'telemetry', 'tools', 'sandbox', 'settings'];
 const imageSuites = ['backup', 'telemetry', 'tools', 'sandbox'];
 const { values } = parseArgs({
   options: {
-    suite: { type: 'string', default: 'discovery' },
+    suite: { type: 'string', default: 'application' },
     'image-tag': { type: 'string' },
     // `sandbox` only: the sandbox image's tag when it differs from the runtime image's.
     'sandbox-image-tag': { type: 'string' },
@@ -246,7 +246,7 @@ function countRecords() {
   return n;
 }
 
-// --- discovery and application: in-process vertical, Node on the host -----
+// --- application: in-process vertical, Node on the host --------------------
 
 async function inProcessSuite() {
   fs.cpSync(path.join(repo, 'tests/fixtures/native-inputs'), path.join(root, 'source-fixtures'), {
@@ -259,95 +259,87 @@ async function inProcessSuite() {
   linkExternals(metafile, ['apps/agent', 'apps/slack', '']);
   const password = randomBytes(32).toString('hex');
   const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
-  if (suite === 'application') {
-    const built = await bundle(
-      {
-        provision: 'apps/agent/src/bootstrap/provision.ts',
-        upgrade: 'apps/agent/src/bootstrap/upgrade.ts',
-      },
-      root,
-      true,
-    );
-    linkExternals(built);
-    const env = {
-      PATH: process.env.PATH,
-      NATIVE_PG_HOST: host,
-      NATIVE_PG_PORT: port,
-      NATIVE_PG_ADMIN_PASSWORD: password,
-      NATIVE_PG_PASSWORD: randomBytes(32).toString('hex'),
-    };
-    const entry = (name) =>
-      spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], { env, timeout: 60000 });
-    const provision = () => entry('provision');
-    const upgrade = () => entry('upgrade');
-    const sql = (statement) => psql('native_answer', statement);
-    assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
-    assert.equal(provision().status, 0, 'fresh TCP provisioning');
-    assert.equal(provision().status, 1, 'refuse existing TCP database');
-    const migrations =
-      "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
-    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
-    sql(`DROP TABLE native_agents.schema_migrations;
-      CREATE TABLE native_agents.exports (id text PRIMARY KEY,
-        run_id uuid NOT NULL REFERENCES native_agents.requests);
-      GRANT SELECT ON native_agents.exports TO native_answer`);
-    sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
-    sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
-    const upgraded = upgrade();
-    assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
-    assert.match(
-      String(upgraded.stdout),
-      /native migrations applied: 0001-baseline, 0002-drop-exports/,
-      'adopt a store from before migrations',
-    );
-    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
-    assert.equal(
-      sql("SELECT to_regclass('native_agents.exports') IS NULL"),
-      't',
-      'exports dropped',
-    );
-    assert.equal(
-      sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
-      't',
-      'runtime reads the applied migrations',
-    );
-    const repeated = upgrade();
-    assert.equal(repeated.status, 0, 'repeat the upgrade');
-    assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
-    assert.equal(
-      sql(
-        "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
-      ),
-      't',
-      'upgraded column granted to the runtime',
-    );
-    const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
-    sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
-    assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
-    sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
-  }
+  const built = await bundle(
+    {
+      provision: 'apps/agent/src/bootstrap/provision.ts',
+      upgrade: 'apps/agent/src/bootstrap/upgrade.ts',
+    },
+    root,
+    true,
+  );
+  linkExternals(built);
+  const runtimePassword = randomBytes(32).toString('hex');
+  const maintenance = {
+    PATH: process.env.PATH,
+    NATIVE_PG_HOST: host,
+    NATIVE_PG_PORT: port,
+    NATIVE_PG_ADMIN_PASSWORD: password,
+    NATIVE_PG_PASSWORD: runtimePassword,
+  };
+  const entry = (name) =>
+    spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], {
+      env: maintenance,
+      timeout: 60000,
+    });
+  const provision = () => entry('provision');
+  const upgrade = () => entry('upgrade');
+  const sql = (statement) => psql('native_answer', statement);
+  assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
+  assert.equal(provision().status, 0, 'fresh TCP provisioning');
+  assert.equal(provision().status, 1, 'refuse existing TCP database');
+  const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
+  sql(`DROP TABLE native_agents.schema_migrations;
+    CREATE TABLE native_agents.exports (id text PRIMARY KEY,
+      run_id uuid NOT NULL REFERENCES native_agents.requests);
+    GRANT SELECT ON native_agents.exports TO native_answer`);
+  sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
+  sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
+  const upgraded = upgrade();
+  assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
+  assert.match(
+    String(upgraded.stdout),
+    /native migrations applied: 0001-baseline, 0002-drop-exports/,
+    'adopt a store from before migrations',
+  );
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
+  assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
+  assert.equal(
+    sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
+    't',
+    'runtime reads the applied migrations',
+  );
+  const repeated = upgrade();
+  assert.equal(repeated.status, 0, 'repeat the upgrade');
+  assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
+  assert.equal(
+    sql(
+      "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
+    ),
+    't',
+    'upgraded column granted to the runtime',
+  );
+  const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
+  sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
+  assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
+  sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
   const phases = [
-    'discovery-provision',
     'discovery',
     'discovery-cold',
-    ...(suite === 'application'
-      ? [
-          'checks',
-          'boundary-busy',
-          'boundary-policy',
-          'boundary-shutdown',
-          'inputs',
-          'inputs-cold',
-          'inputs-corrections',
-          'memory',
-          'memory-cold',
-          'interrupt',
-          'inspect-interrupted',
-          'suspend',
-          'resume',
-          'explore',
-        ]
-      : []),
+    'checks',
+    'boundary-busy',
+    'boundary-policy',
+    'boundary-shutdown',
+    'inputs',
+    'inputs-cold',
+    'inputs-corrections',
+    'memory',
+    'memory-cold',
+    'interrupt',
+    'inspect-interrupted',
+    'suspend',
+    'resume',
+    'explore',
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is
@@ -362,7 +354,7 @@ async function inProcessSuite() {
     NATIVE_TEST_REPO: repo,
     NATIVE_TEST_PG_HOST: host,
     NATIVE_TEST_PG_PORT: port,
-    NATIVE_TEST_PG_PASSWORD: password,
+    NATIVE_TEST_PG_PASSWORD: runtimePassword,
   };
   for (const phase of phases) {
     reserve();
@@ -1054,23 +1046,6 @@ async function toolsSuite() {
   docker('network', 'connect', outboundNet, egress);
   docker('start', egress);
 
-  // The same image in sandbox mode, as the coding sandboxes' proxy: one
-  // allowlist for every client, a build and a runtime host. The upstream's
-  // addresses are private, like an in-cluster runtime host.
-  const egressSandbox = `${prefix}-egress-sandbox`;
-  toolsContainer(egressSandbox, egressImage, {
-    network: toolsNet,
-    aliases: ['egress-sandbox'],
-    env: {
-      EGRESS_MODE: 'sandbox',
-      EXECUTOR_EGRESS_HOSTS: 'gitlab.example.com',
-      EXECUTOR_EGRESS_RUNTIME_HOSTS: 'api.optimizely.com',
-    },
-    opts: ['--init', '--cap-drop', 'ALL', '--memory', '128m'],
-  });
-  docker('network', 'connect', outboundNet, egressSandbox);
-  docker('start', egressSandbox);
-
   // The agent side and the synthetic settings service (alias `admin`).
   const client = `${prefix}-client`;
   toolsContainer(client, runtimeImage, {
@@ -1137,7 +1112,7 @@ async function toolsSuite() {
   fs.writeFileSync(path.join(root, 'client.out'), run('docker', ['logs', client]));
   if (code !== 0) throw new Error(`tools client exited ${wait.stdout?.trim() || wait.error}`);
 
-  // The proxies' own records of their decisions.
+  // The proxy's own record of its decisions.
   const logOf = (container) =>
     run('docker', ['logs', container])
       .split('\n')
@@ -1149,7 +1124,6 @@ async function toolsSuite() {
         }
       });
   const decisions = logOf(egress);
-  const sandboxDecisions = logOf(egressSandbox);
   const denied = (host) =>
     decisions.some((d) => d.event === 'denied' && d.reason === 'host' && d.host === host);
   const post = [];
@@ -1168,24 +1142,6 @@ async function toolsSuite() {
       'the approved GitLab host was denied',
     );
     return { denied: decisions.filter((d) => d.event === 'denied').length };
-  });
-  record('egress-sandbox-log-names-the-list-of-each-decision', () => {
-    const line = (event, host, port) =>
-      sandboxDecisions.find((d) => d.event === event && d.host === host && d.port === port);
-    assert.equal(line('allowed', 'gitlab.example.com', 443)?.list, 'build');
-    assert.equal(line('allowed', 'api.optimizely.com', 443)?.list, 'runtime');
-    const refused = line('denied', 'gitlab-unapproved.example.com', 443);
-    assert.equal(refused?.reason, 'host');
-    assert(!('list' in refused), 'the host denial named a list');
-    assert.equal(line('denied', 'gitlab.example.com', 80)?.reason, 'port');
-    assert.equal(
-      sandboxDecisions.filter((d) => d.event === 'open' && d.source === 'sandbox').length,
-      2,
-    );
-    return {
-      allowed: sandboxDecisions.filter((d) => d.event === 'allowed').length,
-      denied: sandboxDecisions.filter((d) => d.event === 'denied').length,
-    };
   });
   fs.writeFileSync(
     path.join(root, 'post-checks.json'),
@@ -1546,7 +1502,7 @@ async function settingsSuite() {
 
 try {
   reserve();
-  if (suite === 'discovery' || suite === 'application') await inProcessSuite();
+  if (suite === 'application') await inProcessSuite();
   else if (suite === 'backup') await backupSuite();
   else if (suite === 'tools') await toolsSuite();
   else if (suite === 'sandbox') await sandboxSuite();

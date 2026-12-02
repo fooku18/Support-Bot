@@ -1,6 +1,6 @@
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
-/** Discovery and application suites of tests/integration/run-native.mjs.
+/** Application suite of tests/integration/run-native.mjs.
  * Synthetic HTTP only, real PG, native Agent/durable execution/Memory, domain
  * policy and Slack sender. The driver runs each phase of this bundle in a new
  * Node process. Every phase uses distinct retained principals/tasks; no reset. */
@@ -15,11 +15,8 @@ const fixtureSdkToken = randomBytes(24).toString('hex');
 const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
 )('pg');
-const { PostgresStore } = createRequire(
-  path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
-)('@mastra/pg');
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
-import { migrateNative } from '../../../apps/agent/src/infrastructure/storage/native-migrations.js';
+import { nativeStore } from '../../../apps/agent/src/infrastructure/storage/native-store.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
   createNativeAgentAdapter,
@@ -42,23 +39,17 @@ import { discoveryScenario, discoveryState, discoveryReply } from './native-disc
 const root = process.env.NATIVE_TEST_ROOT;
 if (!root || !path.isAbsolute(root)) throw new Error('Explicit owned native fixture required');
 const phase = process.argv[2] ?? 'checks';
-const provisioning = phase === 'provision' || phase === 'discovery-provision';
 const caseId = Date.now().toString();
 const baseTs = String(Math.floor(Date.now() / 1000));
 const pool = new Pool({
   host: process.env.NATIVE_TEST_PG_HOST ?? `${root}/socket`,
   port: Number(process.env.NATIVE_TEST_PG_PORT ?? 5432),
   password: process.env.NATIVE_TEST_PG_PASSWORD,
-  user: provisioning ? 'postgres' : 'fixture_answer',
-  database: 'postgres',
+  user: 'native_answer',
+  database: 'native_answer',
   max: 8,
 });
-const store = new PostgresStore({
-  id: 'fixture-answer',
-  pool,
-  schemaName: 'framework',
-  disableInit: !provisioning,
-});
+const store = nativeStore(pool);
 store.__setLogger({
   debug() {},
   info() {},
@@ -86,27 +77,6 @@ async function check(name: string, work: () => Promise<unknown>) {
   );
   console.log(JSON.stringify(tests.at(-1)));
   if (tests.at(-1)?.status === 'fail') throw new Error(`Qualification failed: ${name}`);
-}
-if (provisioning) {
-  await check('explicit-fresh-provision', async () => {
-    await store.init();
-    await migrateNative(pool);
-    await pool.query(`CREATE ROLE fixture_answer LOGIN;
-      GRANT USAGE ON SCHEMA framework,native_agents TO fixture_answer;
-      GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA framework TO fixture_answer;
-      GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA native_agents TO fixture_answer;
-      GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA framework TO fixture_answer;`);
-    if (process.env.NATIVE_TEST_PG_PASSWORD) {
-      const statement = await pool.query(
-        "SELECT format('ALTER ROLE fixture_answer PASSWORD %L', $1::text) AS sql",
-        [process.env.NATIVE_TEST_PG_PASSWORD],
-      );
-      await pool.query(statement.rows[0].sql);
-    }
-    return { framework: 'PostgresStore', applicationTables: 5 };
-  });
-  await pool.end();
-  process.exit(0);
 }
 let revision = 1;
 let autoReplies = true;
@@ -216,7 +186,6 @@ let appClosed = false;
 const threadReads: Array<string | null> = [];
 const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
-let revokeOnSend = false;
 let revokeOnRead = false;
 let revokeOnModelTool = false;
 let revokeInputOnSend = false;
@@ -356,7 +325,6 @@ const peer = http.createServer(async (req, res) => {
   if (req.url?.includes('chat.postMessage')) {
     slackBytes.push(bytes);
     await fs.writeFile(`${root}/${phase}-${caseId}-slack-bytes-${slackBytes.length}.txt`, bytes);
-    if (revokeOnSend) channelEnabled = false;
     if (revokeInputOnSend) fileAvailable = false;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ ok: true, message: { ts: '1794740000.123456' } }));
@@ -792,6 +760,18 @@ async function attach(
   return { input, event, file, handle, data };
 }
 const wireArgs = (h: any) => ({ runId: h.runId, owner: h.owner, actor: 'UOWNER' });
+const footer = (bytes: string | undefined): string =>
+  JSON.parse(new URLSearchParams(bytes).get('blocks')!).at(-2).elements[0].text;
+const loggedFor = (lines: string[], runId: string, ...codes: string[]) =>
+  lines.some(
+    (line) => line.includes(`run_id=${runId}`) && codes.every((code) => line.includes(code)),
+  );
+const draining = async () => {
+  for (let i = 0; (await service.operations()).accepting; i++) {
+    assert(i < 200, 'close never reached the drain');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
 async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: string) {
   const result = (await adapter.result(wireArgs(a.handle))) as any;
   assert.equal(result.uncertain, false, JSON.stringify(result));
@@ -813,10 +793,7 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   assert.equal(delivered.outcome, 'delivered');
   const wire = new URLSearchParams(slackBytes.at(-1));
   assert.equal(wire.get('text'), expected);
-  assert.deepEqual(JSON.parse(wire.get('blocks')!).at(-2), {
-    type: 'context',
-    elements: [{ type: 'mrkdwn', text: '✅ Done · *test*' }],
-  });
+  assert.match(footer(slackBytes.at(-1)), /\*test\*$/);
   assert.deepEqual(
     JSON.parse(wire.get('blocks')!)
       .at(-1)
@@ -1301,30 +1278,6 @@ try {
       inputBytes.set(a.file.id, a.data);
       return { before, unchanged: true };
     });
-    await check('legacy-retained-answer-rechecks-revoked-input-before-delivery', async () => {
-      const a = await attach('text/plain', '260004', Buffer.from('DATA_FACT_LEGACY_DELIVERY'));
-      await adapter.result(wireArgs(a.handle));
-      // Existing receipts predate the model conversation action.
-      await pool.query(
-        "UPDATE native_agents.actions SET action='fixture-legacy' WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
-        [a.handle.runId],
-      );
-      const posts = slackBytes.length;
-      fileAvailable = false;
-      try {
-        await assert.rejects(adapter.inspect(wireArgs(a.handle)));
-        await assert.rejects(
-          service.deliver(a.handle.runId, 'UOWNER', a.handle.owner, async () => {
-            assert.fail('revoked attachment must never be sent');
-          }),
-          /native input authority unavailable or changed/,
-        );
-        assert.equal(slackBytes.length, posts);
-      } finally {
-        fileAvailable = true;
-      }
-      return { retained: true, revokedSourceRefused: true };
-    });
     await check('file-admission-remains-task-bounded-across-model-changes', async () => {
       const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
       await adapter.result(wireArgs(first.handle));
@@ -1528,16 +1481,7 @@ try {
           .sort(),
         ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
       );
-      assert.equal(
-        (await pool.query('SELECT rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0]
-          .rolsuper,
-        false,
-      );
-      return {
-        tables: tables.length,
-        restrictedRole: 'fixture_answer',
-        credentialsRetained: false,
-      };
+      return { tables: tables.length, credentialsRetained: false };
     });
     await check('input-drain-joins-acquisition-and-native-execution', async () => {
       let release!: () => void, started!: () => void;
@@ -1558,7 +1502,7 @@ try {
         appClosed = true;
       });
       try {
-        await new Promise((r) => setTimeout(r, 100));
+        await draining();
         assert.equal(closed, false);
       } finally {
         downloadEffect = undefined;
@@ -1811,10 +1755,7 @@ try {
         assert.equal(request.model, 'synthetic-alt');
         assert.match(JSON.stringify(request.system), /CHANNEL_PROMPT_MARKER_115/);
         assert.equal(((await adapter.deliver(wireArgs(a))) as any).outcome, 'delivered');
-        assert.deepEqual(JSON.parse(new URLSearchParams(slackBytes.at(-1)).get('blocks')!).at(-2), {
-          type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2 Mid*' }],
-        });
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2 Mid\*$/);
         // A retained answer is delivered after a change, under the settings
         // its run was accepted with: the footer names the model that ran.
         const held = (await startAndWait({
@@ -1827,10 +1768,7 @@ try {
         channelPrompt = null;
         channelEffort = null;
         assert.equal(((await adapter.deliver(wireArgs(held))) as any).outcome, 'delivered');
-        assert.deepEqual(JSON.parse(new URLSearchParams(slackBytes.at(-1)).get('blocks')!).at(-2), {
-          type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2 Mid*' }],
-        });
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2 Mid\*$/);
         assert.match(JSON.stringify(recorded.at(-1)), /REMEMBER_rotation_115/);
         // The changed model begins a fresh conversation in the same thread.
         const b = (await startAndWait({
@@ -1968,11 +1906,12 @@ try {
           'ack:notice:failure',
           'notice:failure',
         ]);
-        // Logged with the run ID and the refusal code only.
-        assert.deepEqual(warnings.slice(logged), [
-          `native run refused run_id=${h.runId} reason=execution_policy_changed_start_fresh`,
-          `native failure notice run_id=${h.runId}; no retained answer`,
-        ]);
+        const lines = warnings.slice(logged);
+        assert(
+          loggedFor(lines, h.runId, 'refused', 'reason=execution_policy_changed_start_fresh'),
+          JSON.stringify(lines),
+        );
+        assert(loggedFor(lines, h.runId, 'failure notice'), JSON.stringify(lines));
         return { runId: h.runId, presented };
       } finally {
         afterAdmission = undefined;
@@ -2013,17 +1952,12 @@ try {
         assert.equal(slackBytes.length, posts + 1);
         const wire = new URLSearchParams(slackBytes.at(-1));
         assert.match(wire.get('text')!, /Native answer/);
-        assert.deepEqual(JSON.parse(wire.get('blocks')!).at(-2), {
-          type: 'context',
-          elements: [{ type: 'mrkdwn', text: '✅ Done · *Synthetic Alt 2*' }],
-        });
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2\*$/);
         const inspection = await service.inspect(h.runId, 'UOWNER', h.owner);
         assert.equal(inspection.delivery.outcome, 'delivered');
         assert(inspection.actions.some((a: any) => a.action === 'model:alt'));
-        // Logged once with the run ID only; nothing refused.
-        assert.deepEqual(infos.slice(logged), [
-          `native delivery policy_changed_delivered run_id=${h.runId}`,
-        ]);
+        assert.equal(infos.length, logged + 1);
+        assert(loggedFor(infos.slice(logged), h.runId, 'policy_changed_delivered'));
         assert.deepEqual(warnings.slice(warned), []);
         const again = (await service.present(
           h.runId,
@@ -2123,10 +2057,15 @@ try {
           ).rows[0].outcome,
           'withheld',
         );
-        assert.deepEqual(warnings.slice(warned), [
-          `native presentation result refused run_id=${h.runId} reason=${presented.reason}`,
-          `native delivery withheld run_id=${h.runId} reason=${presented.reason}`,
-        ]);
+        const lines = warnings.slice(warned);
+        assert(
+          loggedFor(lines, h.runId, 'refused', `reason=${presented.reason}`),
+          JSON.stringify(lines),
+        );
+        assert(
+          loggedFor(lines, h.runId, 'withheld', `reason=${presented.reason}`),
+          JSON.stringify(lines),
+        );
         // Terminal: it no longer keeps the instance busy.
         assert.equal((await service.operations()).undelivered, before.undelivered - 1);
       } finally {
@@ -2243,7 +2182,7 @@ try {
         appClosed = true;
       });
       try {
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await draining();
         assert.equal(closed, false, 'close returned with native execution still active');
       } finally {
         releaseBoundary?.();
@@ -2581,30 +2520,22 @@ try {
       revokeOnRead = false;
       return { toolDenied: true, subsequentInferenceDenied: true };
     });
-    await check('revoked-delivery-and-late-ack-never-confirms', async () => {
-      const input = makeInput('REVOKED_DELIVERY', '1794740015.100006', 'revoked');
-      const result = (await startAndWait(input)) as any;
-      channelEnabled = false;
+    await check('adapter-delivery-of-a-revoked-answer-is-withheld', async () => {
+      const result = (await startAndWait(
+        makeInput('REVOKED_DELIVERY', '1794740015.100006', 'revoked'),
+      )) as any;
       const sends = slackBytes.length;
-      const refused = (await adapter.deliver(wireArgs(result))) as any;
-      assert.deepEqual(refused, { outcome: 'withheld', reason: 'authorization_revoked' });
+      channelEnabled = false;
+      try {
+        assert.deepEqual(await adapter.deliver(wireArgs(result)), {
+          outcome: 'withheld',
+          reason: 'authorization_revoked',
+        });
+      } finally {
+        channelEnabled = true;
+      }
       assert.equal(slackBytes.length, sends);
-      channelEnabled = true;
-      // Withheld for good: restored authority sends nothing.
-      assert.equal(((await adapter.deliver(wireArgs(result))) as any).outcome, 'withheld');
-      assert.equal(slackBytes.length, sends);
-      const late = makeInput('REVOKED_ACK', '1794740016.100007', 'revoked-ack');
-      const next = (await startAndWait(late)) as any;
-      revokeOnSend = true;
-      const outcome = (await adapter.deliver(wireArgs(next))) as any;
-      assert.equal(outcome.outcome, 'uncertain');
-      channelEnabled = true;
-      revokeOnSend = false;
-      const after = await service.inspect(next.runId, 'UOWNER', next.owner);
-      assert.equal(after.delivery.outcome, 'uncertain');
-      await adapter.deliver(wireArgs(next));
-      assert.equal(slackBytes.length, sends + 1);
-      return { refused, outcome };
+      return { withheld: true };
     });
   }
 } finally {

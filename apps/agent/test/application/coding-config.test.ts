@@ -313,6 +313,11 @@ const cases: Case[] = [
     refused: 'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
   },
   {
+    name: 'a CLI runtime token without its URL',
+    env: { CLI_RUNTIME_TOKEN: 'fixture' },
+    refused: 'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
+  },
+  {
     name: 'a placeholder CLI runtime token',
     env: { ...cli, CLI_RUNTIME_TOKEN: '<operator: token>' },
     refused: 'CLI_RUNTIME_TOKEN required',
@@ -354,8 +359,11 @@ const cases: Case[] = [
   },
 ];
 
+const asRoot = process.getuid?.() === 0;
+
 describe('the coding switches', () => {
-  it.each(cases)('config-check and startup agree: $name', async (entry) => {
+  it.for(cases)('config-check and startup agree: $name', async (entry, { skip }) => {
+    skip(asRoot && entry.env.NATIVE_CODING_STORE === readonly, 'root can write a read-only store');
     for (const offline of [false, true]) {
       const expected = offline && entry.offline ? entry.offline : entry;
       const lines: string[] = [];

@@ -116,7 +116,7 @@ async function bind(kinds: Array<'gitlab' | 'slack'>, url: string, run?: SearchR
   const cfg = config(kinds);
   return nativeReadServices({
     configuration: async () => cfg,
-    cli: { url, token: 'synthetic-cli' },
+    cli: { url, token: 'synthetic-cli', readinessRetryMs: 0 },
   })({ teamId: TEAM, channelId: 'CCHAN' } as never, new AbortController().signal, run);
 }
 
@@ -139,7 +139,8 @@ describe('native read binding under tool runtime readiness', () => {
     await expect(binding.services.gitlab('get_project', { project: 'a/b' })).rejects.toThrow(
       /Unavailable/,
     );
-  }, 20_000);
+    expect(runtime.calls()).toBe(3);
+  });
 
   it('answers without a tool whose runtime check fails and keeps the others', async () => {
     const runtime = await cliRuntime(report({ instances: [gitlabReady()] }));
