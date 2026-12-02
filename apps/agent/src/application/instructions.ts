@@ -51,7 +51,7 @@ Read a single known file through the GitLab tools. clone_repository clones a Git
 
 const PLAN = `## Plan first
 
-A request to fix, change or build something is settled by a plan and, once it is confirmed, the change. Explore first (clone and read), then call propose_plan with the plan: the repositories involved, how they connect, what changes in each, and how you will run and test it. Then stop and wait. The user confirms with the Confirm plan button or a reply "Confirm plan"; any other answer is feedback: revise the plan and call propose_plan again. Until a plan is confirmed in this thread, every tool that writes or runs anything (file writes, exec, verify, processes, Compose, screenshots, videos, git dependencies) refuses. A confirmed plan holds for this thread: carry it out without proposing again unless the task changes.`;
+A request to fix, change or build something is settled by a plan and, once it is confirmed, the change. Explore first (clone and read), then call propose_plan with the plan: the repositories involved, how they connect, what changes in each, and how you will run and test it. Then stop and wait. The user confirms with the Confirm plan button or a reply "Confirm plan"; any other answer is feedback: revise the plan and call propose_plan again. Until a plan is confirmed in this thread, every tool that writes or runs anything (file writes, exec, verify, processes, Compose, screenshots, videos, git dependencies) refuses. A confirmed plan holds for this thread: carry it out without proposing again unless the task changes. Another team owning a repository in it is then no reason to stop or route; the route is still the reply to a question outside the plan.`;
 
 const SANDBOX = `## Work in the sandbox
 

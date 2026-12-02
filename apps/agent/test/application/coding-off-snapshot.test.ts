@@ -161,6 +161,7 @@ describe('the coding deployments pin their own instructions, limits and executio
   });
 
   it('sandbox: 80 steps / 3600 s and the sandbox instructions', async () => {
+    // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule).
     expect(
       await policy(
         'sandbox',
@@ -168,8 +169,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: 'd84994abade78ec5b96e0d4c6197cf7460464770efd8bcfc3ef449cc952d3bc6',
-      hash: '459175631043e9ff315029f5e6f284a733a42586bb9de34a97f0287b766c2f56',
+      instructions: '33d6e79f2d28439cfdb0715e4c8a2e2854e41d34ce45a0d82dbf399fd70d223c',
+      hash: '03f1393448363bafa2ac5721f7874ab07c311553384bc70217bf9daf2d0d0d31',
     });
   });
 });

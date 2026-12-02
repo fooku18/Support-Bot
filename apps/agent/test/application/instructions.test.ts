@@ -73,6 +73,12 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     expect(nativeInstructions(limits)).not.toContain('propose_plan');
     expect(nativeInstructions(limits, { coding: 'explore' })).not.toContain('propose_plan');
     expect(sandbox).toContain('at most 80 steps and 3600 seconds');
+    // B2-R7-01: the routing rule stays as it is outside sandbox mode.
+    expect(nativeInstructions(limits)).not.toContain('no reason to stop or route');
+    expect(nativeInstructions(limits, { coding: 'explore' })).not.toContain(
+      'no reason to stop or route',
+    );
+    expect(sandbox).toContain('If another team owns it, the route is the reply');
   });
 
   it('keep the shared sections and let the role and reply cover the sandbox work', () => {
@@ -97,6 +103,8 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     'any other answer is feedback: revise the plan and call propose_plan again',
     'Until a plan is confirmed in this thread, every tool that writes or runs anything',
     'A confirmed plan holds for this thread',
+    // B2-R7-01: a confirmed plan qualifies the shared routing rule, only here.
+    'Another team owning a repository in it is then no reason to stop or route; the route is still the reply to a question outside the plan.',
     // Discovery, as in explore; clones stay for the thread.
     'Find the repositories yourself',
     "where the clones stay for the thread's later messages",
