@@ -10,6 +10,7 @@ import {
   readCodingMode,
   writeModelMode,
   writeCodingMode,
+  usesSandbox,
 } from '../deploy/lib/native-deployment.mjs';
 try {
   const { positionals, values } = parseArgs({
@@ -24,7 +25,7 @@ try {
   const action = positionals[0];
   if (positionals.length !== 1 || !['up', 'ps', 'down'].includes(action))
     throw new Error(
-      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore|sandbox] [--provision]',
+      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore|sandbox|publish] [--provision]',
     );
   if (values.provision && action !== 'up') throw new Error('provision requires up');
   if (values['model-mode'] !== undefined && action !== 'up')
@@ -62,7 +63,7 @@ try {
     }
     // A running sandbox is always stopped too, whatever the record says.
     if (
-      coding !== 'sandbox' &&
+      !usesSandbox(coding) &&
       found.some((c) => ['sandbox', 'sandbox-egress'].includes(c.service) && c.running)
     ) {
       coding = 'sandbox';
@@ -74,7 +75,7 @@ try {
     compose(d, [
       'stop',
       'native-answer',
-      ...(coding === 'sandbox' ? ['sandbox', 'sandbox-egress'] : []),
+      ...(usesSandbox(coding) ? ['sandbox', 'sandbox-egress'] : []),
       ...(mode === 'stub' ? ['model-stub'] : []),
       'native-cli-runtime',
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native' ? ['native-observability'] : []),
@@ -98,7 +99,7 @@ try {
     // the next sandbox start): a stack without the overlay, also another
     // checkout's, then finds only services it knows and adopts the project.
     if (
-      coding !== 'sandbox' &&
+      !usesSandbox(coding) &&
       found.some((c) => ['sandbox', 'sandbox-egress'].includes(c.service))
     ) {
       compose(
@@ -123,7 +124,7 @@ try {
       'admin',
       'native-postgres',
       ...(mode === 'stub' ? ['model-stub'] : []),
-      ...(coding === 'sandbox' ? ['sandbox-egress', 'sandbox'] : []),
+      ...(usesSandbox(coding) ? ['sandbox-egress', 'sandbox'] : []),
       'native-answer',
       'adapter',
     ]);

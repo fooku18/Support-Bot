@@ -56,6 +56,8 @@ services:
       SUPPORT_AGENT_INSTANCE: ${SUPPORT_AGENT_INSTANCE:?instance required}
       # Off unless test:stack:up --coding-mode asks for it; the store is ignored while off.
       CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
+      # On only with test:stack:up --coding-mode publish, then also on the CLI runtime.
+      CODING_PUBLISH: ${NATIVE_TEST_CODING_PUBLISH:-off}
       ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]
@@ -158,6 +160,8 @@ services:
       ATLASSIAN_SITES: ${ATLASSIAN_SITES:-}
       DATADOG_SITES: ${DATADOG_SITES:-}
       CLOUDFLARE_HOSTS: ${CLOUDFLARE_HOSTS:-}
+      # The GitLab writes of publication; the same value as the agent's.
+      CODING_PUBLISH: ${NATIVE_TEST_CODING_PUBLISH:-off}
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=64m
     mem_limit: 256m

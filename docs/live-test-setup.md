@@ -10,16 +10,16 @@ them before starting the test stack.
 `npm run test:stack:up` starts the whole instance from
 [`deploy/compose.yaml`](../deploy/compose.yaml):
 
-| Service                     | Purpose                                                                                            |
-| --------------------------- | -------------------------------------------------------------------------------------------------- |
-| `native-answer`             | The shared Mastra agent                                                                            |
-| `adapter`                   | The Slack Socket Mode connection                                                                   |
-| `native-cli-runtime`        | Holds tool credentials and runs GitLab, Jira and other service calls                               |
-| `native-postgres`           | Conversation and execution state                                                                   |
-| `admin`                     | The settings web UI: Slack pairing, channels, tool instances and tokens                            |
-| `egress`                    | Outbound proxy for application traffic, with per-network host rules                                |
-| `model-stub`                | Scripted Messages API; replaces the direct model routes in stub mode only                          |
-| `sandbox`, `sandbox-egress` | The coding sandbox and its proxy; with `--coding-mode sandbox` only ([below](#the-coding-sandbox)) |
+| Service                     | Purpose                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `native-answer`             | The shared Mastra agent                                                                                         |
+| `adapter`                   | The Slack Socket Mode connection                                                                                |
+| `native-cli-runtime`        | Holds tool credentials and runs GitLab, Jira and other service calls                                            |
+| `native-postgres`           | Conversation and execution state                                                                                |
+| `admin`                     | The settings web UI: Slack pairing, channels, tool instances and tokens                                         |
+| `egress`                    | Outbound proxy for application traffic, with per-network host rules                                             |
+| `model-stub`                | Scripted Messages API; replaces the direct model routes in stub mode only                                       |
+| `sandbox`, `sandbox-egress` | The coding sandbox and its proxy; with `--coding-mode sandbox` or `publish` only ([below](#the-coding-sandbox)) |
 
 Compose creates the private networks itself. You provide the env file, the runtime password and active provider
 credential files, a settings store directory, an HTTPS reverse proxy for the
@@ -44,8 +44,10 @@ The default is `gateway`. One instance runs both modes.
 `--coding-mode explore` starts the agent with `CODING_MODE=explore` and its
 store on the `native-coding` volume; `--coding-mode sandbox` also starts
 [the coding sandbox](#the-coding-sandbox) and gives the agent
-`CODING_MODE=sandbox`. Without the flag every `up` starts it with coding
-`off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
+`CODING_MODE=sandbox`. `--coding-mode publish` is sandbox mode with
+`CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
+its GitLab writes, for `coding-publish.json`). Without the flag every `up`
+starts it with coding `off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
 record. Only the coding scenarios need it, and the driver's `--switch-mode`
 switches it for each of them and back.
 
@@ -535,8 +537,9 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json` (T5) and only on a test instance.
-`test:stack:up --coding-mode sandbox` adds `deploy/compose.sandbox.yaml`:
+Opt-in, for `coding-sandbox.json` and `coding-publish.json` (T5) and only on
+a test instance. `test:stack:up --coding-mode sandbox` (or `publish`) adds
+`deploy/compose.sandbox.yaml`:
 
 - **`sandbox`**: `support-agent/sandbox:$NATIVE_IMAGE_TAG` under runc with
   the pod's 17 capabilities (`AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER,
