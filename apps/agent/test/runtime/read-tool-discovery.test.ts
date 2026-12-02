@@ -59,6 +59,9 @@ it.each([false, true])(
     let revokeAtRead = false;
     let mode: 'release' | 'code' = 'release';
     const fact = `release-${randomUUID()}`;
+    const authorize = async () => {
+      if (denied) throw new Error('revoked');
+    };
     vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
       const request = JSON.parse(String(init.body)) as Request;
       requests.push(request);
@@ -111,6 +114,7 @@ it.each([false, true])(
           description: 'Read the current release version and summary for the assigned project.',
           inputSchema: z.object({}).strict(),
           execute: async () => {
+            await authorize();
             reads++;
             return { version: '1.2.3', summary: fact };
           },
@@ -118,9 +122,7 @@ it.each([false, true])(
       },
       storage: new InMemoryStore({ id: randomUUID() }),
       model: testModel('http://127.0.0.1:9999', 'synthetic', testSelection('test', 'synthetic')),
-      beforeDispatch: async () => {
-        if (denied) throw new Error('revoked');
-      },
+      beforeDispatch: authorize,
       contextTokens: 8000,
       outputTokens: 1000,
       maxSteps: 5,
@@ -156,6 +158,7 @@ it.each([false, true])(
         expect.not.stringContaining(fact),
         expect.not.stringContaining(fact),
       ]);
+      expect(reads).toBe(1);
     } finally {
       await runtime.mastra.shutdown();
       vi.unstubAllGlobals();
