@@ -7,7 +7,7 @@ import {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import { canonicalJson, mcpOutputValidator } from './mcp-schema.js';
+import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
 export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.0.0' };
@@ -27,6 +27,7 @@ export type McpErrorCategory =
 
 export interface McpProfile {
   label: string;
+  outputValidator?: typeof mcpOutputValidator;
   allowQuery?: boolean;
   errorText: Record<McpErrorCategory, string>;
   truncationMarker: string;
@@ -255,6 +256,7 @@ export function partitionMcpCatalog(
   for (const tool of entries) {
     const name = typeof tool?.name === 'string' ? tool.name : '';
     const schema = record(tool?.inputSchema);
+    const outputSchema = record(tool?.outputSchema);
     const hints = record(tool?.annotations);
     const normalizedName = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
     let reason: string | undefined;
@@ -263,10 +265,15 @@ export function partitionMcpCatalog(
     else if (!schema || schema.type !== 'object') reason = 'invalid_schema';
     else if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES)
       reason = 'schema_too_large';
+    else if (
+      !canValidateMcpSchema(schema) ||
+      (tool?.outputSchema !== undefined && (!outputSchema || !canValidateMcpSchema(outputSchema)))
+    )
+      reason = 'invalid_schema';
     else if (hints?.destructiveHint === true) reason = 'destructive';
     else if (
       hints?.readOnlyHint === false ||
-      /(?:^|[.-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke)(?:[._-]|$)/.test(
+      /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke)(?:[._-]|$)/.test(
         normalizedName,
       )
     )
@@ -408,7 +415,7 @@ export class McpSession {
     });
     const client = new Client(MCP_CLIENT_INFO, {
       capabilities: {},
-      jsonSchemaValidator: mcpOutputValidator,
+      jsonSchemaValidator: this.options.profile.outputValidator ?? mcpOutputValidator,
     });
     client.onerror = () => {};
     try {
@@ -515,7 +522,10 @@ export class McpSession {
     signal: AbortSignal,
   ): Promise<McpCallResult> {
     const profile = this.options.profile;
-    const hint = (text: string) => profile.permissionHint?.(text) ?? '';
+    const token = this.options.token;
+    const redact = (value: string) => (token ? value.replaceAll(token, '[redacted]') : value);
+    const hint = (text: string) => redact(profile.permissionHint?.(redact(text)) ?? '');
+    const safeName = redact(name);
     const attempt = async (): Promise<unknown> => {
       const client = await this.session(bounds.timeoutMs);
       return callSignal.run(signal, () =>
@@ -545,19 +555,19 @@ export class McpSession {
       )
         await this.reset();
       if (category === 'tool_error')
-        return mcpToolError(profile, name, errorText(err), bounds.maxOutputBytes);
-      return mcpFailure(profile, name, category, hint(errorText(err)));
+        return mcpToolError(profile, safeName, redact(errorText(err)), bounds.maxOutputBytes);
+      return mcpFailure(profile, safeName, category, hint(errorText(err)));
     }
     const text = renderMcpContent(result);
-    if (text === null) return mcpFailure(profile, name, 'invalid_shape');
+    if (text === null) return mcpFailure(profile, safeName, 'invalid_shape');
     if (record(result)?.isError === true) {
       const category = profile.classifyRefusal?.(text) ?? 'tool_error';
-      if (category !== 'tool_error') return mcpFailure(profile, name, category, hint(text));
+      if (category !== 'tool_error') return mcpFailure(profile, safeName, category, hint(text));
       // The tool's own error text (e.g. a query syntax problem) helps the
       // model correct its call; it is bounded and labelled like any result.
-      return mcpToolError(profile, name, text, bounds.maxOutputBytes);
+      return mcpToolError(profile, safeName, redact(text), bounds.maxOutputBytes);
     }
-    const bounded = boundMcpOutput(text, bounds.maxOutputBytes, profile.truncationMarker);
+    const bounded = boundMcpOutput(redact(text), bounds.maxOutputBytes, profile.truncationMarker);
     return {
       status: 'completed',
       output: bounded.output,

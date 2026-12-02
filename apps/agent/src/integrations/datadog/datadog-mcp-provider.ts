@@ -1,3 +1,4 @@
+import { validateDatadogArguments } from './datadog-schema.js';
 import {
   DATADOG_LOG_INDEX_TOOL,
   DATADOG_LOG_QUERY_TOOLS,
@@ -52,6 +53,7 @@ const DATADOG_RULES: McpProviderRules = {
   requireServedTool: true,
   holdTransientFailures: true,
   partition: partitionDatadogCatalog,
+  validateArguments: validateDatadogArguments,
   hash: datadogCatalogHash,
   readyDetail: (state) =>
     `read-only MCP tools available (${state.tools.length} tools, ${state.excludedTools.length} excluded)`,

@@ -35,6 +35,7 @@ export interface McpProviderState {
 
 export interface McpProviderRules {
   refreshMs: number;
+  validateArguments?: typeof validateMcpArguments;
   requireServedTool?: boolean;
   holdTransientFailures?: boolean;
   hash?(catalog: McpCatalog): string;
@@ -156,7 +157,7 @@ export class McpProvider<S extends McpProviderState> {
       return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
     let validated: Record<string, unknown>;
     try {
-      validated = validateMcpArguments(tool.inputSchema, args);
+      validated = (this.rules.validateArguments ?? validateMcpArguments)(tool.inputSchema, args);
     } catch (err) {
       const reason = err instanceof McpArgumentError ? err.message : 'invalid arguments';
       return { status: 'not_run', output: reason, refused: reason };

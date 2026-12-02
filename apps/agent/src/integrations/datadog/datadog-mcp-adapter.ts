@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { datadogOutputValidator } from './datadog-schema.js';
 import { canonicalJson } from '../mcp/mcp-schema.js';
 /**
  * Runtime-owned Datadog remote MCP client. Trusted code derives the only
@@ -110,6 +111,7 @@ export function datadogPermissionHint(text: string): string {
 
 export const DATADOG_PROFILE: McpProfile = {
   label: 'Datadog',
+  outputValidator: datadogOutputValidator,
   allowQuery: true,
   errorText: DATADOG_ERROR_TEXT,
   truncationMarker: '\n[truncated: Datadog result exceeded the output limit]',

@@ -255,3 +255,14 @@ Status: Human review. Base: `main` at `87a8258`. The first slice commit retains 
 - T2: 175 tests passed. The unchanged Datadog suites and the new MCP regressions passed together (64 tests).
 - T3: [application evidence](../artifacts/native/application/3a7205bf/summary.json) and [tools evidence](../artifacts/native/tools/05d98c29/summary.json) are retained locally. Both use random per-run resource names. The tools images use the slice-specific tag `m1-core-local`.
 - T4/T5 and deployment are outside M1. M2 awaits a clean M1 review cycle.
+
+### M1 review round 1
+
+Rebased onto `main` at `231096a`. Both generic permission modes now block a mutating verb on either side of an underscore or camel-case boundary. Discovery blocks uncompilable schemas before serving the tool. Generic input and output validation select draft-07 or 2020-12 by dialect, with bounded content-keyed caches. Datadog keeps its original classifier and draft-07 profile. Both profiles fail closed for asynchronous validators.
+
+The client redacts its Bearer before trimming success and error text or extracting permission hints. The live comparison checks tool-name multiplicities before permitting the depth-1 call.
+
+- T0 passed. T2 passed all 191 tests. The unchanged Datadog suites and the MCP regression suite passed all 73 focused tests.
+- T3 passed all [83 application checks](../artifacts/native/application/182b2085/summary.json), [19 tools checks](../artifacts/native/tools/6db6d706/summary.json) and [2 settings checks](../artifacts/native/settings/6ed96306/summary.json). The tools images used tag `m1-core-r1`.
+- One L1 probe matched all three recorded definitions. Authentication, initialization, listing, one depth-1 call and cleanup passed.
+- T1 passed 2,398 package tests on the final rerun. A preceding run missed the console line in the isolated-vm Code Mode test while returning the expected tool result. All 12 tests in that file passed separately. The two host-skipped PostgreSQL tests passed in T3 settings.

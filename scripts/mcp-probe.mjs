@@ -1,4 +1,5 @@
-import { parseArgs, isDeepStrictEqual } from 'node:util';
+import { compareProbeTools } from './mcp-probe-diff.ts';
+import { parseArgs } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -61,13 +62,7 @@ try {
   const live = await session.listTools(10000);
   checks.initialize = 'passed';
   checks['tools/list'] = 'passed';
-  const byName = new Map(live.map((tool) => [tool.name, tool]));
-  // Only print known fixture names. Newly returned names and descriptions are untrusted.
-  const removed = expected.filter((tool) => !byName.has(tool.name)).map((tool) => tool.name);
-  const changed = expected
-    .filter((tool) => byName.has(tool.name) && !isDeepStrictEqual(byName.get(tool.name), tool))
-    .map((tool) => tool.name);
-  const added = live.filter((tool) => !expected.some((known) => known.name === tool.name)).length;
+  const { added, changed, removed } = compareProbeTools(expected, live);
   if (added || changed.length || removed.length) {
     console.log('fixture stale', JSON.stringify({ added, changed, removed }));
     process.exitCode = 1;
