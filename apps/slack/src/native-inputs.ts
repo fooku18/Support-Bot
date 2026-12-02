@@ -72,7 +72,8 @@ export function nativeInputHandler(options: { token: string; installations: Inst
       }
       async function authority() {
         signal.throwIfAborted();
-        if (resolve(identity) !== installation) throw new Error('installation replaced');
+        if (resolve(identity).slack !== installation.slack)
+          throw new Error('installation replaced');
         await assertPrivateWorkspaceChannel(installation.slack, identity.channelId);
         for (const user of new Set([identity.userId, ...receipts.map((r) => r.identity.userId)]))
           if (!(await isChannelMember(installation, identity.channelId, user)))

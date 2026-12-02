@@ -249,7 +249,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       cursor = history.nextCursor;
       if (!cursor || (root && source)) break;
     }
-    if (!root || !source || resolve(identity) !== installation)
+    if (!root || !source || resolve(identity).slack !== installation.slack)
       throw new Error('source/root authority unavailable');
     return installation;
   }
@@ -359,7 +359,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         result = req.url.endsWith('/linked')
           ? await readLinkedMessage(installation, identity, body.link)
           : await readThreadContext(installation, identity, body.after ?? null);
-        if (resolve(identity) !== installation) throw new Error('installation replaced');
+        if (resolve(identity).slack !== installation.slack)
+          throw new Error('installation replaced');
       } else if (req.url === '/native-status') {
         const identity = parseTaskKey(body.taskKey);
         if (
@@ -427,7 +428,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
-    } catch {
+    } catch (error) {
+      log.warn(
+        `native adapter refused route=${/^\/[a-z/-]{1,60}$/.test(req.url ?? '') ? req.url : 'other'} reason=${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`,
+      );
       if (!res.headersSent) res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
       else res.destroy();
     }
