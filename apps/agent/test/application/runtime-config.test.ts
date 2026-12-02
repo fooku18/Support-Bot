@@ -6,11 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import { expect, it } from 'vitest';
 import { readSecret } from '../../src/infrastructure/secret.js';
 import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
-import {
-  holdExecutionLease,
-  startNativeAnswerProcess,
-  watchIdleConnections,
-} from '../../src/bootstrap/application.js';
+import { holdExecutionLease, watchIdleConnections } from '../../src/bootstrap/application.js';
 
 it('resolves one secret source and reports only variable names on failure', () => {
   const root = mkdtempSync(join(tmpdir(), 'runtime-config-'));
@@ -59,15 +55,6 @@ it('keeps socket maintenance distinct from authenticated TCP', () => {
   expect(() => maintenanceConnection({ ...env, NATIVE_PG_PORT: '0' })).toThrow('NATIVE_PG_PORT');
   expect(() => maintenanceConnection({ NATIVE_PG_HOST: 'pg' })).toThrow('NATIVE_PG_ADMIN_PASSWORD');
 });
-
-it.each([{ CLI_RUNTIME_URL: 'http://cli' }, { CLI_RUNTIME_TOKEN: 'fixture' }])(
-  'refuses incomplete CLI configuration before connecting',
-  async (env) => {
-    await expect(startNativeAnswerProcess(env)).rejects.toThrow(
-      'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN',
-    );
-  },
-);
 
 it('defaults blank TCP settings and validates the port and TLS policy', () => {
   const env = {

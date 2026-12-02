@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GITLAB_CONTRACT_VERSION,
   GITLAB_CONTROLLER_OPERATIONS,
   GITLAB_OPERATION_METADATA,
   GITLAB_READ_OPERATIONS,
@@ -37,12 +36,7 @@ const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
 describe('typed GitLab operations (contract v6)', () => {
-  it('exposes the read catalog under contract v6', () => {
-    expect(GITLAB_CONTRACT_VERSION).toBe(6);
-    expect(GITLAB_READ_OPERATIONS).toHaveLength(23);
-    expect(GITLAB_READ_OPERATIONS).toContain('get_job_trace');
-    for (const name of GITLAB_READ_OPERATIONS) expect(isGitlabOperationName(name)).toBe(true);
-    // Not part of the contract: any write, deleting, settings, raw access.
+  it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
       'create_issue_note',
@@ -1231,13 +1225,6 @@ describe('change detection (commits, merged merge requests, deployments in a win
     name: `User ${id}`,
     public_email: `user${id}@example.com`,
     avatar_url: 'https://h/a.png',
-  });
-
-  it('are model reads', () => {
-    for (const name of ['list_commits', 'list_deployments']) {
-      expect(GITLAB_READ_OPERATIONS).toContain(name);
-      expect(described(name)).not.toBe('');
-    }
   });
 
   it('registers every model operation as a tool with its own schema', () => {

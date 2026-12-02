@@ -184,6 +184,11 @@ const cases: Case[] = [
     refused: 'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
   },
   {
+    name: 'a CLI runtime token without its URL',
+    env: { CLI_RUNTIME_TOKEN: 'fixture' },
+    refused: 'CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN must be configured together',
+  },
+  {
     name: 'a placeholder CLI runtime token',
     env: { ...cli, CLI_RUNTIME_TOKEN: '<operator: token>' },
     refused: 'CLI_RUNTIME_TOKEN required',

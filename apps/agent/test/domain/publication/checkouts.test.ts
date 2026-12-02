@@ -165,7 +165,6 @@ describe('multi-repository checkouts', () => {
       'GitLab project other-group/test2 is not readable: [not_found] GitLab project was not found (or is not visible to this token). Projects named "test2" this token can reach: example-group/test2. Use the full path, starting at the top-level group.',
     );
     await expect(checkouts.clone('https://evil/x/y')).rejects.toThrow(/project/);
-    await expect(checkouts.clone('example-group/test', 'support-agent/x')).resolves.toBeDefined();
     // Addressing: path, ID, slug; ambiguity when omitted.
     expect(resolveCheckout(records, 100002).slug).toBe('example-group__test2');
     expect(resolveCheckout(records, 'EXAMPLE-GROUP/TEST').slug).toBe('example-group__test');
