@@ -165,7 +165,6 @@ describe('multi-repository checkouts', () => {
       'GitLab project other-group/test2 is not readable: [not_found] GitLab project was not found (or is not visible to this token). Projects named "test2" this token can reach: example-group/test2. Use the full path, starting at the top-level group.',
     );
     await expect(checkouts.clone('https://evil/x/y')).rejects.toThrow(/project/);
-    await expect(checkouts.clone('example-group/test', 'support-agent/x')).resolves.toBeDefined();
     // Addressing: path, ID, slug; ambiguity when omitted.
     expect(resolveCheckout(records, 100002).slug).toBe('example-group__test2');
     expect(resolveCheckout(records, 'EXAMPLE-GROUP/TEST').slug).toBe('example-group__test');
@@ -182,6 +181,14 @@ describe('multi-repository checkouts', () => {
     );
     expect(fs.existsSync(path.join(paths.checkouts, 'example-group__test'))).toBe(false);
     expect(readCheckouts(paths)).toEqual([]);
+  });
+
+  it('returns an existing checkout on a re-clone without validating the ref', async () => {
+    const checkouts = manager();
+    await checkouts.clone('example-group/test');
+    const again = await checkouts.clone('example-group/test', 'support-agent/x');
+    expect(again.output).toMatch(/^already cloned/);
+    expect(readCheckouts(paths)).toHaveLength(1);
   });
 
   it('keeps the token out of URLs, argv, the checkout and its records', async () => {

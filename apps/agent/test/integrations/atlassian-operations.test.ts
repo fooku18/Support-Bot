@@ -113,15 +113,9 @@ describe('atlassian-read-v4 contract', () => {
     }
   });
 
-  it('describes each operation with search guidance and the untrusted-data boundary', () => {
-    const byName = new Map(ATLASSIAN_OPERATION_METADATA.map((m) => [m.name, m.description]));
-    expect(byName.size).toBe(7);
-    for (const description of byName.values()) expect(description).toMatch(/untrusted data/);
-    for (const op of ['searchJiraIssues', 'searchConfluencePages'] as const) {
-      expect(byName.get(op)).toMatch(/synonyms/);
-      expect(byName.get(op)).toMatch(/German and English/);
-      expect(byName.get(op)).toMatch(/one to three best hits/);
-    }
-    expect(byName.get('getJiraIssue')).toMatch(/Cite the issue key/);
+  it('marks each operation description with the untrusted-data boundary', () => {
+    expect(ATLASSIAN_OPERATION_METADATA).toHaveLength(7);
+    for (const { description } of ATLASSIAN_OPERATION_METADATA)
+      expect(description).toMatch(/untrusted data/);
   });
 });

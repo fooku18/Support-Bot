@@ -1,5 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { createTextRetainer } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { validateGitlabOperation } from '../../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  buildGitlabRequest,
+  sendGitlabRequest,
+} from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { redactTraceOutput } from '../../../../tool-runtime/src/main.js';
 
 /** The test that failed once and passed on retry in the fake trace. */
@@ -42,21 +46,36 @@ export function fakeJobTrace(fillerLines = FAKE_TRACE_FILLER_LINES): string {
 }
 
 /**
- * What the credential-owning runtime answers for a trace body: the same
- * streaming retention and redaction, applied to an in-memory body.
+ * What the credential-owning runtime answers for a trace body: the real
+ * request and streaming retention over a body served in chunks, then the
+ * runtime's trace redaction.
  */
-export function runtimeTraceAnswer(body: string, part: 'head' | 'tail', chunkBytes = 4096) {
-  const retainer = createTextRetainer({ bytes: 48_000, part });
+export async function runtimeTraceAnswer(body: string, part: 'head' | 'tail', chunkBytes = 4096) {
   const raw = Buffer.from(body, 'utf8');
-  for (let at = 0; at < raw.length; at += chunkBytes) {
-    if (retainer.push(raw.subarray(at, at + chunkBytes)) === 'cut') break;
-  }
-  const { text, meta } = retainer.finish();
-  return {
-    status: 'completed' as const,
-    httpStatus: 200,
-    output: redactTraceOutput(text),
-    truncated: meta.cut || meta.returnedBytes < meta.totalBytes,
-    textMeta: meta,
-  };
+  const answer = await sendGitlabRequest(
+    buildGitlabRequest(
+      validateGitlabOperation('get_job_trace', {
+        project: 'g/p',
+        job_id: 1,
+        head: part === 'head',
+      }),
+    ),
+    'gitlab.example.test',
+    'synthetic-token',
+    {
+      timeoutMs: 5_000,
+      maxOutputBytes: 200_000,
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (let at = 0; at < raw.length; at += chunkBytes)
+                controller.enqueue(raw.subarray(at, at + chunkBytes));
+              controller.close();
+            },
+          }),
+        ),
+    },
+  );
+  return { ...answer, output: redactTraceOutput(answer.output) };
 }

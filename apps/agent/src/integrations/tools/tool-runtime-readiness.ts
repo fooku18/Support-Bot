@@ -279,10 +279,11 @@ export async function fetchCliRuntimeReadiness(
   cliRuntimeUrl: string,
   cliRuntimeToken: string,
   timeoutMs = READINESS_TIMEOUT_MS,
+  retryMs = READINESS_RETRY_MS,
 ): Promise<CliRuntimeReadiness> {
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= READINESS_ATTEMPTS; attempt += 1) {
-    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, READINESS_RETRY_MS));
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, retryMs));
     let response: Response;
     try {
       response = await fetch(new URL('/readyz', cliRuntimeUrl), {

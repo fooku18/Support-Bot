@@ -62,7 +62,7 @@ describe('native migrations', () => {
   it('waits until the maintenance run has applied every migration', async () => {
     const lines: string[] = [];
     const { pool, calls } = storeWith({ code: '42P01' }, names.slice(0, 1), names);
-    await awaitNativeMigrations(pool, 10_000, (line) => lines.push(line));
+    await awaitNativeMigrations(pool, 10_000, (line) => lines.push(line), 1);
     expect(calls).toHaveLength(3);
     expect(lines).toEqual([`waiting for native migrations: ${names.join(', ')}`]);
   });

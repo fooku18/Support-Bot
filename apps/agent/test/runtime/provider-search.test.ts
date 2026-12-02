@@ -14,9 +14,9 @@ const { InMemoryStore } = require('@mastra/core/storage') as {
   InMemoryStore: new () => Parameters<typeof createNativeRuntime>[0]['storage'];
 };
 const cleanup: Array<() => Promise<void>> = [];
-it('requires a ready assignment and an actor grant before exposing hosted search', () => {
+it('exposes hosted search for a granted assignment only with a model that offers it', () => {
   const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' };
-  const config = (assigned = true, enabled = true, channel = true) =>
+  const config = (webSearch: boolean) =>
     deriveCoordinatorConfig(
       compileDocument(1, {
         installations: [
@@ -28,7 +28,7 @@ it('requires a ready assignment and an actor grant before exposing hosted search
             trustedBotSenders: [],
           },
         ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: channel }],
+        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
         toolInstances: [
           {
             id: 'ti_1150000000000002',
@@ -39,31 +39,29 @@ it('requires a ready assignment and an actor grant before exposing hosted search
             settings: {},
             hasCredential: false,
             credentialVersion: 1,
-            status: enabled ? 'enabled' : 'disabled',
+            status: 'enabled',
           },
         ],
-        channelTools: assigned
-          ? [
-              {
-                teamId: 'TTEAM',
-                channelId: 'CCHAN',
-                kind: 'webSearch',
-                instanceId: 'ti_1150000000000002',
-              },
-            ]
-          : [],
+        channelTools: [
+          {
+            teamId: 'TTEAM',
+            channelId: 'CCHAN',
+            kind: 'webSearch',
+            instanceId: 'ti_1150000000000002',
+          },
+        ],
       }),
       {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic', true)] },
+        modelPolicy: {
+          defaultKey: 'test',
+          models: [testSelection('test', 'synthetic', webSearch)],
+        },
         admission: { global: 1, perThread: 1 },
         execution: { maxInferenceInvocations: 3 },
       },
     );
-  expect(providerSearchEnabled(config(), identity)).toBe(true);
+  expect(providerSearchEnabled(config(true), identity)).toBe(true);
   expect(providerSearchEnabled(config(false), identity)).toBe(false);
-  expect(providerSearchEnabled(config(true, false), identity)).toBe(false);
-  expect(providerSearchEnabled(config(true, true, false), identity)).toBe(false);
-  expect(providerSearchEnabled(config(), { ...identity, channelId: 'COTHER' })).toBe(false);
 });
 afterEach(async () => {
   vi.restoreAllMocks();

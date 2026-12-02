@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import {
   DatadogMcpSession,
@@ -230,28 +230,16 @@ describe('Datadog MCP session', () => {
     expect(classifyDatadogError(err)).toBe('invalid_auth');
   });
 
-  it('times out a slow call', async () => {
-    const fake = fakeDatadog({
-      call: (_name, _args, signal) =>
-        new Promise((_, reject) =>
-          signal?.addEventListener('abort', () => reject(new Error('aborted'))),
-        ),
-    });
-    const s = session(fake);
-    await s.listTools(5_000);
-    const result = await s.callTool(
-      'search_datadog_logs',
-      { query: 'x' },
-      { timeoutMs: 100, maxOutputBytes: 1_000 },
-    );
-    expect(result).toMatchObject({ status: 'timed_out', errorCategory: 'timeout' });
-  });
-
   it('aborts the upstream request of a timed-out or canceled call', async () => {
     const upstream: AbortSignal[] = [];
+    let reached!: () => void;
+    const called = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
     const fake = fakeDatadog({
       call: (_name, _args, signal) => {
         if (signal) upstream.push(signal);
+        reached();
         return new Promise((_, reject) =>
           signal?.addEventListener('abort', () => reject(new Error('aborted'))),
         );
@@ -265,7 +253,7 @@ describe('Datadog MCP session', () => {
       { query: 'x' },
       { timeoutMs: 5_000, maxOutputBytes: 1_000, signal: caller.signal },
     );
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await called;
     caller.abort();
     expect(await canceled).toMatchObject({ status: 'timed_out', errorCategory: 'timeout' });
     expect(
@@ -283,14 +271,19 @@ describe('Datadog MCP session', () => {
     const fake = fakeDatadog();
     const s = session(fake);
     await s.listTools(5_000);
-    expect(
-      await s.callTool(
-        'search_datadog_logs',
-        { query: 'x' },
-        { timeoutMs: 200, maxOutputBytes: 1_000 },
-      ),
-    ).toMatchObject({ status: 'completed' });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    vi.useFakeTimers();
+    try {
+      expect(
+        await s.callTool(
+          'search_datadog_logs',
+          { query: 'x' },
+          { timeoutMs: 200, maxOutputBytes: 1_000 },
+        ),
+      ).toMatchObject({ status: 'completed' });
+      await vi.advanceTimersByTimeAsync(400);
+    } finally {
+      vi.useRealTimers();
+    }
     const cancellations = fake.seen.filter(
       (request) =>
         (request.body as { method?: string } | null)?.method === 'notifications/cancelled',

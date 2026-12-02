@@ -114,6 +114,7 @@ export function awaitNativeMigrations(
   pool: Pool,
   waitMs: number,
   log: (line: string) => void,
+  pollMs?: number,
 ): Promise<void> {
   return awaitMigrations(
     'native',
@@ -121,5 +122,6 @@ export function awaitNativeMigrations(
     waitMs,
     log,
     (pending) => new Error(`native store lacks migrations ${pending.join(', ')}; run upgrade`),
+    pollMs,
   );
 }

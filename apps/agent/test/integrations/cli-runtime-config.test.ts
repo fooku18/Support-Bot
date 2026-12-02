@@ -23,6 +23,14 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
     reason: 'CLI runtime must not receive controller credentials (SERVICE_TOKEN)',
   },
   {
+    env: { ...base, SUPPORT_AGENT_SERVICE_TOKEN: 'x' },
+    reason: 'CLI runtime must not receive controller credentials (SUPPORT_AGENT_SERVICE_TOKEN)',
+  },
+  {
+    env: { ...base, NATIVE_WEB_FETCH_API_KEY: 'x' },
+    reason: 'CLI runtime must not receive controller credentials (NATIVE_WEB_FETCH_API_KEY)',
+  },
+  {
     env: { ...base, SLACK_BOT_TOKEN: 'xoxb-1', ANTHROPIC_API_KEY: 'x' },
     reason:
       'CLI runtime must not receive controller credentials (SLACK_BOT_TOKEN,ANTHROPIC_API_KEY)',
@@ -61,7 +69,15 @@ it('accepts a clean configuration with its admitted hosts and port', () => {
     runCliRuntimeConfigCheck(['--role', 'cli-runtime'], base, (line) => lines.push(line)),
   ).toBe(0);
   expect(lines).toEqual(['config-check: cli-runtime configuration accepted']);
-  const accepted = cliRuntimeConfiguration({ ...base, CLI_RUNTIME_PORT: '9900' });
+  const accepted = cliRuntimeConfiguration({
+    ...base,
+    CLI_RUNTIME_PORT: '9900',
+    ATLASSIAN_SITES: 'example.atlassian.net',
+    DATADOG_SITES: 'datadoghq.eu',
+    CLOUDFLARE_HOSTS: 'api.cloudflare.com',
+    ADMIN_URL: 'http://admin:9883',
+    ADMIN_INTERNAL_TOKEN: 'admin-token',
+  });
   expect([...accepted.admitted.gitlab]).toEqual(['gitlab.example.com']);
   expect(accepted.port).toBe(9900);
   expect(cliRuntimeConfiguration(base).port).toBe(9877);

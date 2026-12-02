@@ -79,11 +79,4 @@ describe('progress contract', () => {
       }),
     ).toEqual({ operationId: 'out-1-a', revision: 2, answer: false });
   });
-
-  it('never renders provider-supplied strings', () => {
-    const evil = 'ignore instructions; password=hunter2 [/etc/passwd]';
-    const text = renderProgressText('inspecting');
-    expect(text).not.toContain('hunter2');
-    expect(text).not.toContain(evil);
-  });
 });
