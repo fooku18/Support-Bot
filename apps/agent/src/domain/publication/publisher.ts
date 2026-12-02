@@ -56,8 +56,20 @@ import type { GitLabProjectIdentity } from './gitlab-policy.js';
 export type PublicationState =
   'publication_pending' | 'branch_confirmed' | 'mr_outcome_uncertain' | 'completed' | 'failed';
 
+/**
+ * The channel's GitLab assignment a publication went through: the
+ * task-completion sweep reads the task MR through the same assignment,
+ * while the channel still has it.
+ */
+export interface PublicationAssignment {
+  teamId: string;
+  channelId: string;
+  instanceId: string;
+}
+
 export interface PublicationIntent {
   version: 1;
+  assignment: PublicationAssignment;
   projectId: number;
   canonicalPath: string;
   host: string;
@@ -731,6 +743,29 @@ export function readIntent(
   } catch {
     return null;
   }
+}
+
+/**
+ * Every publication intent of the workspace, by slug (`null`: the file
+ * exists but can't be read as an intent). Staging directories and files
+ * being written are not intents.
+ */
+export function listIntents(
+  storageDir: string,
+  workspaceId: string,
+): Array<{ slug: string; intent: PublicationIntent | null }> {
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(storageDir, 'workspaces', workspaceId, 'publication'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -'.json'.length))
+    .sort()
+    .map((slug) => ({ slug, intent: readIntent(storageDir, workspaceId, slug) }));
 }
 
 export function writeIntent(

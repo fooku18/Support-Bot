@@ -1,8 +1,9 @@
 /**
  * The agent process's sandbox lifecycle in sandbox mode (handover section
  * 8b): one provider for the process, reconciled before coding runs use it,
- * swept periodically (idle TTL, park TTL, parked limit, stale intents), the
- * suspend after a user's cancel and retention's close. Readiness failures
+ * swept periodically (idle TTL, park TTL, parked limit, stale intents and,
+ * with publication, the task-completion sweep), the suspend after a user's
+ * cancel and retention's close. Readiness failures
  * (no service account, missing RBAC, an unreachable API) make the sandbox
  * tools refuse with the logged reason; they never stop the agent, and the
  * next periodic pass tries again.
@@ -67,12 +68,27 @@ export class SandboxRuntime {
     }
   }
 
-  /** The periodic pass: a failed start is tried again, else the provider's sweep. One at a time. */
-  pass(): Promise<void> {
+  /**
+   * The periodic pass: a failed start is tried again; else the provider's
+   * sweep, then `after` with the ready provider (the task-completion sweep).
+   * `after` never runs in a pass that retried a start. One pass at a time;
+   * a call while one runs joins it.
+   */
+  pass(after?: (provider: SandboxProvider) => Promise<void>): Promise<void> {
     this.passing ??= (async () => {
       try {
-        if (this.problem !== null) await this.start();
-        else await this.current?.sweep();
+        if (this.problem !== null) {
+          await this.start();
+          return;
+        }
+        const provider = this.current;
+        if (provider === null) return;
+        try {
+          await provider.sweep();
+        } catch (error) {
+          this.options.log.warn(`sandbox sweep failed reason=${message(error)}`);
+        }
+        await after?.(provider);
       } catch (error) {
         this.options.log.warn(`sandbox sweep failed reason=${message(error)}`);
       } finally {
@@ -99,10 +115,13 @@ export class SandboxRuntime {
     }
   }
 
-  /** Retention: the workspace's sandbox is closed before its directory goes. */
-  async closeForRetention(workspaceId: string): Promise<boolean> {
+  /**
+   * Retention: the workspace's sandbox is closed before its directory goes
+   * (`busy`: a run is registered for it, checked again under the lock).
+   */
+  async closeForRetention(workspaceId: string, busy: () => boolean): Promise<boolean> {
     const provider = this.provider;
     if (provider === null) return false;
-    return provider.closeForRetention(workspaceId);
+    return provider.closeUnlessBusy(workspaceId, 'retention', busy);
   }
 }

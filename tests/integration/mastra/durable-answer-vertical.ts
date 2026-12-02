@@ -518,6 +518,7 @@ const exploreCoding = {
       storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
       gitlabHost: '127.0.0.1',
       gitlabToken: 'synthetic-git-token',
+      gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text: string) => text,
       log: { info() {}, warn() {}, error() {} },
       gitlab: async (validated: { kind: string }) =>

@@ -396,6 +396,7 @@ async function client() {
         storageDir,
         gitlabHost: 'gitlab.example.com',
         gitlabToken: credential,
+        gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
         redact: (text: string) => text.replaceAll(credential, '[redacted]'),
         log,
         // The typed API read (T3 `tools` covers the CLI runtime); the clone is real HTTPS Git.

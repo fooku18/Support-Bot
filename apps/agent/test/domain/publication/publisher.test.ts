@@ -303,6 +303,7 @@ describe('trusted Git transport (real Git remotes)', () => {
   it('persists publication intent before remote writes (crash recovery)', () => {
     const intent = {
       version: 1 as const,
+      assignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       projectId: 4242,
       canonicalPath: 'g/p',
       host: '127.0.0.1',

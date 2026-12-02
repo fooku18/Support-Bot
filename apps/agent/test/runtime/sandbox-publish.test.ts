@@ -223,6 +223,7 @@ async function publishFixture() {
       storageDir: f.storageDir,
       gitlabHost: '127.0.0.1',
       gitlabToken: GITLAB_TOKEN,
+      gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text) => text.replaceAll('deployment-secret-value', '[redacted]'),
       log,
       gitlab: gl.gitlab,
@@ -438,6 +439,8 @@ describe('the publish tool', () => {
       state: 'completed',
       commit: head,
       mrIid: 1,
+      // The task-completion sweep reads the task MR through this assignment.
+      assignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
     });
   });
 

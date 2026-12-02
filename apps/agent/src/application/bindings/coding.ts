@@ -3,14 +3,26 @@ import type { IntakeRequest } from '../../contracts/dto.js';
 import { coordinatorRunConfiguration, type CoordinatorConfig } from '../configuration/config.js';
 import { resolveChannelTools } from '../../integrations/tools/tool-profile.js';
 import { gitlabViaRuntime } from '../../integrations/tools/runtime-client.js';
-import { operationScopeLabel } from '../../integrations/gitlab/gitlab-operations.js';
+import {
+  isGitlabWriteOperation,
+  operationScopeLabel,
+  type ValidatedGitlabArgs,
+} from '../../integrations/gitlab/gitlab-operations.js';
 import { normalizeGitlabOutput } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 import type { TrustedGitlab } from '../../domain/publication/checkouts.js';
+import type { PublicationAssignment } from '../../domain/publication/publisher.js';
 import { GitlabNotSentError } from '../../domain/publication/publish-project.js';
-import { checkGitlabRuntime, resolveGitlabCredential } from './gitlab-credential.js';
+import {
+  checkGitlabRuntime,
+  resolveGitlabCredential,
+  type GitlabCredentialSource,
+} from './gitlab-credential.js';
 import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retention.js';
+import type { EffectiveGitlab } from '../../integrations/tools/tool-profile.js';
+import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
+import { TaskCompletionSweep } from './task-completion.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -21,6 +33,8 @@ export interface CodingContext {
   redact(text: string): string;
   log: StageLogger;
   gitlab: TrustedGitlab;
+  /** The channel's GitLab assignment the run pinned (a publication records it). */
+  gitlabAssignment: PublicationAssignment;
   /** Deterministic tests only (loopback GitLab host): local clone transport. */
   transportUrl?: (canonicalPath: string) => string;
 }
@@ -40,12 +54,89 @@ export interface CodingBinding {
   sandbox?: SandboxRuntime;
   /** One retention pass over the coding store; `active` reports a running thread. */
   sweep?(active: (workspaceId: string) => boolean): Promise<string[]>;
+  /**
+   * `CODING_PUBLISH=on`: the task-completion sweep, run by the sandbox
+   * lifecycle's pass with its ready provider; `active` reports a running
+   * thread.
+   */
+  completeTasks?(
+    provider: SandboxProvider,
+    active: (workspaceId: string) => boolean,
+  ): Promise<void>;
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
     identity: IntakeRequest;
     signal: AbortSignal;
     authorize(): Promise<void>;
   }): Promise<CodingContext | undefined>;
+}
+
+/** The channel's ready GitLab assignment in this configuration, or null. */
+function channelGitlab(
+  cfg: CoordinatorConfig,
+  teamId: string,
+  channelId: string,
+): EffectiveGitlab | null {
+  const current = coordinatorRunConfiguration(cfg, teamId, channelId);
+  return resolveChannelTools(
+    {
+      teamId,
+      channelId,
+      tools: current.tools,
+      configVersion: cfg.version,
+      modelKey: current.channel.modelKey,
+      systemPrompt: current.channel.systemPrompt,
+    },
+    { gitlab: true },
+  ).gitlab;
+}
+
+/**
+ * One typed GitLab operation through the CLI runtime, which owns the
+ * credential, for the pinned instance. `check` runs before a read is sent
+ * again after a lost connection; `redact` cleans the output.
+ */
+async function gitlabCall(
+  source: GitlabCredentialSource,
+  pinned: EffectiveGitlab,
+  teamId: string,
+  operation: ValidatedGitlabArgs,
+  call: { signal?: AbortSignal; check: () => Promise<void>; redact: (text: string) => string },
+) {
+  const timeoutMs =
+    operation.kind === 'upload_project_file' ? GITLAB_UPLOAD_TIMEOUT_MS : GITLAB_TIMEOUT_MS;
+  const response = await gitlabViaRuntime(
+    {
+      instanceId: pinned.instanceId,
+      teamId,
+      credentialVersion: pinned.credentialVersion,
+      operation: operation.kind,
+      operationArgs: operation,
+      timeoutMs,
+      maxOutputBytes: 200000,
+    },
+    source.url,
+    source.token,
+    timeoutMs + 10_000,
+    call.signal,
+    call.check,
+  );
+  await call.check();
+  // Refused before it was sent: a write changed nothing.
+  if (response.status === 'not_run') throw new GitlabNotSentError('GitLab operation refused');
+  if (response.truncated) throw new Error('GitLab evidence incomplete');
+  return normalizeGitlabOutput({
+    operation: operation.kind,
+    project: operationScopeLabel(operation),
+    status: response.status,
+    httpStatus: response.httpStatus,
+    output: call.redact(response.output),
+    error: response.error,
+    ...('page' in operation ? { page: operation.page } : {}),
+    ...('per_page' in operation ? { per_page: operation.per_page } : {}),
+    ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
+    textMeta: response.textMeta,
+  });
 }
 
 /**
@@ -78,6 +169,37 @@ export function nativeCoding(options: {
   const logger = createStageLogger('native-coding');
   const sandbox = options.sandbox;
   const publish = sandbox !== undefined && options.publish === true;
+  // The task-completion sweep reads a task MR through the assignment its
+  // publication recorded, while the channel still has it. The read goes
+  // through the CLI runtime, which holds the credential: the agent fetches
+  // no secret for it (its copy only serves Git and redaction in a run).
+  const tasks = publish
+    ? new TaskCompletionSweep({
+        storageDir: options.storageDir,
+        log: createStageLogger('task-completion'),
+        async gitlab(assignment, host, operation) {
+          if (isGitlabWriteOperation(operation.kind))
+            throw new Error('the task-completion sweep only reads');
+          const pinned = channelGitlab(
+            await options.configuration(),
+            assignment.teamId,
+            assignment.channelId,
+          );
+          if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
+          if (
+            pinned.instanceId !== assignment.instanceId ||
+            pinned.host.trim().toLowerCase() !== host
+          )
+            throw new Error("the channel's GitLab assignment changed since the publication");
+          const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
+          await check();
+          return gitlabCall(options, pinned, assignment.teamId, operation, {
+            check,
+            redact: (text) => text,
+          });
+        },
+      })
+    : null;
   return {
     // Publication changes the tool list and the instructions: its own version.
     ...(sandbox
@@ -89,26 +211,15 @@ export function nativeCoding(options: {
         storageDir: options.storageDir,
         ttlDays: options.workspaceTtlDays,
         active,
-        ...(sandbox ? { closeSandbox: (id: string) => sandbox.closeForRetention(id) } : {}),
+        ...(sandbox
+          ? { closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)) }
+          : {}),
         log: retentionLog,
       }),
+    ...(tasks ? { completeTasks: (provider, active) => tasks.pass(provider, active) } : {}),
     async prepare({ identity, signal, authorize }) {
-      const assigned = async () => {
-        const cfg = await options.configuration();
-        const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
-        const profile = resolveChannelTools(
-          {
-            teamId: identity.teamId,
-            channelId: identity.channelId,
-            tools: current.tools,
-            configVersion: cfg.version,
-            modelKey: current.channel.modelKey,
-            systemPrompt: current.channel.systemPrompt,
-          },
-          { gitlab: true },
-        );
-        return profile.gitlab;
-      };
+      const assigned = async () =>
+        channelGitlab(await options.configuration(), identity.teamId, identity.channelId);
       const pinned = await assigned();
       if (!pinned) return;
       const checkBinding = async () => {
@@ -144,43 +255,14 @@ export function nativeCoding(options: {
           warn: (s) => logger.warn(redact(s)),
           error: (s) => logger.error(redact(s)),
         },
+        gitlabAssignment: {
+          teamId: identity.teamId,
+          channelId: identity.channelId,
+          instanceId: pinned.instanceId,
+        },
         async gitlab(operation) {
           await check();
-          const timeoutMs =
-            operation.kind === 'upload_project_file' ? GITLAB_UPLOAD_TIMEOUT_MS : GITLAB_TIMEOUT_MS;
-          const response = await gitlabViaRuntime(
-            {
-              instanceId: pinned.instanceId,
-              teamId: identity.teamId,
-              credentialVersion: pinned.credentialVersion,
-              operation: operation.kind,
-              operationArgs: operation,
-              timeoutMs,
-              maxOutputBytes: 200000,
-            },
-            options.url,
-            options.token,
-            timeoutMs + 10_000,
-            signal,
-            check,
-          );
-          await check();
-          // Refused before it was sent: a write changed nothing.
-          if (response.status === 'not_run')
-            throw new GitlabNotSentError('GitLab operation refused');
-          if (response.truncated) throw new Error('GitLab evidence incomplete');
-          return normalizeGitlabOutput({
-            operation: operation.kind,
-            project: operationScopeLabel(operation),
-            status: response.status,
-            httpStatus: response.httpStatus,
-            output: redact(response.output),
-            error: response.error,
-            ...('page' in operation ? { page: operation.page } : {}),
-            ...('per_page' in operation ? { per_page: operation.per_page } : {}),
-            ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
-            textMeta: response.textMeta,
-          });
+          return gitlabCall(options, pinned, identity.teamId, operation, { signal, check, redact });
         },
       };
     },

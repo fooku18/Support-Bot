@@ -873,6 +873,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 gitlabHost: context.gitlabHost,
                 gitlabToken: context.gitlabToken,
                 gitlab: context.gitlab,
+                assignment: context.gitlabAssignment,
                 checkouts: mirror,
                 run: { runId: context.runId, runSeq: context.runSeq },
                 redact: context.redact,

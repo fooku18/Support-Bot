@@ -94,9 +94,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, RETENTION_INTERVAL_MS)
     : undefined;
   retention?.unref();
-  // Sandbox mode: idle TTL, park TTL, parked limit and stale intents.
-  const sandboxSweep = options.coding?.sandbox
-    ? setInterval(() => void options.coding!.sandbox!.pass(), SANDBOX_SWEEP_INTERVAL_MS)
+  // Sandbox mode: idle TTL, park TTL, parked limit and stale intents; with
+  // publication, then the task-completion sweep.
+  const sandboxRuntime = options.coding?.sandbox;
+  const completeTasks = options.coding?.completeTasks?.bind(options.coding);
+  const sandboxSweep = sandboxRuntime
+    ? setInterval(
+        () =>
+          void sandboxRuntime.pass(
+            completeTasks && ((provider) => completeTasks(provider, (id) => running.has(id))),
+          ),
+        SANDBOX_SWEEP_INTERVAL_MS,
+      )
     : undefined;
   sandboxSweep?.unref();
   function track<T>(work: Promise<T>): Promise<T> {

@@ -67,6 +67,7 @@ import {
   writeIntent,
   PublisherError,
   type CommitIdentity,
+  type PublicationAssignment,
   type PublicationIntent,
 } from './publisher.js';
 
@@ -103,6 +104,8 @@ export interface PublishProjectOptions {
   gitlabHost: string;
   gitlabToken: string;
   gitlab: TrustedGitlab;
+  /** The run's GitLab assignment, recorded in the intent for the task-completion sweep. */
+  assignment: PublicationAssignment;
   /** The workspace's checkout records (the mirror's). */
   checkouts: CheckoutManager;
   run: { runId: string; runSeq: number };
@@ -467,6 +470,7 @@ async function publishVerifiedTree(
     prior?.taskBranch === verified.taskBranch ? (prior.expectedRemoteHead ?? null) : null;
   const intent: PublicationIntent = {
     version: 1,
+    assignment: options.assignment,
     projectId: identity.projectId,
     canonicalPath: identity.canonicalPath,
     host: identity.host,

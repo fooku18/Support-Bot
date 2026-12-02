@@ -53,6 +53,35 @@ describe('the sandbox lifecycle of the agent process', () => {
     expect(provider.calls).toEqual(['reconcile', 'sweep']);
   });
 
+  it('runs the task-completion sweep after the provider sweep, only while the lifecycle is ready', async () => {
+    let attempts = 0;
+    const { provider, runtime } = fixture({
+      create: () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('the API is unreachable');
+        return provider;
+      },
+    });
+    const after: unknown[] = [];
+    const completeTasks = async (ready: unknown) => {
+      after.push(ready);
+    };
+    await runtime.start();
+    // The pass retries the failed start: no task-completion sweep.
+    await runtime.pass(completeTasks);
+    expect(after).toEqual([]);
+    expect(provider.calls).toEqual(['reconcile']);
+    await runtime.pass(completeTasks);
+    expect(provider.calls).toEqual(['reconcile', 'sweep']);
+    expect(after).toEqual([provider]);
+    // A failed provider sweep doesn't hold back the task-completion sweep.
+    provider.sweep = async () => {
+      throw new Error('the record store could not be listed');
+    };
+    await runtime.pass(completeTasks);
+    expect(after).toHaveLength(2);
+  });
+
   it('a failed start leaves the tools refusing with the reason; the next pass tries again', async () => {
     let attempts = 0;
     const { provider, runtime, lines } = fixture({
@@ -100,10 +129,12 @@ describe('the sandbox lifecycle of the agent process', () => {
 
   it('closes for retention only through a ready provider', async () => {
     const { provider, runtime } = fixture();
-    expect(await runtime.closeForRetention(WORKSPACE)).toBe(false);
+    expect(await runtime.closeForRetention(WORKSPACE, () => false)).toBe(false);
     await runtime.start();
     await provider.acquire(WORKSPACE);
-    expect(await runtime.closeForRetention(WORKSPACE)).toBe(true);
+    expect(await runtime.closeForRetention(WORKSPACE, () => true)).toBe(false);
+    expect(provider.states.get(WORKSPACE)).toBe('hot');
+    expect(await runtime.closeForRetention(WORKSPACE, () => false)).toBe(true);
     expect(provider.states.get(WORKSPACE)).toBe('closed');
   });
 });
