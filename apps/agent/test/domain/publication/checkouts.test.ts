@@ -183,6 +183,14 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)).toEqual([]);
   });
 
+  it('returns an existing checkout on a re-clone without validating the ref', async () => {
+    const checkouts = manager();
+    await checkouts.clone('example-group/test');
+    const again = await checkouts.clone('example-group/test', 'support-agent/x');
+    expect(again.output).toMatch(/^already cloned/);
+    expect(readCheckouts(paths)).toHaveLength(1);
+  });
+
   it('keeps the token out of URLs, argv, the checkout and its records', async () => {
     await manager().clone('example-group/test');
     const dir = path.join(paths.checkouts, 'example-group__test');
