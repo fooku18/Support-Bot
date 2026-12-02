@@ -523,6 +523,20 @@ describe('propose_plan', () => {
     }
   });
 
+  it("the deployment's reply confirms and opens the sandbox tools: the bot's mention, the phrase and an app's attribution on one line", async () => {
+    // 2026-12-02: Claude's Slack app posted `<@BOT> Confirm plan` for the
+    // requester; Slack's text ended the line with the attribution, and the
+    // model was told the plan was not confirmed.
+    const reply = '<@UBOT> Confirm plan *Sent using* <@U0APP|Claude>';
+    const t = await toolsFixture();
+    await t.nextRun(resumed('reply', reply));
+    expect(String(await answer(t, reply))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply', confirmedBy: 'U1' });
+    await t.call('clone_repository', { project: PROJECT });
+    expect(await t.text('exec', { command: 'echo ran' })).toContain('ran');
+    expect(t.acquires()).toBeGreaterThan(0);
+  });
+
   it.each(['confirm plan please', 'ok', 'Confirm plan, but use yarn', 'Change it'])(
     'a near miss does not confirm and goes back to the model as feedback: %j',
     async (reply) => {

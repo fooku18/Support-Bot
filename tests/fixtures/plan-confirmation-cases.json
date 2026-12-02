@@ -1,5 +1,5 @@
 {
-  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) decides every case; the Slack adapter's plain-reply, explicit-mention and continue routes (apps/slack/test/native-channel-commands.test.ts) forward every case to the pending plan exactly as Slack delivered its text (event.text: raw mentions, entities escaped, nothing trimmed). Rule (2026-12-01): the first non-empty line, without leading user mentions and surrounding whitespace, equals 'Confirm plan', case-insensitive; later lines are ignored.",
+  "$comment": "Plan confirmation replies as Slack delivers their text (the bot is <@UBOT>). The agent's matcher (apps/agent/test/domain/plan-confirmation.test.ts) decides every case; the Slack adapter's plain-reply, explicit-mention and continue routes (apps/slack/test/native-channel-commands.test.ts) forward every case to the pending plan exactly as Slack delivered its text (event.text: raw mentions, entities escaped, nothing trimmed). Rule (2026-12-01, amended 2026-12-02): the first non-empty line, without leading user mentions and surrounding whitespace, is 'Confirm plan', case-insensitive, followed by nothing or by one app attribution exactly as an app appends it (whitespace, '*Sent using*' or 'Sent using', whitespace, one raw user mention with or without a label); later lines are ignored.",
   "cases": [
     { "text": "Confirm plan", "confirms": true, "why": "the exact phrase" },
     { "text": "  confirm PLAN  ", "confirms": true, "why": "any case, surrounding spaces" },
@@ -38,13 +38,53 @@
     },
     {
       "text": "<@UBOT> Confirm plan *Sent using* <@U0SENDER>",
-      "confirms": false,
-      "why": "an attribution on the first line is part of it"
+      "confirms": true,
+      "why": "an app's attribution at the end of the first line, as Slack delivers a reply an app posted for the person"
+    },
+    {
+      "text": "<@UBOT> Confirm plan *Sent using* <@U0APP|Claude>",
+      "confirms": true,
+      "why": "the deployment's reply (2026-12-02): the bot's mention, the phrase, the attribution with a label"
     },
     {
       "text": "Confirm plan *Sent using* <@U0SENDER|Sender>",
+      "confirms": true,
+      "why": "an app's attribution at the end of the first line of a plain reply"
+    },
+    {
+      "text": "Confirm plan, but use yarn *Sent using* <@U0SENDER>",
       "confirms": false,
-      "why": "an attribution on the first line is part of it"
+      "why": "a condition on the same line stays one without the attribution"
+    },
+    {
+      "text": "Confirm plan <@UBOT> *Sent using* <@U0SENDER>",
+      "confirms": false,
+      "why": "only the attribution goes: a trailing mention before it is part of the line"
+    },
+    {
+      "text": "Confirm plan *Sent using* <@U0SENDER> later",
+      "confirms": false,
+      "why": "the attribution goes only at the end of the line"
+    },
+    {
+      "text": "Confirm planSent using<@U0SENDER>",
+      "confirms": false,
+      "why": "the attribution needs whitespace before and after 'Sent using'"
+    },
+    {
+      "text": "Confirm plan *Sent using <@U0SENDER>",
+      "confirms": false,
+      "why": "one asterisk: not the app's form"
+    },
+    {
+      "text": "Confirm plan *Sent using* <@u0sender>",
+      "confirms": false,
+      "why": "a raw user ID is uppercase"
+    },
+    {
+      "text": "Confirm plan *Sent using* <@U0SENDER> *Sent using* <@U0SENDER>",
+      "confirms": false,
+      "why": "only one attribution goes"
     },
     {
       "text": "Confirm plan, but use yarn",
