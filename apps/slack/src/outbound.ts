@@ -63,6 +63,10 @@ export function createOutboundDispatcher(proxyUrl: string | undefined): Dispatch
   return new ProxyAgent({ uri: proxyUrl, proxyTunnel: true });
 }
 
+export function createServiceDispatcher(): Dispatcher {
+  return new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+}
+
 export function dispatchedFetch(dispatcher: Dispatcher | undefined): typeof fetch {
   return (input, init) => fetch(input, { ...init, ...(dispatcher ? { dispatcher } : {}) });
 }
