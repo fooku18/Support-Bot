@@ -1,0 +1,244 @@
+# Remote MCP servers
+
+Status: agreed plan, phase 1 (Bearer) approved to build. Phase 2 (OAuth) starts only after phase 1 is live and verified on staging.
+
+## Goal
+
+Admins connect remote MCP servers to Support-Bot the way the Anthropic Agent console and n8n's agent builder do:
+
+- A server is defined once per workspace on its own admin page.
+- Each channel switches servers on or off on the channel's Tools page, like built-in tools.
+- There is no per-channel server configuration or per-channel credential (this may come later; don't block it).
+- Auth phase 1: a static `Authorization: Bearer <token>`. Auth phase 2: OAuth with automatic refresh.
+- The token never reaches the model, the agent or logs.
+
+**First real server:** the n8n "Org Chart MCP Bot" workflow.
+- Endpoint: `https://webhook.n8n.kaufland.systems/mcp/kec-org-chart-bot`.
+- Public: Cloudflare addresses.
+- Streamable HTTP with Bearer: initialize and `tools/list` succeed.
+- Verified from fooku on 2026-12-02 with the real token:
+  - Server `Org_Chart_MCP_Bot` 0.1.0, protocol `2025-06-18`, capabilities: `tools` only.
+  - Responses are `text/event-stream` with an `Mcp-Session-Id`. `notifications/initialized` returns 202. Session `DELETE` returns 404, so the client must tolerate it.
+  - Three tools, **none with annotations**, schemas 230–371 bytes, no pagination:
+    - `get_org_chart` (`root?`, `max_depth?`): the tree;
+    - `lookup_person` (`query`);
+    - `list_unit_members` (`unit`).
+  - **Test tool:** `get_org_chart` with a small `max_depth`. No specific person is needed.
+- The n8n node shows `n8n.kaufland.systems/mcp/...` as its Production URL, but that host returns 404. Only the `webhook.` host works.
+
+**Out of scope for phase 1:**
+- Write or destructive tools.
+- Private, in-cluster or plain-HTTP endpoints.
+- Per-workspace on/off.
+- Notifications.
+- Known-server presets or a catalogue.
+- OAuth.
+
+## Relation to PR #76
+
+Close PR #76 as superseded (the owner does this). Incorporate its shared client through new PRs on main:
+
+- Start from `3b16c8a` and the generic parts of `563c200`. These are `apps/agent/src/integrations/mcp/{mcp-client,mcp-schema,mcp-provider}.ts` and their tests.
+- Drop the single `mcp` kind, `MCP_ENDPOINTS`, the hand-typed list of 10 tools and the schema-in-description `mcp_call`.
+- Preserve main's Datadog behaviour, in particular the log-retention preflight, partial note and cache (#98, #102).
+- Fix the #76 review findings along the way:
+  - Changing the endpoint keeps the token.
+  - `session_lost` replays `tools/call`.
+  - The catalog hash includes denied tools.
+  - `verifyMcpInstance` compares the endpoint with itself.
+  - Oversized schemas are reported as "not served".
+  - The dotless-host boundary.
+
+## Product decisions
+
+### Admin UI: design A, with the channel opt-in moved to the channel page
+
+The reference mock is `plans/remote-mcp-servers-mock-a.html`, committed next to this file. Open it in a browser.
+
+- **Workspace tab.** A new "MCP servers" tab sits next to Channels and Tools. The list shows each server and its status. Each server has a detail page with:
+  - **Connection:** endpoint, token and status. The status block shows the result of each check: DNS, public address, TLS, initialize, `tools/list`, auth.
+  - **Tool permissions:** Auto or Custom, with one row per tool showing a badge and a checkbox.
+  - **Used by:** a read-only list of the channels that switched the server on.
+- **Channel opt-in differs from the mock.** The mock assigns channels on the server page. Instead:
+  - The channel's Tools page gets a "Remote MCP servers" card with one switch per workspace server, saved with the page's Save button.
+  - The server page only shows "Used by".
+- **Saving.** Permission and assignment changes take effect only when Save is pressed, as on every admin form today. Nothing applies on click.
+
+### Tool permissions (per server, on the server's admin page, apply to every channel that uses it)
+
+- **New servers** start in Custom with no tools selected. Discovery runs immediately.
+- **Custom.** The admin ticks exact tools. New tools stay off until ticked. The admin may tick a tool without a `readOnlyHint` annotation; it shows an "Unannotated — make sure the token is read-only" badge.
+- **Auto** must be chosen explicitly. It admits only tools with `annotations.readOnlyHint === true && annotations.destructiveHint !== true`, minus the admin's exact denials, and including tools the server adds later. Selecting Auto shows a notice that the server and its token scope enforce what a tool really does.
+- **Never selectable in phase 1:** tools marked `destructiveHint: true` or `readOnlyHint: false`, and names that look mutating.
+- **Generic `tools/call`** is single-attempt. Never replay it after `session_lost`, a 401 or an ambiguous failure. Discovery may retry within bounds. Datadog keeps its own opt-in behaviour.
+
+### Changes and lifecycle
+
+- **Endpoint change:** requires re-entering the token, resets the tool selection to Custom with nothing selected, and resets the status.
+- **Tools changed:** a ticked tool's schema changed, a ticked tool disappeared, or new tools appeared.
+  - Show it on the server page and in the Overview attention list. No notifications in phase 1.
+  - A ticked tool whose schema changed is blocked ("changed, review") until the admin saves the permissions again.
+- **Failing server.** It stays switched on for its channels and counts toward their limit, but offers no tools. **Answers still work without it.** An MCP server's readiness must never fail a channel's run or readiness as a whole.
+- **Deleting a server** is refused while any channel uses it ("switch it off in these channels first").
+- **On/off switch.** The whole deployment has one switch, stored in the admin settings store, **default off**.
+  - While it is off, admin publishes the legacy compiled document, no MCP dispatch happens, and stored servers are kept.
+  - Turning it off again republishes the legacy shape.
+  - It is audited.
+
+### Limits
+
+| Limit | Value | Why |
+|---|---|---|
+| Servers per channel | 16 | 1 built-in role + 16 server roles fit the parser's 32 roles per binding |
+| Policy | unchanged `MAX_ROLES` 64, `MAX_POLICY_BYTES` 65,536 | Check the compiled policy in the write transaction and report which limit was hit |
+| Input schema per tool | 16 KB | Larger schemas are marked "Schema too large" and can't be selected |
+| Input schemas per channel | 128 KB total | Bounds what the model's describe call can return |
+| Tool name | 1–128 characters, MCP spec charset | Remote names are arguments to a fixed function |
+| Server response | 4 MB (from #76) | Model-facing output is trimmed by existing output caps (48 KB) |
+| Endpoints | `https` on port 443 only, public addresses only | No userinfo, query, fragment, IP literals or single-label/private suffixes |
+
+## Architecture
+
+### Data (admin, migration `0009-mcp-servers`, SQLite and Postgres)
+
+- **`mcp_servers`**: id (immutable, globally unique), team_id (FK to the workspace), slug, label, endpoint, permission mode, allowed tools, denied tools, endpoint revision, grant generation, created/updated audit fields. Constraints: `UNIQUE (team_id, id)`, `UNIQUE (team_id, slug)`.
+- **Credential.** The encrypted Bearer is stored like today's tool secrets: AES-256-GCM with `ADMIN_STORE_KEY`, with AAD bound to purpose and owner. Use a separate `mcp_server_credentials` table if that keeps ciphertext out of ordinary reads.
+- **`mcp_server_status`** is keyed to its server and holds the bounded discovery inventory, readiness and per-check results. It is admin-only. Reject reports for a stale config revision.
+- **`channel_mcp_servers`**: PK `(team_id, channel_id, server_id)`, with composite FKs to the channel and to `mcp_servers(team_id, id)`. Cross-workspace assignment is impossible in SQL.
+- **Deletion.** Define semantics on both backends, including workspace deletion by an older admin image.
+
+### Authorization and compiled document
+
+- One additive role per assigned server, named `mcp-<hex>`, with `action: 'mcp.use'`, `resourceType: 'mcp'`, and resource the bare server ID. The grant and the check use the same string.
+- Bind `[builtInRole, ...serverRoles]` per channel.
+- Add an optional `mcpServers` array to `ChannelToolAssignment` with: server ID, slug, label, endpoint digest, endpoint revision, grant generation, ready, detail.
+  - **Omit it when empty**, so unchanged documents stay byte-identical for older readers (`admin-document.ts:103`).
+  - It carries no catalog hash, so upstream drift doesn't churn `config_versions` or abort Studio.
+
+### Runtime (cli-runtime)
+
+- **Bearer release.** cli-runtime fetches the Bearer from admin via `POST /internal/mcp-servers/:id/access-token`. The call is gated on the service token **and** `ADMIN_SECRET_TOKEN`. If that secret is absent, credential release is disabled. The token is cached in memory and redacted in output.
+- **Discovery.** cli-runtime runs paginated `tools/list` and classifies each tool: read-only, unannotated, mutating, destructive, oversized, invalid name, duplicate. It posts bounded, sanitized summaries to admin (512 KB status cap).
+- **Catalog.** It serves `GET /mcp/catalog` and the readiness of each server. The catalog hash covers **only allowed, served tools** and their execution-relevant schemas.
+- **Execution.** `POST /mcp` executes after verifying the binding: endpoint digest, revision, grant generation, catalog hash.
+
+### Egress and SSRF
+
+- **Shared predicate.** Use one hardened public-destination check across the direct and CONNECT paths. It extends `apps/egress/src/net.ts` `isPrivateAddress` with special-purpose and documentation ranges (`192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `2002::/16`, `2001::/32`, `64:ff9b:1::/48`, cluster and organization ranges).
+- **Connection rules:**
+  - Resolve all address families, reject a mixed answer, and dial the validated IP.
+  - Verify TLS for the original hostname.
+  - Refuse redirects, credentials in URLs and direct fallback.
+  - Validate the origin and path before attaching the credential.
+- **Kubernetes:** an in-process checked undici dialer in cli-runtime. There is no `EGRESS_PROXY_URL` there and no new proxy workload.
+- **Compose:** a dedicated public-only MCP CONNECT listener/service on `apps/egress` (`MCP_EGRESS_PROXY_URL`), wired only to the MCP clients.
+  - Fail closed if `EGRESS_PROXY_URL` is set without `MCP_EGRESS_PROXY_URL`.
+  - The existing proxy stays unchanged for other clients.
+- Adding a server never needs a redeploy.
+
+### Agent, Studio, Code Mode
+
+- **Readiness.** `verifyMcpServer` compares runtime readiness and catalog against the compiled endpoint digest and revision. This fixes #76's self-comparison.
+- **Run acceptance** pins the server binding and `toolCatalogHash`, persisted for cold resume. The binding is re-validated at execution.
+- **Model tools.** Two fixed, host-authored tools:
+  - `mcp_describe_tools(server?)` returns bounded metadata, with full schemas on demand.
+  - `mcp_call(server, tool, arguments)` validates arguments with Ajv against the same schema in agent and runtime.
+  - Strip or escape untrusted prose from descriptions.
+- **Code Mode.** `external_mcp_describe_tools` and `external_mcp_call` run the same per-server `mcp.use` check, including on describe.
+- **Studio** has guard parity.
+
+### Rollout and rollback
+
+- **Rollout:** ship readers first, with emission and dispatch off (the on/off switch). Enable after staging qualification.
+- **Rollback:** switch off, verify that admin republished the legacy shape, drain affected runs, then change images. The additive tables stay.
+
+## Delivery: phase 1 (estimate 10–15 engineer-days)
+
+The slices are stacked PRs: M1 targets main, each later slice targets the previous slice's branch (`feat/mcp-servers-m1-core` … `feat/mcp-servers-m5-ui`), all in one dedicated worktree. Each PR must keep main releasable on its own, since the on/off switch is off by default. The owner merges bottom-up. After each squash merge, rebase the next branch onto main and retarget its PR. Every PR includes its tests at the tiers in `docs/testing.md`. Slice names are M1–M5, to keep them apart from the coding-sandbox plan's B-slices.
+
+| Slice | Content | Acceptance (in addition to unit tests) |
+|---|---|---|
+| **M1 · plan and shared MCP core** | First commit: this file and the mock. Then port the #76 client, schema and provider onto main. Datadog keeps retention. Generic calls are single-attempt. Allowed-only catalog hash. Per-tool blocked reasons. | Datadog/retention tests unchanged and green. Replay test: no second `tools/call`. Hash stable when a denied tool changes. |
+| **M2 · data, store, compiler, internal API** | Contracts plus generated copies. `0009-mcp-servers`. Store CRUD with the endpoint-change rules. Per-server roles. Optional `mcpServers`, omitted when empty. Capacity checks. `/internal/mcp-servers*` and `/api/installations/:teamId/mcp-servers`. The on/off switch (default off, legacy emission while off). | SQLite and Postgres upgrade. A previous-image reader accepts the document while the switch is off or nothing is assigned. Cross-workspace refusal. `runner` gets 403 on access-token. Delete refused while assigned. |
+| **M3 · egress and runtime** | Checked dialer. Compose MCP CONNECT service. Bearer release and redaction. Discovery and classification. `/mcp/catalog`. `POST /mcp` binding check. `config-check` parity. | DNS rebinding, mixed families, `10.0.0.1.nip.io` refused, redirects refused, endpoint change isolates the token, stale status reports rejected, schema drift blocks the changed tool. |
+| **M4 · agent, Studio, Code Mode** | Per-server binding and authorization. Fixed describe/call tools. Run pins and cold resume. Code Mode tools. Studio parity. Failing-server isolation. | T3: two servers sharing a tool name plus an unassigned third. One server down while answers still work. Revoke or edit mid-run. Restart and resume. Code Mode end to end. |
+| **M5 · admin UI and docs** | "MCP servers" tab, list, detail page (connection with per-check status, tool permissions, Used by). Channel Tools-page card. Overview attention items. Settings switch. `docs/mcp.md`, `docs/authorization.md`, `docs/kubernetes-runtime.md`. | CSRF, escaping/XSS, multi-checkbox and Save semantics tests. The UI matches the mock with the opt-in change. Browser check at desktop and phone width. |
+
+**Deployment repo (support-agent-backend):**
+
+- **MD0, now, read-only.** Verify the staging mesh outbound path:
+  - Find the Istio `outboundTrafficPolicy`, any sidecar or egress gateway, and anything that resolves by hostname, so that the in-process check really decides the final destination.
+  - Write the staging checklist.
+  - If the check would not hold, report it with a scoped proposal before work on M3 starts.
+- **MD1, after M5 is merged and the image is published:**
+  - Run `scripts/pin-support-bot.sh` and the render/pin/config checks, then open an MR (the owner merges).
+  - Staging deploy with MCP off. Verify migrations, grants (`bootstrap-postgres.mjs`) and an unchanged compiled document.
+  - Smoke tests: `https://10.0.0.1.nip.io/...` is refused; the n8n endpoint connects. The owner enters the token in the staging admin UI.
+  - Check which annotations n8n sends.
+  - The owner approves switching MCP on. Then enable the n8n server for channel `test-1234` with `get_org_chart` ticked (Custom).
+  - Live check in Slack.
+  - Rehearse off and on.
+
+## Verification loop with the n8n org-chart server
+
+The n8n server is the reference server for every slice, not only for staging. It's real and public, and it has the quirks a generic stub would miss: Streamable HTTP over Cloudflare, n8n's response framing and session handling, probably no annotations, and a misleading "Production URL".
+
+**Test instance (ready, set up 2026-12-02):**
+
+| Item | Value |
+|---|---|
+| Instance folder | `~/support-agent-mcp-test` on fooku |
+| Compose project | `support-agent-mcp` |
+| Subnets | 172.30.20–22.0/24 |
+| Admin UI | `https://fooku.tail5833c7.ts.net:8444` (Tailscale, admin `test-admin`) |
+| Slack app | `support-agent-mcp` |
+| Harness sender | shared (`B0C4VT4GFEY` / `U0C4Q8T6NT0`) |
+| Driver token | `E2E_ADMIN_TOKEN` set |
+
+- The stack was started from a detached runner worktree, `~/Projects/support-bot-worktrees/mcp-test-runner`, at `e2b7aef` (the image tag `main-e2b7aef28bc9`).
+- To test a slice, build its images with their own tag. Set `NATIVE_IMAGE_TAG` and run `test:stack:up` from the slice's worktree.
+- Test channel: `#support-agent-mcp-test` (`C0CNR5APFQB`), enabled. The harness sender is registered for it.
+- **Baseline T4 (stub) on `main-e2b7aef28bc9`, 2026-12-02:** 7 of 8 pass. `stub-cancel-control-stops-a-held-run` fails with `expected_answer_fact_missing`, the known failure on main. Our slices must not add failures beyond this baseline.
+- Never touch `~/support-agent-test` (the coding-sandbox instance) or port 8443.
+- fooku has no passwordless sudo, so anything that needs root goes to the owner.
+
+**Ground rules:**
+- **Personal data.** Calls use only `get_org_chart` with a small `max_depth` (e.g. 1–2). No real responses go into the repo, PRs, logs or artifacts. Fixtures are sanitized with synthetic names and emails, keeping the structure.
+- **Token storage.** The Bearer token lives only in `~/support-agent-mcp-test/secrets/n8n-org-chart-token` on fooku (0600) and in the staging admin store. It's never in env files that agents print, or in chat.
+- **Low load.** Only a handful of calls per run, and no loops against n8n.
+- **Determinism.** Every live layer has a deterministic twin in T3 that runs without the network.
+
+**Layers, from cheap to expensive:**
+
+| Layer | What | Runs | Introduced in |
+|---|---|---|---|
+| **L0 · recorded contract** | A one-off capture of n8n's `initialize`, `tools/list` and one `get_org_chart` call with `max_depth` 1: headers, content type (JSON or SSE), session header, schema and annotations. Sanitized into `tests/fixtures/mcp/n8n-org-chart/`. The T3 stub MCP server replays it. | Every commit, offline (T1–T3) | M1 |
+| **L1 · live probe** | A dev script (`npm run mcp:probe -- --instance-dir D --server n8n-org-chart`) drives the slice's real code path against the endpoint. It reports per-check results and **diffs the live `tools/list` against the L0 fixture**, so n8n-side drift shows up as "fixture stale" rather than as a mysterious test failure. | Every slice before review, about 10 s, no Docker | M1 (client), M3 (through cli-runtime's checked dialer and Bearer release) |
+| **L2 · instance check, stub model** | On the MCP test instance: admin creates the n8n server, discovery shows the three tools, `get_org_chart` is ticked and the test channel switches it on. A new model-stub directive, `STUB_MCP <server> <tool> <json-args>`, makes the scripted model call `mcp_call`. The answer posted in Slack must contain the tool result. The stack is real and the MCP server is real; there's no model cost. | M2 (admin/store part), M4 and M5 | M4 adds `STUB_MCP` and the stub scenario `mcp-org-chart.json` |
+| **L3 · gateway live (T5)** | A real model gets a natural question ("Show me the top two levels of the org chart.") and must choose `mcp_call` on its own. The live driver gains MCP-server assignment for the test channel, next to tool kinds. | Once after M4, again after M5 | M5 |
+| **L4 · staging** | MD1 on `test-1234`. | Once | MD1 |
+
+**Scenarios checked against n8n at L1/L2 as each piece lands:**
+- **Happy path:** connect, discover three unannotated tools, call `get_org_chart`.
+- **Wrong token:** "Token rejected".
+- **n8n's displayed Production URL** (`n8n.kaufland.systems/mcp/…`): a 404 with a hint to use the `webhook.` host.
+- **Endpoint change:** the token is required again and the selection resets.
+- **Auto mode admits nothing** while n8n sends no `readOnlyHint`; Custom works.
+- **Switch off:** the legacy document is published and no dispatch happens.
+- **Covered by the stub only:** a server that is down or slow (failing-server isolation), DNS rebinding, redirects. n8n can't simulate these safely. (estimate 6.5–10 engineer-days, starts after phase 1 is verified)
+
+- **Placement.** Admin owns OAuth 2.1 per MCP spec 2026-07-28. Registration order: an issuer-bound pre-registered client first, then a Client ID Metadata Document served at `/mcp/oauth/client-metadata.json`. DCR is deprecated in the spec; add it only if a named server needs it.
+- **Discovery:** RFC 9728, 8414 and 8707, with an exact issuer check.
+- **Authorization:** PKCE S256 and a canonical `resource`. Use a same-origin handoff page, because admin's CSP `form-action` blocks direct form posts. Callback at `GET /mcp/oauth/callback`.
+- **Refresh:** DB-fenced rotation. Claim the grant generation in a short transaction, call the issuer outside it, then publish in a fenced transaction. If the result is uncertain, quarantine the refresh token and require reconnect. `invalid_grant` leads to `reauth_required`.
+- **Runs** pin the grant generation, and a routine refresh doesn't change it. cli-runtime caches tokens until expiry and on a 401 re-fetches once without replaying `tools/call`.
+- **Slices:**
+  - O1: tables (`0010-mcp-oauth`: `mcp_oauth_grants`, `mcp_oauth_states`), discovery, CIMD, callback.
+  - O2: fenced refresh and broker.
+  - O3: UI and runtime cache.
+  - O4: deploy, adding render assertions that the callback and CIMD are reachable while `/internal/*` stays denied, an admin egress check on port 443, and live consent → refresh → reconnect.
+
+## Open acceptance items
+
+- **Staging mesh path (MD0).** It decides whether the in-process check is enough.
+- **n8n tool annotations (MD1).** They decide whether Auto can ever admit n8n tools. Today it sends none, so Auto admits nothing; ask the workflow owner to add `readOnlyHint: true` if Auto is wanted.

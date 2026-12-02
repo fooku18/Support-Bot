@@ -1,0 +1,1141 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MCP proposal A</title>
+<style>
+:root{color-scheme:light;
+--bg:#fbfbfc;--bg-side:#f6f6f8;--surface:#fff;--surface-2:#f4f4f6;--hover:#f1f1f4;--active:#ebebf0;
+--border:#e7e7ec;--border-strong:#d5d5dd;--text:#1b1b20;--text-2:#5b5b66;--text-3:#7a7a85;
+--accent:#5b57e0;--accent-hover:#4c48d0;--accent-soft:rgb(91 87 224/.1);--accent-text:#4a46c8;--on-accent:#fff;
+--ok:#1a8f4e;--warn:#a86400;--err:#d0393b;--idle:#8a8a94;
+--shadow-sm:0 1px 2px rgb(16 16 24/.06);--shadow-lg:0 12px 40px rgb(16 16 24/.16),0 2px 6px rgb(16 16 24/.06);
+--backdrop:rgb(18 18 26/.32);
+--font:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+--mono:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;
+--bg:#0e0e11;--bg-side:#111115;--surface:#16161b;--surface-2:#1b1b21;--hover:#1f1f26;--active:#26262e;
+--border:#25252d;--border-strong:#33333d;--text:#ececf1;--text-2:#a3a3ae;--text-3:#7c7c87;
+--accent:#7d79f2;--accent-hover:#8f8bf7;--accent-soft:rgb(125 121 242/.15);--accent-text:#aaa7ff;--on-accent:#fff;
+--ok:#3fbf75;--warn:#e3a33b;--err:#f06464;--idle:#7c7c86;
+--shadow-sm:0 1px 2px rgb(0 0 0/.4);--shadow-lg:0 16px 48px rgb(0 0 0/.55),0 2px 8px rgb(0 0 0/.4);
+--backdrop:rgb(0 0 0/.55);}}
+:root[data-theme=dark]{color-scheme:dark;
+--bg:#0e0e11;--bg-side:#111115;--surface:#16161b;--surface-2:#1b1b21;--hover:#1f1f26;--active:#26262e;
+--border:#25252d;--border-strong:#33333d;--text:#ececf1;--text-2:#a3a3ae;--text-3:#7c7c87;
+--accent:#7d79f2;--accent-hover:#8f8bf7;--accent-soft:rgb(125 121 242/.15);--accent-text:#aaa7ff;--on-accent:#fff;
+--ok:#3fbf75;--warn:#e3a33b;--err:#f06464;--idle:#7c7c86;
+--shadow-sm:0 1px 2px rgb(0 0 0/.4);--shadow-lg:0 16px 48px rgb(0 0 0/.55),0 2px 8px rgb(0 0 0/.4);
+--backdrop:rgb(0 0 0/.55);}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:15px/1.5 var(--font);
+font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+[hidden]{display:none!important}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
+h1{font-size:21px;line-height:1.25}h2{font-size:15px;display:flex;align-items:center;gap:8px}h3{font-size:14px}
+h2 .icon{color:var(--text-3)}
+p{margin:0 0 12px;max-width:75ch}
+a{color:var(--accent-text);text-underline-offset:2px}
+code,pre,.id{font-family:var(--mono)}
+code{font-size:.86em;background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:0 4px;overflow-wrap:anywhere}
+.id{font-size:12px;color:var(--text-3);overflow-wrap:anywhere}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+::selection{background:var(--accent-soft)}
+.icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;
+stroke-linejoin:round;vertical-align:-.2em}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.muted{color:var(--text-2)}.faint{color:var(--text-3)}.small{font-size:13px}
+.sub{display:block;font-size:12px;color:var(--text-3);font-weight:400;margin-top:2px}
+.when{white-space:nowrap}
+.skip{position:absolute;left:8px;top:8px;z-index:100;padding:8px 12px;border-radius:8px;background:var(--surface);
+box-shadow:var(--shadow-lg)}
+.skip:not(:focus){width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);box-shadow:none}
+kbd{display:inline-flex;align-items:center;font:11px/1 var(--font);color:var(--text-3);border:1px solid var(--border-strong);
+border-radius:4px;padding:3px 5px;background:var(--surface)}
+
+/* buttons: primary by default; quiet, ghost and danger variants */
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;
+border-radius:8px;border:1px solid transparent;background:var(--accent);color:var(--on-accent);font:inherit;font-size:14px;
+font-weight:500;line-height:1.2;cursor:pointer;text-decoration:none;white-space:nowrap;box-shadow:var(--shadow-sm);
+transition:background-color .12s,border-color .12s,color .12s}
+button:hover,.button:hover{background:var(--accent-hover);color:var(--on-accent)}
+button.quiet,.button.quiet{background:var(--surface);border-color:var(--border-strong);color:var(--text)}
+button.quiet:hover,.button.quiet:hover{background:var(--hover)}
+button.ghost,.button.ghost{background:transparent;box-shadow:none;color:var(--text-2)}
+button.ghost:hover,.button.ghost:hover{background:var(--hover);color:var(--text)}
+button.danger{background:var(--err);color:#fff}
+button.danger:hover{background:color-mix(in srgb,var(--err) 88%,#000);color:#fff}
+.icon-btn,button.icon-btn,details.confirm>summary{position:relative;display:inline-grid;place-items:center;width:44px;
+height:44px;min-height:0;padding:0;border-radius:8px;border:1px solid transparent;background:transparent;box-shadow:none;
+color:var(--text-2);cursor:pointer;list-style:none;text-decoration:none}
+.icon-btn:hover,button.icon-btn:hover,details.confirm>summary:hover{background:var(--hover);color:var(--text)}
+.icon-btn.go:hover{color:var(--ok)}.icon-btn.stop:hover{color:var(--warn)}
+details.confirm>summary:hover,details.confirm[open]>summary{color:var(--err)}
+[data-tip]::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 4px);left:50%;z-index:5;padding:4px 8px;
+border-radius:6px;font:500 12px/1.2 var(--font);white-space:nowrap;color:var(--text);background:var(--surface);
+border:1px solid var(--border);box-shadow:var(--shadow-lg);pointer-events:none;opacity:0;transform:translateX(-50%);
+transition:opacity .12s}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1}
+details[open]>summary[data-tip]::after{display:none}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+form.inline{display:inline-flex;gap:8px;align-items:center;margin:0}
+details.confirm{position:relative}
+details.confirm>summary::-webkit-details-marker{display:none}
+.pop{position:absolute;right:0;top:100%;z-index:15;width:min(19rem,calc(100vw - 32px));margin-top:4px;padding:12px;
+border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-lg);white-space:normal;
+animation:pop .14s ease-out}
+.pop p{font-size:13px;color:var(--text-2);margin:0 0 10px}
+
+/* forms */
+input,select,textarea{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border-strong);border-radius:8px;
+background:var(--surface);color:var(--text);font:16px/1.4 var(--font);min-width:0}
+input::placeholder,textarea::placeholder{color:var(--text-3)}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:0;
+border-color:transparent;border-radius:8px}
+textarea{min-height:140px;resize:vertical;font-family:var(--mono);font-size:13px;line-height:1.55}
+input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.2em}
+input[type=hidden]{display:none}
+.field{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--text);min-width:0}
+.field input,.field select,.field textarea{font-weight:400}
+fieldset.field{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0}
+fieldset.field legend{padding:0 4px}
+fieldset.field label{display:flex;align-items:center;gap:8px;min-height:32px;font-weight:400;font-family:var(--mono);font-size:13px}
+.fields{display:grid;gap:12px}
+.fields>button{justify-self:start}
+.stack{display:grid;gap:14px}
+.stack>div:last-child>button,.stack>button{justify-self:start}
+
+/* status: a dot and a word, never colour alone */
+.state{display:inline-flex;flex-direction:column;align-items:flex-start;min-width:0}
+.lamp{--c:var(--idle);display:inline-flex;align-items:center;gap:6px;padding:2px 9px 2px 7px;border:1px solid var(--border);
+border-radius:999px;background:var(--surface);font-size:12px;font-weight:500;line-height:1.5;color:var(--text-2);white-space:nowrap}
+.lamp::before{content:'';width:7px;height:7px;border-radius:50%;flex:none;background:var(--c)}
+.lamp.live{--c:var(--ok)}.lamp.wait{--c:var(--warn)}.lamp.off{--c:var(--err)}
+.lamp.off{border-color:color-mix(in srgb,var(--err) 35%,var(--border));color:var(--text)}
+.lamp.idle::before{background:transparent;border:1.5px dashed var(--c)}
+.state .sub{max-width:22rem}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:6px;background:var(--surface-2);
+border:1px solid var(--border);font:12px/1.6 var(--mono);color:var(--text-2);white-space:nowrap}
+.tag.set,.tag.accent{background:var(--accent-soft);border-color:transparent;color:var(--accent-text)}
+.badge{font-size:11px;font-weight:500;padding:1px 6px;border-radius:5px;background:var(--surface-2);color:var(--text-3);
+border:1px solid var(--border)}
+.av{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--surface-2);
+border:1px solid var(--border);font-size:11px;font-weight:600;color:var(--text-2);flex:none;text-transform:uppercase}
+.av.accent{background:var(--accent);border-color:transparent;color:var(--on-accent)}
+.av.round{border-radius:50%}
+
+/* app shell: phone first */
+.sidebar{display:none}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:4px;height:56px;padding:0 6px 0 12px;
+background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:1;color:var(--text);text-decoration:none;font-weight:600;font-size:14px}
+.brand .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mark{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent);color:var(--on-accent);flex:none}
+.mark .icon{width:17px;height:17px;stroke-width:2}
+.main{padding:16px 16px calc(96px + env(safe-area-inset-bottom));max-width:1180px;margin:0 auto}
+/* the blur sits on a pseudo-element: a filtered .tabbar would contain the fixed sheet */
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(5,1fr);
+padding:4px 4px env(safe-area-inset-bottom)}
+.tabbar::before{content:'';position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--surface) 92%,transparent);
+-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-top:1px solid var(--border)}
+.tabbar>a,.tabbar>details>summary{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+min-height:52px;color:var(--text-3);font-size:11px;font-weight:500;text-decoration:none;border-radius:8px;cursor:pointer;
+list-style:none}
+.tabbar summary::-webkit-details-marker{display:none}
+.tabbar .icon{width:20px;height:20px}
+.tabbar [aria-current=page],.tabbar details[open]>summary{color:var(--accent-text)}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:40;max-height:85vh;overflow:auto;padding:8px 8px
+calc(12px + env(safe-area-inset-bottom));border-radius:14px 14px 0 0;background:var(--surface);box-shadow:var(--shadow-lg);
+animation:sheetUp .2s ease-out}
+.tabbar details[open]::before{content:'';position:fixed;inset:0;z-index:30;background:var(--backdrop)}
+.grabber{width:36px;height:4px;border-radius:2px;background:var(--border-strong);margin:2px auto 8px}
+.menu-h{padding:8px 10px 4px;font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.03em;text-transform:uppercase}
+.menu-item{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:7px;
+background:none;box-shadow:none;text-align:left;cursor:pointer;font-size:14px;font-weight:400;color:var(--text);text-decoration:none}
+.menu-item:hover,.menu-item:focus-visible{background:var(--hover);color:var(--text)}
+.menu-item .icon{color:var(--text-3)}
+.menu-item .meta{min-width:0;flex:1}
+.menu-item .meta .sub{margin:0}
+.menu-item .check{margin-left:auto;color:var(--accent-text)}
+.menu-item[aria-current=page]{background:var(--active)}
+.menu-sep{height:1px;background:var(--border);margin:6px 0}
+.menu-item form,.sheet form{display:block}
+
+/* page header */
+.crumbs{display:none}
+.back{display:inline-flex;align-items:center;gap:4px;min-height:36px;margin:-6px 0 2px -4px;padding:0 4px;color:var(--text-2);
+text-decoration:none;font-size:13px;font-weight:500;border-radius:6px}
+.back .icon{transform:rotate(180deg)}
+.ph{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;margin:4px 0 16px}
+.ph-title{flex:1 1 220px;min-width:0}
+.ph-title h1{display:flex;align-items:center;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
+.ph-sub{margin-top:4px;color:var(--text-2);font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.ph-actions{display:flex;gap:8px;flex-wrap:wrap}
+.lead{color:var(--text-2);font-size:14px;margin:0 0 16px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;margin-bottom:-1px;
+border-bottom:2px solid transparent;color:var(--text-2);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap}
+.tabs a:hover{color:var(--text)}
+.tabs a[aria-current=page]{color:var(--text);border-bottom-color:var(--accent)}
+.seg{display:inline-flex;max-width:100%;overflow-x:auto;padding:2px;gap:2px;border:1px solid var(--border);border-radius:9px;
+background:var(--surface-2);scrollbar-width:none}
+.seg::-webkit-scrollbar{display:none}
+.seg a{display:inline-flex;align-items:center;min-height:40px;padding:0 11px;border-radius:7px;color:var(--text-2);font-size:13px;
+font-weight:500;white-space:nowrap;text-decoration:none}
+.seg a:hover{color:var(--text)}
+.seg a[aria-current=page]{background:var(--surface);color:var(--text);box-shadow:var(--shadow-sm)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 16px}
+.toolbar p{margin:0}
+.section-h{display:flex;align-items:center;gap:8px;margin:28px 0 10px}
+.section-h h2{flex:1}
+
+/* lists */
+.list{background:var(--surface);border:1px solid var(--border);border-radius:8px;margin:0 0 16px}
+.list>.row:first-child{border-top-left-radius:8px;border-top-right-radius:8px}
+.list>.row:last-child{border-bottom-left-radius:8px;border-bottom-right-radius:8px}
+.row{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:60px;padding:10px 12px;
+border-top:1px solid var(--border)}
+.row:first-child{border-top:0}
+.row:hover{background:var(--hover)}
+.row-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--surface-2);
+border:1px solid var(--border);color:var(--text-2);flex:none;font-size:11px;font-weight:600;text-transform:uppercase}
+.row-ic.off{color:var(--err)}
+.row-main{flex:1 1 0;min-width:0}
+.row-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:500;font-size:14px;min-width:0;overflow-wrap:anywhere}
+.row-title a{color:var(--text);text-decoration:none}
+.row-title a:hover{text-decoration:underline}
+.row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin-top:2px;font-size:12px;color:var(--text-3)}
+.row-meta .id{font-size:11px}
+.row-side{display:flex;align-items:center;gap:6px;flex:none}
+.row-side:has(.state){flex:1 0 100%;padding-left:44px}
+.row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px;flex:1 0 100%;
+margin:-4px -6px -6px 0}
+.row .row-actions:empty{display:none}
+.empty{padding:28px 16px;text-align:center;color:var(--text-3);font-size:13px;margin:0;max-width:none}
+a.row-go{color:inherit;text-decoration:none}
+.row-details{border-top:1px solid var(--border)}
+.row-details:first-child{border-top:0}
+.row-details>summary{border-top:0;cursor:pointer;list-style:none}
+.row-details>summary::-webkit-details-marker{display:none}
+.row-details[open]>summary{background:var(--hover)}
+.row-details>pre{margin:0 12px 12px}
+
+/* cards */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;margin:0 0 16px;min-width:0}
+.card-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.card-h h2{flex:1}
+.card-h p{flex:1 0 100%;max-width:none;margin:0;font-size:13px;color:var(--text-2)}
+.card-b{padding:14px}
+.card-b>:last-child{margin-bottom:0}
+.card-f{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:12px 14px;border-top:1px solid var(--border)}
+.card-f .hint{flex:1 1 200px;font-size:12px;color:var(--text-3);margin:0}
+.card>.list{border:0;margin:0;border-radius:0 0 8px 8px}
+.card>.table{border:0;margin:0;border-radius:0 0 8px 8px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 16px}
+.stat{display:block;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;
+color:inherit;text-decoration:none}
+a.stat:hover{border-color:var(--border-strong)}
+.stat-l{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:6px}
+.stat-v{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-top:2px}
+.stat-v small{font-size:14px;font-weight:500;color:var(--text-3)}
+.stat-s{font-size:12px;color:var(--text-3);margin-top:2px}
+.split{display:grid;grid-template-columns:minmax(0,1fr);gap:0 16px}
+.kv{display:grid;grid-template-columns:minmax(90px,auto) minmax(0,1fr);gap:8px 16px;font-size:13px;margin:0}
+.kv dt{color:var(--text-3)}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.spark{display:block;width:100%;height:28px;margin-top:6px}
+.spark path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.spark .area{fill:var(--accent-soft);stroke:none}
+.mini-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;gap:2px;margin-top:8px;background:var(--surface-2)}
+.mini-bar i{display:block}
+.adders{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0 0 16px}
+.adders>details{background:var(--surface);border:1px solid var(--border);border-radius:8px}
+.adders>details[open]{grid-column:1/-1}
+.adders>details>summary{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 12px;cursor:pointer;list-style:none;
+font-weight:500;font-size:14px}
+.adders>details>summary::-webkit-details-marker{display:none}
+.adders>details>summary .icon{color:var(--text-3)}
+.adders>details>form{padding:4px 12px 14px}
+
+/* tables: label/value rows on phones, a table from 768px */
+.table{background:var(--surface);border:1px solid var(--border);border-radius:8px;margin:0 0 16px}
+.table table{width:100%;border-collapse:collapse;font-size:13px}
+.table thead{display:none}
+.table tbody tr{display:block;padding:10px 12px;border-top:1px solid var(--border)}
+.table tbody tr:first-child{border-top:0}
+.table td{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;min-width:0;overflow-wrap:anywhere}
+.table td[data-label]::before{content:attr(data-label);color:var(--text-3);flex:none}
+.table td:first-child{font-weight:500;font-size:14px}
+.table td.empty{display:block;text-align:center}
+.table td select{max-width:65%}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+
+/* notices */
+.notice{--c:var(--accent-text);display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid
+color-mix(in srgb,var(--c) 35%,var(--border));border-radius:8px;background:color-mix(in srgb,var(--c) 7%,var(--surface));
+font-size:13px;margin:0 0 16px;max-width:none}
+.notice::before{content:'';width:8px;height:8px;margin-top:6px;border-radius:50%;flex:none;background:var(--c)}
+.notice.ok{--c:var(--ok)}.notice.err{--c:var(--err)}.notice.wait{--c:var(--warn)}
+.notice>div{min-width:0;flex:1}
+.live-status{font-size:12px;color:var(--text-3);margin:-8px 0 12px}
+.secret{display:block;margin-top:6px;padding:10px 12px;border-radius:8px;background:var(--surface);border:1px dashed
+var(--border-strong);font:13px var(--mono);overflow-wrap:anywhere;user-select:all}
+
+/* disclosure */
+details.disclose>summary{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer;list-style:none;font-size:13px;
+font-weight:500;color:var(--text-2)}
+details.disclose>summary::-webkit-details-marker{display:none}
+details.disclose>summary .icon{transition:transform .15s}
+details.disclose[open]>summary .icon{transform:rotate(90deg)}
+pre{margin:0;padding:12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);
+font:12px/1.6 var(--mono);overflow:auto;white-space:pre;color:var(--text)}
+
+/* charts */
+.chart-plot{position:relative;height:180px;margin-left:36px}
+.chart-plot svg{display:block;width:100%;height:100%;overflow:visible}
+.chart .grid{stroke:var(--border);stroke-width:1;vector-effect:non-scaling-stroke}
+.chart-y{position:absolute;left:-36px;width:30px;transform:translateY(-50%);text-align:right;font-size:11px;color:var(--text-3)}
+.chart-x{display:flex;margin:6px 0 0 36px;font-size:11px;color:var(--text-3)}
+.chart-x span{flex:1 1 0;min-width:0;text-align:center;white-space:nowrap}
+.chart .s-completed{fill:var(--accent)}.chart .s-failed{fill:var(--err)}.chart .s-interrupted{fill:var(--warn)}
+.chart g.day:hover rect{opacity:.8}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-2);margin-top:10px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:3px;flex:none}
+.sw-completed{background:var(--accent)}.sw-failed{background:var(--err)}.sw-interrupted{background:var(--warn)}
+.bar{position:relative;display:inline-block;width:64px;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden;
+vertical-align:middle;margin-left:8px}
+.bar>i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+
+/* dialogs: CSS only (:target), so no script is needed */
+.modal{position:fixed;inset:0;z-index:50;display:none;align-items:flex-end;justify-content:center}
+.modal:target{display:flex}
+.modal-bg{position:fixed;inset:0;background:var(--backdrop)}
+.modal-card{position:relative;width:100%;max-height:92vh;overflow:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom));
+border-radius:14px 14px 0 0;background:var(--surface);box-shadow:var(--shadow-lg);text-align:left;white-space:normal;
+font-weight:400;animation:sheetUp .2s ease-out}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+
+/* command palette (admin.js) */
+dialog{color:var(--text);padding:0;border:0}
+dialog::backdrop{background:var(--backdrop)}
+dialog.palette{position:fixed;margin:8px auto auto;width:calc(100% - 16px);max-width:640px;border-radius:12px;
+background:var(--surface);box-shadow:var(--shadow-lg);overflow:hidden;border:1px solid var(--border)}
+dialog.palette[open]{animation:pop .14s ease-out}
+.pal-in{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border)}
+.pal-in .icon{color:var(--text-3)}
+.pal-in input{flex:1;min-height:52px;border:0;padding:0;background:none;outline:none}
+.pal-in input:focus-visible{outline:none}
+.pal-list{max-height:min(60vh,440px);overflow:auto;padding:6px;margin:0;list-style:none}
+.pal-g{padding:8px 10px 4px;font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.02em}
+.pal-o{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border-radius:7px;cursor:pointer;font-size:14px}
+.pal-o .icon{color:var(--text-3)}
+.pal-o .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pal-o .sub{margin:0 0 0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
+.pal-o[aria-selected=true]{background:var(--accent-soft)}
+.pal-o[aria-selected=true] .icon{color:var(--accent-text)}
+.pal-foot{display:none;gap:14px;padding:8px 14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3)}
+
+/* sign-in */
+.narrow{max-width:400px;margin:0 auto;padding:12vh 16px 48px}
+.narrow .brand{justify-content:center;margin:0 0 24px;font-size:16px}
+.narrow h1{text-align:center;margin:0 0 16px}
+
+@keyframes sheetUp{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+@keyframes pop{from{transform:scale(.98);opacity:0}to{transform:none;opacity:1}}
+
+/* tablet: the sidebar replaces the top and tab bars */
+@media (min-width:768px){
+body{font-size:14px}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+:root[data-sidebar=collapsed] .app{grid-template-columns:60px minmax(0,1fr)}
+.sidebar{display:flex;flex-direction:column;position:sticky;top:0;height:100vh;background:var(--bg-side);
+border-right:1px solid var(--border);min-width:0}
+.topbar,.tabbar{display:none}
+.main{padding:28px 32px 56px;width:100%}
+.sb-top{position:relative;padding:10px 10px 6px}
+.ws-switch>summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 8px;border-radius:8px;cursor:pointer;list-style:none}
+.ws-switch>summary::-webkit-details-marker{display:none}
+.ws-switch>summary:hover{background:var(--hover)}
+.ws-switch .meta{min-width:0;flex:1}
+.ws-switch .nm{display:block;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-switch .meta .sub{margin:0;font-size:11px}
+.ws-menu{position:absolute;left:10px;right:10px;top:56px;z-index:30;background:var(--surface);border:1px solid var(--border);
+border-radius:10px;box-shadow:var(--shadow-lg);padding:6px;min-width:240px;max-height:70vh;overflow:auto}
+.sb-search{display:flex;align-items:center;gap:8px;margin:2px 10px 8px;min-height:34px;padding:0 10px;border:1px solid
+var(--border);border-radius:8px;background:var(--surface);box-shadow:none;color:var(--text-3);cursor:pointer;font-size:13px;
+font-weight:400;justify-content:flex-start;width:calc(100% - 20px)}
+.sb-search:hover{background:var(--surface);border-color:var(--border-strong);color:var(--text-2)}
+.sb-search kbd{margin-left:auto}
+.sb-nav{flex:1;overflow:auto;padding:0 10px 12px}
+.sb-group{margin-top:14px}
+.sb-h{padding:0 8px 4px;font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.02em;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis}
+.sb-link{display:flex;align-items:center;gap:10px;min-height:32px;padding:0 8px;border-radius:7px;color:var(--text-2);
+text-decoration:none;font-size:13px;font-weight:500;white-space:nowrap}
+.sb-link:hover{background:var(--hover);color:var(--text)}
+.sb-link[aria-current=page]{background:var(--active);color:var(--text)}
+.sb-link[aria-current=page] .icon{color:var(--accent-text)}
+.sb-link .sb-label{overflow:hidden;text-overflow:ellipsis}
+.sb-foot{display:flex;align-items:center;gap:2px;padding:10px;border-top:1px solid var(--border)}
+.sb-foot .who{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.sb-foot .nm{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-foot .icon-btn{width:32px;height:32px}
+:root[data-sidebar=collapsed] :is(.sb-label,.sb-h,.ws-switch .meta,.ws-switch>summary>.icon,.sb-search kbd,.sb-foot .nm){display:none}
+:root[data-sidebar=collapsed] .sb-group{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+:root[data-sidebar=collapsed] :is(.sb-link,.sb-search,.ws-switch>summary){justify-content:center;padding:0}
+:root[data-sidebar=collapsed] .sb-foot{flex-direction:column}
+:root[data-sidebar=collapsed] .ws-menu{left:56px;top:8px;right:auto}
+.crumbs{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:13px;color:var(--text-3);flex-wrap:wrap}
+.crumbs a{color:var(--text-2);text-decoration:none;border-radius:4px}
+.crumbs a:hover{color:var(--text)}
+.crumbs .icon{width:13px;height:13px}
+.back{display:none}
+h1{font-size:22px}
+button,.button{min-height:34px;padding:0 12px;font-size:13px}
+.icon-btn,button.icon-btn,details.confirm>summary{width:32px;height:32px}
+input,select,textarea{min-height:34px;padding:6px 10px;font-size:14px}
+textarea{min-height:160px;font-size:13px}
+.seg a{min-height:30px;padding:0 10px}
+.tabs a{min-height:38px;font-size:13px}
+.row{flex-wrap:nowrap;min-height:52px;padding:8px 12px}
+.row-title{font-size:13px}
+.row-actions{flex:none;margin:0}
+.row-side:has(.state){flex:none;padding-left:0;justify-content:flex-end;text-align:right}
+.row-side .state{align-items:flex-end}
+.menu-item{min-height:36px;font-size:13px}
+.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stat{padding:14px}
+.fields{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end}
+.fields>button{justify-self:start;align-self:end}
+.adders{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.table thead{display:table-header-group}
+.table tbody tr{display:table-row;padding:0}
+.table th{padding:8px 12px;text-align:left;font-size:12px;font-weight:600;color:var(--text-3);border-bottom:1px solid var(--border);
+white-space:nowrap}
+.table td{display:table-cell;padding:8px 12px;border-top:1px solid var(--border);vertical-align:middle}
+.table tbody tr:first-child td{border-top:0}
+.table td[data-label]::before{content:none}
+.table td:first-child{font-size:13px}
+.table tbody tr:hover td{background:var(--hover)}
+.table th.num,.table td.num{text-align:right;white-space:nowrap}
+.table td select{max-width:none}
+.modal{align-items:center;padding:24px}
+.modal-card{width:min(520px,100%);max-height:86vh;border-radius:12px;padding:18px 20px 20px;animation-name:pop}
+dialog.palette{margin-top:12vh}
+.pal-o{min-height:38px}
+.pal-foot{display:flex}
+.kv{grid-template-columns:minmax(120px,auto) minmax(0,1fr)}
+}
+@media (min-width:768px) and (hover:hover){
+.list .row-actions{opacity:.35;transition:opacity .12s}
+.list .row:hover .row-actions,.list .row:focus-within .row-actions{opacity:1}
+}
+@media (min-width:1100px){
+.split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+.split.even{grid-template-columns:1fr 1fr}
+.main{padding:32px 40px 64px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (forced-colors:active){.lamp::before,.sw,.mini-bar i{forced-color-adjust:none}}
+/* mock additions: everything below reuses the admin's tokens */
+.modal.open{display:flex}
+.modal-card.wide{width:min(980px,100%)}
+input[type=radio]{width:16px;height:16px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.15em}
+fieldset.plain label{font-family:var(--font);font-size:14px}
+fieldset.plain label.faint{color:var(--text-3)}
+.field .sub{font-weight:400}
+.linkbtn,button.linkbtn{display:inline;min-height:0;padding:0;border:0;background:none;box-shadow:none;color:var(--accent-text);font:inherit;font-weight:400;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.linkbtn:hover,button.linkbtn:hover{background:none;color:var(--accent-hover)}
+.mock{font-size:12px;color:var(--text-3);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.mock b{font-weight:500;color:var(--text-2)}
+.seg button{min-height:40px;padding:0 11px;border:0;border-radius:7px;background:none;box-shadow:none;color:var(--text-2);font-size:13px;font-weight:500}
+.seg button:hover{background:none;color:var(--text)}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--text);box-shadow:var(--shadow-sm)}
+.tb{--c:var(--idle);display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:6px;font-size:12px;font-weight:500;line-height:1.6;white-space:nowrap;border:1px solid var(--border);background:var(--surface);color:var(--text-2)}
+.tb::before{content:'';width:6px;height:6px;border-radius:2px;flex:none;background:var(--c)}
+.tb.ro{--c:var(--ok)}.tb.wr{--c:var(--warn)}.tb.de{--c:var(--err)}.tb.big{--c:var(--warn);border-style:dashed}
+.tb.un::before{background:transparent;border:1.5px solid var(--c)}
+.tag.new{background:var(--accent-soft);border-color:transparent;color:var(--accent-text);font-family:var(--font);font-weight:500}
+.trow{cursor:pointer}
+.trow .tn{font-family:var(--mono);font-size:13px;font-weight:500}
+.trow.dim{cursor:default}
+.trow.dim .tn{color:var(--text-2)}
+.tstate{font-size:12px;color:var(--text-3);min-width:7.5em;text-align:right}
+.trow.on .tstate{color:var(--ok)}
+.trow.deny .tstate{color:var(--warn)}
+.row>input[type=checkbox]{flex:none}
+.cnt{font-size:12px;color:var(--text-3);font-weight:400;white-space:nowrap}
+.cnt b{color:var(--text);font-weight:600}
+.card-h .seg,.card-h select{flex:none}
+.card-h select{width:auto}
+.ep{font:12px var(--mono);color:var(--text-3);overflow-wrap:anywhere}
+.notice .actions{margin-top:8px}
+.notice p{margin:0}
+.notice p+p{margin-top:4px}
+.offbar{display:flex;align-items:center;gap:8px}
+.wait-spin{display:inline-block;width:12px;height:12px;border:2px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-.15em}
+@keyframes spin{to{transform:rotate(360deg)}}
+.mt{margin-top:12px}
+.right{margin-left:auto}
+.gap{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.inert{opacity:.55}
+
+/* proposal notes */
+.pp-btn{position:fixed;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:45;box-shadow:var(--shadow-lg)}
+.pp{position:fixed;right:12px;bottom:calc(124px + env(safe-area-inset-bottom));z-index:46;width:min(400px,calc(100vw - 24px));max-height:min(70vh,640px);overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-lg);padding:16px;font-size:13px}
+.pp h2{font-size:15px;margin:0 0 4px}
+.pp h3{font-size:13px;margin:14px 0 4px}
+.pp ul{margin:0;padding-left:18px}
+.pp li{margin:3px 0}
+.pp p{margin:6px 0;color:var(--text-2)}
+.pp .gap{margin-top:8px}
+.pp .gap button{min-height:34px;font-size:13px}
+@media (min-width:768px){
+.pp-btn{right:20px;bottom:20px}
+.pp{right:20px;bottom:68px}
+.seg button{min-height:30px;padding:0 10px}
+.tstate{min-width:8.5em}
+}
+
+/* B: console-style permission bar */
+.permbar{display:flex;align-items:center;gap:10px;padding:8px 14px;min-height:52px}
+.card-h+.permbar,.card-b+.permbar{border-top:1px solid var(--border)}
+.card-b+.permbar{border-top:0}
+.permtog{flex:1;justify-content:flex-start;gap:8px;min-height:40px;padding:0 6px;margin-left:-6px;background:none;box-shadow:none;border:0;color:var(--text);font-weight:500}
+.permtog:hover{background:var(--hover);color:var(--text)}
+.permtog .icon{color:var(--text-3);transition:transform .15s}
+.permbar.open .permtog .icon{transform:rotate(90deg)}
+.permbar select{width:auto;flex:none}
+.permbody{border-top:1px solid var(--border)}
+.card-h .row-ic{width:28px;height:28px}
+.card-f .hint{max-width:none}
+
+/* C: catalogue, node panel, agent diagram */
+.cat-h{font-size:12px;font-weight:600;color:var(--text-3);margin:4px 0 -6px}
+.cgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.ctile{display:flex;align-items:flex-start;justify-content:flex-start;gap:10px;min-height:56px;padding:10px 12px;text-align:left;white-space:normal;background:var(--surface);color:var(--text);border:1px solid var(--border);box-shadow:none;font-weight:400}
+.ctile:hover{background:var(--hover);color:var(--text);border-color:var(--border-strong)}
+.ctile b{font-weight:500;font-size:13px;display:block}
+.ctile[disabled]{opacity:.55;cursor:not-allowed}
+.ctile[data-tpl=custom]{border-color:color-mix(in srgb,var(--accent) 45%,var(--border));background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
+.npanel{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.npanel h3{font-size:12px;font-weight:600;color:var(--text-3);margin:0}
+.nout{border:1px solid var(--border);border-radius:8px;background:var(--surface-2);min-height:200px;overflow:hidden}
+.nout h3{padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface)}
+.nout .list{background:var(--surface)}
+.pad{padding:10px 12px}
+.agent{display:flex;flex-direction:column;align-items:center;padding:8px 0}
+.anode{display:flex;align-items:center;gap:10px;padding:12px 16px;border:1.5px solid var(--border-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-sm)}
+.anode>.icon{width:24px;height:24px;color:var(--accent-text)}
+.anode .sub{margin:0}
+.stem{width:0;height:22px;border-left:1.5px dashed var(--border-strong)}
+.rail{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:18px 14px;width:100%;padding:26px 12px 14px;border:1.5px dashed var(--border-strong);border-radius:12px}
+.rail-l{position:absolute;top:-10px;left:50%;transform:translateX(-50%);padding:0 8px;background:var(--surface);font-size:12px;font-weight:500;color:var(--text-3)}
+.tnode{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:96px;text-align:center}
+.tn-c{position:relative;display:grid;place-items:center;width:56px;height:56px;min-height:0;padding:0;border-radius:50%;border:1.5px solid var(--border-strong);background:var(--surface);color:var(--text-2);box-shadow:var(--shadow-sm)}
+button.tn-c:hover{background:var(--hover);color:var(--text);border-color:var(--accent)}
+.tn-c .icon{width:22px;height:22px}
+.tn-c.add{border-style:dashed;color:var(--accent-text);box-shadow:none}
+.tnode.builtin .tn-c{background:var(--surface-2);box-shadow:none}
+.dot{position:absolute;right:1px;bottom:3px;width:11px;height:11px;border-radius:50%;border:2px solid var(--surface);background:var(--idle)}
+.dot.live{background:var(--ok)}.dot.off{background:var(--err)}
+.tn-l{font-size:12px;font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.tn-s{font-size:11px;color:var(--text-3);margin-top:-2px}
+.tn-x{position:absolute;top:-6px;right:12px;width:24px;height:24px;min-height:0;padding:0;border-radius:50%;background:var(--surface);border:1px solid var(--border-strong);color:var(--text-3);box-shadow:none;opacity:0;transition:opacity .12s}
+.tn-x .icon{width:12px;height:12px}
+.tnode:hover .tn-x,.tn-x:focus-visible{opacity:1}
+.tn-x:hover{background:var(--surface);color:var(--err)}
+@media (hover:none){.tn-x{opacity:1}}
+@media (min-width:768px){
+.cgrid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+.npanel{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.tn-x{width:22px;height:22px}
+}
+.modal .list .row-actions{opacity:1}
+
+/* D: wizard */
+.steps{display:flex;gap:4px;margin:0 0 16px;padding:0;list-style:none;overflow-x:auto;scrollbar-width:none}
+.steps li{flex:1 0 auto;min-width:0}
+.steps button{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;min-height:48px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);box-shadow:none;color:var(--text-2);font-weight:500;font-size:13px;text-align:left;white-space:nowrap}
+.steps button:hover{background:var(--hover);color:var(--text)}
+.steps button[disabled]{opacity:.55;cursor:default}
+.steps button[disabled]:hover{background:var(--surface);color:var(--text-2)}
+.sn{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;flex:none;border:1.5px solid var(--border-strong);font-size:12px;font-weight:600}
+.sn .icon{width:14px;height:14px;stroke-width:2.5}
+.sl .sub{margin:0;color:var(--warn)}
+.steps .cur button{border-color:var(--accent);color:var(--text);background:var(--accent-soft)}
+.steps .cur .sn{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.steps .done .sn{background:color-mix(in srgb,var(--ok) 14%,var(--surface));border-color:transparent;color:var(--ok)}
+.steps .need button{border-color:color-mix(in srgb,var(--warn) 50%,var(--border))}
+.steps .need .sn{border-color:var(--warn);color:var(--warn)}
+@media (max-width:767px){.steps li:not(.cur) .sl{display:none}.steps li{flex:0 0 auto}.steps li.cur{flex:1 0 auto}}
+.wcard{max-width:860px}
+.checks{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.checks li{display:flex;align-items:center;gap:10px;min-height:36px;font-size:14px;color:var(--text-2)}
+.ck{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;flex:none;border:1.5px solid var(--border-strong)}
+.ck .icon{width:13px;height:13px;stroke-width:2.5}
+.checks li.ok{color:var(--text)}.checks li.ok .ck{background:color-mix(in srgb,var(--ok) 14%,var(--surface));border-color:transparent;color:var(--ok)}
+.checks li.bad{color:var(--text)}.checks li.bad .ck{background:color-mix(in srgb,var(--err) 14%,var(--surface));border-color:transparent;color:var(--err)}
+.checks li.wait .ck{border:0}
+.checks li.todo{color:var(--text-3)}
+button[disabled],.button[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}
+button[disabled]:hover{background:var(--accent)}button.quiet[disabled]:hover{background:var(--surface)}button.ghost[disabled]:hover{background:transparent}
+.permbar{flex-wrap:wrap}
+.permtog{min-width:0}
+.trow .tn{overflow-wrap:anywhere}
+@media (max-width:767px){
+.trow .row-side{flex:1 0 100%;padding-left:30px;justify-content:flex-start;flex-wrap:wrap}
+.trow .tstate{min-width:0;text-align:left}
+.card-h .actions.right{margin-left:0;flex:1 0 100%;justify-content:flex-start}
+.permbar select{flex:1 0 100%}
+}
+
+</style></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app"><div id="side"></div><div class="content"><div id="top"><header class="topbar"><a class="brand" href="#" data-go="channels"><span class="mark"></span><span class="t">test-1234</span></a></header></div><main class="main" id="main" tabindex="-1"><p class="muted">Loading the mock…</p></main></div><div id="tabbar"></div></div>
+<div id="modal-root"></div>
+<button type="button" class="pp-btn quiet" id="pp-btn" data-act="pp" aria-expanded="false" aria-controls="pp">Proposal A</button>
+<aside class="pp" id="pp" hidden aria-label="Proposal notes"><div id="pp-body"></div></aside>
+<script>
+{
+const ICONS = {"logo":"<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\"/><path d=\"M8 12h.01\"/><path d=\"M12 12h.01\"/><path d=\"M16 12h.01\"/>","overview":"<path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9\"/>","workspaces":"<path d=\"m12 2 9 5-9 5-9-5 9-5z\"/><path d=\"m3 12 9 5 9-5\"/><path d=\"m3 17 9 5 9-5\"/>","costs":"<path d=\"M3 3v18h18\"/><path d=\"M7 16v-4\"/><path d=\"M11 16V8\"/><path d=\"M15 16v-6\"/><path d=\"M19 16V5\"/>","admins":"<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>","tokens":"<circle cx=\"7.5\" cy=\"15.5\" r=\"5.5\"/><path d=\"m21 2-9.6 9.6\"/><path d=\"m15.5 7.5 3 3L22 7l-3-3\"/>","audit":"<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/><path d=\"M10 9H8\"/>","config":"<path d=\"M4 21v-7\"/><path d=\"M4 10V3\"/><path d=\"M12 21v-9\"/><path d=\"M12 8V3\"/><path d=\"M20 21v-5\"/><path d=\"M20 12V3\"/><path d=\"M1 14h6\"/><path d=\"M9 8h6\"/><path d=\"M17 16h6\"/>","channels":"<path d=\"M4 9h16\"/><path d=\"M4 15h16\"/><path d=\"M10 3 8 21\"/><path d=\"M16 3l-2 18\"/>","lock":"<rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>","search":"<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","enable":"<path d=\"M12 2v10\"/><path d=\"M18.4 6.6a9 9 0 1 1-12.77.04\"/>","disable":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>","trash":"<path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","tools":"<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z\"/>","edit":"<path d=\"M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z\"/>","plus":"<path d=\"M12 5v14\"/><path d=\"M5 12h14\"/>","save":"<path d=\"M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z\"/><path d=\"M17 21v-8H7v8\"/><path d=\"M7 3v5h8\"/>","reset":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","chevron":"<path d=\"m9 18 6-6-6-6\"/>","updown":"<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>","close":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","shield":"<path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/>","activity":"<path d=\"M22 12h-4l-3 9L9 3l-3 9H2\"/>","zap":"<path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/>","moon":"<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>","external":"<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>","more":"<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>","download":"<path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/><path d=\"M12 15V3\"/>","bot":"<rect x=\"3\" y=\"8\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M12 8V4\"/><circle cx=\"12\" cy=\"3\" r=\"1\"/><path d=\"M8 14h.01\"/><path d=\"M16 14h.01\"/>","model":"<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\"/><path d=\"M9 1v3\"/><path d=\"M15 1v3\"/><path d=\"M9 20v3\"/><path d=\"M15 20v3\"/><path d=\"M20 9h3\"/><path d=\"M20 14h3\"/><path d=\"M1 9h3\"/><path d=\"M1 14h3\"/>","prompt":"<path d=\"M4 7V4h16v3\"/><path d=\"M9 20h6\"/><path d=\"M12 4v16\"/>","plug":"<path d=\"M12 22v-5\"/><path d=\"M9 8V2\"/><path d=\"M15 8V2\"/><path d=\"M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z\"/>","refresh":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>","server":"<rect x=\"2\" y=\"2\" width=\"20\" height=\"8\" rx=\"2\"/><rect x=\"2\" y=\"14\" width=\"20\" height=\"8\" rx=\"2\"/><path d=\"M6 6h.01\"/><path d=\"M6 18h.01\"/>","key":"<circle cx=\"7.5\" cy=\"15.5\" r=\"5.5\"/><path d=\"m21 2-9.6 9.6\"/><path d=\"m15.5 7.5 3 3L22 7l-3-3\"/>"}
+;
+window.P = {
+  letter: 'A',
+  title: 'Own "MCP servers" tab, list and detail page',
+  rationale: 'MCP servers get a third workspace tab next to Channels and Tools. The list shows every server with its status; each server has a detail page that holds everything about it: connection, tool permissions and the channels that opted in. Channels opt in on the server page; the channel’s Tools page shows a read-only summary that links back.',
+  pros: [
+    'Room to grow: OAuth, per-tool details, audit and refresh history fit on the detail page without crowding the Tools page.',
+    'One page answers “what can this server do, and where”: permissions and channel reach are reviewed together.',
+    'Matches the existing list-row and card patterns exactly; no new component types.',
+    'Deep-linkable server pages for audit entries and runtime errors.',
+  ],
+  cons: [
+    'A second place for tools: admins must learn that built-in kinds live on Tools and MCP on its own tab.',
+    'Channel owners can’t add a server from the channel page; they follow a link.',
+    'More navigation for the common “tick one more tool” edit (list, then detail).',
+  ],
+  tryList: [
+    'Add MCP server, use the n8n mock fill, Add and test.',
+    'Open Org chart: Refresh tools (one new tool), switch Auto/Custom, tick tools.',
+    'Edit connection: change the endpoint and watch the token become required.',
+    'Use the “private address” or “rejected token” fill to see Blocked and Token rejected.',
+  ],
+  start: 'mcp',
+  afterDelete: 'mcp',
+  navExtra: [['mcp', 'plug', 'MCP servers']],
+  tabsExtra: [['mcp', 'MCP servers']],
+  navOf: p => (p === 'mcp' || p === 'server') ? 'mcp' : null,
+  views: {
+    tools() {
+      return wsHeader('tools') + `<p class="lead">A tool instance belongs to this workspace. Assign it to channels on each channel's Tools page. Remote MCP servers have their own tab: <a href="#" data-go="mcp">MCP servers</a>.</p><div class="list">${instanceRows()}</div>${adders()}${modelPromptStub()}`;
+    },
+    mcp() {
+      const rows = S.servers.map(s => `<div class="row"><span class="row-ic ${['error', 'blocked', 'rejected'].includes(s.status) && s.enabled ? 'off' : ''}">${I('plug')}</span>
+        <div class="row-main"><div class="row-title"><a href="#" data-go="server:${s.id}">${esc(s.name)}</a></div>
+        <div class="row-meta"><span>${esc(host(s.endpoint))}</span>${tokenTag(s)}<span>${modeText(s)}</span><span>${esc(chanText(s))}</span>${s.pending ? '<span class="tag new">Tools changed</span>' : ''}</div></div>
+        <div class="row-side">${lampOf(s)}</div>
+        <div class="row-actions"><button class="icon-btn" data-act="test" data-s="${s.id}" aria-label="Test connection" data-tip="Test connection">${I('refresh')}</button>
+        <button class="icon-btn ${s.enabled ? 'stop' : 'go'}" data-act="toggleSrv" data-s="${s.id}" aria-label="${s.enabled ? 'Disable' : 'Enable'}" data-tip="${s.enabled ? 'Disable' : 'Enable'}">${I(s.enabled ? 'disable' : 'enable')}</button>
+        <a href="#" class="icon-btn" data-go="server:${s.id}" aria-label="Open" data-tip="Open">${I('chevron')}</a></div></div>`).join('');
+      return wsHeader('mcp', { actions: `<button data-act="addOpen">${I('plus')}Add MCP server</button>` }) + offNotice() +
+        `<p class="lead">Remote MCP servers are defined once for this workspace. Each server lists its tools; you choose which ones channels may use, and which channels opt in (at most ${MAX} servers per channel). Tokens are write-only.</p>
+        <div class="list">${rows || `<p class="empty">No MCP server yet. Add one to give channels tools from an n8n workflow or another remote server.</p>`}</div>`;
+    },
+    server(id) {
+      const s = srv(id);
+      if (!s) return wsHeader('mcp') + '<p class="empty">This server was deleted.</p>';
+      const editing = S.open.has('conn:' + s.id);
+      const conn = editing
+        ? `<form class="card-b stack" data-submit="conn" data-s="${s.id}">${connFields(s)}<div class="actions"><button type="submit">${I('save')}Save and test</button><button type="button" class="ghost" data-act="tog" data-k="conn:${s.id}">Cancel</button></div></form>`
+        : `<div class="card-b"><dl class="kv"><dt>Endpoint</dt><dd><span class="ep">${esc(s.endpoint)}</span></dd><dt>Auth</dt><dd>Bearer token ${tokenTag(s)}</dd><dt>Last check</dt><dd>${s.checked || 'Never'}</dd><dt>Tools listed</dt><dd>${s.refreshed || 'Never'}</dd></dl></div>
+           <div class="card-f"><button class="quiet" data-act="tog" data-k="conn:${s.id}">${I('edit')}Edit connection</button></div>`;
+      const nCh = s.channels.length;
+      return header({
+        crumbs: [['Workspaces', 'inert'], ['test-1234', 'channels'], ['MCP servers', 'mcp']],
+        title: s.name, badge: lampOf(s, false), sub: `<span class="ep">${esc(s.endpoint)}</span>`,
+        actions: `<button class="quiet" data-act="test" data-s="${s.id}">${I('refresh')}Test connection</button>
+          <button class="icon-btn ${s.enabled ? 'stop' : 'go'}" data-act="toggleSrv" data-s="${s.id}" aria-label="${s.enabled ? 'Disable' : 'Enable'}" data-tip="${s.enabled ? 'Disable' : 'Enable'}">${I(s.enabled ? 'disable' : 'enable')}</button>
+          <details class="confirm"><summary data-tip="Delete">${I('trash')}<span class="sr">Delete</span></summary><div class="pop"><p>Deletes the server, its stored token and its channel assignments (${nCh}).</p><button class="danger" data-act="del" data-s="${s.id}">${I('trash')}Delete</button></div></details>`,
+      }) + offNotice(true) + statusNotice(s) + changeNotices(s) + `
+      <div class="split">
+        <div><section class="card"><div class="card-h"><h2>${I('shield')}Tool permissions</h2>${s.tools.length ? `<span class="cnt"><b>${allowedN(s)}</b> of ${s.tools.length} allowed</span>${modeSeg(s)}<p>${modeHelp(s)}</p>` : ''}</div>
+          ${s.mode === 'auto' ? `<div class="card-b" style="padding-bottom:0">${trustNotice()}</div>` : ''}
+          <div class="list" style="border:0;margin:0;border-radius:0">${toolRows(s)}</div>
+          <div class="card-f"><p class="hint">Last refresh ${s.refreshed || 'never'}.${s.pending ? ' <b>The server’s list changed since.</b>' : ''}</p><button class="quiet" data-act="refresh" data-s="${s.id}">${I('refresh')}Refresh tools</button><button data-act="saved" data-msg="Tool permissions of ${esc(s.name)} saved.">${I('save')}Save</button></div></section></div>
+        <div><section class="card"><div class="card-h"><h2>${I('key')}Connection</h2></div>${conn}</section>
+          <section class="card"><div class="card-h"><h2>${I('channels')}Channels</h2><span class="cnt"><b>${nCh}</b> of ${CHANNELS.length}</span><p>Channels that opt in get the allowed tools. A channel holds at most ${MAX} MCP servers.</p></div>
+          <div class="list" style="border:0;margin:0;border-radius:0">${chanRows(s)}</div>
+          <div class="card-f"><button data-act="saved" data-msg="Channels of ${esc(s.name)} saved.">${I('save')}Save channels</button></div></section></div>
+      </div>`;
+    },
+    channel(id) {
+      const c = ch(id), mine = S.servers.filter(s => s.channels.includes(id));
+      const rows = mine.map(s => `<div class="row"><span class="row-ic">${I('plug')}</span><div class="row-main"><div class="row-title"><a href="#" data-go="server:${s.id}">${esc(s.name)}</a></div><div class="row-meta"><span>${modeText(s)}</span></div></div><div class="row-side">${lampOf(s, false)}</div></div>`).join('');
+      return chHeader(c) + kindTable() + `<section class="card"><div class="card-h"><h2>${I('plug')}MCP servers</h2><span class="cnt"><b>${mine.length}</b> of ${MAX}</span>${meter(mine.length)}<p>Servers opt in to channels on their own page. <a href="#" data-go="mcp">Manage MCP servers</a></p></div>
+        ${offNotice(true) ? `<div class="card-b" style="padding-bottom:0">${offNotice(true)}</div>` : ''}
+        <div class="list" style="border:0;margin:0;border-radius:0 0 8px 8px">${rows || '<p class="empty">No MCP server uses this channel. Add the channel on a server’s page.</p>'}</div></section>${modelPromptStub()}`;
+    },
+  },
+  modals: {
+    add() {
+      return `<div class="modal" role="dialog" aria-label="Add MCP server"><a class="modal-bg" href="#" data-act="closeModal" aria-label="Close" tabindex="-1"></a>
+      <form class="stack modal-card" data-submit="add"><div class="modal-head"><h2>${I('plug')}Add MCP server</h2><button type="button" class="icon-btn" data-act="closeModal" aria-label="Close">${I('close')}</button></div>
+      ${connFields(null)}<p class="small muted" style="margin:0">After saving, the runtime connects, lists the server's tools and shows them here. No tool is allowed until you tick it.</p>
+      <div class="actions"><button type="submit">${I('plus')}Add and test</button><button type="button" class="ghost" data-act="closeModal">Cancel</button></div></form></div>`;
+    },
+  },
+  ACT: {
+    addOpen() { S.modal = { type: 'add' }; render(); setTimeout(() => $('#modal-root [name=name]')?.focus(), 30); },
+    editConn(el) { S.open.add('conn:' + el.dataset.s); render(); setTimeout(() => $(`[data-submit=conn] [name=${el.dataset.focus || 'endpoint'}]`)?.focus(), 30); },
+  },
+  SUB: {
+    add(f) {
+      const v = applyConn(f, null);
+      if (typeof v === 'string') return formError(f, v);
+      const s = newServer(v); S.modal = null; S.route = 'server:' + s.id; S.flash = { k: 'ok', t: `${s.name} added. Testing the connection…` };
+      runTest(s);
+    },
+    conn(f) {
+      const s = srv(f.dataset.s), err = applyConn(f, s);
+      if (err) return formError(f, err);
+      S.open.delete('conn:' + s.id); S.flash = { k: 'ok', t: 'Connection saved. Testing…' };
+      runTest(s);
+    },
+  },
+};
+
+/* Shared mock core: sample data, simulated runtime, admin shell and shared parts.
+   Each proposal file defines window.P before this script runs. */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const I = n => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[n] || ''}</svg>`;
+const MAX = 16;
+const CHANNELS = [
+  { id: 'C01SUPDE', name: 'support-de', priv: false },
+  { id: 'C02SUPPL', name: 'support-pl', priv: true },
+];
+const BADGE = { ro: 'Read-only', un: 'Unannotated', wr: 'Writes', de: 'Destructive', big: 'Schema too large' };
+const KITS = {
+  org: [
+    ['get_employee', 'Look up one employee by email or employee ID', 'ro'],
+    ['find_manager', 'Return the manager chain of an employee', 'ro'],
+    ['list_direct_reports', 'List the direct reports of a manager', 'ro'],
+    ['search_people', 'Search people by name, team or location', 'ro'],
+    ['update_employee', 'Change fields of an employee record', 'wr'],
+  ],
+  orgNew: [['get_org_unit', 'Describe a department, its head and its size', 'ro']],
+  cat: [
+    ['list_services', 'List services with owner team and tier', 'ro'],
+    ['get_service', 'Read one service: owners, repositories, dashboards', 'ro'],
+    ['get_oncall', 'Who is on call for a service right now', 'ro'],
+    ['search_runbooks', 'Full-text search over linked runbooks', 'un'],
+    ['create_incident', 'Open an incident for a service', 'wr'],
+    ['restart_service', 'Restart every pod of a service', 'de'],
+    ['export_dependency_graph', 'The whole dependency graph as one object', 'big'],
+  ],
+  gen: [
+    ['search', 'Search the server’s records', 'ro'],
+    ['get_item', 'Read one record by ID', 'ro'],
+    ['lookup', 'Look up a value by key', 'un'],
+    ['create_item', 'Create a record', 'wr'],
+  ],
+};
+const kit = k => KITS[k].map(([n, d, b]) => ({ n, d, k: b }));
+const kitFor = ep => /org-chart/.test(ep) ? 'org' : /catalog/.test(ep) ? 'cat' : 'gen';
+
+let S;
+let seq = 10;
+function mk(o) {
+  return Object.assign({
+    id: 'mcp_' + (seq++).toString(36) + 'x' + Math.floor(Math.random() * 1e4).toString(36),
+    name: '', endpoint: '', tokenSet: true, tokenV: 1, tokenBad: false,
+    status: 'unchecked', detail: '', checked: '', tools: [], mode: 'custom',
+    allow: [], deny: [], pending: null, change: null, enabled: true, channels: [], refreshed: '',
+  }, o);
+}
+function sampleServers() {
+  return [
+    mk({ id: 'mcp_org', name: 'Org chart (n8n)', endpoint: 'https://n8n.example.internal/mcp/org-chart', tokenV: 2,
+      status: 'ready', checked: '2 min ago', refreshed: '28 Nov', tools: kit('org'),
+      allow: ['get_employee', 'find_manager', 'list_direct_reports', 'search_people'],
+      pending: kit('orgNew'), channels: ['C01SUPDE', 'C02SUPPL'] }),
+    mk({ id: 'mcp_cat', name: 'Service catalog', endpoint: 'https://catalog.example.com/mcp', status: 'ready',
+      checked: '5 min ago', refreshed: '30 Nov', tools: kit('cat'), mode: 'auto', deny: ['get_oncall'],
+      allow: ['list_services'], channels: ['C01SUPDE'] }),
+    mk({ id: 'mcp_rb', name: 'Runbooks', endpoint: 'https://runbooks.example.com/mcp', status: 'rejected', tokenBad: true,
+      detail: 'The server answered 401 Unauthorized. Replace the token.', checked: '1 h ago', refreshed: '12 Nov',
+      tools: kit('gen'), allow: ['search', 'get_item'] }),
+    mk({ id: 'mcp_met', name: 'Metrics (staging)', endpoint: 'https://10.20.0.7/mcp', status: 'blocked',
+      detail: 'Endpoint not allowed: 10.20.0.7 is a private address.', checked: '3 h ago' }),
+    mk({ id: 'mcp_st', name: 'Status page', endpoint: 'https://status.example.com/mcp', status: 'error',
+      detail: 'No answer to initialize within 10 s.', checked: '20 min ago' }),
+  ];
+}
+function reset(kind) {
+  S = { mcpOn: kind !== 'empty', servers: kind === 'empty' ? [] : sampleServers(), route: P.start, open: new Set(), modal: null, flash: null, ui: {} };
+}
+const srv = id => S.servers.find(s => s.id === id) || (S.ui.draft && S.ui.draft.id === id ? S.ui.draft : undefined);
+const ch = id => CHANNELS.find(c => c.id === id);
+const used = cid => S.servers.filter(s => s.channels.includes(cid)).length + (S.ui.draft && !S.servers.includes(S.ui.draft) && S.ui.draft.channels.includes(cid) ? 1 : 0);
+const host = ep => { try { return new URL(ep).host; } catch { return ep; } };
+
+/* -- permissions model ------------------------------------------------------------ */
+function toolState(s, t) {
+  if (t.k === 'wr' || t.k === 'de') return { on: false, can: false, note: 'Not supported yet' };
+  if (t.k === 'big') return { on: false, can: false, note: 'Input schema over 32 KB' };
+  if (s.mode === 'auto') {
+    if (t.k !== 'ro') return { on: false, can: false, note: 'Auto allows read-only only' };
+    const on = !s.deny.includes(t.n);
+    return { on, can: true, note: on ? 'Allowed (auto)' : 'Denied', deny: !on };
+  }
+  const on = s.allow.includes(t.n);
+  return { on, can: true, note: on ? 'Allowed' : 'Off' };
+}
+const allowedN = s => s.tools.filter(t => toolState(s, t).on).length;
+const toggle = (arr, v) => { const i = arr.indexOf(v); if (i < 0) arr.push(v); else arr.splice(i, 1); };
+
+/* -- simulated runtime ------------------------------------------------------------ */
+function validateEndpoint(v) {
+  let u;
+  try { u = new URL(v); } catch { return 'Enter a full URL, for example https://mcp.example.com/mcp.'; }
+  if (u.protocol !== 'https:') return 'Use https. Plain http is not allowed.';
+  if (u.port && u.port !== '443') return `Port ${u.port} is not allowed. Remote MCP servers must listen on 443.`;
+  if (u.username || u.password) return 'Put credentials in the token field, not in the URL.';
+  return null;
+}
+function classify(s) {
+  const h = host(s.endpoint);
+  if (/^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h) || h === 'localhost')
+    return ['blocked', `Endpoint not allowed: ${h} is a private address.`];
+  if (s.tokenBad) return ['rejected', 'The server answered 401 Unauthorized. Replace the token.'];
+  if (/status\.|broken/.test(s.endpoint)) return ['error', 'No answer to initialize within 10 s.'];
+  return ['ready', ''];
+}
+function runTest(s, after) {
+  s.status = 'checking'; s.detail = '';
+  render();
+  setTimeout(() => {
+    const [st, d] = classify(s);
+    s.status = st; s.detail = d; s.checked = 'just now';
+    if (st === 'ready') {
+      const want = kitFor(s.endpoint);
+      if (!s.tools.length || s.kit !== want) {
+        const fresh = kit(want);
+        if (s.tools.length) s.allow = s.allow.filter(n => fresh.some(t => t.n === n));
+        s.tools = fresh; s.kit = want; s.refreshed = 'just now'; s.pending = null;
+      }
+    }
+    if (S.flash && /Testing/.test(S.flash.t)) S.flash = null;
+    if (after) after(s);
+    render();
+  }, 900);
+}
+function refreshTools(s) {
+  if (s.status !== 'ready') { flash('err', `Refresh needs a working connection. ${s.name} is ${statusWord(s).toLowerCase()}.`); return; }
+  s.tools.forEach(t => delete t.isNew);
+  if (s.pending && s.pending.length) {
+    const names = s.pending.map(t => t.n).join(', ');
+    s.pending.forEach(t => s.tools.push({ ...t, isNew: true }));
+    s.change = `${s.pending.length} new tool since the last refresh: ${names}.`;
+    s.pending = null;
+  } else s.change = null;
+  s.refreshed = 'just now';
+  flash('ok', s.change ? `Tools of ${s.name} refreshed.` : `Tools of ${s.name} refreshed. Nothing changed since the last refresh.`);
+}
+function statusWord(s) {
+  return !s.enabled ? 'Disabled' : { ready: 'Connected', checking: 'Testing', unchecked: 'Not checked', error: 'Error', blocked: 'Blocked', rejected: 'Token rejected' }[s.status];
+}
+
+/* -- small parts ------------------------------------------------------------------ */
+function lamp(kind, label, detail) {
+  return detail ? `<span class="state"><span class="lamp ${kind}">${esc(label)}</span><span class="sub">${esc(detail)}</span></span>`
+    : `<span class="lamp ${kind}">${esc(label)}</span>`;
+}
+function lampOf(s, withDetail = true) {
+  if (!s.enabled) return lamp('idle', 'Disabled', withDetail && 'Channels do not get its tools');
+  const d = withDetail;
+  switch (s.status) {
+    case 'ready': return lamp('live', 'Connected', d && `${s.tools.length} tools, ${allowedN(s)} allowed. Checked ${s.checked}`);
+    case 'checking': return `<span class="lamp wait"><span class="wait-spin"></span> Testing…</span>`;
+    case 'unchecked': return lamp('wait', 'Not checked', d && 'Test the connection to list tools');
+    case 'error': return lamp('off', 'Error', d && s.detail);
+    case 'blocked': return lamp('off', 'Blocked', d && s.detail);
+    case 'rejected': return lamp('off', 'Token rejected', d && s.detail);
+  }
+}
+const badge = k => `<span class="tb ${k}">${BADGE[k]}</span>`;
+const meter = n => `<span class="bar" title="${n} of ${MAX}"><i style="width:${Math.round(n / MAX * 100)}%"></i></span>`;
+const tokenTag = s => s.tokenSet ? `<span class="tag set">Token set (v${s.tokenV})</span>` : `<span class="tag">No token</span>`;
+const modeText = s => !s.tools.length ? 'No tools listed' : s.mode === 'auto' ? `Auto: ${allowedN(s)} read-only allowed` : `Custom: ${allowedN(s)} of ${s.tools.length} allowed`;
+const chanText = s => s.channels.length ? s.channels.map(id => '#' + ch(id).name).join(', ') : 'No channel';
+function flash(k, t) { S.flash = { k, t }; render(); }
+
+function offNotice(compact) {
+  if (S.mcpOn) return '';
+  return `<div class="notice wait" role="status"><div><p><b>Remote MCP servers are off for this deployment.</b> ${compact ? '' : 'You can set servers up now; channels get none of their tools until an admin turns them on.'}</p><p><a href="#" data-go="settings">Turn on in Application settings</a></p></div></div>`;
+}
+function trustNotice() {
+  return `<div class="notice wait"><div><p><b>Auto trusts this server’s annotations.</b> Every tool the server marks read-only is allowed, including tools it adds later, unless you deny it below. A server can mark a tool read-only that is not. Use Auto only for servers your team runs.</p></div></div>`;
+}
+function statusNotice(s) {
+  const fix = {
+    blocked: `Use a public https address on port 443. <button class="linkbtn" data-act="editConn" data-s="${s.id}">Edit the endpoint</button>`,
+    rejected: `<button class="linkbtn" data-act="editConn" data-s="${s.id}" data-focus="token">Replace the token</button>`,
+    error: `<button class="linkbtn" data-act="test" data-s="${s.id}">Test again</button> or check that the server is up.`,
+  }[s.status];
+  if (!fix || !s.enabled) return '';
+  return `<div class="notice err"><div><p><b>${statusWord(s)}.</b> ${esc(s.detail)}</p><p>${fix}</p>${s.tools.length ? '<p class="faint">Channels get none of its tools until the connection works. The last tool list is kept.</p>' : ''}</div></div>`;
+}
+function changeNotices(s) {
+  let out = '';
+  if (s.pending && s.pending.length) out += `<div class="notice wait"><div><p><b>Changed since last refresh.</b> The runtime sees ${s.pending.length} tool${s.pending.length > 1 ? 's' : ''} on the server that ${s.pending.length > 1 ? 'are' : 'is'} not in this list yet. Last refresh ${s.refreshed}.</p><div class="actions"><button class="quiet" data-act="refresh" data-s="${s.id}">${I('refresh')}Refresh tools</button></div></div></div>`;
+  if (s.change) out += `<div class="notice ok"><div><p>${esc(s.change)} ${s.mode === 'auto' ? 'Read-only tools are allowed by Auto already; untick to deny.' : 'New tools stay off until you tick them.'}</p></div></div>`;
+  return out;
+}
+function modeSeg(s) {
+  const b = (m, l) => `<button type="button" data-act="mode" data-s="${s.id}" data-m="${m}" aria-pressed="${s.mode === m}">${l}</button>`;
+  return `<div class="seg" role="group" aria-label="Tool permission mode">${b('custom', 'Custom')}${b('auto', 'Auto')}</div>`;
+}
+function modeSelect(s, label) {
+  return `<select data-change="mode" data-s="${s.id}" aria-label="${label || 'Tool permission mode'}">
+    <option value="custom" ${s.mode === 'custom' ? 'selected' : ''}>Custom</option>
+    <option value="auto" ${s.mode === 'auto' ? 'selected' : ''}>Auto (read-only)</option></select>`;
+}
+function toolRows(s) {
+  if (!s.tools.length) {
+    const why = s.status === 'checking' ? 'Listing tools…' : s.status === 'unchecked' ? 'Test the connection to discover the server’s tools.' : s.status === 'ready' ? 'The server lists no tools.' : 'No tool list yet. Fix the connection first.';
+    return `<p class="empty">${why}</p>`;
+  }
+  return s.tools.map(t => {
+    const st = toolState(s, t);
+    return `<label class="row trow ${st.can ? '' : 'dim'} ${st.on ? 'on' : ''} ${st.deny ? 'deny' : ''}">
+      <input type="checkbox" data-change="tick" data-s="${s.id}" data-t="${t.n}" ${st.on ? 'checked' : ''} ${st.can ? '' : 'disabled'} aria-label="${s.mode === 'auto' ? 'Allow (untick to deny)' : 'Allow'} ${t.n}">
+      <div class="row-main"><div class="row-title"><span class="tn">${t.n}</span>${t.isNew ? '<span class="tag new">New</span>' : ''}</div><div class="row-meta"><span>${esc(t.d)}</span></div></div>
+      <div class="row-side">${badge(t.k)}<span class="tstate">${st.note}</span></div></label>`;
+  }).join('');
+}
+function modeHelp(s) {
+  return s.mode === 'auto'
+    ? 'Auto: every read-only tool is allowed, including ones the server adds later. Untick a tool to deny it.'
+    : 'Custom: only ticked tools are allowed. New tools stay off until you tick them.';
+}
+function chanRows(s, opts = {}) {
+  return CHANNELS.map(c => {
+    const on = s.channels.includes(c.id), n = used(c.id), full = !on && n >= MAX;
+    return `<label class="row ${full ? 'trow dim' : 'trow'}">
+      <input type="checkbox" data-change="chan" data-s="${s.id}" data-c="${c.id}" ${on ? 'checked' : ''} ${full ? 'disabled' : ''} aria-label="#${c.name}">
+      <span class="row-ic">${I(c.priv ? 'lock' : 'channels')}</span>
+      <div class="row-main"><div class="row-title">#${c.name}</div><div class="row-meta"><span>${n} of ${MAX} MCP servers</span>${full ? '<span>Full: remove a server from this channel first</span>' : ''}</div></div>
+      <div class="row-side">${meter(n)}</div></label>`;
+  }).join('');
+}
+function connFields(s, o = {}) {
+  const tok = s ? (s.tokenSet ? `Token (set, v${s.tokenV}; leave empty to keep)` : 'Token') : 'Token';
+  return `${o.noName ? '' : `<label class="field">Name <input name="name" value="${esc(s?.name)}" placeholder="Org chart (n8n)" required autocomplete="off"></label>`}
+  <label class="field">Endpoint <input name="endpoint" data-endpoint data-orig="${o.noOrig ? '' : esc(s?.endpoint)}" value="${esc(s?.endpoint)}" placeholder="https://mcp.example.com/mcp" required autocomplete="off" spellcheck="false">
+    <span class="sub">Public https on port 443, Streamable HTTP.</span><span class="sub" data-eperr style="color:var(--err)" hidden></span></label>
+  ${o.noAuth ? '' : `<fieldset class="field plain"><legend>Authentication</legend>
+    <label><input type="radio" name="auth" value="bearer" checked> Bearer token</label>
+    <label class="faint"><input type="radio" name="auth" value="oauth" disabled> OAuth (coming later)</label></fieldset>
+  <label class="field"><span data-toklabel data-base="${esc(tok)}">${esc(tok)}</span><input name="token" type="password" autocomplete="new-password" ${s && s.tokenSet ? '' : 'required'} placeholder="${s && s.tokenSet ? '•••••••• (write-only)' : 'Sent as Authorization: Bearer …'}">
+    <span class="sub">Write-only: it is never shown again, only its version.</span>
+    <span class="notice wait" data-epwarn hidden style="margin:4px 0 0"><span>The endpoint changed, so the stored token is cleared on save. Enter the token again.</span></span></label>`}
+  <div class="mock"><b>Mock fill:</b><button type="button" class="linkbtn" data-act="fill" data-v="org">n8n org chart</button><button type="button" class="linkbtn" data-act="fill" data-v="cat">service catalog</button><button type="button" class="linkbtn" data-act="fill" data-v="priv">private address</button><button type="button" class="linkbtn" data-act="fill" data-v="bad">rejected token</button></div>`;
+}
+function epInput(el) {
+  const form = el.form, orig = el.dataset.orig, changed = !!orig && el.value.trim() !== orig;
+  const warn = form.querySelector('[data-epwarn]'), tok = form.querySelector('[name=token]'), lab = form.querySelector('[data-toklabel]');
+  if (warn) warn.hidden = !changed;
+  if (tok && orig) { tok.required = changed; tok.placeholder = changed ? 'Required: the endpoint changed' : '•••••••• (write-only)'; }
+  if (lab) lab.textContent = changed ? 'Token (required again)' : lab.dataset.base;
+  const err = form.querySelector('[data-eperr]');
+  if (err) { const m = el.value.trim() ? validateEndpoint(el.value.trim()) : null; err.hidden = !m; err.textContent = m || ''; }
+  if (P.onEndpointInput) P.onEndpointInput(el, changed);
+}
+/* Reads a connection form into a server; returns an error text or null. */
+function applyConn(form, s) {
+  const f = new FormData(form);
+  const name = (f.get('name') ?? s?.name ?? '').toString().trim();
+  const ep = (f.get('endpoint') ?? '').toString().trim();
+  const token = (f.get('token') ?? '').toString();
+  if (form.querySelector('[name=name]') && !name) return 'Enter a name.';
+  const bad = validateEndpoint(ep); if (bad) return bad;
+  const changed = s && s.endpoint && ep !== s.endpoint;
+  if ((!s || !s.tokenSet || changed) && !token && form.querySelector('[name=token]')) return changed ? 'The endpoint changed: enter the token again.' : 'Enter the bearer token.';
+  if (!s) return { name, ep, token };
+  if (form.querySelector('[name=name]')) s.name = name;
+  if (ep !== s.endpoint) { s.endpoint = ep; s.status = 'unchecked'; s.detail = ''; s.change = null; if (changed) s.tokenSet = false; }
+  if (token) { s.tokenV = s.tokenSet || changed ? s.tokenV + 1 : s.tokenV; s.tokenSet = true; s.tokenBad = /wrong|bad|expired/i.test(token); s.status = 'unchecked'; }
+  return null;
+}
+function newServer(v) {
+  const s = mk({ name: v.name, endpoint: v.ep, tokenSet: true, tokenV: 1, tokenBad: /wrong|bad|expired/i.test(v.token) });
+  S.servers.push(s);
+  return s;
+}
+function formError(form, msg) {
+  let el = form.querySelector('[data-formerr]');
+  if (!el) { el = document.createElement('div'); el.className = 'notice err'; el.dataset.formerr = ''; form.prepend(el); }
+  el.innerHTML = `<div>${esc(msg)}</div>`;
+  el.scrollIntoView({ block: 'nearest' });
+}
+
+/* -- shell ------------------------------------------------------------------------ */
+function sbLink(route, icon, label, on) {
+  return `<a href="#" data-go="${route}" class="sb-link" ${on ? 'aria-current="page"' : ''}>${I(icon)}<span class="sb-label">${label}</span></a>`;
+}
+function sidebar(nav) {
+  const extra = (P.navExtra || []).map(([r, ic, l]) => sbLink(r, ic, l, nav === r)).join('');
+  return `<aside class="sidebar" aria-label="Navigation"><div class="sb-top"><div class="ws-switch"><summary style="display:flex"><span class="av accent">T1</span><span class="meta"><span class="nm">test-1234</span><span class="sub">T0TEST1234</span></span>${I('updown')}</summary></div></div>
+  <nav class="sb-nav" aria-label="Sections">${sbLink('inert', 'overview', 'Overview')}
+  <div class="sb-group"><div class="sb-h">test-1234</div>${sbLink('channels', 'channels', 'Channels', nav === 'channels')}${sbLink('tools', 'tools', 'Tools, model and prompt', nav === 'tools')}${extra}</div>
+  <div class="sb-group"><div class="sb-h">Organization</div>${sbLink('inert', 'workspaces', 'Workspaces')}${sbLink('inert', 'costs', 'Costs')}${sbLink('inert', 'audit', 'Audit log')}</div>
+  <div class="sb-group"><div class="sb-h">Administration</div>${sbLink('inert', 'admins', 'Accounts')}${sbLink('inert', 'tokens', 'API tokens')}${sbLink('settings', 'config', 'Application settings', nav === 'settings')}</div></nav>
+  <div class="sb-foot"><span class="who"><span class="av round">JA</span><span class="nm">Jakob</span></span><span class="icon-btn">${I('logout')}</span></div></aside>`;
+}
+function topbar() { return `<header class="topbar"><a class="brand" href="#" data-go="channels"><span class="mark">${I('logo')}</span><span class="t">test-1234</span></a></header>`; }
+function tabbar(nav) {
+  const t = (r, ic, l, on) => `<a href="#" data-go="${r}" ${on ? 'aria-current="page"' : ''}>${I(ic)}${l}</a>`;
+  return `<nav class="tabbar" aria-label="Sections">${t('inert', 'overview', 'Overview')}${t('channels', 'workspaces', 'Workspaces', nav !== 'settings')}${t('inert', 'costs', 'Costs')}${t('inert', 'audit', 'Audit')}
+  <details><summary ${nav === 'settings' ? 'aria-current="page"' : ''}>${I('more')}More</summary><div class="sheet"><div class="grabber"></div><a class="menu-item" href="#" data-go="settings">${I('config')}Application settings</a></div></details></nav>`;
+}
+function wsTabs(cur) {
+  const tabs = [['channels', 'Channels'], ['tools', 'Tools, model and prompt'], ...(P.tabsExtra || [])];
+  return `<nav class="tabs" aria-label="test-1234">${tabs.map(([r, l]) => `<a href="#" data-go="${r}" ${cur === r ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
+}
+function header(o) {
+  const crumbs = o.crumbs ? `<nav class="crumbs" aria-label="Breadcrumb">${o.crumbs.map(([l, r], i) => `${i ? I('chevron') : ''}<a href="#" data-go="${r}">${esc(l)}</a>`).join('')}</nav><a class="back" href="#" data-go="${o.crumbs[o.crumbs.length - 1][1]}">${I('chevron')}${esc(o.crumbs[o.crumbs.length - 1][0])}</a>` : '';
+  const sub = o.badge || o.sub ? `<div class="ph-sub">${o.badge || ''}${o.sub || ''}</div>` : '';
+  const fl = S.flash ? `<div class="notice ${S.flash.k}" role="status"><div>${esc(S.flash.t)}</div></div>` : '';
+  return `${crumbs}<div class="ph"><div class="ph-title"><h1>${esc(o.title)}</h1>${sub}</div>${o.actions ? `<div class="ph-actions">${o.actions}</div>` : ''}</div>${o.tabs || ''}${fl}`;
+}
+function wsHeader(cur, extra = {}) {
+  return header({ crumbs: [['Workspaces', 'inert']], title: 'test-1234', sub: '<span class="id">T0TEST1234</span>', tabs: wsTabs(cur), ...extra });
+}
+function chHeader(c) {
+  return header({ crumbs: [['Workspaces', 'inert'], ['test-1234', 'channels']], title: '#' + c.name, badge: lamp('live', 'Enabled'), sub: `<span>${c.priv ? 'Private' : 'Public'}</span><span class="id">${c.id}</span>` });
+}
+
+/* -- shared pages ----------------------------------------------------------------- */
+const INSTANCES = [
+  { label: 'GitLab', kind: 'GitLab', host: 'gitlab.example.com', ic: 'tools', tag: 'Set (v3)', ch: '#support-de', lamp: lamp('live', 'Ready', '12 tools. Checked 2026-12-01 22:56 UTC by agent-1') },
+  { label: 'Datadog EU', kind: 'Datadog', host: 'datadoghq.eu', ic: 'activity', tag: 'Set (v1)', ch: '#support-de, #support-pl', lamp: lamp('live', 'Ready', '18 tools. Checked 2026-12-01 22:56 UTC by agent-1') },
+  { label: 'Web search', kind: 'Web search', host: null, ic: 'search', tag: 'Not needed', ch: 'No channel', lamp: lamp('live', 'Ready', 'No runtime check needed.') },
+];
+function instanceRows() {
+  return INSTANCES.map(r => `<div class="row"><span class="row-ic">${I(r.ic)}</span><div class="row-main"><div class="row-title">${r.label}</div><div class="row-meta"><span>${r.kind}</span>${r.host ? `<span>${r.host}</span>` : ''}<span class="tag ${r.tag.startsWith('Set') ? 'set' : ''}">${r.tag}</span><span>${r.ch}</span></div></div><div class="row-side">${r.lamp}</div><div class="row-actions"><span class="icon-btn inert">${I('disable')}</span><span class="icon-btn inert">${I('edit')}</span></div></div>`).join('');
+}
+const KINDS = [['tools', 'GitLab'], ['audit', 'Jira/Confluence'], ['activity', 'Datadog'], ['shield', 'Cloudflare'], ['logo', 'Slack'], ['search', 'Web search'], ['download', 'Web fetch'], ['activity', 'Optimizely'], ['zap', 'Code Mode']];
+function adders(extra = '') {
+  return `<div class="section-h"><h2>${I('plus')}Add a tool instance</h2></div><div class="adders">${KINDS.map(([ic, l]) => `<details data-go="inert"><summary>${I(ic)}Add ${l}</summary></details>`).join('')}${extra}</div>`;
+}
+function modelPromptStub() {
+  return `<div class="split even"><section class="card inert"><div class="card-h"><h2>${I('model')}Model</h2><p>Unchanged by this proposal.</p></div></section><section class="card inert"><div class="card-h"><h2>${I('prompt')}System prompt</h2><p>Unchanged by this proposal.</p></div></section></div>`;
+}
+function channelsPage() {
+  const rows = CHANNELS.map(c => `<div class="row"><span class="row-ic">${I(c.priv ? 'lock' : 'channels')}</span><div class="row-main"><div class="row-title"><a href="#" data-go="channel:${c.id}">#${c.name}</a></div><div class="row-meta"><span>${c.priv ? 'Private' : 'Public'}</span><span>${used(c.id)} of ${MAX} MCP servers</span><span class="id">${c.id}</span></div></div><div class="row-side">${lamp('live', 'Answering', 'All channel members have access')}</div><div class="row-actions"><a href="#" data-go="channel:${c.id}" class="icon-btn" aria-label="Tools" data-tip="Tools">${I('tools')}</a></div></div>`).join('');
+  return wsHeader('channels') + `<p class="lead">Channels appear here once the bot is invited to them with <code>/invite</code>. Open a channel for its tools.</p><div class="list">${rows}</div>`;
+}
+function kindTable() {
+  const rows = KINDS.map(([, l]) => `<tr><td>${l}</td><td data-label="Instance"><select class="inert" disabled><option>${l === 'GitLab' ? 'GitLab (gitlab.example.com)' : l === 'Datadog' ? 'Datadog EU (datadoghq.eu)' : 'None'}</option></select></td><td data-label="Readiness">${l === 'GitLab' || l === 'Datadog' ? lamp('live', 'Ready') : '<span class="faint">—</span>'}</td></tr>`).join('');
+  return `<form class="card"><div class="card-h"><h2>${I('tools')}Tools</h2><p>One instance per kind. Instances are managed on <a href="#" data-go="tools">the workspace's Tools page</a>. Channel members may use exactly the tools assigned here.</p></div><div class="table"><table><thead><tr><th>Kind</th><th>Instance</th><th>Readiness</th></tr></thead><tbody>${rows}</tbody></table></div><div class="card-f"><button type="button" data-go="inert">${I('save')}Save tools</button></div></form>`;
+}
+function settingsPage() {
+  return header({ title: 'Application settings' }) + `
+  <form class="card" data-submit="settings"><div class="card-h"><h2>${I('plug')}Remote MCP servers</h2><p>Lets workspaces connect remote MCP servers and assign them to channels. Off by default. While off, no channel gets tools from a remote MCP server, but saved servers and their tokens are kept.</p></div>
+  <div class="card-b stack"><label><input type="checkbox" name="mcpOn" ${S.mcpOn ? 'checked' : ''}> Allow remote MCP servers in every workspace</label>
+  <dl class="kv"><dt>Default</dt><dd>Off</dd><dt>Endpoints</dt><dd>Public https on port 443. Private, loopback and link-local addresses are blocked by the runtime.</dd><dt>Per channel</dt><dd>At most ${MAX} servers</dd><dt>Tools</dt><dd>Read-only and unannotated tools only. Tools that write are listed but cannot be enabled yet.</dd></dl></div>
+  <div class="card-f"><p class="hint">Agents pick up the change within 2 seconds.</p><button type="submit">${I('save')}Save</button></div></form>
+  <section class="card inert"><div class="card-h"><h2>${I('shield')}Configuration in force</h2><p>What the agent and the adapter enforce right now.</p></div><div class="card-b"><dl class="kv"><dt>Version</dt><dd>412</dd><dt>Hash</dt><dd><span class="id">9c1e…7a20</span></dd></dl></div></section>`;
+}
+
+/* -- router, events --------------------------------------------------------------- */
+function go(route) {
+  if (route === 'inert') { flash('wait', 'Not part of this mock: only the MCP flows are clickable.'); return; }
+  S.route = route; S.flash = null; S.modal = null; window.scrollTo(0, 0); render();
+}
+function navOf(route) {
+  const p = route.split(':')[0];
+  if (p === 'settings') return 'settings';
+  if (p === 'channels' || p === 'channel') return 'channels';
+  return (P.navOf && P.navOf(p)) || 'tools';
+}
+function render() {
+  const [p, id] = S.route.split(':');
+  const view = P.views[p] || { channels: channelsPage, settings: settingsPage }[p];
+  const nav = navOf(S.route);
+  $('#side').innerHTML = sidebar(nav);
+  $('#tabbar').innerHTML = tabbar(nav);
+  $('#main').innerHTML = view(id);
+  $('#modal-root').innerHTML = S.modal ? P.modals[S.modal.type](S.modal) : '';
+  if (S.modal) { const m = $('#modal-root .modal'); m.classList.add('open'); }
+  if (P.afterRender) P.afterRender();
+}
+const ACT = {
+  closeModal() { S.modal = null; render(); },
+  test(el) { runTest(srv(el.dataset.s)); },
+  refresh(el) { refreshTools(srv(el.dataset.s)); },
+  mode(el) { const s = srv(el.dataset.s); s.mode = el.dataset.m; render(); },
+  fill(el) {
+    const f = el.closest('form'), set = (n, v) => { const i = f.querySelector(`[name=${n}]`); if (i) { i.value = v; if (n === 'endpoint') epInput(i); } };
+    const v = el.dataset.v;
+    if (v === 'org') { set('name', 'Org chart (n8n)'); set('endpoint', 'https://n8n.example.internal/mcp/org-chart'); set('token', 'n8n-header-auth-token'); }
+    if (v === 'cat') { set('name', 'Service catalog 2'); set('endpoint', 'https://catalog.example.com/mcp/v2'); set('token', 'catalog-token'); }
+    if (v === 'priv') { set('name', 'Grafana (internal)'); set('endpoint', 'https://192.168.4.20/mcp'); set('token', 'any-token'); }
+    if (v === 'bad') { if (!f.querySelector('[name=endpoint]')?.value) set('endpoint', 'https://wiki.example.com/mcp'); if (f.querySelector('[name=name]') && !f.querySelector('[name=name]').value) set('name', 'Wiki'); set('token', 'wrong-token'); }
+  },
+  toggleSrv(el) { const s = srv(el.dataset.s); s.enabled = !s.enabled; flash('ok', `${s.name} ${s.enabled ? 'enabled' : 'disabled'}.`); },
+  del(el) {
+    const s = srv(el.dataset.s); S.servers = S.servers.filter(x => x !== s); S.modal = null;
+    S.flash = { k: 'ok', t: `${s.name} deleted with its stored token.` }; S.route = P.afterDelete || 'tools'; render();
+  },
+  tog(el) { const k = el.dataset.k; S.open.has(k) ? S.open.delete(k) : S.open.add(k); render(); },
+  saved(el) { flash('ok', el.dataset.msg || 'Saved.'); },
+  pp() { const p = $('#pp'); p.hidden = !p.hidden; $('#pp-btn').setAttribute('aria-expanded', String(!p.hidden)); },
+  scenario(el) {
+    const v = el.dataset.v;
+    if (v === 'sample' || v === 'empty') { const keep = S.route; reset(v); S.route = v === 'empty' ? P.start : keep; S.flash = { k: 'ok', t: v === 'empty' ? 'Mock reset: no servers, MCP switched off (the default).' : 'Mock reset to the sample data.' }; render(); return; }
+    if (v === 'fill16') {
+      const n = MAX - used('C02SUPPL');
+      for (let i = 0; i < n; i++) S.servers.push(mk({ name: `Team server ${i + 1}`, endpoint: `https://team${i + 1}.example.com/mcp`, status: 'ready', checked: 'today', tools: kit('gen'), kit: 'gen', allow: ['search'], channels: ['C02SUPPL'] }));
+      flash('ok', n > 0 ? `Added ${n} placeholder servers: #support-pl now uses ${MAX} of ${MAX}.` : '#support-pl is already full.');
+    }
+  },
+};
+const CHG = {
+  tick(el) { const s = srv(el.dataset.s); toggle(s.mode === 'auto' ? s.deny : s.allow, el.dataset.t); render(); },
+  chan(el) {
+    const s = srv(el.dataset.s), c = el.dataset.c;
+    if (!s.channels.includes(c) && used(c) >= MAX) { el.checked = false; flash('err', `#${ch(c).name} already uses ${MAX} MCP servers.`); return; }
+    toggle(s.channels, c); render();
+  },
+  mode(el) { const s = srv(el.dataset.s); s.mode = el.value; render(); },
+};
+const SUB = {
+  settings(f) { S.mcpOn = f.querySelector('[name=mcpOn]').checked; flash('ok', `Remote MCP servers are ${S.mcpOn ? 'on' : 'off'} for this deployment.`); },
+};
+function boot() {
+  Object.assign(ACT, P.ACT || {}); Object.assign(CHG, P.CHG || {}); Object.assign(SUB, P.SUB || {});
+  reset('sample');
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-go]');
+    if (g) { e.preventDefault(); go(g.dataset.go); return; }
+    const a = e.target.closest('[data-act]');
+    if (a && !a.disabled && ACT[a.dataset.act]) { e.preventDefault(); ACT[a.dataset.act](a, e); }
+  });
+  document.addEventListener('change', e => { const a = e.target.closest('[data-change]'); if (a && CHG[a.dataset.change]) CHG[a.dataset.change](a, e); });
+  document.addEventListener('submit', e => { const f = e.target.closest('form[data-submit]'); if (f) { e.preventDefault(); SUB[f.dataset.submit](f, e); } });
+  document.addEventListener('input', e => { if (e.target.matches('[data-endpoint]')) epInput(e.target); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.modal) { S.modal = null; render(); } });
+  $('#pp-body').innerHTML = `<h2>Proposal ${P.letter}: ${esc(P.title)}</h2><p>${P.rationale}</p><h3>Pros</h3><ul>${P.pros.map(x => `<li>${x}</li>`).join('')}</ul><h3>Cons</h3><ul>${P.cons.map(x => `<li>${x}</li>`).join('')}</ul><h3>Try</h3><ul>${P.tryList.map(x => `<li>${x}</li>`).join('')}</ul><h3>Mock data</h3><div class="gap"><button class="quiet" data-act="scenario" data-v="sample">Sample data</button><button class="quiet" data-act="scenario" data-v="empty">Empty, switch off</button><button class="quiet" data-act="scenario" data-v="fill16">Fill #support-pl to 16</button></div><p class="small">Sample data. The runtime is simulated: a private IP is blocked, a token containing “wrong” is rejected, an endpoint on status.example.com times out.</p>`;
+  $('#pp-btn').innerHTML = `${I('info')}Proposal ${P.letter}`;
+  render();
+}
+
+boot();
+document.querySelector('#top .mark').innerHTML = I('logo');
+}
+</script></body></html>
