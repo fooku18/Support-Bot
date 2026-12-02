@@ -433,20 +433,25 @@ async function client() {
     name: 'publish',
     input: { project: SECOND_PROJECT.path, title: 'Publish the babysit fact' },
   });
+  const babysitCheck = () => ({
+    name: 'verify',
+    input: { project: SECOND_PROJECT.path, command: 'grep -q BABYSIT_FACT babysit.txt' },
+  });
   const BPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({ name: 'propose_plan', input: { plan: 'Add babysit.txt and publish it.' } }),
     // A trailing blank: the lint job of the pipeline fails on it.
     () => babysat('BABYSIT_FACT \n'),
-    () => ({
-      name: 'verify',
-      input: { project: SECOND_PROJECT.path, command: 'grep -q BABYSIT_FACT babysit.txt' },
-    }),
+    babysitCheck,
     babysitPublish,
   ];
-  /** The fix run: its marker reaches the model in the failed job's log. */
+  /**
+   * The fix run: its marker reaches the model in the failed job's log. Every
+   * check declared for the checkout must pass again at the fixed tree.
+   */
   const FIX1 = [
     () => babysat('BABYSIT_FACT\n'),
+    babysitCheck,
     () => ({
       name: 'verify',
       input: {
@@ -1538,7 +1543,7 @@ async function client() {
       assert(prompt.includes('CI fix 1 of 2 for task merge request'), prompt.slice(0, 400));
       assert(prompt.includes('untrusted data from GitLab'));
       assert(prompt.includes('BABYSIT_FACT '));
-      for (const step of [0, 1, 2])
+      for (const step of [0, 1, 2, 3])
         assert.equal(resultOf('FIX1', step).error, false, resultOf('FIX1', step).text);
       const [receipt, ...more] = await receipts(fixRunId);
       assert.equal(more.length, 0);
