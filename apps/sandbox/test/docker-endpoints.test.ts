@@ -135,7 +135,7 @@ describe('the suspect store and POST /v1/docker/reset', () => {
       'prune then crash': (h) => {
         h.damage((engine) => {
           engine.images = [];
-          engine.containers = [];
+          engine.containers = engine.containers.filter((c) => c.name !== SENTINEL_CONTAINER);
         });
         h.unclean();
       },

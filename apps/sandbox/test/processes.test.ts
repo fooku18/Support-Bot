@@ -153,7 +153,7 @@ describe('processes', () => {
   it('a Docker reset after a leader exit leaves no member of its group alive', async () => {
     const h = harness();
     // A long grace: the reset comes while the leftover still ignores its TERM.
-    const daemon = await h.start({ killGraceMs: 1_500 });
+    const daemon = await h.start({ killGraceMs: 3_000 });
     const { id, child } = await leaveChild(h, daemon);
     expect((await call(daemon, 'POST', '/v1/docker/reset')).status).toBe(200);
     await eventually(async () => {
@@ -171,7 +171,7 @@ describe('processes', () => {
 
   it('the shutdown after a leader exit leaves no member of its group alive', async () => {
     const h = harness();
-    const daemon = await h.start({ killGraceMs: 1_500 });
+    const daemon = await h.start({ killGraceMs: 3_000 });
     const { child } = await leaveChild(h, daemon);
     await daemon.shutdown();
     expect(alive(child)).toBe(false);
