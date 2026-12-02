@@ -24,7 +24,7 @@ export function createNativeAgent(
     allowed = undefined;
     await options.beforeDispatch();
   };
-  const common = nativeAgentConfiguration({ ...options, beforeDispatch }, 600000);
+  const common = nativeAgentConfiguration({ ...options, beforeDispatch });
   return createDurableAgent({
     cleanupTimeoutMs: 0,
     maxSteps: options.maxSteps,

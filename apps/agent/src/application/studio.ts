@@ -226,9 +226,8 @@ export async function createNativeStudio(options: {
       instructions,
       'This is a local Studio test session. Do not post or upload to Slack.',
     ].join('\n\n'),
+    ...service.limits,
     contextTokens: modelBinding.selection.contextTokens,
-    outputTokens: service.limits.outputTokens,
-    maxSteps: service.limits.maxSteps,
   });
   const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION]))}`;
   const middleware: Middleware = async (c, next) => {

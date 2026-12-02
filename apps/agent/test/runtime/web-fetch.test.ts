@@ -162,6 +162,7 @@ it('uses actual durable discovery and the isolated fetch transport, with content
     contextTokens: 12000,
     outputTokens: 1000,
     maxSteps: 5,
+    timeoutMs: 600000,
   });
   cleanup.push(() => runtime.mastra.shutdown());
   const run = async () =>
