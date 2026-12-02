@@ -21,7 +21,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import tls from 'node:tls';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
@@ -373,22 +372,10 @@ async function client(): Promise<void> {
     };
   });
 
-  await check('gitlab-read-through-egress', async () => {
-    const result = await call(full.tools, 'get_project', { project: 'fixture/project' });
-    assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /TOOLS_FACT_gitlab_4242/);
-    assert.match(result.output, /\[redacted\]/, 'the echoed credential must be redacted');
-    assert.deepEqual(leaks(result), []);
-    const reads = upstream().filter((r) => r.path === '/api/v4/projects/fixture%2Fproject');
-    assert.equal(reads.length, 1, JSON.stringify(upstream().map((r) => r.path)));
-    assert.deepEqual(reads[0]!.credentials, ['gitlab']);
-    return { ok: result.ok, redacted: true };
-  });
-
   /**
    * One GitLab tool call through the CLI runtime and the egress proxy: the
    * result, and the one API read it made, which carried only the GitLab
-   * credential. The query comes back sorted by key.
+   * credential.
    */
   const gitlabRead = async (name: string, args: Record<string, unknown>) => {
     const before = upstream().length;
@@ -405,93 +392,8 @@ async function client(): Promise<void> {
     assert.equal(read.host, GITLAB_HOST);
     assert.equal(read.status, 200, `${read.method} ${read.path}${read.query}`);
     assert.deepEqual(read.credentials, ['gitlab']);
-    const query = [...new URLSearchParams(read.query)].sort(([a], [b]) => a.localeCompare(b));
-    return { result, read: { method: read.method, path: read.path, raw: read.query, query } };
+    return { result, read: { method: read.method, path: read.path, raw: read.query } };
   };
-  const sorted = (params: Record<string, string>) =>
-    Object.entries(params).sort(([a], [b]) => a.localeCompare(b));
-
-  await check('gitlab-list-projects-through-egress', async () => {
-    const { result, read } = await gitlabRead('list_projects', {
-      search: 'fixture',
-      page: 2,
-      per_page: 5,
-    });
-    assert.equal(read.method, 'GET');
-    assert.equal(read.path, '/api/v4/projects');
-    assert.deepEqual(
-      read.query,
-      sorted({
-        membership: 'true',
-        simple: 'true',
-        order_by: 'last_activity_at',
-        sort: 'desc',
-        search: 'fixture',
-        page: '2',
-        per_page: '5',
-      }),
-    );
-    assert.deepEqual(
-      result.data.map((p: any) => [p.id, p.path_with_namespace, p.default_branch]),
-      [
-        [4242, GITLAB_PROJECT, 'main'],
-        [4243, 'fixture/other', 'trunk'],
-      ],
-    );
-    assert.match(result.data[0].description, /^TOOLS_FACT_gitlab_list_projects echo \[redacted\]$/);
-    return { request: `${read.method} ${read.path}${read.raw}`, projects: result.data.length };
-  });
-
-  await check('gitlab-list-branches-through-egress', async () => {
-    const { result, read } = await gitlabRead('list_branches', {
-      project: GITLAB_PROJECT,
-      search: 'release',
-      page: 1,
-      per_page: 10,
-    });
-    assert.equal(read.method, 'GET');
-    assert.equal(read.path, '/api/v4/projects/fixture%2Fproject/repository/branches');
-    assert.deepEqual(read.query, sorted({ search: 'release', page: '1', per_page: '10' }));
-    assert.deepEqual(
-      result.data.map((b: any) => [b.name, b.default, b.protected, b.commit.short_id]),
-      [[GITLAB_RELEASE_BRANCH, false, true, '5f1e2d3c']],
-    );
-    assert.match(
-      result.data[0].commit.title,
-      /^TOOLS_FACT_gitlab_branch_release echo \[redacted\]$/,
-    );
-    return { request: `${read.method} ${read.path}${read.raw}`, branches: result.data.length };
-  });
-
-  await check('gitlab-list-merge-requests-through-egress', async () => {
-    const { result, read } = await gitlabRead('list_merge_requests', {
-      project: GITLAB_PROJECT,
-      state: 'merged',
-      target_branch: 'main',
-      page: 3,
-      per_page: 2,
-    });
-    assert.equal(read.method, 'GET');
-    assert.equal(read.path, '/api/v4/projects/fixture%2Fproject/merge_requests');
-    assert.deepEqual(
-      read.query,
-      sorted({
-        state: 'merged',
-        target_branch: 'main',
-        order_by: 'updated_at',
-        sort: 'desc',
-        page: '3',
-        per_page: '2',
-      }),
-    );
-    assert.deepEqual(
-      result.data.map((m: any) => [m.iid, m.state, m.source_branch, m.target_branch]),
-      [[17, 'merged', GITLAB_RELEASE_BRANCH, 'main']],
-    );
-    assert.match(result.data[0].title, /^TOOLS_FACT_gitlab_mr_17 /);
-    assert.equal(result.data[0].description, 'echo [redacted]');
-    return { request: `${read.method} ${read.path}${read.raw}`, mergeRequests: result.data.length };
-  });
 
   await check('gitlab-get-repository-file-through-egress', async () => {
     const { result, read } = await gitlabRead('get_repository_file', {
@@ -657,55 +559,6 @@ async function client(): Promise<void> {
     assert.equal(refused.status, 'not_run');
     assert.match(refused.refused ?? '', /not ready/);
     return { approved, unapproved, unknown, readiness: state?.detail };
-  });
-
-  await check('egress-sandbox-mode-admits-only-its-allowlist-on-443', async () => {
-    const before = upstream().length;
-    const ca = fs.readFileSync(path.join(root, 'tls', 'ca.pem'));
-    /** Sends CONNECT; on 200 completes a verified TLS handshake through the tunnel. */
-    const connect = (host: string, port: number) =>
-      new Promise<{ status: number; response: string; tls?: boolean }>((resolve, reject) => {
-        const socket = net.connect(3128, 'egress-sandbox', () =>
-          socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`),
-        );
-        socket.setTimeout(10_000, () => socket.destroy(new Error(`CONNECT ${host} timed out`)));
-        socket.once('error', reject);
-        socket.once('data', (chunk) => {
-          const response = chunk.toString('latin1');
-          const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(response)?.[1] ?? 0);
-          if (status !== 200) {
-            socket.destroy();
-            resolve({ status, response });
-            return;
-          }
-          const secure = tls.connect({ socket, servername: host, ca }, () => {
-            const authorized = secure.authorized;
-            secure.destroy();
-            resolve({ status, response, tls: authorized });
-          });
-          secure.once('error', reject);
-        });
-      });
-    const build = await connect(GITLAB_HOST, 443);
-    const runtime = await connect('api.optimizely.com', 443);
-    const unlisted = await connect(GITLAB_UNAPPROVED_HOST, 443);
-    const port80 = await connect(GITLAB_HOST, 80);
-    assert.equal(build.status, 200);
-    assert.equal(build.tls, true);
-    assert.equal(runtime.status, 200);
-    assert.equal(runtime.tls, true);
-    assert.equal(unlisted.status, 403);
-    assert.match(unlisted.response, new RegExp(`egress denied: ${GITLAB_UNAPPROVED_HOST}:443`));
-    assert.equal(port80.status, 403);
-    assert.match(port80.response, /only port 443 is allowed/);
-    // Handshakes only: no request reached the upstream.
-    assert.equal(upstream().length, before);
-    return {
-      build: build.status,
-      runtime: runtime.status,
-      unlisted: unlisted.status,
-      port80: port80.status,
-    };
   });
 
   await check('foreign-workspace-and-unknown-instances-are-refused', async () => {

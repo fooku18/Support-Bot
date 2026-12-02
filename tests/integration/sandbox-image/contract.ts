@@ -632,15 +632,16 @@ async function main(): Promise<void> {
     );
     await sh(client, `docker run --rm ${SENTINEL_IMAGE} --exit`);
     // As PID 1 the sentinel handles SIGTERM: docker stop needs no timeout.
-    const stop = await sh(
+    const exit = await sh(
       client,
       `docker run -d --name contract-sentinel ${SENTINEL_IMAGE} >/dev/null
-       start=$(date +%s%N); docker stop -t 30 contract-sentinel >/dev/null; end=$(date +%s%N)
-       docker rm contract-sentinel >/dev/null; echo $(( (end - start) / 1000000 ))`,
+       docker stop -t 30 contract-sentinel >/dev/null
+       docker inspect --format '{{.State.ExitCode}}' contract-sentinel
+       docker rm contract-sentinel >/dev/null`,
     );
-    expect(Number(stop) < 3000, `docker stop took ${stop} ms`);
+    equal(exit, '0', 'sentinel exit code after docker stop');
     const driver = await sh(client, "docker info --format '{{.Driver}}'");
-    return `Docker ${version}, storage ${driver}, stop ${stop} ms`;
+    return `Docker ${version}, storage ${driver}`;
   });
 
   await check('sentinel: survives a prune, comes back after stop, prune and rm', async () => {
