@@ -67,7 +67,6 @@ npm run knip
 npm run format:check
 SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npm run test:packages
 SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npm test
-npm run test:native:integration
 npm run test:native:integration -- --suite application
 npm run build
 npm test --workspace @support-agent/agent -- test/runtime/provider-search.test.ts

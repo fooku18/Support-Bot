@@ -13,11 +13,11 @@ import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
 import { credentialHits } from './native-tools-evidence.mjs';
 
-const suites = ['discovery', 'application', 'backup', 'telemetry', 'tools', 'settings'];
+const suites = ['application', 'backup', 'telemetry', 'tools', 'settings'];
 const imageSuites = ['backup', 'telemetry', 'tools'];
 const { values } = parseArgs({
   options: {
-    suite: { type: 'string', default: 'discovery' },
+    suite: { type: 'string', default: 'application' },
     'image-tag': { type: 'string' },
   },
 });
@@ -234,7 +234,7 @@ function countRecords() {
   return n;
 }
 
-// --- discovery and application: in-process vertical, Node on the host -----
+// --- application: in-process vertical, Node on the host --------------------
 
 async function inProcessSuite() {
   fs.cpSync(path.join(repo, 'tests/fixtures/native-inputs'), path.join(root, 'source-fixtures'), {
@@ -247,95 +247,87 @@ async function inProcessSuite() {
   linkExternals(metafile, ['apps/agent', 'apps/slack', '']);
   const password = randomBytes(32).toString('hex');
   const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
-  if (suite === 'application') {
-    const built = await bundle(
-      {
-        provision: 'apps/agent/src/bootstrap/provision.ts',
-        upgrade: 'apps/agent/src/bootstrap/upgrade.ts',
-      },
-      root,
-      true,
-    );
-    linkExternals(built);
-    const env = {
-      PATH: process.env.PATH,
-      NATIVE_PG_HOST: host,
-      NATIVE_PG_PORT: port,
-      NATIVE_PG_ADMIN_PASSWORD: password,
-      NATIVE_PG_PASSWORD: randomBytes(32).toString('hex'),
-    };
-    const entry = (name) =>
-      spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], { env, timeout: 60000 });
-    const provision = () => entry('provision');
-    const upgrade = () => entry('upgrade');
-    const sql = (statement) => psql('native_answer', statement);
-    assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
-    assert.equal(provision().status, 0, 'fresh TCP provisioning');
-    assert.equal(provision().status, 1, 'refuse existing TCP database');
-    const migrations =
-      "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
-    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
-    sql(`DROP TABLE native_agents.schema_migrations;
-      CREATE TABLE native_agents.exports (id text PRIMARY KEY,
-        run_id uuid NOT NULL REFERENCES native_agents.requests);
-      GRANT SELECT ON native_agents.exports TO native_answer`);
-    sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
-    sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
-    const upgraded = upgrade();
-    assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
-    assert.match(
-      String(upgraded.stdout),
-      /native migrations applied: 0001-baseline, 0002-drop-exports/,
-      'adopt a store from before migrations',
-    );
-    assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
-    assert.equal(
-      sql("SELECT to_regclass('native_agents.exports') IS NULL"),
-      't',
-      'exports dropped',
-    );
-    assert.equal(
-      sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
-      't',
-      'runtime reads the applied migrations',
-    );
-    const repeated = upgrade();
-    assert.equal(repeated.status, 0, 'repeat the upgrade');
-    assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
-    assert.equal(
-      sql(
-        "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
-      ),
-      't',
-      'upgraded column granted to the runtime',
-    );
-    const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
-    sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
-    assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
-    sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
-  }
+  const built = await bundle(
+    {
+      provision: 'apps/agent/src/bootstrap/provision.ts',
+      upgrade: 'apps/agent/src/bootstrap/upgrade.ts',
+    },
+    root,
+    true,
+  );
+  linkExternals(built);
+  const runtimePassword = randomBytes(32).toString('hex');
+  const maintenance = {
+    PATH: process.env.PATH,
+    NATIVE_PG_HOST: host,
+    NATIVE_PG_PORT: port,
+    NATIVE_PG_ADMIN_PASSWORD: password,
+    NATIVE_PG_PASSWORD: runtimePassword,
+  };
+  const entry = (name) =>
+    spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], {
+      env: maintenance,
+      timeout: 60000,
+    });
+  const provision = () => entry('provision');
+  const upgrade = () => entry('upgrade');
+  const sql = (statement) => psql('native_answer', statement);
+  assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
+  assert.equal(provision().status, 0, 'fresh TCP provisioning');
+  assert.equal(provision().status, 1, 'refuse existing TCP database');
+  const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
+  sql(`DROP TABLE native_agents.schema_migrations;
+    CREATE TABLE native_agents.exports (id text PRIMARY KEY,
+      run_id uuid NOT NULL REFERENCES native_agents.requests);
+    GRANT SELECT ON native_agents.exports TO native_answer`);
+  sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
+  sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
+  const upgraded = upgrade();
+  assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
+  assert.match(
+    String(upgraded.stdout),
+    /native migrations applied: 0001-baseline, 0002-drop-exports/,
+    'adopt a store from before migrations',
+  );
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
+  assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
+  assert.equal(
+    sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
+    't',
+    'runtime reads the applied migrations',
+  );
+  const repeated = upgrade();
+  assert.equal(repeated.status, 0, 'repeat the upgrade');
+  assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
+  assert.equal(
+    sql(
+      "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
+    ),
+    't',
+    'upgraded column granted to the runtime',
+  );
+  const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
+  sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
+  assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
+  sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
   const phases = [
-    'discovery-provision',
     'discovery',
     'discovery-cold',
-    ...(suite === 'application'
-      ? [
-          'checks',
-          'boundary-busy',
-          'boundary-policy',
-          'boundary-shutdown',
-          'inputs',
-          'inputs-cold',
-          'inputs-corrections',
-          'memory',
-          'memory-cold',
-          'interrupt',
-          'inspect-interrupted',
-          'suspend',
-          'resume',
-          'explore',
-        ]
-      : []),
+    'checks',
+    'boundary-busy',
+    'boundary-policy',
+    'boundary-shutdown',
+    'inputs',
+    'inputs-cold',
+    'inputs-corrections',
+    'memory',
+    'memory-cold',
+    'interrupt',
+    'inspect-interrupted',
+    'suspend',
+    'resume',
+    'explore',
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is
@@ -350,7 +342,7 @@ async function inProcessSuite() {
     NATIVE_TEST_REPO: repo,
     NATIVE_TEST_PG_HOST: host,
     NATIVE_TEST_PG_PORT: port,
-    NATIVE_TEST_PG_PASSWORD: password,
+    NATIVE_TEST_PG_PASSWORD: runtimePassword,
   };
   for (const phase of phases) {
     reserve();
@@ -1194,7 +1186,7 @@ async function settingsSuite() {
 
 try {
   reserve();
-  if (suite === 'discovery' || suite === 'application') await inProcessSuite();
+  if (suite === 'application') await inProcessSuite();
   else if (suite === 'backup') await backupSuite();
   else if (suite === 'tools') await toolsSuite();
   else if (suite === 'settings') await settingsSuite();

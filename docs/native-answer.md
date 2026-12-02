@@ -293,7 +293,6 @@ Use the [test guide](testing.md) for the release checks. The native
 integration suites use real PostgreSQL and synthetic service peers:
 
 ```sh
-npm run test:native:integration
 npm run test:native:integration -- --suite application
 npm run test:native:integration -- --suite backup --image-tag <tag>
 npm run test:native:integration -- --suite telemetry --image-tag <tag>

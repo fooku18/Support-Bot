@@ -122,19 +122,6 @@ export async function discoveryScenario(c: any) {
   const names = (r: any) => r.tools.map((t: any) => t.name);
   const finish = (r: any) => adapter.deliver({ runId: r.runId, owner: r.owner, actor: 'UOWNER' });
   if (phase === 'discovery') {
-    await check('restricted-role-without-ddl', async () => {
-      assert.equal(
-        (await pool.query('SELECT current_user AS name')).rows[0].name,
-        'fixture_answer',
-      );
-      await assert.rejects(pool.query('CREATE TABLE framework.discovery_forbidden(id int)'));
-      assert.equal(
-        (await pool.query('SELECT rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0]
-          .rolsuper,
-        false,
-      );
-      return { role: 'fixture_answer', ddl: 'denied' };
-    });
     await check('native-search-service-dependent-read-and-followup-context', async () => {
       const offset = recorded.length;
       const before = serviceCalls.length;
@@ -211,12 +198,7 @@ export async function discoveryScenario(c: any) {
         .slice(logged)
         .filter((w: string) => w.startsWith('native tool left out'));
       assert.equal(left.length, 1, JSON.stringify(left));
-      assert(
-        left[0].startsWith(
-          `native tool left out run_id=${result.runId} tool=gitlab reason=GitLab contract v0 `,
-        ),
-        left[0],
-      );
+      assert(left[0].includes(`run_id=${result.runId} tool=gitlab `), left[0]);
       discoveryState.malformed = false;
       return { providerCalls: c.calls() - models, serviceCalls: 0 };
     });

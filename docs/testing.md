@@ -283,7 +283,6 @@ npm run knip
 npm run format:check
 SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npm run test:packages
 SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npm test
-npm run test:native:integration
 npm run test:native:integration -- --suite application
 npm run test:native:integration -- --suite backup --image-tag <tag>
 npm run test:native:integration -- --suite telemetry --image-tag <tag>
@@ -332,22 +331,24 @@ ownership, the scenario driver and shared policy.
 ### Native integration suites (T3)
 
 `npm run test:native:integration -- --suite <suite>` runs one suite against
-fresh PostgreSQL 17 containers. `discovery` is the default. For suites that use
+fresh PostgreSQL 17 containers. `application` is the default. For suites that use
 Unix sockets, use a checkout with a short absolute path if the driver reports
 that the PostgreSQL socket path is too long.
 
 | Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                          | Needs                                              | Duration | Records |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------- | ------: |
-| `discovery`   | Discovery and a cold restart, from source on the host                                                                                                                                                                                                                                                                                                                              | PostgreSQL image                                   | 8 s      |      13 |
-| `application` | `discovery`, plus admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                     | PostgreSQL image                                   | 30 s     |      80 |
+| `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                         | PostgreSQL image                                   | 30 s     |      81 |
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind and five GitLab reads, the egress refusal, the egress sandbox mode, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                    | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      22 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                  | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      16 |
 | `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                            | PostgreSQL image                                   | 25 s     |       2 |
 
-`discovery` and `application` bundle
+`application` provisions a store with the real `provision` and `upgrade`
+entrypoints, bundles
 [`durable-answer-vertical.ts`](../tests/integration/mastra/durable-answer-vertical.ts)
-and run each phase in a new Node process. `application` adds:
+and runs each phase in a new Node process as the runtime role `native_answer`,
+with the grants production gives it. It covers discovery and a cold restart,
+plus:
 
 - admission checks, cancellation, delivery under current authorization and
   shutdown;
