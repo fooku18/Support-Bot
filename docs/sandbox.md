@@ -9,9 +9,10 @@ a sandbox can be suspended (pod deleted, claim kept) and resumed warm.
 
 With `CODING_MODE=sandbox` the agent develops in one sandbox per Slack
 thread, after the user confirmed its plan ([sandbox mode](#sandbox-mode)).
-`admin-cli sandbox-check` proves the sandbox path on its own. Publication
-(merge requests) is not released yet. The design and its status are in
-[the plan](../plans/k8s-coding-sandbox.md).
+With `CODING_PUBLISH=on` as well, it publishes a verified change to one task
+merge request per repository ([publication](#publication)).
+`admin-cli sandbox-check` proves the sandbox path on its own. The design and
+its status are in [the plan](../plans/k8s-coding-sandbox.md).
 
 ## The daemon
 
@@ -532,6 +533,70 @@ host, including `<path>-client.git`, is still cloned over the network through
 the proxy. No credential reaches the sandbox. The dependency's origin is
 recorded in `workspaces/<id>/git-deps.json` before the upload, and before
 the call's acquire, which may find a replaced claim; no claim loss removes it.
+
+### Publication
+
+`CODING_PUBLISH=on` (with `CODING_MODE=sandbox`; set the same value on the
+tool runtime) adds the tool `publish` to every sandbox run, whatever the
+plan's state, and a publication section to the instructions, which pins its
+own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
+exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 is still refused.
+
+`publish` takes a project, a title, a description (at most 8000 characters)
+and up to 4 media names that `screenshot` or `record_video` returned. In
+this order:
+
+1. **Refusals before anything happens.** A cancelled run, a plan that isn't
+   confirmed, a media name that isn't `screenshot-…png` or `video-…mp4` and
+   an earlier publication of the thread whose outcome is unconfirmed refuse
+   before any GitLab call, acquire or push.
+2. **The mirror.** A sandbox that is hot in this run syncs its changes to
+   the mirror first; a sync the mirror refuses refuses the publication. A
+   sandbox that isn't hot (suspended or lost) is not acquired for the tree:
+   the mirror is what is published.
+3. **The verified tree.** Under the mirror's lock, every check the run
+   recorded with `verify` must have passed at exactly the mirror's digest
+   (any edit needs a fresh `verify`); the tree is then copied into the
+   workspace's candidate store (`verified-snapshots/project-<id>`) and its
+   hashes are checked again when the commit's blobs are written.
+4. **Media.** Each file is fetched from the sandbox's media directory
+   through the daemon (this resumes a suspended sandbox; a lost sandbox's
+   media are gone) and must be a PNG or MP4 by its first bytes and at most
+   32 MiB, under a name whose extension matches.
+5. **The task branch.** The commit is built in a protected staging
+   repository (`publication/staging/<slug>/run-<seq>`) on the clone's base
+   commit for the first publication and on the branch's confirmed head
+   afterwards, authored as the GitLab token's own user (`GET /user`). It is
+   pushed to `support-agent/<first 16 characters of the workspace>` with
+   `ls-remote` and `--force-with-lease`. A branch that moved to anything
+   else than this tree on the expected parent stops publication; a head that
+   already is this tree (a push whose answer was lost) is reused.
+6. **The task merge request.** One per (workspace, project), targeting the
+   branch the checkout was cloned from, found by the source branch and the
+   `[task:<workspace>]` marker before one is created. The bot section of its
+   description (between `<!-- support-agent:start -->` and
+   `<!-- support-agent:end -->`) holds the description, the media's Markdown
+   (uploaded to that project only), the task, run, commit and tree, and the
+   verification; follow-ups replace only that section and keep the title a
+   person changed. A merged, closed or retargeted task merge request stops
+   publication; a person decides how to go on.
+
+**Durability.** GitLab and the agent share no transaction. The intent
+(`publication/<slug>.json`, fsynced) is written before any remote write. The
+run's receipt in `native_agents.publications` is inserted `uncertain` before
+the first remote effect (the push) and confirmed with the record afterwards;
+a definite failure resolves it as `failed`. A push, upload or merge request
+write without a definite answer leaves it `uncertain`: the answer says
+"Publication outcome unconfirmed", every later `publish` in the thread is
+refused (`publication_uncertain_do_not_replay`), and an operator settles it
+on GitLab. A confirmed receipt adds a "Verified publication" line with the
+merge request to the answer. The run's inspection lists the receipts.
+
+The model's title and description are redacted before they reach GitLab.
+The GitLab credential stays in the agent's Git process environment and the
+tool runtime; it never reaches the sandbox, a tool result or a log line.
+Completing a task merge request (a sweep after the merge) is not part of
+this release.
 
 ## `admin-cli sandbox-check`
 

@@ -71,11 +71,11 @@ For managed PostgreSQL over TCP, set `NATIVE_PG_SSLMODE=verify-full` on the agen
 
 Coding is off by default. Each step has its own switch on the agent, and merged code never turns one on by itself:
 
-| Setting               | Values                      | Default | Turns on                                                                                                                                                                     |
-| --------------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: develop in a sandbox                                                                                                      |
-| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released. Set the same value on the tool runtime: it refuses the [GitLab writes](gitlab.md#publication-writes) unless `on` |
-| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released                                                                                                                 |
+| Setting               | Values                      | Default | Turns on                                                                                                                                                                                         |
+| --------------------- | --------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: develop in a sandbox                                                                                                                          |
+| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | [Publication](sandbox.md#publication) (`publish`); needs `CODING_MODE=sandbox`. Set the same value on the tool runtime: it refuses the [GitLab writes](gitlab.md#publication-writes) unless `on` |
+| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released                                                                                                                                     |
 
 The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
 
