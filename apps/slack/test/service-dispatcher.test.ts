@@ -13,27 +13,20 @@ afterAll(() => {
 });
 
 async function answerAfter(dispatcher: Dispatcher, ms: number) {
-  let arrived!: () => void;
-  const received = new Promise<void>((resolve) => (arrived = resolve));
-  const held: http.ServerResponse[] = [];
-  const server = http.createServer((_req, res) => {
-    held.push(res);
-    arrived();
-  });
+  const server = http.createServer();
+  const held = new Promise<http.ServerResponse>((resolve) =>
+    server.once('request', (_req, res) => resolve(res)),
+  );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
-    const outcome = fetch(`http://127.0.0.1:${port}/agents/present`, {
-      method: 'POST',
-      body: '{}',
-      dispatcher,
-    } as RequestInit).then(
+    const outcome = fetch(`http://127.0.0.1:${port}/`, { dispatcher } as RequestInit).then(
       (response) => response.text(),
       (error: Error & { cause?: { code?: string } }) => `failed ${error.cause?.code}`,
     );
-    await received;
+    const response = await held;
     await vi.advanceTimersByTimeAsync(ms);
-    held[0]!.end('presented');
+    response.end('presented');
     return await outcome;
   } finally {
     server.closeAllConnections();
