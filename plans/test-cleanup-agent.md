@@ -24,10 +24,10 @@ Scope: the agent's tests, the seams they need (each default unchanged) and the d
   - `awaitMigrations(…, pollMs = 2000)` and `awaitNativeMigrations(…, pollMs)`; the admin's generated mirror
     `apps/admin/src/generated/migration-status.ts` is regenerated with `npm run generate:protocol`.
 - `release-summary.ts` is deleted. Its test becomes `test/runtime/read-tool-discovery.test.ts` on `createNativeRuntime`
-  with an inline read tool. Kept: `search_tools` discovery with and without Code Mode. The old revocation check
-  depended on the example tool calling `beforeDispatch` itself; on the runtime alone, a revocation during a run stops
-  it at the next provider dispatch, before the read's result reaches the provider, and that is what the test now
-  asserts. Memory and thread isolation are already in `answer.test.ts`. Nothing read `artifacts/native-handover/`.
+  with an inline read tool. Kept: `search_tools` discovery with and without Code Mode, and revocation at read: the
+  inline tool authorizes each call as production read tools do, so a revoked read does not run (the read count stays
+  at 1; checked: fails without the per-call check), and the run stops at the next provider dispatch before anything
+  read reaches the provider. Memory and thread isolation are already in `answer.test.ts`. Nothing read `artifacts/native-handover/`.
 - A deleted duplicate keeps its unique rows in the surviving test: the token-only CLI configuration in
   `coding-config.test.ts`, two forbidden variables and the full admitted-host environment in
   `cli-runtime-config.test.ts`, the unknown top-level field (now with a valid hash) in
@@ -48,7 +48,8 @@ Section 1, slow or flaky:
       uses fake timers (checked: fails when `clearTimeout` is removed).
 - [x] `integrations/providers/ledger.test.ts` flush on close: fake intervals; asserts the timer count before and after
       close (checked: fails when `clearInterval` is removed).
-- [x] `application/coding-config.test.ts`: the read-only store cases are skipped as root. The filter matches the
+- [x] `application/coding-config.test.ts`: the read-only store cases are reported as skipped as root (`it.for` with
+      the context's `skip`; checked as root in the Linux container: 50 passed, 1 skipped). The condition matches the
       store path, so #97's sandbox read-only case is covered too.
 
 Section 2, dead production code:
@@ -64,7 +65,8 @@ Section 4, deletions:
 
 - [x] Tautologies: code-mode "uses the agreed limits"; progress "never renders provider-supplied strings";
       `runtime/usage.test.ts` (its only test); cli-runtime "derives the pre-probe GitLab state"; gitlab-operations
-      contract v6 catalog (the negative list stays); the `support-agent/x` re-clone line in checkouts.
+      contract v6 catalog (the negative list stays). The `support-agent/x` re-clone line in checkouts became its own
+      test: re-cloning an existing checkout returns it without validating the ref.
 - [x] Retired-feature guards: coordinator-admin-document `runLimits`; authorization-policy's three "removed" tests
       and "old schemas" → one table.
 - [x] Duplicates: provider-search (one granted case and a model without `webSearch`); runtime-config incomplete CLI
