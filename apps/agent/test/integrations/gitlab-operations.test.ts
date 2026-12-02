@@ -929,8 +929,9 @@ describe('typed GitLab operations (contract v6)', () => {
 });
 
 describe('get_job_trace', () => {
-  const traceResult = (part: 'head' | 'tail', body = fakeJobTrace()) => {
-    const answer = runtimeTraceAnswer(body, part);
+  const traceResult = async (part: 'head' | 'tail', body = fakeJobTrace()) => {
+    const answer = await runtimeTraceAnswer(body, part);
+    expect(answer.status).toBe('completed');
     return normalizeGitlabOutput({
       operation: 'get_job_trace',
       project: 'g/p',
@@ -1024,11 +1025,11 @@ describe('get_job_trace', () => {
     );
   });
 
-  it('returns the bounded tail by default with byte counts, truncation and a warning', () => {
+  it('returns the bounded tail by default with byte counts, truncation and a warning', async () => {
     const body = fakeJobTrace();
     const total = Buffer.byteLength(body);
     expect(total).toBeGreaterThan(MAX_TRACE_BYTES);
-    const result = traceResult('tail', body);
+    const result = await traceResult('tail', body);
     expect(result.ok).toBe(true);
     const data = result.data as GitlabTraceData;
     expect(data.part).toBe('tail');
@@ -1058,8 +1059,8 @@ describe('get_job_trace', () => {
     expect(rendered).toContain(`\n  41 passed (3.2m)\n`);
   });
 
-  it('returns the bounded head with head: true; printed credentials are redacted', () => {
-    const result = traceResult('head');
+  it('returns the bounded head with head: true; printed credentials are redacted', async () => {
+    const result = await traceResult('head');
     const data = result.data as GitlabTraceData;
     expect(data.part).toBe('head');
     expect(data.truncated).toBe(true);
@@ -1080,8 +1081,8 @@ describe('get_job_trace', () => {
     expect(data.text).toContain('Authorization: [redacted]');
   });
 
-  it('reports a short trace whole and untruncated', () => {
-    const result = traceResult('tail', 'section_start:1:build\r\x1b[0KBuild\nok\n');
+  it('reports a short trace whole and untruncated', async () => {
+    const result = await traceResult('tail', 'section_start:1:build\r\x1b[0KBuild\nok\n');
     expect(result).toMatchObject({ ok: true, truncated: false, warnings: [] });
     expect(result.data).toEqual({
       text: '[section build] Build\nok\n',
