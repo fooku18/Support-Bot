@@ -59,7 +59,7 @@ export async function replayOrgChart(failCall?: number) {
       fetch('http://127.0.0.1:' + (server.address() as AddressInfo).port, init),
   });
   try {
-    const tools = await session.listTools(5000);
+    const tools = await session.listTools(5000, ['get_org_chart']);
     assert.deepEqual(tools, contract['tools/list'].result.tools);
     const schema = contract['tools/list'].result.tools.find(
       (t) => t.name === 'get_org_chart',

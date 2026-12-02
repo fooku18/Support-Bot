@@ -57,13 +57,13 @@ function cacheFor(schema: object, legacyDraft07: boolean) {
   const dialect = '$schema' in schema ? schema.$schema : undefined;
   if (
     legacyDraft07 ||
-    dialect === undefined ||
     /^https?:\/\/json-schema\.org\/draft-07\/schema#?$/.test(
       typeof dialect === 'string' ? dialect : '',
     )
   )
     return draft07;
   if (
+    dialect === undefined ||
     dialect === 'https://json-schema.org/draft/2020-12/schema' ||
     dialect === 'https://json-schema.org/draft/2020-12/schema#'
   )
@@ -78,9 +78,20 @@ function validatorFor(schema: object, legacyDraft07 = false) {
 export function canValidateMcpSchema(schema: object): boolean {
   return validatorFor(schema) !== null;
 }
-function schemaError(validate: ValidateFunction): string {
-  const first = validate.errors?.[0];
-  return `${first?.instancePath ? `${first.instancePath} ` : ''}${first?.message ?? 'invalid'}`;
+function schemaError(validate: ValidateFunction, legacyDraft07: boolean): string {
+  const error = validate.errors?.[0];
+  // Property names and JSON pointer segments can contain arbitrary upstream data.
+  const path = (error?.instancePath ?? '')
+    .split('/')
+    .slice(1, 9)
+    .map(() => '*')
+    .join('/');
+  if (legacyDraft07 && error?.keyword === 'required') {
+    const field = error.params.missingProperty;
+    if (typeof field === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(field))
+      return `missing required property '${field}'`;
+  }
+  return path ? `invalid value at /${path}` : 'invalid value at root';
 }
 
 /** The MCP client's output-schema validator, sharing the content-keyed compile cache. */
@@ -98,7 +109,7 @@ export function outputValidator(legacyDraft07 = false): jsonSchemaValidator {
         return {
           valid: false as const,
           data: undefined,
-          errorMessage: schemaError(validate).slice(0, 300),
+          errorMessage: schemaError(validate, legacyDraft07),
         };
       };
     },
@@ -130,7 +141,7 @@ export function validateMcpArguments(
   const copy = JSON.parse(JSON.stringify(input)) as Record<string, unknown>;
   if (!validate(copy))
     throw new McpArgumentError(
-      `arguments do not match the tool schema: ${schemaError(validate)}`.slice(0, 300),
+      `arguments do not match the tool schema: ${schemaError(validate, legacyDraft07)}`,
     );
   return copy;
 }

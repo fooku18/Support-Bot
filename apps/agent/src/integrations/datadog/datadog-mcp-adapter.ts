@@ -111,7 +111,7 @@ export function datadogPermissionHint(text: string): string {
 
 export const DATADOG_PROFILE: McpProfile = {
   label: 'Datadog',
-  outputValidator: datadogOutputValidator,
+  legacyOutputValidator: datadogOutputValidator,
   allowQuery: true,
   errorText: DATADOG_ERROR_TEXT,
   truncationMarker: '\n[truncated: Datadog result exceeded the output limit]',

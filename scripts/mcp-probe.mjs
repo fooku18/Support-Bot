@@ -59,7 +59,7 @@ const session = new McpSession({
   },
 });
 try {
-  const live = await session.listTools(10000);
+  const live = await session.listTools(10000, ['get_org_chart']);
   checks.initialize = 'passed';
   checks['tools/list'] = 'passed';
   const { added, changed, removed } = compareProbeTools(expected, live);

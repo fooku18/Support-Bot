@@ -266,3 +266,14 @@ The client redacts its Bearer before trimming success and error text or extracti
 - T3 passed all [83 application checks](../artifacts/native/application/182b2085/summary.json), [19 tools checks](../artifacts/native/tools/6db6d706/summary.json) and [2 settings checks](../artifacts/native/settings/6ed96306/summary.json). The tools images used tag `m1-core-r1`.
 - One L1 probe matched all three recorded definitions. Authentication, initialization, listing, one depth-1 call and cleanup passed.
 - T1 passed 2,398 package tests on the final rerun. A preceding run missed the console line in the isolated-vm Code Mode test while returning the expected tool result. All 12 tests in that file passed separately. The two host-skipped PostgreSQL tests passed in T3 settings.
+
+### M1 review round 2
+
+Base `231096a`. Discovery sanitizes upstream JSON keys and values before exposing or bounding them. Echoes in tool names or execution schemas exclude that tool with reason `credential_echo`. Input and output validation report fixed reasons and masked paths. The Datadog profile retains its existing short required-property diagnostic.
+
+Generic discovery recognizes acronym boundaries and defaults undeclared schemas to 2020-12. The output schemas of served tools contribute to the catalog hash. A complete discovery pins output validators for those tools across pages and reconnects. Generic calls require an admitted tool, and the probe and replay select only `get_org_chart`. Tools that require the SDK task API remain unavailable to ordinary calls. Datadog retains its classifier, draft-07 profile and SDK output validation.
+
+- T0 passed. T2 passed all 191 tests. The unchanged Datadog suites and the MCP regression suite passed all 79 focused tests, including a synthetic credential echo across discovery, validation and call output.
+- T3 passed all [83 application checks](../artifacts/native/application/75f40b7a/summary.json), [19 tools checks](../artifacts/native/tools/a859f452/summary.json) and [2 settings checks](../artifacts/native/settings/0ab53b3c/summary.json).
+- One L1 probe matched all three recorded definitions. Authentication, initialization, listing, one depth-1 call and cleanup passed.
+- T1 passed 2,404 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.

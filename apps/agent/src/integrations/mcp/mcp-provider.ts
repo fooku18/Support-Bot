@@ -82,12 +82,15 @@ export class McpProvider<S extends McpProviderState> {
     this.probing ??= (async () => {
       try {
         // initialize + tools/list, retried on a transient failure.
-        const { category: probed, raw } = await probeWithRetry(
-          async (): Promise<{ category: string | null; raw: unknown[] }> => {
+        const { category: probed, catalog } = await probeWithRetry(
+          async (): Promise<{ category: string | null; catalog: McpCatalog | null }> => {
             try {
-              return { category: null, raw: await this.session!.listTools(PROBE_TIMEOUT_MS) };
+              return {
+                category: null,
+                catalog: await this.session!.listCatalog(PROBE_TIMEOUT_MS, this.rules.partition),
+              };
             } catch (err) {
-              return { category: classifyMcpError(err), raw: [] };
+              return { category: classifyMcpError(err), catalog: null };
             }
           },
           (o) => o.category,
@@ -103,8 +106,7 @@ export class McpProvider<S extends McpProviderState> {
         this.state.protocolVersion = this.session!.info.protocolVersion;
         this.state.serverName = this.session!.info.serverName;
         this.state.serverVersion = this.session!.info.serverVersion;
-        if (category === null) {
-          const catalog = this.rules.partition(raw);
+        if (catalog) {
           if (this.rules.requireServedTool && catalog.tools.length === 0)
             category = 'empty_catalog';
           else {
@@ -159,7 +161,8 @@ export class McpProvider<S extends McpProviderState> {
     try {
       validated = (this.rules.validateArguments ?? validateMcpArguments)(tool.inputSchema, args);
     } catch (err) {
-      const reason = err instanceof McpArgumentError ? err.message : 'invalid arguments';
+      const reason =
+        err instanceof McpArgumentError ? this.session.redact(err.message) : 'invalid arguments';
       return { status: 'not_run', output: reason, refused: reason };
     }
     const result = await this.execute(this.session, name, validated, bounds);

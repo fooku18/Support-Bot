@@ -1,3 +1,4 @@
+import { McpProvider } from '../../src/integrations/mcp/mcp-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
 import { validateDatadogArguments } from '../../src/integrations/datadog/datadog-schema.js';
 import { validateMcpArguments, mcpOutputValidator } from '../../src/integrations/mcp/mcp-schema.js';
@@ -142,6 +143,7 @@ it.each(['success', 'tool_error', 'hint'])(
       permissionHint: (text: string) => text.slice(0, 256),
     };
     const fake = fakeDatadog({
+      tools: [{ name: 'read', inputSchema: { type: 'object' } }],
       call: () => ({
         content: [{ type: 'text', text: 'a'.repeat(130) + token }],
         isError: path !== 'success',
@@ -156,6 +158,7 @@ it.each(['success', 'tool_error', 'hint'])(
       fetchImpl: fake.fetchImpl,
     });
     try {
+      await session.listTools(1000, ['read']);
       const result = await session.callTool('read', {}, { timeoutMs: 1000, maxOutputBytes: 256 });
       expect(result.status).toBe(path === 'success' ? 'completed' : 'failed');
       expect(result.output).toContain('[redacted]');
@@ -187,4 +190,220 @@ it('keeps Datadog dialect behavior and refuses asynchronous arguments before dis
     refused: expect.stringContaining('cannot be compiled'),
   });
   expect(upstream.seen).toHaveLength(count);
+});
+
+it.each(['auto', 'custom'] as const)('splits acronym boundaries in %s mode', (mode) => {
+  const names = ['APIUploadFile', 'HTTPDeleteRecord', 'getURLList'];
+  const catalog = partitionMcpCatalog(
+    names.map((name) => ({
+      name,
+      inputSchema: { type: 'object' },
+      annotations: { readOnlyHint: true },
+    })),
+    { mode, allowed: names, denied: [] },
+  );
+  expect(catalog.tools.map((tool) => tool.name)).toEqual(['getURLList']);
+  const taskOnly = partitionMcpCatalog(
+    [
+      {
+        name: 'getURLList',
+        inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+        execution: { taskSupport: 'required' },
+      },
+    ],
+    { mode, allowed: names, denied: [] },
+  );
+  expect(taskOnly.blockedTools).toEqual([
+    { name: 'getURLList', reason: 'requires_task_execution' },
+  ]);
+  expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(['mutating', 'mutating']);
+});
+it('defaults to 2020-12 and uses draft-07 when explicitly declared', () => {
+  const schema = { type: 'object', unevaluatedProperties: false };
+  expect(() => validateMcpArguments(schema, { extra: 1 })).toThrow('invalid value');
+  expect(mcpOutputValidator.getValidator(schema)({ extra: 1 }).valid).toBe(false);
+  expect(
+    validateMcpArguments(
+      { ...schema, $schema: 'http://json-schema.org/draft-07/schema#' },
+      { extra: 1 },
+    ),
+  ).toEqual({ extra: 1 });
+});
+it('includes served output schema drift in the pin and excludes denied output drift', () => {
+  const hash = (served: string, denied: string) =>
+    mcpCatalogHash(
+      partitionMcpCatalog(
+        [
+          ['read', served],
+          ['other', denied],
+        ].map(([name, type]) => ({
+          name,
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', properties: { value: { type } } },
+        })),
+        { mode: 'custom', allowed: ['read'], denied: [] },
+      ),
+    );
+  expect(hash('string', 'number')).not.toBe(hash('number', 'number'));
+  expect(hash('string', 'number')).toBe(hash('string', 'string'));
+});
+it('validates successful structured output from each discovery page and after reconnect', async () => {
+  const names = ['read_first', 'read_last'];
+  const tools = names.map((name) => ({
+    name,
+    inputSchema: { type: 'object' },
+    outputSchema: {
+      type: 'object',
+      properties: { count: { type: 'integer' } },
+      required: ['count'],
+    },
+  }));
+  let valid = false;
+  const peer = fakeDatadog({
+    tools,
+    pageSize: 1,
+    call: () => ({ content: [], structuredContent: { count: valid ? 1 : 'invalid' } }),
+  });
+  const url = new URL('https://fixture.example/mcp');
+  const session = new McpSession({
+    requestUrl: url,
+    endpoint: url.href,
+    profile: MCP_PROFILE,
+    token: 'synthetic-fixture-token',
+    fetchImpl: peer.fetchImpl,
+  });
+  try {
+    await session.listTools(1000, names);
+    for (const phase of ['initial', 'reconnected']) {
+      if (phase === 'reconnected') await session.reset();
+      for (const name of names) {
+        valid = false;
+        expect(await session.callTool(name, {}, bounds)).toMatchObject({
+          status: 'failed',
+          errorCategory: 'tool_error',
+        });
+        valid = true;
+        expect(await session.callTool(name, {}, bounds)).toMatchObject({ status: 'completed' });
+      }
+    }
+    expect(peer.sessions()).toBe(2);
+  } finally {
+    await session.close();
+  }
+});
+const bounds = { timeoutMs: 1000, maxOutputBytes: 256 };
+
+it('removes synthetic credential echoes across discovery, readiness, catalog and calls', async () => {
+  const token = 'Q7jV9xZ2pL4sD6wB'.repeat(300);
+  const chunks = new Set(Array.from({ length: token.length - 7 }, (_, i) => token.slice(i, i + 8)));
+  const safe = (value: unknown) => {
+    const text = JSON.stringify(value);
+    expect([...chunks].some((chunk) => text.includes(chunk))).toBe(false);
+  };
+  const inputSchema = { type: 'object', additionalProperties: { type: 'integer' } };
+  const safeTools = ['read_text', 'read_structured', 'read_error', 'read_output', 'read_rpc'].map(
+    (name) => ({
+      name,
+      title: token,
+      description: 'd'.repeat(1990) + token,
+      inputSchema,
+      ...(name === 'read_output' ? { outputSchema: inputSchema } : {}),
+    }),
+  );
+  const tools = [
+    ...safeTools,
+    { name: 'read_' + token, inputSchema },
+    {
+      name: 'read_input',
+      inputSchema: { type: 'object', properties: { [token]: { type: 'string' } } },
+    },
+    { name: 'read_output_echo', inputSchema, outputSchema: { type: 'object', description: token } },
+  ];
+  const fake = fakeDatadog({
+    tools,
+    serverVersion: 'v'.repeat(50) + token,
+    call: (name) => ({
+      content:
+        name === 'read_structured' || name === 'read_output'
+          ? []
+          : [{ type: 'text', text: 'a'.repeat(190) + token }],
+      isError: name === 'read_error',
+      structuredContent: { [token]: token },
+    }),
+  });
+  const url = new URL('https://fixture.example/mcp');
+  const session = new McpSession({
+    requestUrl: url,
+    endpoint: url.href,
+    profile: MCP_PROFILE,
+    token,
+    fetchImpl: async (url, init) => {
+      const response = await fake.fetchImpl(url, init);
+      if (init.method !== 'POST') return response;
+      const request = JSON.parse(String(init.body));
+      if (request.params?.name === 'read_rpc')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: request.id,
+          error: { code: -32602, message: token },
+        });
+      if (request.method !== 'initialize') return response;
+      const frame = (await response.json()) as { result: { serverInfo: { name: string } } };
+      frame.result.serverInfo.name = 'n'.repeat(111) + token;
+      return Response.json(frame, { headers: response.headers });
+    },
+  });
+  const provider = new McpProvider(
+    {
+      ready: false,
+      status: 'pending',
+      detail: '',
+      protocolVersion: null,
+      serverName: null,
+      serverVersion: null,
+      tools: [],
+      excludedTools: [],
+      toolCatalogHash: null,
+      credentialFingerprint: null,
+      checkedAt: null,
+    },
+    session,
+    token,
+    {
+      refreshMs: 1000,
+      partition: (raw) =>
+        partitionMcpCatalog(raw, { mode: 'custom', allowed: tools.map((t) => t.name), denied: [] }),
+      readyDetail: () => 'ready',
+      failureDetail: (category) => category,
+    },
+  );
+  try {
+    safe(await session.listTools(1000));
+    safe(session.info);
+    const state = await provider.refresh();
+    safe(state);
+    expect(state.ready).toBe(true);
+    const catalog = provider.snapshotCatalog();
+    safe(catalog);
+    expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(
+      Array(3).fill('credential_echo'),
+    );
+    for (const [name, status] of [
+      ['read_text', 'completed'],
+      ['read_structured', 'completed'],
+      ['read_error', 'failed'],
+      ['read_output', 'failed'],
+      ['read_rpc', 'failed'],
+    ] as const) {
+      const result = await provider.call(name, {}, bounds);
+      safe(result);
+      expect(result.status).toBe(status);
+    }
+    const invalid = await provider.call('read_text', { [token]: 'bad' }, bounds);
+    safe(invalid);
+    expect(invalid.status).toBe('not_run');
+  } finally {
+    await session.close();
+  }
 });

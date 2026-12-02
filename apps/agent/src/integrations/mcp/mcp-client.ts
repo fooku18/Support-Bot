@@ -6,7 +6,12 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ErrorCode,
+  McpError,
+  ListToolsResultSchema,
+  type Tool,
+} from '@modelcontextprotocol/sdk/types.js';
 import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
@@ -27,7 +32,7 @@ export type McpErrorCategory =
 
 export interface McpProfile {
   label: string;
-  outputValidator?: typeof mcpOutputValidator;
+  legacyOutputValidator?: typeof mcpOutputValidator;
   allowQuery?: boolean;
   errorText: Record<McpErrorCategory, string>;
   truncationMarker: string;
@@ -217,6 +222,7 @@ export interface McpCatalogTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
 }
 export interface McpCatalog {
   tools: McpCatalogTool[];
@@ -225,6 +231,8 @@ export interface McpCatalog {
   blockedTools?: { name: string; reason: string }[];
 }
 
+// A private marker cannot be forged by a JSON response.
+const credentialEcho = Symbol('credential echo');
 const MAX_DESCRIPTION_CHARS = 2000;
 const MAX_SCHEMA_BYTES = 16_384;
 
@@ -258,9 +266,13 @@ export function partitionMcpCatalog(
     const schema = record(tool?.inputSchema);
     const outputSchema = record(tool?.outputSchema);
     const hints = record(tool?.annotations);
-    const normalizedName = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    const normalizedName = name
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase();
     let reason: string | undefined;
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) reason = 'invalid_name';
+    if (tool && credentialEcho in tool) reason = 'credential_echo';
+    else if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) reason = 'invalid_name';
     else if (duplicates.has(name)) reason = 'duplicate';
     else if (!schema || schema.type !== 'object') reason = 'invalid_schema';
     else if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES)
@@ -270,6 +282,8 @@ export function partitionMcpCatalog(
       (tool?.outputSchema !== undefined && (!outputSchema || !canValidateMcpSchema(outputSchema)))
     )
       reason = 'invalid_schema';
+    else if (record(tool?.execution)?.taskSupport === 'required')
+      reason = 'requires_task_execution';
     else if (hints?.destructiveHint === true) reason = 'destructive';
     else if (
       hints?.readOnlyHint === false ||
@@ -296,6 +310,9 @@ export function partitionMcpCatalog(
       name,
       description: description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_CHARS),
       inputSchema: schema,
+      ...(outputSchema
+        ? { outputSchema: canonicalJson(outputSchema) as Record<string, unknown> }
+        : {}),
     });
   }
   tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -312,7 +329,13 @@ export function mcpCatalogHash(catalog: McpCatalog): string {
   return createHash('sha256')
     .update(
       JSON.stringify(
-        canonicalJson(catalog.tools.map(({ name, inputSchema }) => ({ name, inputSchema }))),
+        canonicalJson(
+          catalog.tools.map(({ name, inputSchema, outputSchema }) => ({
+            name,
+            inputSchema,
+            outputSchema,
+          })),
+        ),
       ),
     )
     .digest('hex')
@@ -396,7 +419,66 @@ export class McpSession {
   private connecting: Promise<Client> | null = null;
   info: McpServerInfo = { protocolVersion: null, serverName: null, serverVersion: null };
 
+  private outputPins = new Map<string, ReturnType<typeof mcpOutputValidator.getValidator> | null>();
+
   constructor(private readonly options: McpSessionOptions) {}
+
+  /** Inspect JSON strings and keys before deriving display text, errors or bounded fields. */
+  redact(value: string): string;
+  redact(value: unknown, echo?: () => void): unknown;
+  redact(value: unknown, echo?: () => void): unknown {
+    if (typeof value === 'string') {
+      if (!this.options.token || !value.includes(this.options.token)) return value;
+      echo?.();
+      return value.replaceAll(this.options.token, '[redacted]');
+    }
+    if (Array.isArray(value)) return value.map((item) => this.redact(item, echo));
+    if (value && typeof value === 'object')
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+          this.redact(key, echo),
+          this.redact(item, echo),
+        ]),
+      );
+    return value;
+  }
+
+  private cleanTool(tool: Tool): unknown {
+    let blocked = false;
+    const mark = () => {
+      blocked = true;
+    };
+    const { name, inputSchema, outputSchema, ...metadata } = tool;
+    const cleanName = this.redact(name, mark);
+    const input = this.redact(inputSchema, mark);
+    const output = this.redact(outputSchema, mark);
+    if (blocked) return { name: cleanName, [credentialEcho]: true };
+    return {
+      ...record(this.redact(metadata)),
+      name: cleanName,
+      inputSchema: input,
+      ...(output === undefined ? {} : { outputSchema: output }),
+    };
+  }
+
+  private pin(catalog: McpCatalog): void {
+    if (this.options.profile.legacyOutputValidator) return; // Datadog retains its SDK validation profile.
+    this.outputPins = new Map(
+      catalog.tools.map((tool) => [
+        tool.name,
+        tool.outputSchema ? mcpOutputValidator.getValidator(tool.outputSchema) : null,
+      ]),
+    );
+  }
+
+  async listCatalog(
+    timeoutMs: number,
+    partition: (tools: readonly unknown[]) => McpCatalog,
+  ): Promise<McpCatalog> {
+    const catalog = partition(await this.discover(timeoutMs));
+    this.pin(catalog);
+    return catalog;
+  }
 
   private async connect(timeoutMs: number): Promise<Client> {
     const transport = new StreamableHTTPClientTransport(this.options.requestUrl, {
@@ -415,7 +497,7 @@ export class McpSession {
     });
     const client = new Client(MCP_CLIENT_INFO, {
       capabilities: {},
-      jsonSchemaValidator: this.options.profile.outputValidator ?? mcpOutputValidator,
+      jsonSchemaValidator: this.options.profile.legacyOutputValidator ?? mcpOutputValidator,
     });
     client.onerror = () => {};
     try {
@@ -426,10 +508,11 @@ export class McpSession {
     }
     const version = client.getServerVersion();
     this.info = {
-      protocolVersion:
-        (transport as unknown as { protocolVersion?: string }).protocolVersion ?? null,
-      serverName: typeof version?.name === 'string' ? version.name.slice(0, 120) : null,
-      serverVersion: typeof version?.version === 'string' ? version.version.slice(0, 64) : null,
+      protocolVersion: transport.protocolVersion ? this.redact(transport.protocolVersion) : null,
+      serverName:
+        typeof version?.name === 'string' ? this.redact(version.name).slice(0, 120) : null,
+      serverVersion:
+        typeof version?.version === 'string' ? this.redact(version.version).slice(0, 64) : null,
     };
     return client;
   }
@@ -462,7 +545,15 @@ export class McpSession {
   }
 
   /** `initialize` (when needed) plus the paginated `tools/list`. */
-  async listTools(timeoutMs: number): Promise<unknown[]> {
+  async listTools(timeoutMs: number, allowed: readonly string[] = []): Promise<unknown[]> {
+    const tools = await this.discover(timeoutMs);
+    if (!this.options.profile.legacyOutputValidator) {
+      this.pin(partitionMcpCatalog(tools, { mode: 'custom', allowed, denied: [] }));
+    }
+    return tools;
+  }
+
+  private async discover(timeoutMs: number): Promise<unknown[]> {
     const run = async (): Promise<unknown[]> => {
       const client = await this.session(timeoutMs);
       const tools: unknown[] = [];
@@ -472,10 +563,13 @@ export class McpSession {
         page < Math.min(this.options.discoveryPages ?? MAX_LIST_PAGES, MAX_LIST_PAGES);
         page += 1
       ) {
-        const result = await client.listTools(cursor ? { cursor } : undefined, {
-          timeout: timeoutMs,
-        });
-        tools.push(...result.tools);
+        const params = cursor ? { cursor } : undefined;
+        const result = this.options.profile.legacyOutputValidator
+          ? await client.listTools(params, { timeout: timeoutMs })
+          : await client.request({ method: 'tools/list', params }, ListToolsResultSchema, {
+              timeout: timeoutMs,
+            });
+        tools.push(...result.tools.map((tool) => this.cleanTool(tool)));
         if (tools.length > MAX_TOOLS) throw new McpTransportError('output_limit');
         cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
         if (!cursor) return tools;
@@ -487,8 +581,12 @@ export class McpSession {
     } catch (err) {
       await this.reset();
       if (this.options.retryDiscovery === false || classifyMcpError(err) !== 'session_lost')
-        throw err;
-      return run();
+        throw new McpTransportError(classifyMcpError(err));
+      try {
+        return await run();
+      } catch (retryError) {
+        throw new McpTransportError(classifyMcpError(retryError));
+      }
     }
   }
 
@@ -522,10 +620,11 @@ export class McpSession {
     signal: AbortSignal,
   ): Promise<McpCallResult> {
     const profile = this.options.profile;
-    const token = this.options.token;
-    const redact = (value: string) => (token ? value.replaceAll(token, '[redacted]') : value);
-    const hint = (text: string) => redact(profile.permissionHint?.(redact(text)) ?? '');
-    const safeName = redact(name);
+    const validateOutput = this.outputPins.get(name);
+    if (!profile.legacyOutputValidator && validateOutput === undefined)
+      return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
+    const hint = (text: string) => this.redact(profile.permissionHint?.(this.redact(text)) ?? '');
+    const safeName = this.redact(name);
     const attempt = async (): Promise<unknown> => {
       const client = await this.session(bounds.timeoutMs);
       return callSignal.run(signal, () =>
@@ -555,19 +654,29 @@ export class McpSession {
       )
         await this.reset();
       if (category === 'tool_error')
-        return mcpToolError(profile, safeName, redact(errorText(err)), bounds.maxOutputBytes);
+        return mcpToolError(profile, safeName, this.redact(errorText(err)), bounds.maxOutputBytes);
       return mcpFailure(profile, safeName, category, hint(errorText(err)));
     }
-    const text = renderMcpContent(result);
+    const root = record(result);
+    if (validateOutput && (!root?.isError || root.structuredContent !== undefined)) {
+      if (root?.structuredContent === undefined || !validateOutput(root.structuredContent).valid)
+        return mcpToolError(
+          profile,
+          safeName,
+          'Structured content does not match the tool output schema.',
+          bounds.maxOutputBytes,
+        );
+    }
+    const text = renderMcpContent(this.redact(result));
     if (text === null) return mcpFailure(profile, safeName, 'invalid_shape');
     if (record(result)?.isError === true) {
       const category = profile.classifyRefusal?.(text) ?? 'tool_error';
       if (category !== 'tool_error') return mcpFailure(profile, safeName, category, hint(text));
       // The tool's own error text (e.g. a query syntax problem) helps the
       // model correct its call; it is bounded and labelled like any result.
-      return mcpToolError(profile, safeName, redact(text), bounds.maxOutputBytes);
+      return mcpToolError(profile, safeName, text, bounds.maxOutputBytes);
     }
-    const bounded = boundMcpOutput(redact(text), bounds.maxOutputBytes, profile.truncationMarker);
+    const bounded = boundMcpOutput(text, bounds.maxOutputBytes, profile.truncationMarker);
     return {
       status: 'completed',
       output: bounded.output,
