@@ -43,10 +43,18 @@ records and opens the reply with the bottom line.
   `coding-config.test.ts` "explore with a read-only store" (fails the same way on `main` in that container, which runs
   as root) and one flaky process-group test in `processes.test.ts` (passes on rerun). T3 `application` passes (85
   records) and T3 `tools` passes (22 records, images built from this branch).
-- Offline replay: one Sonnet run of the new text on the operator's replay catalogue v3 (31 cases, non-explore),
-  compared with an earlier run of the old text on catalogue v2. The comparison also differs in thread format, Slack
-  reads and one channel prompt, so a difference shows prompt and setup together. Pending.
-- Live: T5 pending.
+- Offline replay (operator's eval, Sonnet, non-explore, judge Gemini; offline quality measurement, not T5 evidence):
+  - Catalogue v3, 31 past threads, 28 scored: the old text passed 3 and was useful in 8 (run on catalogue v2, so prompt
+    and setup differ together); this text passed 6 and was useful in 15, mean usefulness 1.15 to 1.57.
+  - Catalogue v4, 30 new threads, 28 scored, two runs, the runs that hit 25 steps repeated with explore's 40 steps:
+    7 and 7 passes, 14 and 14 useful, 0 and 2 harmful. A variant with more incident and diff wording ("1b") passed 7
+    and 5, harmful 2 and 3; it confirmed a planned load test as a live stall where this text found the announcement.
+  - Run-to-run and judge variation are larger than the differences between prompt variants; the remaining harmful
+    answers come mostly from missing context and tools (the channel's identity, JavaScript-rendered status pages,
+    three tools per tool search), not from this text.
+- Live: T5 gateway suite with GitLab on the operator's test instance, images from `2933599` (this branch merged with
+  `main` `774db0a`), 2026-12-02: passed (`answer-continuity`, `gitlab-discovery`, and `coding-explore` with
+  `--switch-mode`; suite `c908289f`).
 
 ## Rollout
 
@@ -54,5 +62,5 @@ Merge after the replay comparison. Every channel's execution-policy hash changes
 
 ## Open items
 
-- [ ] Offline replay comparison.
-- [ ] T5 on the operator's test instance.
+- [x] Offline replay comparison.
+- [x] T5 on the operator's test instance.
