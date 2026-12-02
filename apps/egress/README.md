@@ -17,8 +17,6 @@ end to end; the proxy never parses the tunnel and never holds a credential.
 - `src/proxy.ts`: the CONNECT server (decision, resolution, private-address
   check for the web policy, connect/idle timeouts, per-source limits, an
   `open` and an end log line per tunnel, denial counters).
-- `src/forward.ts`: optional inbound TCP relays selected by `EGRESS_FORWARDS`.
-  Base Compose configures no relays and keeps the agent port private.
 - `src/index.ts`: entry point; `/healthz` and `/metrics` on the loopback
   status port for the Compose healthcheck.
 
@@ -41,7 +39,7 @@ the subnet policy above applies unchanged; any other value refuses startup.
 - The allowlist is the union of both lists, matched by exact host name (no
   wildcards, no subdomains), on port 443 only. A host on both lists counts
   as `build`. Startup refuses an entry that is not a host name (an IP
-  literal, a single label, a URL), an empty union and any `EGRESS_FORWARDS`.
+  literal, a single label, a URL) and an empty union.
   The subnet settings and the subnet policy's host lists are ignored.
 - An admitted host may resolve to a cluster-private address (a runtime host
   can be an in-cluster ingress). Loopback, link-local and cloud metadata
