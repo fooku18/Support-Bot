@@ -1232,9 +1232,13 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
       shared "another team owns the topic: routing is the reply" sentence,
       so a confirmed plan for another team's repository isn't contradicted.
-- [ ] **`main`, after B2 merges (separate PR):** the Slack adapter posts a
-      run's first status line even after its request message was deleted
-      (`/native-status` checks the root, not the request's message).
+- [x] **`main`, after B2 merges (separate PR #116):** the Slack adapter
+      posted a run's first status line even after its request message was
+      deleted (`/native-status` checked the root, not the request's
+      message). The agent now sends the request's message and author with
+      each status line, and the adapter checks them before every post of a
+      run's line, inside the run's serialized status step, so the cleanup at
+      the run's end waits for a check still in flight.
 - [ ] **Deployment:** check whether the store already has
       `native_agents.publications`. If not, run `upgrade` before B3 is
       enabled.
