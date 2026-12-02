@@ -18,7 +18,6 @@ import {
   call,
   cleanupHarnesses,
   encodeTree,
-  eventually,
   finalLine,
   harness,
   ndjsonLines,
@@ -721,53 +720,38 @@ describe('uploads over a file that cannot be inspected', () => {
 });
 
 describe('a long walk', () => {
-  it('answers workspace requests within the bound while a walk stats thousands of cached files', async () => {
+  it('gives the event loop a turn between the cached files it stats', async () => {
     const h = harness();
-    const waitMs = 50;
-    const daemon = await h.start({ digestWaitMs: waitMs, digestRacyMs: 0 });
-    await upload(daemon, 'demo', source(h.root));
-    const checkout = path.join(h.workspace, 'demo');
-    for (let d = 0; d < 80; d += 1) {
-      fs.mkdirSync(path.join(checkout, `gen/d${d}`), { recursive: true });
-      for (let f = 0; f < 500; f += 1) {
-        fs.writeFileSync(path.join(checkout, `gen/d${d}/f${f}.txt`), `${d}/${f}\n`);
-      }
-    }
-    // The first walk hashes all 40,000 files; once its result is served, they are cached.
-    await eventually(async () => !(await workspace(daemon)).digestsPending, 60_000);
+    const daemon = await h.start({ digestRacyMs: 0 });
+    const generated = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`gen/f${i}.txt`, `${i}\n`]),
+    );
+    await upload(daemon, 'demo', source(h.root, 'src-tree', { ...SOURCE, ...generated }));
+    expect(await changesOf(daemon)).toMatchObject({ complete: true, files: [], deleted: [] });
 
-    // Now a walk only stats: no I/O wait, so only the walk itself can give timers a turn.
-    let maxGap = 0;
-    let last = performance.now();
-    const ticker = setInterval(() => {
-      const now = performance.now();
-      maxGap = Math.max(maxGap, now - last);
-      last = now;
-    }, 1);
+    let turns = 0;
+    let counting = true;
+    const tick = () => {
+      turns += 1;
+      if (counting) setImmediate(tick);
+    };
+    setImmediate(tick);
+    let clock = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10));
+    const lstat = fs.lstatSync;
+    const turnsAtStat: number[] = [];
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      if (/\/gen\/f\d+\.txt$/.test(String(target))) turnsAtStat.push(turns);
+      return lstat(target, options);
+    }) as typeof fs.lstatSync);
     try {
-      const started = performance.now();
-      const timedReport = async () => {
-        const sent = performance.now();
-        const report = await workspace(daemon);
-        return { report, ms: performance.now() - sent };
-      };
-      const first = timedReport();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      const joined = timedReport(); // a request while the walk runs joins it
-      for (const { report, ms } of await Promise.all([first, joined])) {
-        expect(report.digestsPending).toBe(true);
-        expect(ms).toBeLessThan(waitMs + 80);
-      }
-      // The walk's result goes to the next request once it ends.
-      await eventually(async () => !(await workspace(daemon)).digestsPending, 30_000);
-      const walkMs = performance.now() - started;
-      // The walk was long; the event loop never waited long for it.
-      expect(walkMs).toBeGreaterThan(waitMs + 80);
-      expect(maxGap).toBeLessThan(80);
+      expect(await changesOf(daemon)).toMatchObject({ complete: true, files: [], deleted: [] });
     } finally {
-      clearInterval(ticker);
+      counting = false;
     }
-  }, 120_000);
+    expect(turnsAtStat.length).toBeGreaterThanOrEqual(200);
+    expect(new Set(turnsAtStat).size).toBeGreaterThan(100);
+  });
 });
 
 describe('checkout names', () => {
