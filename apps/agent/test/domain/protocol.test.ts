@@ -23,9 +23,8 @@ import {
 } from '../../src/contracts/protocol.js';
 
 /**
- * Golden vectors. The Slack adapter and simulated runner carry mirror copies
- * of these helpers (apps/slack/src/taskkey.ts, runner display ids); both
- * packages assert the same vectors so the derived identities cannot drift.
+ * Golden vectors. The Slack adapter carries a verbatim copy of these helpers
+ * (apps/slack/src/taskkey.ts), which protocol-contract.test.ts keeps identical.
  */
 const GOLDEN_KEYS: Array<{
   identity: { installationId: string; teamId: string; channelId: string; rootTs: string };

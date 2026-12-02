@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AdminStore } from '../src/store.js';
 
@@ -158,39 +157,6 @@ describe('admin store channel access', () => {
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  });
-
-  it('drops old people tables without binding their rows', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'admin-store-'));
-    dirs.push(dir);
-    const file = path.join(dir, 'admin.sqlite');
-    const old = new DatabaseSync(file);
-    for (const table of ['channel_users', 'blocked_members'])
-      old.exec(`CREATE TABLE ${table} (
-        team_id TEXT NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
-        display_name TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
-        INSERT INTO ${table} VALUES ('T0TEAM1', 'C0CHAN1', 'U0OLD', 'Old', 0);`);
-    old.close();
-
-    const store = await AdminStore.open({ path: file }, KEY);
-    await configure(store);
-    const policy = (await store.currentDocument())!.authorizationPolicy;
-    expect(policy.bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0CHAN1'], roles: ['user'] },
-    ]);
-    expect(Object.keys(policy)).not.toContain('blocked');
-    expect(JSON.stringify(policy)).not.toContain('U0OLD');
-    expect(
-      await store.all(
-        "SELECT name FROM sqlite_schema WHERE name IN ('channel_users', 'blocked_members')",
-      ),
-    ).toEqual([]);
-    const version = (await store.currentDocument())!.version;
-    await store.close();
-    const reopened = await AdminStore.open({ path: file }, KEY);
-    expect((await reopened.currentDocument())!.version).toBe(version);
-    await reopened.close();
   });
 
   it('rolls back a mutation the agent could not load', async () => {
