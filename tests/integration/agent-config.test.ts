@@ -141,8 +141,11 @@ describe.each([
     mkdirSync(markerDir, { recursive: true });
     const marker = path.join(markerDir, 'support-agent.json');
     try {
-      writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), activeRuns: 0 }));
-      const result = guardCommand('cd nested && docker restart support-agent-runner-1');
+      writeFileSync(
+        marker,
+        JSON.stringify({ at: new Date().toISOString(), activeRuns: 0, runtime: 'native-answer' }),
+      );
+      const result = guardCommand('cd nested && docker restart support-agent-native-answer-1');
       expect(result.status, result.stderr).toBe(0);
     } finally {
       rmSync(marker);
@@ -153,12 +156,18 @@ describe.each([
     const markerDir = path.join(repo, 'artifacts/deploy-drain');
     mkdirSync(markerDir, { recursive: true });
     const marker = path.join(markerDir, 'support-agent.json');
+    const legacy = path.join(markerDir, 'legacy-receipt.json');
     const old = { at: new Date().toISOString(), activeRuns: 0 };
-    writeFileSync(marker, JSON.stringify(old));
-    expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(2);
-    writeFileSync(path.join(markerDir, 'legacy-receipt.json'), JSON.stringify(old));
-    writeFileSync(marker, JSON.stringify({ ...old, runtime: 'native-answer' }));
-    expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(0);
-    expect(guardCommand('docker compose stop native-postgres').status).toBe(0);
+    try {
+      writeFileSync(marker, JSON.stringify(old));
+      expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(2);
+      writeFileSync(legacy, JSON.stringify(old));
+      writeFileSync(marker, JSON.stringify({ ...old, runtime: 'native-answer' }));
+      expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(0);
+      expect(guardCommand('docker compose stop native-postgres').status).toBe(0);
+    } finally {
+      rmSync(marker, { force: true });
+      rmSync(legacy, { force: true });
+    }
   });
 });
