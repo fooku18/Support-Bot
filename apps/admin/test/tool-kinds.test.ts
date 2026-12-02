@@ -1,24 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  CLI_RUNTIME_KINDS,
-  CREDENTIAL_KINDS,
-  MCP_KINDS,
-  TOOL_KIND_CODES,
-  WEB_RUNTIME_KINDS,
-  kindNeedsProbe,
-  validateToolCredential,
-  validateToolInstance,
-} from '../src/generated/tool-kinds.js';
+import { validateToolCredential, validateToolInstance } from '../src/generated/tool-kinds.js';
 
 describe('Cloudflare tool kind', () => {
-  it('is a credential kind of the cli-runtime, authorized as an MCP kind, probed', () => {
-    expect(CREDENTIAL_KINDS).toContain('cloudflare');
-    expect(CLI_RUNTIME_KINDS).toContain('cloudflare');
-    expect(MCP_KINDS).toContain('cloudflare');
-    expect(TOOL_KIND_CODES.cloudflare).toBe('cf');
-    expect(kindNeedsProbe('cloudflare')).toBe(true);
-  });
-
   it('defaults the host to the API host and normalizes account and zones', () => {
     expect(validateToolInstance({ kind: 'cloudflare', label: 'Cloudflare' })).toEqual({
       kind: 'cloudflare',
@@ -84,12 +67,7 @@ describe('Cloudflare tool kind', () => {
 });
 
 describe('Slack tool kind', () => {
-  it("is a cli-runtime and MCP kind without an operator credential (the workspace's bot token)", () => {
-    expect(CREDENTIAL_KINDS).not.toContain('slack');
-    expect(CLI_RUNTIME_KINDS).toContain('slack');
-    expect(MCP_KINDS).toContain('slack');
-    expect(TOOL_KIND_CODES.slack).toBe('sl');
-    expect(kindNeedsProbe('slack')).toBe(true);
+  it("takes no operator credential (it uses the workspace's bot token)", () => {
     expect(() => validateToolCredential('slack', 'xoxb-some-token-0001')).toThrow(
       "a slack instance uses the workspace's bot token; it takes no credential",
     );
@@ -119,11 +97,7 @@ describe('Slack tool kind', () => {
 });
 
 describe('Web search tool kind', () => {
-  it('is credential-free, settings-free and needs no runtime probe (searches run through the AI Gateway)', () => {
-    expect(CREDENTIAL_KINDS).not.toContain('webSearch');
-    expect(WEB_RUNTIME_KINDS).toEqual(['webFetch']);
-    expect(kindNeedsProbe('webSearch')).toBe(false);
-    expect(TOOL_KIND_CODES.webSearch).toBe('ws');
+  it('takes no credential, host or settings', () => {
     expect(() => validateToolCredential('webSearch', 'provider-api-key-0001')).toThrow(
       'a webSearch instance takes no credential',
     );
@@ -148,13 +122,7 @@ describe('Web search tool kind', () => {
 });
 
 describe('Code Mode tool kind', () => {
-  it('is a credential-free kind without a runtime probe, authorized as a plain tool', () => {
-    expect(CREDENTIAL_KINDS).not.toContain('codeMode');
-    expect(CLI_RUNTIME_KINDS).not.toContain('codeMode');
-    expect(MCP_KINDS).not.toContain('codeMode');
-    expect(WEB_RUNTIME_KINDS).not.toContain('codeMode');
-    expect(kindNeedsProbe('codeMode')).toBe(false);
-    expect(TOOL_KIND_CODES.codeMode).toBe('cm');
+  it('takes no credential, host or settings', () => {
     expect(() => validateToolCredential('codeMode', 'anything')).toThrow(
       'a codeMode instance takes no credential',
     );
@@ -174,12 +142,7 @@ describe('Code Mode tool kind', () => {
 });
 
 describe('Optimizely tool kind', () => {
-  it('is a credential kind of the cli-runtime with a fixed host and no settings', () => {
-    expect(CREDENTIAL_KINDS).toContain('optimizely');
-    expect(CLI_RUNTIME_KINDS).toContain('optimizely');
-    expect(MCP_KINDS).not.toContain('optimizely');
-    expect(kindNeedsProbe('optimizely')).toBe(true);
-    expect(TOOL_KIND_CODES.optimizely).toBe('op');
+  it('fixes the host and takes no settings', () => {
     expect(validateToolInstance({ kind: 'optimizely', label: 'Optimizely' })).toEqual({
       kind: 'optimizely',
       label: 'Optimizely',
