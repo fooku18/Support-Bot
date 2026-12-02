@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 in progress)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 in review)
 
 ## Summary
 
@@ -1172,6 +1172,35 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   T3); the old script fails it, and the unit fakes now refuse annotations
   on a Docker manifest list like the runner's buildx. Acceptance: a green
   `promote` on `main` after the merge.
+- **PR B2, deterministic (head `23cfd9c`):** T0–T2 (local and CI); T3
+  `application` 82, `settings` 2, `backup` 18, `telemetry` 8, `tools` 16
+  and the new `sandbox` 16 records (images built from `23cfd9c`);
+  `runtime-image.sh`; the sandbox image contract test 26/26 under runc
+  locally and 26/26 under runc and gVisor in the publish workflow (run
+  46856760591, attempt 2; attempt 1 failed the delayed-page video check
+  once under runc, a slow-runner timing issue carried into B3), which
+  published both images with the same revision label.
+- **PR B2, pre-merge staging check (`23cfd9c`):** pass. Both images carry
+  the revision; egress sandbox mode admits every allowlist category and
+  refuses the rest (one allowlist probe timed out once about 9 s after the
+  spike proxy became Ready and passed on repeat, attributed to the fresh
+  pod's network rules); `admin-cli sandbox-check --develop` passes base
+  steps 1–7 (incl. 6a: resume 22.7 s, `networkStateReset` true,
+  `dockerStateReset` false) and develop steps d1–d11 (d7 a 3 s video, d11
+  a 330 s command), Ready 143 s (mostly a new node), no
+  `workspace-unsafe`; the whole run took 9 min 42 s; pod and claim gone
+  afterwards. The daemon reports protocol 2, so both images move together.
+- **PR B2, live (Compose test instance, images of `23cfd9c`):**
+  - T4 stub suite: all scenarios pass except `cancel` (shared with
+    `main`). `message-lifecycle` was an intermittent race on `main` as
+    well (a run's first status line posted after its request was
+    deleted); the runner now waits for the status line before deleting.
+  - T5: `answer-continuity`, `coding-explore`, `coding-sandbox` (plan,
+    `Confirm plan` thread reply, a sandbox change and command),
+    `gitlab-discovery` and `web-search` pass; `service-tools` and
+    `web-fetch` fail as on `main`.
+- **PR B2, review:** seven rounds (Astra; rounds 5–7 deltas approved by
+  Jakob and the orchestrator); round 7 approved `23cfd9c`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1196,6 +1225,16 @@ through T5 and after merge, by switching them on in a test channel.
 
 ## Open items
 
+- [ ] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
+      load (`-ss <loadMs>`); on a slow machine the recording's own
+      timeline can be shorter and the cut empty (`video-failed`). Take the
+      last `seconds` of the recording (`-sseof`) instead.
+- [ ] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
+      shared "another team owns the topic: routing is the reply" sentence,
+      so a confirmed plan for another team's repository isn't contradicted.
+- [ ] **`main`, after B2 merges (separate PR):** the Slack adapter posts a
+      run's first status line even after its request message was deleted
+      (`/native-status` checks the root, not the request's message).
 - [ ] **Deployment:** check whether the store already has
       `native_agents.publications`. If not, run `upgrade` before B3 is
       enabled.
