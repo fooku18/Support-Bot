@@ -318,9 +318,12 @@ The tools, all bound to the task's sandbox:
 - **Timeouts:** `exec` is capped by `SANDBOX_COMMAND_TIMEOUT_MS`. `verify`
   runs start-then-poll, bounded by the remaining run budget instead: a
   repository's full check can take longer (decision 67).
-- **Compose override:** `compose_up` writes
-  `docker-compose.support-agent.yml` next to the repo's compose file. The
-  file is ignored and never mirrored. It:
+- **Compose override:** `compose_up` generates an override and has the
+  sandbox daemon store it outside the checkout
+  (`/workspace/.sandbox/compose-overrides/<project>.yml`, B2-R4-01), then
+  passes it with `-f` after the repo's compose files. It never enters the
+  checkout, so nothing is ignored, mirrored or ever written over a file
+  there. It:
   - sets `network_mode: host` and `build.network: host`;
   - maps the other services' names to `127.0.0.1` with `extra_hosts`, so
     URLs like `redis:6379` keep working;
@@ -328,9 +331,12 @@ The tools, all bound to the task's sandbox:
   - passes the proxy settings as build arguments and as the services'
     environment.
 
-  The model sees the generated file in the tool result; it is rewritten on
-  every `compose_up`, so a change belongs in the repository's own compose
-  files or environment. Decisions (B2-2):
+  The model sees the generated YAML, its path and the command in the tool
+  result. It can't edit the stored file, which is stored again on every
+  `compose_up` and `compose_down`. A change belongs in the repository's own
+  compose files or environment, or in a file of the model's own that it adds
+  with another `-f` after the override and runs the shown command with
+  `exec`. Decisions (B2-2):
   - `!reset` of `networks`, `ports`, `links`, `external_links` and
     `mac_address`; `NO_PROXY` gets the service names appended (and
     `localhost`, `127.0.0.1`); `NODE_USE_ENV_PROXY=1`,
@@ -345,9 +351,16 @@ The tools, all bound to the task's sandbox:
     of dev servers the run waited for with `wait_for_port`, both within the
     run. What the generator can't analyse (`include`, `extends` it can't
     resolve, ranges) is reported as `unanalysed`.
-  - The ignore entry `/<override path>` goes into the checkout's
-    `.git/info/exclude` through a daemon command the agent runs before it
-    writes the file through the file API; the model never touches `.git`.
+  - The daemon stores the override (`PUT /v1/compose-overrides/<id>`,
+    additive in protocol 2): atomically, in a directory it owns (root, 0755,
+    files 0644, no link followed), readable but not writable by uid 1000;
+    it keeps the 32 stored last. The id is the Compose project name, one per
+    checkout: `compose_down` stores it again from the same files and runs
+    with the same path as `compose_up`. Compose's project directory stays
+    the first compose file's directory, and the override has no relative
+    path (decision of 2026-12-02, B2-R4-01: it replaces the checkout file,
+    its `.git/info/exclude` entry and the guarded placement of R2-05/R3-03,
+    which a process in the sandbox could still race).
   - `-f` turns Compose's automatic override file off, so the repo's own
     `compose.override.y(a)ml` is passed explicitly; the project name is per
     checkout (`<slug>-<hash8>`).

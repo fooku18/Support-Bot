@@ -618,6 +618,12 @@ async function client() {
     assert.match(resultOf('PLAN', 16).text, new RegExp(T3_IMAGE.replace('/', '\\/')));
     const up = resultOf('PLAN', 17).text;
     assert.match(up, /docker compose up \(project \S+\) succeeded/, up);
+    // Stored by the daemon outside the checkout (B2-R4-01), and shown to the model.
+    assert.match(
+      up,
+      /Override \/workspace\/\.sandbox\/compose-overrides\/\S+\.yml \(generated;/,
+      up,
+    );
     assert.match(resultOf('PLAN', 18).text, /Port 3300 is open/);
     assert.match(resultOf('PLAN', 19).text, new RegExp(`GOT web saw .*${STACK_FACT}`));
     assert.match(resultOf('PLAN', 20).text, /docker compose down \(project \S+\) succeeded/);

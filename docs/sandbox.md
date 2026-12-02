@@ -152,9 +152,14 @@ revision, or the image's revision label). The checks:
    `git@` URL; an unprovided SSH URL fails within seconds;
    9a. `sandbox-check --develop`'s own parts, offline: its image script
    (`docker import` of the sandbox's `node`, `git` and `sh`), its fixture stack
-   through the generated override (each port the report names, `web` reaching
-   `api` by service name, `web` resolving inside `api`) and that bundle cloned
-   inside its image;
+   through the generated override stored by `PUT /v1/compose-overrides/<id>`
+   (each port the report names, `web` reaching `api` by service name, `web`
+   resolving inside `api`, every service on the host network; a command's
+   `docker-compose.support-agent.yml` in the checkout neither changed nor
+   merged) and that bundle cloned inside its image;
+   9b. the Compose override directory: root 0755, each override root 0644 and
+   readable by commands; a command (uid 1000) can't plant a link or file
+   there, nor change, remove or replace an override;
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
@@ -413,7 +418,7 @@ a later confirmation doesn't start it over either. The user starts a new
 thread. The readers of `checkouts.json` and `git-deps.json` throw rather
 than answer an empty list, and a missing `sandbox-session.json` read in
 between gets the answer of an unreadable one (the run's reset used up, no
-notice delivered, no override recorded). Not detectable: every local file of
+notice delivered). Not detectable: every local file of
 a workspace lost while its claim survives holding a git dependency but no
 checkout, since the daemon reports checkouts but not dependencies; the
 provider reaps a claim without a lease record at its next start.
@@ -461,26 +466,29 @@ sandbox on its volume.
 **Compose override.** `compose_up` reads the compose file (default: the
 directory's `compose.yaml`, `compose.yml`, `docker-compose.yaml` or
 `docker-compose.yml`, plus the repository's own override file, which `-f`
-would otherwise skip) from the working copy and writes
-`docker-compose.support-agent.yml` next to it, rewritten on every call. It
-never overwrites a file of the repository or the user: a path git tracks in
-the sandbox's checkout (an exclude entry can't hide that, and the next sync
-would mirror the generated YAML over it), or any existing entry that isn't
-an override it wrote itself (its generated header plus its record in
-`workspaces/<id>/sandbox-session.json`), refuses the call with what to do
-before anything is written or started. The write itself never replaces
-what came or changed after that check: with nothing there it is created
-create-only (the daemon links it into place, so a file a background process
-created meanwhile is `exists`), and a generated file is replaced only while
-its `mtimeMs` is still the one read with its header (`expectedMtimeMs`,
-else `stale`). Either refusal keeps the file's bytes, starts no stack and
-takes back the record of a path compose_up hadn't written before. Only
-after the placement, and under the workspace's file lock so that no sync
-runs in between, the agent adds `/<path>` to the checkout's
-`.git/info/exclude` through the daemon (an idempotent append), so the file
-is ignored by git, never mirrored and never published; a refused placement
-adds no entry, so a file that appeared stays visible to git and the mirror.
-The model never touches `.git`. The override sets host networking, maps the
+would otherwise skip) from the working copy, generates the override and has
+the daemon store it outside every checkout (`PUT
+/v1/compose-overrides/<project>`, [the daemon's
+README](../apps/sandbox/README.md)): `/workspace/.sandbox/compose-overrides/<project>.yml`,
+in a directory only the daemon can change and commands can read. It runs
+`docker compose -p <project> -f <the repository's files> -f <that path> …`
+in the first compose file's directory, which stays Compose's project
+directory, so the repository's relative paths (build contexts, `env_file`,
+volumes, `.env`) resolve as before; the override has no relative path.
+Nothing is written into the checkout and nothing is added to git's ignore
+files, so no file in the checkout, the repository's or one a command makes
+at any moment (`docker-compose.support-agent.yml` included), is ever
+changed, lost or used as the override. The id is the Compose project name
+(`<slug>-<hash8>`), one per checkout: each `compose_up` stores it again
+(replaced atomically), and `compose_down` stores it again from the same
+files and runs `down` with the same path, so it uses the override of the
+matching `compose_up` (the same YAML for the same files and profiles, and
+one that still matches the repository's files if they changed since). The
+daemon keeps the 32 stored last. The result shows the YAML, its path and
+the command; the model can't edit the stored file. A change belongs in the
+repository's compose files or environment, or in a file of the model's own
+(for example in `$TMPDIR`) that it adds with another `-f` after the override
+when it runs the shown command itself with `exec`. The override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and
 `NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
 and resets `networks`, `ports`, `links`, `external_links` and `mac_address`
@@ -607,8 +615,9 @@ own `node`, `git` and `sh` (`docker import`), so nothing is pulled.
 - d3. **image**: the check's container image, `sandbox-check/develop:<workspace16>`;
   `docker run` of its `node` and `git`.
 - d4. **compose-up**: the generated override (host networking, `extra_hosts`,
-  the proxy variables) written next to the compose file and excluded from
-  git, `docker compose … up -d --build --remove-orphans`, a wait for each port
+  the proxy variables) stored by the daemon outside the checkout
+  (`PUT /v1/compose-overrides/<project>`; the step reports its path),
+  `docker compose … -f <that path> up -d --build --remove-orphans`, a wait for each port
   the override's report names, and the page of `web`, which answers only
   after it reached `api` by its service name with the run's marker.
 - d5. **compose-screenshot**: a screenshot of that page; its copy in the media
@@ -715,7 +724,7 @@ through the daemon's URL rewrite); a Docker CLI in front of the fake engine
 runs the imported image's containers and the Compose services as host
 processes, with their `extra_hosts` and the CLI's proxy variables. The image
 contract test (check 9a) runs the image script, the fixture stack through the
-override with real Docker and Compose, and a clone in that image. Each step
+stored override with real Docker and Compose, and a clone in that image. Each step
 also has a failing variant (an ignored file that comes back, a failed
 integrity, a service name without `extra_hosts`, an unreachable cluster
 service, a video above the bound, a container without the proxy, a clone
