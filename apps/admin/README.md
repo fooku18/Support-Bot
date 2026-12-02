@@ -6,6 +6,14 @@ replies, channel commands and memory, accounts, API tokens and audit history.
 Gateway cost accounting remains available at `/costs`, `/api/costs`, `/costs.csv`
 and the internal `/internal/costs` ingestion endpoint.
 
+Login is required by default. To allow anyone who can reach the HTTPS admin
+ingress to view and edit operational settings, set `ADMIN_UI_LOGIN_REQUIRED=false`
+on the admin service and redeploy. This includes changing Slack installations,
+trusted senders, channel tool assignments and channel settings. Guest edits are attributed to
+`ui:anonymous`, not to an individual. Accounts, API tokens and tool connections still require a
+local admin login at `/login`; API and internal service credentials are unchanged.
+Remove the override and redeploy to reject guest browser sessions immediately.
+
 Agent management and monitoring belong to Mastra Studio. Set the optional
 `ADMIN_STUDIO_URL` to its public HTTPS origin to show a **Mastra Studio** link to
 signed-in administrators. The value must have no credentials, path, query or

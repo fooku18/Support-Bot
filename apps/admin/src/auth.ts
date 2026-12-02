@@ -12,6 +12,7 @@ export const SESSION_TTL_MS = 12 * 3_600_000;
 export const LOGIN_LOCK_WINDOW_MS = 15 * 60_000;
 export const LOGIN_LOCK_FAILURES = 5;
 export const SESSION_COOKIE = 'support_agent_admin_session';
+export const VISITOR_COOKIE = '__Host-support_agent_visitor';
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const SCRYPT = { N: 16_384, r: 8, p: 1, keylen: 64 };
 const ADMIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -119,6 +120,25 @@ export class Sessions {
 
   private sign(value: string): string {
     return createHmac('sha256', this.key).update(value).digest('base64url');
+  }
+
+  private visitorSession(id: string) {
+    return { id, admin: null, csrf: this.sign(`csrf:${id}`) };
+  }
+
+  createVisitor() {
+    const id = `visitor:${Date.now() + SESSION_TTL_MS}:${randomBytes(24).toString('base64url')}`;
+    return {
+      cookie: `${id}.${this.sign(id)}`,
+      session: this.visitorSession(id),
+    };
+  }
+
+  resolveVisitor(cookie: string | undefined) {
+    const match = /^(visitor:(\d+):[\w-]{32})\.([\w-]{43})$/.exec(cookie ?? '');
+    if (!match || Number(match[2]) <= Date.now() || !safeEqual(match[3]!, this.sign(match[1]!)))
+      return null;
+    return this.visitorSession(match[1]!);
   }
 
   /** Creates a session and returns the cookie value. */

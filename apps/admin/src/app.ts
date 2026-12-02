@@ -29,6 +29,7 @@ import {
   tokenHash,
   validAdminName,
   verifyPassword,
+  VISITOR_COOKIE,
 } from './auth.js';
 import { CompileError, toolReadiness, type TrustedBotSender } from './compile.js';
 import {
@@ -68,7 +69,7 @@ import {
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
-import { LiveFeed } from './live.js';
+import { LiveFeed, type LiveSession } from './live.js';
 import {
   adminsPage,
   auditPage,
@@ -127,7 +128,7 @@ export interface AppDeps {
 export interface AdminApp {
   (req: IncomingMessage, res: ServerResponse): void;
   /** Resolves a cookie header to its live session (the `/live` upgrade). */
-  resolveSession(cookieHeader: string | undefined): Promise<{ id: string; adminId: number } | null>;
+  resolveSession(cookieHeader: string | undefined): Promise<LiveSession | null>;
 }
 
 class HttpError extends Error {
@@ -147,7 +148,8 @@ interface Request {
   body: Record<string, unknown>;
 }
 
-type Session = { id: string; admin: AdminUser; csrf: string };
+type Session = { id: string; admin: AdminUser | null; csrf: string };
+const actorName = (session: Session) => session.admin?.name ?? 'ui:anonymous';
 
 export function createApp(deps: AppDeps): AdminApp {
   const { config, store, slack } = deps;
@@ -165,6 +167,13 @@ export function createApp(deps: AppDeps): AdminApp {
   const log = deps.log ?? ((line: string) => console.log(line));
   const directory = deps.directory ?? new SlackDirectory(slack);
   const sessions = new Sessions(store, config.sessionKey);
+  const resolveSession = async (header: string | undefined): Promise<Session | null> => {
+    const jar = cookies(header);
+    return (
+      (await sessions.resolve(jar[SESSION_COOKIE])) ??
+      (config.uiLoginRequired === false ? sessions.resolveVisitor(jar[VISITOR_COOKIE]) : null)
+    );
+  };
   // Post/redirect/get notices, per session and in memory only.
   const notices = new Map<string, PageContext['notice']>();
   const redirectUri = `${config.publicUrl}/slack/oauth/callback`;
@@ -201,7 +210,8 @@ export function createApp(deps: AppDeps): AdminApp {
     const notice = notices.get(session.id);
     notices.delete(session.id);
     return {
-      adminName: session.admin.name,
+      adminName: session.admin?.name ?? 'Guest',
+      visitor: session.admin === null,
       csrf: session.csrf,
       studioUrl: config.studioUrl,
       notice,
@@ -209,6 +219,7 @@ export function createApp(deps: AppDeps): AdminApp {
     };
   };
   const flash = (session: Session, kind: 'ok' | 'err', text: string): void => {
+    if (notices.size >= 1024) notices.delete(notices.keys().next().value!);
     notices.set(session.id, { kind, text });
   };
 
@@ -504,7 +515,7 @@ export function createApp(deps: AppDeps): AdminApp {
       }
       if (!BOT_ID.test(identity.botId)) throw new SlackApiError('auth.test', 'no_bot_id');
       installation = await store.saveInstallation(
-        session?.admin.name ?? `slack:${exchanged.installerUserId || 'unknown'}`,
+        session === null ? `slack:${exchanged.installerUserId || 'unknown'}` : actorName(session),
         {
           teamId: exchanged.teamId,
           teamName: exchanged.teamName,
@@ -1136,7 +1147,7 @@ export function createApp(deps: AppDeps): AdminApp {
   };
 
   const ui = async (req: Request, res: ServerResponse, session: Session): Promise<void> => {
-    const actor = session.admin.name;
+    const actor = actorName(session);
     if (req.method === 'POST' && !safeEqual(String(req.body.csrf ?? ''), session.csrf)) {
       throw new HttpError(403, 'invalid form token; reload the page');
     }
@@ -1273,6 +1284,8 @@ export function createApp(deps: AppDeps): AdminApp {
           });
           return;
         }
+        if (req.method === 'POST' && session.admin === null)
+          throw new HttpError(401, 'sign in to manage tool connections');
         if (req.method === 'POST' && parts.length === 3) {
           await toolForm(toolsPath, async () => {
             const kind = String(req.body.kind ?? '');
@@ -1427,65 +1440,72 @@ export function createApp(deps: AppDeps): AdminApp {
         }
       }
     }
-    if (req.method === 'GET' && req.path === '/admins') {
-      htmlPage(
-        res,
-        adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id),
-      );
-      return;
-    }
-    if (req.method === 'POST' && req.path === '/admins') {
-      const name = String(req.body.name ?? '').trim();
-      if (!validAdminName(name)) throw new HttpError(400, 'invalid admin name');
-      const password = String(req.body.password ?? '');
-      if (password.length < MIN_PASSWORD_LENGTH) {
-        back('/admins', 'err', `Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`);
+    if (/^\/(?:admins|tokens)(?:\/|$)/.test(req.path)) {
+      if (session.admin === null) {
+        if (req.method !== 'GET') throw new HttpError(401, 'sign in first');
+        redirect(res, '/login');
         return;
       }
-      await store.createAdmin(actor, name, await hashPassword(password));
-      back('/admins', 'ok', `Admin ${name} created.`);
-      return;
-    }
-    if (req.method === 'POST' && req.path === '/admins/password') {
-      const password = String(req.body.password ?? '');
-      if (!(await verifyPassword(String(req.body.current ?? ''), session.admin.passwordHash))) {
-        back('/admins', 'err', 'The current password is wrong.');
+      if (req.method === 'GET' && req.path === '/admins') {
+        htmlPage(
+          res,
+          adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id),
+        );
         return;
       }
-      if (password.length < MIN_PASSWORD_LENGTH) {
-        back('/admins', 'err', `Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`);
+      if (req.method === 'POST' && req.path === '/admins') {
+        const name = String(req.body.name ?? '').trim();
+        if (!validAdminName(name)) throw new HttpError(400, 'invalid admin name');
+        const password = String(req.body.password ?? '');
+        if (password.length < MIN_PASSWORD_LENGTH) {
+          back('/admins', 'err', `Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`);
+          return;
+        }
+        await store.createAdmin(actor, name, await hashPassword(password));
+        back('/admins', 'ok', `Admin ${name} created.`);
         return;
       }
-      await store.setAdminPassword(actor, session.admin.name, await hashPassword(password));
-      redirect(res, '/login', { 'set-cookie': clearCookie() });
-      return;
-    }
-    const adminId = /^\/admins\/(\d+)$/.exec(req.path);
-    if (req.method === 'POST' && adminId !== null) {
-      const id = Number(adminId[1]);
-      if (id === session.admin.id) throw new HttpError(400, 'you cannot disable yourself');
-      await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
-      back('/admins', 'ok', 'Admin updated.');
-      return;
-    }
-    if (req.method === 'GET' && req.path === '/tokens') {
-      htmlPage(res, tokensPage(await pageContext(session), await store.listApiTokens(), null));
-      return;
-    }
-    if (req.method === 'POST' && req.path === '/tokens') {
-      const name = String(req.body.name ?? '').trim();
-      if (!validAdminName(name)) throw new HttpError(400, 'invalid token name');
-      const token = newApiToken();
-      await store.createApiToken(actor, name, tokenHash(token));
-      // Shown once in the response body; never redirected through a URL.
-      htmlPage(res, tokensPage(await pageContext(session), await store.listApiTokens(), token));
-      return;
-    }
-    const tokenId = /^\/tokens\/(\d+)\/delete$/.exec(req.path);
-    if (req.method === 'POST' && tokenId !== null) {
-      await store.deleteApiToken(actor, Number(tokenId[1]));
-      back('/tokens', 'ok', 'Token deleted.');
-      return;
+      if (req.method === 'POST' && req.path === '/admins/password') {
+        const password = String(req.body.password ?? '');
+        if (!(await verifyPassword(String(req.body.current ?? ''), session.admin.passwordHash))) {
+          back('/admins', 'err', 'The current password is wrong.');
+          return;
+        }
+        if (password.length < MIN_PASSWORD_LENGTH) {
+          back('/admins', 'err', `Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`);
+          return;
+        }
+        await store.setAdminPassword(actor, session.admin.name, await hashPassword(password));
+        redirect(res, '/login', { 'set-cookie': clearCookie() });
+        return;
+      }
+      const adminId = /^\/admins\/(\d+)$/.exec(req.path);
+      if (req.method === 'POST' && adminId !== null) {
+        const id = Number(adminId[1]);
+        if (id === session.admin.id) throw new HttpError(400, 'you cannot disable yourself');
+        await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
+        back('/admins', 'ok', 'Admin updated.');
+        return;
+      }
+      if (req.method === 'GET' && req.path === '/tokens') {
+        htmlPage(res, tokensPage(await pageContext(session), await store.listApiTokens(), null));
+        return;
+      }
+      if (req.method === 'POST' && req.path === '/tokens') {
+        const name = String(req.body.name ?? '').trim();
+        if (!validAdminName(name)) throw new HttpError(400, 'invalid token name');
+        const token = newApiToken();
+        await store.createApiToken(actor, name, tokenHash(token));
+        // Shown once in the response body; never redirected through a URL.
+        htmlPage(res, tokensPage(await pageContext(session), await store.listApiTokens(), token));
+        return;
+      }
+      const tokenId = /^\/tokens\/(\d+)\/delete$/.exec(req.path);
+      if (req.method === 'POST' && tokenId !== null) {
+        await store.deleteApiToken(actor, Number(tokenId[1]));
+        back('/tokens', 'ok', 'Token deleted.');
+        return;
+      }
     }
     if (req.method === 'GET' && req.path === '/costs') {
       const live = liveRegion(['costs']);
@@ -1558,7 +1578,11 @@ export function createApp(deps: AppDeps): AdminApp {
       });
       return;
     }
-    const session = await sessions.resolve(cookies(req.headers.cookie)[SESSION_COOKIE]);
+    if (req.path.startsWith('/api/') && req.path !== '/api/costs') {
+      await api(req, res);
+      return;
+    }
+    let session = await resolveSession(req.headers.cookie);
     if (req.path === '/api/costs' || req.path === '/costs.csv') {
       // Read-only: the page's CSV link uses the
       // session, automation (the live harness) an API token.
@@ -1566,12 +1590,10 @@ export function createApp(deps: AppDeps): AdminApp {
       const token = auth.startsWith('Bearer ')
         ? await store.apiTokenByHash(tokenHash(auth.slice(7)))
         : null;
-      if (token === null && session === null) throw new HttpError(401, 'unauthorized');
+      const sessionAllowed =
+        session !== null && (req.path === '/costs.csv' || session.admin !== null);
+      if (token === null && !sessionAllowed) throw new HttpError(401, 'unauthorized');
       await costsData(req, res);
-      return;
-    }
-    if (req.path.startsWith('/api/')) {
-      await api(req, res);
       return;
     }
     if (req.path === '/slack/oauth/callback' && req.method === 'GET') {
@@ -1606,10 +1628,15 @@ export function createApp(deps: AppDeps): AdminApp {
         const cookie = await sessions.create(result.admin);
         if (cookie === null) throw new HttpError(401, 'Sign in again.');
         redirect(res, '/', {
-          'set-cookie': `${SESSION_COOKIE}=${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`,
+          'set-cookie': browserCookie(SESSION_COOKIE, cookie),
         });
         return;
       }
+    }
+    if (session === null && config.uiLoginRequired === false && req.method === 'GET') {
+      const visitor = sessions.createVisitor();
+      res.setHeader('set-cookie', browserCookie(VISITOR_COOKIE, visitor.cookie));
+      session = visitor.session;
     }
     if (session === null) {
       if (req.method === 'GET') {
@@ -1619,6 +1646,7 @@ export function createApp(deps: AppDeps): AdminApp {
       throw new HttpError(401, 'sign in first');
     }
     if (req.path === '/logout' && req.method === 'POST') {
+      if (!session.admin) throw new HttpError(401, 'sign in first');
       if (!safeEqual(String(req.body.csrf ?? ''), session.csrf))
         throw new HttpError(403, 'invalid form token');
       await sessions.destroy(session.id);
@@ -1688,14 +1716,18 @@ export function createApp(deps: AppDeps): AdminApp {
   };
   return Object.assign(handler, {
     resolveSession: async (cookieHeader: string | undefined) => {
-      const session = await sessions.resolve(cookies(cookieHeader)[SESSION_COOKIE]);
-      return session === null ? null : { id: session.id, adminId: session.admin.id };
+      const session = await resolveSession(cookieHeader);
+      return session === null ? null : { id: session.id, adminId: session.admin?.id ?? null };
     },
   });
 }
 
 function clearCookie(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  return browserCookie(SESSION_COOKIE, '', 0);
+}
+
+function browserCookie(name: string, value: string, maxAge = SESSION_TTL_MS / 1000): string {
+  return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 function cookies(header: string | undefined): Record<string, string> {
