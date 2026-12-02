@@ -962,6 +962,7 @@ it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s ass
       contextTokens: 200_000,
       outputTokens: 64,
       maxSteps: 3,
+      timeoutMs: 600000,
       coding: t.binding(),
     });
     const direct = Object.keys(await runtime.mastra.getAgentById('coding').listTools());
