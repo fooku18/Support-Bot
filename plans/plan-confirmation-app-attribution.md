@@ -1,0 +1,79 @@
+# Plan confirmation with an app's attribution
+
+Status: Human review
+
+## Summary
+
+On 2026-12-02 the deployment's sandbox-mode scenario stopped at the plan
+confirmation. The requester answered the plan question with a thread reply
+`@assistant Confirm plan`, posted through Claude's Slack app. The plan was
+proposed again 14 s later, reworded and with an added "Please reply
+"Confirm plan" to proceed.", and no sandbox started. A press of the
+button on the second question confirmed it, and the run then finished.
+
+A Slack app that posts for a person ends the person's text with its
+attribution, `*Sent using* <@U…>`, on the same line. A one-line reply's
+`event.text` is then `<@BOT> Confirm plan *Sent using* <@U…|Claude>`. The
+confirmation rule (decision of 2026-12-01, [k8s-coding-sandbox](k8s-coding-sandbox.md))
+compared the whole first line without its leading mentions, so the
+attribution made the reply feedback: `propose_plan` told the model the plan
+was not confirmed, and the model proposed it again. The shared case table
+listed exactly this form as not confirming.
+
+## Decisions and approach
+
+- The rule drops one trailing app attribution from the first line before it
+  compares: `*Sent using* <@U…>` (asterisks optional, with or without a
+  label), only at the line's end. Everything else on the line still counts,
+  so `Confirm plan, but use yarn *Sent using* <@U…>` and
+  `Confirm plan @assistant *Sent using* <@U…>` stay feedback.
+- The adapter is unchanged: it forwards Slack's `text` as delivered, and the
+  agent decides (the shared case table covers both).
+- This changes the decision of 2026-12-01 (two cases of the table flip from
+  feedback to confirmation). **Needs Jakob's approval before merge.**
+
+## Work
+
+- [x] `isPlanConfirmation` drops the trailing attribution
+      (`apps/agent/src/contracts/plan-confirmation.ts`).
+- [x] Case table (`tests/fixtures/plan-confirmation-cases.json`): the
+      deployment's reply and the plain-reply form confirm; a condition, a
+      trailing mention before the attribution and text after it don't. The
+      agent's matcher test and the adapter's routing test both read it; the
+      adapter test proves the mention route resumes the plan with the text
+      as typed and starts no request.
+- [x] `propose_plan`: the deployment's reply confirms and the sandbox tools
+      run (`apps/agent/test/runtime/sandbox-tools.test.ts`).
+- [x] Docs: `docs/sandbox.md`; the rule in
+      [k8s-coding-sandbox](k8s-coding-sandbox.md).
+
+## Verification
+
+- Deterministic: T0–T2 pass. Without the matcher change, the new cases fail
+  in the agent's matcher and tool tests (5) and in the adapter's case-table
+  test (3).
+- Reproduction on the test instance before the fix (images of `ca620ba`,
+  sandbox mode, static provider; the `coding-sandbox` scenario with the
+  confirming reply posted as a mention through the harness sender, driver
+  checks relaxed locally for the reply only):
+  - `<@BOT> Confirm plan`: confirmed, the sandbox work ran (passed).
+  - `<@BOT> Confirm plan` and the attribution on a second line: confirmed
+    (passed).
+  - `<@BOT> Confirm plan *Sent using* <@U…|Claude>` on one line: the adapter
+    resumed the plan with it (`question answered`), no confirmation, and
+    13 s later the plan question was posted again with its buttons, as on
+    the deployment.
+  - The attribution only in blocks needs no run: a plan reply is decided on
+    `event.text` alone, which is then the first case.
+- Live: the deployment's sandbox-mode scenario with a confirming reply,
+  after merge.
+
+## Rollout
+
+Merge after Jakob approves the rule change. The deployment picks it up with
+its next pin; sandbox mode then accepts the reply its test sender posts.
+
+## Open items
+
+- [ ] Jakob approves the rule change.
+- [ ] The deployment's sandbox-mode scenario passes with a confirming reply.

@@ -68,6 +68,24 @@ describe('isPlanConfirmation', () => {
     expect(isPlanConfirmation('<@UBOT>  Confirm plan\r\nSent using <@U0APP|Sender>')).toBe(true);
   });
 
+  it("accepts an app's attribution at the end of the first line, as Slack delivers it", () => {
+    // The deployment's reply (2026-12-02): Claude's Slack app posted for the
+    // requester, and Slack's text carried the attribution after a space.
+    expect(isPlanConfirmation('<@UBOT> Confirm plan *Sent using* <@U0APP|Claude>')).toBe(true);
+    expect(isPlanConfirmation('Confirm plan *Sent using* <@U0APP>')).toBe(true);
+    expect(isPlanConfirmation('confirm plan  Sent using <@W0APP|Claude>  ')).toBe(true);
+    // Only that form, only at the end: everything else on the line still counts.
+    for (const text of [
+      'Confirm plan, but use yarn *Sent using* <@U0APP>',
+      'Confirm plan <@UBOT> *Sent using* <@U0APP>',
+      'Confirm plan *Sent using* <@U0APP> later',
+      'Confirm plan *Sent using* Claude',
+      'Confirm plan *Sent using* <!here>',
+      '*Sent using* <@U0APP>',
+    ])
+      expect(isPlanConfirmation(text), text).toBe(false);
+  });
+
   it('removes leading user mentions in the forms the agent receives', () => {
     for (const text of [
       '<@UBOT> Confirm plan',
