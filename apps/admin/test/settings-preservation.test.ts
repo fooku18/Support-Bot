@@ -81,9 +81,6 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
       trustedBotSenders: [{ userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] }],
     });
     expect(await store.channel('T1', 'C1')).toMatchObject({ enabled: true, botMember: true });
-    expect(await store.all('SELECT user_id FROM blocked_members')).toEqual([
-      { user_id: 'UBLOCKED' },
-    ]);
     const instances = await store.listToolInstances('T1');
     expect(instances).toHaveLength(1);
     expect(instances[0]).toMatchObject({
@@ -100,9 +97,8 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect((await store.listAudit(100)).some((entry) => entry.action === 'fixture.retained')).toBe(
       true,
     );
-    // The fixture includes the retired feedbackIssues and runLimits sections,
-    // the retired blocked policy list and the retired run_limits and
-    // blocked_members tables, so the first start recompiles once:
+    // The fixture includes the retired feedbackIssues and runLimits sections
+    // and the retired blocked policy list, so the first start recompiles once:
     // one new version and its audit row. Every other table is unchanged.
     opened = snapshot(file);
     const appended = ['audit', 'config_versions'];
@@ -117,9 +113,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
       );
     expect(await store.currentDocument()).not.toHaveProperty('feedbackIssues');
     expect(await store.currentDocument()).not.toHaveProperty('runLimits');
-    expect(opened.tables.find((t) => t.name === 'run_limits')!.count).toBe(1);
     expect((await store.currentDocument())!.authorizationPolicy).not.toHaveProperty('blocked');
-    expect(opened.tables.find((t) => t.name === 'blocked_members')!.count).toBe(1);
     expect((await store.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });
 
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
