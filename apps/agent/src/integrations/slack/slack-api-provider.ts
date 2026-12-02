@@ -302,7 +302,7 @@ export class SlackApiProvider {
           this.checkedAtMs = 0;
         return slackFailure('searchMessages', http.errorCategory, { pages });
       }
-      const normalized = normalizeSlackSearchResult(http, this.workspaceHost);
+      const normalized = normalizeSlackSearchResult(http, this.workspaceHost, this.state.botUserId);
       if (normalized === null) return slackFailure('searchMessages', 'invalid_shape', { pages });
       cursor = normalized.nextCursor;
       if (page === validated.page) {
