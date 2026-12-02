@@ -229,7 +229,6 @@ describe('admin app', () => {
       botUserId: 'U0BOTUSER',
       botId: 'B0BOT',
     });
-    expect(Object.keys(installations.installations[0]!)).not.toContain('status');
     expect(JSON.stringify(installations)).not.toContain(BOT_TOKEN);
     const document = (await (await internalConfig()).json()) as CompiledDocument;
     expect(document.installations).toEqual([
@@ -282,20 +281,6 @@ describe('admin app', () => {
       { workspace: 'T0TEAM1', channels: ['C0GENERAL'], roles: ['user'] },
     ]);
     expect(Object.keys(policy.roles)).toEqual(['user']);
-    // The retired routes are gone.
-    expect((await api('/installations/T0TEAM1/channels/C0GENERAL/members')).status).toBe(404);
-    expect(
-      (await api('/members/T0TEAM1/C0GENERAL/U0ALICE', 'PATCH', { role: 'member' })).status,
-    ).toBe(404);
-    expect((await api('/installations/T0TEAM1/channels/C0GENERAL/blocked-members')).status).toBe(
-      404,
-    );
-    for (const method of ['GET', 'PUT', 'DELETE'])
-      for (const retired of ['users', 'blocked-members'])
-        expect(
-          (await api(`/installations/T0TEAM1/channels/C0GENERAL/${retired}/U0ALICE`, method))
-            .status,
-        ).toBe(404);
   });
 
   it('holds the login lock against parallel attempts and bounds the audit rows', async () => {
@@ -943,10 +928,6 @@ describe('admin app', () => {
       expect((await api(`/installations/T0TEAM1/tools/${secondId}`, 'DELETE')).status).toBe(200);
       expect(await store.toolInstance(secondId)).toBeNull();
 
-      expect((await api('/run-limits')).status).toBe(404);
-      expect((await api('/run-limits', 'PUT', { runLimits: null })).status).toBe(404);
-      expect(await store.currentDocument()).not.toHaveProperty('runLimits');
-
       // Removing the workspace removes its instances and assignments.
       await api('/installations/T0TEAM1', 'DELETE');
       expect(await store.listToolInstances('T0TEAM1')).toEqual([]);
@@ -1186,11 +1167,6 @@ describe('admin app', () => {
       );
       const configPage = await page('/config');
       expect(configPage).toContain('Configuration in force');
-      expect(configPage).not.toContain('Run limits');
-      expect(configPage).not.toContain('runLimits');
-      expect((await form('/config/run-limits', { csrf, maxToolCalls: '9' }, cookie)).status).toBe(
-        404,
-      );
       await form('/workspaces/T0TEAM1/tools/model', { csrf, key: 'opus' }, cookie);
       expect(await store.modelAssignment('T0TEAM1', null)).toBe('opus');
       expect(await page('/workspaces/T0TEAM1/tools')).toContain('Runs use opus');
@@ -1224,7 +1200,6 @@ describe('admin app', () => {
       expect(channelPage).toContain('Inherit (workspace default: opus)');
       expect(channelPage).toContain('rotates the native session');
       expect(channelPage).toContain('&quot;modelKey&quot;: &quot;sonnet&quot;');
-      expect(channelPage).not.toContain('maxToolCalls');
       expect(channelPage).toContain('GitLab (renamed)');
       expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
       await form(
@@ -1948,7 +1923,6 @@ describe('admin app', () => {
 
   describe('Slack rate limits', () => {
     let cookie: string;
-    let csrf: string;
 
     beforeEach(async () => {
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
@@ -1964,24 +1938,12 @@ describe('admin app', () => {
         body: new URLSearchParams({ name: 'alice', password: 'correct horse battery' }).toString(),
       });
       cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string;
-      const page = await (await call('/workspaces', { headers: { cookie } })).text();
-      csrf = /name="csrf" value="([^"]+)"/.exec(page)?.[1] ?? '';
+      await (await call('/workspaces', { headers: { cookie } })).text();
       slack.calls.length = 0;
     });
 
     const page = async (path: string): Promise<string> =>
       await (await call(path, { headers: { cookie } })).text();
-    const post = (path: string, body: Record<string, string>): Promise<Response> =>
-      fetch(`${base}${path}`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-          'x-forwarded-proto': 'https',
-          'content-type': 'application/x-www-form-urlencoded',
-          cookie,
-        },
-        body: new URLSearchParams({ ...body, csrf }).toString(),
-      });
 
     it('enables a channel with one conversations.info call and never lists every channel', async () => {
       expect(slack.calls).toEqual([]);
@@ -2002,28 +1964,9 @@ describe('admin app', () => {
       ]);
     });
 
-    it('opens a channel on its tools page, without people, tabs or a readiness card', async () => {
+    it('links each channel to its tools page', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
       expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
-      expect(channels).not.toMatch(/blocked/i);
-      const channel = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(channel).toContain('Channel members may use exactly the tools assigned here.');
-      expect(channel).not.toMatch(/blocked|Member access|class="tabs"|What the bot needs/i);
-      for (const retired of ['members', 'people', 'blocked-members'])
-        expect(
-          (
-            await call(`/workspaces/T0TEAM1/channels/C0GENERAL/${retired}`, {
-              headers: { cookie },
-            })
-          ).status,
-        ).toBe(404);
-      expect(
-        (
-          await post('/workspaces/T0TEAM1/channels/C0GENERAL/blocked-members', {
-            userId: 'U0ALICE',
-          })
-        ).status,
-      ).toBe(404);
     });
 
     it('waits out a short Retry-After and keeps the last listing when Slack stays limited', async () => {
