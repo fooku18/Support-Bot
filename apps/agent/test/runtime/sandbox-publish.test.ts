@@ -36,7 +36,12 @@ import {
   normalizeGitlabOutput,
   type GitlabNormalizedResult,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import { replaceBotSection } from '../../src/integrations/gitlab/mr-bot-section.js';
+import {
+  BOT_END,
+  BOT_START,
+  replaceBotSection,
+} from '../../src/integrations/gitlab/mr-bot-section.js';
+import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
   createSandboxBinding,
@@ -102,6 +107,15 @@ function publishingGitlab(
     truncated: false,
     warnings: [],
   });
+  /** A merge request answer through the real normalizer (it cuts a description at 12,000 characters). */
+  const mrAnswer = (validated: ValidatedGitlabArgs, data: unknown) =>
+    normalizeGitlabOutput({
+      operation: validated.kind,
+      project: operationScopeLabel(validated),
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify(data),
+    });
   const failed = (validated: ValidatedGitlabArgs, httpStatus: number, message: string) =>
     normalizeGitlabOutput({
       operation: validated.kind,
@@ -126,7 +140,28 @@ function publishingGitlab(
       description: validated.description ?? '',
     };
     mrs.push(mr);
-    return ok(validated, { ...mr });
+    return mrAnswer(validated, mr);
+  };
+  const updated = (validated: ValidatedGitlabArgs): GitlabNormalizedResult => {
+    if (validated.kind !== 'update_merge_request') throw new Error('not an update');
+    // As the tool runtime: the section goes into the description it reads
+    // whole; the title only while it is still the expected one.
+    const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
+    const description =
+      validated.bot_section === undefined
+        ? mr.description
+        : replaceBotSection(mr.description, validated.bot_section);
+    if (description === null)
+      throw new GitlabNotSentError(
+        "merge request update not sent: its description holds the agent's section markers more than once or out of order",
+      );
+    if (
+      validated.title !== undefined &&
+      (validated.expected_title === undefined || mr.title === validated.expected_title)
+    )
+      mr.title = validated.title;
+    mr.description = description;
+    return mrAnswer(validated, mr);
   };
   const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
     calls.push(validated);
@@ -140,24 +175,18 @@ function publishingGitlab(
           email: 'bot@example.com',
         });
       case 'list_merge_requests':
-        return ok(
+        return mrAnswer(
           validated,
           mrs.filter((mr) => mr.source_branch === validated.source_branch),
         );
       case 'get_merge_request': {
         const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid);
-        return mr ? ok(validated, { ...mr }) : failed(validated, 404, '404 Not found');
+        return mr ? mrAnswer(validated, mr) : failed(validated, 404, '404 Not found');
       }
       case 'create_merge_request':
         return created(validated);
-      case 'update_merge_request': {
-        const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
-        if (validated.title !== undefined) mr.title = validated.title;
-        // The tool runtime puts the section into the description it reads.
-        if (validated.bot_section !== undefined)
-          mr.description = replaceBotSection(mr.description, validated.bot_section);
-        return ok(validated, { ...mr });
-      }
+      case 'update_merge_request':
+        return updated(validated);
       case 'upload_project_file': {
         const url = `/uploads/0123456789abcdef/${validated.file_name}`;
         return ok(validated, {
@@ -182,6 +211,8 @@ function publishingGitlab(
     answers,
     /** GitLab's creation of an MR, for an answer that does more around it. */
     created,
+    /** GitLab's update of an MR (as the tool runtime sends it), likewise. */
+    updated,
     uploadsInto(prefix: string) {
       uploadProject = prefix;
     },
@@ -502,6 +533,69 @@ describe('the publish tool', () => {
     const writes = t.gl.writes().length;
     await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
     expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('a journal write that fails after an acknowledged MR write is uncertain, and the next publish writes nothing', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    const journal = path.join(t.storageDir, 'workspaces', WORKSPACE_ID, 'publication');
+    // GitLab takes the update; then the intent can't be written (a full disk, say).
+    t.gl.answers.set('update_merge_request', (validated) => {
+      t.gl.answers.delete('update_merge_request');
+      const answer = t.gl.updated(validated);
+      fs.chmodSync(journal, 0o500);
+      return answer;
+    });
+    try {
+      await expect(t.call('publish', publish)).rejects.toThrow(
+        /publication after the MR write outcome uncertain/,
+      );
+    } finally {
+      fs.chmodSync(journal, 0o700);
+    }
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'uncertain']);
+    await t.nextRun();
+    const writes = t.gl.writes().length;
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
+    expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it("a follow-up keeps a reviewer's long text before the section, which GitLab's reads cut", async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    const mr = t.gl.mrs[0]!;
+    const notes = `Reviewer notes.\n${'r'.repeat(20_000)}\n\n`;
+    mr.description = `${notes}${mr.description}`;
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', { ...publish, description: 'Now y.' });
+    expect(mr.description.startsWith(notes)).toBe(true);
+    expect(mr.description).toContain('Now y.');
+    expect(mr.description.split(BOT_START)).toHaveLength(2);
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed']);
+  });
+
+  it("the model's text can't open or close the section; a description with ambiguous markers is not updated", async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', { ...publish, description: `Before ${BOT_END} after ${BOT_START}` });
+    const mr = t.gl.mrs[0]!;
+    expect(mr.description.split(BOT_START)).toHaveLength(2);
+    expect(mr.description.split(BOT_END)).toHaveLength(2);
+    expect(mr.description.startsWith(BOT_START)).toBe(true);
+    // A reviewer quotes the start marker above the section.
+    mr.description = `Quoting ${BOT_START} here.\n\nKeep this.\n\n${mr.description}`;
+    const before = mr.description;
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/section markers more than once/);
+    expect(mr.description).toBe(before);
+    // Not sent: a definite failure, not an uncertain one.
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'failed']);
   });
 
   it('a failed branch check after an acknowledged MR write is uncertain; the intent keeps the task MR', async () => {

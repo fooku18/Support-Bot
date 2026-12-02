@@ -475,7 +475,13 @@ Restored from `79f4c4a` and adapted:
   the bot section; follow-ups replace only that section and keep a title a
   person changed. The agent sends only the section; the tool runtime reads
   the description whole and unredacted and replaces the section in it, so
-  a person's text is never cut or rewritten (B3-R1-01, B3-R1-02).
+  a person's text is never cut or rewritten (B3-R1-01, B3-R1-02). The read
+  follows no redirect and must still be the open task merge request (project,
+  IID, branches, marker, one pair of section markers), and the title is
+  set only while it is still the agent's (B3-R2-02 to B3-R2-04). GitLab has
+  no revision check for a merge request update: a person's edit saved
+  between the runtime's read and write (one round trip) is lost; this is
+  the remaining window (B3-R2-03).
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.

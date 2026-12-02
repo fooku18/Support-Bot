@@ -20,7 +20,19 @@ const INSTANCE = 'ti_0000000000000001';
 const HOST = 'gitlab.example.invalid';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 const UPLOAD_URL = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/screenshot.png';
-const SECTION = `${BOT_START}\nNew section.\n${BOT_END}`;
+const TASK = '0123456789abcdef'.repeat(2);
+const SECTION = `${BOT_START}\n[task:${TASK}]\nNew section.\n${BOT_END}`;
+/** The open task MR !3 as GitLab answers it; `description` around the stored section. */
+const taskMr = (fields: Record<string, unknown> = {}, before = '', after = '') => ({
+  iid: 3,
+  project_id: 4242,
+  title: 'support-agent: T',
+  state: 'opened',
+  source_branch: `support-agent/${TASK.slice(0, 16)}`,
+  target_branch: 'main',
+  description: `${before}${BOT_START}\n[task:${TASK}]\nold\n${BOT_END}${after}`,
+  ...fields,
+});
 
 interface Seen {
   method: string;
@@ -33,10 +45,7 @@ interface Seen {
  * A ready GitLab instance behind a fake GitLab that records every request.
  * `mr` answers the read of merge request !3.
  */
-function runtime(
-  codingPublish?: boolean,
-  mr: () => Response = () => Response.json({ iid: 3, description: null }),
-) {
+function runtime(codingPublish?: boolean, mr: () => Response = () => Response.json(taskMr())) {
   const seen: Seen[] = [];
   const fetchImpl: GitlabFetch = async (url, init) => {
     seen.push({
@@ -111,6 +120,7 @@ const writes = [
     project: 'group/app',
     merge_request_iid: 3,
     bot_section: SECTION,
+    expected_target_branch: 'main',
   }),
   call('upload_project_file', {
     project: 'group/app',
@@ -216,14 +226,13 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
 
 describe("an update of the agent's section", () => {
   const update = writes[1]!;
+  const unreadable = 'merge request update not sent: its description could not be read whole';
 
   it("sends a person's text back whole and unredacted, with only the section replaced", async () => {
     // Text the runtime's redaction would rewrite, and more than a normalized read keeps.
     const before = `Basic setup and Bearer tokens, by a reviewer.\n${'r'.repeat(20_000)}\n\n`;
     const after = `\n\nglpat-reviewer-pasted-0123456789 stays as the reviewer wrote it.`;
-    const seen = runtime(true, () =>
-      Response.json({ iid: 3, description: `${before}${BOT_START}\nold\n${BOT_END}${after}` }),
-    );
+    const seen = runtime(true, () => Response.json(taskMr({}, before, after)));
     expect(await handleGitlab(update)).toMatchObject({ status: 'completed', httpStatus: 201 });
     expect(seen.map((s) => s.method)).toEqual(['GET', 'PUT']);
     expect(JSON.parse(seen[1]!.body as string)).toEqual({
@@ -231,26 +240,112 @@ describe("an update of the agent's section", () => {
     });
   });
 
-  it.each<[string, () => Response]>([
-    ['a failed read', () => Response.json({ message: '500' }, { status: 500 })],
-    ['a missing merge request', () => Response.json({ message: '404' }, { status: 404 })],
-    ['an answer that is not JSON', () => new Response('<html>', { status: 200 })],
-    ['another merge request', () => Response.json({ iid: 4, description: 'x' })],
-    ['no description field', () => Response.json({ iid: 3 })],
+  it.each<[string, () => Response, string]>([
+    ['a failed read', () => Response.json({ message: '500' }, { status: 500 }), unreadable],
+    [
+      'a missing merge request',
+      () => Response.json({ message: '404' }, { status: 404 }),
+      unreadable,
+    ],
+    ['an answer that is not JSON', () => new Response('<html>', { status: 200 }), unreadable],
+    ['no description field', () => Response.json(taskMr({ description: undefined })), unreadable],
     [
       'an answer over the bound',
-      () => Response.json({ iid: 3, description: 'x'.repeat(9_000_000) }),
+      () => Response.json(taskMr({}, 'x'.repeat(9_000_000))),
+      unreadable,
     ],
-  ])('is not sent after %s', async (_label, mr) => {
+    [
+      'a redirect',
+      () =>
+        new Response(null, {
+          status: 301,
+          headers: { location: `https://${HOST}/api/v4/projects/4243/merge_requests/3` },
+        }),
+      unreadable,
+    ],
+    [
+      'another merge request',
+      () => Response.json(taskMr({ iid: 4 })),
+      'merge request update not sent: GitLab answered another merge request',
+    ],
+    [
+      'a merged merge request',
+      () => Response.json(taskMr({ state: 'merged' })),
+      'merge request update not sent: the merge request is merged',
+    ],
+    [
+      'a retarget',
+      () => Response.json(taskMr({ target_branch: 'release/1' })),
+      'merge request update not sent: the merge request was retargeted',
+    ],
+    [
+      'another source branch',
+      () => Response.json(taskMr({ source_branch: 'feature/x' })),
+      "merge request update not sent: the merge request is not the section's task merge request",
+    ],
+    [
+      'a description without the task marker',
+      () => Response.json(taskMr({ description: `Notes.\n${BOT_START}\nold\n${BOT_END}` })),
+      'merge request update not sent: its description no longer carries the task marker',
+    ],
+    [
+      'a quoted start marker above the section',
+      () => Response.json(taskMr({}, `Quoting ${BOT_START}\n\nKeep this.\n\n`)),
+      "merge request update not sent: its description holds the agent's section markers more than once or out of order",
+    ],
+  ])('is not sent after %s', async (_label, mr, refused) => {
     const seen = runtime(true, mr);
-    expect(await handleGitlab(update)).toMatchObject({
+    expect(await handleGitlab(update)).toMatchObject({ status: 'not_run', refused });
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('binds a numeric project: the same IID in another project is another merge request', async () => {
+    const seen = runtime(true, () => Response.json(taskMr({ project_id: 4243 })));
+    const numeric = call('update_merge_request', {
+      project: 4242,
+      merge_request_iid: 3,
+      bot_section: SECTION,
+      expected_target_branch: 'main',
+    });
+    expect(await handleGitlab(numeric)).toMatchObject({
       status: 'not_run',
-      refused: 'merge request update not sent: its description could not be read whole',
+      refused: 'merge request update not sent: GitLab answered another merge request',
     });
     expect(seen.map((s) => s.method)).toEqual(['GET']);
   });
 
-  it('sends a title alone without a read', async () => {
+  it('sets the title only while it is still the expected one', async () => {
+    const withTitle = (expected: string) =>
+      call('update_merge_request', {
+        project: 'group/app',
+        merge_request_iid: 3,
+        title: 'support-agent: T2',
+        expected_title: expected,
+        bot_section: SECTION,
+        expected_target_branch: 'main',
+      });
+    let seen = runtime(true);
+    await handleGitlab(withTitle('support-agent: T'));
+    expect(JSON.parse(seen[1]!.body as string)).toMatchObject({ title: 'support-agent: T2' });
+    seen = runtime(true);
+    await handleGitlab(withTitle('support-agent: before a person renamed it'));
+    expect(JSON.parse(seen[1]!.body as string)).not.toHaveProperty('title');
+    // A title alone, changed by a person: nothing is sent.
+    seen = runtime(true);
+    const titleOnly = call('update_merge_request', {
+      project: 'group/app',
+      merge_request_iid: 3,
+      title: 'support-agent: T2',
+      expected_title: 'support-agent: other',
+    });
+    expect(await handleGitlab(titleOnly)).toMatchObject({
+      status: 'not_run',
+      refused: 'merge request update not sent: a person changed the title',
+    });
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('sends a title alone without a read when no title is expected', async () => {
     const seen = runtime(true);
     const title = call('update_merge_request', {
       project: 'group/app',

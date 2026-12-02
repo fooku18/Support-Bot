@@ -24,7 +24,7 @@ import {
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
-import { replaceBotSection } from './mr-bot-section.js';
+import { replaceBotSection, taskMarkerOf } from './mr-bot-section.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -121,13 +121,14 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  * a URL-encoded path segment (`group%2Fname` or a numeric ID); every other
  * model value is URL-encoded or placed in the JSON body.
  *
- * An `update_merge_request` with a `bot_section` needs the merge request's
- * current description, read whole and unredacted (`readMergeRequestDescription`):
- * the section replaces the agent's part of it, and the rest is sent back as read.
+ * An `update_merge_request` with a `bot_section` or an `expected_title`
+ * needs the merge request as the runtime read it (`readMergeRequestForUpdate`):
+ * the section replaces the agent's part of the description, the rest is sent
+ * back as read, and the title is set only while it is still the expected one.
  */
 export function buildGitlabRequest(
   validated: ValidatedGitlabArgs,
-  currentDescription?: string,
+  current?: MergeRequestForUpdate,
 ): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
@@ -324,18 +325,29 @@ export function buildGitlabRequest(
         `new merge_request ${validated.source_branch.slice(0, 80)} -> ${validated.target_branch.slice(0, 80)}${at}`,
       );
     case 'update_merge_request': {
-      if (validated.bot_section !== undefined && currentDescription === undefined)
-        throw new Error('update_merge_request: the current description was not read');
+      const needsRead =
+        validated.bot_section !== undefined || validated.expected_title !== undefined;
+      if (needsRead && current === undefined)
+        throw new Error('update_merge_request: the merge request was not read');
+      const description =
+        validated.bot_section === undefined
+          ? undefined
+          : replaceBotSection(current!.description, validated.bot_section);
+      if (description === null)
+        throw new Error("update_merge_request: the description's section markers are ambiguous");
+      const title =
+        validated.title !== undefined &&
+        (validated.expected_title === undefined || current!.title === validated.expected_title)
+          ? validated.title
+          : undefined;
       return write(
         'PUT',
         `${base}/merge_requests/${validated.merge_request_iid}`,
         {
           kind: 'json',
           value: {
-            ...(validated.title !== undefined ? { title: validated.title } : {}),
-            ...(validated.bot_section !== undefined
-              ? { description: replaceBotSection(currentDescription!, validated.bot_section) }
-              : {}),
+            ...(title !== undefined ? { title } : {}),
+            ...(description !== undefined ? { description } : {}),
           },
         },
         `merge_request !${validated.merge_request_iid}${at}`,
@@ -386,18 +398,29 @@ export interface GitlabHttpResult {
 /** Bound of the merge request read before an update: GitLab caps a description at 1,048,576 characters. */
 const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
 
+/** The task merge request as the runtime read it before an update, whole and unredacted. */
+export interface MergeRequestForUpdate {
+  description: string;
+  title: string;
+}
+
+type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
+
 /**
- * The merge request's current description before an update of the agent's
- * section, read whole by the credential-owning runtime: never cut, never
- * redacted. Null when the read failed, was cut or is unreadable; the update
- * is then not sent.
+ * Reads the merge request an update names, in the credential-owning runtime:
+ * never cut, never redacted, no redirect followed. For the agent's section,
+ * the read must still be the open task merge request: the numeric project,
+ * the task branch of the section's marker, the expected target branch, the
+ * marker in its description, and one unambiguous pair of section markers.
+ * Anything else refuses the update before it is sent.
  */
-export async function readMergeRequestDescription(
-  validated: { project: string; merge_request_iid: number },
+export async function readMergeRequestForUpdate(
+  validated: MergeRequestUpdate,
   host: string,
   token: string,
   options: { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch },
-): Promise<string | null> {
+): Promise<MergeRequestForUpdate | { refused: string }> {
+  const unreadable = { refused: 'its description could not be read whole' };
   const read = await sendGitlabRequest(
     buildGitlabRequest({
       kind: 'get_merge_request',
@@ -406,17 +429,45 @@ export async function readMergeRequestDescription(
     }),
     host,
     token,
-    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES },
+    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
   );
-  if (read.status !== 'completed' || read.truncated) return null;
+  if (read.status !== 'completed' || read.truncated) return unreadable;
+  let mr: Record<string, unknown>;
   try {
-    const mr = JSON.parse(read.output) as { iid?: unknown; description?: unknown };
-    if (mr.iid !== validated.merge_request_iid) return null;
-    if (mr.description === null) return '';
-    return typeof mr.description === 'string' ? mr.description : null;
+    const parsed: unknown = JSON.parse(read.output);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
+    mr = parsed as Record<string, unknown>;
   } catch {
-    return null;
+    return unreadable;
   }
+  const description = mr.description === null ? '' : mr.description;
+  if (typeof description !== 'string' || typeof mr.title !== 'string') return unreadable;
+  if (
+    mr.iid !== validated.merge_request_iid ||
+    (/^[0-9]+$/.test(validated.project) && mr.project_id !== Number(validated.project))
+  )
+    return { refused: 'GitLab answered another merge request' };
+  const section = validated.bot_section;
+  if (section !== undefined) {
+    const task = taskMarkerOf(section);
+    if (task === null) return { refused: 'the section names no task' };
+    if (mr.state !== 'opened')
+      return {
+        refused: `the merge request is ${typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'not open'}`,
+      };
+    if (mr.target_branch !== validated.expected_target_branch)
+      return { refused: 'the merge request was retargeted' };
+    // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
+    if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
+      return { refused: "the merge request is not the section's task merge request" };
+    if (!description.includes(task.marker))
+      return { refused: 'its description no longer carries the task marker' };
+    if (replaceBotSection(description, section) === null)
+      return {
+        refused: "its description holds the agent's section markers more than once or out of order",
+      };
+  }
+  return { description, title: mr.title };
 }
 
 /**
@@ -518,6 +569,8 @@ export async function sendGitlabRequest(
     maxOutputBytes: number;
     signal?: AbortSignal;
     fetchImpl?: GitlabFetch;
+    /** False: a redirect is a failure even for a read. */
+    followRedirects?: boolean;
   },
 ): Promise<GitlabHttpResult> {
   let url = gitlabUrl(host, request.endpoint);
@@ -553,7 +606,12 @@ export async function sendGitlabRequest(
     if (![301, 302, 303, 307, 308].includes(response.status)) break;
     const next = redirectTarget(response, url);
     await response.body?.cancel().catch(() => {});
-    if (request.method !== 'GET' || next === null || redirects === MAX_REDIRECTS)
+    if (
+      request.method !== 'GET' ||
+      options.followRedirects === false ||
+      next === null ||
+      redirects === MAX_REDIRECTS
+    )
       return failed(response.status, 'GitLab answered with a redirect that is not followed');
     url = next;
   }
@@ -1186,6 +1244,7 @@ const MR_FIELDS = [
   'project_id',
   'title',
   'description',
+  'description_truncated',
   'state',
   'source_branch',
   'target_branch',

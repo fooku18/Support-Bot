@@ -64,7 +64,8 @@ const mp4 = (brand = 'isom') =>
   ]);
 const MP4 = mp4();
 const b64 = (bytes: Buffer) => bytes.toString('base64');
-const SECTION = `${BOT_START}\nNew section.\n${BOT_END}`;
+const TASK = '0123456789abcdef'.repeat(2);
+const SECTION = `${BOT_START}\n[task:${TASK}]\nNew section.\n${BOT_END}`;
 const upload = (fields: Record<string, unknown> = {}) =>
   validateGitlabOperation('upload_project_file', {
     project: 'group/app',
@@ -117,6 +118,10 @@ describe('create_merge_request', () => {
       ...fields,
     });
 
+  it("accepts a description that is the agent's one section", () => {
+    expect(create({ description: SECTION })).toMatchObject({ description: SECTION });
+  });
+
   it('accepts the project, both branches, a title and an optional description', () => {
     expect(create()).toEqual({
       kind: 'create_merge_request',
@@ -148,6 +153,9 @@ describe('create_merge_request', () => {
     [{ title: 'x'.repeat(256) }, /title must be a non-empty string up to 255/],
     [{ description: 'x'.repeat(60_001) }, /description must be a non-empty string up to 60000/],
     [{ description: 'a\0b' }, /description contains unsupported characters/],
+    // The agent's markers only as its one section.
+    [{ description: `Text ${BOT_END}` }, /must be one marked section/],
+    [{ description: `${SECTION}\n${BOT_START}` }, /must be one marked section/],
     [{ labels: ['bug'] }, /unknown argument "labels"/],
     [{ remove_source_branch: true }, /unknown argument "remove_source_branch"/],
     [{ assignee_ids: [1] }, /unknown argument "assignee_ids"/],
@@ -171,16 +179,21 @@ describe('update_merge_request', () => {
       merge_request_iid: 7,
       title: 'T',
     });
-    expect(update({ bot_section: SECTION })).toEqual({
+    expect(update({ bot_section: SECTION, expected_target_branch: 'main' })).toEqual({
       kind: 'update_merge_request',
       project: 'group/app',
       merge_request_iid: 7,
       bot_section: SECTION,
+      expected_target_branch: 'main',
     });
-    expect(update({ title: 'T', bot_section: SECTION })).toMatchObject({
-      title: 'T',
-      bot_section: SECTION,
-    });
+    expect(
+      update({
+        title: 'T',
+        expected_title: 'Old',
+        bot_section: SECTION,
+        expected_target_branch: 'main',
+      }),
+    ).toMatchObject({ title: 'T', expected_title: 'Old', bot_section: SECTION });
   });
 
   it.each<[Record<string, unknown>, RegExp]>([
@@ -196,10 +209,27 @@ describe('update_merge_request', () => {
     // The whole description is never sent: only the agent's section.
     [{ description: 'D' }, /unknown argument "description"/],
     [{ bot_section: '' }, /bot_section must be a non-empty string/],
-    [{ bot_section: 'D' }, /one marked section/],
-    [{ bot_section: `${SECTION}\nafter` }, /one marked section/],
-    [{ bot_section: `${BOT_START}\n${SECTION}` }, /one marked section/],
-    [{ bot_section: `${BOT_START}\n${BOT_END}\n${BOT_END}` }, /one marked section/],
+    [{ bot_section: 'D', expected_target_branch: 'main' }, /one marked section/],
+    [{ bot_section: `${SECTION}\nafter`, expected_target_branch: 'main' }, /one marked section/],
+    [
+      { bot_section: `${BOT_START}\n${SECTION}`, expected_target_branch: 'main' },
+      /one marked section/,
+    ],
+    [
+      {
+        bot_section: `${BOT_START}\n[task:${TASK}]\n${BOT_END}\n${BOT_END}`,
+        expected_target_branch: 'main',
+      },
+      /one marked section/,
+    ],
+    // A section names its task.
+    [
+      { bot_section: `${BOT_START}\nNo task.\n${BOT_END}`, expected_target_branch: 'main' },
+      /one marked section/,
+    ],
+    [{ bot_section: SECTION }, /bot_section and expected_target_branch go together/],
+    [{ title: 'T', expected_target_branch: 'main' }, /go together/],
+    [{ expected_title: 'T' }, /expected_title needs a title/],
   ])('refuses %j', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
   });
@@ -341,29 +371,43 @@ describe('REST requests of the writes', () => {
     const sectionUpdate = validateGitlabOperation('update_merge_request', {
       project: 'group/app',
       merge_request_iid: 9,
+      title: 'New',
+      expected_title: 'Old',
       bot_section: SECTION,
+      expected_target_branch: 'main',
     });
+    const read = (description: string, title = 'Old') => ({ description, title });
     // The section replaces the agent's part of the description read; the rest stays.
     const current = `Basic setup by a reviewer.\n\n${BOT_START}\nold\n${BOT_END}\n\nMore notes.`;
-    expect(buildGitlabRequest(sectionUpdate, current)).toMatchObject({
+    expect(buildGitlabRequest(sectionUpdate, read(current))).toMatchObject({
       method: 'PUT',
       endpoint: 'projects/group%2Fapp/merge_requests/9',
       body: {
         kind: 'json',
-        value: { description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.` },
+        value: {
+          title: 'New',
+          description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.`,
+        },
       },
     });
-    // No section yet: it is appended; an empty description becomes the section.
-    expect(buildGitlabRequest(sectionUpdate, 'Notes.').body).toEqual({
+    // A title a person changed stays theirs.
+    expect(buildGitlabRequest(sectionUpdate, read(current, 'Theirs')).body).toEqual({
       kind: 'json',
+      value: { description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.` },
+    });
+    // No section yet: it is appended; an empty description becomes the section.
+    expect(buildGitlabRequest(sectionUpdate, read('Notes.')).body).toMatchObject({
       value: { description: `Notes.\n\n${SECTION}` },
     });
-    expect(buildGitlabRequest(sectionUpdate, '').body).toEqual({
-      kind: 'json',
+    expect(buildGitlabRequest(sectionUpdate, read('')).body).toMatchObject({
       value: { description: SECTION },
     });
-    // Without the description read, nothing is built.
-    expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/current description was not read/);
+    // Ambiguous markers: nothing is built.
+    expect(() =>
+      buildGitlabRequest(sectionUpdate, read(`${BOT_START} quoted\n${current}`)),
+    ).toThrow(/section markers are ambiguous/);
+    // Without the read, nothing is built.
+    expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/merge request was not read/);
     expect(
       buildGitlabRequest(
         validateGitlabOperation('update_merge_request', {

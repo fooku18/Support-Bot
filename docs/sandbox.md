@@ -584,7 +584,11 @@ this order:
    `<!-- support-agent:end -->`) holds the description, the media's Markdown
    (uploaded to that project only), the task, run, commit and tree, and the
    verification; follow-ups replace only that section and keep the title a
-   person changed. A merged, closed or retargeted task merge request stops
+   person changed. The tool runtime replaces the section in the description
+   it reads right before the write ([GitLab](gitlab.md)). The model's text
+   can't open or close the section; a description that holds the section
+   markers more than once stops the update, and a person fixes it on
+   GitLab. A merged, closed or retargeted task merge request stops
    publication; a person decides how to go on.
 
 **Durability.** GitLab and the agent share no transaction. The intent
@@ -594,8 +598,9 @@ the first remote effect (the push) and confirmed with the record afterwards;
 a definite failure resolves it as `failed`. A push, upload or merge request
 write without a definite answer, an upload GitLab accepted but placed
 outside the task merge request's project, and a merge request write GitLab
-acknowledged whose answer doesn't match or whose final check of the task
-branch fails, leave it `uncertain`. The intent keeps the task merge request
+acknowledged followed by any failure (an answer that doesn't match, a failed
+final check of the task branch, a journal write that fails) leave it
+`uncertain`. The intent keeps the task merge request
 as soon as GitLab acknowledged it. Media
 uploaded before a failed merge request write stay on GitLab unattached.
 With an uncertain receipt, the answer says "Publication outcome

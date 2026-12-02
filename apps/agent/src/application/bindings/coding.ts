@@ -123,7 +123,13 @@ async function gitlabCall(
   );
   await call.check();
   // Refused before it was sent: a write changed nothing.
-  if (response.status === 'not_run') throw new GitlabNotSentError('GitLab operation refused');
+  if (response.status === 'not_run')
+    throw new GitlabNotSentError(
+      // The runtime's refusal is a fixed sentence (never upstream text).
+      typeof response.refused === 'string' && response.refused !== ''
+        ? response.refused.slice(0, 300)
+        : 'GitLab operation refused',
+    );
   if (response.truncated) throw new Error('GitLab evidence incomplete');
   return normalizeGitlabOutput({
     operation: operation.kind,

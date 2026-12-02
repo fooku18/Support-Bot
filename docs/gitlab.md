@@ -53,13 +53,33 @@ catalog above, so no answer, Code Mode script or exploration can reach them:
 | `upload_project_file`  | `POST /projects/:id/uploads` (one `file` form part) | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
 
 The agent never sends a whole description in an update, only its section
-(from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`). The
-tool runtime first reads the merge request itself, whole and unredacted, and
-sends that description back with only the section replaced (or the section
-appended when there is none). A person's text around it reaches GitLab
-unchanged, even text the runtime's redaction would rewrite in an answer, or
-text longer than a read answers. When the runtime can't read the whole
-description, it doesn't send the update.
+(from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`, with
+the `[task:<workspace>]` marker) and the target branch the task merge
+request must still have. Right before the write, the tool runtime reads the
+merge request itself, whole and unredacted, without following a redirect.
+It sends the update only when that read is still the open task merge
+request:
+
+- the same IID, and the same project for a numeric project;
+- `opened`, with the expected target branch, and with the marker's task
+  branch (`support-agent/<first 16 characters of the workspace>`) as its
+  source branch;
+- a description that carries the marker and holds the section markers
+  exactly once each, in order (none at all appends the section).
+
+It then sends that description back with only the section replaced. A
+person's text around it reaches GitLab as read, even text the runtime's
+redaction would rewrite in an answer, or text longer than a read answers.
+Otherwise the update is refused before it is sent, with the reason. A new
+title goes with it only while the merge request's title is still the one
+the agent last set (`expected_title`), so a title a person changed stays
+theirs. The agent's markers can appear in a created description only as
+its one section.
+
+GitLab's merge request API has no revision check for an update. A person's
+edit saved between the runtime's read and its write (one round trip) is
+replaced by the read; the window is that short because the read happens
+right before the write.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An

@@ -42,10 +42,11 @@ import {
 import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
-  readMergeRequestDescription,
+  readMergeRequestForUpdate,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
+  type MergeRequestForUpdate,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   ATLASSIAN_CONTRACT_VERSION,
@@ -810,16 +811,25 @@ export async function handleGitlab(
   let outcome: GitlabHttpResult;
   try {
     // The agent's section goes into the description read here, whole and
-    // unredacted, so a person's text around it is sent back unchanged.
-    let current: string | undefined;
-    if (validated.kind === 'update_merge_request' && validated.bot_section !== undefined) {
-      const read = await readMergeRequestDescription(validated, state.host, gitlab.credential, {
+    // unredacted, right before the write, so a person's text around it is
+    // sent back as read; the title stays a person's once they changed it.
+    let current: MergeRequestForUpdate | undefined;
+    if (
+      validated.kind === 'update_merge_request' &&
+      (validated.bot_section !== undefined || validated.expected_title !== undefined)
+    ) {
+      const read = await readMergeRequestForUpdate(validated, state.host, gitlab.credential, {
         timeoutMs,
         signal,
         fetchImpl: gitlab.fetchImpl,
       });
-      if (read === null)
-        return refuse('merge request update not sent: its description could not be read whole');
+      if ('refused' in read) return refuse(`merge request update not sent: ${read.refused}`);
+      if (
+        validated.bot_section === undefined &&
+        validated.title !== undefined &&
+        read.title !== validated.expected_title
+      )
+        return refuse('merge request update not sent: a person changed the title');
       current = read;
     }
     outcome = await sendGitlabRequest(

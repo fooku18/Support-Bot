@@ -51,6 +51,7 @@ import {
   GITLAB_PROJECT,
   GITLAB_RELEASE_BRANCH,
   GITLAB_TASK_BRANCH,
+  GITLAB_TASK_ID,
   GITLAB_UNAPPROVED_HOST,
   GITLAB_UPLOAD_SECRET,
   OPTIMIZELY_FLAG,
@@ -495,8 +496,8 @@ async function client(): Promise<void> {
       {
         project: GITLAB_PROJECT,
         merge_request_iid: GITLAB_MR_IID,
-        bot_section:
-          '<!-- support-agent:start -->\nTOOLS_FACT_gitlab_mr updated\n<!-- support-agent:end -->',
+        bot_section: `<!-- support-agent:start -->\n[task:${GITLAB_TASK_ID}]\nTOOLS_FACT_gitlab_mr updated\n<!-- support-agent:end -->`,
+        expected_target_branch: 'main',
       },
     ],
     [
