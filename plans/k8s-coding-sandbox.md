@@ -571,10 +571,13 @@ poller reads, no fix runs, and runs behave as in B3.
   task-completion sweep. It skips a workspace with an active run. Per
   watch it reads, through the GitLab assignment the publication recorded,
   checked as the task-completion sweep checks it:
-  1. `get_merge_request`: merged or closed ends the watch; a source branch
-     head other than `sha` is a person's push and ends it.
-  2. `get_merge_request_pipelines`: the newest pipeline for `sha`. None yet
-     waits; none 30 minutes after the publication ends the watch.
+  1. `get_merge_request`: merged or closed ends the watch. A head other
+     than `sha` that the agent published in this watch waits (GitLab is
+     catching up); any other is a person's push and ends it.
+  2. `get_merge_request_pipelines`: the newest pipeline for `sha`, or a
+     merged-results or merge-train pipeline (ref `/merge` or `/train`)
+     created after the publication. None yet waits; none 30 minutes after
+     the publication ends the watch.
      `created`, `waiting_for_resource`, `preparing`, `pending`, `running`
      and `scheduled` wait; `success` ends it; `canceled`, `skipped` and
      `manual` end it (a person's or a manual job's turn); `failed` goes on.
@@ -591,7 +594,8 @@ poller reads, no fix runs, and runs behave as in B3.
   `ci-fix:<slug>:<pipeline>`. The admission is idempotent: one pipeline
   gets at most one fix run, also across a restart, because the attempt and
   the pipeline are saved before the admission. A thread that is busy (a run
-  holds the task, or a question is posted) waits for the next pass. The
+  holds the task, a question is posted, the agent is full or closing) waits
+  for the next pass; any other refusal ends the watch. The
   prompt names the merge request, the pipeline and the failed jobs, with
   the log tails as untrusted data. The run uses the thread's confirmed plan
   and the normal sandbox tools; `publish` updates the same task MR through
@@ -1270,8 +1274,22 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
 PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
 
-- [ ] The pipeline watch, with its state in the workspace directory, and
-      the fix loop; T5 `coding-babysit`.
+- [x] C1: the pipeline watch (`domain/publication/ci-watch.ts`,
+      `application/bindings/ci-watch.ts`), the fix run in the agent service,
+      the pipeline-wait suspend (`suspendUnlessBusy` for the Kubernetes,
+      static and fake providers), retention and the task-completion sweep
+      keeping watched workspaces, `CI_FIX_MAX_ATTEMPTS` released (policy
+      `sandbox-publish-ci-1`); T1 `ci-watch.test.ts` (27 cases) and service,
+      sweep, retention and provider tests; T3 `sandbox` four babysit checks
+      as GitLab 19.6 (`41491af`, `591368a`).
+- [x] C2: the test stack's `--coding-mode babysit` (`CI_FIX_MAX_ATTEMPTS=1`),
+      the live driver's `publication.watch` (the watch's one report, each
+      fix run checked and its publication read back as a follow-up; fix
+      runs count toward the budget), `tests/live/scenarios/coding-babysit.json`
+      on the live-test project with B3's `lint` fixture (`e760314`).
+- [x] The T3 `two-apps` flake (open item from B3): the scripted step waits
+      until the daemon holds the backend's log line (`e760314`).
+- [ ] T5 `coding-babysit` passes.
 
 Docs are updated in each PR: `docs/kubernetes-runtime.md`,
 `docs/gitlab.md`, `docs/testing.md`, and a new `docs/sandbox.md`.
@@ -1448,7 +1466,7 @@ through T5 and after merge, by switching them on in a test channel.
 - [x] **T5:** the test instance needs the sandbox container. Docker inside
       it needs the capabilities above on the test host (in place since B2;
       `coding-sandbox` and `coding-publish` pass).
-- [ ] **T3 `sandbox` flake (seen in B3):** the `two-apps…` check reads
+- [x] **T3 `sandbox` flake (seen in B3, fixed in C):** the `two-apps…` check reads
       `process_logs` once after `wait_for_port`; the backend's `listening`
       line can lag. Poll the logs for a few seconds, or move the check to a
       later step.

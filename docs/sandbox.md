@@ -672,7 +672,10 @@ workspace and the task-completion sweep keeps the sandbox.
 reads each watched task merge request through the publication's GitLab
 assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
 `get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6 and later).
-A workspace with an active run is skipped. In order:
+A workspace with an active run is skipped. A read that fails, also while
+the channel no longer has the recorded GitLab assignment, keeps the watch
+for the next pass (logged `ci watch kept … reason=…`) until it expires. In
+order:
 
 1. 24 hours after the last publication the watch ends.
 2. A merged or closed merge request ends it. A head commit the agent didn't

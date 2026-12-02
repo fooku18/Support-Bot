@@ -4808,6 +4808,122 @@ describe('babysit scenarios', () => {
       expect((await run({ fixMessageTs: '3.1' })).outcome).toBe('ci_fix_run_identity_mismatch');
     });
 
+    it('expects fix runs for the message that started a resumed publishing run', async () => {
+      const value = validateScenario({
+        name: 'babysit flow',
+        covers: ['synthetic babysit flow'],
+        budget: { turns: 2, modelRequests: 6 },
+        mode: 'tools',
+        coding: 'babysit',
+        requires: ['gitlab'],
+        steps: [
+          { prompt: 'plan it', contains: ['Confirm plan'], question: true },
+          {
+            prompt: 'Confirm plan',
+            mention: false,
+            resume: true,
+            contains: ['published'],
+            publication: { ...publicationFixture(), watch },
+          },
+        ],
+      });
+      // The plan run (run-1, message 1.1) asks, a reply (2.1) resumes it and it
+      // publishes; its fix run is admitted for 1.1, never for the reply.
+      const run = async (fixMessageTs: string) => {
+        const messages: Loose[] = [];
+        let posts = 0;
+        let watching = false;
+        let polls = 0;
+        const answer = (ts: string, op: string, text: string) => ({
+          ts,
+          user: 'UAPP',
+          text,
+          metadata: {
+            event_type: 'support_agent_delivery',
+            event_payload: { operation_id: op, answer: true },
+          },
+        });
+        const delivered = (op: string, ts: string, text: string) => ({
+          operation_id: op,
+          outcome: 'delivered',
+          slack_ts: ts,
+          sha256: hash(text),
+          bytes: Buffer.byteLength(text),
+        });
+        const slack = async (method: string, body: Record<string, unknown> = {}) => {
+          if (method === 'auth.test')
+            return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
+          if (method === 'conversations.replies')
+            return { messages: [...messages], response_metadata: {} };
+          posts++;
+          const ts = `${posts}.1`;
+          messages.push({ ts, user: 'USENDER', text: String(body.text) });
+          if (posts === 1) messages.push({ ts: '1.5', user: 'UAPP', text: 'Confirm plan?' });
+          else messages.push(answer('2.9', 'op-1', 'published'));
+          return { ts, channel: 'CTEST' };
+        };
+        const inspect = async () => {
+          if (posts === 1)
+            return { runId: 'run-1', messageTs: '1.1', active: true, suspended: true };
+          if (!watching)
+            return {
+              runId: 'run-1',
+              messageTs: '1.1',
+              active: false,
+              delivery: delivered('op-1', '2.9', 'published'),
+              publications: [{ run_id: 'run-1', outcome: 'confirmed' }],
+            };
+          polls++;
+          if (polls === 1) {
+            messages.push(answer('5.1', 'fix-op-1', 'fixed'), {
+              ts: '7.1',
+              user: 'UAPP',
+              text: passing,
+            });
+          }
+          return {
+            runId: 'fix-1',
+            messageTs: fixMessageTs,
+            active: false,
+            delivery: delivered('fix-op-1', '5.1', 'fixed'),
+            publications: [{ run_id: 'fix-1', outcome: 'confirmed' }],
+          };
+        };
+        const report: Loose & { attempts: Loose[] } = { attempts: [] };
+        let clock = 0;
+        const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+        const outcome = await runScenario({
+          scenario: value,
+          slack,
+          identity: { ...identity, assignedTools: 1, readyKinds: ['gitlab'] },
+          report,
+          save: () => {},
+          delay: async (ms: number) => {
+            clock += ms;
+          },
+          inspect,
+          verifyPublication: async (current: Loose) => {
+            watching = true;
+            return { commit: `commit-of-${current.runId}` };
+          },
+        })
+          .then(
+            () => null,
+            (error: Error) => error.message,
+          )
+          .finally(() => now.mockRestore());
+        return { outcome, report };
+      };
+      const passed = await run('1.1');
+      expect(passed.outcome).toBeNull();
+      expect(passed.report.attempts[1]).toMatchObject({
+        messageTs: '2.1',
+        runId: 'run-1',
+        watch: { state: 'passed', fixRuns: [{ runId: 'fix-1', state: 'passed' }] },
+      });
+      expect((await run('2.1')).outcome).toBe('ci_fix_run_identity_mismatch');
+    });
+
     it('passes a watch without fix runs on its report alone', async () => {
       const { outcome, report, calls } = await run({
         fixes: 0,

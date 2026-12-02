@@ -1968,6 +1968,9 @@ export async function runScenario({
     // The fix run's publication: the same project and MR, the fixed files, no media.
     const { host, project, projectId, targetBranch } = value.publication;
     const fixture = { host, project, projectId, targetBranch, files: w.files, followUp: true };
+    // Fix runs are admitted for the request of the run that published: for a
+    // resumed run (a plan confirmed by a reply), the message that started it.
+    const requestTs = report.attempts.find((a) => a.runId === entry.runId)?.messageTs;
     entry.watch ??= { fixRuns: [] };
     entry.watch.state = 'watching';
     save();
@@ -1975,8 +1978,7 @@ export async function runScenario({
     for (;;) {
       const current = await observe(rootTs, entry);
       if (current && current.runId !== entry.runId) {
-        if (current.messageTs !== entry.messageTs)
-          throw new LiveError('ci_fix_run_identity_mismatch');
+        if (current.messageTs !== requestTs) throw new LiveError('ci_fix_run_identity_mismatch');
         let fix = entry.watch.fixRuns.find((f) => f.runId === current.runId);
         if (!fix) {
           fix = { runId: current.runId, state: 'running' };
