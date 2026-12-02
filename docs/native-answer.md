@@ -35,8 +35,9 @@ replay cache is empty. Keep the cold-inspection regression when upgrading Mastra
 
 Mastra's pinned Agent/createDurableAgent, Memory/PostgresStore, top-level
 `ask_user`, native resume/abort, processors and workflow inspection own execution.
-Automatic durable/workflow recovery stays off. The four `native_agents` tables
-retain identity, admission/input provenance and external-effect receipts. Answer attachments use
+Automatic durable/workflow recovery stays off. The `native_agents` tables
+retain identity, admission/input provenance and external-effect receipts,
+including the merge request receipts in `publications`. Answer attachments use
 `nativeInputHandler` and `createNativeInputClient`, then native inline messages.
 No file sandbox or FileUploadProcessor is created.
 
@@ -321,9 +322,7 @@ the archive. An arbitrary stale backup is not safe to replay external writes.
 Back up the whole dedicated `native_answer` database. Mastra owns `framework`,
 including messages, threads, durable snapshots and memory/run ownership fences.
 Keep all `native_agents` tables: `tasks`, `requests` (including input
-provenance), `actions`, `deliveries` and `schema_migrations`. A store
-provisioned by an earlier release also has an unused `publications` table;
-the dump keeps it.
+provenance), `actions`, `deliveries`, `publications` and `schema_migrations`.
 Preserve schema comments, ownership, constraints and table/column/database ACLs.
 Do not select individual framework tables or reconstruct framework state.
 

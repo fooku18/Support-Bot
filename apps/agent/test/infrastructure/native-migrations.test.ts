@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationStatus } from '../../src/contracts/migration-status.js';
 import {
@@ -27,8 +27,21 @@ function storeWith(...states: Array<string[] | { code: string }>) {
 
 describe('native migrations', () => {
   it('lists append-only IDs in order', () => {
-    expect(names.slice(0, 2)).toEqual(['0001-baseline', '0002-drop-exports']);
+    expect(names).toEqual(['0001-baseline', '0002-drop-exports', '0003-publications']);
     expect([...names].sort()).toEqual(names);
+  });
+
+  it('reports 0003-publications pending on a store migrated to 0002', async () => {
+    expect(await pendingNativeMigrations(storeWith(names.slice(0, 2)).pool)).toEqual([
+      '0003-publications',
+    ]);
+  });
+
+  it('lets an image that predates 0003-publications run on a store that has it', () => {
+    expect(migrationStatus('native', names.slice(0, 2), names)).toEqual({
+      pending: [],
+      ahead: ['0003-publications'],
+    });
   });
 
   it('reports every migration pending before the version table or its grant exists', async () => {
@@ -71,6 +84,94 @@ describe('native migrations', () => {
     await expect(awaitNativeMigrations(storeWith([]).pool, 0, () => undefined)).rejects.toThrow(
       'native store lacks migrations 0001-baseline',
     );
+  });
+});
+
+describe('0003-publications', () => {
+  const publications = NATIVE_MIGRATIONS.find(
+    (migration) => migration.name === '0003-publications',
+  )!;
+  const preShape = {
+    kind: 'r',
+    columns: [
+      ['task_key', 'text', true, false],
+      ['run_id', 'uuid', true, false],
+      ['project', 'text', true, false],
+      ['outcome', 'text', true, false],
+      ['evidence', 'jsonb', false, false],
+    ],
+    constraints: [
+      'FOREIGN KEY (run_id) REFERENCES native_agents.requests(run_id)',
+      'PRIMARY KEY (run_id, project)',
+    ],
+  };
+
+  /** A migration client whose catalog shows `shape` for the table (none when
+   * undefined) and `rows` rows in it. */
+  async function migrate(shape: unknown, rows = 0) {
+    const calls: string[] = [];
+    const client = {
+      query: async (sql: string) => {
+        calls.push(sql.replace(/\s+/g, ' ').trim());
+        if (sql.includes('json_build_object')) return { rows: shape ? [{ shape }] : [] };
+        if (sql.startsWith('SELECT 1 FROM native_agents.publications'))
+          return { rows: Array(rows).fill({}), rowCount: rows };
+        return { rows: [], rowCount: 0 };
+      },
+    };
+    const outcome = await publications.up(client as unknown as PoolClient).then(
+      () => 'applied',
+      (error: unknown) => error,
+    );
+    return { calls, outcome };
+  }
+  const ddl = (calls: string[]) => calls.filter((sql) => /^(CREATE|DROP|LOCK)/.test(sql));
+  const create =
+    'CREATE TABLE native_agents.publications ( task_key text NOT NULL, run_id uuid NOT NULL REFERENCES native_agents.requests, project text NOT NULL, outcome text NOT NULL, evidence jsonb, PRIMARY KEY(run_id,project))';
+
+  it('creates the pre-#51 table without IF NOT EXISTS', async () => {
+    const { calls, outcome } = await migrate(undefined);
+    expect(outcome).toBe('applied');
+    expect(calls[0]).toBe('SET LOCAL search_path TO pg_catalog');
+    expect(ddl(calls)).toEqual([create]);
+  });
+
+  it('adopts an orphan table of the pre-#51 shape without DDL', async () => {
+    const { calls, outcome } = await migrate(preShape, 1);
+    expect(outcome).toBe('applied');
+    expect(ddl(calls)).toEqual([]);
+  });
+
+  it('recreates an empty table of another shape', async () => {
+    for (const shape of [
+      { ...preShape, columns: preShape.columns.slice(0, 4) },
+      {
+        ...preShape,
+        columns: [...preShape.columns.slice(0, 4), ['evidence', 'json', false, false]],
+      },
+      { ...preShape, columns: [['task_key', 'text', false, false], ...preShape.columns.slice(1)] },
+      { ...preShape, columns: [['task_key', 'text', true, true], ...preShape.columns.slice(1)] },
+      { ...preShape, constraints: ['PRIMARY KEY (run_id, project)'] },
+      { ...preShape, constraints: [...preShape.constraints, 'UNIQUE (task_key)'] },
+      { ...preShape, kind: 'v' },
+    ]) {
+      const { calls, outcome } = await migrate(shape);
+      expect(outcome).toBe('applied');
+      expect(ddl(calls)).toEqual([
+        'LOCK TABLE native_agents.publications IN ACCESS EXCLUSIVE MODE',
+        'DROP TABLE native_agents.publications',
+        create,
+      ]);
+    }
+  });
+
+  it('refuses a table of another shape that holds rows and leaves it', async () => {
+    const { calls, outcome } = await migrate({ ...preShape, constraints: [] }, 1);
+    expect(outcome).toMatchObject({
+      code: 'publications-shape-differs-with-rows',
+      message: expect.stringContaining('another shape and holds rows'),
+    });
+    expect(ddl(calls)).toEqual(['LOCK TABLE native_agents.publications IN ACCESS EXCLUSIVE MODE']);
   });
 });
 

@@ -12,8 +12,9 @@ try {
   await upgradeNativeApplication(pool);
   console.log('native framework tables and application migrations upgraded');
 } catch (error) {
-  const reason =
-    (error as { code?: unknown }).code ?? (error instanceof Error ? error.name : 'unknown');
+  // A failed migration arrives wrapped by umzug; its cause carries the code.
+  const { code, cause } = error as { code?: unknown; cause?: { code?: unknown } };
+  const reason = code ?? cause?.code ?? (error instanceof Error ? error.name : 'unknown');
   console.error(
     `native upgrade refused (${String(reason)}); preserve state and inspect prerequisites`,
   );

@@ -10,6 +10,62 @@ interface NativeMigration {
   up(client: PoolClient): Promise<unknown>;
 }
 
+// The pre-#51 table, unchanged. Stores provisioned before #51 still hold it,
+// empty, and adopt it as it is.
+const PUBLICATIONS = `CREATE TABLE native_agents.publications (
+  task_key text NOT NULL, run_id uuid NOT NULL REFERENCES native_agents.requests,
+  project text NOT NULL, outcome text NOT NULL, evidence jsonb,
+  PRIMARY KEY(run_id,project))`;
+
+// What the catalog shows for PUBLICATIONS: each column's name, type, NOT NULL
+// and whether it has a default, then every constraint but NOT NULL.
+const PUBLICATIONS_SHAPE = JSON.stringify({
+  kind: 'r',
+  columns: [
+    ['task_key', 'text', true, false],
+    ['run_id', 'uuid', true, false],
+    ['project', 'text', true, false],
+    ['outcome', 'text', true, false],
+    ['evidence', 'jsonb', false, false],
+  ],
+  constraints: [
+    'FOREIGN KEY (run_id) REFERENCES native_agents.requests(run_id)',
+    'PRIMARY KEY (run_id, project)',
+  ],
+});
+
+/** Creates `native_agents.publications` or adopts a table of the same shape.
+ * Another shape is recreated only while it is empty: stored rows are live and
+ * the operator decides about them. */
+async function ensurePublications(client: PoolClient) {
+  // Lasts until the migration commits. With only pg_catalog on the path,
+  // constraint definitions name the referenced table with its schema.
+  await client.query('SET LOCAL search_path TO pg_catalog');
+  const { rows } = await client.query<{ shape: unknown }>(
+    `SELECT json_build_object(
+      'kind', c.relkind,
+      'columns', (SELECT json_agg(json_build_array(a.attname, format_type(a.atttypid, a.atttypmod),
+          a.attnotnull, a.atthasdef OR a.attidentity <> '' OR a.attgenerated <> '') ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped),
+      'constraints', (SELECT json_agg(pg_get_constraintdef(k.oid) ORDER BY pg_get_constraintdef(k.oid) COLLATE "C")
+        FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype <> 'n')) AS shape
+    FROM pg_class c WHERE c.oid = to_regclass('native_agents.publications')`,
+  );
+  const found = rows[0];
+  if (found && JSON.stringify(found.shape) === PUBLICATIONS_SHAPE) return;
+  if (found) {
+    await client.query('LOCK TABLE native_agents.publications IN ACCESS EXCLUSIVE MODE');
+    const held = await client.query('SELECT 1 FROM native_agents.publications LIMIT 1');
+    if (held.rowCount)
+      throw Object.assign(
+        new Error('native_agents.publications has another shape and holds rows; left unchanged'),
+        { code: 'publications-shape-differs-with-rows' },
+      );
+    await client.query('DROP TABLE native_agents.publications');
+  }
+  await client.query(PUBLICATIONS);
+}
+
 export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
   {
     name: '0001-baseline',
@@ -36,6 +92,7 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
     name: '0002-drop-exports',
     up: (client) => client.query('DROP TABLE IF EXISTS native_agents.exports'),
   },
+  { name: '0003-publications', up: ensurePublications },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);
