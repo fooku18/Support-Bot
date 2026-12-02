@@ -149,12 +149,12 @@ it('names a timeout and an HTTP error status of the admin service', async () => 
   const adminUrl = await peer((_req, res) => {
     const status = statuses.shift();
     if (status) res.writeHead(status).end();
-    else setTimeout(() => res.end('{}'), 2500);
   });
   const sync = createAdminConfigSync({
     adminUrl,
     adminToken: 'synthetic',
     async applyDocument() {},
+    timeoutMs: 100,
   });
   expect(await sync.refresh()).toEqual({
     status: 'unavailable',

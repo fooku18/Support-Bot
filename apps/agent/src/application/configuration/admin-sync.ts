@@ -20,6 +20,7 @@ export function createAdminConfigSync(options: {
   applyDocument(document: CoordinatorAdminDocument): Promise<void>;
   signal?: AbortSignal;
   fetch?: typeof fetch;
+  timeoutMs?: number;
 }) {
   const base = new URL(options.adminUrl);
   if (
@@ -38,7 +39,7 @@ export function createAdminConfigSync(options: {
 
   async function pull(): Promise<ConfigSyncResult> {
     const signal = AbortSignal.any([
-      AbortSignal.timeout(1500),
+      AbortSignal.timeout(options.timeoutMs ?? 1500),
       ...(options.signal ? [options.signal] : []),
     ]);
     let response: Response;

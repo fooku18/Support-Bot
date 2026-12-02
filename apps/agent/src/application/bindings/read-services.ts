@@ -68,7 +68,7 @@ function webQuestion(value: unknown): string {
  * checkout, publisher or old execution protocol is instantiated here. */
 export function nativeReadServices(options: {
   configuration(): Promise<CoordinatorConfig>;
-  cli?: { url: string; token: string };
+  cli?: { url: string; token: string; readinessRetryMs?: number };
   /** Page reads: Gemini's URL context, or the isolated web runtime. */
   web?: { reader: WebReader } | { url: string; token: string };
   /** Linked message reads; offered with an assigned, ready Slack instance. */
@@ -103,7 +103,12 @@ export function nativeReadServices(options: {
     ];
     let readiness: CliRuntimeReadiness | undefined;
     if (cli && assigned.length > 0) {
-      const runtime = await fetchCliRuntimeReadiness(cli.url, cli.token).catch(reason);
+      const runtime = await fetchCliRuntimeReadiness(
+        cli.url,
+        cli.token,
+        undefined,
+        cli.readinessRetryMs,
+      ).catch(reason);
       if (typeof runtime === 'string' || runtime.syncError) {
         const why = typeof runtime === 'string' ? runtime : 'tool configuration unavailable';
         leftOut.push(...assigned.map((tool) => ({ tool, reason: why })));
