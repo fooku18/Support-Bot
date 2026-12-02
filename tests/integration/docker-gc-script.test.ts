@@ -20,27 +20,14 @@ afterEach(() => {
 });
 
 // Fake docker: `image ls` prints FAKE_DANGLING dangling images before a prune
-// and FAKE_LEFT after it, or the :ctest references in FAKE_CTEST (plus
-// FAKE_OTHER_REFS, which the script must ignore); `ps` reports a container
-// for the reference in FAKE_CTEST_IN_USE; `image rm` fails for FAKE_RM_FAIL.
-// The prunes print Docker's totals (FAKE_EMPTY=1: nothing reclaimed) or fail
-// with FAKE_PRUNE_FAIL=1.
+// and FAKE_LEFT after it. The prunes print Docker's totals (FAKE_EMPTY=1:
+// nothing reclaimed) or fail with FAKE_PRUNE_FAIL=1.
 const FAKE_DOCKER = `#!/bin/bash
 echo "$*" >> "$FAKE_LOG"
 case "$1 $2" in
   'image ls')
-    if [[ "$*" == *reference=* ]]; then
-      for ref in \${FAKE_CTEST:-} \${FAKE_OTHER_REFS:-}; do echo "$ref"; done
-      exit 0
-    fi
     if [ -f "$FAKE_STATE/pruned" ]; then n=\${FAKE_LEFT:-0}; else n=\${FAKE_DANGLING:-0}; fi
     for i in $(seq 1 "$n"); do echo "sha256:$i 2 days ago 1.2GB"; done
-    exit 0 ;;
-  'ps -aq')
-    [ "$4" = "ancestor=\${FAKE_CTEST_IN_USE:-none}" ] && echo c0ffee
-    exit 0 ;;
-  'image rm')
-    [ "$3" = "\${FAKE_RM_FAIL:-none}" ] && exit 1
     exit 0 ;;
   'image prune')
     touch "$FAKE_STATE/pruned"
@@ -59,13 +46,9 @@ exit 2
 
 const LIST =
   'image ls --no-trunc --filter dangling=true --filter label=org.support-agent.image=1 --format {{.ID}} {{.CreatedSince}} {{.Size}}';
-const CTEST_LIST =
-  'image ls --filter reference=support-agent/*:ctest --filter label=org.support-agent.image=1 --format {{.Repository}}:{{.Tag}}';
 const IMAGE_PRUNE = 'image prune -f --filter label=org.support-agent.image=1';
 const AGE_PRUNE = 'builder prune -f --filter until=168h';
 const CAP_PRUNE = 'builder prune -f --max-used-space 10GB';
-const RUNNER = 'support-agent/runner:ctest';
-const AGENT = 'support-agent/native-answer:ctest';
 
 function run(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'support-agent-docker-gc-'));
@@ -98,71 +81,36 @@ function expectNarrow(calls: string[]) {
     expect(words).not.toContain('--all');
     expect(words).not.toContain('--volumes');
     expect(call).not.toMatch(/\bsystem\b|\bvolume\b|\bcontainer\b|\bnetwork\b/);
-    if (call.startsWith('image rm ')) {
-      expect(words).not.toContain('-f');
-      expect(words).not.toContain('--force');
-      expect(words).toHaveLength(3);
-      expect(words[2]).toMatch(/^support-agent\/[a-z-]+:ctest$/);
-    }
   }
 }
 
 describe('deploy/docker/docker-gc.sh', () => {
-  it('prunes dangling Support Agent images, unused :ctest images and old or excess build cache', () => {
-    const result = run([], { FAKE_DANGLING: '3', FAKE_CTEST: `${RUNNER} ${AGENT}` });
+  it('prunes dangling Support Agent images and old or excess build cache', () => {
+    const result = run([], { FAKE_DANGLING: '3' });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.calls).toEqual([
-      LIST,
-      CTEST_LIST,
-      `ps -aq --filter ancestor=${RUNNER}`,
-      `ps -aq --filter ancestor=${AGENT}`,
-      IMAGE_PRUNE,
-      `image rm ${RUNNER}`,
-      `image rm ${AGENT}`,
-      AGE_PRUNE,
-      CAP_PRUNE,
-      LIST,
-    ]);
+    expect(result.calls).toEqual([LIST, IMAGE_PRUNE, AGE_PRUNE, CAP_PRUNE, LIST]);
     expectNarrow(result.calls);
     expect(result.stdout).toBe(
-      'docker-gc: images_removed=3 ctest_removed=2 ctest_kept=0 image_bytes=1500000000 cache_bytes=2012300000\n',
+      'docker-gc: images_removed=3 image_bytes=1500000000 cache_bytes=2012300000\n',
     );
   });
 
   it('reports zero when nothing is reclaimable', () => {
     const result = run([], { FAKE_EMPTY: '1' });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.calls).toEqual([LIST, CTEST_LIST, IMAGE_PRUNE, AGE_PRUNE, CAP_PRUNE, LIST]);
-    expect(result.stdout).toBe(
-      'docker-gc: images_removed=0 ctest_removed=0 ctest_kept=0 image_bytes=0 cache_bytes=0\n',
-    );
+    expect(result.calls).toEqual([LIST, IMAGE_PRUNE, AGE_PRUNE, CAP_PRUNE, LIST]);
+    expect(result.stdout).toBe('docker-gc: images_removed=0 image_bytes=0 cache_bytes=0\n');
   });
 
-  it('keeps :ctest images a container uses or Docker refuses to remove, and ignores other tags', () => {
-    const result = run([], {
-      FAKE_CTEST: `${RUNNER} ${AGENT} support-agent/admin:ctest`,
-      FAKE_OTHER_REFS: 'support-agent/runner:local support-agent/runner:test',
-      FAKE_CTEST_IN_USE: RUNNER,
-      FAKE_RM_FAIL: AGENT,
-    });
+  it('--dry-run lists the dangling Support Agent images and removes nothing', () => {
+    const result = run(['--dry-run'], { FAKE_DANGLING: '2' });
     expect(result.status, result.stderr).toBe(0);
-    const removals = result.calls.filter((call) => call.startsWith('image rm '));
-    expect(removals).toEqual([`image rm ${AGENT}`, 'image rm support-agent/admin:ctest']);
-    expect(result.calls.join('\n')).not.toMatch(/:local|:test\b/);
-    expectNarrow(result.calls);
-    expect(result.stdout).toContain('ctest_removed=1 ctest_kept=1 ');
-  });
-
-  it('--dry-run lists the dangling Support Agent images and unused :ctest images and removes nothing', () => {
-    const result = run(['--dry-run'], { FAKE_DANGLING: '2', FAKE_CTEST: RUNNER });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.calls).toEqual([LIST, CTEST_LIST, `ps -aq --filter ancestor=${RUNNER}`]);
+    expect(result.calls).toEqual([LIST]);
     expect(result.stdout).toBe(
       [
         'docker-gc: dangling sha256:1 2 days ago 1.2GB',
         'docker-gc: dangling sha256:2 2 days ago 1.2GB',
-        `docker-gc: ctest ${RUNNER}`,
-        'docker-gc: dry-run images_dangling=2 ctest_unused=1',
+        'docker-gc: dry-run images_dangling=2',
         '',
       ].join('\n'),
     );
@@ -183,7 +131,7 @@ describe('deploy/docker/docker-gc.sh', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('docker-gc: docker image prune failed');
     expect(result.stdout).toBe('');
-    expect(result.calls).toEqual([LIST, CTEST_LIST, IMAGE_PRUNE]);
+    expect(result.calls).toEqual([LIST, IMAGE_PRUNE]);
   });
 });
 
