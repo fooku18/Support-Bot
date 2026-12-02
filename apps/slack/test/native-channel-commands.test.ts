@@ -19,7 +19,8 @@ vi.mock('../src/receiver.js', async (original) => ({
     return { start: async () => {}, stop: async () => {} };
   },
 }));
-vi.mock('../src/installations.js', () => ({
+vi.mock('../src/installations.js', async (original) => ({
+  ...(await original<typeof import('../src/installations.js')>()),
   InstallationRegistry: class {
     synced = true;
     get() {
@@ -1220,8 +1221,25 @@ describe('native source authority', () => {
           body: JSON.stringify(identity),
         })
       ).status;
-    return { members, check };
+    return { members, check, installation };
   }
+
+  it('admits a check across a trusted-sender update and refuses one across a new Slack client', async () => {
+    const { check, installation } = await stepChecks(['U1']);
+    const replies = installation.slack.webClient.conversations.replies;
+    let next: unknown;
+    installation.slack.webClient.conversations.replies = (async (...args: unknown[]) => {
+      fixtures.installation = next;
+      return (replies as (...a: unknown[]) => unknown)(...args);
+    }) as typeof replies;
+    next = {
+      identity: { ...installation.identity, trustedBotSenders: [{ botId: 'B9' }] },
+      slack: installation.slack,
+    };
+    expect(await check()).toBe(200);
+    next = { identity: installation.identity, slack: { ...installation.slack } };
+    expect(await check()).toBe(503);
+  });
 
   it('pages the channel roster once per minute for per-step checks of one requester', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });

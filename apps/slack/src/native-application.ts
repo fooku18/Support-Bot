@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { InstallationRegistry, type Installation } from './installations.js';
+import { InstallationRegistry, sameInstallation, type Installation } from './installations.js';
+import { safeErrorSummary } from './slackerrors.js';
 import { createStageLogger } from './logger.js';
 import { configureOutbound, createOutboundDispatcher } from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
@@ -249,7 +250,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       cursor = history.nextCursor;
       if (!cursor || (root && source)) break;
     }
-    if (!root || !source || resolve(identity) !== installation)
+    if (!root || !source || !sameInstallation(resolve(identity), installation))
       throw new Error('source/root authority unavailable');
     return installation;
   }
@@ -359,7 +360,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         result = req.url.endsWith('/linked')
           ? await readLinkedMessage(installation, identity, body.link)
           : await readThreadContext(installation, identity, body.after ?? null);
-        if (resolve(identity) !== installation) throw new Error('installation replaced');
+        if (!sameInstallation(resolve(identity), installation))
+          throw new Error('installation replaced');
       } else if (req.url === '/native-status') {
         const identity = parseTaskKey(body.taskKey);
         if (
@@ -440,7 +442,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
-    } catch {
+    } catch (error) {
+      if (req.method === 'POST') {
+        const route = /^\/[a-z/-]{1,60}$/.test(req.url ?? '') ? req.url : 'other';
+        const reason = error instanceof SyntaxError ? error.name : safeErrorSummary(error);
+        log.warn(`native adapter refused route=${route} reason=${reason}`);
+      }
       if (!res.headersSent) res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
       else res.destroy();
     }
