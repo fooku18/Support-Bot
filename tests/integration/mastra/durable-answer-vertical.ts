@@ -761,8 +761,10 @@ async function attach(
 const wireArgs = (h: any) => ({ runId: h.runId, owner: h.owner, actor: 'UOWNER' });
 const footer = (bytes: string | undefined): string =>
   JSON.parse(new URLSearchParams(bytes).get('blocks')!).at(-2).elements[0].text;
-const loggedFor = (lines: string[], runId: string, code: string) =>
-  lines.some((line) => line.includes(`run_id=${runId}`) && line.includes(code));
+const loggedFor = (lines: string[], runId: string, ...codes: string[]) =>
+  lines.some(
+    (line) => line.includes(`run_id=${runId}`) && codes.every((code) => line.includes(code)),
+  );
 const draining = async () => {
   for (let i = 0; (await service.operations()).accepting; i++) {
     assert(i < 200, 'close never reached the drain');
@@ -790,6 +792,7 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   assert.equal(delivered.outcome, 'delivered');
   const wire = new URLSearchParams(slackBytes.at(-1));
   assert.equal(wire.get('text'), expected);
+  assert.match(footer(slackBytes.at(-1)), /\*test\*$/);
   assert.deepEqual(
     JSON.parse(wire.get('blocks')!)
       .at(-1)
@@ -1409,7 +1412,7 @@ try {
           nativeAgentSender(slack),
         );
         // A presentation that does not wait for the held run settles here.
-        await Promise.race([presenting, new Promise((r) => setTimeout(r, 300))]);
+        await Promise.race([presenting, new Promise((r) => setTimeout(r, 1500))]);
         release();
         const handle = await original;
         assert.equal(handle.runId, duplicate.runId);
@@ -1751,7 +1754,7 @@ try {
         assert.equal(request.model, 'synthetic-alt');
         assert.match(JSON.stringify(request.system), /CHANNEL_PROMPT_MARKER_115/);
         assert.equal(((await adapter.deliver(wireArgs(a))) as any).outcome, 'delivered');
-        assert.match(footer(slackBytes.at(-1)), /Synthetic Alt 2 Mid/);
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2 Mid\*$/);
         // A retained answer is delivered after a change, under the settings
         // its run was accepted with: the footer names the model that ran.
         const held = (await startAndWait({
@@ -1764,7 +1767,7 @@ try {
         channelPrompt = null;
         channelEffort = null;
         assert.equal(((await adapter.deliver(wireArgs(held))) as any).outcome, 'delivered');
-        assert.match(footer(slackBytes.at(-1)), /Synthetic Alt 2 Mid/);
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2 Mid\*$/);
         assert.match(JSON.stringify(recorded.at(-1)), /REMEMBER_rotation_115/);
         // The changed model begins a fresh conversation in the same thread.
         const b = (await startAndWait({
@@ -1902,10 +1905,12 @@ try {
           'ack:notice:failure',
           'notice:failure',
         ]);
+        const lines = warnings.slice(logged);
         assert(
-          loggedFor(warnings.slice(logged), h.runId, 'reason=execution_policy_changed_start_fresh'),
-          JSON.stringify(warnings.slice(logged)),
+          loggedFor(lines, h.runId, 'refused', 'reason=execution_policy_changed_start_fresh'),
+          JSON.stringify(lines),
         );
+        assert(loggedFor(lines, h.runId, 'failure notice'), JSON.stringify(lines));
         return { runId: h.runId, presented };
       } finally {
         afterAdmission = undefined;
@@ -1946,7 +1951,7 @@ try {
         assert.equal(slackBytes.length, posts + 1);
         const wire = new URLSearchParams(slackBytes.at(-1));
         assert.match(wire.get('text')!, /Native answer/);
-        assert.match(footer(slackBytes.at(-1)), /Synthetic Alt 2/);
+        assert.match(footer(slackBytes.at(-1)), /\*Synthetic Alt 2\*$/);
         const inspection = await service.inspect(h.runId, 'UOWNER', h.owner);
         assert.equal(inspection.delivery.outcome, 'delivered');
         assert(inspection.actions.some((a: any) => a.action === 'model:alt'));
@@ -2051,9 +2056,14 @@ try {
           ).rows[0].outcome,
           'withheld',
         );
+        const lines = warnings.slice(warned);
         assert(
-          loggedFor(warnings.slice(warned), h.runId, `reason=${presented.reason}`),
-          JSON.stringify(warnings.slice(warned)),
+          loggedFor(lines, h.runId, 'refused', `reason=${presented.reason}`),
+          JSON.stringify(lines),
+        );
+        assert(
+          loggedFor(lines, h.runId, 'withheld', `reason=${presented.reason}`),
+          JSON.stringify(lines),
         );
         // Terminal: it no longer keeps the instance busy.
         assert.equal((await service.operations()).undelivered, before.undelivered - 1);
@@ -2508,6 +2518,23 @@ try {
       channelEnabled = true;
       revokeOnRead = false;
       return { toolDenied: true, subsequentInferenceDenied: true };
+    });
+    await check('adapter-delivery-of-a-revoked-answer-is-withheld', async () => {
+      const result = (await startAndWait(
+        makeInput('REVOKED_DELIVERY', '1794740015.100006', 'revoked'),
+      )) as any;
+      const sends = slackBytes.length;
+      channelEnabled = false;
+      try {
+        assert.deepEqual(await adapter.deliver(wireArgs(result)), {
+          outcome: 'withheld',
+          reason: 'authorization_revoked',
+        });
+      } finally {
+        channelEnabled = true;
+      }
+      assert.equal(slackBytes.length, sends);
+      return { withheld: true };
     });
   }
 } finally {
