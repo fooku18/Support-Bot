@@ -27,6 +27,7 @@ export interface NativeAgentConfiguration {
   contextTokens: number;
   outputTokens: number;
   maxSteps: number;
+  timeoutMs: number;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -60,14 +61,19 @@ export function answerBefore(deadlineMs: number) {
 
 /** Shared limits, model and memory configuration. The framework owns execution,
  * transcripts and suspension; process-local clients never enter request context. */
-export function nativeAgentConfiguration(options: NativeAgentConfiguration, timeoutMs: number) {
-  for (const n of [options.contextTokens, options.outputTokens, options.maxSteps])
+export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
+  for (const n of [
+    options.contextTokens,
+    options.outputTokens,
+    options.maxSteps,
+    options.timeoutMs,
+  ])
     if (!Number.isSafeInteger(n) || n < 1) throw new Error('invalid answer limits');
   const modelOptions = {
     beforeDispatch: options.beforeDispatch,
     authorizeSearch: options.webSearch?.authorize,
     nativeTextDocuments: !!options.nativeInputs,
-    timeoutMs,
+    timeoutMs: options.timeoutMs,
   };
   const model = createAnswerModel(options.model, modelOptions);
   const forRun = options.modelForRun;
@@ -170,7 +176,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration, time
       modelSettings: {
         maxOutputTokens: options.outputTokens,
         maxRetries: 0,
-        timeout: { totalMs: timeoutMs },
+        timeout: { totalMs: options.timeoutMs },
       },
       ...(options.model.selection.route === 'anthropic'
         ? { providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' as const } } } }

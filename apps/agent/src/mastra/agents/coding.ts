@@ -11,7 +11,6 @@ export const NATIVE_AGENT_VERSION = 1;
 /** Assigned reads and Code Mode are discovered on demand. Coding tools depend on the trusted binding. */
 export function createNativeAgent(
   options: NativeAgentConfiguration & {
-    timeoutMs?: number;
     codeMode?: NativeAgentConfiguration['tools'];
     /** Explore: the thread's workspace (read tools) and clone_repository; sandbox: its tools. */
     coding?: {
@@ -25,10 +24,7 @@ export function createNativeAgent(
     allowed = undefined;
     await options.beforeDispatch();
   };
-  const common = nativeAgentConfiguration(
-    { ...options, beforeDispatch },
-    options.timeoutMs ?? 600000,
-  );
+  const common = nativeAgentConfiguration({ ...options, beforeDispatch });
   return createDurableAgent({
     cleanupTimeoutMs: 0,
     maxSteps: options.maxSteps,

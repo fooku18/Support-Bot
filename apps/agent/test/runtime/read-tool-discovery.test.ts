@@ -126,6 +126,7 @@ it.each([false, true])(
       contextTokens: 8000,
       outputTokens: 1000,
       maxSteps: 5,
+      timeoutMs: 600000,
     });
     const run = async (thread: string) =>
       runNativeSegment(

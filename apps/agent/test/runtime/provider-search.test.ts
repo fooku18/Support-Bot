@@ -84,6 +84,7 @@ async function setup(assigned = true, respond?: Parameters<typeof fixture>[0]) {
     contextTokens: 12000,
     outputTokens: 1000,
     maxSteps: 3,
+    timeoutMs: 600000,
   });
   cleanup.push(() => runtime.mastra.shutdown());
   const run = async (thread = 'search-thread', prompt = 'Search RFC 2606 and cite the source.') => {

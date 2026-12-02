@@ -116,6 +116,7 @@ describe('model input of the native answer agent', () => {
       contextTokens: 200_000,
       outputTokens: 64,
       maxSteps: 3,
+      timeoutMs: 600000,
     });
     const memory = { memory: { thread: 'thread', resource: 'tenant' } };
     const out = await runNativeSegment(await runtime.agent.stream('find it', memory));

@@ -128,6 +128,7 @@ describe('OpenAI Responses durable execution', () => {
       contextTokens: 1024,
       outputTokens: 128,
       maxSteps: 2,
+      timeoutMs: 600000,
     };
     const first = createNativeRuntime(options);
     const second = createNativeRuntime(options);

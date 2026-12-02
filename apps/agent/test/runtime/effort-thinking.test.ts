@@ -91,6 +91,7 @@ it('sends the signed thinking block back before the tool call of the next step',
     contextTokens: 100_000,
     outputTokens: 6000,
     maxSteps: 4,
+    timeoutMs: 600000,
   });
   try {
     const out = await runNativeSegment(
@@ -127,6 +128,7 @@ it('replays the signed thinking block before the ask_user call after a cold resu
     contextTokens: 100_000,
     outputTokens: 6000,
     maxSteps: 4,
+    timeoutMs: 600000,
   };
   const first = createNativeRuntime(options);
   const second = createNativeRuntime(options);

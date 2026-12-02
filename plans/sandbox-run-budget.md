@@ -18,21 +18,26 @@ deadline and the run instructions use it.
 
 ## Decisions and approach
 
-- `createNativeAgent` takes the run's `timeoutMs`. The service already passes
-  its limits; Studio now passes its own. Callers without a budget keep 600000.
+- `timeoutMs` is a required field of `NativeAgentConfiguration`, validated
+  with the other limits, so no caller can fall back to a fixed budget. The
+  service already passed its limits; Studio spreads its own.
 - Answer-only runs (300 s) and explore runs (600 s) now get a Mastra budget
   equal to the service deadline, as explore already had.
+- The per-model-call deadline in `createAnswerModel` follows the same value,
+  so one model call in a sandbox run may take up to the run's hour. The
+  service deadline still ends the run.
 
 ## Work
 
 - [x] Test: the agent's default options carry the run's budget
       (`apps/agent/test/runtime/run-budget.test.ts`).
-- [x] Pass `timeoutMs` through `createNativeAgent` and Studio.
+- [x] Pass `timeoutMs` through `NativeAgentConfiguration` and Studio.
 
 ## Verification
 
 - Deterministic: the new test gets 600000 without the fix and 3600000 with
-  it.
+  it. T0–T2 passed (`apps/agent` 1106 tests); T3 `application` passed (82
+  records).
 - Live: BLOCKED until the image is deployed; then a sandbox run longer than
   10 minutes must go on to its answer.
 
