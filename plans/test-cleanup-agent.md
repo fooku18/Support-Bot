@@ -98,6 +98,8 @@ Section 5, change detectors:
   timeout 1.5 s → 0.1 s, migration wait 4 s → 3 ms, ledger and Datadog cancellation sleeps removed.
 - T3 in the Linux container on `a684fc9`: `application` passed (86 records, 82 s), `settings` passed (2 records, 9 s),
   `tools` with images `local-agent` built from this checkout passed (22 records, 15 s).
+- After the review fixes, on `883834d`: `scripts/test.ps1` passes in full (T0; T1 agent 966; T2 159 of 159; the
+  affected Linux-only files). T3 was not rerun: the fixes change tests only.
 - Live: does not apply (tests and test seams; every default is unchanged).
 
 ## Rollout
