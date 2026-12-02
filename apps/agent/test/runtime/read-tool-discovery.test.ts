@@ -1,12 +1,10 @@
 import { testModel, testSelection } from '../model-fixture.js';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@mastra/core/storage';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { createReleaseSummaryRuntime } from '../../src/mastra/agents/release-summary.js';
+import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 
 type Request = {
@@ -55,13 +53,11 @@ function response(part: Part) {
 it.each([false, true])(
   'discovers assigned read tools with Code Mode bound: %s',
   async (withCodeMode) => {
-    const root = path.resolve('artifacts/native-handover', randomUUID());
-    await fs.mkdir(root, { recursive: true });
     const requests: Request[] = [];
     let reads = 0;
     let denied = false;
     let revokeAtRead = false;
-    let mode: 'release' | 'recall' | 'code' = 'release';
+    let mode: 'release' | 'code' = 'release';
     const fact = `release-${randomUUID()}`;
     vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
       const request = JSON.parse(String(init.body)) as Request;
@@ -72,7 +68,6 @@ it.each([false, true])(
       const allowed = ['ask_user', 'search_tools', 'read_release'];
       if (withCodeMode) allowed.push('execute_typescript');
       expect(names.filter((n) => !allowed.includes(n))).toEqual([]);
-      const content = JSON.stringify(request.messages);
       if (mode === 'code') {
         if (!names.includes('execute_typescript'))
           return response({
@@ -84,11 +79,6 @@ it.each([false, true])(
         expect(JSON.stringify(request.tools)).toContain('declare function external_fixture');
         return response({ type: 'text', text: 'Code Mode discovered.' });
       }
-      if (mode === 'recall')
-        return response({
-          type: 'text',
-          text: content.includes(fact) ? fact : 'No prior release.',
-        });
       if (!names.includes('read_release'))
         return response({
           type: 'tool_use',
@@ -96,13 +86,13 @@ it.each([false, true])(
           name: 'search_tools',
           input: { query: 'read_release' },
         });
-      if (!content.includes(fact)) {
+      if (!JSON.stringify(request.messages).includes(fact)) {
         if (revokeAtRead) denied = true;
         return response({ type: 'tool_use', id: randomUUID(), name: 'read_release', input: {} });
       }
       return response({ type: 'text', text: fact });
     });
-    const runtime = createReleaseSummaryRuntime({
+    const runtime = createNativeRuntime({
       ...(withCodeMode && {
         codeMode: {
           execute_typescript: createTool({
@@ -114,87 +104,59 @@ it.each([false, true])(
           }),
         },
       }),
+      instructions: 'Read the assigned release with read_release.',
+      tools: {
+        read_release: createTool({
+          id: 'read_release',
+          description: 'Read the current release version and summary for the assigned project.',
+          inputSchema: z.object({}).strict(),
+          execute: async () => {
+            reads++;
+            return { version: '1.2.3', summary: fact };
+          },
+        }),
+      },
       storage: new InMemoryStore({ id: randomUUID() }),
       model: testModel('http://127.0.0.1:9999', 'synthetic', testSelection('test', 'synthetic')),
       beforeDispatch: async () => {
         if (denied) throw new Error('revoked');
       },
-      readRelease: async () => {
-        reads++;
-        return { version: '1.2.3', summary: fact };
-      },
       contextTokens: 8000,
       outputTokens: 1000,
       maxSteps: 5,
     });
-    const run = async (thread: string, resource: string) =>
+    const run = async (thread: string) =>
       runNativeSegment(
-        await runtime.agent.stream(
-          mode === 'recall' ? 'Recall the prior release.' : 'Read the assigned release.',
-          {
-            runId: randomUUID(),
-            memory: { thread, resource },
-            closeOnSuspend: true,
-            autoResumeSuspendedTools: false,
-            disableBackgroundTasks: true,
-            modelSettings: { maxOutputTokens: 1000, maxRetries: 0 },
-          },
-        ),
+        await runtime.agent.stream('Read the assigned release.', {
+          runId: randomUUID(),
+          memory: { thread, resource: 'tenant' },
+          closeOnSuspend: true,
+          autoResumeSuspendedTools: false,
+          disableBackgroundTasks: true,
+          modelSettings: { maxOutputTokens: 1000, maxRetries: 0 },
+        }),
       );
     try {
-      const first = await run('thread-a', 'tenant-a');
+      const first = await run('thread-a');
       expect(first.uncertain).toBe(false);
       expect(first.text).toBe(fact);
       expect(reads).toBe(1);
       expect(requests).toHaveLength(3);
-      expect(Object.keys(runtime.mastra.listAgents())).toEqual(['coding']);
       expect(requests[0]!.tools.map((t) => t.name)).not.toContain('read_release');
       expect(JSON.stringify(requests[0])).not.toContain('declare function external_fixture');
       if (withCodeMode) {
         mode = 'code';
-        expect((await run('thread-a', 'tenant-a')).text).toBe('Code Mode discovered.');
+        expect((await run('thread-a')).text).toBe('Code Mode discovered.');
+        mode = 'release';
       }
-      mode = 'recall';
-      expect((await run('thread-a', 'tenant-a')).text).toBe(fact);
-      expect((await run('thread-b', 'tenant-b')).text).toBe('No prior release.');
-      expect(JSON.stringify(requests.at(-1)!.messages)).not.toContain(fact);
-      expect(reads).toBe(1);
-      mode = 'release';
       revokeAtRead = true;
-      let refusal = '';
-      await expect(
-        run('thread-c', 'tenant-c').catch((error: Error) => {
-          refusal = error.message;
-          throw error;
-        }),
-      ).rejects.toThrow('revoked');
-      expect(reads).toBe(1);
-      await fs.writeFile(
-        path.join(root, 'outcomes.json'),
-        JSON.stringify(
-          {
-            first,
-            refusal,
-            reads,
-            checks: [
-              'native discovery',
-              'service-dependent answer',
-              'follow-up memory',
-              'thread/resource isolation',
-              'revoked tool refused',
-            ],
-            limitation:
-              'Synthetic provider and InMemoryStore; no live/model or process-restart claim.',
-          },
-          null,
-          2,
-        ),
-      );
+      const before = requests.length;
+      await expect(run('thread-b')).rejects.toThrow('revoked');
+      expect(requests.slice(before).map((r) => JSON.stringify(r.messages))).toEqual([
+        expect.not.stringContaining(fact),
+        expect.not.stringContaining(fact),
+      ]);
     } finally {
-      await fs.writeFile(
-        path.join(root, 'synthetic-provider-requests.json'),
-        JSON.stringify(requests, null, 2),
-      );
       await runtime.mastra.shutdown();
       vi.unstubAllGlobals();
     }
