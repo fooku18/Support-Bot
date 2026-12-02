@@ -1101,9 +1101,11 @@ async function main(): Promise<void> {
     }
   });
 
-  await check('video: a page that loads for 5 s gives an MP4 of the requested 2 s', async () => {
+  await check('video: a page that loads for 5 s gives 2 s of the loaded page', async () => {
+    // A dark page, so its frames differ from the white one Chromium shows while it loads.
+    const page = ANIMATED_PAGE.replace('background:#fff', 'background:#036');
     const id = await client.startProcess({
-      command: `node -e ${shellQuote(SERVER_SCRIPT(34570, ANIMATED_PAGE, 5000))}`,
+      command: `node -e ${shellQuote(SERVER_SCRIPT(34570, page, 5000))}`,
     });
     try {
       expect(await client.waitForPort(34570, 60_000), 'port 34570 never opened');
@@ -1121,7 +1123,17 @@ async function main(): Promise<void> {
         Math.abs(video.durationMs - seconds * 1000) <= 0.5,
         `the result says ${video.durationMs} ms, ffprobe ${seconds} s`,
       );
-      return `${seconds} s, reported ${video.durationMs} ms`;
+      // The MP4 is the recording's last 2 s: its first frame already shows the
+      // loaded page (dark), not the load (white). Red channel of the mean colour.
+      const pixel = await sh(
+        client,
+        `ffmpeg -v error -nostdin -i /workspace/.media/${video.name} -frames:v 1 -vf scale=1:1 ` +
+          `-f rawvideo -pix_fmt rgb24 - | od -An -tu1`,
+      );
+      const red = Number(pixel.split(/\s+/)[0]);
+      expect(/^\d+\s+\d+\s+\d+$/.test(pixel), `no first frame: ${JSON.stringify(pixel)}`);
+      expect(red < 128, `the first frame is the page's load (red channel ${red}), not the page`);
+      return `${seconds} s, reported ${video.durationMs} ms, first frame red ${red}`;
     } finally {
       await client.stopProcess(id).catch(() => undefined);
     }

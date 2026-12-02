@@ -180,8 +180,10 @@ revision, or the image's revision label). The checks:
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
-    `.media`, fetched by name, and a length over the bound refused; a
-    Playwright video recorded by a command and converted to H.264 MP4;
+    `.media`, fetched by name, and a length over the bound refused; of a
+    page that takes 5 s to load: the requested 2 s, all of the loaded page
+    (the conversion keeps the recording's last `seconds`); a Playwright
+    video recorded by a command and converted to H.264 MP4;
 11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
     `networkStateReset: true`, a `restart: unless-stopped` container, the
     sentinel and an image back; `/tmp` still the emptied `.tmp`, and a new

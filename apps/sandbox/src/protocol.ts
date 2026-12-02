@@ -246,10 +246,11 @@ export const SANDBOX_VIDEO_MAX_BYTES = 20 * 1024 ** 2;
  * Playwright's `recordVideo`, records `seconds` after the page loaded, then
  * converts the WebM to H.264 MP4 (libx264, `yuv420p`, even dimensions,
  * `-movflags +faststart`, no audio) and keeps it in the media directory.
- * The recording starts before the navigation, so the conversion cuts the
- * load (`-ss` at the measured load time) and stops after `seconds` (`-t`):
- * the MP4 is never longer than `seconds`, however long the page took to
- * load. Errors: 400 `invalid-video`; final line `too-large`,
+ * The recording starts before the navigation, so the conversion keeps only
+ * its last `seconds` (`-sseof`, by the recording's own timeline, not the
+ * wall clock): the loaded page, never longer than `seconds`, however long
+ * the page took to load. A recording shorter than `seconds` is kept whole.
+ * Errors: 400 `invalid-video`; final line `too-large`,
  * `video-failed`.
  */
 export interface VideoRequest {
@@ -267,7 +268,8 @@ export interface VideoResult {
   /**
    * The MP4's length as `ffprobe` measures it (`format=duration`, rounded to
    * whole milliseconds): `seconds` of the loaded page (its load is cut),
-   * possibly a frame or two less, never more.
+   * possibly a frame or two less, never more; less if the whole recording
+   * was shorter.
    */
   durationMs: number;
   consoleErrors: string[];
