@@ -1,0 +1,8 @@
+# Live-test fixture: a Compose stack the agent can start in the coding sandbox
+# without a registry. The sentinel image is preloaded in the sandbox's Docker
+# store (apps/sandbox/src/protocol.ts, SENTINEL_IMAGE); it blocks until stopped.
+services:
+  sentinel:
+    image: support-agent/sentinel:1
+    pull_policy: never
+    network_mode: host

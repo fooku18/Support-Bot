@@ -46,6 +46,8 @@ import {
 import { longText, respond } from '../../apps/model-stub/src/directives.js';
 import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
+import { parse as parseYaml } from 'yaml';
+import { SENTINEL_IMAGE } from '../../apps/sandbox/src/protocol.js';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const exactly = (code: string) => new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 /** The live-test project of `.env.e2e`, as a publication fixture must name it. */
@@ -4418,6 +4420,54 @@ describe('publish scenarios', () => {
       ).rejects.toThrow('scenario failed');
       expect(calls).toEqual(['down', 'up gateway publish', 'down', 'up gateway off']);
       expect(state).toMatchObject({ from: 'off', to: 'publish', switched: true, restored: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('live-test GitLab project fixtures', () => {
+  const folder = 'tests/live/fixtures/gitlab-project';
+
+  it('starts one sentinel service from the preloaded image on the host network', () => {
+    expect(parseYaml(fs.readFileSync(`${folder}/compose.yaml`, 'utf8'))).toEqual({
+      services: {
+        sentinel: { image: SENTINEL_IMAGE, pull_policy: 'never', network_mode: 'host' },
+      },
+    });
+  });
+
+  it('lints trailing whitespace in tracked text files, in merge request pipelines only', () => {
+    const ci = parseYaml(fs.readFileSync(`${folder}/ci/lint.yml`, 'utf8'));
+    expect(Object.keys(ci)).toEqual(['lint']);
+    // No image key: the runner's default image applies.
+    expect(Object.keys(ci.lint).sort()).toEqual(['rules', 'script']);
+    expect(ci.lint.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]);
+    expect(ci.lint.script).toHaveLength(1);
+    // The job's script under POSIX sh in a synthetic repository.
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lint-fixture-'));
+    try {
+      const git = (...args: string[]) =>
+        expect(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+      git('init', '-q');
+      fs.writeFileSync(path.join(dir, 'clean.md'), 'clean\n');
+      fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing \n');
+      fs.writeFileSync(path.join(dir, 'binary.bin'), Buffer.from([0, 1, 32, 10]));
+      fs.writeFileSync(path.join(dir, 'untracked.txt'), 'untracked \n');
+      git('add', 'clean.md', 'with space.txt', 'binary.bin');
+      const lint = () =>
+        spawnSync('sh', ['-c', ci.lint.script[0]], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH, TMPDIR: dir },
+        });
+      const failed = lint();
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain('with space.txt:1:trailing ');
+      expect(failed.stdout).not.toMatch(/clean\.md|binary\.bin|untracked/);
+      fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing\n');
+      const passed = lint();
+      expect(passed.status, passed.stdout).toBe(0);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
