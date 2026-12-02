@@ -47,7 +47,7 @@ Section 4, retired-feature guards:
 - [x] `app.test.ts`: the members, users and blocked-members 404s, the `/run-limits` API and form 404s, "Run limits",
       `runLimits` and `maxToolCalls` on the pages, the installation "no status key" check. "Opens a channel on its tools
       page, without people, tabs or a readiness card" is now "links each channel to its tools page", the positive link
-      check. Its unused `post` helper and `csrf` went with it.
+      check. Its unused `post` helper, `csrf` and the `/workspaces` fetch that only scraped it went with it.
 - [x] `settings-preservation.test.ts`: the `/threads*`, `/api/threads*` and `/assets/trace.js` 404s, the
       `/internal/observability/events` 404, "Run limits" on `/config`, and the two "recompiles a stored document whose
       only retired ... is ..." tests. The recompile itself is generic (`compileCandidate().changed`) and the preservation
@@ -65,7 +65,8 @@ Section 4, duplicates and stale tests:
 - [x] `admin compile.test.ts` "grants every member of an enabled channel": deleted, since "grants the people of a
       channel only in paired workspaces and enabled channels" covers it.
 - [x] `admin store.test.ts` "drops old people tables without binding their rows": deleted. Its `channel_users` table
-      moved into `migrations.test.ts` "drops the retired access columns and tables ...".
+      moved into `migrations.test.ts` "drops the retired access columns and tables ...", which also checks after a
+      reopen that its rows never reach the compiled policy.
 - [x] `slack channel-commands.test.ts` "does not acknowledge or admit a task during a command service outage":
       deleted. `native-channel-commands.test.ts` "retains command-service failure for Slack redelivery ..." proves it at
       the real call site.
@@ -76,7 +77,8 @@ Section 4, duplicates and stale tests:
       bounded shapes" holds the field rules).
 - [x] `slack native-startup.test.ts` "refuses gated coding and missing native settings": deleted, since the
       incomplete-configuration test covers it. The `beforeAll` loop that checked that files absent from `src/` were not
-      bundled could not fail. It is gone.
+      bundled could not fail. It is gone, with the metafile it read. The empty-environment start moved into the
+      remaining refusal test.
 
 Section 5, change detectors:
 
@@ -90,8 +92,10 @@ Section 5, change detectors:
 - Deterministic: `scripts/test.ps1` (lumi), T0 to T2 on Windows, on the branch head with this plan: typecheck, lint,
   knip and format pass; T1 admin 155 passed and 2 skipped (the T3 `settings` cases), agent 982, egress 61,
   model-stub 19, slack 228; T2 root 159. No Linux-only test is affected, so no container ran.
-- T3: not required. No settings migration changed, and the only production change is a test seam whose default is
-  unchanged.
+- T3: no settings migration changed, and the only production change is a test seam whose default is unchanged. CI on
+  the PR ran T3 `application` and `tools` green on `8515ceb`
+  ([run 46827312689](https://github.com/fooku18/Support-Bot/actions/runs/46827312689)), which covers the
+  `slackclient.ts` seam.
 - Live: does not apply (tests only).
 
 ## Rollout
