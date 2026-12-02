@@ -81,14 +81,17 @@ describe('settings migrations', () => {
     expect(applied(old).map((row) => row.id)).toEqual(SETTINGS_MIGRATIONS.map((m) => m.name));
   });
 
-  it('drops the retired access columns and table and keeps the installations', async () => {
+  it('drops the retired access columns and tables and keeps the installations', async () => {
     const target = file();
     preRunnerStore(
       target,
       `INSERT INTO installations (team_id, status, last_seen_at, updated_at)
          VALUES ('T0', 'whitelisted', 1, 1);
        CREATE TABLE blocked_members (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-         user_id TEXT NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));`,
+         user_id TEXT NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
+       CREATE TABLE channel_users (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+         user_id TEXT NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
+       INSERT INTO channel_users VALUES ('T0', 'C0', 'U0OLD');`,
     );
     const store = await AdminStore.open({ path: target }, KEY);
     try {
@@ -110,7 +113,9 @@ describe('settings migrations', () => {
     const installations = schema(target).find((row) => row.name === 'installations')?.sql;
     expect(installations).not.toContain('status');
     expect(installations).not.toContain('last_seen_at');
-    expect(schema(target).some((row) => row.name === 'blocked_members')).toBe(false);
+    expect(
+      schema(target).filter((row) => ['blocked_members', 'channel_users'].includes(row.name)),
+    ).toEqual([]);
   });
 
   it('moves a stored trusted bot sender into the sender list, with an audit row', async () => {
