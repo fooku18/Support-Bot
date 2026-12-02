@@ -74,8 +74,17 @@ listed exactly this form as not confirming.
     the deployment.
   - The attribution only in blocks needs no run: a plan reply is decided on
     `event.text` alone, which is then the first case.
-- Live acceptance (gateway suite on the designated test instance, with
-  this branch's images): see Open items.
+- Live acceptance, passed (2026-12-02, gateway mode on the designated test
+  instance, images of `441768b`, sandbox mode, static provider): the
+  `coding-sandbox` scenario with the confirming reply posted as a mention
+  and carrying the same-line attribution,
+  `<@BOT> Confirm plan *Sent using* <@U…|Claude>` (driver checks relaxed
+  locally for that reply only, as in the reproduction). The adapter resumed
+  the plan (`question answered`), the plan was confirmed, and the same run
+  cloned the fixture project and ran `exec` in the sandbox (5 sandbox
+  calls); the answer followed 17 s after the reply. Report
+  `native-live/9ec9ff56-…`; the channel's tools and coding mode were
+  restored.
 
 ## Rollout
 
@@ -85,8 +94,8 @@ its next pin; sandbox mode then accepts the reply its test sender posts.
 ## Open items
 
 - [x] Jakob approves the rule change (2026-12-02, handover revision 33).
-- [ ] **Live acceptance:** the gateway `coding-sandbox` scenario on the
+- [x] **Live acceptance:** the gateway `coding-sandbox` scenario on the
       designated test instance with this branch's images, the confirming
-      reply carrying the same-line attribution. Pending.
+      reply carrying the same-line attribution (passed, see Verification).
 - [ ] **Deployment (after merge):** its sandbox-mode scenario passes with a
       confirming reply.
