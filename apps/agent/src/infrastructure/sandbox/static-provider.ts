@@ -1,16 +1,37 @@
 /**
  * The `static` provider: one fixed daemon (`SANDBOX_STATIC_URL`, token
- * `SANDBOX_STATIC_TOKEN`), for the Compose test instance and T3 in B2. It has
- * no objects to create or delete: acquire checks the daemon's health and
- * protocol and waits for its start work, like the Kubernetes provider. The
- * daemon has no "stop everything" endpoint in this protocol, so suspend and
- * close leave it running and say so in the log.
+ * `SANDBOX_STATIC_TOKEN`), for the Compose test instance and T3. It has no
+ * objects to create or delete: acquire checks the daemon's health and
+ * protocol and waits for its start work, like the Kubernetes provider.
+ *
+ * Every workspace shares the one sandbox, so the lifecycle acts on all of it:
+ * - **suspend** stops every process and keeps the volume, as a deleted pod
+ *   on a kept claim does: the daemon's commands (`DELETE /v1/processes`) and
+ *   every container but the sentinel (`docker stop`). Files, images, named
+ *   volumes, the checkouts and the stored Compose overrides stay, so the
+ *   next acquire's digest compare skips the upload. That acquire reports
+ *   `resumed` for every workspace that held the sandbox before the suspend.
+ * - **close** (and `reset`, between test scenarios) also removes those
+ *   containers, unused named volumes and networks, every checkout, every
+ *   provided git dependency with its URL rewrites, the media and the stored
+ *   Compose overrides; images and the build cache stay as a cache. A closed
+ *   workspace's next step uploads its checkouts from the mirror again, and a
+ *   scenario never clones an earlier scenario's dependency or sees its
+ *   screenshots or generated overrides.
+ * - Retention never closes it: one old thread must not wipe the sandbox of
+ *   the thread that runs now. There is no idle sweep; a cancel suspends.
  */
-import { SANDBOX_PROTOCOL } from '../../../../sandbox/src/protocol.js';
+import { SANDBOX_PROTOCOL, SENTINEL_CONTAINER } from '../../../../sandbox/src/protocol.js';
 import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
-import { DaemonClient, DaemonError, workspaceSettled } from './daemon-client.js';
-import type { SandboxHandle, SandboxProvider } from './provider.js';
+import {
+  DaemonClient,
+  daemonRefused,
+  workspaceSettled,
+  type HealthResponse,
+  type WorkspaceReport,
+} from './daemon-client.js';
+import type { SandboxHandle, SandboxLease, SandboxProvider } from './provider.js';
 import { SandboxError } from './provider.js';
 
 export interface StaticProviderOptions {
@@ -22,18 +43,65 @@ export interface StaticProviderOptions {
   pollMs?: number;
 }
 
+/** What a reset (or a close) removed. */
+export interface StaticResetReport {
+  processes: number;
+  containers: number;
+  checkouts: number;
+  gitDependencies: number;
+  media: number;
+  composeOverrides: number;
+}
+
+/** Bound of the Docker commands of a suspend or a reset. */
+const DOCKER_COMMAND_TIMEOUT_MS = 180_000;
+
+/** IDs of every container but the sentinel (`-a`: also the stopped ones). */
+const otherContainers = (all: boolean) =>
+  `docker ps ${all ? '-a ' : ''}--no-trunc --format '{{.ID}} {{.Names}}' | awk '$2 != "${SENTINEL_CONTAINER}" { print $1 }'`;
+
+/** Counts the IDs in `$ids`; prints `containers=<n>` last. */
+const COUNT = 'n=0; for id in $ids; do n=$((n + 1)); done';
+
+/** The suspend's Docker part: every container but the sentinel stops; nothing is removed. */
+export const STATIC_SUSPEND_SCRIPT = `set -euo pipefail
+ids=$(${otherContainers(false)})
+${COUNT}
+if [ "$n" -gt 0 ]; then docker stop $ids > /dev/null; fi
+echo "containers=$n"`;
+
+/** The close's Docker part: those containers go, then unused named volumes and networks. */
+export const STATIC_RESET_SCRIPT = `set -euo pipefail
+ids=$(${otherContainers(true)})
+${COUNT}
+if [ "$n" -gt 0 ]; then docker rm --force $ids > /dev/null; fi
+docker volume prune --all --force > /dev/null
+docker network prune --force > /dev/null
+echo "containers=$n"`;
+
 export class StaticSandboxProvider implements SandboxProvider {
   readonly kind = 'static' as const;
   private readonly clock: Clock;
+  /** Workspaces that acquired since the last suspend or close. */
+  private readonly holders = new Set<string>();
+  /** Workspaces whose next acquire resumes after a suspend. */
+  private readonly suspended = new Set<string>();
 
   constructor(private readonly options: StaticProviderOptions) {
     this.clock = options.clock ?? systemClock;
   }
 
-  async acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
+  private client(): DaemonClient {
+    return new DaemonClient(this.options.url, this.options.token);
+  }
+
+  /** Polls until the daemon answers with the agent's protocol and its start work settled. */
+  private async ready(
+    signal?: AbortSignal,
+  ): Promise<{ health: HealthResponse; workspace: WorkspaceReport; readyMs: number }> {
     const startedAt = this.clock.now();
     const deadline = startedAt + this.options.readyTimeoutSeconds * 1000;
-    const daemon = new DaemonClient(this.options.url, this.options.token);
+    const daemon = this.client();
     let last: string;
     for (;;) {
       signal?.throwIfAborted();
@@ -46,26 +114,11 @@ export class StaticSandboxProvider implements SandboxProvider {
           );
         const workspace = await daemon.workspace();
         if (workspaceSettled(workspace))
-          return {
-            workspaceId,
-            endpoint: this.options.url,
-            token: this.options.token,
-            podName: null,
-            podUid: null,
-            claimName: null,
-            claimUid: null,
-            nodeName: null,
-            health,
-            workspace,
-            resumed: false,
-            adopted: false,
-            readyMs: this.clock.now() - startedAt,
-            loss: null,
-          };
+          return { health, workspace, readyMs: this.clock.now() - startedAt };
         last = 'start work pending';
       } catch (error) {
         if (error instanceof SandboxError) throw error;
-        if (error instanceof DaemonError && error.status === 401)
+        if (daemonRefused(error, 'unauthorized'))
           throw new SandboxError('unavailable', 'the static sandbox refused SANDBOX_STATIC_TOKEN');
         last = (error as Error).message;
       }
@@ -75,12 +128,89 @@ export class StaticSandboxProvider implements SandboxProvider {
     }
   }
 
-  async suspend(): Promise<void> {
-    this.options.log.info('static sandbox: suspend keeps the daemon and its volume as they are');
+  async acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
+    const { health, workspace, readyMs } = await this.ready(signal);
+    const resumed = this.suspended.delete(workspaceId);
+    this.holders.add(workspaceId);
+    return {
+      workspaceId,
+      endpoint: this.options.url,
+      token: this.options.token,
+      podName: null,
+      podUid: null,
+      claimName: null,
+      claimUid: null,
+      nodeName: null,
+      health,
+      workspace,
+      resumed,
+      adopted: false,
+      readyMs,
+      loss: null,
+    };
   }
 
-  async close(): Promise<void> {
-    this.options.log.info('static sandbox: close keeps the daemon and its volume as they are');
+  /** One fixed daemon has no lifecycle to hold: the lease only acquires. */
+  async lease(workspaceId: string): Promise<SandboxLease> {
+    return { acquire: (signal) => this.acquire(workspaceId, signal), release: () => {} };
+  }
+
+  /** Nothing of a static sandbox belongs to one workspace. */
+  async closeForRetention(): Promise<boolean> {
+    return true;
+  }
+
+  /** Runs a fixed script in the sandbox; its last line is `containers=<n>`. */
+  private async docker(daemon: DaemonClient, script: string, what: string): Promise<number> {
+    const result = await daemon.exec({ command: script, timeoutMs: DOCKER_COMMAND_TIMEOUT_MS });
+    const count = /containers=(\d+)\s*$/.exec(result.output);
+    if (result.exitCode !== 0 || count === null)
+      throw new SandboxError(
+        'unavailable',
+        `the static sandbox's ${what} failed: ${result.timedOut ? 'timed out' : `exit ${result.exitCode ?? result.signal}`}: ${result.output.trim().slice(-300)}`,
+      );
+    return Number(count[1]);
+  }
+
+  /** Stops every process and every container but the sentinel; the volume stays. */
+  async suspend(workspaceId: string): Promise<void> {
+    const daemon = this.client();
+    const processes = await daemon.stopAllProcesses();
+    const containers = await this.docker(daemon, STATIC_SUSPEND_SCRIPT, 'suspend');
+    for (const holder of [...this.holders, workspaceId]) this.suspended.add(holder);
+    this.holders.clear();
+    this.options.log.info(
+      `static sandbox suspended workspace=${workspaceId.slice(0, 16)} processes=${processes} containers=${containers}`,
+    );
+  }
+
+  /** The reset of the whole sandbox; see the header. */
+  async close(workspaceId: string): Promise<void> {
+    const report = await this.reset();
+    this.options.log.info(
+      `static sandbox closed workspace=${workspaceId.slice(0, 16)} processes=${report.processes} containers=${report.containers} checkouts=${report.checkouts} gitDependencies=${report.gitDependencies} media=${report.media} composeOverrides=${report.composeOverrides}`,
+    );
+  }
+
+  /**
+   * Back to an empty sandbox (images and the build cache kept): the live
+   * runner's reset between scenarios (`sandbox-reset.mjs`) and the close.
+   * Waits for the daemon first, so it works right after the sandbox started.
+   */
+  async reset(signal?: AbortSignal): Promise<StaticResetReport> {
+    await this.ready(signal);
+    const daemon = this.client();
+    const processes = await daemon.stopAllProcesses();
+    const containers = await this.docker(daemon, STATIC_RESET_SCRIPT, 'reset');
+    let checkouts = 0;
+    for (const slug of Object.keys((await daemon.workspace(signal)).checkouts))
+      if (await daemon.removeCheckout(slug, signal)) checkouts += 1;
+    const gitDependencies = await daemon.removeGitDependencies(signal);
+    const media = await daemon.removeMedia(signal);
+    const composeOverrides = await daemon.removeComposeOverrides(signal);
+    this.holders.clear();
+    this.suspended.clear();
+    return { processes, containers, checkouts, gitDependencies, media, composeOverrides };
   }
 
   async reconcile(): Promise<void> {}

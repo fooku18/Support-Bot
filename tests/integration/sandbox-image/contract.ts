@@ -11,7 +11,8 @@
  * busy mounts, and the termination message of a failed reset.
  *
  * Everything runs offline: the nested images are the daemon's sentinel and
- * one imported from the sandbox's own git. Containers, volumes and the
+ * two imported from the sandbox's own tools (git; `sandbox-check --develop`'s
+ * node, git and sh). Containers, volumes and the
  * network it creates carry one random prefix and are removed at the end.
  * Exit 0 only if every check passed.
  */
@@ -21,7 +22,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { DaemonClient } from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
+import { generateComposeOverride } from '../../../apps/agent/src/domain/sandbox/compose-override.js';
+import {
+  DaemonClient,
+  DaemonError,
+} from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
+import { DEVELOP_IMAGE_SCRIPT } from '../../../apps/agent/src/infrastructure/sandbox/develop-check.js';
+import { DEVELOP_FIXTURE } from '../../../apps/agent/src/infrastructure/sandbox/develop-fixture.js';
 import {
   GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_PROTOCOL,
@@ -260,6 +267,17 @@ async function sh(
   return result.output.trim();
 }
 
+/** A kept video's length in seconds, as this test's own `ffprobe` reads the stored MP4. */
+async function probedSeconds(client: DaemonClient, name: string): Promise<number> {
+  const out = await sh(
+    client,
+    `ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /workspace/.media/${name}`,
+  );
+  const seconds = Number(out);
+  expect(out !== '' && Number.isFinite(seconds), `ffprobe printed ${JSON.stringify(out)}`);
+  return seconds;
+}
+
 function expect(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -419,8 +437,14 @@ server.listen(0, '127.0.0.1', async () => {
 });
 `;
 
-const SERVER_SCRIPT = (port: number, body: string) =>
-  `require('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.end(${JSON.stringify(body)}); })` +
+/** A page that moves a box, so a video of it has frames that differ. */
+const ANIMATED_PAGE =
+  '<html><body style="margin:0;background:#fff"><div id="box" style="position:absolute;width:80px;height:80px;background:#c33"></div>' +
+  '<script>let x = 0; setInterval(() => { x = (x + 9) % 560; box.style.left = x + "px"; }, 40);</script></body></html>';
+
+/** A server of one page; with `delayMs`, every answer waits that long (a slow page load). */
+const SERVER_SCRIPT = (port: number, body: string, delayMs = 0) =>
+  `require('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); setTimeout(() => s.end(${JSON.stringify(body)}), ${delayMs}); })` +
   `.listen(${port}, '127.0.0.1', () => console.log('listening on ${port}'));`;
 
 function b64(text: string): string {
@@ -600,6 +624,57 @@ async function main(): Promise<void> {
     return `digest ${upload.digest.slice(0, 19)}…`;
   });
 
+  await check('file API: write, read, edit, list, stat, grep, delete; no link escape', async () => {
+    const written = await client.writeFile('demo/api/notes.txt', 'one\n');
+    equal(written.size, 4, 'written size');
+    // Owned by the command account like an uploaded checkout; the new directory too.
+    equal(
+      await sh(client, 'stat -c %u:%g:%a /workspace/demo/api/notes.txt /workspace/demo/api'),
+      '1000:1000:644\n1000:1000:755',
+      'owners and modes',
+    );
+    const read = await client.readFile('demo/api/notes.txt');
+    equal(read.content.toString(), 'one\n', 'read back');
+    // An edit as Mastra's edit_file does it: read, change, write with the mtime it read.
+    await client.writeFile('demo/api/notes.txt', 'two\n', { expectedMtimeMs: read.mtimeMs });
+    equal(await sh(client, 'cat /workspace/demo/api/notes.txt'), 'two', 'edited on disk');
+    const stale = await client
+      .writeFile('demo/api/notes.txt', 'three\n', { expectedMtimeMs: 1 })
+      .catch((error: DaemonError) => error.code);
+    equal(stale, 'stale', 'a stale edit');
+    equal(
+      (await client.listFiles('demo/api')).map((entry) => entry.path).join(','),
+      'notes.txt',
+      'list',
+    );
+    equal((await client.stat('demo/api/notes.txt')).size, 4, 'stat size');
+    // The grep worker runs from the bundle.
+    const found = await client.grep({ pattern: 'tw(o)', path: 'demo/api' });
+    equal(
+      JSON.stringify(found.files),
+      '[{"path":"notes.txt","matches":[{"line":1,"column":0,"text":"two"}]}]',
+      'grep',
+    );
+    await client.remove({ path: 'demo/api/notes.txt', directory: false });
+    const gone = await client.stat('demo/api/notes.txt').catch((error: DaemonError) => error.code);
+    equal(gone, 'no-such-path', 'deleted');
+    // A link a command planted out of the checkout is never followed.
+    await sh(client, 'ln -s /etc /workspace/demo/escape && ln -s /etc/passwd /workspace/demo/pw');
+    const escapes = await Promise.all([
+      client.readFile('demo/escape/passwd').catch((error: DaemonError) => error.code),
+      client.readFile('demo/pw').catch((error: DaemonError) => error.code),
+      client.writeFile('demo/escape/contract.txt', 'x').catch((error: DaemonError) => error.code),
+      client.writeFile('demo/pw', 'x').catch((error: DaemonError) => error.code),
+    ]);
+    equal(escapes.join(','), 'refused,refused,refused,refused', 'link escapes');
+    equal(
+      await sh(client, 'test ! -e /etc/contract.txt && head -c 5 /etc/passwd'),
+      'root:',
+      '/etc untouched',
+    );
+    await sh(client, 'rm /workspace/demo/escape /workspace/demo/pw && rmdir /workspace/demo/api');
+  });
+
   await check('background process: port, logs, stop', async () => {
     const id = await client.startProcess({
       command: `node -e ${shellQuote(SERVER_SCRIPT(34567, 'ok'))}`,
@@ -754,6 +829,202 @@ async function main(): Promise<void> {
     expect(Date.now() - started < 15_000, `unprovided SSH clone took ${Date.now() - started} ms`);
   });
 
+  // sandbox-check --develop's own parts, offline: its image script, its
+  // fixture stack through the generated override, a clone in its image.
+  await check('develop: the check image, its stack by service name, a clone in it', async () => {
+    const tag = 'contract/develop:1';
+    await sh(client, DEVELOP_IMAGE_SCRIPT, {
+      env: { CHECK_IMAGE: tag, CHECK_ID: 'contract' },
+      timeoutMs: 180_000,
+    });
+    const versions = await sh(
+      client,
+      `docker run --rm ${tag} node --version && docker run --rm ${tag} git --version`,
+    );
+    expect(/^v\d+\.\d+\.\d+\ngit version /.test(versions), `the image's tools: ${versions}`);
+    const dir = path.join(scratch, 'develop');
+    for (const [name, content] of Object.entries(DEVELOP_FIXTURE)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    await client.uploadTree('develop', dir);
+    const override = generateComposeOverride(
+      [{ path: 'compose.yaml', content: DEVELOP_FIXTURE['compose.yaml']! }],
+      { projectName: 'contract-develop' },
+    );
+    // As compose_up does: the daemon stores the override outside the checkout. A
+    // command's file of the name the override once had is neither changed nor used.
+    const theirs = 'services:\n  web:\n    environment:\n      THEIRS: "1"\n';
+    await sh(client, `printf '%b' ${shellQuote(theirs)} > docker-compose.support-agent.yml`, {
+      cwd: 'develop',
+    });
+    const stored = await client.storeComposeOverride('contract-develop', override.yaml);
+    equal(stored, '/workspace/.sandbox/compose-overrides/contract-develop.yml', 'stored override');
+    const { upArgv, downArgv } = override.commands(stored);
+    const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker' };
+    const base = upArgv.slice(0, upArgv.indexOf('up')).join(' ');
+    try {
+      await sh(client, `${upArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+      for (const service of override.report.services) {
+        const port = service.listens[0]!.port;
+        expect(await client.waitForPort(port, 60_000), `${service.name} never listened on ${port}`);
+      }
+      const web = override.report.services.find((s) => s.name === 'web')!.listens[0]!.port;
+      const page = await sh(
+        client,
+        `node -e "fetch('http://127.0.0.1:${web}/').then(async (r) => console.log(r.status, await r.text()))"`,
+        { noProxy: true },
+      );
+      expect(
+        page.startsWith('200 ') && page.includes('api answered: contract-marker'),
+        `web did not reach api by name: ${tail(page)}`,
+      );
+      const resolved = await sh(
+        client,
+        `${base} exec -T api node -e "require('node:dns').lookup('web', (e, a) => console.log(e ? e.code : a))"`,
+        { cwd: 'develop', env },
+      );
+      equal(resolved, '127.0.0.1', 'web inside api');
+      // Compose merged the stored override, never the checkout's file.
+      const merged = await sh(client, `${base} config --format json`, { cwd: 'develop', env });
+      expect(!merged.includes('THEIRS'), 'the checkout file was used as an override');
+      const services = (JSON.parse(merged) as { services: Record<string, Record<string, unknown>> })
+        .services;
+      for (const [name, service] of Object.entries(services))
+        equal(service.network_mode, 'host', `${name}'s network mode`);
+    } finally {
+      await sh(client, `${downArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+    }
+    equal(
+      await sh(client, 'cat docker-compose.support-agent.yml', { cwd: 'develop' }),
+      theirs.trim(),
+      "the command's file",
+    );
+    // The bundle of the previous check, cloned inside the check image.
+    const cloned = await sh(
+      client,
+      `docker run --rm ${tag} sh -c 'git clone -q git@git.example.com:team/lib.git /tmp/lib && read -r line < /tmp/lib/README && echo "$line"'`,
+    );
+    equal(cloned, 'contract-dependency', 'cloned content in the check image');
+    return versions.replace('\n', ', ');
+  });
+
+  await check(
+    'compose overrides: outside the checkouts, readable but not writable by commands',
+    async () => {
+      const dir = '/workspace/.sandbox/compose-overrides';
+      const stored = await client.storeComposeOverride('contract-owner', 'services: {}\n');
+      equal(stored, `${dir}/contract-owner.yml`, 'stored path');
+      equal(
+        await sh(client, `stat -c %u:%a ${dir} ${stored} && cat ${stored}`),
+        '0:755\n0:644\nservices: {}',
+        'owners, modes and content',
+      );
+      // A command (uid 1000) can neither plant a link or file there nor change one.
+      for (const command of [
+        `ln -s /tmp/elsewhere ${dir}/planted.yml`,
+        `touch ${dir}/planted.yml`,
+        `printf x > ${stored}`,
+        `rm -f ${stored}`,
+        `ln -sf /tmp/elsewhere ${stored}`,
+      ]) {
+        const result = await client.exec({ command, timeoutMs: 10_000 });
+        expect(result.exitCode !== 0, `a command could: ${command}`);
+      }
+      equal(
+        await sh(client, `ls -A ${dir} && cat ${stored}`),
+        'contract-develop.yml\ncontract-owner.yml\nservices: {}',
+        'the directory',
+      );
+      return stored;
+    },
+  );
+
+  await check(
+    'compose overrides: a claim root commands could write is the daemon’s before it listens',
+    async () => {
+      // A claim as a provisioner may hand it over: root 0777, owned by uid 1000.
+      const open = `${prefix}-open`;
+      const openVolume = `${prefix}-open-workspace`;
+      created.volumes.add(openVolume);
+      onVolume(openVolume, ['sh', '-c', 'mkdir -p /w/.tmp && chmod 0777 /w && chown 1000:1000 /w']);
+      createSandbox(open, openVolume);
+      const openClient = await ready(open);
+      equal(
+        await sh(openClient, 'stat -c %u:%g:%a /workspace /workspace/.sandbox'),
+        '0:0:755\n0:0:755',
+        'the root and .sandbox',
+      );
+      // A command (uid 1000) can't add anything at the top level, nor rename
+      // `.sandbox` or substitute the override directory.
+      for (const command of [
+        'mkdir /workspace/planted',
+        'mv /workspace/.sandbox /workspace/.sandbox-moved',
+        'mv /workspace/.sandbox/compose-overrides /workspace/.sandbox/moved',
+        'mkdir /workspace/.sandbox/planted',
+        'ln -s /tmp /workspace/.sandbox/compose-overrides-planted',
+      ]) {
+        const result = await openClient.exec({ command, timeoutMs: 10_000 });
+        expect(result.exitCode !== 0, `a command could: ${command}`);
+      }
+      // The normal flows: an upload, a command in it, and a Compose stack with a stored override.
+      const openTree = path.join(scratch, 'open-tree');
+      fs.mkdirSync(openTree);
+      fs.writeFileSync(
+        path.join(openTree, 'compose.yaml'),
+        `services:\n  one:\n    image: ${SENTINEL_IMAGE}\n    pull_policy: never\n`,
+      );
+      equal((await openClient.uploadTree('open', openTree)).files, 1, 'uploaded files');
+      equal(await sh(openClient, 'id -u && ls', { cwd: 'open' }), '1000\ncompose.yaml', 'command');
+      const stored = await openClient.storeComposeOverride(
+        'contract-open',
+        'services:\n  one:\n    network_mode: host\n',
+      );
+      const compose = `docker compose -p contract-open -f compose.yaml -f ${stored}`;
+      equal(
+        await sh(
+          openClient,
+          `${compose} up -d --wait >/dev/null 2>&1 && ${compose} ps --format '{{.Service}}={{.State}}' && ` +
+            `docker inspect --format '{{.HostConfig.NetworkMode}}' contract-open-one-1 && ` +
+            `${compose} down --timeout 5 >/dev/null 2>&1`,
+          { cwd: 'open' },
+        ),
+        'one=running\nhost',
+        'compose up with the stored override',
+      );
+      dockerOk(['stop', '--time', '60', open], { timeoutMs: 120_000 });
+      // A `.sandbox` a command could have made there (uid 1000) is never trusted: the start fails.
+      onVolume(openVolume, ['chown', '1000:1000', '/w/.sandbox']);
+      const message = path.join(scratch, 'open-termination-log');
+      fs.writeFileSync(message, '');
+      fs.chmodSync(message, 0o666);
+      const refused = `${prefix}-open-refused`;
+      createSandbox(refused, openVolume, [
+        '--mount',
+        `type=bind,src=${message},dst=/dev/termination-log`,
+      ]);
+      await eventually(
+        'the refused sandbox to exit',
+        () => (running(refused) ? undefined : true),
+        READY_MS,
+      );
+      equal(inspect(refused, '{{.State.ExitCode}}'), '1', 'exit code');
+      expect(!logs(refused).includes('"event":"listening"'), 'it listened');
+      expect(!logs(refused).includes('"event":"dockerd-ready"'), 'it started dockerd');
+      const text = fs.readFileSync(message, 'utf8');
+      equal(
+        text,
+        "workspace-unsafe: /workspace/.sandbox belongs to uid 1000, not the daemon's uid 0",
+        'termination message',
+      );
+      for (const container of [open, refused]) {
+        docker(['rm', '--force', '--volumes', container]);
+        created.containers.delete(container);
+      }
+      return text;
+    },
+  );
+
   await check('screenshot: real Chromium, a PNG', async () => {
     const id = await client.startProcess({
       command: `node -e ${shellQuote(SERVER_SCRIPT(34568, '<html><body style="background:#2a6"><h1>contract</h1></body></html>'))}`,
@@ -769,7 +1040,88 @@ async function main(): Promise<void> {
       equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'PNG signature');
       equal(png.readUInt32BE(16), 800, 'width');
       equal(png.readUInt32BE(20), 600, 'height');
-      return `${png.length} bytes, ${shot.consoleErrors.length} console errors`;
+      // The copy in the media directory, which belongs to the daemon.
+      const copy = await client.media(shot.name);
+      equal(copy.contentType, 'image/png', 'media type');
+      expect(copy.content.equals(png), 'the media copy differs from the answered PNG');
+      equal(
+        await sh(client, `stat -c %u:%a /workspace/.media /workspace/.media/${shot.name}`),
+        '0:755\n0:644',
+        'media owners',
+      );
+      const planted = await client.exec({
+        command: 'touch /workspace/.media/x',
+        timeoutMs: 10_000,
+      });
+      expect(planted.exitCode !== 0, 'a command could write into the media directory');
+      return `${png.length} bytes, ${shot.consoleErrors.length} console errors, ${shot.name}`;
+    } finally {
+      await client.stopProcess(id).catch(() => undefined);
+    }
+  });
+
+  await check('video: POST /v1/video keeps an H.264 MP4 in the media directory', async () => {
+    const id = await client.startProcess({
+      command: `node -e ${shellQuote(SERVER_SCRIPT(34569, ANIMATED_PAGE))}`,
+    });
+    try {
+      expect(await client.waitForPort(34569, 60_000), 'port 34569 never opened');
+      const video = await client.video({
+        url: 'http://127.0.0.1:34569/',
+        seconds: 2,
+        width: 640,
+        height: 360,
+      });
+      const file = `/workspace/.media/${video.name}`;
+      // ffprobe prints the fields in its own order: codec, width, height, pixel format.
+      const [stream, box] = (
+        await sh(
+          client,
+          `ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,pix_fmt -of csv=p=0 ${file} | tr , ' '; ` +
+            `dd if=${file} bs=1 skip=4 count=4 2>/dev/null`,
+        )
+      ).split('\n');
+      equal(stream, 'h264 640 360 yuv420p', 'codec, size and pixel format');
+      equal(box, 'ftyp', 'MP4 header');
+      const fetched = await client.media(video.name);
+      equal(fetched.contentType, 'video/mp4', 'media type');
+      equal(fetched.content.length, video.bytes, 'bytes');
+      const measured = await probedSeconds(client, video.name);
+      expect(
+        Math.abs(video.durationMs - measured * 1000) <= 0.5,
+        `the result says ${video.durationMs} ms, ffprobe ${measured} s`,
+      );
+      const tooLong = await client
+        .video({ url: 'http://127.0.0.1:34569/', seconds: 31 })
+        .catch((error: DaemonError) => error.code);
+      equal(tooLong, 'invalid-video', 'over the length bound');
+      return `${video.bytes} bytes, ${video.durationMs} ms`;
+    } finally {
+      await client.stopProcess(id).catch(() => undefined);
+    }
+  });
+
+  await check('video: a page that loads for 5 s gives an MP4 of the requested 2 s', async () => {
+    const id = await client.startProcess({
+      command: `node -e ${shellQuote(SERVER_SCRIPT(34570, ANIMATED_PAGE, 5000))}`,
+    });
+    try {
+      expect(await client.waitForPort(34570, 60_000), 'port 34570 never opened');
+      const video = await client.video({
+        url: 'http://127.0.0.1:34570/',
+        seconds: 2,
+        width: 320,
+        height: 240,
+      });
+      const seconds = await probedSeconds(client, video.name);
+      // The encoder may end a frame or two early, never later than the request.
+      expect(seconds > 1.5 && seconds <= 2.05, `the MP4 lasts ${seconds} s, not 2 s`);
+      // The result reports the measured length, within the rounding to milliseconds.
+      expect(
+        Math.abs(video.durationMs - seconds * 1000) <= 0.5,
+        `the result says ${video.durationMs} ms, ffprobe ${seconds} s`,
+      );
+      return `${seconds} s, reported ${video.durationMs} ms`;
     } finally {
       await client.stopProcess(id).catch(() => undefined);
     }

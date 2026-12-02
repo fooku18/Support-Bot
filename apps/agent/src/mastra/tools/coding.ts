@@ -3,7 +3,8 @@
  * them. Adapted from 79f4c4a (mastra/tools/coding.ts): the same Workspace on
  * a contained local filesystem over the checkouts, with only the read tools
  * enabled. There is no command sandbox, verification, export or publication;
- * those return with the sandbox.
+ * the sandbox tools (`sandbox.ts`) reuse its bounded file system, and the
+ * receipts below cover both modes.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -33,7 +34,7 @@ export const EXPLORE_WORKSPACE_TOOLS = [
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
 /** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
-class BoundedFilesystem extends LocalFilesystem {
+export class BoundedFilesystem extends LocalFilesystem {
   override async readFile(...args: Parameters<LocalFilesystem['readFile']>) {
     const { size } = await this.stat(args[0]);
     if (size > MAX_READ_BYTES)
@@ -140,10 +141,28 @@ export async function createExploreBinding(
 }
 
 /** Tools whose successful calls a coding run records (`coding:<tool>:<hashed call ID>`). */
-const RECORDED = new Set<string>(['clone_repository', ...EXPLORE_WORKSPACE_TOOLS]);
+const RECORDED = new Set<string>([
+  'clone_repository',
+  ...EXPLORE_WORKSPACE_TOOLS,
+  // Sandbox mode: what a live check asks about (commands, writes, the stack, media).
+  'exec',
+  'verify',
+  'start_process',
+  'stop_process',
+  'wait_for_port',
+  'compose_up',
+  'compose_down',
+  'screenshot',
+  'record_video',
+  'provide_git_dependency',
+  'mastra_workspace_write_file',
+  'mastra_workspace_edit_file',
+  'mastra_workspace_mkdir',
+  'mastra_workspace_delete',
+]);
 
 /**
- * Successful explore tool calls of a segment, for the run's evidence: the
+ * Successful coding tool calls of a segment, for the run's evidence: the
  * tool name and a hash of the call ID, never paths, arguments or contents.
  */
 export function codingReceipts(steps: LLMStepResult[]): Array<{ tool: string; id: string }> {

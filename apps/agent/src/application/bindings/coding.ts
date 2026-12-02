@@ -9,6 +9,7 @@ import { createStageLogger, type StageLogger } from '../../infrastructure/logger
 import type { TrustedGitlab } from '../../domain/publication/checkouts.js';
 import { checkGitlabRuntime, resolveGitlabCredential } from './gitlab-credential.js';
 import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retention.js';
+import type { SandboxRuntime } from './sandbox-runtime.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -24,8 +25,12 @@ export interface CodingContext {
 }
 
 export interface CodingBinding {
+  /** `explore` reads clones on the agent; `sandbox` develops in the thread's sandbox. */
+  mode: 'explore' | 'sandbox';
   /** Part of the execution policy hash of a coding run. */
   version: string;
+  /** Sandbox mode: the process's sandbox lifecycle (provider, sweeps, cancel). */
+  sandbox?: SandboxRuntime;
   /** One retention pass over the coding store; `active` reports a running thread. */
   sweep?(active: (workspaceId: string) => boolean): Promise<string[]>;
   /** The run's context, or undefined when the channel has no ready GitLab. */
@@ -37,8 +42,8 @@ export interface CodingBinding {
 }
 
 /**
- * Trusted deployment binding for the explore tools, restored from 79f4c4a
- * (bindings/coding.ts). The channel's GitLab instance is pinned at the start
+ * Trusted deployment binding for the coding tools (explore, and sandbox with
+ * `sandbox`), restored from 79f4c4a (bindings/coding.ts). The channel's GitLab instance is pinned at the start
  * of a run and re-checked around every GitLab call; the Git credential stays
  * in this closure. Typed API operations still use the credential-owning
  * runtime. Adaptations: the credential resolution moved to
@@ -56,17 +61,23 @@ export function nativeCoding(options: {
   codingToken?: string;
   /** `CODING_WORKSPACE_TTL_DAYS`. */
   workspaceTtlDays: number;
+  /** Sandbox mode's lifecycle; absent in explore. */
+  sandbox?: SandboxRuntime;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
   const logger = createStageLogger('native-coding');
+  const sandbox = options.sandbox;
   return {
-    version: 'explore-1',
+    ...(sandbox
+      ? { mode: 'sandbox' as const, version: 'sandbox-1', sandbox }
+      : { mode: 'explore' as const, version: 'explore-1' }),
     sweep: (active) =>
       sweepWorkspaces({
         storageDir: options.storageDir,
         ttlDays: options.workspaceTtlDays,
         active,
+        ...(sandbox ? { closeSandbox: (id: string) => sandbox.closeForRetention(id) } : {}),
         log: retentionLog,
       }),
     async prepare({ identity, signal, authorize }) {

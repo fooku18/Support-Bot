@@ -2,7 +2,8 @@
  * Streaming tree transfer protocol (version 2, uncompressed).
  *
  * Restored from `79f4c4a:apps/agent/src/domain/publication/transfer.ts` with
- * unchanged behaviour (this comment and one lint fix differ). Its users
+ * unchanged behaviour (this comment, one lint fix and the change set's
+ * base64 check, which overflowed the stack on a file of a few MiB, differ). Its users
  * import it by relative path: the sandbox daemon, `admin-cli sandbox-check`
  * and the agent's workspace mirror. The golden test pins the manifest digest
  * and the stream bytes to that commit's output. The wire format (media type
@@ -988,7 +989,14 @@ export interface WorkChangeBounds {
   maxDeleted?: number;
 }
 
-const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/**
+ * Padded base64. A repeated group (`(?:…{4})*`) would overflow V8's
+ * backtracking stack on a few MiB of content, so the characters are one
+ * class and the length is checked apart (`isBase64`).
+ */
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+const isBase64 = (value: string) => value.length % 4 === 0 && BASE64_RE.test(value);
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[], what: string): void {
   const own = Object.keys(value);
@@ -1064,7 +1072,7 @@ export function validateWorkChanges(parsed: unknown, bounds: WorkChangeBounds): 
       if (
         (entry.mode !== '100644' && entry.mode !== '100755') ||
         typeof entry.contentB64 !== 'string' ||
-        !BASE64_RE.test(entry.contentB64)
+        !isBase64(entry.contentB64)
       )
         throw new TransferError(`invalid changed file: ${shown(entryPath)}`);
       const padding = entry.contentB64.endsWith('==') ? 2 : entry.contentB64.endsWith('=') ? 1 : 0;

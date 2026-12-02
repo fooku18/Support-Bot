@@ -1,0 +1,26 @@
+# Every way a service can be named: service name, container_name, hostname,
+# network aliases and links aliases.
+services:
+  app:
+    image: example/app:1
+    links:
+      - 'db:database'
+    networks:
+      - back
+  db:
+    image: postgres:17
+    container_name: app-postgres
+    networks:
+      back:
+        aliases:
+          - pg
+          - primary-db
+  search:
+    image: opensearchproject/opensearch:2
+    hostname: search.local
+    extra_hosts:
+      - 'db:10.0.0.5'
+    networks:
+      - back
+networks:
+  back: {}

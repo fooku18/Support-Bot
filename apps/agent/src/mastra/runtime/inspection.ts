@@ -118,7 +118,8 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
     snapshot?.status === 'suspended' &&
     step?.status === 'suspended' &&
     payload?.type === 'suspension' &&
-    payload.toolName === 'ask_user' &&
+    // `propose_plan` (sandbox mode) asks its plan question the same way.
+    (payload.toolName === 'ask_user' || payload.toolName === 'propose_plan') &&
     typeof payload.toolCallId === 'string' &&
     typeof payload.toolCallSuspended?.question === 'string'
   ) {
@@ -132,6 +133,9 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
       question: payload.toolCallSuspended.question,
       ...(options.length ? { options } : {}),
       ...(payload.toolCallSuspended.selectionMode === 'multi_select' ? { multiSelect: true } : {}),
+      // Only a plan question names its tool (the adapter's explicit-mention
+      // confirmation answers nothing else), so an `ask_user` projection is unchanged.
+      ...(payload.toolName === 'propose_plan' ? { tool: 'propose_plan' as const } : {}),
     };
   }
 }

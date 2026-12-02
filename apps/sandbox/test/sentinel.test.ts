@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -152,6 +153,36 @@ describe('sentinel', () => {
     const calls = h.cliCalls().filter((call) => call.start === 2);
     expect(calls.map((call) => call.args.slice(0, 2).join(' '))).toEqual(
       expect.arrayContaining(['start support-agent-sentinel', 'rm --force']),
+    );
+  });
+
+  it("never shows the fake engine's store half written while it changes", async () => {
+    // The fake dockerd saves its store on every change; a test (like
+    // sentinelRunning) may read it at any moment.
+    const h = harness();
+    await h.start();
+    const pulls = spawn(
+      'sh',
+      [
+        '-c',
+        `for i in $(seq 1 60); do "$0" pull "image-$i" >/dev/null || exit 1; done`,
+        path.join(h.root, 'real-docker'),
+      ],
+      { stdio: 'ignore' },
+    );
+    const ended = new Promise<number | null>((resolve) => pulls.on('close', resolve));
+    let running = true;
+    void ended.then(() => (running = false));
+    let reads = 0;
+    while (running) {
+      expect(() => h.engine()).not.toThrow();
+      reads += 1;
+      // A turn for the close event, without leaving the reads much room.
+      if (reads % 50 === 0) await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(await ended).toBe(0);
+    expect(h.engine().images.filter((image) => image.tags[0]?.startsWith('image-'))).toHaveLength(
+      60,
     );
   });
 });

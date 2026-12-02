@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { testSelection } from '../model-fixture.js';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
@@ -123,4 +123,53 @@ it('gives an explore deployment its own execution policy', async () => {
   ).definition(identity, config());
   expect(off.hash).toBe(PINNED.hash);
   expect(explore.hash).not.toBe(PINNED.hash);
+});
+
+describe('the coding deployments pin their own instructions, limits and execution policy', () => {
+  const receipts = {
+    stopped: async () => false,
+    inputReceipts: async () => [],
+  } as unknown as ReturnType<typeof createNativeAgentStorage>;
+  const policy = async (
+    mode: 'explore' | 'sandbox',
+    modeLimits: { outputTokens: number; maxSteps: number; timeoutMs: number },
+    version: string,
+  ) => {
+    const instructions = nativeInstructions(modeLimits, { coding: mode });
+    const options = {
+      instructions,
+      limits: modeLimits,
+      channelInstructions: async () => '',
+      inputs: {},
+      coding: { version },
+    } as unknown as NativeAgentOptions;
+    const { hash } = await createNativeAgentAuthority(options, receipts).definition(
+      identity,
+      config(),
+    );
+    return { instructions: sha(instructions), hash };
+  };
+
+  it('explore: as on main (40 steps / 600 s)', async () => {
+    // Taken on main 3ee7f3a (explore, built-in instructions v2); B2 leaves explore unchanged.
+    expect(
+      await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
+    ).toEqual({
+      instructions: 'bf3beff5991b0e89952757d948062296ee16859723c5b06ecb834cde034a55dd',
+      hash: '860cd0b2f2ea7554bf594c48c2e4dd7681caf8dc9d3d6c8091a6e29a82c95906',
+    });
+  });
+
+  it('sandbox: 80 steps / 3600 s and the sandbox instructions', async () => {
+    expect(
+      await policy(
+        'sandbox',
+        { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
+        'sandbox-1',
+      ),
+    ).toEqual({
+      instructions: 'd84994abade78ec5b96e0d4c6197cf7460464770efd8bcfc3ef449cc952d3bc6',
+      hash: '459175631043e9ff315029f5e6f284a733a42586bb9de34a97f0287b766c2f56',
+    });
+  });
 });

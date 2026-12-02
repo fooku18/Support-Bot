@@ -71,13 +71,15 @@ For managed PostgreSQL over TCP, set `NATIVE_PG_SSLMODE=verify-full` on the agen
 
 Coding is off by default. Each step has its own switch on the agent, and merged code never turns one on by itself:
 
-| Setting               | Values                      | Default | Turns on                                                            |
-| --------------------- | --------------------------- | ------- | ------------------------------------------------------------------- |
-| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: not yet released |
-| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released          |
-| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released        |
+| Setting               | Values                      | Default | Turns on                                                                |
+| --------------------- | --------------------------- | ------- | ----------------------------------------------------------------------- |
+| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: develop in a sandbox |
+| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released              |
+| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released            |
 
 The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
+
+`CODING_MODE=sandbox` needs the same plus the [sandbox settings](sandbox.md#settings) and valid template files; startup and `config-check` check them alike, and ignore them in `off` and `explore`. A sandbox run gets 80 steps and 3600 seconds (explore 40 and 600, answers 25 and 300). At startup the agent checks its service account's sandbox permissions and reconciles its sandboxes before it serves coding runs; a failure there (no service account, missing RBAC, an unreachable API) leaves the sandbox tools refusing with the logged reason and is retried every minute, never a crash. See [sandbox mode](sandbox.md#sandbox-mode) for the tools and the plan confirmation.
 
 Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
 

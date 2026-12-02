@@ -72,6 +72,40 @@ it('logs the failing readiness stage and the cause code, never a message', async
   ]);
 });
 
+it('passes how a resumed answer came (button or reply) and nothing else', async () => {
+  const resumed: unknown[][] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      resume: async (...args: unknown[]) => {
+        resumed.push(args);
+        return { runId: 'r' };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  for (const via of ['button', 'reply', 'other', undefined])
+    await fetch(`http://127.0.0.1:${app.port}/agents/resume`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        runId: 'r',
+        actor: 'U1',
+        owner: 'o',
+        toolCallId: 't',
+        answer: 'a',
+        via,
+      }),
+    });
+  expect(resumed.map((args) => args[5])).toEqual(['button', 'reply', undefined, undefined]);
+});
+
 it('answers a malformed body with 400 invalid_body', async () => {
   const { post, errors } = await serve(async () => ({}));
   const response = await post('{"runId":');

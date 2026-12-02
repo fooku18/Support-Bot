@@ -1,7 +1,8 @@
 /**
- * `admin-cli sandbox-check` (base level, handover section 8a): the
+ * `admin-cli sandbox-check [--develop]` (handover section 8a): the
  * deployment's self-test of the sandbox path, run from the runtime image as
- * a Job with the agent's service account. It needs the `SANDBOX_*` settings,
+ * a Job with the agent's service account. The base level is the post-deploy
+ * canary; `--develop` adds the develop steps (B2). It needs the `SANDBOX_*` settings,
  * not `CODING_MODE`, and runs under its own owner (`SANDBOX_CHECK_OWNER`,
  * default `<SUPPORT_AGENT_INSTANCE>-check-<random>`) with a temp record
  * store, so it never touches the agent's sandboxes.
@@ -27,14 +28,14 @@ import {
   type CheckReport,
   type CheckSettings,
 } from '../infrastructure/sandbox/self-check.js';
-import { required, setting } from './configuration.js';
+import { required, setting } from './settings.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,
   type SandboxConfiguration,
 } from './sandbox-configuration.js';
 
-const USAGE = 'sandbox-check: usage: admin-cli sandbox-check';
+const USAGE = 'sandbox-check: usage: admin-cli sandbox-check [--develop]';
 const IMAGE_REFERENCE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 
 function url(name: string, value: string, schemes: string[]): URL {
@@ -111,6 +112,7 @@ export function sandboxCheckSettings(
       readyTimeoutSeconds: config.limits.readyTimeoutSeconds,
       commandTimeoutMs: config.limits.commandTimeoutMs,
       agentRevision: setting(env, 'SUPPORT_AGENT_REVISION') ?? 'unknown',
+      npmRegistry: optional('SANDBOX_CHECK_NPM_REGISTRY', ['https']),
     },
   };
 }
@@ -131,11 +133,18 @@ export async function runSandboxCheckCli(
     serviceAccountDir?: string;
     /** The provider for a validated configuration (tests); default: the real one. */
     provider?: (config: SandboxConfiguration, storageDir: string) => CheckProvider;
-    options?: Omit<CheckOptions, 'signal' | 'progress'>;
+    options?: Omit<CheckOptions, 'signal' | 'progress' | 'develop'>;
   } = {},
 ): Promise<number> {
+  let develop: boolean;
   try {
-    parseArgs({ args: argv, options: {}, strict: true, allowPositionals: false });
+    const { values } = parseArgs({
+      args: argv,
+      options: { develop: { type: 'boolean', default: false } },
+      strict: true,
+      allowPositionals: false,
+    });
+    develop = values.develop;
   } catch {
     io.err(USAGE);
     return 64;
@@ -188,9 +197,10 @@ export async function runSandboxCheckCli(
     } catch (error) {
       return refuse(`no Kubernetes connection: ${(error as Error).message}`, 'connection');
     }
-    io.err(`sandbox-check: owner ${settings.check.owner}`);
+    io.err(`sandbox-check: owner ${settings.check.owner}${develop ? ', develop level' : ''}`);
     const report = await runSandboxCheck(provider, settings.check, {
       ...deps.options,
+      develop,
       signal: deps.signal,
       progress: io.err,
     });

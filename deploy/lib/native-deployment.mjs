@@ -18,7 +18,7 @@ export const MODEL_MODE_FILE = 'model-mode';
 export const MODEL_MODES = ['gateway', 'stub'];
 /** The coding mode of the last test:stack:up (`off` unless asked for). Env files never select it. */
 export const CODING_MODE_FILE = 'coding-mode';
-export const CODING_MODES = ['off', 'explore'];
+export const CODING_MODES = ['off', 'explore', 'sandbox'];
 export function readCodingMode(dir) {
   const file = path.join(dir, CODING_MODE_FILE);
   if (!fs.existsSync(file)) return 'off';
@@ -28,7 +28,8 @@ export function readCodingMode(dir) {
   return mode;
 }
 export function writeCodingMode(dir, mode) {
-  if (!CODING_MODES.includes(mode)) throw new Error('--coding-mode must be off or explore');
+  if (!CODING_MODES.includes(mode))
+    throw new Error('--coding-mode must be off, explore or sandbox');
   fs.writeFileSync(path.join(dir, CODING_MODE_FILE), `${mode}\n`, { mode: 0o644 });
 }
 /** The recorded model mode of a test instance, or null before the first start. */
@@ -110,11 +111,35 @@ function webReader(env, { webRuntime, modelMode }) {
   return true;
 }
 
+const SANDBOX_HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** The opt-in test sandbox (`--coding-mode sandbox`, deploy/compose.sandbox.yaml):
+ * its daemon token and its proxy's allowlist, checked before Docker. */
+function sandboxSettings(env) {
+  const token = env.NATIVE_SANDBOX_TOKEN?.trim() ?? '';
+  if (token.length < 32 || /\s/.test(token) || /<operator:|placeholder/i.test(token))
+    throw new Error('NATIVE_SANDBOX_TOKEN of at least 32 characters is required for the sandbox');
+  const hosts = ['NATIVE_SANDBOX_EGRESS_HOSTS', 'NATIVE_SANDBOX_EGRESS_RUNTIME_HOSTS'].flatMap(
+    (key) => {
+      const list = (env[key] ?? '')
+        .split(',')
+        .map((host) => host.trim())
+        .filter(Boolean);
+      for (const host of list)
+        if (!SANDBOX_HOST.test(host)) throw new Error(`${key} must list host names`);
+      return list;
+    },
+  );
+  if (hosts.length === 0)
+    throw new Error(
+      'NATIVE_SANDBOX_EGRESS_HOSTS or NATIVE_SANDBOX_EGRESS_RUNTIME_HOSTS must name a host the sandbox may reach',
+    );
+}
 /** Validate a deployment and select the execution service's secret overlays. */
 export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } = {}) {
   if (!file) throw new Error('--env-file is required');
   if (!MODEL_MODES.includes(modelMode)) throw new Error('--model-mode must be stub or gateway');
-  if (!CODING_MODES.includes(codingMode)) throw new Error('--coding-mode must be off or explore');
+  if (!CODING_MODES.includes(codingMode))
+    throw new Error('--coding-mode must be off, explore or sandbox');
   const envFile = path.resolve(file),
     env = readEnvFile(envFile);
   const socketMode = env.SLACK_SOCKET_MODE?.trim() || 'on';
@@ -225,6 +250,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     )
       throw new Error(`${key} must name an existing secret file`);
   }
+  if (codingMode === 'sandbox') sandboxSettings(env);
   if (['E2E_SLACK_SENDER_TOKEN', 'TEST_SLACK_SENDER_TOKEN'].some((k) => k in env))
     throw new Error('harness credentials are forbidden in application env');
   return {
@@ -288,6 +314,7 @@ export function compose(d, args) {
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native'
         ? ['-f', path.join(repo, 'deploy/compose.observability.yaml')]
         : []),
+      ...(d.codingMode === 'sandbox' ? ['-f', path.join(repo, 'deploy/compose.sandbox.yaml')] : []),
       ...args,
     ],
     d.overrides,
@@ -323,6 +350,8 @@ export function requireNativeProject(d) {
           'admin',
           'egress',
           'model-stub',
+          'sandbox',
+          'sandbox-egress',
         ].includes(c.service),
     )
   )

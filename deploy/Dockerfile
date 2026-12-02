@@ -337,7 +337,7 @@ RUN set -eux; \
     node --version; npm --version; git --version; jq --version; task --version; \
     docker --version; docker compose version; docker buildx version; dockerd --version; \
     containerd --version; tini --version; ip -V; umount --version; \
-    ffmpeg -hide_banner -encoders | grep -q libx264; \
+    ffmpeg -hide_banner -encoders | grep -q libx264; ffprobe -version > /dev/null; \
     test -d /tmp && test ! -L /tmp
 ENV NODE_ENV=production
 EXPOSE 8080

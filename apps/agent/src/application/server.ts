@@ -94,7 +94,14 @@ export function startNativeAgentServer(options: {
           result = await options.agents.start(b as NativeAgentInput, b.newThread === true);
           break;
         case '/agents/resume':
-          result = await options.agents.resume(b.runId, b.actor, b.owner, b.toolCallId, b.answer);
+          result = await options.agents.resume(
+            b.runId,
+            b.actor,
+            b.owner,
+            b.toolCallId,
+            b.answer,
+            b.via === 'button' || b.via === 'reply' ? b.via : undefined,
+          );
           break;
         case '/agents/result':
           result = await options.agents.result(b.runId, b.actor, b.owner);

@@ -1,0 +1,39 @@
+# Clashes that only appear under host networking.
+services:
+  # Both containers listen on 80; the published ports differ.
+  web:
+    image: nginx:1.29
+    ports:
+      - '8080:80'
+  admin:
+    image: nginx:1.29
+    ports:
+      - target: 80
+        published: '8081'
+        protocol: tcp
+  # Two apps that both default to port 3000 through their environment.
+  shop:
+    image: example/shop:1
+    environment:
+      PORT: 3000
+  bff:
+    image: example/bff:1
+    environment:
+      APP_PORT: ${BFF_PORT:-3000}
+  # Two internal databases without any port declared.
+  db:
+    image: postgres:17
+  test-db:
+    image: docker.io/library/postgres:17-alpine
+  # A UDP port does not clash with TCP.
+  dns:
+    image: example/dns:1
+    expose:
+      - '53/udp'
+      - '3000-3001/udp'
+  # Replicas of one service all listen on the same port.
+  api:
+    image: example/api:1
+    expose: ['9000']
+    deploy:
+      replicas: 2

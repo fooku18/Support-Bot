@@ -5,15 +5,24 @@ import packageJson from '../package.json' with { type: 'json' };
 import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
+import { WorkspaceFiles } from './file-api.js';
+import { ComposeOverrides } from './compose-overrides.js';
+import { Media } from './media.js';
 import { writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
-import { DockerStore } from './docker/store.js';
+import { DockerStore, writeTerminationMessage } from './docker/store.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { gitRunner } from './git.js';
 import { GitDependencies } from './git-deps.js';
 import type { RunAs } from './identity.js';
-import { prepareWorkspace, workspaceLayout } from './layout.js';
+import {
+  daemonAccount,
+  prepareWorkspace,
+  UnsafeWorkspaceError,
+  workspaceLayout,
+  type PreviousStop,
+} from './layout.js';
 import { errorMessage, type Logger } from './log.js';
 import { Processes } from './processes.js';
 import { SANDBOX_PROTOCOL } from './protocol.js';
@@ -63,8 +72,14 @@ export interface DaemonOptions {
   digestWaitMs?: number;
   /** The hash cache's racily-clean window (default 2 s). */
   digestRacyMs?: number;
-  /** The screenshot browser, given the environment it runs with. */
+  /** A grep's soft and hard time limits (default 30 s and 60 s). */
+  grepLimitsMs?: { soft: number; hard: number };
+  /** The screenshot and video browser, given the environment it runs with. */
   browser: (env: () => Record<string, string>) => Browser;
+  /** The ffmpeg that converts a recorded video to MP4. */
+  ffmpeg: string;
+  /** The ffprobe that measures the MP4's length. */
+  ffprobe: string;
   log: Logger;
 }
 
@@ -83,7 +98,10 @@ export interface Daemon {
 }
 
 /**
- * The start sequence: workspace directories, the Docker configuration and
+ * The start sequence: workspace directories (the claim's root and the
+ * daemon's directories made and verified its own; a claim it can't make
+ * safe ends the start with `workspace-unsafe: <reason>` in the termination
+ * message), the Docker configuration and
  * command shim, the git dependency configuration, dockerd and its store
  * (ready before anything listens), then the server, then the background
  * work (digests, the sentinel watch, an aside root's delete).
@@ -91,7 +109,18 @@ export interface Daemon {
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const { settings, runAs, log } = options;
   const layout = workspaceLayout(settings.workspace);
-  const previousStop = prepareWorkspace(layout, runAs);
+  const account = daemonAccount();
+  let previousStop: PreviousStop;
+  try {
+    previousStop = prepareWorkspace(layout, runAs, account);
+  } catch (err) {
+    // A claim the daemon can't make its own never serves: the pod fails with the reason.
+    if (err instanceof UnsafeWorkspaceError) {
+      log('workspace-unsafe', { error: err.message });
+      writeTerminationMessage(options.docker.terminationLog, err.message, log);
+    }
+    throw err;
+  }
   log('workspace-prepared', {
     workspace: layout.root,
     previousStop,
@@ -164,9 +193,24 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     },
     workspace,
     checkouts,
+    files: new WorkspaceFiles({
+      root: layout.root,
+      runAs,
+      hasCheckout: (slug) => checkouts.has(slug),
+      checkouts: () => checkouts.list(),
+      grepLimitsMs: options.grepLimitsMs,
+    }),
     processes,
     gitDeps,
     browser: options.browser(() => commandEnv(environment, { noProxy: true })),
+    media: new Media({
+      dir: layout.media,
+      staging: layout.staging,
+      ffmpeg: options.ffmpeg,
+      ffprobe: options.ffprobe,
+      log,
+    }),
+    composeOverrides: new ComposeOverrides({ layout, account, log }),
     docker,
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,

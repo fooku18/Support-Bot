@@ -18,21 +18,25 @@ import { postgresTransport } from '../infrastructure/storage/postgres-connection
 import { telemetryPoolConfig } from '../infrastructure/storage/telemetry-store.js';
 import { loadModelProviders } from '../integrations/providers/access.js';
 import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
+import {
+  choice,
+  DEFAULT_WORKSPACE_TTL_DAYS,
+  integer,
+  PLACEHOLDER,
+  required,
+  serviceUrl,
+  setting,
+} from './settings.js';
+import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-configuration.js';
 
 export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
 
-/** Features this release does not have yet (sandbox B2, publish B3, babysit C). */
+/** Features this release does not have yet (publish B3, babysit C). */
 const UNAVAILABLE = {
-  sandbox: 'CODING_MODE=sandbox is not available in this release',
   publish: 'CODING_PUBLISH=on is not available in this release',
   ciFix: 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release',
 } as const;
-
-export const DEFAULT_WORKSPACE_TTL_DAYS = 7;
-
-/** A value startup treats as unset (`required()` in application.ts). */
-export const PLACEHOLDER = /^(<|placeholder|change-?me)/i;
 
 export type CodingConfiguration =
   | { mode: 'off' }
@@ -41,6 +45,13 @@ export type CodingConfiguration =
       /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
       storageDir: string;
       workspaceTtlDays: number;
+    }
+  | {
+      mode: 'sandbox';
+      storageDir: string;
+      workspaceTtlDays: number;
+      /** The validated `SANDBOX_*` settings and template files. */
+      sandbox: SandboxConfiguration;
     };
 
 export interface AgentConfiguration {
@@ -53,39 +64,6 @@ export interface AgentConfiguration {
    */
   adminCodingToken: string | undefined;
   coding: CodingConfiguration;
-}
-
-export function setting(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const value = env[name]?.trim();
-  return value ? value : undefined;
-}
-
-export function choice<T extends string>(
-  env: NodeJS.ProcessEnv,
-  name: string,
-  values: readonly T[],
-  fallback: T,
-): T {
-  const value = setting(env, name);
-  if (value === undefined) return fallback;
-  if (!(values as readonly string[]).includes(value))
-    throw new RuntimeConfigurationError(`${name} must be one of ${values.join(', ')}`);
-  return value as T;
-}
-
-export function integer(
-  env: NodeJS.ProcessEnv,
-  name: string,
-  min: number,
-  max: number,
-  fallback: number,
-): number {
-  const value = setting(env, name);
-  if (value === undefined) return fallback;
-  const parsed = /^\d{1,9}$/.test(value) ? Number(value) : Number.NaN;
-  if (!Number.isInteger(parsed) || parsed < min || parsed > max)
-    throw new RuntimeConfigurationError(`${name} must be an integer from ${min} to ${max}`);
-  return parsed;
 }
 
 /** `NATIVE_CODING_STORE`: absolute; online also an existing, writable, real directory. */
@@ -110,7 +88,10 @@ function codingStore(env: NodeJS.ProcessEnv, mode: CodingMode, offline: boolean)
 
 /**
  * Validates the coding switches and their prerequisites. `offline` skips only
- * the store's filesystem check (for `config-check --offline`).
+ * the store's filesystem check and, without `SANDBOX_NAMESPACE`, the service
+ * account's namespace file (for `config-check --offline`); the sandbox
+ * template files are validated either way. The `SANDBOX_*` settings are read
+ * only in sandbox mode.
  */
 export function codingConfiguration(
   env: NodeJS.ProcessEnv,
@@ -123,7 +104,6 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError('CODING_PUBLISH=on requires CODING_MODE=sandbox');
   if (ciFix > 0 && publish !== 'on')
     throw new RuntimeConfigurationError('CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on');
-  if (mode === 'sandbox') throw new RuntimeConfigurationError(UNAVAILABLE.sandbox);
   if (publish === 'on') throw new RuntimeConfigurationError(UNAVAILABLE.publish);
   if (ciFix > 0) throw new RuntimeConfigurationError(UNAVAILABLE.ciFix);
   if (mode === 'off') return { mode };
@@ -131,38 +111,21 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError(
       `CODING_MODE=${mode} requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN`,
     );
+  const storageDir = codingStore(env, mode, options.offline === true);
+  const workspaceTtlDays = integer(
+    env,
+    'CODING_WORKSPACE_TTL_DAYS',
+    1,
+    365,
+    DEFAULT_WORKSPACE_TTL_DAYS,
+  );
+  if (mode === 'explore') return { mode, storageDir, workspaceTtlDays };
   return {
     mode,
-    storageDir: codingStore(env, mode, options.offline === true),
-    workspaceTtlDays: integer(env, 'CODING_WORKSPACE_TTL_DAYS', 1, 365, DEFAULT_WORKSPACE_TTL_DAYS),
+    storageDir,
+    workspaceTtlDays,
+    sandbox: sandboxConfiguration(env, { offline: options.offline === true }),
   };
-}
-
-export function serviceUrl(value: string, name = 'CLI_RUNTIME_URL') {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
-  }
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== '/'
-  )
-    throw new RuntimeConfigurationError(`${name} must be an http(s) origin`);
-  return url.origin;
-}
-
-/** A required setting: present and not a placeholder. */
-export function required(env: NodeJS.ProcessEnv, name: string): string {
-  const value = setting(env, name);
-  if (value === undefined || PLACEHOLDER.test(value))
-    throw new RuntimeConfigurationError(`${name} required`);
-  return value;
 }
 
 function tcpPort(env: NodeJS.ProcessEnv, name: string): number {

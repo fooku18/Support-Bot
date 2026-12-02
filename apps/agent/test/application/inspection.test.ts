@@ -137,6 +137,27 @@ describe('inert durable inspection', () => {
     });
   });
 
+  it("projects propose_plan's plan question with its button choices (sandbox mode)", async () => {
+    const value = snapshot();
+    const step = value.context[executionStep] as { suspendPayload: Record<string, unknown> };
+    step.suspendPayload.toolName = 'propose_plan';
+    step.suspendPayload.toolCallSuspended = {
+      question: 'The plan.\n\nTo start, press *Confirm plan* or reply `Confirm plan`.',
+      options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
+    };
+    const { storage } = readonlyStorage({ [runId]: stored(value) });
+    expect((await readNativeRun(storage, runId)).suspended).toEqual({
+      toolCallId: question.toolCallId,
+      question: 'The plan.\n\nTo start, press *Confirm plan* or reply `Confirm plan`.',
+      options: ['Confirm plan', 'Change it'],
+      // Only a plan question names its tool; an ask_user projection is unchanged.
+      tool: 'propose_plan',
+    });
+    // Any other suspended tool is not a question.
+    step.suspendPayload.toolName = 'exec';
+    expect((await readNativeRun(storage, runId)).suspended).toBeUndefined();
+  });
+
   it.each(['running', 'pending', 'paused', 'success', 'failed', 'canceled', 'tripwire'] as const)(
     'keeps %s distinct from a suspended question despite a retained tool payload',
     async (status) => {
@@ -355,7 +376,11 @@ describe('inspection application boundaries', () => {
     const off = await serviceFixture().service.inspect(runId, 'UOWNER', owner);
     // The answer-only projection, key for key, as on main.
     expect(Object.keys(off)).toEqual(ANSWER_ONLY_INSPECTION_KEYS);
-    const coding = { version: 'explore-1', prepare: async () => undefined };
+    const coding = {
+      mode: 'explore' as const,
+      version: 'explore-1',
+      prepare: async () => undefined,
+    };
     const on = await serviceFixture({ coding }).service.inspect(runId, 'UOWNER', owner);
     expect(on).toMatchObject({ coding: [] });
   });

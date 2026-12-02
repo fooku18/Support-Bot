@@ -24,6 +24,21 @@ export function ownPath(target: string, runAs: RunAs): void {
   if (runAs !== null) fs.lchownSync(target, runAs.uid, runAs.gid);
 }
 
+/**
+ * Writes a new file (O_EXCL: never through a link a command planted) for
+ * the command account, owned through its descriptor, so a command that
+ * replaces the name before the caller renames it gains nothing.
+ */
+export function writeNewFile(target: string, content: string, mode: number, runAs: RunAs): void {
+  const fd = fs.openSync(target, 'wx', mode);
+  try {
+    fs.writeFileSync(fd, content);
+    if (runAs !== null) fs.fchownSync(fd, runAs.uid, runAs.gid);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** `spawn` options that run a child as the command account. */
 export function spawnIdentity(runAs: RunAs): { uid?: number; gid?: number } {
   return runAs === null ? {} : { uid: runAs.uid, gid: runAs.gid };

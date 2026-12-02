@@ -1,0 +1,15 @@
+# Services built from the repository: long and short build syntax.
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+      args:
+        NODE_ENV: production
+        HTTP_PROXY: http://repo-proxy.example.com:8080
+    expose:
+      - '4000'
+  worker:
+    build: ./worker
+    environment:
+      - QUEUE=jobs

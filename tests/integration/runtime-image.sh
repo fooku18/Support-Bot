@@ -71,14 +71,20 @@ run --entrypoint sh "$image" -ec '
   # agent role refuses what startup refuses and accepts a complete setup.
   if support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: agent configuration refused: SERVICE_TOKEN required" /tmp/result
-  SERVICE_TOKEN=synthetic ADMIN_URL=http://admin:9883 ADMIN_INTERNAL_TOKEN=synthetic \
-    NATIVE_ADAPTER_URL=http://adapter:9881 MODEL_DEFAULT_KEY=primary \
-    MODEL_CATALOG="[{\"key\":\"primary\",\"route\":\"anthropic\",\"model\":\"fixture\"}]" \
-    NATIVE_ANTHROPIC_API_KEY=synthetic SUPPORT_AGENT_INSTANCE=fixture NATIVE_PG_HOST=postgres \
-    NATIVE_PG_PASSWORD=synthetic NATIVE_APPLICATION_PORT=9880 \
-    support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
-  if CODING_MODE=sandbox support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
-  grep -Fqx "config-check: agent configuration refused: CODING_MODE=sandbox is not available in this release" /tmp/result
+  # A complete answer-only agent configuration, reused by the coding checks below.
+  agent_env() {
+    env SERVICE_TOKEN=synthetic ADMIN_URL=http://admin:9883 ADMIN_INTERNAL_TOKEN=synthetic \
+      NATIVE_ADAPTER_URL=http://adapter:9881 MODEL_DEFAULT_KEY=primary \
+      MODEL_CATALOG="[{\"key\":\"primary\",\"route\":\"anthropic\",\"model\":\"fixture\"}]" \
+      NATIVE_ANTHROPIC_API_KEY=synthetic SUPPORT_AGENT_INSTANCE=fixture NATIVE_PG_HOST=postgres \
+      NATIVE_PG_PASSWORD=synthetic NATIVE_APPLICATION_PORT=9880 "$@"
+  }
+  agent_env support-agent admin-cli config-check --offline | grep -Fqx "config-check: agent configuration accepted (coding off)"
+  # Sandbox mode is available and checks its prerequisites (the complete case follows below,
+  # once the template files exist).
+  if agent_env CODING_MODE=sandbox NATIVE_CODING_STORE=/tmp CLI_RUNTIME_URL=http://cli:9890 \
+    CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: agent configuration refused: SANDBOX_PROVIDER required" /tmp/result
   if support-agent admin-cli config-check --offline --role cli-runtime > /tmp/result; then exit 1; fi
   grep -Fqx "config-check: cli-runtime configuration refused: CLI_RUNTIME_TOKEN is required" /tmp/result
   CLI_RUNTIME_TOKEN=synthetic support-agent admin-cli config-check --offline --role cli-runtime | grep -Fqx "config-check: cli-runtime configuration accepted"
@@ -100,8 +106,13 @@ run --entrypoint sh "$image" -ec '
   grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
   report settings "SANDBOX_PROVIDER required"
   clean
-  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
-  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check" /tmp/error
+  # --develop is the same entry; an unknown argument is a usage error (64, no report).
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: SANDBOX_PROVIDER required" /tmp/error
+  report settings "SANDBOX_PROVIDER required"
+  clean
+  if support-agent admin-cli sandbox-check --bogus > /tmp/result 2> /tmp/error; then exit 1; else test $? = 64; fi
+  grep -Fqx "sandbox-check: usage: admin-cli sandbox-check [--develop]" /tmp/error
   test ! -s /tmp/result
   # Complete settings without CODING_MODE: refused only for the missing cluster.
   cat > /tmp/pod.yaml <<"YAML"
@@ -136,11 +147,20 @@ spec:
     requests:
       storage: 20Gi
 YAML
+  agent_env CODING_MODE=sandbox NATIVE_CODING_STORE=/tmp CLI_RUNTIME_URL=http://cli:9890 \
+    CLI_RUNTIME_TOKEN=synthetic SANDBOX_PROVIDER=kubernetes-pods \
+    SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
+    SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml support-agent admin-cli config-check --offline |
+    grep -Fqx "config-check: agent configuration accepted (coding sandbox)"
   export SANDBOX_PROVIDER=kubernetes-pods SANDBOX_NAMESPACE=sandboxes SUPPORT_AGENT_INSTANCE=fixture \
     SANDBOX_IMAGE=registry.example.com/sandbox@sha256:0000 SANDBOX_TEMPLATE_FILE=/tmp/pod.yaml \
     SANDBOX_CLAIM_TEMPLATE_FILE=/tmp/pvc.yaml SANDBOX_CHECK_ALLOWED_URL=https://allowed.example.com/ \
     SANDBOX_CHECK_BLOCKED_URL=https://blocked.example.org/ SANDBOX_CHECK_DENIED_URLS=tcp://metadata.example.org:80
   if support-agent admin-cli sandbox-check > /tmp/result 2> /tmp/error; then exit 1; fi
+  grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
+  report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
+  clean
+  if support-agent admin-cli sandbox-check --develop > /tmp/result 2> /tmp/error; then exit 1; fi
   grep -Fqx "sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset" /tmp/error
   report connection "no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset"
   clean

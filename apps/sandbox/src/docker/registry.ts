@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { ownPath, type RunAs } from '../identity.js';
+import { writeNewFile, type RunAs } from '../identity.js';
 import { realDirectory } from '../layout.js';
 import type { ProxySettings } from '../settings.js';
 
@@ -44,7 +44,6 @@ export function writeDockerConfig(options: {
   realDirectory(options.dir, options.runAs);
   // Registry credentials: readable by the command account only.
   const temp = path.join(options.dir, `.config-${randomBytes(6).toString('hex')}`);
-  fs.writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-  ownPath(temp, options.runAs);
+  writeNewFile(temp, `${JSON.stringify(config, null, 2)}\n`, 0o600, options.runAs);
   fs.renameSync(temp, path.join(options.dir, 'config.json'));
 }

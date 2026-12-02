@@ -48,10 +48,24 @@ export interface SandboxHandle {
   loss: SandboxLoss | null;
 }
 
+/**
+ * A run's hold on its workspace's lifecycle lock (section 8b
+ * "Serialization"): taken at the run's first sandbox step and kept until the
+ * run ends, so no sweeper suspends or closes the sandbox under the run.
+ */
+export interface SandboxLease {
+  /** Resume or create under the held lock; waits until Ready, healthy and settled. */
+  acquire(signal?: AbortSignal): Promise<SandboxHandle>;
+  /** Ends the hold; a hot sandbox counts as used now, so its idle TTL starts at the run's end. */
+  release(): void;
+}
+
 export interface SandboxProvider {
   readonly kind: 'kubernetes-pods' | 'static' | 'fake';
   /** Resume or create; waits until Ready, healthy and settled. */
   acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle>;
+  /** Waits for the workspace's lifecycle lock (or the signal) and holds it for a run. */
+  lease(workspaceId: string, signal?: AbortSignal): Promise<SandboxLease>;
   /** Pod deleted (waits until gone), claim kept. */
   suspend(workspaceId: string): Promise<void>;
   /** Pod, then claim deleted; waits until both are gone. */
@@ -60,6 +74,13 @@ export interface SandboxProvider {
   reconcile(): Promise<void>;
   /** The periodic pass: idle TTL, park TTL, parked limit, stale intents. */
   sweep(): Promise<void>;
+  /**
+   * Workspace retention's close (try-lock: false when busy): closes a
+   * sandbox the workspace still holds. True once nothing of it is left
+   * (closed, or there was none); a close that could not finish keeps its
+   * intent and answers false.
+   */
+  closeForRetention(workspaceId: string): Promise<boolean>;
 }
 
 export type SandboxFailure =

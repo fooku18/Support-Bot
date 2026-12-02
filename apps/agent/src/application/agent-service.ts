@@ -1,6 +1,8 @@
-import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
+import type { ToolsInput } from '@mastra/core/agent';
+import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { createExploreBinding } from '../mastra/tools/coding.js';
+import { createSandboxBinding } from '../mastra/tools/sandbox.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -9,7 +11,7 @@ import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
-import { buildTaskKey } from '../contracts/protocol.js';
+import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
@@ -48,9 +50,12 @@ const FINAL_ANSWER_MS = 90_000;
 const INPUT_RECHECK_MS = 60_000;
 
 type ActiveRun = { abort(): Promise<void>; completion?: Promise<unknown> };
-type RunInput = { prompt: string } | { answer: string; toolCallId: string };
+type RunInput =
+  { prompt: string } | { answer: string; toolCallId: string; via?: 'button' | 'reply' };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+/** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
+const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
@@ -86,6 +91,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, RETENTION_INTERVAL_MS)
     : undefined;
   retention?.unref();
+  // Sandbox mode: idle TTL, park TTL, parked limit and stale intents.
+  const sandboxSweep = options.coding?.sandbox
+    ? setInterval(() => void options.coding!.sandbox!.pass(), SANDBOX_SWEEP_INTERVAL_MS)
+    : undefined;
+  sandboxSweep?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     void work.then(
@@ -155,6 +165,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     handle.abort = async () => {
       signal.abort();
     };
+    /** Ends the run's hold on its sandbox; the run's last step. */
+    let closeCoding: (() => void) | undefined;
+    try {
+      return await executeRun(r, input, handle, started, signal, (close) => {
+        closeCoding = close;
+      });
+    } finally {
+      closeCoding?.();
+    }
+  }
+  async function executeRun(
+    r: IdentityRow,
+    input: RunInput,
+    handle: ActiveRun,
+    started: () => void,
+    signal: AbortController,
+    onCodingClose: (close: () => void) => void,
+  ) {
     await stopped(r);
     const cfg = await authorize(r, 'task.start');
     const current = coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId);
@@ -206,21 +234,55 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
-    // Explore: only for a channel whose GitLab instance is ready for this run.
+    // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
       identity: r.accepted,
       signal: signal.signal,
       authorize: () => guard('gitlab'),
     });
-    let coding: Awaited<ReturnType<typeof createExploreBinding>> | undefined;
+    let coding:
+      | {
+          workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
+          tools: ToolsInput;
+        }
+      | undefined;
+    /** The run's status line, once it exists (the sandbox reports its start there). */
+    let reportStatus: ((text: string) => void) | undefined;
     if (codingContext) {
       try {
-        coding = await createExploreBinding({
-          ...codingContext,
-          workspaceId: digest(r.task_key),
-          signal: signal.signal,
-          authorize: () => guard('gitlab'),
-        });
+        const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
+        if (sandbox) {
+          const binding = await createSandboxBinding({
+            ...codingContext,
+            workspaceId: digest(r.task_key),
+            runId: r.run_id,
+            runSeq: await sequence(r),
+            signal: signal.signal,
+            authorize: () => guard('gitlab'),
+            // The run's budget less the time its final answer needs.
+            deadlineAt: Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
+            ...('answer' in input
+              ? {
+                  resume: {
+                    toolCallId: input.toolCallId,
+                    actor: r.accepted.userId,
+                    via: input.via ?? 'reply',
+                    answer: input.answer,
+                  },
+                }
+              : {}),
+            sandbox,
+            status: (text) => reportStatus?.(text),
+          });
+          coding = { tools: binding.tools };
+          onCodingClose(binding.close);
+        } else
+          coding = await createExploreBinding({
+            ...codingContext,
+            workspaceId: digest(r.task_key),
+            signal: signal.signal,
+            authorize: () => guard('gitlab'),
+          });
       } catch (error) {
         // An unusable coding store (full, read-only, damaged) costs this run
         // its coding tools, never its answer. A cancelled run still stops.
@@ -253,7 +315,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       beforeDispatch: () => guard(),
       ...(providerSearchEnabled(cfg, r.accepted)
         ? { webSearch: { authorize: () => guard('webSearch') } }
-        : {}),
+        : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
+          // under the run's coding authority; web fetch stays an assigned read.
+          coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+          ? { webSearch: { authorize: () => guard('gitlab') } }
+          : {}),
       instructions,
       tools: reads,
       unavailableTools: binding.unavailable.map((u) => u.tool),
@@ -405,6 +471,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           text,
         }),
       );
+      reportStatus = (text) => status.report(text, true);
       if (options.status) status.report(RUN_STATUS_START);
       const result = await runNativeSegment(
         segment,
@@ -574,6 +641,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'",
       [found.run_id],
     );
+    const posted = delivered.rowCount ? undefined : await postedQuestion(found.run_id);
     return {
       runId: found.run_id,
       owner: found.owner,
@@ -582,10 +650,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       delivered: Boolean(delivered.rowCount),
       requester,
       requesterId: found.accepted.userId,
-      question: delivered.rowCount ? undefined : await postedQuestion(found.run_id),
+      question: posted?.toolCallId,
+      ...(posted?.tool ? { questionTool: posted.tool } : {}),
     };
   }
-  /** The tool call of a suspended question whose notice was posted and not cancelled. */
+  /** A suspended question whose notice was posted and not cancelled. */
   async function postedQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
     if (!suspended) return undefined;
@@ -593,7 +662,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ('cancel',$2)",
       [runId, `notice:question:${suspended.toolCallId}`],
     );
-    return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended.toolCallId : undefined;
+    return rows.length === 1 && rows[0]!.action !== 'cancel' ? suspended : undefined;
   }
   async function start(
     accepted: NativeAgentInput,
@@ -724,6 +793,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     owner: string,
     toolCallId: string,
     answer: string,
+    via?: 'button' | 'reply',
   ) {
     const r = await row(runId, actor, owner);
     if (
@@ -731,11 +801,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       toolCallId.length > 256 ||
       typeof answer !== 'string' ||
       !answer.trim() ||
-      answer.length > 10000
+      answer.length > MAX_RESUME_ANSWER_CHARS
     )
       fail('invalid_resume');
     const current = await authorize(r, 'task.steer');
-    return launch(r, { answer, toolCallId }, await taskLock(r.task_key, current.admission.global));
+    return launch(
+      r,
+      { answer, toolCallId, ...(via === 'button' || via === 'reply' ? { via } : {}) },
+      await taskLock(r.task_key, current.admission.global),
+    );
   }
   async function result(runId: string, actor: string, owner: string) {
     const r = await row(runId, actor, owner);
@@ -859,12 +933,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');
       return accept(() => start(accepted, expectedOwner, anyParticipant));
     },
-    resume(runId: string, actor: string, owner: string, toolCallId: string, answer: string) {
-      return accept(() => resume(runId, actor, owner, toolCallId, answer));
+    /** `via`: how the answer came (a button or a thread reply), for the plan confirmation. */
+    resume(
+      runId: string,
+      actor: string,
+      owner: string,
+      toolCallId: string,
+      answer: string,
+      via?: 'button' | 'reply',
+    ) {
+      return accept(() => resume(runId, actor, owner, toolCallId, answer, via));
     },
     async close() {
       closing = true;
       clearInterval(retention);
+      clearInterval(sandboxSweep);
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);
@@ -877,7 +960,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
         [runId, actor],
       );
+      const stopping = active.get(runId)?.completion;
       await active.get(runId)?.abort();
+      const sandbox = options.coding?.sandbox;
+      // Decision 85: the thread's sandbox is suspended once the cancelled run
+      // has stopped (and released it); this is the lifecycle's step, not the run's.
+      if (sandbox)
+        void track(
+          (stopping ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(() => sandbox.afterCancel(digest(r.task_key))),
+        );
       return {
         runId,
         receipt: 'Cancellation recorded. Unconfirmed work will not restart or deliver.',

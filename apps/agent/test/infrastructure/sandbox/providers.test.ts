@@ -39,11 +39,11 @@ const providers: [string, () => SandboxProvider][] = [
       new FakeSandboxProvider({
         endpoint: h.daemon.url('static'),
         token: 'static-token',
-        health: { protocol: 1, version: '0.1.0', revision: 'rev-a' },
+        health: { protocol: 2, version: '0.1.0', revision: 'rev-a' },
         workspace: SETTLED,
       }),
   ],
-  ['static', () => staticProvider()],
+  // The static provider's lifecycle needs the real daemon: static-provider.test.ts.
   ['kubernetes-pods', () => h.provider()],
 ];
 
@@ -53,7 +53,7 @@ describe.each(providers)('provider contract: %s', (_name, make) => {
     await provider.reconcile();
     const first = await provider.acquire(ws(1));
     expect(await new DaemonClient(first.endpoint, first.token).health()).toMatchObject({
-      protocol: 1,
+      protocol: 2,
     });
     expect(first.workspace.digestsPending).toBe(false);
     await provider.suspend(ws(1));
@@ -96,7 +96,7 @@ describe('static provider', () => {
     h.daemon.behaviors.set('static', { protocol: 9 });
     await expect(staticProvider().acquire(ws(1))).rejects.toMatchObject({
       kind: 'protocolMismatch',
-      message: "sandbox protocol 9 does not match the agent's protocol 1",
+      message: "sandbox protocol 9 does not match the agent's protocol 2",
     });
     const wrong = new StaticSandboxProvider({
       url: h.daemon.url('static'),
@@ -113,16 +113,6 @@ describe('static provider', () => {
     const before = h.clock.now();
     await expect(staticProvider(20).acquire(ws(1))).rejects.toMatchObject({ kind: 'unavailable' });
     expect(h.clock.now() - before).toBeGreaterThanOrEqual(20_000);
-  });
-
-  it('suspend and close leave the daemon running and say so', async () => {
-    const provider = staticProvider();
-    await provider.suspend();
-    await provider.close();
-    expect(h.logs).toEqual([
-      'static sandbox: suspend keeps the daemon and its volume as they are',
-      'static sandbox: close keeps the daemon and its volume as they are',
-    ]);
   });
 });
 

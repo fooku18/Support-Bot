@@ -22,6 +22,9 @@ import {
   harness,
   ndjsonLines,
   rawStatus,
+  swapBefore,
+  swapBeforeListing,
+  treeOf,
   upload,
   writeTree,
 } from './helpers.js';
@@ -239,6 +242,51 @@ describe('checkout uploads', () => {
       (await call(daemon, 'PUT', '/v1/checkouts/demo/tree', { raw: bytes, type: 'text/plain' }))
         .status,
     ).toBe(415);
+  });
+});
+
+describe('checkout removal', () => {
+  it('removes the directory and its upload state; the checkout is gone from the report and the file API', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const dir = source(h.root);
+    expect((await upload(daemon, 'group__demo', dir)).status).toBe(200);
+    const checkout = path.join(h.workspace, 'group__demo');
+    // What commands leave: an ignored directory and a file outside the transfer.
+    fs.mkdirSync(path.join(checkout, 'node_modules/pkg'), { recursive: true });
+    fs.writeFileSync(path.join(checkout, 'node_modules/pkg/index.js'), 'x');
+    const removed = await call(daemon, 'DELETE', '/v1/checkouts/group__demo');
+    expect(removed.status).toBe(200);
+    expect(finalLine(removed).result).toEqual({ removed: true });
+    expect(fs.existsSync(checkout)).toBe(false);
+    expect((await workspace(daemon)).checkouts).toEqual({});
+    const read = await call(daemon, 'GET', '/v1/files/stat?path=group__demo/package.json');
+    expect(read.status).toBe(404);
+    expect(h.events()).toContain('checkout-removed');
+    // Nothing left: a second removal removes nothing; an upload starts it again.
+    expect(finalLine(await call(daemon, 'DELETE', '/v1/checkouts/group__demo')).result).toEqual({
+      removed: false,
+    });
+    expect((await upload(daemon, 'group__demo', dir)).status).toBe(200);
+    expect(Object.keys((await workspace(daemon)).checkouts)).toEqual(['group__demo']);
+  });
+
+  it('refuses reserved names and removes a link at the checkout’s place, never its target', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    for (const slug of ['.sandbox', '.home', 'docker', 'a%2Fb']) {
+      const reply = await call(daemon, 'DELETE', `/v1/checkouts/${slug}`);
+      expect(reply.status, slug).toBe(400);
+    }
+    expect(fs.existsSync(path.join(h.workspace, '.sandbox'))).toBe(true);
+    const outside = path.join(h.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept.txt'), 'kept');
+    fs.symlinkSync(outside, path.join(h.workspace, 'linked'));
+    const reply = await call(daemon, 'DELETE', '/v1/checkouts/linked');
+    expect(finalLine(reply).result).toEqual({ removed: true });
+    expect(fs.existsSync(path.join(h.workspace, 'linked'))).toBe(false);
+    expect(fs.readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('kept');
   });
 });
 
@@ -555,10 +603,11 @@ describe('the hash cache', () => {
     const daemon = await h.start({ digestRacyMs: 0 });
     const target = path.join(h.workspace, 'demo', 'src/index.ts');
     const rename = fs.renameSync;
-    // A formatter rewrites the file (same size) right after the upload placed it.
+    // A formatter rewrites the file (same size) right after the upload placed it
+    // (by its name in its pinned parent, `/proc/self/fd/<fd>/index.ts`).
     vi.spyOn(fs, 'renameSync').mockImplementation(((from, to) => {
       rename(from, to);
-      if (to === target) fs.writeFileSync(target, 'export const answer = 99;\n');
+      if (String(to).endsWith('/index.ts')) fs.writeFileSync(target, 'export const answer = 99;\n');
     }) as typeof fs.renameSync);
     const uploaded = finalLine(await upload(daemon, 'demo', source(h.root))).result as UploadResult;
     vi.restoreAllMocks();
@@ -701,9 +750,11 @@ describe('uploads over a file that cannot be inspected', () => {
     const obsolete = path.join(checkout, 'docs/readme.md');
     const lstat = fs.lstatSync;
     let inspections = 0;
-    // The check before the commit passes; the removal's own inspection fails.
+    // The check before the commit passes; the removal's own inspection (by its
+    // name in its pinned parent) fails.
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      if (target === obsolete && (inspections += 1) === 2) throw fsError('EIO', 'lstat', obsolete);
+      const named = String(target).endsWith('/readme.md');
+      if (named && (inspections += 1) === 2) throw fsError('EIO', 'lstat', obsolete);
       return lstat(target, options);
     }) as typeof fs.lstatSync);
     const rest = withoutReadme();
@@ -878,17 +929,19 @@ describe('an upload whose checkout a command changes during the removal', () => 
     // A directory outside the checkout with a file of the same name.
     const outside = path.join(h.root, 'outside');
     writeTree(outside, { two: 'outside\n' });
-    const rm = fs.rmSync;
     let swapped = 0;
     // A build replaces `a` with a link to `outside` right after the first removal.
-    vi.spyOn(fs, 'rmSync').mockImplementation(((target, options) => {
-      rm(target, options);
-      if (target === path.join(checkout, 'a/one') && swapped === 0) {
-        swapped += 1;
-        fs.renameSync(path.join(checkout, 'a'), path.join(h.root, 'moved-a'));
-        fs.symlinkSync(outside, path.join(checkout, 'a'));
-      }
-    }) as typeof fs.rmSync);
+    for (const name of ['rmSync', 'unlinkSync'] as const) {
+      const original = fs[name] as (...args: unknown[]) => void;
+      vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+        original(...args);
+        if (String(args[0]).endsWith('/one') && swapped === 0) {
+          swapped += 1;
+          fs.renameSync(path.join(checkout, 'a'), path.join(h.root, 'moved-a'));
+          fs.symlinkSync(outside, path.join(checkout, 'a'));
+        }
+      }) as never);
+    }
     const reply = await upload(daemon, 'demo', source(h.root, 'v2', { 'keep.txt': 'keep\n' }));
     vi.restoreAllMocks();
     expect(swapped).toBe(1);
@@ -937,6 +990,180 @@ describe('an upload whose checkout a command changes during the removal', () => 
     // The replacement repository keeps its ref; the rollback was skipped.
     expect(git(checkout, 'rev-parse', 'main')).toBe(replacedHead);
     expect(h.lines.some((line) => line.event === 'upload-restore-skipped')).toBe(true);
+  });
+});
+
+describe('an upload whose repository a command replaces', () => {
+  it("never rolls back in a .git that replaced the upload's own (B1-R5-01)", async () => {
+    const h = harness();
+    const daemon = await h.start();
+    const checkout = path.join(h.workspace, 'demo');
+    const chmod = fs.chmodSync;
+    let replacedHead = '';
+    // After the commit, a build moves the checkout's .git away and creates
+    // another repository in its place (same checkout directory); then a
+    // placement fails.
+    vi.spyOn(fs, 'chmodSync').mockImplementation(((target, mode) => {
+      chmod(target, mode);
+      if (replacedHead !== '') return;
+      fs.renameSync(path.join(checkout, '.git'), path.join(h.root, 'moved-git'));
+      git(checkout, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(checkout, 'other.txt'), 'other\n');
+      git(checkout, 'add', 'other.txt');
+      git(
+        checkout,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        'commit',
+        '-qm',
+        'other',
+      );
+      replacedHead = git(checkout, 'rev-parse', 'main');
+      throw Object.assign(new Error('EIO: i/o error, chmod'), { code: 'EIO' });
+    }) as typeof fs.chmodSync);
+    const reply = await upload(daemon, 'demo', source(h.root, 'v1', { 'a.txt': 'a\n' }));
+    vi.restoreAllMocks();
+    expect(replacedHead).not.toBe('');
+    expect((finalLine(reply) as { error?: { code: string } }).error?.code).toBe('internal');
+    // The other repository keeps its main; the rollback was skipped.
+    expect(git(checkout, 'rev-parse', 'main')).toBe(replacedHead);
+    expect(h.lines).toContainEqual(
+      expect.objectContaining({ event: 'upload-restore-skipped', slug: 'demo' }),
+    );
+  });
+});
+
+describe('an upload whose intermediate directory a command swaps for a link (B2-R2-04)', () => {
+  /**
+   * A checkout uploaded from `v1` and a directory outside it holding
+   * `outside`; `linkAway` is the command: it moves the checkout's `a` to
+   * `moved-a` (inside the checkout) and puts a link to the outside
+   * directory in its place.
+   */
+  async function racing(v1: Parameters<typeof writeTree>[1], outside: Record<string, string>) {
+    const h = harness();
+    const daemon = await h.start();
+    expect(finalLine(await upload(daemon, 'demo', source(h.root, 'v1', v1))).result).toBeDefined();
+    const checkout = path.join(h.workspace, 'demo');
+    const elsewhere = path.join(h.root, 'outside');
+    writeTree(elsewhere, outside);
+    const linkAway = () => {
+      fs.renameSync(path.join(checkout, 'a'), path.join(checkout, 'moved-a'));
+      fs.symlinkSync(elsewhere, path.join(checkout, 'a'));
+    };
+    return { h, daemon, checkout, elsewhere, before: treeOf(elsewhere), linkAway };
+  }
+
+  const named = (name: string) => (target: string) => path.basename(target) === name;
+
+  it('places a file in the parent it opened when a parent becomes a link right before the rename', async () => {
+    const { h, daemon, checkout, elsewhere, before, linkAway } = await racing(
+      { 'keep.txt': 'keep\n', 'a/b/old.txt': 'old\n' },
+      { 'b/mine.txt': 'mine\n' },
+    );
+    const swapped = swapBefore([['renameSync', 1]], named('new.txt'), linkAway);
+    const reply = await upload(
+      daemon,
+      'demo',
+      source(h.root, 'v2', {
+        'keep.txt': 'keep\n',
+        'a/b/old.txt': 'old\n',
+        'a/b/new.txt': 'new\n',
+      }),
+    );
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    // It went into the directory the upload had opened, which the command moved.
+    expect(finalLine(reply).result).toBeDefined();
+    expect(fs.readFileSync(path.join(checkout, 'moved-a/b/new.txt'), 'utf8')).toBe('new\n');
+  });
+
+  it('removes a directory in the way through the parent it opened when a parent becomes a link', async () => {
+    const { h, daemon, checkout, elsewhere, before, linkAway } = await racing(
+      { '.gitignore': '*.log\n', 'keep.txt': 'keep\n', 'a/b/x/inner.txt': 'inner\n' },
+      { 'b/x/precious.txt': 'precious\n' },
+    );
+    // A build left an ignored file, so `a/b/x` is still a directory when the file replaces it.
+    fs.writeFileSync(path.join(checkout, 'a/b/x/build.log'), 'log\n');
+    const swapped = swapBefore(
+      [
+        ['rmSync', 0],
+        ['unlinkSync', 0],
+      ],
+      named('x'),
+      linkAway,
+    );
+    const reply = await upload(
+      daemon,
+      'demo',
+      source(h.root, 'v2', { '.gitignore': '*.log\n', 'keep.txt': 'keep\n', 'a/b/x': 'file\n' }),
+    );
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply).result).toBeDefined();
+    expect(fs.readFileSync(path.join(checkout, 'moved-a/b/x'), 'utf8')).toBe('file\n');
+  });
+
+  it('removes an obsolete file through the parent it opened when a parent becomes a link', async () => {
+    const { h, daemon, checkout, elsewhere, before, linkAway } = await racing(
+      { 'keep.txt': 'keep\n', 'a/b/old.txt': 'old\n' },
+      { 'b/old.txt': 'precious\n' },
+    );
+    const swapped = swapBefore(
+      [
+        ['rmSync', 0],
+        ['unlinkSync', 0],
+      ],
+      named('old.txt'),
+      linkAway,
+    );
+    const reply = await upload(daemon, 'demo', source(h.root, 'v2', { 'keep.txt': 'keep\n' }));
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply).result).toMatchObject({ removed: 1 });
+    // The emptied directories went from the moved tree; the link stays.
+    expect(fs.readdirSync(path.join(checkout, 'moved-a'))).toEqual([]);
+    expect(fs.lstatSync(path.join(checkout, 'a')).isSymbolicLink()).toBe(true);
+  });
+
+  it('removes an emptied directory through the parent it opened when that parent becomes a link', async () => {
+    const { h, daemon, checkout, elsewhere, linkAway } = await racing(
+      { 'keep.txt': 'keep\n', 'a/b/old.txt': 'old\n' },
+      { 'other.txt': 'other\n' },
+    );
+    fs.mkdirSync(path.join(elsewhere, 'b'));
+    const before = treeOf(elsewhere);
+    const swapped = swapBefore([['rmdirSync', 0]], named('b'), linkAway);
+    const reply = await upload(daemon, 'demo', source(h.root, 'v2', { 'keep.txt': 'keep\n' }));
+    vi.restoreAllMocks();
+    expect(swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply).result).toMatchObject({ removed: 1 });
+    expect(fs.readdirSync(path.join(checkout, 'moved-a'))).toEqual([]);
+  });
+
+  it('DELETE /v1/checkouts/<slug> never lists or removes through a directory swapped for a link', async () => {
+    const { daemon, checkout, elsewhere, before, linkAway } = await racing(
+      { 'keep.txt': 'keep\n', 'a/b/old.txt': 'old\n' },
+      { 'victim.txt': 'precious\n', 'b/old.txt': 'precious\n' },
+    );
+    // The command swaps `a` right before the removal lists it.
+    const hook = swapBeforeListing(path.join(checkout, 'a'), linkAway);
+    let reply: Awaited<ReturnType<typeof call>>;
+    try {
+      reply = await call(daemon, 'DELETE', '/v1/checkouts/demo');
+    } finally {
+      hook.restore();
+    }
+    expect(hook.swapped()).toBe(1);
+    expect(treeOf(elsewhere)).toEqual(before);
+    expect(finalLine(reply)).toEqual({ result: { removed: true } });
+    expect(fs.existsSync(checkout)).toBe(false);
   });
 });
 

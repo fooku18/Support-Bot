@@ -194,20 +194,44 @@ export class SandboxRecordStore {
 export class WorkspaceLocks {
   private readonly tails = new Map<string, Promise<void>>();
 
-  async lock(workspaceId: string): Promise<() => void> {
+  /**
+   * Waits for the workspace's lock and returns its release. With `signal`,
+   * an abort ends the wait; the lock is then given up as soon as it would
+   * have been taken, so the queue behind it keeps its order.
+   */
+  async lock(workspaceId: string, signal?: AbortSignal): Promise<() => void> {
     const previous = this.tails.get(workspaceId) ?? Promise.resolve();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const tail = previous.then(() => held);
     this.tails.set(workspaceId, tail);
-    await previous;
     let released = false;
-    return () => {
+    const unlock = () => {
       if (released) return;
       released = true;
       release();
       if (this.tails.get(workspaceId) === tail) this.tails.delete(workspaceId);
     };
+    if (signal === undefined) {
+      await previous;
+      return unlock;
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const aborted = () =>
+          reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+        if (signal.aborted) return aborted();
+        signal.addEventListener('abort', aborted, { once: true });
+        void previous.then(() => {
+          signal.removeEventListener('abort', aborted);
+          resolve();
+        });
+      });
+    } catch (error) {
+      void previous.then(unlock);
+      throw error;
+    }
+    return unlock;
   }
 
   /** Someone holds or waits for the workspace's lock. */
