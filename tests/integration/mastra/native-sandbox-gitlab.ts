@@ -1,30 +1,59 @@
 /**
- * The T3 `sandbox` suite's fake GitLab: one project served over HTTPS Git
- * (`git http-backend`, smart HTTP), adapted from `79f4c4a`'s
+ * The T3 `sandbox` suite's fake GitLab: two projects served over HTTPS Git
+ * (`git http-backend`, smart HTTP) and the part of GitLab's REST API the
+ * agent reads and publication writes, adapted from `79f4c4a`'s
  * `native-coding-deployment-fixture.ts`. Adaptations: it serves a project
  * seeded from `tests/fixtures/repository` plus the suite's own files (two
  * apps that default to one port, a tiny Compose stack, an image script, a
- * probe and the run's CA); upload-pack only (B2 writes nothing to GitLab:
- * `receive-pack` answers 403); no CONNECT proxy and no Slack file routes
- * (the agent reaches it directly, the sandbox through the egress proxy);
- * and one unauthenticated route, `GET /-/t3-probe`, that a plain
- * `docker run` in the sandbox calls through the proxy.
+ * probe and the run's CA) and a second, tiny project; no CONNECT proxy and
+ * no Slack file routes (the agent reaches it directly or through the egress
+ * proxy, the sandbox through the proxy); one unauthenticated route,
+ * `GET /-/t3-probe`, that a plain `docker run` in the sandbox calls through
+ * the proxy; and two control routes (`/-/t3-control`, `/-/t3-state`) for the
+ * suite's client only, behind their own synthetic token.
+ *
+ * B3 publication: `git-receive-pack` into the bare repositories (authorized
+ * like the reads, each push recorded with the branch heads after it), and
+ * `get_current_user`, `list_merge_requests`, `get_merge_request`,
+ * `create_merge_request`, `update_merge_request` and `POST
+ * /projects/:id/uploads` in GitLab's REST shapes, which the real adapter
+ * (`gitlab-rest-adapter.ts`) normalizes. The control route makes the next
+ * call of one operation time out (GitLab applies it, the answer never comes)
+ * or be refused with 403 (nothing applied), and marks a merge request merged,
+ * closed or retargeted.
  */
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { DEVELOP_IMAGE_SCRIPT } from '../../../apps/agent/src/infrastructure/sandbox/develop-check.js';
 
 /** The project's path and numeric ID. */
 export const SANDBOX_PROJECT = { id: 4242, path: 't3/sandbox-fixture', branch: 'main' } as const;
+/** A second project, cloned late in the thread for the uncertain create. */
+export const SECOND_PROJECT = { id: 4243, path: 't3/second-fixture', branch: 'main' } as const;
+const PROJECTS = [SANDBOX_PROJECT, SECOND_PROJECT] as const;
+type Project = (typeof PROJECTS)[number];
+/** The GitLab token's own user: it authors every publication. */
+export const GITLAB_USER = {
+  id: 77,
+  username: 't3-bot',
+  name: 'T3 Bot',
+  email: 't3-bot@example.com',
+} as const;
 /** What `GET /-/t3-probe` answers. */
 export const PROBE_ANSWER = 'PROBE_FACT_t3_upstream';
 /** What the backend answers, and the Compose stack's api. */
 export const BACKEND_FACT = 'BACKEND_FACT_t3';
 export const STACK_FACT = 'STACK_FACT_t3';
+/** What the second project's check looks for. */
+export const SECOND_FACT = 'SECOND_FACT_t3';
 /** The image `t3/image.sh` builds in the sandbox from its own node, git and sh. */
 export const T3_IMAGE = 't3/node:1';
+/** The header of the control routes. */
+export const CONTROL_HEADER = 'x-t3-control';
 
 /** Two apps on the same default port (spike 8.9): the env moves one and points the other at it. */
 const BACKEND = `const http = require('node:http');
@@ -122,6 +151,12 @@ export function sandboxFixtureFiles(caPem: string): Record<string, string> {
   };
 }
 
+/** The second project's files. */
+export const SECOND_FILES: Record<string, string> = {
+  'README.md': '# Second fixture\n\nA second project of the T3 sandbox suite.\n',
+  'second.txt': 'placeholder\n',
+};
+
 const gitEnv = {
   PATH: process.env.PATH,
   HOME: '/nonexistent',
@@ -131,62 +166,314 @@ const gitEnv = {
 const git = (args: string[], cwd: string) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv }).trim();
 
-/** Seeds `<dir>/<project>.git` from the fixture tree plus the suite's files. */
-export function seedRepository(dir: string, fixture: string, files: Record<string, string>) {
-  const seed = path.join(dir, 'seed');
-  fs.cpSync(fixture, seed, { recursive: true });
+/** The bare repository of a project under `<dir>/repos`. */
+export const bareRepository = (dir: string, project: Project) =>
+  path.join(dir, 'repos', `${project.path}.git`);
+
+/** Seeds `<dir>/repos/<project>.git` from an optional fixture tree plus files. */
+export function seedRepository(
+  dir: string,
+  project: Project,
+  fixture: string | null,
+  files: Record<string, string>,
+) {
+  const seed = path.join(dir, 'seed', String(project.id));
+  if (fixture !== null) fs.cpSync(fixture, seed, { recursive: true });
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(seed, file)), { recursive: true });
     fs.writeFileSync(path.join(seed, file), content);
   }
-  git(['init', '-q', '-b', SANDBOX_PROJECT.branch], seed);
+  git(['init', '-q', '-b', project.branch], seed);
   git(['add', '.'], seed);
   git(
     ['-c', 'user.name=Synthetic', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'seed'],
     seed,
   );
-  const remote = path.join(dir, 'repos', `${SANDBOX_PROJECT.path}.git`);
+  const remote = bareRepository(dir, project);
   fs.mkdirSync(path.dirname(remote), { recursive: true });
   git(['clone', '-q', '--bare', seed, remote], dir);
   return { remote, commit: git(['rev-parse', 'HEAD'], seed) };
 }
 
+/** One merge request as the fake keeps it. */
+interface FakeMr {
+  projectId: number;
+  iid: number;
+  title: string;
+  description: string;
+  state: 'opened' | 'merged' | 'closed';
+  source_branch: string;
+  target_branch: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One upload as the fake keeps it (the bytes' hash and magic, never the bytes). */
+interface FakeUpload {
+  projectId: number;
+  url: string;
+  full_path: string;
+  markdown: string;
+  bytes: number;
+  sha256: string;
+  png: boolean;
+}
+
+/** The suite's switches: one-shot outcomes of the next call of an operation. */
+export interface FakeControl {
+  /** The next call of this operation is applied, but its answer never comes. */
+  hang?: 'create_merge_request' | 'update_merge_request';
+  /** The next call of this operation is refused with 403 and applies nothing. */
+  refuse?: 'create_merge_request' | 'update_merge_request';
+  /** Changes a merge request as a person on GitLab would. */
+  mr?: {
+    projectId: number;
+    iid: number;
+    state?: 'opened' | 'merged' | 'closed';
+    target_branch?: string;
+  };
+}
+
+/** What `GET /-/t3-state` answers. */
+export interface FakeState {
+  mrs: Array<FakeMr & { sha: string | null }>;
+  uploads: FakeUpload[];
+}
+
+const json = (res: ServerResponse, status: number, body: unknown): void => {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+};
+
+async function readBody(req: IncomingMessage, limit = 40 * 1024 ** 2): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += (chunk as Buffer).length;
+    if (total > limit) throw new Error('request body too large');
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
 /**
- * Serves the seeded project on 443. Clones need the synthetic credential as
- * GitLab's `oauth2` Basic auth; every transfer path is recorded.
+ * Serves the seeded projects on 443. Git transfers need the synthetic
+ * credential as GitLab's `oauth2` Basic auth, the REST API as
+ * `PRIVATE-TOKEN`; every request is recorded with its source address.
  */
 export function serveGitlab(options: {
   dir: string;
   key: Buffer;
   cert: Buffer;
   credential: string;
+  controlToken: string;
   record(entry: Record<string, unknown>): void;
 }) {
   const repos = path.join(options.dir, 'repos');
-  const server = https.createServer({ key: options.key, cert: options.cert }, (req, res) => {
-    const url = new URL(req.url ?? '/', 'https://gitlab.example.com');
-    if (req.method === 'GET' && url.pathname === '/-/t3-probe') {
-      options.record({ route: 'probe' });
-      res.writeHead(200, { 'content-type': 'text/plain' }).end(`${PROBE_ANSWER}\n`);
-      return;
+  const mrs: FakeMr[] = [];
+  const uploads: FakeUpload[] = [];
+  const control: { hang?: string; refuse?: string } = {};
+  const projectOf = (segment: string): Project | undefined => {
+    const reference = decodeURIComponent(segment);
+    return PROJECTS.find((p) => String(p.id) === reference || p.path === reference);
+  };
+  const head = (project: Project, branch: string): string | null => {
+    try {
+      return git(
+        ['rev-parse', '--verify', '-q', `refs/heads/${branch}^{commit}`],
+        bareRepository(options.dir, project),
+      );
+    } catch {
+      return null;
     }
-    const authorized =
-      req.headers.authorization ===
-      `Basic ${Buffer.from(`oauth2:${options.credential}`).toString('base64')}`;
-    options.record({ route: 'git', method: req.method, path: url.pathname, authorized });
-    if (!authorized) {
-      res.writeHead(401, { 'www-authenticate': 'Basic realm="GitLab"' }).end();
-      return;
+  };
+  const projectJson = (project: Project) => ({
+    id: project.id,
+    name: project.path.split('/').at(-1),
+    path_with_namespace: project.path,
+    default_branch: project.branch,
+    web_url: `https://gitlab.example.com/${project.path}`,
+    visibility: 'private',
+    archived: false,
+  });
+  const mrJson = (project: Project, mr: FakeMr) => ({
+    id: project.id * 1000 + mr.iid,
+    iid: mr.iid,
+    project_id: project.id,
+    title: mr.title,
+    description: mr.description,
+    state: mr.state,
+    source_branch: mr.source_branch,
+    target_branch: mr.target_branch,
+    sha: head(project, mr.source_branch),
+    web_url: `https://gitlab.example.com/${project.path}/-/merge_requests/${mr.iid}`,
+    author: { id: GITLAB_USER.id, username: GITLAB_USER.username, name: GITLAB_USER.name },
+    draft: false,
+    created_at: mr.created_at,
+    updated_at: mr.updated_at,
+    merged_at: mr.state === 'merged' ? mr.updated_at : null,
+    closed_at: mr.state === 'closed' ? mr.updated_at : null,
+  });
+  /** A one-shot switch for this operation, consumed by this call. */
+  const take = (kind: 'hang' | 'refuse', operation: string) => {
+    if (control[kind] !== operation) return false;
+    delete control[kind];
+    return true;
+  };
+  /** Holds the answer of an applied write until the client gives up. */
+  const hold = (req: IncomingMessage) => {
+    setTimeout(() => req.socket.destroy(), 60_000).unref();
+  };
+
+  async function api(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    entry: Record<string, unknown>,
+  ): Promise<void> {
+    const route = url.pathname.slice('/api/v4/'.length);
+    const method = req.method ?? 'GET';
+    if (method === 'GET' && route === 'user') {
+      entry.operation = 'get_current_user';
+      return json(res, 200, GITLAB_USER);
     }
-    // Reads only: B2 never writes to GitLab.
-    if (
-      !url.pathname.startsWith(`/${SANDBOX_PROJECT.path}.git/`) ||
-      url.searchParams.get('service') === 'git-receive-pack' ||
-      url.pathname.endsWith('/git-receive-pack')
-    ) {
+    const match = /^projects\/([^/]+)(\/.*)?$/.exec(route);
+    const project = match ? projectOf(match[1]!) : undefined;
+    if (!match || !project) return json(res, 404, { message: '404 Project Not Found' });
+    const rest = match[2] ?? '';
+    const now = new Date().toISOString();
+    if (method === 'GET' && rest === '') {
+      entry.operation = 'get_project';
+      return json(res, 200, projectJson(project));
+    }
+    if (rest === '/merge_requests') {
+      if (method === 'GET') {
+        entry.operation = 'list_merge_requests';
+        const source = url.searchParams.get('source_branch');
+        const state = url.searchParams.get('state');
+        return json(
+          res,
+          200,
+          mrs
+            .filter(
+              (mr) =>
+                mr.projectId === project.id &&
+                (source === null || mr.source_branch === source) &&
+                (state === null || mr.state === state),
+            )
+            .map((mr) => mrJson(project, mr)),
+        );
+      }
+      if (method === 'POST') {
+        entry.operation = 'create_merge_request';
+        const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+        if (take('refuse', 'create_merge_request'))
+          return json(res, 403, { message: '403 Forbidden' });
+        const source = String(body.source_branch ?? '');
+        if (
+          mrs.some(
+            (mr) =>
+              mr.projectId === project.id && mr.source_branch === source && mr.state === 'opened',
+          )
+        )
+          return json(res, 409, {
+            message: ['Another open merge request already exists for this source branch'],
+          });
+        if (head(project, source) === null)
+          return json(res, 422, { message: ['Source branch does not exist'] });
+        const mr: FakeMr = {
+          projectId: project.id,
+          iid: mrs.filter((m) => m.projectId === project.id).length + 1,
+          title: String(body.title ?? ''),
+          description: typeof body.description === 'string' ? body.description : '',
+          state: 'opened',
+          source_branch: source,
+          target_branch: String(body.target_branch ?? ''),
+          created_at: now,
+          updated_at: now,
+        };
+        mrs.push(mr);
+        entry.iid = mr.iid;
+        if (take('hang', 'create_merge_request')) {
+          entry.hung = true;
+          return hold(req);
+        }
+        return json(res, 201, mrJson(project, mr));
+      }
+    }
+    const one = /^\/merge_requests\/(\d+)$/.exec(rest);
+    if (one) {
+      const mr = mrs.find((m) => m.projectId === project.id && m.iid === Number(one[1]));
+      entry.iid = Number(one[1]);
+      if (method === 'GET') {
+        entry.operation = 'get_merge_request';
+        return mr
+          ? json(res, 200, mrJson(project, mr))
+          : json(res, 404, { message: '404 Not found' });
+      }
+      if (method === 'PUT') {
+        entry.operation = 'update_merge_request';
+        const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+        if (!mr) return json(res, 404, { message: '404 Not found' });
+        if (take('refuse', 'update_merge_request'))
+          return json(res, 403, { message: '403 Forbidden' });
+        if (typeof body.title === 'string') mr.title = body.title;
+        if (typeof body.description === 'string') mr.description = body.description;
+        mr.updated_at = now;
+        if (take('hang', 'update_merge_request')) {
+          entry.hung = true;
+          return hold(req);
+        }
+        return json(res, 200, mrJson(project, mr));
+      }
+    }
+    if (method === 'POST' && rest === '/uploads') {
+      entry.operation = 'upload_project_file';
+      const form = await new Response(await readBody(req), {
+        headers: { 'content-type': req.headers['content-type'] ?? '' },
+      }).formData();
+      const file = form.get('file');
+      if (!(file instanceof File) || !/^[A-Za-z0-9._-]{1,255}$/.test(file.name))
+        return json(res, 400, { message: 'file is invalid' });
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const secret = randomBytes(16).toString('hex');
+      const at = `/uploads/${secret}/${file.name}`;
+      const upload: FakeUpload = {
+        projectId: project.id,
+        url: at,
+        full_path: `/-/project/${project.id}${at}`,
+        markdown: `![${file.name.replace(/\.[^.]+$/, '')}](${at})`,
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        png: bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
+      };
+      uploads.push(upload);
+      return json(res, 201, {
+        id: uploads.length,
+        alt: file.name.replace(/\.[^.]+$/, ''),
+        url: upload.url,
+        full_path: upload.full_path,
+        markdown: upload.markdown,
+      });
+    }
+    return json(res, 404, { message: '404 Not Found' });
+  }
+
+  function gitTransfer(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    entry: Record<string, unknown>,
+  ) {
+    const project = PROJECTS.find((p) => url.pathname.startsWith(`/${p.path}.git/`));
+    if (!project) {
       res.writeHead(403).end();
       return;
     }
+    const receive =
+      url.searchParams.get('service') === 'git-receive-pack' ||
+      url.pathname.endsWith('/git-receive-pack');
+    entry.service = receive ? 'receive-pack' : 'upload-pack';
+    entry.project = project.id;
     const child = spawn('git', ['http-backend'], {
       env: {
         ...gitEnv,
@@ -196,6 +483,9 @@ export function serveGitlab(options: {
         PATH_INFO: url.pathname,
         QUERY_STRING: url.search.slice(1),
         CONTENT_TYPE: req.headers['content-type'] ?? '',
+        HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
+        ...(req.headers['content-length'] ? { CONTENT_LENGTH: req.headers['content-length'] } : {}),
+        // http-backend enables receive-pack for an authenticated user.
         REMOTE_USER: 'synthetic',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -220,7 +510,103 @@ export function serveGitlab(options: {
         else res.setHeader(name, value);
       }
       res.writeHead(status).end(data.subarray(boundary + 4));
+      // Each push: the branch heads it left.
+      if (receive && req.method === 'POST')
+        options.record({
+          route: 'push',
+          project: project.id,
+          heads: Object.fromEntries(
+            git(
+              ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads'],
+              bareRepository(options.dir, project),
+            )
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => line.split(' ')),
+          ),
+        });
     });
+  }
+
+  const server = https.createServer({ key: options.key, cert: options.cert }, (req, res) => {
+    const url = new URL(req.url ?? '/', 'https://gitlab.example.com');
+    const remote = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (req.method === 'GET' && url.pathname === '/-/t3-probe') {
+      options.record({ route: 'probe', remote });
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(`${PROBE_ANSWER}\n`);
+      return;
+    }
+    if (url.pathname === '/-/t3-control' || url.pathname === '/-/t3-state') {
+      if (req.headers[CONTROL_HEADER] !== options.controlToken) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (req.method === 'GET') {
+        const state: FakeState = {
+          mrs: mrs.map((mr) => ({
+            ...mr,
+            sha: head(
+              PROJECTS.find((p) => p.id === mr.projectId)!,
+              mr.source_branch,
+            ),
+          })),
+          uploads,
+        };
+        json(res, 200, state);
+        return;
+      }
+      void readBody(req).then((raw) => {
+        const change = JSON.parse(raw.toString('utf8')) as FakeControl;
+        options.record({ route: 'control', change });
+        if (change.hang) control.hang = change.hang;
+        if (change.refuse) control.refuse = change.refuse;
+        if (change.mr) {
+          const mr = mrs.find(
+            (m) => m.projectId === change.mr!.projectId && m.iid === change.mr!.iid,
+          );
+          if (!mr) return json(res, 404, { message: 'no such merge request' });
+          if (change.mr.state) mr.state = change.mr.state;
+          if (change.mr.target_branch) mr.target_branch = change.mr.target_branch;
+          mr.updated_at = new Date().toISOString();
+        }
+        json(res, 200, { ok: true });
+      });
+      return;
+    }
+    const basic = `Basic ${Buffer.from(`oauth2:${options.credential}`).toString('base64')}`;
+    const isApi = url.pathname.startsWith('/api/v4/');
+    const authorized = isApi
+      ? req.headers['private-token'] === options.credential
+      : req.headers.authorization === basic;
+    const entry: Record<string, unknown> = {
+      route: isApi ? 'api' : 'git',
+      method: req.method,
+      path: url.pathname,
+      authorized,
+      // A credential travels in a header only, never in the URL.
+      credentialInUrl: (req.url ?? '').includes(options.credential),
+      remote,
+    };
+    if (!authorized) {
+      options.record(entry);
+      if (isApi) json(res, 401, { message: '401 Unauthorized' });
+      else res.writeHead(401, { 'www-authenticate': 'Basic realm="GitLab"' }).end();
+      return;
+    }
+    if (!isApi) {
+      gitTransfer(req, res, url, entry);
+      options.record(entry);
+      return;
+    }
+    // Recorded once the route is known; a held answer is recorded as such.
+    res.on('finish', () => options.record({ ...entry, status: res.statusCode }));
+    void api(req, res, url, entry)
+      .then(() => {
+        if (entry.hung) options.record({ ...entry, status: null });
+      })
+      .catch(() => {
+        if (!res.headersSent) json(res, 500, { message: '500 Internal Server Error' });
+      });
   });
   return server;
 }

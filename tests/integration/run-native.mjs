@@ -1296,6 +1296,9 @@ async function waitForLog(container, pattern, timeoutMs) {
  * vertical in the runtime image) with PostgreSQL and the fake GitLab on
  * `agent`; the agent, the sandbox and its proxy on `sandbox`; the proxy and
  * the fake GitLab on `outbound`. The sandbox has no route but the proxy.
+ * With `CODING_PUBLISH=on` the agent's own Git and API traffic leaves
+ * through that proxy too, so the fake GitLab sees its pushes and writes
+ * arrive from the proxy's address.
  */
 async function sandboxSuite() {
   const runtimeImage = `support-agent/runtime:${tag}`;
@@ -1315,6 +1318,8 @@ async function sandboxSuite() {
   const random = () => randomBytes(24).toString('hex');
   // Synthetic only: the Git credential the fake GitLab admits and the daemon's token.
   toolCredentials = { git: random(), sandboxToken: random() };
+  // The fake GitLab's control routes (the suite's switches); never the agent's.
+  const controlToken = random();
   const { ca, key, cert } = issueTls(privateDir, ['gitlab.example.com'], 'sandbox suite');
   fs.cpSync(path.join(repo, 'tests/fixtures/repository'), path.join(root, 'fixture-repository'), {
     recursive: true,
@@ -1357,6 +1362,7 @@ async function sandboxSuite() {
       NATIVE_TEST_TLS_CERT: cert,
       NATIVE_TEST_CA: ca,
       NATIVE_TEST_FIXTURE: path.join(root, 'fixture-repository'),
+      NATIVE_TEST_CONTROL_TOKEN: controlToken,
     },
     opts: [
       '--entrypoint',
@@ -1465,6 +1471,9 @@ async function sandboxSuite() {
       NATIVE_TEST_PG_HOST: 'postgres',
       NATIVE_TEST_PG_PASSWORD: password,
       NATIVE_TEST_GIT_CREDENTIAL: toolCredentials.git,
+      NATIVE_TEST_CONTROL_TOKEN: controlToken,
+      // Node's fetch (the CLI runtime's REST calls) trusts the run's CA as Git does.
+      NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/ca-certificates.crt',
       SUPPORT_AGENT_INSTANCE: 't3-sandbox',
       SANDBOX_PROVIDER: 'static',
       SANDBOX_STATIC_URL: 'http://sandbox:8080',
@@ -1508,8 +1517,20 @@ async function sandboxSuite() {
       post.push({ name, status: 'fail', detail: String(e) });
     }
   };
+  const evidence = JSON.parse(
+    fs.readFileSync(path.join(root, 'sandbox-client-evidence.json'), 'utf8'),
+  );
+  // B2's requests (CODING_PUBLISH=off), then the publication's.
+  const b2 = served.slice(0, evidence.b2Requests);
+  const publication = served.slice(evidence.b2Requests);
+  const addressOn = (container, network) =>
+    JSON.parse(docker('inspect', '--format', '{{json .NetworkSettings.Networks}}', container))[
+      network
+    ]?.IPAddress;
   record('sandbox-uploaded-the-checkout-once-and-never-after-the-suspend', () => {
-    const uploads = daemonLog.filter((line) => line.event === 'checkout-uploaded');
+    const uploads = daemonLog.filter(
+      (line) => line.event === 'checkout-uploaded' && line.slug === 't3__sandbox-fixture',
+    );
     assert.equal(uploads.length, 1, JSON.stringify(uploads));
     return { uploads: uploads.length };
   });
@@ -1523,15 +1544,68 @@ async function sandboxSuite() {
       denied: decisions.filter((d) => d.event === 'denied').length,
     };
   });
-  record('fake-gitlab-served-authorized-reads-only', () => {
-    const reads = served.filter((entry) => entry.route === 'git');
+  record('fake-gitlab-served-authorized-reads-only-while-coding-publish-was-off', () => {
+    const reads = b2.filter((entry) => entry.route === 'git');
     assert(reads.length > 0, 'no clone reached the fake GitLab');
-    assert(
-      reads.every((entry) => entry.authorized && !String(entry.path).includes('receive-pack')),
-      JSON.stringify(reads),
-    );
+    for (const entry of b2) {
+      if (entry.route === 'git')
+        assert(entry.authorized && entry.service === 'upload-pack', JSON.stringify(entry));
+      if (entry.route === 'api')
+        assert(entry.authorized && entry.method === 'GET', JSON.stringify(entry));
+    }
+    assert.equal(b2.filter((entry) => entry.route === 'push').length, 0);
     assert.equal(served.filter((entry) => entry.route === 'probe').length, 1);
-    return { reads: reads.length };
+    return { reads: reads.length, api: b2.filter((entry) => entry.route === 'api').length };
+  });
+  record(
+    'publication-pushed-and-wrote-through-the-egress-proxy-with-the-credential-in-headers',
+    () => {
+      const proxy = addressOn(egress, net.outbound);
+      assert(proxy, 'no proxy address on the outbound network');
+      const pushes = publication.filter(
+        (entry) => entry.service === 'receive-pack' && entry.method === 'POST',
+      );
+      const writes = publication.filter((entry) => entry.route === 'api' && entry.method !== 'GET');
+      assert(pushes.length >= 3, JSON.stringify(pushes));
+      assert(writes.length >= 3, JSON.stringify(writes));
+      for (const entry of [...pushes, ...writes]) {
+        assert.equal(entry.remote, proxy, JSON.stringify(entry));
+        assert.equal(entry.authorized, true, JSON.stringify(entry));
+        assert.equal(entry.credentialInUrl, false, JSON.stringify(entry));
+      }
+      // The proxy admitted the agent's own tunnels to the fake GitLab.
+      const fromAgent = decisions.filter(
+        (d) =>
+          d.event === 'allowed' &&
+          d.host === 'gitlab.example.com' &&
+          evidence.addresses.includes(String(d.client)),
+      );
+      assert(fromAgent.length > 0, JSON.stringify(evidence.addresses));
+      return { pushes: pushes.length, writes: writes.length, tunnels: fromAgent.length, proxy };
+    },
+  );
+  record('the-gitlab-credential-never-reached-the-sandbox', () => {
+    // Every file the sandbox holds outside the kernel's views; the needle
+    // travels in the exec's environment, never in a file or an argument.
+    const hits = run(
+      'docker',
+      [
+        'exec',
+        '-e',
+        'T3_NEEDLE',
+        sandbox,
+        'sh',
+        '-c',
+        'grep -rlsF -D skip --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "$T3_NEEDLE" / 2>/dev/null | head -20; true',
+      ],
+      { env: { ...process.env, T3_NEEDLE: toolCredentials.git }, timeout: 600000 },
+    ).trim();
+    assert.equal(hits, '', 'files in the sandbox hold the GitLab credential');
+    assert(
+      !JSON.stringify(daemonLog).includes(toolCredentials.git),
+      "the daemon's log holds the GitLab credential",
+    );
+    return { daemonLogLines: daemonLog.length };
   });
   fs.writeFileSync(
     path.join(root, 'post-checks.json'),
