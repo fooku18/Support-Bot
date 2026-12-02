@@ -166,22 +166,40 @@ describe('native tools suite harness', () => {
         token,
         Buffer.alloc(0),
       );
-      const description = (JSON.parse(current.body) as { description: string }).description;
+      const { description, lock_version } = JSON.parse(current.body) as {
+        description: string;
+        lock_version: number;
+      };
       expect(description.startsWith(`${GITLAB_MR_REVIEWER_TEXT}\n\n`)).toBe(true);
       const updated = await u.raw(
         'gitlab.example.com',
         `${mrs}/${GITLAB_MR_IID}`,
         'PUT',
         json,
-        Buffer.from(JSON.stringify({ description: description.replace('old', 'new') })),
+        Buffer.from(
+          JSON.stringify({ description: description.replace('old', 'new'), lock_version }),
+        ),
       );
       expect(JSON.parse(updated.body)).toMatchObject({ iid: GITLAB_MR_IID });
+      // GitLab's version check: a write over a version not read is refused.
+      const stale = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(
+          JSON.stringify({ description: description.replace('old', 'new'), lock_version: 1 }),
+        ),
+      );
+      expect(stale.status).toBe(409);
       const rewritten = await u.raw(
         'gitlab.example.com',
         `${mrs}/${GITLAB_MR_IID}`,
         'PUT',
         json,
-        Buffer.from(JSON.stringify({ description: description.replace('setup', '[redacted]') })),
+        Buffer.from(
+          JSON.stringify({ description: description.replace('setup', '[redacted]'), lock_version }),
+        ),
       );
       expect(rewritten.status).toBe(422);
       const closing = await u.raw(
@@ -234,6 +252,7 @@ describe('native tools suite harness', () => {
         `POST ${mrs} 422`,
         `GET ${mrs}/${GITLAB_MR_IID} 200`,
         `PUT ${mrs}/${GITLAB_MR_IID} 200`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 409`,
         `PUT ${mrs}/${GITLAB_MR_IID} 422`,
         `PUT ${mrs}/${GITLAB_MR_IID} 400`,
         `POST ${uploads} 201`,
