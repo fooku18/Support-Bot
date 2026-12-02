@@ -268,7 +268,8 @@ only) or **closed** (neither):
   until the pod is Ready, the daemon healthy with the same protocol, and its
   start work settled.
 - **Suspend** deletes the pod and keeps the claim: after
-  `SANDBOX_IDLE_TTL_SECONDS` without a step, or when a user cancels. At
+  `SANDBOX_IDLE_TTL_SECONDS` without a step, when a user cancels, or while
+  a [watched](#the-pipeline-watch) task merge request's pipeline runs. At
   `SANDBOX_MAX_PARKED` it first closes the least recently used parked
   sandbox; when every parked one is busy it waits up to
   `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
@@ -546,7 +547,8 @@ the call's acquire, which may find a replaced claim; no claim loss removes it.
 tool runtime) adds the tool `publish` to every sandbox run, whatever the
 plan's state, and a publication section to the instructions, which pins its
 own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
-exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 is still refused.
+exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-1`).
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In
@@ -620,9 +622,10 @@ The GitLab credential stays in the agent's Git process environment and the
 tool runtime; it never reaches the sandbox, a tool result or a log line.
 
 **Task completion.** A sandbox is closed (pod, then claim) once **all** of
-its workspace's task merge requests are merged or closed and no run of the
-thread is active. The sandbox lifecycle's pass (every minute) runs this
-sweep after its own, and only while the lifecycle is ready:
+its workspace's task merge requests are merged or closed, no run of the
+thread is active and no [pipeline watch](#the-pipeline-watch) is left. The
+sandbox lifecycle's pass (every minute) runs this sweep after its own (and
+after the pipeline watch's pass), and only while the lifecycle is ready:
 
 - It checks the workspaces whose sandbox is hot or suspended and that have
   a publication intent (`publication/<slug>.json`, one task merge request
@@ -641,12 +644,79 @@ sweep after its own, and only while the lifecycle is ready:
 - A workspace is read at most once every 10 minutes and at most 3
   workspaces per pass. A done verdict is kept until then (or until a
   publication changes), so a busy workspace is closed by a later pass
-  without another read.
+  without another read. When a pipeline watch ends, its workspace's verdict
+  is dropped, so the same pass reads it first.
 - The close only try-locks the workspace and checks again under the lock
   that no run is registered and that the publication intents are the ones
   it read (a run that published again, or published another project, while
   GitLab was read keeps the sandbox); it logs `sandbox close workspace=<16
 characters> reason=task-complete`. The sweep never acquires a sandbox.
+
+### The pipeline watch
+
+`CI_FIX_MAX_ATTEMPTS` (1–10, default 0: off; needs `CODING_PUBLISH=on`)
+watches each task merge request's pipeline after the agent publishes to it
+and lets the agent fix a failed one. The publish tool's result then says so,
+and the answer tells the thread.
+
+**The record.** A confirmed publication writes
+`workspaces/<id>/watch/<slug>.json` (one per checkout, fsynced): the task
+merge request, the published commit and the earlier ones of this watch, the
+GitLab assignment of the publication, the thread with the requester of the
+run that published, and the fix runs so far. A person's publication (any
+run but a fix run) starts the watch again with no fix runs used. The file
+survives a restart. While it exists, workspace retention keeps the
+workspace and the task-completion sweep keeps the sandbox.
+
+**The pass.** Every minute, before the task-completion sweep, the agent
+reads each watched task merge request through the publication's GitLab
+assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
+`get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6 and later).
+A workspace with an active run is skipped. In order:
+
+1. 24 hours after the last publication the watch ends.
+2. A merged or closed merge request ends it. A head commit the agent didn't
+   publish (a person pushed) ends it; one the agent published waits for
+   GitLab to catch up.
+3. The pipeline is the merge request's pipeline for the published commit,
+   or a merged-results or merge-train pipeline created after the
+   publication. None after 30 minutes ends the watch. A running or pending
+   pipeline waits, and the sandbox is suspended meanwhile.
+4. `success` ends the watch. `canceled`, `skipped` and `manual` end it.
+5. `failed`: once the watch's fix runs reach `CI_FIX_MAX_ATTEMPTS`, it
+   ends. A failure outside jobs (a downstream pipeline or a configuration
+   error), more than 10 failed jobs, or a failed job whose reason is not
+   `script_failure` or that deploys or releases (by name or stage) ends it:
+   a code change in the sandbox can't fix them. Jobs allowed to fail don't
+   count.
+6. Otherwise a fix run starts: the record is written first, then the
+   failed jobs' logs are read (at most 3 jobs, the last 6000 characters of
+   each, redacted like every GitLab answer).
+
+**The fix run.** An agent-started run in the thread, admitted like a
+follow-up of the requester of the publishing run and checked against their
+current authority. Its event ID is `ci-fix:<slug>:<pipeline>`, so a
+pipeline gets one fix run, also across a restart. Its prompt names the
+merge request, the pipeline and the jobs, and gives the logs fenced as
+untrusted data. The run fixes the cause, verifies again (every check of the
+checkout, at the new tree) and publishes to the same merge request, which
+starts the next round. A busy thread (an active run, a question waiting, a
+full agent) is tried again on the next pass; any other refusal ends the
+watch. A fix run that publishes nothing ends it too. Its answer goes to
+the thread as any run's; a Slack follow-up meanwhile is busy, as with any
+active run.
+
+**The end.** The thread gets one report (for example `CI passed: pipeline
+… of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
+once per watch and reason as an action of the thread's current request;
+then the record goes, and the task-completion check runs for the
+workspace.
+
+**The sandbox meanwhile.** When a run of a watched workspace ends, and on
+every pass while its pipeline runs, the sandbox is suspended unless a run
+holds it (logged `sandbox suspended workspace=<16 characters>
+reason=pipeline-wait`). It is not held hot for the pipeline. The fix run
+resumes it like any step.
 
 ## `admin-cli sandbox-check`
 

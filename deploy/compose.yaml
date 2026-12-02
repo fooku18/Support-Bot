@@ -58,6 +58,8 @@ services:
       CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
       # On only with test:stack:up --coding-mode publish, then also on the CLI runtime.
       CODING_PUBLISH: ${NATIVE_TEST_CODING_PUBLISH:-off}
+      # Above 0 only with test:stack:up --coding-mode babysit (the pipeline watch).
+      CI_FIX_MAX_ATTEMPTS: ${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}
       ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]

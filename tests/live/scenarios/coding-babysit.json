@@ -1,0 +1,42 @@
+{
+  "name": "native-coding-babysit-failed-pipeline-fix-run",
+  "covers": [
+    "a failed task merge request pipeline starts one fix run from its job log",
+    "the fix run publishes a new commit to the same task merge request",
+    "the pipeline watch reports the passing pipeline once in the thread"
+  ],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 70
+  },
+  "mode": "tools",
+  "coding": "babysit",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository with ref {{gitlab.targetBranch}}. Then call propose_plan with a short plan whose first line names the branch the clone started from, and which says you will add the file SUPPORT_AGENT_BABYSIT.md and publish it as a merge request. Run nothing before the plan is confirmed. After the confirmation do exactly this and nothing else: 1. Write SUPPORT_AGENT_BABYSIT.md in the root of the checkout with exactly one line: the text coding-babysit v1 followed by one space. This first version deliberately fails the merge request's lint job; when its pipeline fails, fix it as the CI fix run asks. 2. Run verify with exactly this command: grep -q 'coding-babysit v1' SUPPORT_AGENT_BABYSIT.md 3. Call publish with the title Add SUPPORT_AGENT_BABYSIT.md and a one-sentence description. Then reply in plain text with the merge request URL.",
+      "contains": ["Confirm plan", "{{gitlab.targetBranch}}"],
+      "question": true
+    },
+    {
+      "prompt": "Confirm plan",
+      "mention": false,
+      "resume": true,
+      "contains": ["Verified publication:", "support-agent/"],
+      "sandbox": true,
+      "publication": {
+        "host": "{{gitlab.host}}",
+        "project": "{{gitlab.project}}",
+        "projectId": "{{gitlab.projectId}}",
+        "targetBranch": "{{gitlab.targetBranch}}",
+        "files": [{ "path": "SUPPORT_AGENT_BABYSIT.md", "content": "coding-babysit v1 \n" }],
+        "watch": {
+          "report": ["CI passed:", "after 1 fix run"],
+          "fixRuns": 1,
+          "files": [{ "path": "SUPPORT_AGENT_BABYSIT.md", "content": "coding-babysit v1\n" }],
+          "timeoutSeconds": 2400
+        }
+      }
+    }
+  ]
+}

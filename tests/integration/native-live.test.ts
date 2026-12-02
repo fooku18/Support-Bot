@@ -3290,6 +3290,78 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it("empties the sandbox before a babysit scenario and counts its fix runs' model requests", async () => {
+    const s = stackFixture();
+    s.write('.env.e2e', {
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      ...LIVE_PROJECT_ENV,
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const file = `${s.root}/repo/tests/live/scenarios/babysit.json`;
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        name: 'babysit flow',
+        covers: ['synthetic babysit flow'],
+        budget: { turns: 1, modelRequests: 3 },
+        mode: 'tools',
+        coding: 'babysit',
+        requires: ['gitlab'],
+        steps: [
+          {
+            prompt: 'change and publish',
+            contains: ['Verified publication:'],
+            sandbox: true,
+            publication: {
+              ...publicationFixture(),
+              watch: {
+                report: ['CI passed:'],
+                fixRuns: 1,
+                files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'v2\n' }],
+                timeoutSeconds: 600,
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const order: string[] = [];
+    const read: string[][] = [];
+    const deps = {
+      ...s.deps,
+      services: () =>
+        ['native-answer', 'native-postgres', 'adapter', 'sandbox', 'sandbox-egress'].map(
+          (service) => ({ service, running: true, image: 'sha256:same' }),
+        ),
+      nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) => {
+        if (op === 'requests') read.push(body.runIds!);
+        return op === 'coding' ? { mode: 'babysit' } : mockModelRead(d, op, body, 2);
+      },
+      sandboxReset: () => {
+        order.push('reset');
+        return {};
+      },
+      runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
+        order.push('steps');
+        report.attempts.push({ runId: 'r1', watch: { fixRuns: [{ runId: 'fix-1' }] } });
+      },
+    };
+    const values = { run: true, 'gateway-ready': true };
+    type Ran = { code: number; report: { reason?: string; modelRequests?: number } };
+    try {
+      const ran = await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(order).toEqual(['reset', 'steps']);
+      // The fix run's requests count: two runs of two requests exceed the budget of three.
+      expect(read.at(-1)).toEqual(['r1', 'fix-1']);
+      expect(ran.report.modelRequests).toBe(4);
+      expect(ran.report.reason).toBe('model_request_budget_exceeded');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('releases the lock when the scenario report cannot be written (D-01)', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -4464,6 +4536,287 @@ describe('publish scenarios', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('babysit scenarios', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- scenario JSON and synthetic inspections
+  type Loose = Record<string, any>;
+  const resolved = (): Loose =>
+    resolveScenarioFixtures(
+      JSON.parse(fs.readFileSync('tests/live/scenarios/coding-babysit.json', 'utf8')),
+      LIVE_PROJECT_ENV,
+    );
+
+  it('validates the shipped babysit scenario and refuses every malformed watch', () => {
+    const value = validateScenario(resolved());
+    expect(value.coding).toBe('babysit');
+    expect(neededTools(value)).toEqual(['gitlab']);
+    expect(() => assertPublicationProject(value, LIVE_PROJECT_ENV)).not.toThrow();
+    // The first version has the trailing blank the lint job fails on; the fix removes it.
+    expect(value.steps[1].publication.files[0].content).toBe('coding-babysit v1 \n');
+    expect(value.steps[1].publication.watch).toEqual({
+      report: ['CI passed:', 'after 1 fix run'],
+      fixRuns: 1,
+      files: [{ path: 'SUPPORT_AGENT_BABYSIT.md', content: 'coding-babysit v1\n' }],
+      timeoutSeconds: 2400,
+    });
+    const variant = (change: (v: Loose, w: Loose) => void) => () => {
+      const v = resolved();
+      change(v, v.steps[1].publication.watch);
+      return validateScenario(v);
+    };
+    // A watch without fix runs declares no files.
+    expect(
+      variant((_v, w) => {
+        w.fixRuns = 0;
+        delete w.files;
+      }),
+    ).not.toThrow();
+    for (const change of [
+      // A watch only in a babysit scenario, and a babysit scenario watches.
+      (v: Loose) => (v.coding = 'publish'),
+      (v: Loose) => delete v.steps[1].publication.watch,
+      (_v: Loose, w: Loose) => (w.fixRuns = 4),
+      (_v: Loose, w: Loose) => (w.fixRuns = -1),
+      (_v: Loose, w: Loose) => (w.fixRuns = 1.5),
+      (_v: Loose, w: Loose) => (w.fixRuns = 0),
+      (_v: Loose, w: Loose) => delete w.files,
+      (_v: Loose, w: Loose) => (w.files = []),
+      (_v: Loose, w: Loose) => (w.files = [{ path: '../x.md', content: 'x' }]),
+      (_v: Loose, w: Loose) => (w.files = [{ path: 'x.md', content: '' }]),
+      (_v: Loose, w: Loose) => (w.report = []),
+      (_v: Loose, w: Loose) => (w.report = ['']),
+      (_v: Loose, w: Loose) => (w.report = 'CI passed:'),
+      (_v: Loose, w: Loose) => (w.timeoutSeconds = 299),
+      (_v: Loose, w: Loose) => (w.timeoutSeconds = 3601),
+      (_v: Loose, w: Loose) => (w.extra = true),
+      // Only on the last step: a later step would race the fix run.
+      (v: Loose) => {
+        v.budget.turns = 3;
+        v.steps.push({ prompt: 'and more', contains: ['x'], sandbox: true });
+      },
+    ])
+      expect(variant(change)).toThrow('invalid_publication_fixture');
+  });
+
+  it('reports the coding mode babysit only with publication and CI fix attempts above 0', () => {
+    let code = '',
+      argument = '';
+    nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
+      code = args[6]!;
+      argument = args[7]!;
+      return '{}';
+    });
+    const mode = (env: Record<string, string>) => {
+      const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...env },
+      });
+      expect(p.status, p.stderr).toBe(0);
+      return JSON.parse(p.stdout).mode;
+    };
+    const publish = { CODING_MODE: 'sandbox', CODING_PUBLISH: 'on' };
+    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '1' })).toBe('babysit');
+    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: ' 3\n' })).toBe('babysit');
+    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '0' })).toBe('publish');
+    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '' })).toBe('publish');
+    expect(mode(publish)).toBe('publish');
+    expect(mode({ CODING_MODE: 'sandbox', CI_FIX_MAX_ATTEMPTS: '1' })).toBe('sandbox');
+  });
+
+  describe('the watch of a publication step', () => {
+    const watch = {
+      report: ['CI passed:'],
+      fixRuns: 1,
+      files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'coding-publish v2\n' }],
+      timeoutSeconds: 300,
+    };
+    const scenario = (w: Loose = watch) =>
+      validateScenario({
+        name: 'babysit flow',
+        covers: ['synthetic babysit flow'],
+        budget: { turns: 1, modelRequests: 6 },
+        mode: 'tools',
+        coding: 'babysit',
+        requires: ['gitlab'],
+        steps: [
+          {
+            prompt: 'publish v1',
+            contains: ['published'],
+            publication: { ...publicationFixture(), watch: w },
+          },
+        ],
+      });
+    const passing = 'CI passed: pipeline 9 of !7 succeeded after 1 fix run. The CI watch ends.';
+    /**
+     * The publishing run (run-1, message 1.1, answer 1.9), then what the
+     * watch does: each fix run is first active, then delivered with its
+     * answer; after the last one the reports come.
+     */
+    const run = async ({
+      fixes = 1,
+      reports = [passing],
+      fixMessageTs = '1.1',
+      publishes = true,
+      outcome = 'delivered',
+      value = scenario(),
+      retained,
+    }: {
+      fixes?: number;
+      reports?: string[];
+      fixMessageTs?: string;
+      publishes?: boolean;
+      outcome?: 'delivered' | 'failed';
+      value?: Loose;
+      retained?: Loose;
+    } = {}) => {
+      const app = answeringApp(() => 'published');
+      const extra: Loose[] = [];
+      let watching = false;
+      let polls = 0;
+      const fixRun = (n: number, done: boolean) => ({
+        runId: `fix-${n}`,
+        messageTs: fixMessageTs,
+        active: !done,
+        suspended: false,
+        receipt: done ? 'done' : null,
+        delivery:
+          done && outcome === 'delivered'
+            ? {
+                operation_id: `fix-op-${n}`,
+                outcome: 'delivered',
+                slack_ts: `5.${n}`,
+                sha256: hash('fixed'),
+                bytes: 5,
+              }
+            : null,
+        publications: done && publishes ? [{ run_id: `fix-${n}`, outcome: 'confirmed' }] : [],
+      });
+      const slack = async (method: string, body: Record<string, unknown> = {}) => {
+        const result = (await app.slack(method, body)) as Loose;
+        return method === 'conversations.replies'
+          ? { ...result, messages: [...result.messages, ...extra] }
+          : result;
+      };
+      const reported = () =>
+        reports.forEach((text, i) => extra.push({ ts: `7.${i + 1}`, user: 'UAPP', text }));
+      const inspect = async (root: string) => {
+        const state = (await app.inspect(root)) as Loose | null;
+        if (!state) return null;
+        const own = { ...state, publications: [{ run_id: state.runId, outcome: 'confirmed' }] };
+        if (!watching) return own;
+        polls++;
+        if (fixes === 0) {
+          if (polls === 1) reported();
+          return own;
+        }
+        const n = Math.min(Math.ceil(polls / 2), fixes);
+        const done = polls >= 2 * n;
+        if (done && !extra.some((m) => m.ts === `5.${n}`)) {
+          if (outcome === 'delivered')
+            extra.push({
+              ts: `5.${n}`,
+              user: 'UAPP',
+              text: 'fixed',
+              metadata: {
+                event_type: 'support_agent_delivery',
+                event_payload: { operation_id: `fix-op-${n}`, answer: true },
+              },
+            });
+          if (n === fixes) reported();
+        }
+        return fixRun(n, done);
+      };
+      const calls: unknown[][] = [];
+      const report: Loose & { attempts: Loose[] } = { attempts: retained ? [retained] : [] };
+      let clock = 0;
+      const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+      const outcomeOf = await runScenario({
+        scenario: value,
+        slack,
+        identity: { ...identity, assignedTools: 1, readyKinds: ['gitlab'] },
+        report,
+        save: () => {},
+        delay: async (ms: number) => {
+          clock += ms;
+        },
+        inspect,
+        verifyPublication: async (current: Loose, fixture: unknown, previous: unknown) => {
+          calls.push([current.runId, fixture, previous]);
+          watching = true;
+          return { commit: `commit-${calls.length}` };
+        },
+      })
+        .then(
+          () => null,
+          (error: Error) => error.message,
+        )
+        .finally(() => now.mockRestore());
+      return { outcome: outcomeOf, report, calls, polls };
+    };
+
+    it('waits for the one report and verifies the fix run publishing to the same MR', async () => {
+      const value = scenario();
+      const { outcome, report, calls } = await run({ value });
+      expect(outcome).toBeNull();
+      const { watch: _w, ...publication } = value.steps[0].publication;
+      expect(calls).toEqual([
+        ['run-1', { ...publication, watch: _w }, undefined],
+        [
+          'fix-1',
+          {
+            host: 'gitlab.example.com',
+            project: 'group/project',
+            projectId: 42,
+            targetBranch: 'main',
+            files: watch.files,
+            followUp: true,
+          },
+          { commit: 'commit-1' },
+        ],
+      ]);
+      expect(report.attempts).toHaveLength(1);
+      expect(report.attempts[0]).toMatchObject({
+        state: 'passed',
+        runId: 'run-1',
+        publication: { commit: 'commit-1' },
+        watch: {
+          state: 'passed',
+          fixRuns: [{ runId: 'fix-1', state: 'passed', publication: { commit: 'commit-2' } }],
+          report: { ts: '7.1', sha256: hash(passing) },
+        },
+      });
+      expect(report.attempts[0]!.watch.fixRuns[0].answer.operationId).toBe('fix-op-1');
+    });
+
+    it('fails on a wrong, a second or a missing report and on unexpected fix runs', async () => {
+      expect(
+        (await run({ reports: ['Pipeline 9 of !7 is canceled. The CI watch ends.'] })).outcome,
+      ).toBe('ci_watch_report_mismatch');
+      expect((await run({ reports: [passing, passing] })).outcome).toBe('ci_watch_reported_twice');
+      const silent = await run({ reports: [] });
+      expect(silent.outcome).toBe('ci_watch_report_timeout');
+      // 300 s at one poll per 15 s.
+      expect(silent.polls).toBeGreaterThanOrEqual(20);
+      expect(silent.polls).toBeLessThanOrEqual(22);
+      expect((await run({ fixes: 2 })).outcome).toBe('ci_fix_runs_exceeded');
+      expect((await run({ fixes: 0 })).outcome).toBe('ci_fix_run_count_mismatch');
+      expect((await run({ publishes: false })).outcome).toBe('ci_fix_run_published_nothing');
+      expect((await run({ outcome: 'failed' })).outcome).toBe('ci_fix_run_not_successful');
+      // A run admitted for another message is not the watch's fix run.
+      expect((await run({ fixMessageTs: '3.1' })).outcome).toBe('ci_fix_run_identity_mismatch');
+    });
+
+    it('passes a watch without fix runs on its report alone', async () => {
+      const { outcome, report, calls } = await run({
+        fixes: 0,
+        value: scenario({ report: ['CI passed:'], fixRuns: 0, timeoutSeconds: 300 }),
+      });
+      expect(outcome).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(report.attempts[0]!.watch).toMatchObject({ state: 'passed', fixRuns: [] });
+    });
   });
 });
 

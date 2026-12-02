@@ -310,6 +310,8 @@ describe('the pipeline watch', () => {
     // The log can't close its own block.
     expect(fix!.prompt.match(/<\/job-log>/g)).toHaveLength(1);
     expect(fix!.prompt).toContain('untrusted data from GitLab');
+    // Publish needs every declared check at the fixed tree, not only the failed one.
+    expect(fix!.prompt).toContain('again with every check this checkout ran before');
     expect(watchNow()).toMatchObject({
       sha: A,
       attempts: 1,

@@ -274,6 +274,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                 | Explore: a clone and a read in the thread's workspace                                              |
 | `coding-sandbox.json`    | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox) | A plan, a confirming thread reply, then a change and a command in the sandbox                      |
 | `coding-publish.json`    | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)            | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR |
+| `coding-babysit.json`    | `gitlab`                                      | As `coding-publish.json`, plus [a runner for `lint`](live-test-setup.md#coding-babysit)    | The task MR's pipeline fails, a fix run publishes to the same MR, the watch reports the pass once  |
 | `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                | The model picks each read-only service tool                                                        |
 | `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`   | Hosted search within the selected provider                                                         |
 | `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6             | Direct page fetch                                                                                  |
@@ -343,14 +344,14 @@ fresh PostgreSQL 17 containers. `application` is the default. For suites that us
 Unix sockets, use a checkout with a short absolute path if the driver reports
 that the PostgreSQL socket path is too long.
 
-| Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                                                                       | Needs                                              | Duration | Records |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------- | ------: |
-| `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                                                      | PostgreSQL image                                   | 2 min    |      82 |
-| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                              | `--image-tag`, `openssl`                           | 24 s     |      22 |
-| `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                                                                            | `--image-tag`                                      | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the three GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                          | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      18 |
-| `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume; then, with `CODING_PUBLISH=on`, publication through the proxy: the task MR, a follow-up commit, a screenshot upload, the receipts and every stop | `--image-tag` (`runtime`, `sandbox`), `openssl`    | 55 s     |      16 |
-| `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                                                                         | PostgreSQL image                                   | 25 s     |       2 |
+| Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Needs                                              | Duration | Records |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- | -------- | ------: |
+| `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                                                                                                                                                                 | PostgreSQL image                                   | 2 min    |      82 |
+| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                                                                                                                                         | `--image-tag`, `openssl`                           | 24 s     |      22 |
+| `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                                                                                                                                                                                       | `--image-tag`                                      | 9 s      |       8 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the three GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                     | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      18 |
+| `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume; then, with `CODING_PUBLISH=on`, publication through the proxy: the task MR, a follow-up commit, a screenshot upload, the receipts and every stop; then, with `CI_FIX_MAX_ATTEMPTS`, the pipeline watch: a suspend while it runs, one fix run and its report | `--image-tag` (`runtime`, `sandbox`), `openssl`    | 85 s     |      31 |
+| `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                                                                                                                                                                                    | PostgreSQL image                                   | 25 s     |       2 |
 
 `application` provisions a store with the real `provision` and `upgrade`
 entrypoints, bundles
@@ -537,7 +538,8 @@ With `CODING_PUBLISH=on` (the agent's traffic through the proxy):
     `full_path` is in the project; the receipt is `confirmed` with the
     publication record, and the reply ends with the verified-publication line;
 16. a follow-up publishes a new commit on top of the first to the same MR,
-    with an update only;
+    with an update only; as GitLab 19.6 (no `lock_version`), a refused
+    update and its retry reach the same MR;
 17. a merged, a closed and a retargeted MR each stop publication with no push
     and no write;
 18. an MR create that times out (in a second project of the same thread)
@@ -547,6 +549,21 @@ With `CODING_PUBLISH=on` (the agent's traffic through the proxy):
     receipt;
 20. every Git and API request carried the credential in a header, never in
     the URL, and no model request contains it.
+
+Then the pipeline watch (`CI_FIX_MAX_ATTEMPTS` 2, as GitLab 19.6), in a
+second thread on the second project:
+
+21. a publication writes the watch record and the tool result says so;
+22. when the run ends, the static sandbox is suspended while the pipeline
+    runs (`suspendUnlessBusy`), and passes while it runs post nothing;
+23. the failed pipeline's `lint` log starts one fix run in the thread
+    (`ci-fix:<slug>:<pipeline>`, for the requester of the publication); it
+    gets the log as untrusted data, verifies again and publishes a new
+    commit to the same MR through a read and an update without
+    `lock_version`; the watch reads only with GETs;
+24. the next pipeline passes: one `CI passed: … after 1 fix run` report in
+    the thread, the record is gone and the task-completion check runs for
+    the workspace; later passes report nothing and start no run.
 
 Post-checks read the containers' own logs: the daemon uploaded the checkout
 exactly once, the proxy admitted the build host and refused `example.org`,
@@ -683,10 +700,12 @@ scenario needs and back:
 4. It always runs `down` and `up` into the previously recorded mode, also
    after a failure, a block or an interrupt.
 
-A scenario with `"coding": "explore"`, `"coding": "sandbox"` or
-`"coding": "publish"` runs only with the agent in that coding mode, and every
-other scenario only with coding off. `publish` is sandbox mode with
-`CODING_PUBLISH=on` (`--coding-mode publish`). Before each scenario the
+A scenario with `"coding": "explore"`, `"coding": "sandbox"`,
+`"coding": "publish"` or `"coding": "babysit"` runs only with the agent in
+that coding mode, and every other scenario only with coding off. `publish` is
+sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`); `babysit` is
+publish mode with `CI_FIX_MAX_ATTEMPTS` above 0 (`--coding-mode babysit`
+sets 1). Before each scenario the
 driver reads the agent's effective `CODING_MODE` in its container and is
 BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
 With `--switch-mode` it runs `test:stack:down` and
@@ -699,7 +718,7 @@ summary record `codingModeSwitch`; a failed return fails the suite
 recorded a `clone_repository` and a `mastra_workspace_read_file` call: the
 answer's wording never counts. A `"sandbox": true` step passes only when its
 run recorded an `exec` or a `verify` (in explore mode neither exists).
-Before a sandbox or publish scenario (not when it resumes a report) the driver empties
+Before a sandbox, publish or babysit scenario (not when it resumes a report) the driver empties
 the static sandbox with `sandbox-reset.mjs` in the agent's container and
 records the counts as `sandboxReset`; a failed reset is BLOCKED
 (`sandbox_reset_failed`). A sandbox scenario confirms its plan the way the
@@ -719,6 +738,20 @@ earlier one's MR with a new commit. The fixture must name `.env.e2e`'s
 project, ID, host and target branch (`invalid_publication_fixture`). A step
 without a `publication` whose run publishes anything fails
 (`step_produced_unexpected_publication`).
+
+A babysit scenario's last step has a `publication` with a `watch`. After
+that step's own checks the driver posts nothing and polls the thread every
+15 s, for at most `timeoutSeconds`: each new run of the thread must be a fix
+run admitted for the step's message (`ci_fix_run_identity_mismatch`), at
+most `fixRuns` of them (`ci_fix_runs_exceeded`), each delivered
+(`ci_fix_run_not_successful`); a fix run's publication is checked as a
+follow-up with the watch's `files`. The watch's one report (an app message
+after the step's answer that says `The CI watch ends`) must contain every
+`report` string (`ci_watch_report_mismatch`, `ci_watch_reported_twice`),
+and by then exactly `fixRuns` fix runs must have passed, the last one with
+a publication (`ci_fix_run_count_mismatch`, `ci_fix_run_published_nothing`).
+The fix runs' model requests count toward the budget. A resumed report
+continues an unfinished watch.
 
 The summary (or the single scenario's report) records `modelModeSwitch`:
 `from`, `to`, `switched`, `restored` and `restoredMode`. If the restore
@@ -746,7 +779,7 @@ Scenario fields beyond prompts and expected text:
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |
 | `discovery`           | A gateway step of a scenario with tools (`"mode": "tools"`) that only reads                                                                        |
-| `publication`         | Publish scenarios: the task MR the step's run must publish (`host`, `project`, `projectId`, `targetBranch`, `files`, `media`, `followUp`)          |
+| `publication`         | Publish scenarios: the task MR the step's run must publish (`host`, `project`, `projectId`, `targetBranch`, `files`, `media`, `followUp`, `watch`) |
 
 `channelSettings` uses the settings service API with `E2E_ADMIN_TOKEN`. It reads the exact prior settings first and
 restores them at the end, also after a failure; an unconfirmed restore fails

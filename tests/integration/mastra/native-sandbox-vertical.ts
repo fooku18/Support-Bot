@@ -318,7 +318,16 @@ async function client() {
       input: { port: 3100, timeoutSeconds: 60, process: processId(c[11]?.result) },
     }),
     () => ({ name: 'exec', input: { command: fetchCommand('http://127.0.0.1:3100/') } }),
-    (c: any[]) => ({ name: 'process_logs', input: { id: processId(c[9]?.result) } }),
+    // The backend's log line can lag behind its open port (seen once in B3):
+    // wait until the daemon holds it, then let the model read the logs.
+    async (c: any[]) => {
+      const id = processId(c[9]?.result);
+      for (let i = 0; i < 100; i++) {
+        if ((await daemon.processStatus(id)).output.includes('backend listening')) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return { name: 'process_logs', input: { id } };
+    },
     () => ({ name: 'screenshot', input: { url: 'http://127.0.0.1:3100/' } }),
     () => ({
       name: 'exec',

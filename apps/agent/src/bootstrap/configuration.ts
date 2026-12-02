@@ -6,8 +6,7 @@
  * files are read to validate them, and no value is ever printed.
  *
  * Coding has its own switches, all off by default. An enabling value without
- * its prerequisite, or one whose feature this release doesn't have yet, is a
- * configuration error. Plain coding settings are ignored while coding is off.
+ * its prerequisite is a configuration error. Plain coding settings are ignored while coding is off.
  */
 import fs from 'node:fs';
 import path from 'node:path';
