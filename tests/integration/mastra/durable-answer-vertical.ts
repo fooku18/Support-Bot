@@ -1479,7 +1479,7 @@ try {
           .filter((t: any) => t.schemaname === 'native_agents')
           .map((t: any) => t.tablename)
           .sort(),
-        ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
+        ['actions', 'deliveries', 'publications', 'requests', 'schema_migrations', 'tasks'],
       );
       return { tables: tables.length, credentialsRetained: false };
     });

@@ -288,7 +288,32 @@ async function inProcessSuite() {
   assert.equal(provision().status, 0, 'fresh TCP provisioning');
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
-  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
+  const all = '0001-baseline,0002-drop-exports,0003-publications';
+  assert.equal(sql(migrations), all, 'fresh store migrated');
+  // The publications table as the catalog shows it, its identity, and the
+  // runtime's receipt grants (has_*_privilege is true for any listed one).
+  const publications = `SELECT (SELECT string_agg(a.attname||' '||format_type(a.atttypid,a.atttypmod)||' '||a.attnotnull||' '||a.atthasdef, ',' ORDER BY a.attnum)
+      FROM pg_attribute a WHERE a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped)
+    ||'|'||(SELECT string_agg(pg_get_constraintdef(k.oid), ';' ORDER BY pg_get_constraintdef(k.oid) COLLATE "C")
+      FROM pg_constraint k WHERE k.conrelid=t.oid AND k.contype<>'n')
+    FROM (SELECT 'native_agents.publications'::regclass AS oid) t`;
+  const tableOid = "SELECT 'native_agents.publications'::regclass::oid";
+  const receipts = `SELECT has_table_privilege('native_answer','native_agents.publications','SELECT')
+    AND has_table_privilege('native_answer','native_agents.publications','INSERT')
+    AND has_column_privilege('native_answer','native_agents.publications','outcome','UPDATE')
+    AND has_column_privilege('native_answer','native_agents.publications','evidence','UPDATE')
+    AND NOT has_column_privilege('native_answer','native_agents.publications','project','UPDATE')
+    AND NOT has_table_privilege('native_answer','native_agents.publications','DELETE')`;
+  const freshPublications = sql(publications);
+  assert.equal(
+    freshPublications,
+    'task_key text true false,run_id uuid true false,project text true false,outcome text true false,evidence jsonb false false|FOREIGN KEY (run_id) REFERENCES native_agents.requests(run_id);PRIMARY KEY (run_id, project)',
+    'fresh store has the pre-#51 publications table',
+  );
+  assert.equal(sql(receipts), 't', 'fresh store grants the publication receipts');
+  // A store provisioned before #51 and migrations: the empty publications
+  // table is still there (the orphan), as is exports.
+  const orphanOid = sql(tableOid);
   sql(`DROP TABLE native_agents.schema_migrations;
     CREATE TABLE native_agents.exports (id text PRIMARY KEY,
       run_id uuid NOT NULL REFERENCES native_agents.requests);
@@ -299,11 +324,12 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications\n/,
     'adopt a store from before migrations',
   );
-  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
+  assert.equal(sql(migrations), all, 'adopted store migrated');
   assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
+  assert.equal(sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
   assert.equal(
     sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
     't',
@@ -319,7 +345,66 @@ async function inProcessSuite() {
     't',
     'upgraded column granted to the runtime',
   );
+  const sealed = '{"version":"coding-application@2"}';
   const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
+  assert.equal(seal, sealed, 'seal unchanged');
+  // A store migrated to 0002 (after #51, after migrations) has no publications table.
+  const before0003 = (table) =>
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id='0003-publications';
+      DROP TABLE native_agents.publications;
+      ${table ?? ''}`);
+  before0003();
+  const added = upgrade();
+  assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
+  assert.match(
+    String(added.stdout),
+    /native migrations applied: 0003-publications\n/,
+    'apply only 0003-publications',
+  );
+  assert.equal(sql(migrations), all, 'store migrated to 0003');
+  assert.equal(sql(publications), freshPublications, 'publications created');
+  assert.equal(sql(receipts), 't', 'upgrade grants the publication receipts');
+  // An empty orphan of another shape is recreated.
+  const otherShape = `CREATE TABLE native_agents.publications (task_key text,
+    run_id uuid, project text, outcome text, PRIMARY KEY(run_id,project));
+    GRANT SELECT ON native_agents.publications TO native_answer`;
+  before0003(otherShape);
+  const otherOid = sql(tableOid);
+  const recreated = upgrade();
+  assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
+  assert.match(String(recreated.stdout), /native migrations applied: 0003-publications\n/);
+  assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
+  assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
+  assert.equal(sql(receipts), 't', 'recreated table grants the publication receipts');
+  // One of another shape that holds a row is left to the operator.
+  before0003(`${otherShape};
+    INSERT INTO native_agents.publications VALUES ('task', gen_random_uuid(), 'group/project', 'merged')`);
+  const held = upgrade();
+  assert.equal(held.status, 1, 'refuse an orphan of another shape that holds rows');
+  assert.match(
+    String(held.stderr),
+    /native upgrade refused \(publications-shape-differs-with-rows\)/,
+  );
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', '0003 not recorded');
+  assert.equal(sql('SELECT count(*) FROM native_agents.publications'), '1', 'row kept');
+  assert.notEqual(sql(publications), freshPublications, 'held orphan left unchanged');
+  sql('DELETE FROM native_agents.publications');
+  assert.equal(upgrade().status, 0, 'upgrade once the operator emptied it');
+  assert.equal(sql(publications), freshPublications, 'emptied orphan recreated');
+  assert.equal(sql(receipts), 't', 'emptied orphan grants the publication receipts');
+  // An older image's upgrade sees later migrations as ahead and applies nothing.
+  sql("INSERT INTO native_agents.schema_migrations (id) VALUES ('9999-later')");
+  const ahead = upgrade();
+  assert.equal(ahead.status, 0, 'upgrade a store ahead of this image');
+  assert.match(String(ahead.stdout), /native store ahead of this image: 9999-later/);
+  assert.match(String(ahead.stdout), /native migrations applied: none/);
+  sql("DELETE FROM native_agents.schema_migrations WHERE id='9999-later'");
+  assert.equal(sql(migrations), all, 'every migration applied once');
+  assert.equal(
+    sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')"),
+    sealed,
+    'seal unchanged by the migrations',
+  );
   sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
   assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
   sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
