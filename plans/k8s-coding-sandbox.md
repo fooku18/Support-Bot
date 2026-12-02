@@ -484,7 +484,7 @@ Restored from `79f4c4a` and adapted:
   once more (B3-R2-03, B3-R3-01). GitLab before 19.7 (the deployment's
   19.6.2) has no `lock_version` field and ignores one; there the update is
   sent without it, right after the runtime's read, and a description saved
-  between GitLab's answer to the read and its applying the update is
+  after GitLab read it for the runtime and before it applies the update is
   replaced (Premium keeps it in the description history). A present field
   that isn't a number refuses the update (B3-R5-01). B3's chosen support
   floor is GitLab 19.6, the behaviour the T3 fake emulates (B3-R5-02). The read must also show the checkout's
