@@ -511,6 +511,7 @@ let exploreStoreBroken = false;
 const exploreCoding = {
   mode: 'explore' as const,
   version: 'explore-1',
+  publish: false,
   async prepare({ authorize }: { authorize(): Promise<void> }) {
     await authorize();
     return {

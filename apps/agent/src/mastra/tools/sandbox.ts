@@ -36,6 +36,15 @@
  *   as failed. The session checks, and at most once per run resets, the
  *   store before the next step.
  *
+ * - **Publication (`CODING_PUBLISH=on`, B3):** `publish` commits a
+ *   checkout's mirror to the task branch and opens or updates its task merge
+ *   request (`publish-project.ts`). It is gated like every other tool, runs
+ *   no sandbox step when the sandbox isn't hot in this run (the mirror is
+ *   authoritative), and syncs this run's hot sandbox into the mirror first.
+ *   Media it attaches live in the sandbox: fetching them resumes a sandbox
+ *   that isn't hot (the plan already allows sandbox steps, and the model asked
+ *   for those files), before anything is written to GitLab.
+ *
  * The model never touches `.git`: git dependencies are cloned by the agent
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
@@ -55,7 +64,11 @@ import {
   type ReadOptions,
 } from '@mastra/core/workspace';
 import { z } from 'zod';
-import { SANDBOX_VIDEO_MAX_SECONDS, type ProcessStatus } from '../../../../sandbox/src/protocol.js';
+import {
+  SANDBOX_MEDIA_NAME,
+  SANDBOX_VIDEO_MAX_SECONDS,
+  type ProcessStatus,
+} from '../../../../sandbox/src/protocol.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
 import {
   CHANGE_PLAN,
@@ -71,6 +84,18 @@ import {
   type CommandOutcome,
 } from '../../domain/publication/checkouts.js';
 import { identityFromProject } from '../../domain/publication/gitlab-policy.js';
+import {
+  isUncertainPublication,
+  type PublicationGate,
+  type PublishRecord,
+} from '../../domain/publication/publication-record.js';
+import {
+  MAX_PUBLISH_DESCRIPTION,
+  MAX_PUBLISH_MEDIA,
+  MAX_PUBLISH_TITLE,
+  publishCheckout,
+  type MediaFile,
+} from '../../domain/publication/publish-project.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
 import {
   generateComposeOverride,
@@ -91,13 +116,15 @@ import {
 } from '../../domain/sandbox/plan.js';
 import { parseProjectRef } from '../../integrations/gitlab/gitlab-operations.js';
 import { hintProjectPaths } from '../../integrations/gitlab/gitlab-rest-adapter.js';
-import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
+import { DaemonError, daemonRefused } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import {
   CONTENT_STORE_SIGNATURE_SPAN,
   hasContentStoreSignature,
   initializeSandboxWorkspace,
   SandboxSession,
+  SandboxSessionError,
+  withMirrorLock,
 } from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
@@ -183,6 +210,11 @@ export interface SandboxToolsContext extends CodingContext {
   status?(text: string): void;
   /** How often the daemon is polled (tests). */
   pollMs?: number;
+  /**
+   * `CODING_PUBLISH=on`: the run's publication receipts. With it the
+   * `publish` tool is registered (always, whatever the plan's state).
+   */
+  publication?: PublicationGate;
 }
 
 export interface SandboxBinding {
@@ -380,6 +412,13 @@ class MirrorFilesystem extends BoundedFilesystem {
     await this.check(raw, 'stat');
     return super.realpath(raw);
   }
+}
+
+/** The tool result of a confirmed publication. */
+function publishedText(record: PublishRecord): string {
+  const media =
+    record.media.length > 0 ? ` It shows ${record.media.join(', ')} in its description.` : '';
+  return `Published ${record.project}: commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch} and merge request !${record.mrIid} (${record.mrUrl}) into ${record.targetBranch}.${media} Later publish calls in this thread update the same merge request.`;
 }
 
 function processState(status: ProcessStatus): string {
@@ -744,6 +783,123 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       timeoutMs: budget,
     });
   };
+
+  // ---- publication (CODING_PUBLISH=on) -------------------------------------------
+  /** The media files, fetched through the daemon (a sandbox that isn't hot resumes). */
+  const fetchMedia = async (names: string[]): Promise<MediaFile[]> => {
+    const provider = context.sandbox.provider;
+    const unavailable = context.sandbox.unavailable();
+    if (provider === null || unavailable !== null)
+      throw new SandboxRefusal(
+        `Refused: the media files are in the sandbox, which is unavailable (${unavailable ?? 'no sandbox'}); nothing was published. Publish without media, or later.`,
+      );
+    const s = sessionFor(provider);
+    const files: MediaFile[] = [];
+    for (const name of names) {
+      try {
+        const { content } = await s.daemon((client, signal) => client.media(name, signal));
+        files.push({ name, content });
+      } catch (error) {
+        if (daemonRefused(error, 'no-such-media', 'invalid-media-name', 'too-large'))
+          throw new SandboxRefusal(
+            `Refused: the sandbox has no attachable media file ${name} (${error.message}); a lost or replaced sandbox loses its media: take the screenshot or video again. Nothing was published.`,
+          );
+        throw error;
+      }
+    }
+    return files;
+  };
+
+  const publishTool = (publication: PublicationGate) =>
+    createTool({
+      id: 'publish',
+      description:
+        "Publish a repository's current state in this thread to its task branch and open its task merge request, or update it on later calls. Every check run with verify must have passed on exactly the current files. An unconfirmed outcome is never retried: report it.",
+      inputSchema: z.object({
+        project: z
+          .union([z.string(), z.number()])
+          .optional()
+          .describe('The cloned project (path, ID or checkout name); optional with one checkout.'),
+        title: z.string().min(1).max(MAX_PUBLISH_TITLE),
+        description: z
+          .string()
+          .max(MAX_PUBLISH_DESCRIPTION)
+          .optional()
+          .describe('What changed and how it was verified.'),
+        media: z
+          .array(z.string().min(1).max(100))
+          .max(MAX_PUBLISH_MEDIA)
+          .optional()
+          .describe(
+            'Names screenshot or record_video returned, shown in the merge request description.',
+          ),
+      }),
+      execute: async (args) => {
+        context.signal.throwIfAborted();
+        await context.authorize();
+        // The gate first: nothing reaches GitLab or the sandbox before the plan's confirmation.
+        if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
+        const media = args.media ?? [];
+        for (const name of media)
+          if (!SANDBOX_MEDIA_NAME.test(name))
+            throw new SandboxRefusal(
+              `Refused: ${name.slice(0, 100)} is not a media name screenshot or record_video returned (screenshot-….png, video-….mp4); nothing was published.`,
+            );
+        if (new Set(media).size !== media.length)
+          throw new SandboxRefusal('Refused: a media file is named twice; nothing was published.');
+        await precheck({ authorize: false });
+        const record = mirror.resolve(args.project);
+        let published: PublishRecord;
+        try {
+          published = await publication(record.project, async (beforeRemote) => {
+            // This run's hot sandbox: its last changes reach the mirror first.
+            const hot = session as SandboxSession | null;
+            if (hot?.started) {
+              try {
+                await hot.syncMirror([record.slug]);
+              } catch (error) {
+                if (error instanceof SandboxSessionError && error.kind === 'mirror')
+                  throw new SandboxRefusal(
+                    `Refused: ${error.message}\nPublication commits the mirror; nothing was published.`,
+                  );
+                throw error;
+              }
+            }
+            return publishCheckout(
+              {
+                paths,
+                storageDir: context.storageDir,
+                workspaceId: context.workspaceId,
+                gitlabHost: context.gitlabHost,
+                gitlabToken: context.gitlabToken,
+                gitlab: context.gitlab,
+                checkouts: mirror,
+                run: { runId: context.runId, runSeq: context.runSeq },
+                redact: context.redact,
+                log: context.log,
+                signal: context.signal,
+                authorize: context.authorize,
+                mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
+                ...(media.length > 0 ? { fetchMedia: () => fetchMedia(media) } : {}),
+                beforeRemote,
+                transportUrl: context.transportUrl,
+              },
+              { project: record.projectId, title: args.title, description: args.description },
+            );
+          });
+        } catch (error) {
+          const notices = (session as SandboxSession | null)?.takeNotices() ?? [];
+          if (isUncertainPublication(error) && error instanceof Error)
+            error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
+          throw errorWithNotices(notices, error);
+        }
+        await context.authorize();
+        return withNotices(
+          (session as SandboxSession | null)?.takeNotices() ?? [],
+          publishedText(published),
+        );
+      },
+    });
 
   // ---- the tools -------------------------------------------------------------
   const project = z
@@ -1157,6 +1313,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           }
         }),
     }),
+
+    ...(context.publication ? { publish: publishTool(context.publication) } : {}),
   };
 
   // A run of a thread with a confirmed plan holds the sandbox's lifecycle

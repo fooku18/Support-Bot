@@ -32,11 +32,8 @@ import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-confi
 export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
 
-/** Features this release does not have yet (publish B3, babysit C). */
-const UNAVAILABLE = {
-  publish: 'CODING_PUBLISH=on is not available in this release',
-  ciFix: 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release',
-} as const;
+/** A feature this release does not have yet (babysit, C). */
+const CI_FIX_UNAVAILABLE = 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release';
 
 export type CodingConfiguration =
   | { mode: 'off' }
@@ -52,6 +49,8 @@ export type CodingConfiguration =
       workspaceTtlDays: number;
       /** The validated `SANDBOX_*` settings and template files. */
       sandbox: SandboxConfiguration;
+      /** `CODING_PUBLISH=on`: the `publish` tool and the GitLab writes. */
+      publish: boolean;
     };
 
 export interface AgentConfiguration {
@@ -104,8 +103,7 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError('CODING_PUBLISH=on requires CODING_MODE=sandbox');
   if (ciFix > 0 && publish !== 'on')
     throw new RuntimeConfigurationError('CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on');
-  if (publish === 'on') throw new RuntimeConfigurationError(UNAVAILABLE.publish);
-  if (ciFix > 0) throw new RuntimeConfigurationError(UNAVAILABLE.ciFix);
+  if (ciFix > 0) throw new RuntimeConfigurationError(CI_FIX_UNAVAILABLE);
   if (mode === 'off') return { mode };
   if (!options.cli)
     throw new RuntimeConfigurationError(
@@ -125,6 +123,7 @@ export function codingConfiguration(
     storageDir,
     workspaceTtlDays,
     sandbox: sandboxConfiguration(env, { offline: options.offline === true }),
+    publish: publish === 'on',
   };
 }
 

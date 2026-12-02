@@ -155,6 +155,8 @@ const RECORDED = new Set<string>([
   'screenshot',
   'record_video',
   'provide_git_dependency',
+  // CODING_PUBLISH=on: a confirmed publication (an unconfirmed one fails the call).
+  'publish',
   'mastra_workspace_write_file',
   'mastra_workspace_edit_file',
   'mastra_workspace_mkdir',

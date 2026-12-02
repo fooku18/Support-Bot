@@ -242,6 +242,7 @@ export async function startNativeAnswerProcess(
           ),
         instructions: nativeInstructions(limits, {
           ...(coding.mode !== 'off' ? { coding: coding.mode } : {}),
+          ...(coding.mode === 'sandbox' && coding.publish ? { publish: true } : {}),
         }),
         ...(coding.mode !== 'off' && cli
           ? {
@@ -254,6 +255,7 @@ export async function startNativeAnswerProcess(
                 ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
                 ...cli,
                 ...(sandbox ? { sandbox } : {}),
+                ...(coding.mode === 'sandbox' && coding.publish ? { publish: true } : {}),
               }),
             }
           : {}),

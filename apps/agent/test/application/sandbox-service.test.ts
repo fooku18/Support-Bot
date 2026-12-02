@@ -57,6 +57,7 @@ function setup() {
   const coding: CodingBinding = {
     mode: 'sandbox',
     version: 'sandbox-1',
+    publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,
   };

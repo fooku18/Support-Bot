@@ -24,6 +24,7 @@ const SANDBOX_STATUS: Record<string, string> = {
   screenshot: 'Taking a screenshot…',
   record_video: 'Recording a video…',
   provide_git_dependency: 'Providing a repository to the sandbox…',
+  publish: 'Publishing the merge request…',
   mastra_workspace_write_file: 'Editing files…',
   mastra_workspace_edit_file: 'Editing files…',
   mastra_workspace_mkdir: 'Editing files…',

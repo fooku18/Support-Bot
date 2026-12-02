@@ -139,3 +139,30 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     expect(sandbox).toContain(phrase);
   });
 });
+
+describe('sandbox instructions with CODING_PUBLISH=on (handover B3-1)', () => {
+  const limits = { maxSteps: 80, timeoutMs: 3_600_000 };
+  const off = nativeInstructions(limits, { coding: 'sandbox' });
+  const on = nativeInstructions(limits, { coding: 'sandbox', publish: true });
+
+  it('add the publication section in place of the no-merge-request ending; off is unchanged', () => {
+    expect(nativeInstructions(limits, { coding: 'sandbox', publish: false })).toBe(off);
+    expect(off).not.toContain('## Publish');
+    expect(on).toContain('\n\n## Publish\n\n');
+    expect(on).not.toContain('Merge requests are not available yet');
+    // Everything else of the sandbox instructions stays as it is.
+    const [before] = off.split('Screenshots and videos show the running app;');
+    expect(on.startsWith(before!.trimEnd())).toBe(true);
+  });
+
+  it.each([
+    'publish it with publish',
+    "commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls",
+    'pass the names screenshot and record_video returned as media',
+    'publish refuses until every check you ran with verify has passed on exactly the current files: after any edit, run the affected checks again first.',
+    'then never publish again in this thread and tell the user that a person has to check GitLab',
+    'The bottom line names the merge request, what you changed and what you verified.',
+  ])('says: %s', (phrase) => {
+    expect(on).toContain(phrase);
+  });
+});

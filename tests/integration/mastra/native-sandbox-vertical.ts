@@ -388,6 +388,7 @@ async function client() {
   const coding: CodingBinding = {
     mode: 'sandbox',
     version: 'sandbox-1',
+    publish: false,
     sandbox,
     async prepare({ authorize }) {
       await authorize();

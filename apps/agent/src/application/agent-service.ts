@@ -44,6 +44,7 @@ import { createNativeAgentStorage } from '../infrastructure/storage/agent-storag
 import { createNativeAgentAuthority } from './agent-authority.js';
 import { createNativeAgentDelivery } from './agent-delivery.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
+import { publicationLine } from '../domain/delivery/long-answer.js';
 
 /** An admitted execution of this process, from admission until it settles. */
 const FINAL_ANSWER_MS = 90_000;
@@ -73,6 +74,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     recordThreadSeen,
     inputReceipts,
     sequence,
+    publicationReceipts,
+    publicationGate,
     retain,
   } = receipts;
   const authority = createNativeAgentAuthority(options, receipts);
@@ -273,6 +276,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             sandbox,
             status: (text) => reportStatus?.(text),
+            // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
+            ...(options.coding?.publish
+              ? { publication: publicationGate(r, () => guard('gitlab')) }
+              : {}),
           });
           coding = { tools: binding.tools };
           onCodingClose(binding.close);
@@ -520,7 +527,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [r.run_id, `coding:${call.tool}:${call.id}`, r.accepted.userId],
         );
       }
-      let text = result.text ?? '';
+      // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
+      const publications = options.coding?.publish ? await publicationReceipts(r) : [];
+      let text = [result.text ?? '', ...publications.map(publicationLine)]
+        .filter(Boolean)
+        .join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
@@ -872,6 +883,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               const match = /^coding:([a-z_]{1,64}):([a-f0-9]{64})$/.exec(a.action);
               return match ? [{ tool: match[1], id: match[2] }] : [];
             }),
+            publications: await publicationReceipts(r),
           }
         : {}),
       webFetch: actions.flatMap((a) => {

@@ -9,6 +9,12 @@ import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
+import {
+  isUncertainPublication,
+  PUBLICATION_UNCERTAIN_REFUSAL,
+  PublicationRefusal,
+  type PublicationGate,
+} from '../../domain/publication/publication-record.js';
 
 const ignoreHeldConnectionError = () => undefined;
 
@@ -182,6 +188,78 @@ export function createNativeAgentStorage(pool: Pool) {
     );
     return result.rows[0].n as number;
   }
+  /** This run's publication receipts and every uncertain one of its task. */
+  async function publicationReceipts(r: IdentityRow) {
+    return (
+      await pool.query(
+        "SELECT run_id,project,outcome,evidence FROM native_agents.publications WHERE task_key=$1 AND (run_id=$2 OR outcome='uncertain') ORDER BY run_id,project",
+        [r.task_key, r.run_id],
+      )
+    ).rows as Array<{ run_id: string; project: string; outcome: string; evidence: unknown }>;
+  }
+  /**
+   * The run's `PublicationGate` (restored from 79f4c4a's `publication:`
+   * wrapper in agent-service.ts). Adaptations: a second publication of the
+   * same project in one run takes the receipt back to `uncertain` (the
+   * primary key is the run and project), and a failure that changed
+   * nothing on GitLab for sure resolves the receipt as `failed` instead of
+   * leaving it uncertain forever.
+   */
+  function publicationGate(r: IdentityRow, guard: () => Promise<void>): PublicationGate {
+    return async (project, send) => {
+      await guard();
+      const unresolved = await pool.query(
+        "SELECT 1 FROM native_agents.publications WHERE task_key=$1 AND outcome='uncertain'",
+        [r.task_key],
+      );
+      if (unresolved.rowCount) throw new PublicationRefusal(PUBLICATION_UNCERTAIN_REFUSAL);
+      let admitted = false;
+      let evidence;
+      try {
+        evidence = await send(async () => {
+          await guard();
+          const inserted = await pool.query(
+            `INSERT INTO native_agents.publications(task_key,run_id,project,outcome) VALUES($1,$2,$3,'uncertain')
+            ON CONFLICT (run_id,project) DO UPDATE SET outcome='uncertain',evidence=NULL
+            WHERE native_agents.publications.outcome<>'uncertain' RETURNING run_id`,
+            [r.task_key, r.run_id, project],
+          );
+          if (!inserted.rowCount) fail('publication_already_admitted');
+          admitted = true;
+        });
+      } catch (error) {
+        // Uncertain: the receipt stays as it is, never replayed. Otherwise nothing changed for sure.
+        if (admitted && !isUncertainPublication(error))
+          await pool.query(
+            "UPDATE native_agents.publications SET outcome='failed',evidence=$3 WHERE run_id=$1 AND project=$2 AND outcome='uncertain'",
+            [
+              r.run_id,
+              project,
+              JSON.stringify({
+                error: error instanceof Error ? error.message.slice(0, 500) : 'failed',
+              }),
+            ],
+          );
+        throw error;
+      }
+      // GitLab took it: a refusal from here on leaves its receipt unconfirmed.
+      await guard().catch((error: unknown) => {
+        throw Object.assign(error as object, { uncertain: true });
+      });
+      const confirmed = await pool.query(
+        "UPDATE native_agents.publications SET outcome='confirmed',evidence=$3 WHERE run_id=$1 AND project=$2 AND outcome='uncertain' AND EXISTS(SELECT 1 FROM native_agents.tasks WHERE task_key=$4 AND owner=$5) AND NOT EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel') RETURNING run_id",
+        [r.run_id, project, JSON.stringify(evidence), r.task_key, r.owner],
+      );
+      if (!confirmed.rowCount)
+        throw Object.assign(
+          new PublicationRefusal(
+            'publication_confirmation_uncertain: GitLab took the publication, but its receipt could not be confirmed (the run was cancelled or lost its task)',
+          ),
+          { uncertain: true },
+        );
+      return evidence;
+    };
+  }
   async function retain(r: IdentityRow, text: string) {
     await pool.query(
       `INSERT INTO native_agents.deliveries VALUES($1,$2,$3,$4,$5,'retained',NULL)
@@ -201,6 +279,8 @@ export function createNativeAgentStorage(pool: Pool) {
     runModel,
     inputReceipts,
     sequence,
+    publicationReceipts,
+    publicationGate,
     retain,
   };
 }
