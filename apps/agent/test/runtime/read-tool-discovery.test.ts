@@ -101,7 +101,7 @@ it.each([false, true])(
           execute_typescript: createTool({
             id: 'execute_typescript',
             description:
-              'Run TypeScript using these tools: declare function external_fixture(): void;',
+              'Execute a TypeScript program that orchestrates the available tools in a sandbox. Prefer this over calling tools one at a time when a task needs multiple tool calls.\n\ndeclare function external_fixture(): void;',
             inputSchema: z.object({ code: z.string() }),
             execute: async () => 'synthetic',
           }),
