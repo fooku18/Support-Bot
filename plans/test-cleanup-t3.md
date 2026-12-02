@@ -98,7 +98,9 @@ Lands with the merge; production deletions ship with the next image pin; nothing
 
 ## Open items
 
-- [ ] After the root T2 cleanup removes the fixture tests of `native-tools-upstream.test.ts`, the GitLab list and
-      `get_project` fixtures in `native-tools-upstream.ts` have no reader; delete them then.
+- [x] After the root T2 cleanup removed the fixture tests of `native-tools-upstream.test.ts`, the GitLab
+      `list_projects`, `list_branches` and `list_merge_requests` routes in `native-tools-upstream.ts` had no reader;
+      deleted in a follow-up PR. The `get_project` route stays: the `tools` vertical's credential and misroute checks
+      call it.
 - [ ] After #97: `docs/sandbox.md` (contract step 6) and `apps/sandbox/README.md` (sentinel) still say the sentinel
       stops "within a second"; the lines sit in #97's hunks. Reword to "ends on `SIGTERM`" once it lands.
