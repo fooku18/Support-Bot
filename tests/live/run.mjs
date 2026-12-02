@@ -1425,7 +1425,18 @@ export function publicationEvidence(inspection, fixture) {
   return e;
 }
 /** The bot section of a task MR's description and its task marker. */
-const BOT_SECTION = /<!-- support-agent:start -->([\s\S]*?)<!-- support-agent:end -->/;
+const BOT_START = '<!-- support-agent:start -->';
+const BOT_END = '<!-- support-agent:end -->';
+/** The task marker on the section's last line, right before its end marker (CRLF too). */
+const TASK_FOOTER = /\r?\n\[task:([a-f0-9]{32,64})\]\r?\n$/;
+/** The description's one bot section (without its markers), or undefined. */
+function botSectionOf(description) {
+  const count = (marker) => description.split(marker).length - 1;
+  if (count(BOT_START) !== 1 || count(BOT_END) !== 1) return undefined;
+  const start = description.indexOf(BOT_START) + BOT_START.length;
+  const end = description.indexOf(BOT_END);
+  return end < start ? undefined : description.slice(start, end);
+}
 /** An upload's Markdown: an image (`![…](…)`) or, for a video, a plain link. Group 1: the name. */
 const UPLOAD_MARKDOWN = /!?\[[^\]\n]*\]\(\/uploads\/[0-9a-f]{10,64}\/([A-Za-z0-9._-]+)\)/g;
 /** A trailing newline is not significant in a declared file. */
@@ -1446,6 +1457,8 @@ export function assertPublication(inspection, fixture, observed, previous) {
     project?.id !== fixture.projectId ||
     project.path_with_namespace !== fixture.project ||
     mr?.project_id !== e.projectId ||
+    mr.source_project_id !== e.projectId ||
+    mr.target_project_id !== e.projectId ||
     mr.iid !== e.mrIid ||
     mr.state !== 'opened' ||
     mr.source_branch !== e.branch ||
@@ -1457,13 +1470,12 @@ export function assertPublication(inspection, fixture, observed, previous) {
   )
     throw new LiveError('published_remote_identity_mismatch');
   const description = typeof mr.description === 'string' ? mr.description : '';
-  const marker = /\[task:([a-f0-9]{32,64})\]/.exec(description)?.[1];
-  const bot = BOT_SECTION.exec(description)?.[1];
+  // The task marker counts only on the section's last line.
+  const bot = botSectionOf(description);
+  const marker = bot === undefined ? undefined : TASK_FOOTER.exec(bot)?.[1];
   if (
     marker === undefined ||
     `support-agent/${marker.slice(0, 16)}` !== e.branch ||
-    bot === undefined ||
-    !bot.includes(`[task:${marker}]`) ||
     !bot.includes(`Commit: ${e.commit}`)
   )
     throw new LiveError('published_mr_description_mismatch');

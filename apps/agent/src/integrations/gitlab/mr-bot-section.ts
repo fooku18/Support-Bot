@@ -10,9 +10,10 @@ export const BOT_END = '<!-- support-agent:end -->';
 /**
  * The task marker a task MR's section carries on its last line, right
  * before `BOT_END`: `[task:<workspace id>]`. Only that line counts; a marker
- * quoted in the text above it is text.
+ * quoted in the text above it is text. A description a person saved with
+ * CRLF line endings keeps the footer.
  */
-const TASK_FOOTER = /\n(\[task:([0-9a-f]{32,64})\])\n<!-- support-agent:end -->$/;
+const TASK_FOOTER = /\r?\n(\[task:([0-9a-f]{32,64})\])\r?\n<!-- support-agent:end -->$/;
 
 const count = (text: string, marker: string) => text.split(marker).length - 1;
 

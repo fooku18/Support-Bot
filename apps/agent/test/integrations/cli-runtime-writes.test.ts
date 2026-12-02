@@ -250,6 +250,18 @@ describe("an update of the agent's section", () => {
     });
   });
 
+  it('takes a section a person saved with CRLF line endings; their text keeps its bytes', async () => {
+    const before = 'Reviewer notes.\r\nSecond line.\r\n\r\n';
+    const crlf = taskMr({}, before);
+    const seen = runtime(true, () =>
+      Response.json({ ...crlf, description: crlf.description.replace(/(?<!\r)\n/g, '\r\n') }),
+    );
+    expect(await handleGitlab(update)).toMatchObject({ status: 'completed' });
+    expect(JSON.parse(seen[1]!.body as string)).toMatchObject({
+      description: `${before}${SECTION}`,
+    });
+  });
+
   it('a stale version GitLab refuses (409) is a failure the runtime does not repeat', async () => {
     const seen = runtime(
       true,
@@ -365,30 +377,31 @@ describe("an update of the agent's section", () => {
     seen = runtime(true);
     await handleGitlab(withTitle('support-agent: before a person renamed it'));
     expect(JSON.parse(seen[1]!.body as string)).not.toHaveProperty('title');
-    // A title alone, changed by a person: nothing is sent.
-    seen = runtime(true);
-    const titleOnly = call('update_merge_request', {
-      project: 'group/app',
-      merge_request_iid: 3,
-      title: 'support-agent: T2',
-      expected_title: 'support-agent: other',
-    });
-    expect(await handleGitlab(titleOnly)).toMatchObject({
-      status: 'not_run',
-      refused: 'merge request update not sent: a person changed the title',
-    });
-    expect(seen.map((s) => s.method)).toEqual(['GET']);
   });
 
-  it('sends a title alone without a read when no title is expected', async () => {
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a title alone', { title: 'T2' }, /title and expected_title go together/],
+    [
+      'a title alone over an expected one',
+      { title: 'T2', expected_title: 'support-agent: T' },
+      /bot_section is required/,
+    ],
+    [
+      'a title without the expected one',
+      { title: 'T2', bot_section: SECTION, expected_target_branch: 'main' },
+      /title and expected_title go together/,
+    ],
+  ])('refuses %s before any request: no write is blind', async (_label, fields, refused) => {
     const seen = runtime(true);
-    const title = call('update_merge_request', {
-      project: 'group/app',
-      merge_request_iid: 3,
-      title: 'T2',
-    });
-    expect(await handleGitlab(title)).toMatchObject({ status: 'completed' });
-    expect(seen.map((s) => s.method)).toEqual(['PUT']);
-    expect(JSON.parse(seen[0]!.body as string)).toEqual({ title: 'T2' });
+    // Sent as the transport would carry it, past the agent's own validation.
+    const raw = {
+      ...call('get_project', { project: 'group/app' }),
+      operation: 'update_merge_request',
+      operationArgs: { project: 'group/app', merge_request_iid: 3, ...fields },
+    };
+    const answer = await handleGitlab(raw);
+    expect(answer).toMatchObject({ status: 'not_run' });
+    expect((answer as { refused: string }).refused).toMatch(refused);
+    expect(seen).toEqual([]);
   });
 });

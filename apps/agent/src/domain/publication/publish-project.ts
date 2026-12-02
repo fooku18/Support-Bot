@@ -691,10 +691,10 @@ async function publishVerifiedTree(
           'task MR update',
         );
       let answer = await update();
-      // GitLab refused the write (409): a person saved the title or
-      // description after the runtime's read. Nothing was written; the
+      // GitLab refused the write (409, `stale`): a person saved the title
+      // or description after the runtime's read. Nothing was written; the
       // runtime reads again and writes once more.
-      if (!answer.ok && answer.errorCategory === 'conflict') {
+      if (!answer.ok && answer.errorCategory === 'stale') {
         await options.authorize?.();
         answer = await update();
       }

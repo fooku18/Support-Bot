@@ -172,13 +172,7 @@ describe('update_merge_request', () => {
       ...fields,
     });
 
-  it("changes the title, the agent's section of the description or both", () => {
-    expect(update({ title: 'T' })).toEqual({
-      kind: 'update_merge_request',
-      project: 'group/app',
-      merge_request_iid: 7,
-      title: 'T',
-    });
+  it("changes the agent's section of the description, and the title only over the expected one", () => {
     expect(update({ bot_section: SECTION, expected_target_branch: 'main' })).toEqual({
       kind: 'update_merge_request',
       project: 'group/app',
@@ -197,7 +191,8 @@ describe('update_merge_request', () => {
   });
 
   it.each<[Record<string, unknown>, RegExp]>([
-    [{}, /nothing to update/],
+    [{}, /bot_section is required/],
+    [{ title: 'T' }, /title and expected_title go together/],
     [{ title: 'T', merge_request_iid: 0 }, /merge_request_iid must be a positive safe integer/],
     [{ title: 'T', merge_request_iid: '7' }, /merge_request_iid must be a positive safe integer/],
     [{ title: 'T', project: 'group/app.git' }, /segment is not supported/],
@@ -236,7 +231,7 @@ describe('update_merge_request', () => {
     ],
     [{ bot_section: SECTION }, /bot_section and expected_target_branch go together/],
     [{ title: 'T', expected_target_branch: 'main' }, /go together/],
-    [{ expected_title: 'T' }, /expected_title needs a title/],
+    [{ expected_title: 'T' }, /title and expected_title go together/],
   ])('refuses %j', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
   });
@@ -420,15 +415,6 @@ describe('REST requests of the writes', () => {
     ).toThrow(/section markers are ambiguous/);
     // Without the read, nothing is built.
     expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/merge request was not read/);
-    expect(
-      buildGitlabRequest(
-        validateGitlabOperation('update_merge_request', {
-          project: 'group/app',
-          merge_request_iid: 9,
-          title: 'T',
-        }),
-      ).body,
-    ).toEqual({ kind: 'json', value: { title: 'T' } });
     const file = buildGitlabRequest(upload({ project: 4242 }));
     expect(file).toMatchObject({
       method: 'POST',
@@ -454,11 +440,13 @@ describe('REST requests of the writes', () => {
     return { seen, fetchImpl };
   }
   const send = (validated: Parameters<typeof buildGitlabRequest>[0], fetchImpl: GitlabFetch) =>
-    sendGitlabRequest(buildGitlabRequest(validated), 'gitlab.example.com', 'held-token', {
-      timeoutMs: 5_000,
-      maxOutputBytes: 100_000,
-      fetchImpl,
-    });
+    sendGitlabRequest(
+      // An update is built on the runtime's read.
+      buildGitlabRequest(validated, { description: '', title: 'T', lockVersion: 1 }),
+      'gitlab.example.com',
+      'held-token',
+      { timeoutMs: 5_000, maxOutputBytes: 100_000, fetchImpl },
+    );
 
   it('sends JSON and multipart bodies with the token only in PRIVATE-TOKEN', async () => {
     const json = recorder(() => new Response('{"iid":3}', { status: 201 }));
@@ -522,7 +510,8 @@ describe('REST requests of the writes', () => {
       validateGitlabOperation('update_merge_request', {
         project: 'group/old',
         merge_request_iid: 1,
-        title: 'T',
+        bot_section: SECTION,
+        expected_target_branch: 'main',
       }),
       upload({ project: 'group/old' }),
     ];
@@ -672,6 +661,14 @@ describe('normalized results of the writes', () => {
       expect(result, String(httpStatus)).toMatchObject({ ok: false, errorCategory: category });
       expect(result.uncertain).toBeUndefined();
     }
+    // Only an update's 409 is a stale version; "already exists" on a 422 is not.
+    expect(normalize('update_merge_request', 'failed', 409, '{"message":"409"}')).toMatchObject({
+      ok: false,
+      errorCategory: 'stale',
+    });
+    expect(
+      normalize('update_merge_request', 'failed', 422, '{"message":["Title already exists"]}'),
+    ).toMatchObject({ ok: false, errorCategory: 'conflict' });
     const uncertain: Array<
       ['completed' | 'failed' | 'timed_out', number | null, string, boolean, string]
     > = [
@@ -746,7 +743,8 @@ describe('the agent → tool runtime transport of a write', () => {
         validateGitlabOperation('update_merge_request', {
           project: 'g/p',
           merge_request_iid: 1,
-          title: 'T',
+          bot_section: SECTION,
+          expected_target_branch: 'main',
         }),
         upload(),
       ]) {

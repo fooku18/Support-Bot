@@ -814,22 +814,13 @@ export async function handleGitlab(
     // unredacted, right before the write, so a person's text around it is
     // sent back as read; the title stays a person's once they changed it.
     let current: MergeRequestForUpdate | undefined;
-    if (
-      validated.kind === 'update_merge_request' &&
-      (validated.bot_section !== undefined || validated.expected_title !== undefined)
-    ) {
+    if (validated.kind === 'update_merge_request') {
       const read = await readMergeRequestForUpdate(validated, state.host, gitlab.credential, {
         timeoutMs,
         signal,
         fetchImpl: gitlab.fetchImpl,
       });
       if ('refused' in read) return refuse(`merge request update not sent: ${read.refused}`);
-      if (
-        validated.bot_section === undefined &&
-        validated.title !== undefined &&
-        read.title !== validated.expected_title
-      )
-        return refuse('merge request update not sent: a person changed the title');
       current = read;
     }
     outcome = await sendGitlabRequest(

@@ -3797,9 +3797,9 @@ describe('publish scenarios', () => {
       'Adds SUPPORT_AGENT_PUBLISH.md.',
       '',
       '<!-- support-agent:start -->',
-      `[task:${workspace}]`,
       `Commit: ${sha}`,
       ...uploads,
+      `[task:${workspace}]`,
       '<!-- support-agent:end -->',
     ].join('\n');
   const file = (content: string, sha = commit(1), path = 'SUPPORT_AGENT_PUBLISH.md') => ({
@@ -3814,6 +3814,8 @@ describe('publish scenarios', () => {
     project: { id: 42, path_with_namespace: 'group/project' },
     mr: {
       project_id: 42,
+      source_project_id: 42,
+      target_project_id: 42,
       iid: 7,
       state: 'opened',
       source_branch: branch,
@@ -4003,6 +4005,16 @@ describe('publish scenarios', () => {
         undefined,
       ),
     ).not.toThrow();
+    // Another task's marker quoted above the footer is text; CRLF keeps the footer.
+    const quoted = observed();
+    quoted.mr!.description = String(quoted.mr!.description).replace(
+      'Commit:',
+      `Like [task:${'f'.repeat(64)}] before.\nCommit:`,
+    );
+    expect(() => assertPublication(inspection(), fixture, quoted, undefined)).not.toThrow();
+    const crlf = observed();
+    crlf.mr!.description = String(crlf.mr!.description).replaceAll('\n', '\r\n');
+    expect(() => assertPublication(inspection(), fixture, crlf, undefined)).not.toThrow();
     const failing = (code: string, change: (o: Observed) => void) => {
       const value = observed();
       change(value);
@@ -4012,6 +4024,9 @@ describe('publish scenarios', () => {
       (o: Observed) => (o.project.id = 43),
       (o: Observed) => (o.project.path_with_namespace = 'group/another-project'),
       (o: Observed) => (o.mr!.project_id = 43),
+      // A fork's merge request into the project.
+      (o: Observed) => (o.mr!.source_project_id = 43),
+      (o: Observed) => (o.mr!.target_project_id = 43),
       (o: Observed) => (o.mr!.iid = 8),
       (o: Observed) => (o.mr!.state = 'merged'),
       (o: Observed) => (o.mr!.state = 'closed'),
@@ -4041,6 +4056,12 @@ describe('publish scenarios', () => {
       // The marker outside the bot section only.
       (o: Observed) =>
         (o.mr!.description = `[task:${workspace}]\n<!-- support-agent:start -->\nCommit: ${commit(1)}\n<!-- support-agent:end -->`),
+      // The marker in the section, but not on its last line.
+      (o: Observed) =>
+        (o.mr!.description = `<!-- support-agent:start -->\n[task:${workspace}]\nCommit: ${commit(1)}\n${upload(1)}\n<!-- support-agent:end -->`),
+      // A second section.
+      (o: Observed) =>
+        (o.mr!.description = `${String(o.mr!.description)}\n${String(o.mr!.description)}`),
     ])
       failing('published_mr_description_mismatch', change);
     // The bot section shows the receipt's uploads, at least the declared number.

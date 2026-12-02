@@ -486,7 +486,11 @@ Restored from `79f4c4a` and adapted:
   project as source and target (no fork, B3-R3-03), and the task marker on
   the section's last line (B3-R3-04). A merge request that appears during
   creation goes through the same checked update before anything is
-  confirmed (B3-R3-02).
+  confirmed (B3-R3-02). Every update carries the section, so the runtime
+  always reads and checks first; a title goes only with the title it
+  replaces (B3-R4-01). Only an update's 409 (`stale`) is retried
+  (B3-R4-02). The live read-back checks the section's footer marker and both
+  project IDs (B3-R4-03); a CRLF footer counts (B3-R4-04).
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.

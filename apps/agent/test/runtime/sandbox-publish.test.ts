@@ -599,6 +599,21 @@ describe('the publish tool', () => {
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed']);
   });
 
+  it('a description a person saved with CRLF line endings still takes a follow-up; their text keeps its bytes', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    const mr = t.gl.mrs[0]!;
+    const notes = 'Reviewer notes.\r\nSecond line.\r\n\r\n';
+    mr.description = `${notes}${mr.description.replaceAll('\n', '\r\n')}`;
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', { ...publish, description: 'Now y.' });
+    expect(mr.description.startsWith(notes)).toBe(true);
+    expect(mr.description).toContain('Now y.');
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed']);
+  });
+
   it("the model's text can't open or close the section; a description with ambiguous markers is not updated", async () => {
     const t = await publishFixture();
     await t.verifiedEdit();
@@ -643,6 +658,15 @@ describe('the publish tool', () => {
     );
     expect(t.gl.mrs[0]!.description).not.toContain('Now z.');
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'confirmed', 'failed']);
+    // Another refusal is not retried, even one that says "already exists".
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'w\n' });
+    await t.call('verify', { command: 'true' });
+    t.gl.answers.set('update_merge_request', (validated) =>
+      t.gl.failed(validated, 422, 'Title already exists'),
+    );
+    const before = t.gl.calls.filter((c) => c.kind === 'update_merge_request').length;
+    await expect(t.call('publish', publish)).rejects.toThrow(/task MR update/);
+    expect(t.gl.calls.filter((c) => c.kind === 'update_merge_request')).toHaveLength(before + 1);
   });
 
   it("an MR that appears on the task branch while creating is not confirmed unless its section is the task's", async () => {

@@ -121,8 +121,8 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  * a URL-encoded path segment (`group%2Fname` or a numeric ID); every other
  * model value is URL-encoded or placed in the JSON body.
  *
- * An `update_merge_request` with a `bot_section` or an `expected_title`
- * needs the merge request as the runtime read it (`readMergeRequestForUpdate`):
+ * An `update_merge_request` needs the merge request as the runtime read it
+ * (`readMergeRequestForUpdate`):
  * the section replaces the agent's part of the description, the rest is sent
  * back as read, and the title is set only while it is still the expected one.
  */
@@ -325,19 +325,14 @@ export function buildGitlabRequest(
         `new merge_request ${validated.source_branch.slice(0, 80)} -> ${validated.target_branch.slice(0, 80)}${at}`,
       );
     case 'update_merge_request': {
-      const needsRead =
-        validated.bot_section !== undefined || validated.expected_title !== undefined;
-      if (needsRead && current === undefined)
+      // Every update is built on the runtime's read of the merge request.
+      if (current === undefined)
         throw new Error('update_merge_request: the merge request was not read');
-      const description =
-        validated.bot_section === undefined
-          ? undefined
-          : replaceBotSection(current!.description, validated.bot_section);
+      const description = replaceBotSection(current.description, validated.bot_section);
       if (description === null)
         throw new Error("update_merge_request: the description's section markers are ambiguous");
       const title =
-        validated.title !== undefined &&
-        (validated.expected_title === undefined || current!.title === validated.expected_title)
+        validated.title !== undefined && current.title === validated.expected_title
           ? validated.title
           : undefined;
       return write(
@@ -347,9 +342,9 @@ export function buildGitlabRequest(
           kind: 'json',
           value: {
             ...(title !== undefined ? { title } : {}),
-            ...(description !== undefined ? { description } : {}),
+            description,
             // GitLab refuses (409) a title or description changed since the read.
-            ...(current !== undefined ? { lock_version: current.lockVersion } : {}),
+            lock_version: current.lockVersion,
           },
         },
         `merge_request !${validated.merge_request_iid}${at}`,
@@ -459,28 +454,26 @@ export async function readMergeRequestForUpdate(
   if (!Number.isSafeInteger(mr.lock_version))
     return { refused: 'GitLab answered no lock_version (GitLab 19.7 or later is needed)' };
   const section = validated.bot_section;
-  if (section !== undefined) {
-    const task = taskMarkerOf(section);
-    if (task === null) return { refused: 'the section names no task' };
-    if (mr.state !== 'opened')
-      return {
-        refused: `the merge request is ${typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'not open'}`,
-      };
-    if (mr.target_branch !== validated.expected_target_branch)
-      return { refused: 'the merge request was retargeted' };
-    // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
-    if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
-      return { refused: "the merge request is not the section's task merge request" };
-    if (replaceBotSection(description, section) === null)
-      return {
-        refused: "its description holds the agent's section markers more than once or out of order",
-      };
-    // The task MR's own section ends with this task's marker. A marker quoted
-    // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
-    const current = currentBotSection(description);
-    if (current === null || taskMarkerOf(current)?.marker !== task.marker)
-      return { refused: "its description no longer carries the task's section" };
-  }
+  const task = taskMarkerOf(section);
+  if (task === null) return { refused: 'the section names no task' };
+  if (mr.state !== 'opened')
+    return {
+      refused: `the merge request is ${typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'not open'}`,
+    };
+  if (mr.target_branch !== validated.expected_target_branch)
+    return { refused: 'the merge request was retargeted' };
+  // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
+  if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
+    return { refused: "the merge request is not the section's task merge request" };
+  if (replaceBotSection(description, section) === null)
+    return {
+      refused: "its description holds the agent's section markers more than once or out of order",
+    };
+  // The task MR's own section ends with this task's marker. A marker quoted
+  // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
+  const current = currentBotSection(description);
+  if (current === null || taskMarkerOf(current)?.marker !== task.marker)
+    return { refused: "its description no longer carries the task's section" };
   return { description, title: mr.title, lockVersion: mr.lock_version as number };
 }
 
@@ -752,6 +745,8 @@ export type GitlabErrorCategory =
   | 'forbidden'
   | 'not_found'
   | 'conflict'
+  /** A merge request update over a version GitLab no longer has (409); nothing was written. */
+  | 'stale'
   | 'unsupported'
   | 'authentication'
   | 'rate_limit'
@@ -907,7 +902,7 @@ function normalizeAnswer(args: {
       ...base,
       ok: false,
       data: null,
-      ...classifyHttpFailure(args.httpStatus, args.output),
+      ...classifyHttpFailure(args.httpStatus, args.output, args.operation),
       ...(detail === undefined ? {} : { detail }),
     };
   }
@@ -1151,6 +1146,7 @@ export async function hintProjectPaths(
 function classifyHttpFailure(
   httpStatus: number | null,
   output: string,
+  operation: string,
 ): { errorCategory: GitlabErrorCategory; error: string } {
   if (httpStatus === null)
     return { errorCategory: 'upstream', error: 'GitLab could not be reached' };
@@ -1168,12 +1164,17 @@ function classifyHttpFailure(
         ? PROJECT_NOT_FOUND
         : 'GitLab resource was not found (or is not visible to this token)',
     };
+  // An update carries the lock_version it read: 409 means a person saved since.
+  if (httpStatus === 409 && operation === 'update_merge_request')
+    return {
+      errorCategory: 'stale',
+      error: 'GitLab refused the update: the merge request changed since it was read',
+    };
   const rejected = httpStatus === 400 || httpStatus === 422;
   if (httpStatus === 409 || (rejected && /already exists/i.test(output)))
     return {
       errorCategory: 'conflict',
-      error:
-        'GitLab reported a conflict (the resource already exists, or changed since it was read)',
+      error: 'GitLab reported a conflict (resource already exists)',
     };
   if (rejected) {
     const detail = /"message"\s*:\s*("(?:[^"\\]|\\.)*"|\{[^}]*\}|\[[^\]]*\])/.exec(output);

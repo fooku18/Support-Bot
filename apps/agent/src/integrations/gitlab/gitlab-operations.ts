@@ -785,9 +785,9 @@ export type ValidatedGitlabArgs =
       /** With `title`: the title is set only while the merge request's title is still this one. */
       expected_title?: string;
       /** The agent's section (`mr-bot-section.ts`); the runtime puts it into the current description. */
-      bot_section?: string;
-      /** With `bot_section`: the target branch the open task merge request must still have. */
-      expected_target_branch?: string;
+      bot_section: string;
+      /** The target branch the open task merge request must still have. */
+      expected_target_branch: string;
     }
   | {
       kind: 'upload_project_file';
@@ -1246,6 +1246,8 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         ],
         operation,
       );
+      const mrProject = project();
+      const iid = requireIid(input, 'merge_request_iid', operation);
       const title = parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, false);
       const expectedTitle = parseText(
         input.expected_title,
@@ -1254,43 +1256,43 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         MAX_TITLE_LENGTH,
         false,
       );
-      if (expectedTitle !== undefined && title === undefined)
-        throw new GitlabOperationError('update_merge_request: expected_title needs a title');
+      // A title is set only over the one the agent last set: never blind.
+      if ((expectedTitle === undefined) !== (title === undefined))
+        throw new GitlabOperationError(
+          'update_merge_request: title and expected_title go together',
+        );
+      // Every update carries the section: the runtime checks the merge
+      // request it reads against it (the task, its branches, its project)
+      // before anything is written.
       const section = parseText(
         input.bot_section,
         operation,
         'bot_section',
         MAX_DESCRIPTION_LENGTH,
-        false,
-      );
-      if (section !== undefined && !isBotSection(section))
+        true,
+      ) as string;
+      if (!isBotSection(section))
         throw new GitlabOperationError(
           'update_merge_request: bot_section must be one marked section of the description',
         );
-      const expectedTarget =
-        input.expected_target_branch === undefined
-          ? undefined
-          : (parseRef(
-              input.expected_target_branch,
-              operation,
-              true,
-              'expected_target_branch',
-            ) as string);
-      if ((section === undefined) !== (expectedTarget === undefined))
+      if (input.expected_target_branch === undefined)
         throw new GitlabOperationError(
           'update_merge_request: bot_section and expected_target_branch go together',
         );
-      if (title === undefined && section === undefined) {
-        throw new GitlabOperationError('update_merge_request: nothing to update');
-      }
+      const expectedTarget = parseRef(
+        input.expected_target_branch,
+        operation,
+        true,
+        'expected_target_branch',
+      ) as string;
       return {
         kind: 'update_merge_request',
-        project: project(),
-        merge_request_iid: requireIid(input, 'merge_request_iid', operation),
+        project: mrProject,
+        merge_request_iid: iid,
         ...(title !== undefined ? { title } : {}),
         ...(expectedTitle !== undefined ? { expected_title: expectedTitle } : {}),
-        ...(section !== undefined ? { bot_section: section } : {}),
-        ...(expectedTarget !== undefined ? { expected_target_branch: expectedTarget } : {}),
+        bot_section: section,
+        expected_target_branch: expectedTarget,
       };
     }
     case 'upload_project_file': {

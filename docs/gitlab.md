@@ -49,7 +49,7 @@ catalog above, so no answer, Code Mode script or exploration can reach them:
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create_merge_request` | `POST /projects/:id/merge_requests`                 | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
-| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | A new title, the agent's section of the description, or both. Nothing else: no state change, no labels, no people, no branch.                                                               |
+| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                           |
 | `upload_project_file`  | `POST /projects/:id/uploads` (one `file` form part) | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
 
 The agent never sends a whole description in an update, only its section
@@ -74,17 +74,20 @@ request:
 It then sends that description back with only the section replaced. A
 person's text around it reaches GitLab as read, even text the runtime's
 redaction would rewrite in an answer, or text longer than a read answers.
-Otherwise the update is refused before it is sent, with the reason. A new
-title goes with it only while the merge request's title is still the one
-the agent last set (`expected_title`), so a title a person changed stays
-theirs. The agent's markers can appear in a created description only as
+Otherwise the update is refused before it is sent, with the reason. Every
+update carries the section, so the runtime always reads and checks first;
+a title alone is refused. A new title comes with the one the agent last
+set (`expected_title`) and goes with the update only while the merge
+request's title is still that one, so a title a person changed stays
+theirs. A section a person saved with CRLF line endings keeps its footer. The agent's markers can appear in a created description only as
 its one section.
 
 The update carries the `lock_version` of that read. GitLab refuses it with
 `409` when a person saved the merge request in between, so their edit is
-never replaced; nothing was written, and the runtime doesn't repeat the
-request. The publication step then has the runtime read and write once
-more. GitLab before 19.7 answers no `lock_version`; the runtime then
+never replaced. Nothing was written, and the runtime doesn't repeat the
+request; the answer's category is `stale` (an update's `409` only). The
+publication step then has the runtime read and write once more; any other
+refusal ends it. GitLab before 19.7 answers no `lock_version`; the runtime then
 refuses the update instead of writing without the check.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
