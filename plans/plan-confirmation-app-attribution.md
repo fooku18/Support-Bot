@@ -30,7 +30,8 @@ listed exactly this form as not confirming.
 - The adapter is unchanged: it forwards Slack's `text` as delivered, and the
   agent decides (the shared case table covers both).
 - This changes the decision of 2026-12-01 (two cases of the table flip from
-  feedback to confirmation). **Needs Jakob's approval before merge.**
+  feedback to confirmation). Jakob approved the amended rule on 2026-12-02
+  (handover revision 33, amendment to decision 101).
 
 ## Work
 
@@ -70,10 +71,10 @@ listed exactly this form as not confirming.
 
 ## Rollout
 
-Merge after Jakob approves the rule change. The deployment picks it up with
+Jakob merges after review. The deployment picks it up with
 its next pin; sandbox mode then accepts the reply its test sender posts.
 
 ## Open items
 
-- [ ] Jakob approves the rule change.
+- [x] Jakob approves the rule change (2026-12-02, handover revision 33).
 - [ ] The deployment's sandbox-mode scenario passes with a confirming reply.
