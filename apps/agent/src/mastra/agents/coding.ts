@@ -19,7 +19,12 @@ export function createNativeAgent(
     };
   },
 ) {
-  const common = nativeAgentConfiguration(options, 600000);
+  let allowed: Promise<void> | undefined;
+  const beforeDispatch = async () => {
+    allowed = undefined;
+    await options.beforeDispatch();
+  };
+  const common = nativeAgentConfiguration({ ...options, beforeDispatch }, 600000);
   return createDurableAgent({
     cleanupTimeoutMs: 0,
     maxSteps: options.maxSteps,
@@ -28,8 +33,8 @@ export function createNativeAgent(
       id: NATIVE_AGENT_ID,
       name: 'Support Agent',
       hooks: {
-        beforeToolCall: options.beforeDispatch,
-        afterToolCall: options.beforeDispatch,
+        beforeToolCall: beforeDispatch,
+        afterToolCall: beforeDispatch,
       },
       workspace: options.coding?.workspace,
       tools: { ...options.coding?.tools, ...common.tools },
@@ -38,8 +43,9 @@ export function createNativeAgent(
           tools: { ...options.tools, ...options.codeMode, chart: chartTool },
           storage: 'context',
           search: { topK: 3, autoLoad: true },
+          injectCatalog: true,
           filter: async () => {
-            await options.beforeDispatch();
+            await (allowed ??= options.beforeDispatch());
             return true;
           },
         }),

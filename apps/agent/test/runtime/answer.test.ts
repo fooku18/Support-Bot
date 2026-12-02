@@ -2,6 +2,8 @@ import { testModel, testSelection } from '../model-fixture.js';
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InMemoryStore } from '@mastra/core/storage';
+import { createTool } from '@mastra/core/tools';
+import { z } from 'zod';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
@@ -23,6 +25,7 @@ describe('answer@2 native durable execution', () => {
     instructions = 'TRUSTED current system instructions',
     studioRunIds?: string[],
     selection = testSelection('test', 'fixture'),
+    tools: Parameters<typeof createNativeRuntime>[0]['tools'] = {},
   ) {
     const requests: Array<Record<string, unknown>> = [];
     const server = http.createServer(async (req, res) => {
@@ -73,7 +76,7 @@ describe('answer@2 native durable execution', () => {
             },
           }
         : {}),
-      tools: {},
+      tools,
       beforeDispatch: async () => {
         guards++;
         if (!authorized) throw new Error('revoked');
@@ -112,9 +115,26 @@ describe('answer@2 native durable execution', () => {
     const out = await runNativeSegment(await f.agent.stream('Question', { closeOnSuspend: true }));
     expect(out.text).toBe('Native answer.');
     expect(out.uncertain).toBe(false);
-    expect(f.guards()).toBe(1);
+    expect(f.guards()).toBe(2);
     expect(JSON.stringify(f.requests)).toContain('TRUSTED current');
     expect(f.requests[0]!.max_tokens).toBeDefined();
+  });
+  it('checks authority once to list the tool catalog, however many tools it lists', async () => {
+    const reads = Object.fromEntries(
+      ['a', 'b', 'c', 'd'].map((n) => [
+        `read_${n}`,
+        createTool({
+          id: `read_${n}`,
+          description: `Read ${n}.`,
+          inputSchema: z.object({}),
+          execute: async () => n,
+        }),
+      ]),
+    );
+    const f = await fixture(1024, 'TRUSTED', undefined, undefined, reads);
+    await runNativeSegment(await f.agent.stream('Question', { closeOnSuspend: true }));
+    expect(JSON.stringify(f.requests[0])).toContain('read_d');
+    expect(f.guards()).toBe(2);
   });
   it('checks current authority at provider dispatch and makes no retry', async () => {
     const f = await fixture();
@@ -123,7 +143,7 @@ describe('answer@2 native durable execution', () => {
       runNativeSegment(await f.agent.stream('Denied', { closeOnSuspend: true })),
     ).rejects.toThrow('revoked');
     expect(f.requests).toHaveLength(0);
-    expect(f.guards()).toBe(1);
+    expect(f.guards()).toBe(2);
   });
   it('framework context processor refuses oversized system instructions before inference', async () => {
     const f = await fixture(32, 'SYSTEM '.repeat(300));
