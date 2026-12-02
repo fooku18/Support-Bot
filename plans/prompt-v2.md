@@ -52,6 +52,8 @@ records and opens the reply with the bottom line.
   - Run-to-run and judge variation are larger than the differences between prompt variants; the remaining harmful
     answers come mostly from missing context and tools (the channel's identity, JavaScript-rendered status pages,
     three tools per tool search), not from this text.
+  - Afterwards the replay harness turned out to hide every GitLab code search hit (its as-of filter dated hits by the
+    current head commit) for all variants alike, so these numbers understate code-reading cases.
 - Live: T5 gateway suite with GitLab on the operator's test instance, images from `2933599` (this branch merged with
   `main` `774db0a`), 2026-12-02: passed (`answer-continuity`, `gitlab-discovery`, and `coding-explore` with
   `--switch-mode`; suite `c908289f`).
