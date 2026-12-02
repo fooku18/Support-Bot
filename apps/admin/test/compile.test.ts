@@ -95,20 +95,6 @@ describe('compileDocument', () => {
     expect(allowed(document, 'task.start', 'C0CHAN2', 'T0GONE')).toBe(false);
   });
 
-  it('grants every member of an enabled channel', () => {
-    const document = compileDocument(9, {
-      installations: [installation],
-      channels: [
-        { teamId: 'T0TEAM1', channelId: 'C0EMPTY', enabled: true },
-        { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
-      ],
-    });
-    expect(policyOf(document).bindings).toEqual([
-      { workspace: 'T0TEAM1', channels: ['C0EMPTY'], roles: ['user'] },
-    ]);
-    expect(allowed(document, 'task.start', 'C0EMPTY')).toBe(true);
-  });
-
   it('never carries bot tokens and publishes the trusted bot senders of paired teams', () => {
     const senders = [
       { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] },

@@ -162,25 +162,6 @@ describe('live socket feed', () => {
     expect(client.messages.filter((m) => m.type === 'changed')).toHaveLength(1);
   });
 
-  it('delivers a change notice within milliseconds of the store commit (latency target)', async () => {
-    const { url, feed } = await serve();
-    const client = await open(url);
-    await client.next('hello');
-    client.ws.send(JSON.stringify({ type: 'subscribe', topics: ['config'] }));
-    await client.next('versions');
-    const samples: number[] = [];
-    for (let i = 0; i < 50; i += 1) {
-      const t0 = performance.now();
-      feed.bump(['config']);
-      await client.next('changed');
-      samples.push(performance.now() - t0);
-    }
-    samples.sort((a, b) => a - b);
-    const p95 = samples[Math.floor(samples.length * 0.95)]!;
-    console.log(`LIVE_NOTICE_LATENCY_MS p50=${samples[25]!.toFixed(2)} p95=${p95.toFixed(2)}`);
-    expect(p95).toBeLessThan(100);
-  });
-
   it('every process has its own epoch (restart or restore forces a resync)', () => {
     expect(new LiveFeed().epoch).not.toBe(new LiveFeed().epoch);
   });

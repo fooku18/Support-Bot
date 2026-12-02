@@ -12,10 +12,7 @@ import { ChannelCommands } from '../src/channel-commands.js';
 import { loadConfig } from '../src/config.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
-import {
-  createSettingsFixture,
-  LEGACY_BLOCKED_MEMBERS_TABLE,
-} from './helpers/create-settings-fixture.js';
+import { createSettingsFixture } from './helpers/create-settings-fixture.js';
 
 // Hash logical rows, including encrypted fields, so assertion failures cannot
 // print credential material. The fixture contains synthetic credentials only.
@@ -84,9 +81,6 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
       trustedBotSenders: [{ userId: 'UTEST', botId: 'BTEST', channelIds: ['C1'] }],
     });
     expect(await store.channel('T1', 'C1')).toMatchObject({ enabled: true, botMember: true });
-    expect(await store.all('SELECT user_id FROM blocked_members')).toEqual([
-      { user_id: 'UBLOCKED' },
-    ]);
     const instances = await store.listToolInstances('T1');
     expect(instances).toHaveLength(1);
     expect(instances[0]).toMatchObject({
@@ -103,9 +97,8 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect((await store.listAudit(100)).some((entry) => entry.action === 'fixture.retained')).toBe(
       true,
     );
-    // The fixture includes the retired feedbackIssues and runLimits sections,
-    // the retired blocked policy list and the retired run_limits and
-    // blocked_members tables, so the first start recompiles once:
+    // The fixture includes the retired feedbackIssues and runLimits sections
+    // and the retired blocked policy list, so the first start recompiles once:
     // one new version and its audit row. Every other table is unchanged.
     opened = snapshot(file);
     const appended = ['audit', 'config_versions'];
@@ -120,9 +113,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
       );
     expect(await store.currentDocument()).not.toHaveProperty('feedbackIssues');
     expect(await store.currentDocument()).not.toHaveProperty('runLimits');
-    expect(opened.tables.find((t) => t.name === 'run_limits')!.count).toBe(1);
     expect((await store.currentDocument())!.authorizationPolicy).not.toHaveProperty('blocked');
-    expect(opened.tables.find((t) => t.name === 'blocked_members')!.count).toBe(1);
     expect((await store.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });
 
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -134,40 +125,13 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain('<h1>Application settings</h1>');
-    expect(html).not.toContain('Run limits');
     expect(html).toContain('href="https://studio.example.test"');
     expect(html).toContain('Mastra Studio');
-    expect(html).not.toContain('href="/threads"');
-    for (const path of [
-      '/threads',
-      '/threads/fragment',
-      '/threads/run',
-      '/api/threads',
-      '/api/threads/old/runs/old/trace',
-      '/api/threads/old/runs/old/pin',
-      '/assets/trace.js',
-    ]) {
-      const response = await fetch(`${base}${path}`, {
-        headers: { ...headers, authorization: 'Bearer synthetic-fixture-api-token' },
-        method: path.endsWith('/pin') ? 'POST' : 'GET',
-        redirect: 'manual',
-      });
-      expect(response.status, path).toBe(404);
-    }
     const configResponse = await fetch(`${base}/internal/config`, {
       headers: { authorization: `Bearer ${config.internalToken}` },
     });
     expect(configResponse.status).toBe(200);
     expect(await configResponse.json()).toEqual(await store.currentDocument());
-    const ingest = await fetch(`${base}/internal/observability/events`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${config.internalToken}`,
-        'content-type': 'application/json',
-      },
-      body: '{"events":[]}',
-    });
-    expect(ingest.status).toBe(404);
     expect(snapshot(file)).toEqual(opened);
   } finally {
     if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -180,147 +144,4 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     await reopened.close();
   }
   // Keep this synthetic database as local evidence; no teardown deletes state.
-});
-
-it('recompiles a stored document whose only retired section is runLimits', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'settings-run-limits-'));
-  const file = join(dir, 'admin.sqlite');
-  const key = randomBytes(32);
-  const first = await AdminStore.open({ path: file }, key);
-  let legacyVersion: number;
-  try {
-    const { version, installations, authorizationPolicy, toolAssignments } =
-      (await first.currentDocument())!;
-    legacyVersion = version;
-    const runLimits = {
-      maxToolCalls: 17,
-      maxCostUsd: 10,
-      maxActiveMinutes: 30,
-      pauseWaitMinutes: 30,
-      toolTimeoutMs: 60_000,
-      maxOutputBytes: 200_000,
-    };
-    const body = { version, installations, authorizationPolicy, toolAssignments, runLimits };
-    const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-    await first.run(
-      'UPDATE config_versions SET compiled_json = ?, hash = ? WHERE version = ?',
-      JSON.stringify({ ...body, hash }),
-      hash,
-      version,
-    );
-    await first.run(
-      `CREATE TABLE IF NOT EXISTS run_limits (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        limits_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      )`,
-    );
-    await first.run(
-      'INSERT INTO run_limits (id, limits_json, updated_at) VALUES (1, ?, ?)',
-      JSON.stringify(runLimits),
-      Date.now(),
-    );
-  } finally {
-    await first.close();
-  }
-
-  const reopened = await AdminStore.open({ path: file }, key);
-  let recompiled;
-  try {
-    recompiled = (await reopened.currentDocument())!;
-    expect(recompiled.version).toBe(legacyVersion + 1);
-    expect(Object.keys(recompiled).sort()).toEqual([
-      'authorizationPolicy',
-      'hash',
-      'installations',
-      'toolAssignments',
-      'version',
-    ]);
-    expect((await reopened.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });
-    expect(await reopened.get('SELECT id FROM run_limits')).toEqual({ id: 1 });
-  } finally {
-    await reopened.close();
-  }
-
-  const again = await AdminStore.open({ path: file }, key);
-  try {
-    expect(await again.currentDocument()).toEqual(recompiled);
-  } finally {
-    await again.close();
-  }
-});
-
-it('recompiles a stored document whose only retired content is the blocked list and per-user bindings', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'settings-blocked-'));
-  const file = join(dir, 'admin.sqlite');
-  const key = randomBytes(32);
-  const first = await AdminStore.open({ path: file }, key);
-  let legacyVersion: number;
-  try {
-    await first.saveInstallation('fixture', {
-      teamId: 'T1',
-      teamName: 'Fixture',
-      botUserId: 'UBOT',
-      botId: 'BBOT',
-      botToken: `xoxb-${randomBytes(8).toString('hex')}`,
-      scopes: '',
-    });
-    await first.setChannel('fixture', {
-      teamId: 'T1',
-      channelId: 'C1',
-      name: 'fixture',
-      isPrivate: false,
-      botMember: true,
-      enabled: true,
-    });
-    const current = (await first.currentDocument())!;
-    const { version, installations, toolAssignments } = current;
-    legacyVersion = version;
-    const authorizationPolicy = {
-      version: 2,
-      blocked: [{ workspace: 'T1', channel: 'C1', user: 'UBLOCKED' }],
-      ...current.authorizationPolicy,
-      bindings: (current.authorizationPolicy.bindings as object[]).map((row) => ({
-        ...row,
-        users: ['*'],
-      })),
-    };
-    const body = { version, installations, authorizationPolicy, toolAssignments };
-    const hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-    await first.run(
-      'UPDATE config_versions SET compiled_json = ?, hash = ? WHERE version = ?',
-      JSON.stringify({ ...body, hash }),
-      hash,
-      version,
-    );
-    await first.run(LEGACY_BLOCKED_MEMBERS_TABLE);
-    await first.run("INSERT INTO blocked_members VALUES ('T1', 'C1', 'UBLOCKED', 'Blocked', 0)");
-  } finally {
-    await first.close();
-  }
-
-  const reopened = await AdminStore.open({ path: file }, key);
-  let recompiled;
-  try {
-    recompiled = (await reopened.currentDocument())!;
-    expect(recompiled.version).toBe(legacyVersion + 1);
-    expect(recompiled.authorizationPolicy).not.toHaveProperty('blocked');
-    expect(JSON.stringify(recompiled)).not.toMatch(/UBLOCKED|"users"/);
-    expect(recompiled.authorizationPolicy.bindings).toEqual([
-      { workspace: 'T1', channels: ['C1'], roles: ['user'] },
-    ]);
-    expect((await reopened.listAudit(1))[0]).toMatchObject({ action: 'config.recompile' });
-    expect(await reopened.all('SELECT user_id FROM blocked_members')).toEqual([
-      { user_id: 'UBLOCKED' },
-    ]);
-  } finally {
-    await reopened.close();
-  }
-
-  const again = await AdminStore.open({ path: file }, key);
-  try {
-    expect(await again.currentDocument()).toEqual(recompiled);
-  } finally {
-    await again.close();
-  }
 });

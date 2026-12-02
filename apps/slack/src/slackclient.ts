@@ -7,7 +7,7 @@ import { COMMAND_RECEIPT_TYPE } from './generated/channel-commands.js';
  */
 
 import type { Dispatcher } from 'undici';
-import { ErrorCode, WebClient } from '@slack/web-api';
+import { ErrorCode, WebClient, type WebClientOptions } from '@slack/web-api';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   deliveryMetadata,
@@ -56,6 +56,13 @@ export interface SlackDeps {
 /** Native authority reads may wait for a definite 429, never reuse stale
  * authorization. Mutations and unknown transport outcomes are not retried. */
 class NativeReadClient extends WebClient {
+  readonly #wait: (ms: number) => Promise<unknown>;
+
+  constructor(token: string, options: WebClientOptions, wait: (ms: number) => Promise<unknown>) {
+    super(token, options);
+    this.#wait = wait;
+  }
+
   override async apiCall(...args: Parameters<WebClient['apiCall']>) {
     const deadline = Date.now() + 20000;
     for (let attempt = 0; ; attempt++) {
@@ -76,7 +83,7 @@ class NativeReadClient extends WebClient {
           Date.now() + rate.retryAfterMs >= deadline
         )
           throw error;
-        await delay(rate.retryAfterMs);
+        await this.#wait(rate.retryAfterMs);
       }
     }
   }
@@ -90,10 +97,10 @@ export function createSlackClient(
     dispatcher?: Dispatcher;
     receiptTransport?: boolean;
     boundedReadRetries?: boolean;
+    readRetryDelay?: (ms: number) => Promise<unknown>;
   } = {},
 ): WebClient {
-  const Client = options.boundedReadRetries ? NativeReadClient : WebClient;
-  return new Client(botToken, {
+  const clientOptions: WebClientOptions = {
     // Egress proxy (CONNECT) when the instance runs one; undefined is direct.
     ...(options.dispatcher !== undefined ? { fetch: dispatchedFetch(options.dispatcher) } : {}),
     // Surface rate limits to callers so durable delivery owns retry decisions.
@@ -105,7 +112,10 @@ export function createSlackClient(
     // Test-only override for automated container verification (a fake Slack
     // API server). Undefined means the real Slack API.
     ...(options.slackApiUrl !== undefined ? { slackApiUrl: options.slackApiUrl } : {}),
-  });
+  };
+  return options.boundedReadRetries
+    ? new NativeReadClient(botToken, clientOptions, options.readRetryDelay ?? delay)
+    : new WebClient(botToken, clientOptions);
 }
 
 export const SLACK_TEXT_CHARS = 3_900;
