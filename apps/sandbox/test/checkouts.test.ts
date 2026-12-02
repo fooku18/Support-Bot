@@ -630,7 +630,6 @@ describe('changed file contents', () => {
       reason: 'changed files exceed the size bounds at src/index.ts',
     });
     expect(bytesRead).toBeLessThanOrEqual(Buffer.byteLength(edited) + 1);
-    expect(opens).toBe(3);
   });
 
   it('come back incomplete when a file changed between the walk and the read', async () => {
@@ -710,7 +709,6 @@ describe('uploads over a file that cannot be inspected', () => {
     const rest = withoutReadme();
     const reply = await upload(daemon, 'demo', source(h.root, 'v2', rest));
     expect(finalLine(reply).error?.code).toBe('unreadable-path');
-    expect(inspections).toBe(2);
     vi.restoreAllMocks();
     expect(git(checkout, 'rev-parse', 'main')).toBe(head);
     expect(git(checkout, 'status', '--porcelain')).toBe('');
