@@ -1682,6 +1682,24 @@ try {
         }
       },
     );
+    await check('follow-up-after-an-undelivered-run-is-admitted', async () => {
+      const input = makeInput('RETRY_BASE', '1794740058.100058', 'retry-after-failure');
+      const initial = await service.start(input);
+      await service.result(initial.runId, 'UOWNER', initial.owner);
+      assert.equal((await service.thread(input)).question, undefined);
+      const retry = await service.followup(
+        {
+          ...input,
+          eventId: input.eventId + '-retry',
+          text: 'try again',
+          canonicalText: 'try again',
+        },
+        initial.owner,
+      );
+      assert.notEqual(retry.runId, initial.runId);
+      await service.result(retry.runId, 'UOWNER', retry.owner);
+      return { initial, retry };
+    });
     await check('follow-up-reuses-only-the-requester-action-token', async () => {
       const input = makeInput('TOKEN_BASE', '1794740054.100054', 'token-reuse');
       const initial = await service.start({ ...input, actionToken: 'synthetic-thread-token' });
@@ -2286,6 +2304,10 @@ try {
       )) as any;
       assert.equal(presented.notice, `notice:question:${asked.suspended.toolCallId}`);
       assert.equal((await service.thread(input)).question, asked.suspended.toolCallId);
+      await assert.rejects(
+        service.followup({ ...input, eventId: input.eventId + '-chat' }, asked.owner),
+        /thread_requires_explicit_control/,
+      );
       await service.cancel(asked.runId, 'UOWNER', asked.owner);
       assert.equal((await service.thread(input)).question, undefined);
       return { runId: asked.runId };
