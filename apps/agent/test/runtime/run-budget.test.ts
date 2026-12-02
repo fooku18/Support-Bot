@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { testModel, testSelection } from '../model-fixture.js';
 
-it('bounds a run by its own budget, so a sandbox run gets its hour', async () => {
+async function runBudget(timeoutMs: number) {
   const runtime = createNativeRuntime({
     storage: new InMemoryStore(),
     instructions: 'system',
@@ -13,9 +13,14 @@ it('bounds a run by its own budget, so a sandbox run gets its hour', async () =>
     contextTokens: 200_000,
     outputTokens: 64,
     maxSteps: 80,
-    timeoutMs: 3_600_000,
+    timeoutMs,
   });
   const options = await runtime.mastra.getAgentById('coding').getDefaultOptions();
   await runtime.mastra.shutdown();
-  expect(options.modelSettings?.timeout).toEqual({ totalMs: 3_600_000 });
+  return options.modelSettings?.timeout;
+}
+
+it('gives a sandbox run its hour and no run less than one model call', async () => {
+  expect(await runBudget(3_600_000)).toEqual({ totalMs: 3_600_000 });
+  expect(await runBudget(300_000)).toEqual({ totalMs: 600_000 });
 });

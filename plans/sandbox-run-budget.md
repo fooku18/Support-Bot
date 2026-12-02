@@ -21,16 +21,16 @@ deadline and the run instructions use it.
 - `timeoutMs` is a required field of `NativeAgentConfiguration`, validated
   with the other limits, so no caller can fall back to a fixed budget. The
   service already passed its limits; Studio spreads its own.
-- Answer-only runs (300 s) and explore runs (600 s) now get a Mastra budget
-  equal to the service deadline, as explore already had.
-- The per-model-call deadline in `createAnswerModel` follows the same value,
-  so one model call in a sandbox run may take up to the run's hour. The
-  service deadline still ends the run.
+- Mastra's run budget is the run's budget, but never less than the 600 s
+  one model call may take (`MODEL_CALL_TIMEOUT_MS`). Answer-only runs and
+  Studio replays keep 600 s, explore keeps 600 s, sandbox runs get 3600 s.
+- Each model call keeps its own 600 s deadline, so a stalled call in a
+  sandbox run still fails after 10 minutes.
 
 ## Work
 
-- [x] Test: the agent's default options carry the run's budget
-      (`apps/agent/test/runtime/run-budget.test.ts`).
+- [x] Test: the agent's default options carry the run's budget, at least
+      600 s (`apps/agent/test/runtime/run-budget.test.ts`).
 - [x] Pass `timeoutMs` through `NativeAgentConfiguration` and Studio.
 
 ## Verification

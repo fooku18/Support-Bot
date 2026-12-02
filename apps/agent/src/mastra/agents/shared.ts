@@ -30,6 +30,8 @@ export interface NativeAgentConfiguration {
   timeoutMs: number;
 }
 
+const MODEL_CALL_TIMEOUT_MS = 600_000;
+
 const TOOL_LABELS: Record<string, string> = {
   gitlab: 'GitLab',
   atlassian: 'Jira and Confluence',
@@ -73,7 +75,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     beforeDispatch: options.beforeDispatch,
     authorizeSearch: options.webSearch?.authorize,
     nativeTextDocuments: !!options.nativeInputs,
-    timeoutMs: options.timeoutMs,
+    timeoutMs: MODEL_CALL_TIMEOUT_MS,
   };
   const model = createAnswerModel(options.model, modelOptions);
   const forRun = options.modelForRun;
@@ -176,7 +178,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       modelSettings: {
         maxOutputTokens: options.outputTokens,
         maxRetries: 0,
-        timeout: { totalMs: options.timeoutMs },
+        timeout: { totalMs: Math.max(options.timeoutMs, MODEL_CALL_TIMEOUT_MS) },
       },
       ...(options.model.selection.route === 'anthropic'
         ? { providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' as const } } } }
