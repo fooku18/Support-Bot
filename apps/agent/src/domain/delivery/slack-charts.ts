@@ -6,11 +6,9 @@ export const CHART_LIMITS = {
   series: 12,
   categories: 20,
 } as const;
-const TYPES = ['line', 'bar', 'area', 'pie'] as const;
+export const CHART_TYPES = ['line', 'bar', 'area', 'pie'] as const;
 
 export const CHART_NOT_SHOWN = '_Chart not shown._';
-
-export const CHART_INSTRUCTIONS = `When a chart makes numbers clearer, or the requester asks for one, add up to ${CHART_LIMITS.charts} charts to the answer. Write each as a fenced code block with the language chart holding one JSON object: {"type":"${TYPES.join('"|"')}","title":"...","categories":["..."],"series":[{"name":"...","values":[1.5]}],"x_label":"...","y_label":"..."}. Each series has one number per category, in order; x_label and y_label are optional. Limits: title ${CHART_LIMITS.title} characters, category and series names ${CHART_LIMITS.label} characters each, at most ${CHART_LIMITS.categories} categories and ${CHART_LIMITS.series} series; a pie has one series of positive values. Aggregate or pick a window to stay within the limits and keep the key numbers in the text too. Slack shows the chart in place of the block.`;
 
 type Json = Record<string, unknown>;
 export type ChartBlock = { type: 'data_visualization'; title: string; chart: Json };
@@ -108,7 +106,10 @@ export function chartBlock(source: string): ChartBlock | null {
   }
   if (!isRecord(spec)) return null;
   const { type, title, categories, series } = spec;
-  if (!TYPES.includes(type as (typeof TYPES)[number]) || !text(title, CHART_LIMITS.title))
+  if (
+    !CHART_TYPES.includes(type as (typeof CHART_TYPES)[number]) ||
+    !text(title, CHART_LIMITS.title)
+  )
     return null;
   if (
     !Array.isArray(categories) ||

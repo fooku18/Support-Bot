@@ -97,10 +97,10 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
   expect({ instructions: sha(instructions), hash: result.hash }).toEqual(PINNED);
 });
 
-// Taken on main 81f0980 (answer-only); coding off must reproduce them exactly.
+// The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '1348e62607fc33baba109ceaa7c8bdb3152f68c772a6ff31fac8cd096b192943',
-  hash: '2db0731fc7bc8d90f0b318610ec0b048df24d6ca614a02e348141a8dd8d22274',
+  instructions: '01f6b5a4365838e685950b7370844a5546acbe9673545993a511cca26896a062',
+  hash: '082a287231ce6f258ba13956e7fe0b593474e6aa1200f7e1ed46fbb4961dbf54',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
