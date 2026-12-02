@@ -26,12 +26,17 @@ The cleanup is split by area: [sandbox](test-cleanup-sandbox.md), [agent](test-c
 - **`discovery` suite.** Its phases are the first three of `application`; the suite is removed and `application` is
   the default. Without it, every in-process run provisions through the real entrypoints.
 - **Log lines and the footer.** The exact lines and the footer format are pinned in T1 (`presentation.test.ts`,
-  `settings-change-delivery.test.ts`, `answer-footer.test.ts`). T3 now checks that a line names the run and its reason
-  code, and that the footer names the model the run used.
+  `settings-change-delivery.test.ts`, `answer-footer.test.ts`). T3 now checks each expected event separately: a line
+  that names the run, the event and its reason code. The footer check is anchored to the model label the run used
+  (`*Synthetic Alt 2*` cannot match `*Synthetic Alt 2 Mid*`).
 - **Negative checks after a close.** Instead of sleeping 100 or 150 ms before checking that `close()` has not returned,
   the vertical waits until `operations()` reports `accepting: false`, the point where the service drains its runs. The
-  presentation race in `input-followup-redelivered-event-presents-the-answer` has no such hook; its window is relaxed
-  from 1.5 s to 300 ms, still far longer than the few local queries a presentation that does not wait would need.
+  presentation race in `input-followup-redelivered-event-presents-the-answer` has no such hook (the presentation waits
+  inside `result()`, which exposes nothing), so its 1.5 s window stays.
+- **Adapter delivery.** With `revoked-delivery-and-late-ack-never-confirms` gone, a short
+  `adapter-delivery-of-a-revoked-answer-is-withheld` keeps the wire mapping of a withheld delivery through
+  `adapter.deliver`; an uncertain one already goes through it in
+  `input-source-revoked-during-send-stays-uncertain-and-never-reposts`.
 - **`docker stop` timing.** The contract test checked that stopping the sentinel took under 3 s. It now checks the
   sentinel's exit code after `docker stop`: 0 means it ended on `SIGTERM`, 137 that Docker had to kill it.
 - **Image vertical ports.** Each phase runs in its own `--network none` container, so the vertical binds the
@@ -54,7 +59,8 @@ The cleanup is split by area: [sandbox](test-cleanup-sandbox.md), [agent](test-c
       `docs/native-answer.md`; CI never ran it).
 - [x] Section 4: delete `revoked-delivery-and-late-ack-never-confirms` (withheld after revocation:
       `authorization-change-after-the-answer-withholds-it-visibly`; a revocation during the send stays uncertain and
-      is not resent: `delivery-rechecks-authority-not-settings-before-send-and-after-ack`).
+      is not resent: `delivery-rechecks-authority-not-settings-before-send-and-after-ack`). Its adapter-level withheld
+      assertion stays as `adapter-delivery-of-a-revoked-answer-is-withheld` (review of #110).
 - [x] Section 4: merge `absent-assignment-hides-all-service-metadata` into
       `channel-assignment-applies-at-the-next-run-unassigned-then-restored`.
 - [x] Remove the sandbox-mode egress container and its two checks from the `tools` suite (covered by
@@ -63,7 +69,8 @@ The cleanup is split by area: [sandbox](test-cleanup-sandbox.md), [agent](test-c
       `native-tools-vertical.ts`; `get_repository_file` (text and binary) stays as the GitLab read. The upstream
       fixtures stay: `native-tools-upstream.test.ts` (root T2 area) still reads them.
 - [x] T3 log lines and the answer footer: assert the run id and reason code, and the model label.
-- [x] Replace the sleeps before the two negative close checks with the drain hook; relax the presentation race.
+- [x] Replace the sleeps before the two negative close checks with the drain hook. The presentation race keeps its
+      1.5 s window (review of #110).
 - [x] `sandbox-image/contract.ts`: the sentinel's exit code instead of the `docker stop` duration.
 - [x] `native-image-vertical.ts`: fixed ports instead of a freed port; delete the `!ok` check on the removed `/tasks`
       route (a retired-feature guard).
@@ -80,6 +87,9 @@ The cleanup is split by area: [sandbox](test-cleanup-sandbox.md), [agent](test-c
     "dockerd and the sentinel" with the new exit code check. "termination message: a failed reset ends the start"
     fails here because the driver runs in a container and binds a file from its own `/tmp`, which the Docker Desktop
     daemon cannot see; it does not touch the changed code. CI runs the script on a Linux host.
+- Review round on #110 (anchored footer checks, one assertion per log event, the 1.5 s presentation window, the
+  `inputAnswer` footer, `adapter-delivery-of-a-revoked-answer-is-withheld`): `scripts/test.ps1` all passed (same
+  counts); T3 `application` passed, 82 records, 120 s.
 - Live: does not apply (tests only).
 
 ## Rollout
