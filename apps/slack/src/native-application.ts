@@ -373,18 +373,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           (body.authorBotId !== null && typeof body.authorBotId !== 'string')
         )
           throw new Error('status identity refused');
-        // A run's first line also needs its request's message: a deleted
-        // request gets no status line, as it gets no answer. The task key
-        // names only the thread.
-        const installation = statuses.has(body.runId)
-          ? resolve(identity)
-          : await authority({
-              ...identity,
-              userId: body.requesterUserId,
-              messageTs: body.messageTs,
-              authorBotId: body.authorBotId,
-            });
-        await statuses.show(body.runId, installation.slack, body.channel, body.rootTs, body.text);
+        // Every post of a run's line also needs its request's message: a
+        // deleted request gets no status line, as it gets no answer. The task
+        // key names only the thread. The check runs inside the run's
+        // serialized status step, so presentation's cleanup waits for it.
+        await statuses.show(body.runId, body.channel, body.rootTs, body.text, async () => {
+          const installation = await authority({
+            ...identity,
+            userId: body.requesterUserId,
+            messageTs: body.messageTs,
+            authorBotId: body.authorBotId,
+          });
+          return installation.slack;
+        });
         result = { ok: true };
       } else if (req.url === '/native-delivery') {
         const identity = parseTaskKey(body.taskKey);

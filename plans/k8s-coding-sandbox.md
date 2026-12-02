@@ -1236,8 +1236,9 @@ through T5 and after merge, by switching them on in a test channel.
       posted a run's first status line even after its request message was
       deleted (`/native-status` checked the root, not the request's
       message). The agent now sends the request's message and author with
-      each status line, and the adapter checks them before a run's first
-      line.
+      each status line, and the adapter checks them before every post of a
+      run's line, inside the run's serialized status step, so the cleanup at
+      the run's end waits for a check still in flight.
 - [ ] **Deployment:** check whether the store already has
       `native_agents.publications`. If not, run `upgrade` before B3 is
       enabled.
