@@ -24,9 +24,9 @@ code #97 does not touch, and the branch merges with #97 and #105 without conflic
 - **leaveChild race (B140):** already fixed by #104 (`fc80d59`): the TERM-ignoring child writes its pid after its trap
   and the leader exits only then. That fix was verified under CPU stress, so it stays; the trap-in-the-leader form the
   review proposed would fix the same race. What remained: the `< 2_000` wall-clock check (`timedOut: false` already
-  proves the leader's exit, not the 5 s deadline, ended the command) and the 3 s grace. The grace is now 1.5 s:
-  `leaveChild` asserts the child alive about 0.6 s after the leader's exit, right before the reset or shutdown, so the
-  tests still fail instead of passing vacuously if the grace ran out first.
+  proves the leader's exit, not the 5 s deadline, ended the command) and the 3 s grace. The grace stays 3 s: at 1.5 s
+  `leaveChild`'s own checks (leader gone, 500 ms wait, alive check, status call) left about 0.9 s before the KILL,
+  too little on a loaded runner (review of #112).
 - **Long walk:** the 34 s test (40,000 files, millisecond thresholds on a 1 ms ticker) is replaced by a test of 200
   cached files with `performance.now` advancing 10 ms per call, so the walk's `Pacer` uses up its slice at every step.
   An `lstatSync` spy records an event-loop turn counter at each stat: they must differ. With the Pacer disabled every
@@ -47,8 +47,8 @@ code #97 does not touch, and the branch merges with #97 and #105 without conflic
 
 Section 1 (flaky or slow):
 
-- [x] `processes.test.ts`: leaveChild race already fixed by #104 (obsolete); dropped the `< 2_000` check; grace
-      3000 → 1500 ms in both leader-exit tests.
+- [x] `processes.test.ts`: leaveChild race already fixed by #104 (obsolete); dropped the `< 2_000` check; the 3 s
+      grace stays (see Decisions).
 - [x] `checkouts.test.ts` "answers workspace requests within the bound while a walk stats thousands of cached files":
       replaced by "gives the event loop a turn between the cached files it stats".
 - [x] `sentinel.test.ts` backoff gaps: timestamps taken by the test's logger.
@@ -64,17 +64,19 @@ Section 2 (dead production code):
 Section 4 (tautologies, duplicates):
 
 - [x] `transfer-links.test.ts` "pins the protocol version and media type": deleted (the golden bytes pin the version,
-      the 1024/1025 cases the link limit).
+      the 1024/1025 cases the link limit). `MAX_LINK_TARGET_BYTES` is module-local now.
 - [x] `transfer-links.test.ts` "refuses a v1 manifest": deleted; the v1 stream test now asserts the full
       `unsupported transfer manifest version: 1`.
-- [x] `server.test.ts`: dropped the `KEEP_ALIVE_TIMEOUT_MS` literal line (the server's own value stays asserted).
+- [x] `server.test.ts`: dropped the `KEEP_ALIVE_TIMEOUT_MS` literal line (the server's own value stays asserted);
+      the constant is module-local now.
 - [x] `server.test.ts` "runs commands through bash -c and reports their exit": deleted; "start, poll with offsets, and
       report the exit" writes its second line to stderr.
 - [x] `integrity.test.ts` "a store whose images were all lost while running and then stopped cleanly …": deleted;
       docker-endpoints' twin now also asserts `dockerStateReset: false`.
 - [x] `integrity.test.ts` "a stopped-then-pruned sentinel followed by an unclean stop …": deleted; docker-endpoints'
       damage loop (prune then crash, truncated meta.db) now runs a failing command and one printing the
-      content-store error, and asserts the store stays suspect, dockerd started twice and the volume kept.
+      content-store error, and asserts the store stays suspect, dockerd started twice and the volume kept. Its prune then
+      crash damage removes only the sentinel container, as the deleted test did.
 
 Section 5 (change detectors):
 
@@ -94,6 +96,9 @@ Section 5 (change detectors):
 100`).
   - T3 `tools` (egress change) with local `egress` and `cli-runtime` images (`local-sandbox`) built from `1a6ba30`:
     passed, 22 test records, 15 s.
+- Review round (#112), on `d7730f0`: the two leader-exit tests 5 times in a row in the Linux container with the 3 s
+  grace: 5 of 5 green; `docker-endpoints.test.ts` and `server.test.ts`: 27 passed; the lumi `test.ps1 -Linux always`
+  again: all passed, same counts as above.
 - Live: does not apply (tests and an unused code path only).
 
 ## Rollout
