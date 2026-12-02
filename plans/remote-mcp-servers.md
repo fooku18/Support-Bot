@@ -242,3 +242,16 @@ The n8n server is the reference server for every slice, not only for staging. It
 
 - **Staging mesh path (MD0).** It decides whether the in-process check is enough.
 - **n8n tool annotations (MD1).** They decide whether Auto can ever admit n8n tools. Today it sends none, so Auto admits nothing; ask the workflow owner to add `readOnlyHint: true` if Auto is wanted.
+
+## M1 verification record
+
+Status: Human review. Base: `main` at `87a8258`. The first slice commit retains both handoff files byte-for-byte.
+
+- Shared transport, schema validation and provider ported from #76. Datadog opts into its existing call replay, readiness grace, catalog identity and retention checks. Remote MCP dispatch remains unwired.
+- L0 retains the n8n SSE envelope, synthetic session header, three tool schemas and a depth-1 call result with synthetic content. The offline client and T3 tools suite replay it over loopback HTTP. One nested text field uses a synthetic key.
+- L1: `npm run mcp:probe -- --instance-dir ~/support-agent-mcp-test --server n8n-org-chart` passed. Initialize, Bearer authentication, discovery, the depth-1 call and session cleanup succeeded. Discovery matched the recording. Only check outcomes and catalog differences are printed.
+- T0: typecheck, lint, Knip and formatting passed. The two handoff paths are excluded from Prettier to preserve their original formatting.
+- T1: 2,200 package tests passed. The two PostgreSQL tests omitted by the host-only run passed against PostgreSQL in the [T3 settings suite](../artifacts/native/settings/65781faf/summary.json).
+- T2: 175 tests passed. The unchanged Datadog suites and the new MCP regressions passed together (64 tests).
+- T3: [application evidence](../artifacts/native/application/3a7205bf/summary.json) and [tools evidence](../artifacts/native/tools/05d98c29/summary.json) are retained locally. Both use random per-run resource names. The tools images use the slice-specific tag `m1-core-local`.
+- T4/T5 and deployment are outside M1. M2 awaits a clean M1 review cycle.
