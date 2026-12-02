@@ -84,14 +84,16 @@ Section 5 (change detectors):
 
 ## Verification
 
-- Deterministic, on the branch head (see the pull request):
-  - `pwsh C:\dev\lumi\scripts\test.ps1 -Source <worktree> -Linux always` (T0, T1, T2 natively on Windows, then every
-    Linux-only test in the Linux container as user `node`): see the result below.
-  - `processes.test.ts`, `sentinel.test.ts` and `workspace.test.ts` six times in a row in the Linux container: see
-    below.
+- Deterministic, on `1a60960` (code as of `1a6ba30`):
+  - The lumi `test.ps1 -Linux always` (T0 to T2 natively on Windows, then every Linux-only test in a Linux container
+    as user `node`): all passed. T0 typecheck, lint, knip and prettier clean; T1 admin 161, agent 982, egress 57,
+    model-stub 19, slack 230; T2 root 159; Linux-only: sandbox 130 (11 files), tree-transfer 36, agent 142, root 11.
+  - `processes.test.ts`, `sentinel.test.ts` and `workspace.test.ts` six times in a row in the Linux container (as
+    root): 6 of 6 green, 23 tests each.
   - Red check: with `Pacer.step` returning at once, the new long-walk test fails (`expected 1 to be greater than
 100`).
-  - T3 `tools` (egress change) with local `egress` and `cli-runtime` images: see below.
+  - T3 `tools` (egress change) with local `egress` and `cli-runtime` images (`local-sandbox`) built from `1a6ba30`:
+    passed, 22 test records, 15 s.
 - Live: does not apply (tests and an unused code path only).
 
 ## Rollout
