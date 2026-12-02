@@ -365,8 +365,12 @@ would start the sandbox or change anything refuses before any acquire or
 mutation and tells the model to call `propose_plan` and wait. A confirmation
 is a press of "Confirm plan", or a thread reply whose first non-empty line,
 without leading user mentions (`<@U…>`, `@assistant`) and surrounding
-whitespace, is `Confirm plan` in any case; later lines (an app's "Sent using
-…") are ignored. While the plan waits, the requester's explicit mention
+whitespace, is `Confirm plan` in any case, followed by nothing or by one app
+attribution; later lines are ignored. A Slack app that posts for a person
+(Claude's Slack app) ends the person's text with `*Sent using* <@U…>` on the
+same line. Only exactly that form counts as the attribution: whitespace,
+`*Sent using*` or `Sent using`, whitespace and one raw user mention (with or
+without a label), at the line's end. While the plan waits, the requester's explicit mention
 answers it like a plain reply and starts no request: `@assistant Confirm
 plan` confirms, and `@assistant Confirm plan, but use yarn` or
 `@assistant please use pnpm` is feedback, and so is a mention-only reply.
