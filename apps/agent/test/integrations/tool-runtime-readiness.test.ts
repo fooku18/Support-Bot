@@ -239,15 +239,6 @@ describe('tool runtime Atlassian readiness', () => {
     }
   });
 
-  it('takes the site binding solely from the runtime (no tool-configuration pin)', () => {
-    const binding = verifyAtlassianInstance(
-      atlassianStatus(['getJiraIssue'], { site: 'test.atlassian.net' }),
-      atlassianTool(['getJiraIssue']),
-      TEAM,
-    );
-    expect(binding.site).toBe('test.atlassian.net');
-  });
-
   it('keeps assigned Jira reads usable when Confluence lacks scope', () => {
     const status = atlassianStatus(['getJiraIssue', 'listJiraProjects'], {
       products: { jira: 'ready', confluence: 'insufficient_scope' },

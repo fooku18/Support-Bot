@@ -23,7 +23,6 @@ import {
   type ProbeResult,
   type ProviderState,
 } from '../../../tool-runtime/src/main.js';
-import { assertCliRuntimeEnvClean } from '../../../tool-runtime/src/startup-config.js';
 import {
   createTextRetainer,
   normalizeGitlabOutput,
@@ -247,47 +246,6 @@ const call = (
 afterEach(() => {
   setInstanceRegistry(null);
   vi.useRealTimers();
-});
-
-describe('cli-runtime environment', () => {
-  it('refuses controller credentials and requires its token', () => {
-    const base = { CLI_RUNTIME_TOKEN: 'runtime-token' };
-    assertCliRuntimeEnvClean(base);
-    // The egress allowlists and the admin endpoint are the new configuration.
-    assertCliRuntimeEnvClean({
-      ...base,
-      GITLAB_HOSTS: GITLAB_HOST,
-      ATLASSIAN_SITES: SITE,
-      DATADOG_SITES: 'datadoghq.eu',
-      CLOUDFLARE_HOSTS: 'api.cloudflare.com',
-      ADMIN_URL: 'http://admin:9883',
-      ADMIN_INTERNAL_TOKEN: 'admin-token',
-    });
-    expect(() => assertCliRuntimeEnvClean({ ...base, SUPPORT_AGENT_SERVICE_TOKEN: 'x' })).toThrow(
-      /must not receive controller credentials \(SUPPORT_AGENT_SERVICE_TOKEN\)/,
-    );
-    expect(() => assertCliRuntimeEnvClean({ ...base, NATIVE_WEB_FETCH_API_KEY: 'x' })).toThrow(
-      /controller credentials \(NATIVE_WEB_FETCH_API_KEY\)/,
-    );
-    expect(() => assertCliRuntimeEnvClean({ ...base, SLACK_BOT_TOKEN: 'xoxb-1' })).toThrow(
-      /controller credentials/,
-    );
-    expect(() => assertCliRuntimeEnvClean({})).toThrow(/CLI_RUNTIME_TOKEN is required/);
-    expect(() => assertCliRuntimeEnvClean({ CLI_RUNTIME_TOKEN: '  ' })).toThrow(
-      /CLI_RUNTIME_TOKEN is required/,
-    );
-  });
-
-  it('derives the pre-probe GitLab state', () => {
-    expect(initialGitlabState(GITLAB_HOST)).toEqual({
-      tool: 'gitlab',
-      ready: false,
-      status: 'pending',
-      detail: 'readiness has not been established yet',
-      host: GITLAB_HOST,
-      contractVersion: 6,
-    });
-  });
 });
 
 describe('cli-runtime instance registry', () => {

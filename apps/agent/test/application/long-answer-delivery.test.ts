@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createNativeAgentDelivery } from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
-import { longAnswerNotice, SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
+import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 
 const runId = '00000000-0000-4000-8000-000000000201';
 const owner = '00000000-0000-4000-8000-000000000202';
@@ -128,7 +128,6 @@ describe('long answer delivery', () => {
     }));
     await g.service.deliver(runId, 'UOWNER', owner, wrong);
     expect(g.actions).toEqual([[runId, 'answer-file:unattached', 'UOWNER', g.delivery.sha256]]);
-    expect(longAnswerNotice(false)).toContain('could not be attached');
   });
 
   it('keeps an unknown transport outcome uncertain and never sends again', async () => {

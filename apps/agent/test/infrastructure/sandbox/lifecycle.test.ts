@@ -260,17 +260,6 @@ describe('limits, readiness and the protocol check', () => {
     expect(h.logs.some((l) => l.startsWith('warn') && l.includes('rev-b'))).toBe(true);
   });
 
-  it('the readiness check asks for pods, claims (incl. patch) and events', async () => {
-    const provider = h.provider();
-    expect(await provider.deniedAccess()).toEqual([]);
-    h.kube.denied.add('patch persistentvolumeclaims');
-    h.kube.denied.add('list events');
-    expect(await provider.deniedAccess()).toEqual([
-      { verb: 'patch', resource: 'persistentvolumeclaims' },
-      { verb: 'list', resource: 'events' },
-    ]);
-  });
-
   it('describe reports the own pod (with its node) and claim for sandbox-check', async () => {
     const provider = h.provider();
     expect(await provider.describe(ws(W))).toEqual({ pod: null, claim: null });

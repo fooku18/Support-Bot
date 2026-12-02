@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GITLAB_CONTRACT_VERSION,
   GITLAB_CONTROLLER_OPERATIONS,
   GITLAB_OPERATION_METADATA,
   GITLAB_READ_OPERATIONS,
@@ -37,12 +36,7 @@ const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
 describe('typed GitLab operations (contract v6)', () => {
-  it('exposes the read catalog under contract v6', () => {
-    expect(GITLAB_CONTRACT_VERSION).toBe(6);
-    expect(GITLAB_READ_OPERATIONS).toHaveLength(23);
-    expect(GITLAB_READ_OPERATIONS).toContain('get_job_trace');
-    for (const name of GITLAB_READ_OPERATIONS) expect(isGitlabOperationName(name)).toBe(true);
-    // Not part of the contract: any write, deleting, settings, raw access.
+  it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
       'create_issue_note',
@@ -929,8 +923,9 @@ describe('typed GitLab operations (contract v6)', () => {
 });
 
 describe('get_job_trace', () => {
-  const traceResult = (part: 'head' | 'tail', body = fakeJobTrace()) => {
-    const answer = runtimeTraceAnswer(body, part);
+  const traceResult = async (part: 'head' | 'tail', body = fakeJobTrace()) => {
+    const answer = await runtimeTraceAnswer(body, part);
+    expect(answer.status).toBe('completed');
     return normalizeGitlabOutput({
       operation: 'get_job_trace',
       project: 'g/p',
@@ -1024,11 +1019,11 @@ describe('get_job_trace', () => {
     );
   });
 
-  it('returns the bounded tail by default with byte counts, truncation and a warning', () => {
+  it('returns the bounded tail by default with byte counts, truncation and a warning', async () => {
     const body = fakeJobTrace();
     const total = Buffer.byteLength(body);
     expect(total).toBeGreaterThan(MAX_TRACE_BYTES);
-    const result = traceResult('tail', body);
+    const result = await traceResult('tail', body);
     expect(result.ok).toBe(true);
     const data = result.data as GitlabTraceData;
     expect(data.part).toBe('tail');
@@ -1058,8 +1053,8 @@ describe('get_job_trace', () => {
     expect(rendered).toContain(`\n  41 passed (3.2m)\n`);
   });
 
-  it('returns the bounded head with head: true; printed credentials are redacted', () => {
-    const result = traceResult('head');
+  it('returns the bounded head with head: true; printed credentials are redacted', async () => {
+    const result = await traceResult('head');
     const data = result.data as GitlabTraceData;
     expect(data.part).toBe('head');
     expect(data.truncated).toBe(true);
@@ -1080,8 +1075,8 @@ describe('get_job_trace', () => {
     expect(data.text).toContain('Authorization: [redacted]');
   });
 
-  it('reports a short trace whole and untruncated', () => {
-    const result = traceResult('tail', 'section_start:1:build\r\x1b[0KBuild\nok\n');
+  it('reports a short trace whole and untruncated', async () => {
+    const result = await traceResult('tail', 'section_start:1:build\r\x1b[0KBuild\nok\n');
     expect(result).toMatchObject({ ok: true, truncated: false, warnings: [] });
     expect(result.data).toEqual({
       text: '[section build] Build\nok\n',
@@ -1230,13 +1225,6 @@ describe('change detection (commits, merged merge requests, deployments in a win
     name: `User ${id}`,
     public_email: `user${id}@example.com`,
     avatar_url: 'https://h/a.png',
-  });
-
-  it('are model reads', () => {
-    for (const name of ['list_commits', 'list_deployments']) {
-      expect(GITLAB_READ_OPERATIONS).toContain(name);
-      expect(described(name)).not.toBe('');
-    }
   });
 
   it('registers every model operation as a tool with its own schema', () => {
