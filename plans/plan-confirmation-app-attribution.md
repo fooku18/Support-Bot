@@ -83,7 +83,7 @@ listed exactly this form as not confirming.
   the plan (`question answered`), the plan was confirmed, and the same run
   cloned the fixture project and ran `exec` in the sandbox (5 sandbox
   calls); the answer followed 17 s after the reply. Report
-  `native-live/9ec9ff56-…`; the channel's tools and coding mode were
+  `native-live/9ec9ff56-2c6a-48e3-9f13-75256f4110a7/report.json` in the test instance's artifacts; the channel's tools and coding mode were
   restored.
 
 ## Rollout
