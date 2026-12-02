@@ -448,14 +448,46 @@ describe("retention's close (A4 with a provider)", () => {
     await provider.acquire(ws(1));
     await provider.suspend(ws(1));
     const lease = await provider.lease(ws(1));
-    expect(await provider.closeForRetention(ws(1))).toBe(false);
+    expect(await provider.closeUnlessBusy(ws(1), 'retention', () => false)).toBe(false);
     expect(h.record(1)?.state).toBe('suspended');
     lease.release();
-    expect(await provider.closeForRetention(ws(1))).toBe(true);
+    expect(await provider.closeUnlessBusy(ws(1), 'retention', () => false)).toBe(true);
     expect(h.record(1)?.state).toBe('closed');
     expect(h.kube.claims.has(claimOf(1))).toBe(false);
     expect(h.kube.pods.has(podOf(1))).toBe(false);
     // No record (nothing ever existed): nothing to close.
-    expect(await provider.closeForRetention(ws(2))).toBe(true);
+    expect(await provider.closeUnlessBusy(ws(2), 'retention', () => false)).toBe(true);
+  });
+});
+
+describe("the task-completion sweep's close", () => {
+  it('lists the hot and suspended sandboxes, never a closed one', async () => {
+    const provider = h.provider();
+    await provider.acquire(ws(1));
+    await provider.acquire(ws(2));
+    await provider.suspend(ws(2));
+    await provider.acquire(ws(3));
+    await provider.close(ws(3));
+    expect(provider.openWorkspaces().sort()).toEqual([ws(1), ws(2)].sort());
+  });
+
+  it('closes a hot sandbox with the reason; a run registered without a lease keeps it', async () => {
+    const provider = h.provider();
+    await provider.acquire(ws(1));
+    // Checked again under the lock: the run took no sandbox step yet.
+    expect(await provider.closeUnlessBusy(ws(1), 'task-complete', () => true)).toBe(false);
+    expect(h.record(1)?.state).toBe('hot');
+    expect(h.kube.pods.has(podOf(1))).toBe(true);
+    const lease = await provider.lease(ws(1));
+    expect(await provider.closeUnlessBusy(ws(1), 'task-complete', () => false)).toBe(false);
+    lease.release();
+    expect(await provider.closeUnlessBusy(ws(1), 'task-complete', () => false)).toBe(true);
+    expect(h.record(1)?.state).toBe('closed');
+    expect(h.kube.pods.has(podOf(1))).toBe(false);
+    expect(h.kube.claims.has(claimOf(1))).toBe(false);
+    expect(h.logs).toContain(
+      `info sandbox close workspace=${ws(1).slice(0, 16)} reason=task-complete`,
+    );
+    expect(provider.openWorkspaces()).toEqual([]);
   });
 });

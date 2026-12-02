@@ -225,7 +225,7 @@ const peer = http.createServer(async (req, res) => {
             gitlab: {
               ready: true,
               host: 'gitlab.synthetic.invalid',
-              contractVersion: discoveryState.malformed ? 0 : 6,
+              contractVersion: discoveryState.malformed ? 0 : 7,
             },
           },
         ],
@@ -511,12 +511,14 @@ let exploreStoreBroken = false;
 const exploreCoding = {
   mode: 'explore' as const,
   version: 'explore-1',
+  publish: false,
   async prepare({ authorize }: { authorize(): Promise<void> }) {
     await authorize();
     return {
       storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
       gitlabHost: '127.0.0.1',
       gitlabToken: 'synthetic-git-token',
+      gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text: string) => text,
       log: { info() {}, warn() {}, error() {} },
       gitlab: async (validated: { kind: string }) =>
@@ -1479,7 +1481,7 @@ try {
           .filter((t: any) => t.schemaname === 'native_agents')
           .map((t: any) => t.tablename)
           .sort(),
-        ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
+        ['actions', 'deliveries', 'publications', 'requests', 'schema_migrations', 'tasks'],
       );
       return { tables: tables.length, credentialsRetained: false };
     });

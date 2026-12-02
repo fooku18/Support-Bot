@@ -24,7 +24,8 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(owner) ON native_agents.tasks TO native_answer;
     GRANT INSERT,UPDATE(input_receipts) ON native_agents.requests TO native_answer;
     GRANT INSERT ON native_agents.actions TO native_answer;
-    GRANT INSERT,UPDATE(outcome,slack_ts) ON native_agents.deliveries TO native_answer;`;
+    GRANT INSERT,UPDATE(outcome,slack_ts) ON native_agents.deliveries TO native_answer;
+    GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;`;
 
 async function requireMaintenanceIdentity(pool: Pool) {
   const identity = (await pool.query('SELECT current_user, current_database() AS db')).rows[0];
@@ -101,6 +102,14 @@ export async function checkNativeStorage(pool: Pool) {
     throw new Error('native storage identity, grants or seal refused');
   const pending = await pendingNativeMigrations(pool);
   if (pending.length) throw new Error(`native store lacks migrations ${pending.join(', ')}`);
+  const grants = (
+    await pool.query(`SELECT
+        has_table_privilege(current_user,'native_agents.publications','INSERT') AS insert,
+        has_column_privilege(current_user,'native_agents.publications','outcome','UPDATE') AS outcome,
+        has_column_privilege(current_user,'native_agents.publications','evidence','UPDATE') AS evidence`)
+  ).rows[0];
+  if (!grants.insert || !grants.outcome || !grants.evidence)
+    throw new Error('native publication receipts unavailable');
   const storage = nativeStore(pool);
   const workflows = await storage.getStore('workflows');
   if (!workflows) throw new Error('native framework storage unavailable');

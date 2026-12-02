@@ -16,6 +16,7 @@ import { SENTINEL_CONTAINER } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
 import { runSandboxReset } from '../../../src/bootstrap/sandbox-reset.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
+import type { SandboxProvider } from '../../../src/infrastructure/sandbox/provider.js';
 import { StaticSandboxProvider } from '../../../src/infrastructure/sandbox/static-provider.js';
 
 const WS1 = 'a'.repeat(64);
@@ -211,9 +212,14 @@ describe('static provider lifecycle', () => {
     await expect(unreachable.suspend(WS1)).rejects.toThrow();
   });
 
-  it('retention never closes the shared sandbox', async () => {
+  it('neither retention nor the task-completion sweep closes the shared sandbox', async () => {
     const f = await fixture();
-    expect(await f.provider.closeForRetention()).toBe(true);
+    await f.provider.acquire(WS1);
+    // No workspace holds a sandbox of its own, so the sweep checks none.
+    const provider: SandboxProvider = f.provider;
+    expect(provider.openWorkspaces()).toEqual([]);
+    expect(await provider.closeUnlessBusy(WS1, 'retention', () => false)).toBe(true);
+    expect(await provider.closeUnlessBusy(WS1, 'task-complete', () => false)).toBe(true);
     expect(f.containers()).toEqual({ [SENTINEL_CONTAINER]: true, app: true });
     expect(Object.keys((await f.client.workspace()).checkouts)).toEqual(['group__app']);
   });

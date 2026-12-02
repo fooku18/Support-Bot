@@ -4,12 +4,14 @@
  * Trusted code only: the credential-owning runtime builds the exact REST
  * request from the validated operation. Model input never contributes hosts,
  * methods, headers or endpoints beyond the validated resource/query
- * arguments, which are URL-encoded literals. Request bodies are JSON objects
- * built here.
+ * arguments, which are URL-encoded literals. Request bodies are built here:
+ * a JSON object for the merge request writes, a multipart form with one
+ * `file` part for `upload_project_file`.
  *
  * Backend: HTTPS requests under `/api/v4` of the instance host. No GraphQL,
  * no pagination-URL following (subsequent pages rebuild from validated
- * operation/page parameters).
+ * operation/page parameters). A read follows at most three same-origin
+ * `/api/v4` redirects; a write follows none.
  *
  * Every endpoint answers JSON except the job trace (`get_job_trace`), which
  * is plain text. Its request carries `responseKind: 'text'` and a `retain`
@@ -17,7 +19,12 @@
  * `MAX_TRACE_BYTES` / `MAX_TRACE_RAW_BYTES`).
  */
 
-import type { GitlabTransportOperationName, ValidatedGitlabArgs } from './gitlab-operations.js';
+import {
+  isGitlabWriteOperation,
+  type GitlabTransportOperationName,
+  type ValidatedGitlabArgs,
+} from './gitlab-operations.js';
+import { currentBotSection, replaceBotSection, taskMarkerOf } from './mr-bot-section.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -41,10 +48,24 @@ export interface GitlabTextMeta {
   cut: boolean;
 }
 
+/** A write's body: JSON, or one file as the multipart `file` part. */
+type GitlabRequestBody =
+  | { kind: 'json'; value: Record<string, unknown> }
+  | {
+      kind: 'file';
+      name: string;
+      contentType: 'image/png' | 'video/mp4';
+      bytes: Buffer<ArrayBuffer>;
+    };
+
 export interface GitlabRequest {
   operation: GitlabTransportOperationName;
+  /** GET for every read; POST or PUT for a write. */
+  method: 'GET' | 'POST' | 'PUT';
   /** API path relative to /api/v4 (encoded literals only). */
   endpoint: string;
+  /** A write's body (null for reads). */
+  body: GitlabRequestBody | null;
   /** Human-readable resource identity for journals (no content). */
   resourceIdentity: string;
   /** Body format: JSON for every endpoint except the job trace. */
@@ -99,15 +120,31 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  * Builds the fixed REST request for one validated operation. The project is
  * a URL-encoded path segment (`group%2Fname` or a numeric ID); every other
  * model value is URL-encoded or placed in the JSON body.
+ *
+ * An `update_merge_request` needs the merge request as the runtime read it
+ * (`readMergeRequestForUpdate`):
+ * the section replaces the agent's part of the description, the rest is sent
+ * back as read, and the title is set only while it is still the expected one.
  */
-export function buildGitlabRequest(validated: ValidatedGitlabArgs): GitlabRequest {
+export function buildGitlabRequest(
+  validated: ValidatedGitlabArgs,
+  current?: MergeRequestForUpdate,
+): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
+    method: 'GET',
     endpoint,
+    body: null,
     resourceIdentity,
     responseKind: 'json',
     retain: null,
   });
+  const write = (
+    method: 'POST' | 'PUT',
+    endpoint: string,
+    body: GitlabRequestBody,
+    resourceIdentity: string,
+  ): GitlabRequest => ({ ...get(endpoint, resourceIdentity), method, body });
   if (validated.kind === 'get_current_user') return get('user', 'current user');
   if (validated.kind === 'list_projects') {
     return get(
@@ -271,6 +308,60 @@ export function buildGitlabRequest(validated: ValidatedGitlabArgs): GitlabReques
         `${base}/deployments${query({ environment: validated.environment, updated_after: validated.updated_after, updated_before: validated.updated_before, order_by: 'updated_at', sort: 'desc', page: validated.page, per_page: validated.per_page })}`,
         `deployments${at}`,
       );
+    case 'create_merge_request':
+      return write(
+        'POST',
+        `${base}/merge_requests`,
+        {
+          kind: 'json',
+          value: {
+            source_branch: validated.source_branch,
+            target_branch: validated.target_branch,
+            title: validated.title,
+            remove_source_branch: false,
+            ...(validated.description !== undefined ? { description: validated.description } : {}),
+          },
+        },
+        `new merge_request ${validated.source_branch.slice(0, 80)} -> ${validated.target_branch.slice(0, 80)}${at}`,
+      );
+    case 'update_merge_request': {
+      // Every update is built on the runtime's read of the merge request.
+      if (current === undefined)
+        throw new Error('update_merge_request: the merge request was not read');
+      const description = replaceBotSection(current.description, validated.bot_section);
+      if (description === null)
+        throw new Error("update_merge_request: the description's section markers are ambiguous");
+      const title =
+        validated.title !== undefined && current.title === validated.expected_title
+          ? validated.title
+          : undefined;
+      return write(
+        'PUT',
+        `${base}/merge_requests/${validated.merge_request_iid}`,
+        {
+          kind: 'json',
+          value: {
+            ...(title !== undefined ? { title } : {}),
+            description,
+            // GitLab refuses (409) a title or description changed since the read.
+            ...(current.lockVersion !== null ? { lock_version: current.lockVersion } : {}),
+          },
+        },
+        `merge_request !${validated.merge_request_iid}${at}`,
+      );
+    }
+    case 'upload_project_file':
+      return write(
+        'POST',
+        `${base}/uploads`,
+        {
+          kind: 'file',
+          name: validated.file_name,
+          contentType: validated.file_name.endsWith('.png') ? 'image/png' : 'video/mp4',
+          bytes: Buffer.from(validated.content_base64, 'base64'),
+        },
+        `upload ${validated.file_name}${at}`,
+      );
     default:
       throw new Error('unsupported GitLab operation mapping');
   }
@@ -299,6 +390,97 @@ export interface GitlabHttpResult {
   error?: string;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
+}
+
+/** Bound of the merge request read before an update: GitLab caps a description at 1,048,576 characters. */
+const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
+
+/** The task merge request as the runtime read it before an update, whole and unredacted. */
+export interface MergeRequestForUpdate {
+  description: string;
+  title: string;
+  /**
+   * GitLab's version of the title and description (GitLab 19.7 and later);
+   * the PUT sends it, so a later edit answers 409. Null from an earlier
+   * GitLab, whose read has none: the update then goes without the check.
+   */
+  lockVersion: number | null;
+}
+
+type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
+
+/**
+ * Reads the merge request an update names, in the credential-owning runtime:
+ * never cut, never redacted, no redirect followed. For the agent's section,
+ * the read must still be the open task merge request: the numeric project,
+ * the task branch of the section's marker, the expected target branch, the
+ * marker in its description, and one unambiguous pair of section markers.
+ * Anything else refuses the update before it is sent.
+ */
+export async function readMergeRequestForUpdate(
+  validated: MergeRequestUpdate,
+  host: string,
+  token: string,
+  options: { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch },
+): Promise<MergeRequestForUpdate | { refused: string }> {
+  const unreadable = { refused: 'its description could not be read whole' };
+  const read = await sendGitlabRequest(
+    buildGitlabRequest({
+      kind: 'get_merge_request',
+      project: validated.project,
+      merge_request_iid: validated.merge_request_iid,
+    }),
+    host,
+    token,
+    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
+  );
+  if (read.status !== 'completed' || read.truncated) return unreadable;
+  let mr: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(read.output);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
+    mr = parsed as Record<string, unknown>;
+  } catch {
+    return unreadable;
+  }
+  const description = mr.description === null ? '' : mr.description;
+  if (typeof description !== 'string' || typeof mr.title !== 'string') return unreadable;
+  if (
+    mr.iid !== validated.merge_request_iid ||
+    (/^[0-9]+$/.test(validated.project) && mr.project_id !== Number(validated.project))
+  )
+    return { refused: 'GitLab answered another merge request' };
+  // A fork's merge request into the project shows another repository's changes.
+  if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
+    return { refused: 'the merge request comes from another project' };
+  // GitLab 19.7 and later answer the version the PUT then sends. An earlier
+  // GitLab answers none and has no check: the update goes without it, right
+  // after this read (docs/gitlab.md names the remaining window).
+  // Only an absent field means such a GitLab; any value present must be a version.
+  const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
+  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return unreadable;
+  const section = validated.bot_section;
+  const task = taskMarkerOf(section);
+  if (task === null) return { refused: 'the section names no task' };
+  if (mr.state !== 'opened')
+    return {
+      refused: `the merge request is ${typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'not open'}`,
+    };
+  if (mr.target_branch !== validated.expected_target_branch)
+    return { refused: 'the merge request was retargeted' };
+  // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
+  if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
+    return { refused: "the merge request is not the section's task merge request" };
+  if (replaceBotSection(description, section) === null)
+    return {
+      refused: "its description holds the agent's section markers more than once or out of order",
+    };
+  // The task MR's own section ends with this task's marker. A marker quoted
+  // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
+  const current = currentBotSection(description);
+  if (current === null || taskMarkerOf(current)?.marker !== task.marker)
+    return { refused: "its description no longer carries the task's section" };
+  return { description, title: mr.title, lockVersion: lockVersion as number | null };
 }
 
 /**
@@ -374,10 +556,22 @@ function boundedCollector(limit: number): {
   };
 }
 
+/** The fetch body of a write: JSON text, or a form with the one `file` part. */
+function requestBody(body: GitlabRequestBody): { body: string | FormData; contentType?: string } {
+  if (body.kind === 'json')
+    return { body: JSON.stringify(body.value), contentType: 'application/json' };
+  const form = new FormData();
+  form.append('file', new Blob([body.bytes], { type: body.contentType }), body.name);
+  // fetch sets the multipart content type with its boundary.
+  return { body: form };
+}
+
 /**
  * The only way a request reaches GitLab: HTTPS under `/api/v4` of the
- * instance host, the token attached here and nowhere else, the body capped.
- * Only a read follows a redirect, and only within that host's API. No retries.
+ * instance host, the token attached here (only as `PRIVATE-TOKEN`) and
+ * nowhere else, the body capped. Only a read follows a redirect, and only
+ * within that host's API; a redirect answering a write is a failure. No
+ * retries.
  */
 export async function sendGitlabRequest(
   request: GitlabRequest,
@@ -388,6 +582,8 @@ export async function sendGitlabRequest(
     maxOutputBytes: number;
     signal?: AbortSignal;
     fetchImpl?: GitlabFetch;
+    /** False: a redirect is a failure even for a read. */
+    followRedirects?: boolean;
   },
 ): Promise<GitlabHttpResult> {
   let url = gitlabUrl(host, request.endpoint);
@@ -401,17 +597,21 @@ export async function sendGitlabRequest(
     truncated: false,
     error,
   });
+  const payload = request.body === null ? null : requestBody(request.body);
   let response: Response;
   for (let redirects = 0; ; redirects += 1) {
     try {
       signal.throwIfAborted();
       response = await doFetch(url, {
+        method: request.method,
         redirect: 'manual',
         signal,
         headers: {
           accept: request.responseKind === 'text' ? 'text/plain' : 'application/json',
           'private-token': token,
+          ...(payload?.contentType !== undefined ? { 'content-type': payload.contentType } : {}),
         },
+        ...(payload !== null ? { body: payload.body } : {}),
       });
     } catch {
       return failed(null, 'GitLab could not be reached');
@@ -419,7 +619,12 @@ export async function sendGitlabRequest(
     if (![301, 302, 303, 307, 308].includes(response.status)) break;
     const next = redirectTarget(response, url);
     await response.body?.cancel().catch(() => {});
-    if (next === null || redirects === MAX_REDIRECTS)
+    if (
+      request.method !== 'GET' ||
+      options.followRedirects === false ||
+      next === null ||
+      redirects === MAX_REDIRECTS
+    )
       return failed(response.status, 'GitLab answered with a redirect that is not followed');
     url = next;
   }
@@ -546,6 +751,8 @@ export type GitlabErrorCategory =
   | 'forbidden'
   | 'not_found'
   | 'conflict'
+  /** A merge request update over a version GitLab no longer has (409); nothing was written. */
+  | 'stale'
   | 'unsupported'
   | 'authentication'
   | 'rate_limit'
@@ -571,6 +778,13 @@ export interface GitlabNormalizedResult {
    * Never part of the model text, Slack or the feedback trace.
    */
   detail?: string;
+  /**
+   * A failed write that may have reached GitLab: no answer (unreachable,
+   * timed out), a 5xx, or a 2xx answer that was cut off or malformed. Never
+   * resend it blindly; read the state back first. A failed write without
+   * it got a definite 3xx or 4xx refusal and changed nothing.
+   */
+  uncertain?: true;
 }
 
 /** Bound of a failed request's excerpt. */
@@ -624,12 +838,26 @@ function truncateCollection(items: unknown[]): { items: unknown[]; truncated: bo
   return { items: items.slice(0, MAX_COLLECTION_ITEMS), truncated: true };
 }
 
+type GitlabAnswer = Parameters<typeof normalizeAnswer>[0];
+
 /**
  * Normalizes one answer to a stable envelope with explicit truncation
  * markers. A 2xx answer with malformed or cut-off JSON is a failed result
- * (invalid_response), never an empty success.
+ * (invalid_response), never an empty success. A failed write is marked
+ * `uncertain` unless GitLab refused it with a 3xx or 4xx answer.
  */
-export function normalizeGitlabOutput(args: {
+export function normalizeGitlabOutput(args: GitlabAnswer): GitlabNormalizedResult {
+  const result = normalizeAnswer(args);
+  if (result.ok || !isGitlabWriteOperation(args.operation)) return result;
+  const refused =
+    args.status === 'failed' &&
+    args.httpStatus !== null &&
+    args.httpStatus >= 300 &&
+    args.httpStatus < 500;
+  return refused ? result : { ...result, uncertain: true };
+}
+
+function normalizeAnswer(args: {
   operation: GitlabTransportOperationName;
   project: string;
   status: 'completed' | 'failed' | 'timed_out';
@@ -680,7 +908,7 @@ export function normalizeGitlabOutput(args: {
       ...base,
       ok: false,
       data: null,
-      ...classifyHttpFailure(args.httpStatus, args.output),
+      ...classifyHttpFailure(args.httpStatus, args.output, args.operation),
       ...(detail === undefined ? {} : { detail }),
     };
   }
@@ -924,6 +1152,7 @@ export async function hintProjectPaths(
 function classifyHttpFailure(
   httpStatus: number | null,
   output: string,
+  operation: string,
 ): { errorCategory: GitlabErrorCategory; error: string } {
   if (httpStatus === null)
     return { errorCategory: 'upstream', error: 'GitLab could not be reached' };
@@ -940,6 +1169,12 @@ function classifyHttpFailure(
       error: /"message"\s*:\s*"404 Project Not Found"/.test(output)
         ? PROJECT_NOT_FOUND
         : 'GitLab resource was not found (or is not visible to this token)',
+    };
+  // An update carries the lock_version it read: 409 means a person saved since.
+  if (httpStatus === 409 && operation === 'update_merge_request')
+    return {
+      errorCategory: 'stale',
+      error: 'GitLab refused the update: the merge request changed since it was read',
     };
   const rejected = httpStatus === 400 || httpStatus === 422;
   if (httpStatus === 409 || (rejected && /already exists/i.test(output)))
@@ -973,6 +1208,12 @@ function normalizeOperationPayload(
   scope?: string,
 ): { data: unknown; truncated: boolean; warnings: string[] } {
   const warnings: string[] = [];
+  // A write answers with the one object it created or changed.
+  if (
+    isGitlabWriteOperation(operation) &&
+    (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+  )
+    throw new Error('unexpected GitLab response shape');
   if (Array.isArray(parsed)) {
     const { items, truncated } = truncateCollection(parsed);
     const data = items.map((entry) => boundEntry(operation, entry, scope));
@@ -1025,9 +1266,12 @@ const MR_FIELDS = [
   'project_id',
   'title',
   'description',
+  'description_truncated',
   'state',
   'source_branch',
   'target_branch',
+  'source_project_id',
+  'target_project_id',
   'sha',
   'web_url',
   'created_at',
@@ -1128,7 +1372,11 @@ function boundEntry(
     }
     case 'list_merge_requests':
     case 'get_merge_request':
+    case 'create_merge_request':
+    case 'update_merge_request':
       return pick(bounded, MR_FIELDS);
+    case 'upload_project_file':
+      return normalizeUpload(bounded);
     case 'get_merge_request_diffs':
       return pick(bounded, [
         'old_path',
@@ -1217,6 +1465,36 @@ function boundEntry(
     default:
       return bounded;
   }
+}
+
+/** GitLab's project upload path: `/uploads/<secret>/<file name>`. */
+const UPLOAD_URL = /^\/uploads\/[0-9a-f]{10,64}\/[A-Za-z0-9._-]{1,255}$/;
+/** An image or link to that path, as GitLab renders it for a description. */
+const UPLOAD_MARKDOWN = /^!?\[[^[\]\n]{0,255}\]\(([^()\s]+)\)$/;
+/** An absolute path on the instance (`/-/project/<id>/uploads/...` or `/<group>/<name>/uploads/...`). */
+const UPLOAD_FULL_PATH = /^(?:\/[A-Za-z0-9_.-]+)+$/;
+
+/**
+ * The upload's `markdown`, `url` and `full_path`, each in the shape GitLab
+ * answers: the Markdown links exactly the URL, and the full path ends in it.
+ * The publish step embeds the Markdown in a description, so anything else
+ * is an invalid response.
+ */
+function normalizeUpload(entry: Record<string, unknown>): Record<string, unknown> {
+  const { markdown, url, full_path: fullPath } = entry;
+  if (typeof url !== 'string' || !UPLOAD_URL.test(url))
+    throw new Error('GitLab answered the upload without a valid url');
+  if (typeof markdown !== 'string' || UPLOAD_MARKDOWN.exec(markdown)?.[1] !== url)
+    throw new Error('GitLab answered the upload without Markdown for its url');
+  if (
+    typeof fullPath !== 'string' ||
+    fullPath.length > 1024 ||
+    !UPLOAD_FULL_PATH.test(fullPath) ||
+    !fullPath.endsWith(url) ||
+    fullPath.split('/').some((segment) => segment === '.' || segment === '..')
+  )
+    throw new Error('GitLab answered the upload without a valid full_path');
+  return { markdown, url, full_path: fullPath };
 }
 
 function normalizeDeployment(entry: Record<string, unknown>): Record<string, unknown> {

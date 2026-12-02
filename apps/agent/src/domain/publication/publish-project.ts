@@ -1,0 +1,777 @@
+/**
+ * Publication of one checkout: the verified tree of its mirror becomes a
+ * commit on the task branch (`support-agent/<ws16>`), pushed with `git`
+ * (`ls-remote` + `--force-with-lease`), and one task merge request per
+ * (workspace, project) is found or created through the typed GitLab
+ * operations in the tool runtime and updated on follow-ups.
+ *
+ * Durability (GitLab and the agent share no transaction): the intent
+ * (`publication/<slug>.json`) is persisted before remote writes. A retry
+ * after a lost push reuses the same commit; a lost MR acknowledgment finds
+ * the task MR by source branch plus the `[task:<workspaceId>]` marker
+ * before creating one. A merged, closed, or retargeted task MR stops
+ * publication with an explicit state. A failure that may have changed
+ * GitLab (a push or a write without a definite answer) is `uncertain`: its
+ * receipt is never replayed (`publication-record.ts`).
+ *
+ * Restored from 79f4c4a (publish-project.ts). Adaptations:
+ * - What is published is the checkout's mirror (`domain/sandbox/mirror.ts`),
+ *   captured under the mirror's lock (`mirrorLock`) so no sync changes a
+ *   byte between the verification check and the copy; the copy's digest
+ *   must equal the verified digest.
+ * - Media (PNG, MP4) the sandbox's screenshot and video tools kept are
+ *   fetched and checked before any remote write, uploaded with
+ *   `upload_project_file` to the task MR's project only after the receipt is
+ *   written, and their Markdown goes into the bot section.
+ * - The model's description lives in the bot section, so follow-ups update
+ *   it, and a follow-up updates the title while it is still the agent's.
+ *   The update sends only the section: the tool runtime puts it into the
+ *   description it reads whole and unredacted, so a person's text around it
+ *   is never cut or rewritten.
+ * - Once GitLab acknowledged a merge request write, an answer that doesn't
+ *   match or a final branch check that fails is uncertain, never replayed.
+ * - No completed-publication shortcut and no per-checkout publication
+ *   record: an unchanged tree reuses the task branch's head (no push), and
+ *   the intent journal is the workspace's publication record.
+ * - The staging repository lives in the workspace
+ *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type { StageLogger } from '../../infrastructure/logger.js';
+import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
+import {
+  GitlabOperationError,
+  validateGitlabOperation,
+  type ValidatedGitlabArgs,
+} from '../../integrations/gitlab/gitlab-operations.js';
+import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import { BOT_END, BOT_START, neutralizeMarkers } from '../../integrations/gitlab/mr-bot-section.js';
+import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { buildCandidateManifestAsync } from './candidate-manifest.js';
+import { candidateScopeForProject, captureCandidate, dropCandidates } from './candidate-store.js';
+import {
+  activeVerifications,
+  CheckoutError,
+  verificationReadiness,
+  type CheckoutManager,
+  type CheckoutRecord,
+  type TrustedGitlab,
+} from './checkouts.js';
+import { identityFromProject, validateTargetBranch } from './gitlab-policy.js';
+import { resolveWithin } from './guard.js';
+import type { PublishRecord } from './publication-record.js';
+import {
+  buildStagingCommit,
+  lsRemoteHead,
+  pushTaskBranch,
+  readIntent,
+  snapshotTreeHash,
+  writeIntent,
+  PublisherError,
+  type CommitIdentity,
+  type PublicationAssignment,
+  type PublicationIntent,
+} from './publisher.js';
+
+/** Most media files one publication attaches. */
+export const MAX_PUBLISH_MEDIA = 4;
+/** Longest model description of a task MR (its bot section must stay readable whole). */
+export const MAX_PUBLISH_DESCRIPTION = 8000;
+/** Longest model title (the MR title adds the `support-agent: ` prefix). */
+export const MAX_PUBLISH_TITLE = 240;
+
+/** One media file fetched from the sandbox for the task MR. */
+export interface MediaFile {
+  name: string;
+  content: Buffer;
+}
+
+/**
+ * A trusted GitLab call that was refused before it was sent (the tool
+ * runtime's `not_run`): it changed nothing, so it is never uncertain.
+ */
+export class GitlabNotSentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GitlabNotSentError';
+  }
+}
+
+export interface PublishProjectOptions {
+  paths: WorkspacePaths;
+  storageDir: string;
+  workspaceId: string;
+  gitlabHost: string;
+  gitlabToken: string;
+  gitlab: TrustedGitlab;
+  /** The run's GitLab assignment, recorded in the intent for the task-completion sweep. */
+  assignment: PublicationAssignment;
+  /** The workspace's checkout records (the mirror's). */
+  checkouts: CheckoutManager;
+  run: { runId: string; runSeq: number };
+  /** Redacts deployment secrets from model-written text before it reaches GitLab. */
+  redact(text: string): string;
+  log: StageLogger;
+  signal?: AbortSignal;
+  authorize?(): Promise<void>;
+  /** Runs `work` while no sync can change a mirror of this workspace. */
+  mirrorLock<T>(work: () => Promise<T>): Promise<T>;
+  /** The media to attach, fetched after the tree is captured and before any remote write. */
+  fetchMedia?(): Promise<MediaFile[]>;
+  /** Persists the run's `uncertain` receipt; called before the first remote effect. */
+  beforeRemote?(): Promise<void>;
+  /** Deterministic tests only (loopback GITLAB_HOST): local push transport. */
+  transportUrl?: (canonicalPath: string) => string;
+}
+
+interface MrData {
+  iid: number;
+  project_id: number;
+  web_url: string;
+  source_branch: string;
+  target_branch: string;
+  /** Both the checkout's project: a fork's MR shows another repository's changes. */
+  source_project_id: number;
+  target_project_id: number;
+  state: string;
+  title: string;
+  description: string;
+  /**
+   * GitLab's read cut the description (12,000 characters): a marker beyond
+   * the cut isn't visible here. The tool runtime checks it on the whole
+   * description before an update.
+   */
+  truncated: boolean;
+}
+
+function asMr(data: unknown): MrData {
+  const record = (data ?? {}) as Record<string, unknown>;
+  if (
+    !Number.isSafeInteger(record.iid) ||
+    Number(record.iid) <= 0 ||
+    !Number.isSafeInteger(record.project_id) ||
+    Number(record.project_id) <= 0 ||
+    typeof record.web_url !== 'string' ||
+    typeof record.source_branch !== 'string' ||
+    typeof record.target_branch !== 'string' ||
+    !Number.isSafeInteger(record.source_project_id) ||
+    !Number.isSafeInteger(record.target_project_id) ||
+    typeof record.state !== 'string'
+  ) {
+    throw new PublisherError('GitLab returned an unreadable merge request', true);
+  }
+  return {
+    iid: record.iid as number,
+    project_id: record.project_id as number,
+    web_url: record.web_url,
+    source_branch: record.source_branch,
+    target_branch: record.target_branch,
+    source_project_id: record.source_project_id as number,
+    target_project_id: record.target_project_id as number,
+    state: record.state,
+    title: typeof record.title === 'string' ? record.title : '',
+    description: typeof record.description === 'string' ? record.description : '',
+    truncated: record.description_truncated === true,
+  };
+}
+
+async function read(
+  gitlab: TrustedGitlab,
+  operation: string,
+  args: Record<string, unknown>,
+): Promise<GitlabNormalizedResult> {
+  return gitlab(validateGitlabOperation(operation, args));
+}
+
+/**
+ * A GitLab write: a failed answer without a definite refusal, or no answer
+ * at all, is uncertain (it may have reached GitLab; never resent).
+ */
+async function write(
+  gitlab: TrustedGitlab,
+  validated: ValidatedGitlabArgs,
+  what: string,
+): Promise<GitlabNormalizedResult> {
+  let result: GitlabNormalizedResult;
+  try {
+    result = await gitlab(validated);
+  } catch (err) {
+    if (err instanceof GitlabNotSentError)
+      throw new PublisherError(`${what} refused: ${err.message.slice(0, 300)}`, true);
+    throw new PublisherError(
+      `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,
+      false,
+      null,
+      true,
+    );
+  }
+  if (!result.ok && result.uncertain === true)
+    throw new PublisherError(
+      `${what} outcome uncertain: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'no definite answer'}`,
+      false,
+      result.detail ?? null,
+      true,
+    );
+  return result;
+}
+
+function requireOk(result: GitlabNormalizedResult, what: string): GitlabNormalizedResult {
+  if (!result.ok) {
+    const terminal = ['authentication', 'forbidden', 'invalid_input'].includes(
+      result.errorCategory ?? '',
+    );
+    // GitLab's excerpt rides along as detail: runner log only, never the
+    // model-visible message.
+    throw new PublisherError(
+      `${what} failed: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
+      terminal,
+      result.detail ?? null,
+    );
+  }
+  return result;
+}
+
+const EMAIL = /^[^\s@<>]+@[^\s@<>]+$/;
+
+/**
+ * The GitLab token's own user authors and commits the publication: GitLab
+ * push rules ("commit author is a GitLab user") decline any other address.
+ * No usable e-mail stops publication instead of inventing one.
+ */
+async function resolveCommitIdentity(gitlab: TrustedGitlab): Promise<CommitIdentity> {
+  const result = requireOk(await read(gitlab, 'get_current_user', {}), 'GitLab token user lookup');
+  const user = (result.data ?? {}) as Record<string, unknown>;
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+  const email = [user.email, user.commit_email, user.public_email]
+    .map(text)
+    .find((value) => EMAIL.test(value));
+  if (email === undefined)
+    throw new PublisherError(
+      `the GitLab token's user${text(user.username) ? ` @${text(user.username)}` : ''} has no usable e-mail address (GitLab returned no email, commit_email or public_email), so the commit cannot be authored as a GitLab user; the operator must give that user an e-mail address or use a token whose user has one`,
+      true,
+    );
+  const name = (text(user.name) || text(user.username) || email).replace(/[<>\r\n]/g, '');
+  return { name: name.slice(0, 200), email };
+}
+
+/** The open task MR must still be ours: same branches, open, carrying the marker. */
+function validateTaskMr(
+  mr: MrData,
+  options: PublishProjectOptions,
+  record: CheckoutRecord,
+  targetBranch: string,
+  marker: string,
+  expectedIid: number | null = null,
+): MrData {
+  if (
+    mr.project_id !== record.projectId ||
+    mr.source_project_id !== record.projectId ||
+    mr.target_project_id !== record.projectId ||
+    (expectedIid !== null && mr.iid !== expectedIid) ||
+    mr.web_url !==
+      `https://${options.gitlabHost.trim().toLowerCase()}/${record.project}/-/merge_requests/${mr.iid}` ||
+    mr.state !== 'opened' ||
+    mr.source_branch !== record.taskBranch ||
+    mr.target_branch !== targetBranch ||
+    (!mr.description.includes(marker) && !mr.truncated)
+  ) {
+    const state =
+      mr.state === 'merged'
+        ? 'merged'
+        : mr.state === 'closed'
+          ? 'closed'
+          : 'retargeted or replaced';
+    throw new PublisherError(
+      `the task MR !${mr.iid} was ${state}; publication stopped (a person decides how to go on: a new thread starts a new task MR)`,
+      true,
+    );
+  }
+  return mr;
+}
+
+async function findTaskMr(
+  options: PublishProjectOptions,
+  record: CheckoutRecord,
+  targetBranch: string,
+  marker: string,
+  savedIid: number | null,
+): Promise<MrData | null> {
+  if (savedIid !== null) {
+    const found = await read(options.gitlab, 'get_merge_request', {
+      project: String(record.projectId),
+      merge_request_iid: savedIid,
+    });
+    if (!found.ok && found.errorCategory === 'not_found')
+      throw new PublisherError(
+        `the task MR !${savedIid} was deleted; publication stopped (a person decides how to go on)`,
+        true,
+      );
+    return validateTaskMr(
+      asMr(requireOk(found, 'task MR lookup').data),
+      options,
+      record,
+      targetBranch,
+      marker,
+      savedIid,
+    );
+  }
+  const listed = requireOk(
+    await read(options.gitlab, 'list_merge_requests', {
+      project: String(record.projectId),
+      state: 'all',
+      source_branch: record.taskBranch,
+      per_page: 100,
+    }),
+    'task MR lookup',
+  );
+  const items = (Array.isArray(listed.data) ? listed.data : []).map((entry) => asMr(entry));
+  // A description GitLab's read cut may carry the marker beyond the cut; the
+  // tool runtime checks it on the whole description before any update.
+  const ours = items.filter((mr) => mr.description.includes(marker) || mr.truncated);
+  if (ours.length > 1)
+    throw new PublisherError('ambiguous task MR lookup; operator decision required', true);
+  if (ours.length === 0) return null;
+  return validateTaskMr(ours[0] as MrData, options, record, targetBranch, marker);
+}
+
+/**
+ * Reads the answer of a write GitLab acknowledged. The write changed GitLab,
+ * so an answer that can't be read or doesn't match is uncertain: never replayed.
+ */
+function acknowledged<T>(what: string, interpret: () => T): T {
+  try {
+    return interpret();
+  } catch (err) {
+    throw new PublisherError(
+      `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'unreadable answer'}`,
+      false,
+      null,
+      true,
+    );
+  }
+}
+
+/**
+ * The upload's Markdown, if GitLab placed it in the task MR's project. An
+ * upload GitLab accepted but placed elsewhere changed GitLab in a way nobody
+ * asked for: the outcome is uncertain (an operator looks; never replayed).
+ */
+function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord): string {
+  const data = (result.data ?? {}) as { markdown?: unknown; full_path?: unknown };
+  const fullPath = typeof data.full_path === 'string' ? data.full_path : '';
+  const ours = [`/-/project/${record.projectId}/uploads/`, `/${record.project}/uploads/`];
+  if (typeof data.markdown !== 'string' || !ours.some((prefix) => fullPath.startsWith(prefix)))
+    throw new PublisherError(
+      'GitLab placed a media upload outside the task MR project; it was not attached',
+      false,
+      null,
+      true,
+    );
+  return data.markdown;
+}
+
+/**
+ * The media to attach, each checked as `upload_project_file` will be (a PNG
+ * or MP4 by its magic bytes, the size bound) for the task MR's project.
+ */
+async function preparedMedia(
+  options: PublishProjectOptions,
+  record: CheckoutRecord,
+): Promise<Array<ValidatedGitlabArgs & { kind: 'upload_project_file' }>> {
+  if (options.fetchMedia === undefined) return [];
+  const files = await options.fetchMedia();
+  return files.map((file) => {
+    try {
+      return validateGitlabOperation('upload_project_file', {
+        project: String(record.projectId),
+        file_name: file.name,
+        content_base64: file.content.toString('base64'),
+      }) as ValidatedGitlabArgs & { kind: 'upload_project_file' };
+    } catch (err) {
+      if (!(err instanceof GitlabOperationError)) throw err;
+      throw new CheckoutError(
+        `publication refused: the media file ${file.name.slice(0, 100)} can't be attached (${err.message.replace(/^upload_project_file: /, '')})`,
+      );
+    }
+  });
+}
+
+/**
+ * Publishes the verified tree of one checkout's mirror. Throws CheckoutError
+ * for a refusal before any remote write (unverified or stale tree, bad
+ * target, unusable media), PublisherError for remote failures (the intent
+ * keeps the state; `uncertain` when GitLab may have changed). The candidate
+ * copy is a full copy of the tree in the workspace: a completed, refused or
+ * terminally stopped publication drops it; a retryable failure keeps it for
+ * the retry of the same tree, and the next publication drops it if the tree
+ * changed meanwhile.
+ */
+export async function publishCheckout(
+  options: PublishProjectOptions,
+  args: { project?: unknown; title: string; description?: string },
+): Promise<PublishRecord> {
+  const record = options.checkouts.resolve(args.project);
+  const scope = candidateScopeForProject(record.projectId);
+  let retry = false;
+  try {
+    return await publishVerifiedTree(options, record, args);
+  } catch (err) {
+    retry = err instanceof PublisherError && !err.terminal && !err.uncertain;
+    throw err;
+  } finally {
+    if (!retry)
+      await dropCandidates(options.paths.root, scope).catch((err: unknown) =>
+        options.log.warn(
+          `publication candidate cleanup failed: ${err instanceof Error ? err.message.slice(0, 200) : 'unknown error'}`,
+        ),
+      );
+  }
+}
+
+async function publishVerifiedTree(
+  options: PublishProjectOptions,
+  record: CheckoutRecord,
+  args: { title: string; description?: string },
+): Promise<PublishRecord> {
+  const dir = path.join(options.paths.checkouts, record.slug);
+  const scope = candidateScopeForProject(record.projectId);
+  // Under the mirror's lock: the digest verified is the digest copied.
+  const captured = await options.mirrorLock(async () => {
+    const current = options.checkouts.resolve(record.projectId);
+    const { manifest, digest } = await buildCandidateManifestAsync(dir, SANDBOX_TREE_POLICY);
+    const readiness = verificationReadiness(current, digest);
+    if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
+    await dropCandidates(options.paths.root, scope, digest);
+    try {
+      return {
+        digest,
+        record: current,
+        ...(await captureCandidate(
+          options.paths.root,
+          dir,
+          manifest,
+          SANDBOX_TREE_POLICY,
+          digest,
+          scope,
+        )),
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOSPC')
+        throw new CheckoutError(
+          `publication refused: the coding store is full (the published tree needs ${manifest.files.reduce((total, file) => total + file.size, 0)} bytes for its copy)`,
+        );
+      throw err;
+    }
+  });
+  const { digest, manifest: retained, directory } = captured;
+  const verified = captured.record;
+  // The task branch is built on the branch the checkout was cloned from, so
+  // that branch is the only sound merge-request target (clone with `ref` to
+  // target another existing branch).
+  const targetBranch = validateTargetBranch(verified.baseBranch);
+  const identity = identityFromProject(
+    options.gitlabHost,
+    { id: verified.projectId, path_with_namespace: verified.project },
+    targetBranch,
+    options.transportUrl,
+  );
+  const media = await preparedMedia(options, verified);
+  const marker = `[task:${options.workspaceId}]`;
+  const prior = readIntent(options.storageDir, options.workspaceId, verified.slug);
+  if (
+    prior !== null &&
+    (prior.projectId !== identity.projectId ||
+      prior.host !== identity.host ||
+      prior.transportUrl !== identity.transportUrl ||
+      prior.taskBranch !== verified.taskBranch)
+  )
+    throw new PublisherError('retained publication destination changed', true);
+  const testedTreeHash = snapshotTreeHash(retained.files);
+  const existing = await findTaskMr(options, verified, targetBranch, marker, prior?.mrIid ?? null);
+  const expectedRemoteHead =
+    prior?.taskBranch === verified.taskBranch ? (prior.expectedRemoteHead ?? null) : null;
+  const intent: PublicationIntent = {
+    version: 1,
+    assignment: options.assignment,
+    projectId: identity.projectId,
+    canonicalPath: identity.canonicalPath,
+    host: identity.host,
+    taskBranch: verified.taskBranch,
+    targetBranch,
+    transportUrl: identity.transportUrl,
+    expectedRemoteHead,
+    testedTreeHash,
+    commit: prior?.testedTreeHash === testedTreeHash ? (prior.commit ?? null) : null,
+    tree: prior?.testedTreeHash === testedTreeHash ? (prior.tree ?? null) : null,
+    operationId: `task-${options.workspaceId}-${verified.slug}-run-${options.run.runSeq}`,
+    runId: options.run.runId,
+    runSeq: options.run.runSeq,
+    state: 'publication_pending',
+    mrIid: prior?.mrIid ?? null,
+    mrUrl: prior?.mrUrl ?? null,
+    mrTitle: prior?.mrTitle ?? null,
+    lastError: null,
+    updatedAtMs: Date.now(),
+  };
+  const persist = (patch: Partial<PublicationIntent>): void => {
+    Object.assign(intent, patch);
+    writeIntent(options.storageDir, options.workspaceId, verified.slug, intent);
+  };
+  persist({});
+  const stagingParent = path.join(options.paths.root, 'publication', 'staging', verified.slug);
+  const stagingDir = path.join(stagingParent, `run-${options.run.runSeq}`);
+  for (const entry of fs.existsSync(stagingParent) ? fs.readdirSync(stagingParent) : [])
+    if (entry !== path.basename(stagingDir))
+      fs.rmSync(path.join(stagingParent, entry), { recursive: true, force: true });
+  try {
+    const summary = options.redact(args.title).trim();
+    const firstLine = summary.split('\n')[0]?.slice(0, 120) || 'task update';
+    const title = `support-agent: ${firstLine}`.slice(0, 255);
+    let commit: string;
+    let tree: string;
+    if (fs.existsSync(path.join(stagingDir, '.git')) && intent.commit !== null) {
+      commit = intent.commit;
+      tree = intent.tree ?? '';
+      options.log.info(`reusing staged commit ${commit.slice(0, 12)} for ${verified.project}`);
+    } else {
+      await fs.promises.rm(stagingDir, { recursive: true, force: true });
+      const author = await resolveCommitIdentity(options.gitlab);
+      // Before the first publication, a task branch already there is a lost push's.
+      const remoteHead =
+        expectedRemoteHead === null
+          ? await lsRemoteHead(identity.transportUrl, verified.taskBranch, options.gitlabToken)
+          : null;
+      const built = await buildStagingCommit({
+        identity,
+        token: options.gitlabToken,
+        stagingDir,
+        snapshot: {
+          manifest: retained,
+          // Regular files only (links come from the manifest), never through a link.
+          read: (relative) => {
+            let fd: number;
+            try {
+              fd = fs.openSync(
+                resolveWithin(directory, relative),
+                fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+              );
+            } catch {
+              throw new PublisherError(
+                'candidate file could not be read; publication stopped',
+                true,
+              );
+            }
+            return fs.createReadStream('', { fd });
+          },
+        },
+        message: `${title}\n\n${marker} run-${options.run.runSeq} tree:${testedTreeHash}`,
+        taskBranch: verified.taskBranch,
+        author,
+        parentCommit: expectedRemoteHead,
+        baseCommit: verified.baseCommit,
+        // The clone's own `.git` (the mirror never touches it) holds the base at its HEAD.
+        baseRepository: dir,
+        remoteHead,
+        signal: options.signal,
+      });
+      commit = built.commit;
+      tree = built.tree;
+      if (built.reused)
+        options.log.info(
+          `task branch already holds the verified tree at ${commit.slice(0, 12)} for ${verified.project}; continuing with the merge request`,
+        );
+    }
+    persist({ commit, tree });
+    await options.authorize?.();
+    await options.beforeRemote?.();
+    // A confirmed identical head needs no second push.
+    const pushed =
+      expectedRemoteHead === commit
+        ? { remoteHead: commit }
+        : await pushTaskBranch({
+            identity,
+            token: options.gitlabToken,
+            stagingDir,
+            taskBranch: verified.taskBranch,
+            expectedRemoteHead,
+            signal: options.signal,
+          });
+    persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
+    const attached: string[] = [];
+    for (const upload of media) {
+      await options.authorize?.();
+      const uploaded = requireOk(
+        await write(options.gitlab, upload, `upload of ${upload.file_name}`),
+        `upload of ${upload.file_name}`,
+      );
+      attached.push(uploadedMarkdown(uploaded, verified));
+    }
+    const description = options.redact(args.description ?? '').trim();
+    const botSection = [
+      BOT_START,
+      // Model and upload text can't open or close the section.
+      ...(description
+        ? [neutralizeMarkers(description.slice(0, MAX_PUBLISH_DESCRIPTION)), '']
+        : []),
+      ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
+      `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
+      neutralizeMarkers(
+        `Verification: ${activeVerifications(verified)
+          .map((entry) => `\`${entry.command.replace(/`/g, "'").slice(0, 120)}\` ${entry.status}`)
+          .join(', ')}`,
+      ),
+      // The task line is the section's last line before BOT_END (taskMarkerOf).
+      marker,
+      BOT_END,
+    ].join('\n');
+    await options.authorize?.();
+    const checked = await findTaskMr(
+      options,
+      verified,
+      targetBranch,
+      marker,
+      existing?.iid ?? intent.mrIid,
+    );
+    let mr!: MrData;
+    // GitLab acknowledged a merge request write: from then on every failure is uncertain.
+    let wrote = false;
+    let createdMr = false;
+    // The MR to update: the one found, or one that appeared while creating.
+    let target: MrData | null = checked;
+    if (target === null) {
+      persist({ state: 'mr_outcome_uncertain' });
+      const created = await write(
+        options.gitlab,
+        validateGitlabOperation('create_merge_request', {
+          project: String(verified.projectId),
+          source_branch: verified.taskBranch,
+          target_branch: targetBranch,
+          title,
+          description: botSection,
+        }),
+        'task MR creation',
+      );
+      if (!created.ok && created.errorCategory === 'conflict') {
+        // An open MR on the task branch appeared since the lookup. It is
+        // updated like a found one: the tool runtime checks its whole
+        // description for the task marker, and the update writes this run's
+        // section, before anything is confirmed.
+        target = await findTaskMr(options, verified, targetBranch, marker, null);
+        if (target === null)
+          throw new PublisherError(
+            'an open MR for the task branch exists without the task marker; operator decision required',
+            true,
+          );
+      } else {
+        const ok = requireOk(created, 'task MR creation');
+        wrote = true;
+        createdMr = true;
+        mr = acknowledged('task MR creation', () =>
+          validateTaskMr(asMr(ok.data), options, verified, targetBranch, marker),
+        );
+      }
+    }
+    if (target !== null) {
+      const iid = target.iid;
+      const update = () =>
+        write(
+          options.gitlab,
+          validateGitlabOperation('update_merge_request', {
+            project: String(verified.projectId),
+            merge_request_iid: iid,
+            bot_section: botSection,
+            // The runtime checks this against the MR it reads right before the write.
+            expected_target_branch: targetBranch,
+            // A title a person changed stays theirs: the runtime sets it only
+            // while it is still the agent's last one.
+            ...(intent.mrTitle !== null ? { title, expected_title: intent.mrTitle } : {}),
+          }),
+          'task MR update',
+        );
+      let answer = await update();
+      // GitLab refused the write (409, `stale`): a person saved the title
+      // or description after the runtime's read. Nothing was written; the
+      // runtime reads again and writes once more.
+      if (!answer.ok && answer.errorCategory === 'stale') {
+        await options.authorize?.();
+        answer = await update();
+      }
+      const updated = requireOk(answer, 'task MR update');
+      wrote = true;
+      mr = acknowledged('task MR update', () =>
+        validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, iid),
+      );
+    }
+    try {
+      // The task MR is known before the final check: a failure from here on
+      // leaves its identity in the intent (and an uncertain receipt).
+      persist({
+        mrIid: mr.iid,
+        mrUrl: mr.web_url,
+        mrTitle: createdMr || mr.title === title ? title : intent.mrTitle,
+      });
+      let finalHead: string | null;
+      try {
+        finalHead = await lsRemoteHead(
+          identity.transportUrl,
+          verified.taskBranch,
+          options.gitlabToken,
+        );
+      } catch (err) {
+        throw new PublisherError(
+          `task branch check after the MR write outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,
+          false,
+          null,
+          true,
+        );
+      }
+      if (finalHead !== commit)
+        throw new PublisherError(
+          'remote task branch changed externally after the MR write; explicit recovery required',
+          false,
+          null,
+          true,
+        );
+      persist({ state: 'completed', lastError: null });
+    } catch (err) {
+      // A journal write (a full disk, say) fails after GitLab took the write.
+      if (!wrote || (err instanceof PublisherError && err.uncertain)) throw err;
+      throw new PublisherError(
+        `publication after the MR write outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'failed'}`,
+        false,
+        null,
+        true,
+      );
+    }
+    options.log.info(
+      `publication confirmed project=${verified.project} branch=${verified.taskBranch} commit=${commit.slice(0, 12)} mr=${mr.iid} media=${attached.length} tree=${digest.slice(0, 12)}`,
+    );
+    return {
+      state: 'completed',
+      project: verified.project,
+      commit,
+      tree,
+      branch: verified.taskBranch,
+      targetBranch,
+      projectId: verified.projectId,
+      mrIid: mr.iid,
+      mrUrl: mr.web_url,
+      media: media.map((upload) => upload.file_name),
+      lastError: null,
+    };
+  } catch (err) {
+    if (err instanceof PublisherError && err.detail !== null)
+      options.log.warn(
+        `publication failure project=${verified.project} branch=${verified.taskBranch}: ${err.message} | detail: ${err.detail.replace(/\s*\n\s*/g, ' | ').slice(0, 2000)}`,
+      );
+    const message = err instanceof Error ? err.message.slice(0, 500) : 'publication failed';
+    try {
+      persist({ state: 'failed', lastError: message });
+    } catch {
+      // The visible failure below is authoritative.
+    }
+    throw err;
+  }
+}

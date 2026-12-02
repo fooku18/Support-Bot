@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 in review)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 ready to merge, #122)
 
 ## Summary
 
@@ -436,9 +436,66 @@ The tools, all bound to the task's sandbox:
 
 ### Publication (B3)
 
-Enabled only with `CODING_PUBLISH=on`. With `off`, there's no `publish`
-tool, no GitLab write is registered, and the store needs no publication
-grants. Restored from `79f4c4a` and adapted:
+Enabled only with `CODING_PUBLISH=on` (and `CODING_MODE=sandbox`). With
+`off`, there's no `publish` tool and sandbox mode is B2 byte for byte (the
+policy pin is unchanged); with `on`, `publish` is always registered and the
+instructions gain a publication section (pinned as `sandbox-publish-1`).
+Restored from `79f4c4a` and adapted:
+
+- **What is published:** the checkout's mirror, which is authoritative. A
+  hot sandbox's changes are synced into it first; otherwise the tree is
+  published without acquiring a sandbox. Every active verification must have
+  passed at the mirror's current tree digest. The candidate is captured
+  from the mirror under its lock (`SANDBOX_TREE_POLICY`, keyed
+  `project-<id>`) and re-checked against the verified digest.
+- **First commit:** built on the clone's base commit, fetched from the
+  clone's own `.git`, so a target branch that moved since the clone doesn't
+  block it.
+- **Media:** names from `screenshot`/`record_video`, fetched through the
+  daemon before any remote effect (this resumes a suspended sandbox: the
+  files live in its `.media`), checked like `upload_project_file` and
+  uploaded to the task merge request's project only. An upload GitLab places
+  elsewhere is uncertain. Media uploaded before a failed merge request write
+  stay on GitLab unattached.
+- **Task completion (decision 73):** with `CODING_PUBLISH=on`, the
+  sandbox's periodic pass checks hot and suspended sandboxes whose workspace
+  has publication intents. Each intent records the channel's GitLab
+  assignment. The sweep reads each task merge request with
+  `get_merge_request` through the CLI runtime, for the recorded instance
+  only, and fetches no secret. It reads each workspace at most once per 10
+  minutes, and at most 3 workspaces per pass. Only `merged` or `closed`
+  counts as done; anything else, a read error or a changed assignment keeps
+  the sandbox. When all are done, the provider's `closeUnlessBusy`
+  (try-lock, no registered run, reason `task-complete`) closes it, as
+  retention does. A done result is cached for the interval. A merge request
+  reopened within it can therefore still lead to a close: the next step
+  then starts again from the mirror. Phase C adds "no CI watch is active" at
+  the marked hook.
+- **Description:** the model's text (redacted, at most 8,000 characters) in
+  the bot section; follow-ups replace only that section and keep a title a
+  person changed. The agent sends only the section; the tool runtime reads
+  the description whole and unredacted and replaces the section in it, so
+  a person's text is never cut or rewritten (B3-R1-01, B3-R1-02). The read
+  follows no redirect and must still be the open task merge request (project,
+  IID, branches, marker, one pair of section markers), and the title is
+  set only while it is still the agent's (B3-R2-02 to B3-R2-04). The write
+  carries the read's `lock_version`, so GitLab refuses it (409) when a
+  person saved in between; the publisher has the runtime read and write
+  once more (B3-R2-03, B3-R3-01). GitLab before 19.7 (the deployment's
+  19.6.2) has no `lock_version` field and ignores one; there the update is
+  sent without it, right after the runtime's read, and a description saved
+  after GitLab read it for the runtime and before it applies the update is
+  replaced (Premium keeps it in the description history). A present field
+  that isn't a number refuses the update (B3-R5-01). B3's chosen support
+  floor is GitLab 19.6, the behaviour the T3 fake emulates (B3-R5-02). The read must also show the checkout's
+  project as source and target (no fork, B3-R3-03), and the task marker on
+  the section's last line (B3-R3-04). A merge request that appears during
+  creation goes through the same checked update before anything is
+  confirmed (B3-R3-02). Every update carries the section, so the runtime
+  always reads and checks first; a title goes only with the title it
+  replaces (B3-R4-01). Only an update's 409 (`stale`) is retried
+  (B3-R4-02). The live read-back checks the section's footer marker and both
+  project IDs (B3-R4-03); a CRLF footer counts (B3-R4-04).
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.
@@ -451,19 +508,31 @@ grants. Restored from `79f4c4a` and adapted:
     write.
   - A retry after a lost push reuses the same commit.
   - An uncertain outcome is reported and never replayed.
-  - Receipts go to `native_agents.publications`.
-- **GitLab writes:** only `create_merge_request` and `update_merge_request`
-  (title and description) come back, sent over the current REST transport.
-  A write follows no redirect. Notes, issues, pipelines and job retries stay
-  removed. The read catalog never offers the writes.
-- **Store:**
-  - The seal stays `coding-application@2`, and there are no new tables.
-  - `native_agents.publications` returns to fresh provisioning, exactly as
-    it was before #51.
-  - The `upgrade` entrypoint creates it if missing (`IF NOT EXISTS`) and
-    grants it. Stores provisioned before #51 still have the empty table.
-  - The runtime check requires the publication grants only when
-    `CODING_PUBLISH=on`.
+  - Receipts go to `native_agents.publications`: `uncertain` before the
+    first remote effect, then `confirmed` (an answer line) or, after a
+    definite failure, `failed` (no answer line). A run upserts its receipt
+    per project. Any uncertain receipt of the thread refuses later
+    publication (`publication_uncertain_do_not_replay`).
+- **GitLab writes (contract v7):** `create_merge_request`,
+  `update_merge_request` (the title and the agent's section of the
+  description, which the tool runtime puts into the description it reads
+  whole and unredacted) and `upload_project_file`
+  (a PNG or MP4 by its magic bytes, at most 32 MiB), sent over the current
+  REST transport on the agent's trusted path only. The CLI runtime refuses
+  them unless its own `CODING_PUBLISH` is `on`. A write follows no redirect
+  and is never resent; a failed write is `uncertain` unless GitLab answered
+  300–499. Notes, issues, pipelines and job retries stay removed. The read
+  catalog never offers the writes.
+- **Store (migration `0003-publications`):**
+  - The seal stays `coding-application@2`.
+  - `native_agents.publications` comes back as native migration
+    `0003-publications`, with the shape it had before #51. A store
+    provisioned before #51 still has the empty table: the migration adopts it
+    when its shape matches, recreates it when it is empty and differs, and
+    refuses otherwise. There is no `IF NOT EXISTS` and no new output line.
+  - The application grants are applied after each migration run, and the
+    runtime check requires them unconditionally, like every other table's.
+    An image waits until every migration it knows has run.
   - `native_agents.exports` isn't restored.
 
 ### Phase C: babysit
@@ -1091,9 +1160,9 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       uid 1000 in the sandbox). An `up` outside sandbox mode removes the
       sandbox's stopped containers, so a stack without the overlay (an older
       checkout's) adopts the project again.
-- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
+- [x] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
       run on the images of `f905e9c` passed `coding-sandbox`; the final head
-      is still to run.
+      `23cfd9c` ran them too (see Verification).
 - [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
@@ -1102,15 +1171,41 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
 PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
-- [ ] Restore publication from `79f4c4a`: the publisher, the publish
-      project, the candidate manifest and store, the publication record,
-      and the intents.
-- [ ] `create_merge_request` and `update_merge_request` over REST, in the
-      agent and the tool runtime, with the GitLab contract version bumped.
-- [ ] The `publications` table in provisioning and upgrade, and the
-      conditional runtime check.
-- [ ] The live runner's coding mode; T3 `sandbox` publication; T5
+- [x] Restore publication from `79f4c4a`: the publisher, the publish
+      project, the candidate store, the publication record and the intents
+      (the intent journal is the publication record); the `publish` tool.
+- [x] The task-completion sweep: close a workspace's sandbox once all its
+      task merge requests are merged or closed and no run is active.
+- [x] `create_merge_request`, `update_merge_request` and
+      `upload_project_file` over REST, in the agent and the tool runtime,
+      behind the CLI runtime's own `CODING_PUBLISH`; GitLab contract v7.
+- [x] The `publications` table as native migration `0003-publications`,
+      its grants and the runtime check; T3 store suites cover it.
+- [x] The live runner's `publish` coding mode with publication fixtures
+      and a read-only GitLab read-back (from `2e37359`, without exports);
+      `tests/live/scenarios/coding-publish.json`; the test stack's
+      `--coding-mode publish`.
+- [x] T3 `sandbox` publication cases against the fake GitLab (push, the
+      same MR twice, a retry reusing the commit, uncertain never replayed,
+      merged, closed and retargeted MRs stop, an upload, the credential in
+      headers only).
+- [x] Fixture files for the live-test project
+      (`tests/live/fixtures/gitlab-project/`): a Compose file on the
+      sandbox's offline sentinel image and a lint job for merge request
+      pipelines (reused by C).
+- [x] Push the fixture files to the live-test project (commit `474e485a`
+      on its default branch: `compose.yaml`, `ci/lint.yml` and the
+      `.gitlab-ci.yml` changes the fixture README describes, with
+      `[skip ci]`; checked by read-back); T3 `sandbox` run; T5
       `coding-publish`.
+- [x] Each `coding-publish` run leaves its task branch, merge request and
+      screenshot in the live-test project as evidence; tests never close
+      them, so they accumulate until the operator cleans up
+      (`docs/live-test-setup.md`).
+- [x] The live runner's question step waits for the question: a status
+      line can come before it while the run is already suspended, and the
+      step failed on that line (`expected_question_fact_missing` in the
+      first `coding-publish` run). It now fails after four such polls.
 
 PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
 
@@ -1204,6 +1299,51 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     `web-fetch` fail as on `main`.
 - **PR B2, review:** seven rounds (Astra; rounds 5–7 deltas approved by
   Jakob and the orchestrator); round 7 approved `23cfd9c`.
+- **PR B3, deterministic (head `f52b3c8`, synced with `main` at `87a4827`):**
+  T0–T2 pass. T3 with images built from the merge `3fa6983` (tag
+  `b3-3fa6983`; `f52b3c8` changes only an agent test, and the images copy
+  no tests): `sandbox` 27 records (8 publication cases against the fake
+  GitLab, one as GitLab 19.6), `tools` 18, `application` 83, `backup` 18
+  (migrations `0001` to `0003-publications`), `settings` 2, `telemetry` 8.
+  Earlier, at `969ba03`, the first `sandbox` run
+  failed `two-apps-on-one-default-port-moved-by-their-env-reach-the-intended-backend`
+  once: `process_logs` did not yet show the backend's `listening` line
+  although its port was open and it had served a request. The rerun
+  passed. The check is B2 code; the log line can lag behind the port
+  (open item). T3 `tools` first failed `datadog-read-through-egress`: an
+  oversized upload refused by the publish-off CLI runtime reset the
+  keep-alive connection the next request reused. Fixed in `512464e` (the
+  runtime stops reading and closes the connection after its answer) with a
+  test that fails on the old code.
+- **PR B3, live (Compose test instance, images `b3-3fa6983`):**
+  - T4 stub suite: all scenarios pass except `cancel`
+    (`expected_answer_fact_missing`, report `e20007d7`), which fails the
+    same way on `main` (`87a4827`, report `b4543920`).
+  - T5 `coding-sandbox` passes (report `878caadc`).
+  - T5 `coding-publish` passes (report `cd1b4fcf`), with the final update
+    contract: the plan question, a `Confirm plan` reply, a change, a
+    screenshot and `publish` open one task merge request in the live-test
+    project; the follow-up run updates the same merge request through the
+    runtime's checked read; the read-back confirms branch, commit, files,
+    media, the section's footer marker and both project IDs.
+  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, report
+    `9aaacde6`) and fails the same way on `main` (`87a4827`, report
+    `bd437958`).
+  - Afterwards the test instance rests on the `main-87a4827b6402` images,
+    gateway mode, coding off. Its native store keeps `0003-publications`.
+  - The earlier B3 head (`969ba03`) passed the same scenarios with the same
+    two shared failures (`main` `e2b7aef`).
+- **PR B3, branch images (publish workflow, `workflow_dispatch`, run
+  46969555122 at `f52b3c8`):** `ghcr.io/fooku18/support-bot@sha256:b6aca388ce800b02c59d41aec1f12c15ca1773bd9ae88a4b629bd7047c8a4721`
+  and `ghcr.io/fooku18/support-bot-sandbox@sha256:c3f56b7ee865a18943ba4eb6e12af12e73f97487fc26977b88d3e5ae4ae93a90`;
+  the sandbox image contract passes 26/26 under runc and 26/26 under runsc
+  (gVisor). No pre-merge staging check (Rollout).
+- **PR B3, review:** six rounds (Astra; rounds 5 and 6 approved by the
+  orchestrator). Findings: round 1 five major and two minor, round 2 four
+  major and one minor, round 3 three major and one minor, round 4 one
+  major and three minor, round 5 two minor, all fixed. Round 6 approved
+  `da9e4fd` with one nit (docs, fixed in `34fe892`). The deployment's
+  GitLab 19.6.2 has no `lock_version`; B3 supports it from `f4ed0f1`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1228,11 +1368,11 @@ through T5 and after merge, by switching them on in a test channel.
 
 ## Open items
 
-- [ ] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
+- [x] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
       load (`-ss <loadMs>`); on a slow machine the recording's own
       timeline can be shorter and the cut empty (`video-failed`). Take the
       last `seconds` of the recording (`-sseof`) instead.
-- [ ] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
+- [x] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
       shared "another team owns the topic: routing is the reply" sentence,
       so a confirmed plan for another team's repository isn't contradicted.
 - [x] **`main`, after B2 merges (separate PR #116):** the Slack adapter
@@ -1242,21 +1382,26 @@ through T5 and after merge, by switching them on in a test channel.
       each status line, and the adapter checks them before every post of a
       run's line, inside the run's serialized status step, so the cleanup at
       the run's end waits for a check still in flight.
-- [ ] **Deployment:** check whether the store already has
-      `native_agents.publications`. If not, run `upgrade` before B3 is
-      enabled.
-- [ ] **T5:** the test instance needs the sandbox container. Docker inside
-      it needs the capabilities above on the test host.
+- [ ] **Deployment:** run `upgrade` before the B3 images serve, and check
+      that `schema_migrations` lists `0003-publications`.
+- [x] **T5:** the test instance needs the sandbox container. Docker inside
+      it needs the capabilities above on the test host (in place since B2;
+      `coding-sandbox` and `coding-publish` pass).
+- [ ] **T3 `sandbox` flake (seen in B3):** the `two-apps…` check reads
+      `process_logs` once after `wait_for_port`; the backend's `listening`
+      line can lag. Poll the logs for a few seconds, or move the check to a
+      later step.
 - [ ] **Later:** check which Node versions the target repos require.
-- [ ] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
+- [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations
       (`native-migrations.ts`, umzug). B3-3 (`publications` through the
       `upgrade` role with `CREATE TABLE IF NOT EXISTS`, the unchanged seal,
       the exact `publications: ensured` line), the handover's section 8
       "Publication store (B3)" row and the deployment's evidence before D5
       assumed the old path and must be re-planned as a migration. B1 does
-      not touch the database.
-- [ ] **B2 (minor follow-ups from the B1 review):** the upload rollback
+      not touch the database. Re-planned in handover revision 32: B3-3 is
+      the migration `0003-publications`.
+- [x] **B2 (minor follow-ups from the B1 review):** the upload rollback
       also checks `.git`'s device and inode; the Docker CLI runner flushes
       its UTF-8 decoders at the end; the `.tmp` mode test restores the
       directory's write permission in a `finally`.

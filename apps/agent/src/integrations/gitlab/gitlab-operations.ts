@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v6).
+ * Typed GitLab operations over the REST API (contract v7).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -17,10 +17,21 @@
  * Names are the agent's GitLab tool names. They are
  * inspired by GitLab's MCP catalog but this contract is application-owned.
  *
- * Reads only: no GitLab write is part of this contract.
+ * The model gets the reads only. Three writes serve the agent's trusted
+ * publication path and are never model tools: `create_merge_request`,
+ * `update_merge_request` (the title while it is still the agent's, and the
+ * agent's section of the description, which the runtime replaces in the
+ * description it reads, after checking that the merge request is still the
+ * open task merge request) and
+ * `upload_project_file` (a PNG or MP4 for the merge request description).
+ * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
+ * Merging, closing, branch or tag deletion, notes, issues, pipelines, CI
+ * variables and project settings are not part of this contract.
  */
 
-export const GITLAB_CONTRACT_VERSION = 6;
+import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
+
+export const GITLAB_CONTRACT_VERSION = 7;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -54,11 +65,23 @@ export const GITLAB_READ_OPERATIONS = [
  */
 export const GITLAB_CONTROLLER_OPERATIONS = ['get_current_user'] as const;
 
+/**
+ * Trusted-only writes: the agent's publication path calls them through the
+ * tool runtime. They are never model tools and never in the read catalog.
+ */
+export const GITLAB_WRITE_OPERATIONS = [
+  'create_merge_request',
+  'update_merge_request',
+  'upload_project_file',
+] as const;
+
 export type GitlabReadOperationName = (typeof GITLAB_READ_OPERATIONS)[number];
 export type GitlabOperationName = GitlabReadOperationName;
 export type GitlabControllerOperationName = (typeof GITLAB_CONTROLLER_OPERATIONS)[number];
-/** Every operation the tool runtime serves: the model's plus the controller's. */
-export type GitlabTransportOperationName = GitlabOperationName | GitlabControllerOperationName;
+export type GitlabWriteOperationName = (typeof GITLAB_WRITE_OPERATIONS)[number];
+/** Every operation the tool runtime serves: the model's, the controller's and the writes. */
+export type GitlabTransportOperationName =
+  GitlabOperationName | GitlabControllerOperationName | GitlabWriteOperationName;
 
 /** Model-callable operations only (MCP tools, guard, broker admission). */
 export function isGitlabOperationName(value: unknown): value is GitlabOperationName {
@@ -71,8 +94,16 @@ export function isGitlabTransportOperationName(
 ): value is GitlabTransportOperationName {
   return (
     isGitlabOperationName(value) ||
+    isGitlabWriteOperation(value) ||
     (typeof value === 'string' &&
       (GITLAB_CONTROLLER_OPERATIONS as readonly string[]).includes(value))
+  );
+}
+
+/** The trusted writes: gated by `CODING_PUBLISH`, never resent after a lost connection. */
+export function isGitlabWriteOperation(value: unknown): value is GitlabWriteOperationName {
+  return (
+    typeof value === 'string' && (GITLAB_WRITE_OPERATIONS as readonly string[]).includes(value)
   );
 }
 
@@ -93,6 +124,24 @@ const MAX_LABELS = 20;
 const MAX_LABEL_LENGTH = 100;
 const MAX_MILESTONE_LENGTH = 255;
 const MAX_ENVIRONMENT_LENGTH = 255;
+const MAX_TITLE_LENGTH = 255;
+const MAX_DESCRIPTION_LENGTH = 60_000;
+
+/**
+ * Largest file `upload_project_file` sends: the larger of the sandbox's
+ * screenshot and video bounds (`SANDBOX_MEDIA_MAX_BYTES`,
+ * `SANDBOX_VIDEO_MAX_BYTES`), so every file its media directory keeps fits.
+ * A literal, because the CLI runtime's image holds no sandbox source; a test
+ * keeps it equal.
+ */
+export const GITLAB_UPLOAD_MAX_BYTES = 32 * 1024 ** 2;
+/** The base64 length of the largest upload: the bound of its transport field. */
+export const GITLAB_UPLOAD_MAX_BASE64 = Math.ceil(GITLAB_UPLOAD_MAX_BYTES / 3) * 4;
+/** A plain file name with a lower-case `.png` or `.mp4` extension; no path, no control character. */
+const UPLOAD_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,122}\.(png|mp4)$/;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** Major brands of an MP4 (ISO base media) file; HEIF, AVIF and QuickTime brands are not MP4. */
+const MP4_BRANDS = /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash)$/;
 
 /** GitLab's own username rule (filters take one username each, never a user ID). */
 export const GITLAB_USERNAME_PATTERN = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,254}$/;
@@ -287,6 +336,82 @@ function parsePath(
     throw new GitlabOperationError(`${operation}: ${field} contains unsupported characters`);
   }
   return value;
+}
+
+function parseText(
+  value: unknown,
+  operation: string,
+  field: string,
+  max: number,
+  required: boolean,
+): string | undefined {
+  if (value === undefined) {
+    if (required) throw new GitlabOperationError(`${operation}: ${field} is required`);
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > max) {
+    throw new GitlabOperationError(
+      `${operation}: ${field} must be a non-empty string up to ${max} characters`,
+    );
+  }
+  if (/\0/.test(value)) {
+    throw new GitlabOperationError(`${operation}: ${field} contains unsupported characters`);
+  }
+  return value;
+}
+
+/** The file type its first bytes show: a PNG signature, or an MP4 `ftyp` box at offset 4. */
+function mediaType(bytes: Buffer): 'png' | 'mp4' | null {
+  if (bytes.length >= PNG_SIGNATURE.length && bytes.subarray(0, 8).equals(PNG_SIGNATURE))
+    return 'png';
+  // An `ftyp` box: its size, the type, a major brand and a minor version.
+  if (
+    bytes.length >= 16 &&
+    bytes.toString('latin1', 4, 8) === 'ftyp' &&
+    bytes.readUInt32BE(0) >= 16 &&
+    bytes.readUInt32BE(0) <= bytes.length &&
+    MP4_BRANDS.test(bytes.toString('latin1', 8, 12))
+  )
+    return 'mp4';
+  return null;
+}
+
+/**
+ * The file of an upload: canonical base64 of 1 to `GITLAB_UPLOAD_MAX_BYTES`
+ * bytes whose magic bytes match the name's extension.
+ */
+function parseUploadFile(input: Record<string, unknown>, operation: string): void {
+  const name = input.file_name;
+  if (typeof name !== 'string' || !UPLOAD_FILE_NAME.test(name)) {
+    throw new GitlabOperationError(
+      `${operation}: file_name must be a plain name of up to 127 characters (letters, digits, _ . -) ending in .png or .mp4`,
+    );
+  }
+  const content = input.content_base64;
+  if (typeof content !== 'string')
+    throw new GitlabOperationError(`${operation}: content_base64 must be a base64 string`);
+  if (content.length === 0) throw new GitlabOperationError(`${operation}: the file is empty`);
+  if (content.length > GITLAB_UPLOAD_MAX_BASE64)
+    throw new GitlabOperationError(
+      `${operation}: the file exceeds ${GITLAB_UPLOAD_MAX_BYTES} bytes`,
+    );
+  if (content.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
+    throw new GitlabOperationError(`${operation}: content_base64 is not canonical base64`);
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.toString('base64') !== content)
+    throw new GitlabOperationError(`${operation}: content_base64 is not canonical base64`);
+  if (bytes.length > GITLAB_UPLOAD_MAX_BYTES)
+    throw new GitlabOperationError(
+      `${operation}: the file exceeds ${GITLAB_UPLOAD_MAX_BYTES} bytes`,
+    );
+  const extension = name.slice(name.lastIndexOf('.') + 1);
+  const type = mediaType(bytes);
+  if (type === null)
+    throw new GitlabOperationError(`${operation}: the file is neither a PNG nor an MP4`);
+  if (type !== extension)
+    throw new GitlabOperationError(
+      `${operation}: the file is a ${type.toUpperCase()}, but its name ends in .${extension}`,
+    );
 }
 
 function parseLabels(value: unknown, operation: string): string[] | undefined {
@@ -643,6 +768,34 @@ export type ValidatedGitlabArgs =
       updated_before?: string;
       page: number;
       per_page: number;
+    }
+  | {
+      kind: 'create_merge_request';
+      project: string;
+      source_branch: string;
+      target_branch: string;
+      title: string;
+      description?: string;
+    }
+  | {
+      kind: 'update_merge_request';
+      project: string;
+      merge_request_iid: number;
+      title?: string;
+      /** With `title`: the title is set only while the merge request's title is still this one. */
+      expected_title?: string;
+      /** The agent's section (`mr-bot-section.ts`); the runtime puts it into the current description. */
+      bot_section: string;
+      /** The target branch the open task merge request must still have. */
+      expected_target_branch: string;
+    }
+  | {
+      kind: 'upload_project_file';
+      project: string;
+      /** A plain `*.png` or `*.mp4` name; the type its magic bytes show. */
+      file_name: string;
+      /** The file, canonical base64 (the agent ↔ tool runtime transport is JSON). */
+      content_base64: string;
     };
 
 export const PIPELINE_STATUSES = [
@@ -676,8 +829,9 @@ const MR_STATES = ['opened', 'closed', 'merged', 'all'] as const;
 /**
  * Strictly validates model-supplied arguments for one operation. Rejects
  * unknown keys, invalid enums, and out-of-bound values; never silently
- * discards unsupported parameters. Accepts controller operations too: model
- * paths admit only `isGitlabOperationName` before calling this.
+ * discards unsupported parameters. Accepts controller operations and the
+ * trusted writes too: model paths admit only the read operations
+ * (`GITLAB_READ_OPERATIONS`) before calling this.
  */
 export function validateGitlabOperation(operation: string, args: unknown): ValidatedGitlabArgs {
   if (!isGitlabTransportOperationName(operation)) {
@@ -1024,6 +1178,132 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         project: project(),
         ...definedOnly({ environment: parseEnvironment(input.environment, operation), ...window }),
         ...parsePagination(input, operation, LIST_DEPLOYMENTS_MAX_PER_PAGE),
+      };
+    }
+    case 'create_merge_request': {
+      assertNoUnknownKeys(
+        input,
+        ['project', 'source_branch', 'target_branch', 'title', 'description'],
+        operation,
+      );
+      const sourceBranch = parseRef(
+        input.source_branch,
+        operation,
+        true,
+        'source_branch',
+      ) as string;
+      const targetBranch = parseRef(
+        input.target_branch,
+        operation,
+        true,
+        'target_branch',
+      ) as string;
+      if (sourceBranch === targetBranch) {
+        throw new GitlabOperationError(
+          'create_merge_request: source_branch and target_branch must differ',
+        );
+      }
+      if (targetBranch.startsWith('support-agent/')) {
+        throw new GitlabOperationError(
+          'create_merge_request: support-agent/ branches are never merge targets',
+        );
+      }
+      const description = parseText(
+        input.description,
+        operation,
+        'description',
+        MAX_DESCRIPTION_LENGTH,
+        false,
+      );
+      // The agent's markers appear only as its one section, never inside other text.
+      if (
+        description !== undefined &&
+        (description.includes(BOT_START) || description.includes(BOT_END)) &&
+        !isBotSection(description)
+      )
+        throw new GitlabOperationError(
+          'create_merge_request: a description with the agent markers must be one marked section',
+        );
+      return {
+        kind: 'create_merge_request',
+        project: project(),
+        source_branch: sourceBranch,
+        target_branch: targetBranch,
+        title: parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, true) as string,
+        ...(description !== undefined ? { description } : {}),
+      };
+    }
+    case 'update_merge_request': {
+      assertNoUnknownKeys(
+        input,
+        [
+          'project',
+          'merge_request_iid',
+          'title',
+          'expected_title',
+          'bot_section',
+          'expected_target_branch',
+        ],
+        operation,
+      );
+      const mrProject = project();
+      const iid = requireIid(input, 'merge_request_iid', operation);
+      const title = parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, false);
+      const expectedTitle = parseText(
+        input.expected_title,
+        operation,
+        'expected_title',
+        MAX_TITLE_LENGTH,
+        false,
+      );
+      // A title is set only over the one the agent last set: never blind.
+      if ((expectedTitle === undefined) !== (title === undefined))
+        throw new GitlabOperationError(
+          'update_merge_request: title and expected_title go together',
+        );
+      // Every update carries the section: the runtime checks the merge
+      // request it reads against it (the task, its branches, its project)
+      // before anything is written.
+      const section = parseText(
+        input.bot_section,
+        operation,
+        'bot_section',
+        MAX_DESCRIPTION_LENGTH,
+        true,
+      ) as string;
+      if (!isBotSection(section))
+        throw new GitlabOperationError(
+          'update_merge_request: bot_section must be one marked section of the description',
+        );
+      if (input.expected_target_branch === undefined)
+        throw new GitlabOperationError(
+          'update_merge_request: bot_section and expected_target_branch go together',
+        );
+      const expectedTarget = parseRef(
+        input.expected_target_branch,
+        operation,
+        true,
+        'expected_target_branch',
+      ) as string;
+      return {
+        kind: 'update_merge_request',
+        project: mrProject,
+        merge_request_iid: iid,
+        ...(title !== undefined ? { title } : {}),
+        ...(expectedTitle !== undefined ? { expected_title: expectedTitle } : {}),
+        bot_section: section,
+        expected_target_branch: expectedTarget,
+      };
+    }
+    case 'upload_project_file': {
+      assertNoUnknownKeys(input, ['project', 'file_name', 'content_base64'], operation);
+      const target = project();
+      parseUploadFile(input, operation);
+      return {
+        kind: 'upload_project_file',
+        project: target,
+        file_name: input.file_name as string,
+        content_base64: input.content_base64 as string,
       };
     }
     default:

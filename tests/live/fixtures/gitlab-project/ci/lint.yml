@@ -1,0 +1,27 @@
+# Live-test fixture: a lint job for merge request pipelines only. It fails
+# when a file of the checkout has trailing whitespace, so a task MR can be made
+# to fail and be fixed. Included from the project's .gitlab-ci.yml with
+#   include:
+#     - local: ci/lint.yml
+# The image is the one the project's trace job uses; it has no git, so the
+# files are listed with find (everything but .git: a CI checkout has nothing
+# untracked).
+lint:
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - |
+      set -eu
+      found=$(find . -path ./.git -prune -o -type f -print | sort | while IFS= read -r file; do
+        # Binary and empty files are not linted.
+        grep -Iq . "$file" || continue
+        # /dev/null as a second file makes grep print the file name.
+        grep -nE '[[:blank:]]+$' -- "$file" /dev/null || true
+      done)
+      if [ -n "$found" ]; then
+        echo "Trailing whitespace:"
+        printf '%s\n' "$found"
+        exit 1
+      fi
+      echo "No trailing whitespace."

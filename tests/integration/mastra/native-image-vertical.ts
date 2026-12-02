@@ -105,15 +105,23 @@ if (phase === 'provision') {
     ).rows;
     assert.deepEqual(
       tables.map((table: { tablename: string }) => table.tablename),
-      ['actions', 'deliveries', 'requests', 'schema_migrations', 'tasks'],
+      ['actions', 'deliveries', 'publications', 'requests', 'schema_migrations', 'tasks'],
     );
     await assert.rejects(pool.query('CREATE TABLE framework.forbidden_runtime_ddl(id int)'));
     await pool.query("UPDATE native_agents.deliveries SET outcome='retained' WHERE false");
     await assert.rejects(pool.query('UPDATE native_agents.deliveries SET text=text WHERE false'));
+    await pool.query(
+      'UPDATE native_agents.publications SET outcome=outcome, evidence=evidence WHERE false',
+    );
+    await assert.rejects(
+      pool.query('UPDATE native_agents.publications SET project=project WHERE false'),
+    );
+    await assert.rejects(pool.query('DELETE FROM native_agents.publications WHERE false'));
     return {
       applicationTables: tables.length,
       runtimeDdl: 'refused',
       deliveryWrite: 'receipt-columns-only',
+      publicationWrite: 'receipt-columns-only',
     };
   });
   await pool.end();
@@ -258,7 +266,7 @@ const server = http.createServer(async (req, res) => {
           gitlab: {
             ready: true,
             host: 'gitlab.synthetic.invalid',
-            contractVersion: 6,
+            contractVersion: 7,
           },
         },
       ],

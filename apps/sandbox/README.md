@@ -312,12 +312,17 @@ a name never shows a partial file. The file API refuses `.media`. A video
 opens the URL in headless Chromium with Playwright's `recordVideo` (viewport
 and video size `width` × `height`, default 1280 × 800), waits `seconds`
 (1–30, `SANDBOX_VIDEO_MAX_SECONDS`) after the page loaded, closes the page
-and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -ss
-<load time> -t <seconds> -c:v libx264 -preset veryfast -pix_fmt yuv420p -vf
-scale=trunc(iw/2)*2:trunc(ih/2)*2 -movflags +faststart -an` (an MP4 that
-browsers and GitLab play inline; bounded at 180 s). The recording starts
-with the page, before the navigation: `-ss` cuts the load and `-t` bounds
-the MP4 to `seconds`, however long the page took to load. The result's
+and converts the WebM in `/workspace/.sandbox/staging` with `ffmpeg -sseof
+-<seconds> -i <webm> -t <seconds> -c:v libx264 -preset veryfast -pix_fmt
+yuv420p -vf scale=trunc(iw/2)*2:trunc(ih/2)*2 -movflags +faststart -an` (an
+MP4 that browsers and GitLab play inline; bounded at 180 s). The recording
+starts with the page, before the navigation: `-sseof` keeps its last
+`seconds`, the loaded page, and `-t` bounds the MP4 to `seconds`, however
+long the page took to load. The cut follows the recording's own timeline,
+not the wall clock: on a slow machine the first frame comes late and the
+timeline is shorter than the measured load, which is only logged
+(`video-saved`, `loadMs`). A recording shorter than `seconds` is kept
+whole. The result's
 `durationMs` is the MP4's length as `ffprobe -show_entries format=duration`
 measures it, rounded to whole milliseconds: the encoder may end a frame or two
 before `seconds`, never after. A probe that fails or finds no length fails

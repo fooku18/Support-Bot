@@ -32,7 +32,13 @@ import {
   type PodView,
 } from './decisions.js';
 import { KubeApiError, SANDBOX_ACCESS, type AccessCheck, type KubeClient } from './kube-client.js';
-import type { SandboxHandle, SandboxLease, SandboxLimits, SandboxProvider } from './provider.js';
+import type {
+  SandboxHandle,
+  SandboxLease,
+  SandboxLimits,
+  SandboxProvider,
+  SweepCloseReason,
+} from './provider.js';
 import { SandboxError } from './provider.js';
 import {
   newRecord,
@@ -234,24 +240,40 @@ export class KubernetesPodsProvider implements SandboxProvider {
     };
   }
 
-  async closeForRetention(workspaceId: string): Promise<boolean> {
+  async closeUnlessBusy(
+    workspaceId: string,
+    reason: SweepCloseReason,
+    busy: () => boolean,
+  ): Promise<boolean> {
     const release = this.locks.tryLock(workspaceId);
     if (!release) return false;
     try {
+      if (busy()) return false;
+      // Under the lock: a run or another sweeper may have changed it.
       const record = this.options.records.read(workspaceId);
       if (record === null) return true;
       if (record.owner !== this.options.owner) return false;
       if (record.state === 'closed' && record.intent === null) return true;
+      this.options.log.info(`sandbox close workspace=${workspace16(workspaceId)} reason=${reason}`);
       const closed = await this.closeLocked(record, null);
       return closed.state === 'closed' && closed.intent === null;
     } catch (error) {
       this.options.log.warn(
-        `sandbox retention close failed workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
+        `sandbox close failed workspace=${workspace16(workspaceId)} reason=${reason} error=${(error as Error).message}`,
       );
       return false;
     } finally {
       release();
     }
+  }
+
+  openWorkspaces(): string[] {
+    return this.options.records
+      .list()
+      .records.filter(
+        (r) => r.owner === this.options.owner && (r.state === 'hot' || r.state === 'suspended'),
+      )
+      .map((r) => r.workspaceId);
   }
 
   async suspend(workspaceId: string): Promise<void> {

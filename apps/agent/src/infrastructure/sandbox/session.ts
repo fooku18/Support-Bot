@@ -163,6 +163,15 @@ async function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Runs `work` while no upload, file call or sync of this workspace's
+ * sandbox runs: what the mirror holds can't change meanwhile (publication's
+ * capture).
+ */
+export function withMirrorLock<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+  return serialized(workspaceId, work);
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
@@ -281,6 +290,11 @@ export class SandboxSession {
 
   private records(): CheckoutRecord[] {
     return readCheckouts(this.options.paths);
+  }
+
+  /** Whether this run has the sandbox started (hot): its changes sync to the mirror. */
+  get started(): boolean {
+    return this.client !== null;
   }
 
   /** Whether `slug` is one of this workspace's mirror checkouts. */

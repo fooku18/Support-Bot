@@ -73,6 +73,12 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     expect(nativeInstructions(limits)).not.toContain('propose_plan');
     expect(nativeInstructions(limits, { coding: 'explore' })).not.toContain('propose_plan');
     expect(sandbox).toContain('at most 80 steps and 3600 seconds');
+    // B2-R7-01: the routing rule stays as it is outside sandbox mode.
+    expect(nativeInstructions(limits)).not.toContain('no reason to stop or route');
+    expect(nativeInstructions(limits, { coding: 'explore' })).not.toContain(
+      'no reason to stop or route',
+    );
+    expect(sandbox).toContain('If another team owns it, the route is the reply');
   });
 
   it('keep the shared sections and let the role and reply cover the sandbox work', () => {
@@ -97,6 +103,8 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     'any other answer is feedback: revise the plan and call propose_plan again',
     'Until a plan is confirmed in this thread, every tool that writes or runs anything',
     'A confirmed plan holds for this thread',
+    // B2-R7-01: a confirmed plan qualifies the shared routing rule, only here.
+    'Another team owning a repository in it is then no reason to stop or route; the route is still the reply to a question outside the plan.',
     // Discovery, as in explore; clones stay for the thread.
     'Find the repositories yourself',
     "where the clones stay for the thread's later messages",
@@ -129,5 +137,32 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
     'the bottom line is what you changed and where, with what you verified as its evidence',
   ])('says: %s', (phrase) => {
     expect(sandbox).toContain(phrase);
+  });
+});
+
+describe('sandbox instructions with CODING_PUBLISH=on (handover B3-1)', () => {
+  const limits = { maxSteps: 80, timeoutMs: 3_600_000 };
+  const off = nativeInstructions(limits, { coding: 'sandbox' });
+  const on = nativeInstructions(limits, { coding: 'sandbox', publish: true });
+
+  it('add the publication section in place of the no-merge-request ending; off is unchanged', () => {
+    expect(nativeInstructions(limits, { coding: 'sandbox', publish: false })).toBe(off);
+    expect(off).not.toContain('## Publish');
+    expect(on).toContain('\n\n## Publish\n\n');
+    expect(on).not.toContain('Merge requests are not available yet');
+    // Everything else of the sandbox instructions stays as it is.
+    const [before] = off.split('Screenshots and videos show the running app;');
+    expect(on.startsWith(before!.trimEnd())).toBe(true);
+  });
+
+  it.each([
+    'publish it with publish',
+    "commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls",
+    'pass the names screenshot and record_video returned as media',
+    'publish refuses until every check you ran with verify has passed on exactly the current files: after any edit, run the affected checks again first.',
+    'then never publish again in this thread and tell the user that a person has to check GitLab',
+    'The bottom line names the merge request, what you changed and what you verified.',
+  ])('says: %s', (phrase) => {
+    expect(on).toContain(phrase);
   });
 });

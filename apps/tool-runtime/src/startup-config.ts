@@ -65,17 +65,34 @@ export function cliRuntimePort(env: NodeJS.ProcessEnv = process.env): number {
   return port;
 }
 
+/**
+ * `CODING_PUBLISH`: `off` (the default) or `on`, read like the agent's
+ * switch of the same name (blank is unset); anything else is refused.
+ */
+function codingPublish(env: NodeJS.ProcessEnv): boolean {
+  const value = (env.CODING_PUBLISH ?? '').trim();
+  if (value === '' || value === 'off') return false;
+  if (value === 'on') return true;
+  throw new Error('CODING_PUBLISH must be one of off, on');
+}
+
 /** Everything the server validates before it starts. */
 export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   admitted: AdmittedHosts;
   port: number;
   /** `EGRESS_PROXY_URL`, validated; undefined is direct. */
   proxyUrl: string | undefined;
+  /**
+   * `CODING_PUBLISH` (`off` or `on`, default `off`): only `on` lets the
+   * three GitLab writes through. The deployment sets the agent's value here too.
+   */
+  codingPublish: boolean;
 } {
   assertCliRuntimeEnvClean(env);
   return {
     admitted: admittedHostsFromEnv(env),
     port: cliRuntimePort(env),
     proxyUrl: egressProxyUrlFromEnv(env),
+    codingPublish: codingPublish(env),
   };
 }

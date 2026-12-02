@@ -10,16 +10,16 @@ them before starting the test stack.
 `npm run test:stack:up` starts the whole instance from
 [`deploy/compose.yaml`](../deploy/compose.yaml):
 
-| Service                     | Purpose                                                                                            |
-| --------------------------- | -------------------------------------------------------------------------------------------------- |
-| `native-answer`             | The shared Mastra agent                                                                            |
-| `adapter`                   | The Slack Socket Mode connection                                                                   |
-| `native-cli-runtime`        | Holds tool credentials and runs GitLab, Jira and other service calls                               |
-| `native-postgres`           | Conversation and execution state                                                                   |
-| `admin`                     | The settings web UI: Slack pairing, channels, tool instances and tokens                            |
-| `egress`                    | Outbound proxy for application traffic, with per-network host rules                                |
-| `model-stub`                | Scripted Messages API; replaces the direct model routes in stub mode only                          |
-| `sandbox`, `sandbox-egress` | The coding sandbox and its proxy; with `--coding-mode sandbox` only ([below](#the-coding-sandbox)) |
+| Service                     | Purpose                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `native-answer`             | The shared Mastra agent                                                                                         |
+| `adapter`                   | The Slack Socket Mode connection                                                                                |
+| `native-cli-runtime`        | Holds tool credentials and runs GitLab, Jira and other service calls                                            |
+| `native-postgres`           | Conversation and execution state                                                                                |
+| `admin`                     | The settings web UI: Slack pairing, channels, tool instances and tokens                                         |
+| `egress`                    | Outbound proxy for application traffic, with per-network host rules                                             |
+| `model-stub`                | Scripted Messages API; replaces the direct model routes in stub mode only                                       |
+| `sandbox`, `sandbox-egress` | The coding sandbox and its proxy; with `--coding-mode sandbox` or `publish` only ([below](#the-coding-sandbox)) |
 
 Compose creates the private networks itself. You provide the env file, the runtime password and active provider
 credential files, a settings store directory, an HTTPS reverse proxy for the
@@ -44,8 +44,10 @@ The default is `gateway`. One instance runs both modes.
 `--coding-mode explore` starts the agent with `CODING_MODE=explore` and its
 store on the `native-coding` volume; `--coding-mode sandbox` also starts
 [the coding sandbox](#the-coding-sandbox) and gives the agent
-`CODING_MODE=sandbox`. Without the flag every `up` starts it with coding
-`off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
+`CODING_MODE=sandbox`. `--coding-mode publish` is sandbox mode with
+`CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
+its GitLab writes, for `coding-publish.json`). Without the flag every `up`
+starts it with coding `off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
 record. Only the coding scenarios need it, and the driver's `--switch-mode`
 switches it for each of them and back.
 
@@ -515,6 +517,8 @@ credential, so the token needs `read_repository` (or `api`) as well as
 runs `printf coding-sandbox | sha256sum && git status --short` there after
 the plan is confirmed; it also needs [the coding sandbox](#the-coding-sandbox).
 Nothing it changes leaves the sandbox: `CODING_PUBLISH` stays off.
+`coding-publish.json` publishes to this project; see
+[coding publish](#coding-publish).
 
 ## The egress proxy
 
@@ -535,8 +539,9 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json` (T5) and only on a test instance.
-`test:stack:up --coding-mode sandbox` adds `deploy/compose.sandbox.yaml`:
+Opt-in, for `coding-sandbox.json` and `coding-publish.json` (T5) and only on
+a test instance. `test:stack:up --coding-mode sandbox` (or `publish`) adds
+`deploy/compose.sandbox.yaml`:
 
 - **`sandbox`**: `support-agent/sandbox:$NATIVE_IMAGE_TAG` under runc with
   the pod's 17 capabilities (`AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER,
@@ -580,54 +585,107 @@ dependencies, media, stored Compose overrides; images stay as a cache)
 and records the counts as `sandboxReset`. A failed reset is BLOCKED
 (`sandbox_reset_failed`).
 
+## Coding publish
+
+`coding-publish.json` (T5) is the one scenario that writes to GitLab, under
+the [GitLab write exception](live-test-rules.md#what-tests-may-do). In one
+thread the agent clones the live-test project, proposes a plan, and after a
+plain `Confirm plan` reply writes `SUPPORT_AGENT_PUBLISH.md`, verifies it,
+screenshots a small page it serves in the sandbox and publishes the change
+with the screenshot to its task merge request. A follow-up in the thread
+changes the file and publishes a second commit to the same merge request.
+
+Prerequisites, besides those of `coding-sandbox.json`:
+
+- **The project.** `.env.e2e`'s `E2E_GITLAB_HOST`, `E2E_GITLAB_PROJECT`,
+  `E2E_GITLAB_PROJECT_ID` and `E2E_GITLAB_TARGET_BRANCH` name the one
+  project the operator chose for these writes, not the deployment's test
+  project. The driver refuses a publication fixture that names anything else
+  (`invalid_publication_fixture`).
+- **The token.** The test channel's GitLab instance uses a project access
+  token of that project with `api` and `write_repository`, the Developer
+  role and a fixed expiry (see [publication writes](gitlab.md#publication-writes)).
+- **The mode.** `test:stack:up --coding-mode publish` starts sandbox mode
+  with `CODING_PUBLISH=on` on both the agent and the CLI runtime. With
+  `--switch-mode` the driver switches to it for the scenario and back to
+  `off` afterwards; without it the driver is BLOCKED unless the instance
+  already runs in `publish` (`coding_mode_required`).
+- **The fixture files.** Commit
+  [`tests/live/fixtures/gitlab-project/`](../tests/live/fixtures/gitlab-project/README.md)
+  to the project's target branch once: `compose.yaml` (one service on the
+  sandbox's preloaded sentinel image) and `ci/lint.yml` (a trailing
+  whitespace `lint` job for merge request pipelines only), and add
+  `include: - local: ci/lint.yml` to the project's existing
+  `.gitlab-ci.yml`. Its existing job stays: it is the trace fixture of
+  `gitlab-discovery.json`. Only this project gets these files.
+
+The driver writes nothing to GitLab. It reads each publication back through
+the channel's GitLab instance in the agent container, with
+`get_project`, `get_merge_request` and `get_repository_file` only, and
+records the project, branch, commit, merge request and the files' hashes in
+the report. The receipts it checks are the agent's own
+(`native_agents.publications`).
+
+What stays on GitLab as evidence: each run's task branch
+`support-agent/<ws16>` with its two commits, its open task merge request
+(the task marker and the bot section with the head commit and the
+screenshot), and the uploaded screenshot. Every run starts a new thread, so
+it adds a new branch and merge request. Tests never merge, close or delete
+them; keep them with the run's report.
+
 ## Troubleshooting
 
-| Error                                                                            | Cause and fix                                                                                                                                                                         |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<KEY> is required`                                                              | Empty or placeholder value in `.env.testing`                                                                                                                                          |
-| `<KEY> is invalid`                                                               | Malformed subnet, port or URL                                                                                                                                                         |
-| `gateway_mode_required` / `stub_mode_required`                                   | The scenario's `model` does not match the mode of the last `test:stack:up`; add `--switch-mode`                                                                                       |
-| `model_mode_switch_failed`                                                       | `test:stack:down` or `up` failed during `--switch-mode`; the summary's `modelModeSwitch.error` names it. The driver still tried to restore the mode                                   |
-| `MODEL MODE NOT RESTORED`                                                        | The switch back failed; the instance is in `modelModeSwitch.leftIn`. Wait until it is idle and run the printed `restoreByHand` commands                                               |
-| `native_test_work_not_idle`                                                      | Earlier work did not settle within 120 s; the report's `before` shows what is active. Check `test:stack:ps`, wait or inspect the run                                                  |
-| `native_inspection_message_identity_missing`                                     | The agent's inspection has no `messageTs`; rebuild the `native-answer` image from the current checkout                                                                                |
-| `native_answer_timeout_no_retry`                                                 | The step's own run did not deliver in time; `inspectionRefused` on the attempt names a refusal code if inspection was refused                                                         |
-| `interrupted`                                                                    | Ctrl-C or SIGTERM; the driver restored tools, settings and mode (check the report)                                                                                                    |
-| `model_mode_unknown_start_with_test_stack_up`                                    | No mode is recorded yet; start the stack with `test:stack:up`                                                                                                                         |
-| `model_stub_running_in_gateway_mode`                                             | A stub from an earlier stub start still runs; `test:stack:down`, then `test:stack:up`                                                                                                 |
-| `gateway_gate_fields_required`, `invalid_gate_*`, `gateway_turn_budget_exceeded` | A gateway scenario lacks a valid `covers` or `budget` (see [the gate](testing.md#the-live-scenario-gate-t5))                                                                          |
-| `model_request_budget_exceeded`                                                  | The run used more model requests than the scenario's budget: a failed run, not a prerequisite                                                                                         |
-| `model_request_count_unavailable` / `model_request_count_unsettled`              | The settings service's cost ledger did not answer or did not settle; check the agent's ledger posts                                                                                   |
-| `gateway_covers_duplicate`                                                       | Two gateway scenarios claim the same `covers` entry; merge them                                                                                                                       |
-| `expected_answer_fact_missing`                                                   | Compare the delivered answer with the scenario's expected fixture and verify that the token account can find it. Readiness can pass on an empty project or space.                     |
-| `native_request_not_successful`                                                  | Inspect the retained attempt, tool invocation and delivery receipt to find the last completed step. A failure before dispatch gives no evidence that the upstream token was rejected. |
-| `selected_model_hosted_search_unavailable`                                       | Enable hosted search on the selected test model and use a supported route for the web-search scenario.                                                                                |
-| `ready_<kind>_instance_required`                                                 | Gateway suite: no ready instance of that kind (GitLab: on `E2E_GITLAB_HOST`) exists; create one with test credentials and wait for `ready`                                            |
-| `stub_scenario_needs_no_tools`                                                   | A stub scenario names a tool (`requires`, `webSearch` or `webFetch`); tool reads belong in T3 `tools` or a gateway scenario                                                           |
-| `ambiguous_<kind>_instance`                                                      | Several ready instances of that kind; assign the one to use to the test channel                                                                                                       |
-| `channel_tool_assignment_unconfirmed`                                            | The settings service did not show the assignment the driver set; the driver restored the original                                                                                     |
-| `channel_tools_unreadable` / `tool_instances_unreadable`                         | The settings service API returned an unexpected view; check the driver and admin API versions together. Use the current driver and rebuild the test images from the same revision     |
-| `no_scenario_in_tool_scope`                                                      | `--tools` selects no scenario of the suite                                                                                                                                            |
-| `ready_<kind>_assignment_required`                                               | Gateway suite without `E2E_ADMIN_TOKEN`: assign a ready instance of that tool kind to the test channel, or use `--tools`                                                              |
-| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (`channel-settings.json` and managed tools need it)                                                         |
-| `channel_tool_restore_unconfirmed`                                               | The driver could not confirm the original tool assignment; set the report's `toolAssignment.restoreByHand` in the settings service                                                    |
-| `channel_settings_restore_unconfirmed`                                           | Set the values in the report's `channelSettings.restoreByHand` in the settings service by hand                                                                                        |
-| `alternate_model_required`                                                       | `MODEL_CATALOG` needs a second key with a different model ID                                                                                                                          |
-| `stub_suite_only_step`                                                           | Message edits, deletes, refusals and channel settings run only in stub scenarios                                                                                                      |
-| `answer_file_*`                                                                  | The long answer's `answer.md` is missing, not shared in the thread or has other bytes than the retained answer                                                                        |
-| `… must differ`                                                                  | Two of the three subnets are equal                                                                                                                                                    |
-| `ADMIN_STORE_DIR must name an existing directory`                                | Create it (step 5)                                                                                                                                                                    |
-| `required image unavailable`                                                     | Build or pull the images (step 4)                                                                                                                                                     |
-| Slack: "redirect_uri did not match any configured URIs"                          | The app lacks your callback; regenerate the manifest (step 3) and paste it on the app's **App Manifest** page                                                                         |
-| `harness_env_must_be_private`                                                    | `chmod 0600 "$D/.env.e2e"`                                                                                                                                                            |
-| `missing_E2E_SLACK_*`, `missing_E2E_GITLAB_*`                                    | Value missing or malformed in `.env.e2e`                                                                                                                                              |
-| `sender_credential_not_harness_only`                                             | The sender token also appears in `.env.testing`                                                                                                                                       |
-| `designated_channel_not_trusted`                                                 | The test sender's channel in the settings service differs from `E2E_SLACK_CHANNEL_ID`                                                                                                 |
-| `sender_identity_not_designated`                                                 | `auth.test` team, bot or user ID differs from the registered sender, or the token is the app's own                                                                                    |
-| `answer_fixture_requires_channel_without_tools`                                  | Without `E2E_ADMIN_TOKEN`: unassign all tools from the test channel, or add the token                                                                                                 |
-| `coding_fixture_requires_publication_verification`                               | Without `E2E_ADMIN_TOKEN`: assign at least one ready tool instance to the test channel                                                                                                |
-| `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Without `E2E_ADMIN_TOKEN`: assign a ready `webSearch` / `webFetch` instance                                                                                                           |
-| `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                               |
-| `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                               |
-| `sandbox_reset_failed`                                                           | The static sandbox could not be emptied: check `npm run test:stack:ps`, the `sandbox` service's health and `NATIVE_SANDBOX_TOKEN`; the agent must run in sandbox mode                 |
-| `sandbox_command_missing`                                                        | The run of a `sandbox` step recorded no `exec` or `verify`: the model did not run a command, or the agent is not in sandbox mode                                                      |
+| Error                                                                            | Cause and fix                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<KEY> is required`                                                              | Empty or placeholder value in `.env.testing`                                                                                                                                                                                                |
+| `<KEY> is invalid`                                                               | Malformed subnet, port or URL                                                                                                                                                                                                               |
+| `gateway_mode_required` / `stub_mode_required`                                   | The scenario's `model` does not match the mode of the last `test:stack:up`; add `--switch-mode`                                                                                                                                             |
+| `model_mode_switch_failed`                                                       | `test:stack:down` or `up` failed during `--switch-mode`; the summary's `modelModeSwitch.error` names it. The driver still tried to restore the mode                                                                                         |
+| `MODEL MODE NOT RESTORED`                                                        | The switch back failed; the instance is in `modelModeSwitch.leftIn`. Wait until it is idle and run the printed `restoreByHand` commands                                                                                                     |
+| `native_test_work_not_idle`                                                      | Earlier work did not settle within 120 s; the report's `before` shows what is active. Check `test:stack:ps`, wait or inspect the run                                                                                                        |
+| `native_inspection_message_identity_missing`                                     | The agent's inspection has no `messageTs`; rebuild the `native-answer` image from the current checkout                                                                                                                                      |
+| `native_answer_timeout_no_retry`                                                 | The step's own run did not deliver in time; `inspectionRefused` on the attempt names a refusal code if inspection was refused                                                                                                               |
+| `interrupted`                                                                    | Ctrl-C or SIGTERM; the driver restored tools, settings and mode (check the report)                                                                                                                                                          |
+| `model_mode_unknown_start_with_test_stack_up`                                    | No mode is recorded yet; start the stack with `test:stack:up`                                                                                                                                                                               |
+| `model_stub_running_in_gateway_mode`                                             | A stub from an earlier stub start still runs; `test:stack:down`, then `test:stack:up`                                                                                                                                                       |
+| `gateway_gate_fields_required`, `invalid_gate_*`, `gateway_turn_budget_exceeded` | A gateway scenario lacks a valid `covers` or `budget` (see [the gate](testing.md#the-live-scenario-gate-t5))                                                                                                                                |
+| `model_request_budget_exceeded`                                                  | The run used more model requests than the scenario's budget: a failed run, not a prerequisite                                                                                                                                               |
+| `model_request_count_unavailable` / `model_request_count_unsettled`              | The settings service's cost ledger did not answer or did not settle; check the agent's ledger posts                                                                                                                                         |
+| `gateway_covers_duplicate`                                                       | Two gateway scenarios claim the same `covers` entry; merge them                                                                                                                                                                             |
+| `expected_answer_fact_missing`                                                   | Compare the delivered answer with the scenario's expected fixture and verify that the token account can find it. Readiness can pass on an empty project or space.                                                                           |
+| `native_request_not_successful`                                                  | Inspect the retained attempt, tool invocation and delivery receipt to find the last completed step. A failure before dispatch gives no evidence that the upstream token was rejected.                                                       |
+| `selected_model_hosted_search_unavailable`                                       | Enable hosted search on the selected test model and use a supported route for the web-search scenario.                                                                                                                                      |
+| `ready_<kind>_instance_required`                                                 | Gateway suite: no ready instance of that kind (GitLab: on `E2E_GITLAB_HOST`) exists; create one with test credentials and wait for `ready`                                                                                                  |
+| `stub_scenario_needs_no_tools`                                                   | A stub scenario names a tool (`requires`, `webSearch` or `webFetch`); tool reads belong in T3 `tools` or a gateway scenario                                                                                                                 |
+| `ambiguous_<kind>_instance`                                                      | Several ready instances of that kind; assign the one to use to the test channel                                                                                                                                                             |
+| `channel_tool_assignment_unconfirmed`                                            | The settings service did not show the assignment the driver set; the driver restored the original                                                                                                                                           |
+| `channel_tools_unreadable` / `tool_instances_unreadable`                         | The settings service API returned an unexpected view; check the driver and admin API versions together. Use the current driver and rebuild the test images from the same revision                                                           |
+| `no_scenario_in_tool_scope`                                                      | `--tools` selects no scenario of the suite                                                                                                                                                                                                  |
+| `ready_<kind>_assignment_required`                                               | Gateway suite without `E2E_ADMIN_TOKEN`: assign a ready instance of that tool kind to the test channel, or use `--tools`                                                                                                                    |
+| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (`channel-settings.json` and managed tools need it)                                                                                                               |
+| `channel_tool_restore_unconfirmed`                                               | The driver could not confirm the original tool assignment; set the report's `toolAssignment.restoreByHand` in the settings service                                                                                                          |
+| `channel_settings_restore_unconfirmed`                                           | Set the values in the report's `channelSettings.restoreByHand` in the settings service by hand                                                                                                                                              |
+| `alternate_model_required`                                                       | `MODEL_CATALOG` needs a second key with a different model ID                                                                                                                                                                                |
+| `stub_suite_only_step`                                                           | Message edits, deletes, refusals and channel settings run only in stub scenarios                                                                                                                                                            |
+| `answer_file_*`                                                                  | The long answer's `answer.md` is missing, not shared in the thread or has other bytes than the retained answer                                                                                                                              |
+| `… must differ`                                                                  | Two of the three subnets are equal                                                                                                                                                                                                          |
+| `ADMIN_STORE_DIR must name an existing directory`                                | Create it (step 5)                                                                                                                                                                                                                          |
+| `required image unavailable`                                                     | Build or pull the images (step 4)                                                                                                                                                                                                           |
+| Slack: "redirect_uri did not match any configured URIs"                          | The app lacks your callback; regenerate the manifest (step 3) and paste it on the app's **App Manifest** page                                                                                                                               |
+| `harness_env_must_be_private`                                                    | `chmod 0600 "$D/.env.e2e"`                                                                                                                                                                                                                  |
+| `missing_E2E_SLACK_*`, `missing_E2E_GITLAB_*`                                    | Value missing or malformed in `.env.e2e`                                                                                                                                                                                                    |
+| `sender_credential_not_harness_only`                                             | The sender token also appears in `.env.testing`                                                                                                                                                                                             |
+| `designated_channel_not_trusted`                                                 | The test sender's channel in the settings service differs from `E2E_SLACK_CHANNEL_ID`                                                                                                                                                       |
+| `sender_identity_not_designated`                                                 | `auth.test` team, bot or user ID differs from the registered sender, or the token is the app's own                                                                                                                                          |
+| `answer_fixture_requires_channel_without_tools`                                  | Without `E2E_ADMIN_TOKEN`: unassign all tools from the test channel, or add the token                                                                                                                                                       |
+| `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Without `E2E_ADMIN_TOKEN`: assign a ready `webSearch` / `webFetch` instance                                                                                                                                                                 |
+| `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                                                                                     |
+| `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                                                                                     |
+| `sandbox_reset_failed`                                                           | The static sandbox could not be emptied: check `npm run test:stack:ps`, the `sandbox` service's health and `NATIVE_SANDBOX_TOKEN`; the agent must run in sandbox mode                                                                       |
+| `sandbox_command_missing`                                                        | The run of a `sandbox` step recorded no `exec` or `verify`: the model did not run a command, or the agent is not in sandbox mode                                                                                                            |
+| `invalid_publication_fixture`                                                    | A `publication` fixture is malformed, or names another project, ID, host or target branch than `.env.e2e`'s `E2E_GITLAB_*`                                                                                                                  |
+| `publication_verification_required`                                              | A publication scenario ran without its GitLab read-back; run it through `tests/live/run.mjs`                                                                                                                                                |
+| `publication_readback_unavailable`                                               | The read-back through the channel's GitLab instance failed: the channel needs exactly one ready GitLab instance on the fixture's host, and the CLI runtime must answer                                                                      |
+| `publication_not_confirmed` / `publication_receipt_identity_mismatch`            | The step's run has no single `confirmed` receipt of its own for the fixture's project, or an uncertain one of the task: check the run's reply and the task MR on GitLab; never rerun an uncertain publication before an operator settles it |
+| `published_*` / `publication_followup_*`                                         | GitLab does not hold what the receipt says (MR, description, uploads, file content), or the follow-up is not a new commit on the same MR                                                                                                    |
+| `step_produced_unexpected_publication`                                           | A step without a `publication` fixture published something                                                                                                                                                                                  |

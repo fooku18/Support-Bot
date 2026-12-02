@@ -78,6 +78,7 @@ async function toolsFixture(
       storageDir: f.storageDir,
       gitlabHost: '127.0.0.1',
       gitlabToken: GITLAB_TOKEN,
+      gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text) => text,
       log: f.log,
       gitlab: f.gitlab,

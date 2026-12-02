@@ -278,6 +278,14 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
   let revoked = false;
   let cancelled = false;
   let delivery: Record<string, unknown> | null = null;
+  const publications = [
+    {
+      run_id: runId,
+      project: 'example-group/app',
+      outcome: 'confirmed',
+      evidence: { project: 'example-group/app', mrUrl: 'https://gitlab.example.com/mr/1' },
+    },
+  ];
   const cfg = () =>
     deriveCoordinatorConfig(
       compileDocument(1, {
@@ -309,6 +317,7 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
     else if (sql.includes('FROM native_agents.actions'))
       rows = cancelled ? [{ action: 'cancel' }] : [];
     else if (sql.includes('FROM native_agents.deliveries')) rows = delivery ? [delivery] : [];
+    else if (sql.includes('FROM native_agents.publications')) rows = publications;
     else throw new Error(`unexpected query: ${sql}`);
     return { rows, rowCount: rows.length };
   });
@@ -379,10 +388,16 @@ describe('inspection application boundaries', () => {
     const coding = {
       mode: 'explore' as const,
       version: 'explore-1',
+      publish: false,
       prepare: async () => undefined,
     };
     const on = await serviceFixture({ coding }).service.inspect(runId, 'UOWNER', owner);
     expect(on).toMatchObject({ coding: [] });
+    // The publication receipts for the live runner's read-back (B3), with coding on only.
+    expect(on).toMatchObject({
+      publications: [{ run_id: runId, project: 'example-group/app', outcome: 'confirmed' }],
+    });
+    expect(off).not.toHaveProperty('publications');
   });
 
   it('refuses a former owner and current external authority refusal before framework reads', async () => {

@@ -6,6 +6,7 @@ import { RequestError } from './errors.js';
 import type { Logger } from './log.js';
 import {
   SANDBOX_MEDIA_MAX_BYTES,
+  SANDBOX_MEDIA_NAME as MEDIA_NAME_RE,
   SANDBOX_VIDEO_MAX_BYTES,
   type RemoveMediaResult,
   type ScreenshotResult,
@@ -13,8 +14,6 @@ import {
 } from './protocol.js';
 import type { Browser, ScreenshotJob, VideoJob } from './screenshot.js';
 
-/** A media name: what the daemon generates, nothing else (no path, no link). */
-const MEDIA_NAME_RE = /^(screenshot|video)-\d{8}T\d{6}Z-[0-9a-f]{8}\.(png|mp4)$/;
 const FFMPEG_TIMEOUT_MS = 180_000;
 const FFPROBE_TIMEOUT_MS = 30_000;
 const MAX_STDERR = 4000;
@@ -87,17 +86,17 @@ export class Media {
 
   /**
    * `POST /v1/video`: records in a staging directory, converts to H.264
-   * MP4 (only the `seconds` after the page loaded), and keeps it only if it
-   * is within `SANDBOX_VIDEO_MAX_BYTES`; the staging directory goes in every
-   * case. `durationMs` is the MP4's length as `ffprobe` measures it (the
-   * encoder may end a frame or two before `seconds`).
+   * MP4 (the recording's last `seconds`, the loaded page), and keeps it only
+   * if it is within `SANDBOX_VIDEO_MAX_BYTES`; the staging directory goes in
+   * every case. `durationMs` is the MP4's length as `ffprobe` measures it
+   * (the encoder may end a frame or two before `seconds`).
    */
   async video(browser: Browser, job: VideoJob): Promise<VideoResult> {
     const staging = fs.mkdtempSync(path.join(this.deps.staging, 'video-'));
     try {
       const recorded = await browser.record(job, staging);
       const mp4 = path.join(staging, 'video.mp4');
-      await this.convert(recorded.webm, mp4, recorded.loadMs, job.seconds);
+      await this.convert(recorded.webm, mp4, job.seconds);
       const bytes = fs.statSync(mp4).size;
       if (bytes > SANDBOX_VIDEO_MAX_BYTES) {
         throw new RequestError(
@@ -119,21 +118,25 @@ export class Media {
   /**
    * WebM → H.264 MP4 that browsers play: yuv420p, even dimensions,
    * `+faststart`, no audio. The recording holds the page's load, then
-   * `seconds` of the loaded page: `-ss` (after `-i`, so it cuts exactly)
-   * skips the load and `-t` bounds the MP4 to `seconds`, also if the load
-   * was measured short.
+   * `seconds` of the loaded page; `-sseof` (an input option) starts
+   * `seconds` before the recording's end, so the load is cut by the
+   * recording's own timeline. A wall-clock load time can't place the cut: on
+   * a slow machine the first frame comes late, the timeline is shorter than
+   * the wall clock, and a cut there would start past the end. A recording
+   * shorter than `seconds` is kept whole (ffmpeg ignores an `-sseof` before
+   * the start); `-t` bounds the MP4 to `seconds` in any case.
    */
-  private async convert(webm: string, mp4: string, loadMs: number, seconds: number): Promise<void> {
+  private async convert(webm: string, mp4: string, seconds: number): Promise<void> {
     const args = [
       '-hide_banner',
       '-loglevel',
       'error',
       '-nostdin',
       '-y',
+      '-sseof',
+      `-${seconds}`,
       '-i',
       webm,
-      '-ss',
-      (loadMs / 1000).toFixed(3),
       '-t',
       String(seconds),
       '-an',

@@ -33,16 +33,20 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   GITLAB_CONTRACT_VERSION,
+  GITLAB_UPLOAD_MAX_BASE64,
   isGitlabTransportOperationName,
+  isGitlabWriteOperation,
   validateTransportGitlabArgs,
   type ValidatedGitlabArgs,
 } from '../../agent/src/integrations/gitlab/gitlab-operations.js';
 import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
+  readMergeRequestForUpdate,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
+  type MergeRequestForUpdate,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   ATLASSIAN_CONTRACT_VERSION,
@@ -161,18 +165,40 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as Uint8Array);
-    total += buf.length;
-    if (total > maxBytes) {
-      throw new Error('request body exceeds the bounded size');
-    }
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
+/**
+ * The request's body, at most `maxBytes`. Past the bound it stops reading
+ * (the request is paused, not destroyed) and rejects: the caller answers
+ * with `answerRequestError`, which closes the connection.
+ */
+export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const onData = (chunk: Buffer | string): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        req.off('data', onData);
+        req.pause();
+        reject(new Error('request body exceeds the bounded size'));
+        return;
+      }
+      chunks.push(buf);
+    };
+    req.on('data', onData);
+    req.once('end', () => resolve(Buffer.concat(chunks)));
+    req.once('error', reject);
+  });
+}
+
+/**
+ * A refused request's answer. A request whose body wasn't read to its end
+ * (an upload over the bound) closes the connection after the answer: its
+ * unread bytes must never reach the next request on a kept-alive connection.
+ */
+export function answerRequestError(req: IncomingMessage, res: ServerResponse, err: unknown): void {
+  if (!req.complete) res.setHeader('connection', 'close');
+  json(res, 400, { error: err instanceof Error ? err.message.slice(0, 200) : 'bad request' });
 }
 
 /** Result of one typed GitLab request (redacted; a repository file decoded first). */
@@ -246,6 +272,8 @@ export interface CliInstanceRegistryDeps {
   optimizelyFetch?: OptimizelyFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
+  /** `CODING_PUBLISH=on`: the three GitLab writes may pass. Off unless set. */
+  codingPublish?: boolean;
   log?(line: string): void;
 }
 
@@ -259,6 +287,11 @@ export class CliInstanceRegistry {
 
   get(instanceId: string): CliInstanceEntry | undefined {
     return this.entries.get(instanceId);
+  }
+
+  /** Whether this runtime lets the GitLab writes through (`CODING_PUBLISH=on`). */
+  get codingPublish(): boolean {
+    return this.deps.codingPublish === true;
   }
 
   /** Installs a prepared entry (tests and qualification). */
@@ -718,7 +751,8 @@ const TRANSPORT_KEYS = [
 /**
  * Runs one typed GitLab request against the named instance. The runtime
  * builds the fixed REST request from the re-validated operation; host and
- * credential come from the instance, never the request.
+ * credential come from the instance, never the request. A write is refused
+ * before anything else unless this runtime's `CODING_PUBLISH` is `on`.
  */
 export async function handleGitlab(
   body: unknown,
@@ -735,6 +769,8 @@ export async function handleGitlab(
   const parsed = body as Record<string, unknown>;
   if (Object.keys(parsed).some((key) => !TRANSPORT_KEYS.includes(key)))
     return refuse('unknown transport field');
+  if (isGitlabWriteOperation(parsed.operation) && !currentRegistry().codingPublish)
+    return refuse(`GitLab write ${parsed.operation} refused: CODING_PUBLISH is not on`);
   const resolved = resolveInstance(parsed, 'gitlab');
   if ('refused' in resolved) return refuse(resolved.refused);
   if (
@@ -774,8 +810,21 @@ export async function handleGitlab(
   );
   let outcome: GitlabHttpResult;
   try {
+    // The agent's section goes into the description read here, whole and
+    // unredacted, right before the write, so a person's text around it is
+    // sent back as read; the title stays a person's once they changed it.
+    let current: MergeRequestForUpdate | undefined;
+    if (validated.kind === 'update_merge_request') {
+      const read = await readMergeRequestForUpdate(validated, state.host, gitlab.credential, {
+        timeoutMs,
+        signal,
+        fetchImpl: gitlab.fetchImpl,
+      });
+      if ('refused' in read) return refuse(`merge request update not sent: ${read.refused}`);
+      current = read;
+    }
     outcome = await sendGitlabRequest(
-      buildGitlabRequest(validated),
+      buildGitlabRequest(validated, current),
       state.host,
       gitlab.credential,
       {
@@ -1272,7 +1321,7 @@ export async function handleSlack(
 
 export async function startCliRuntimeServer(): Promise<void> {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port, proxyUrl } = cliRuntimeConfiguration();
+  const { admitted, port, proxyUrl, codingPublish } = cliRuntimeConfiguration();
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1291,6 +1340,7 @@ export async function startCliRuntimeServer(): Promise<void> {
     admitted,
     secret: (instanceId) => sync.secret(instanceId),
     report: (statuses) => sync.report(statuses),
+    codingPublish,
     log: (line) => console.log(line),
   });
   // Provider calls (fetch) leave through the egress proxy; the admin service
@@ -1349,7 +1399,12 @@ export async function startCliRuntimeServer(): Promise<void> {
       };
       const handler = req.method === 'POST' ? handlers[url.pathname] : undefined;
       if (handler !== undefined) {
-        const raw = await readBody(req, 1_000_000);
+        // Only an upload (CODING_PUBLISH=on) carries a file, base64 in the JSON.
+        const bound =
+          codingPublish && url.pathname === '/gitlab'
+            ? GITLAB_UPLOAD_MAX_BASE64 + 1_000_000
+            : 1_000_000;
+        const raw = await readBody(req, bound);
         const body = JSON.parse(raw.toString('utf8')) as unknown;
         const controller = new AbortController();
         res.once('close', () => {
@@ -1360,12 +1415,12 @@ export async function startCliRuntimeServer(): Promise<void> {
       }
       json(res, 404, { error: 'not found' });
     } catch (err) {
-      json(res, 400, { error: err instanceof Error ? err.message.slice(0, 200) : 'bad request' });
+      answerRequestError(req, res, err);
     }
   });
   server.listen(port, () => {
     console.log(
-      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts)`,
+      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts; gitlab writes ${codingPublish ? 'on' : 'off'})`,
     );
   });
   const shutdown = (): void => {

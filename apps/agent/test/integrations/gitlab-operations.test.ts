@@ -35,7 +35,7 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
-describe('typed GitLab operations (contract v6)', () => {
+describe('typed GitLab operations (contract v7)', () => {
   it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
@@ -992,7 +992,9 @@ describe('get_job_trace', () => {
     const tail = request('get_job_trace', { project: 'group/sub/app', job_id: 77 });
     expect(tail).toEqual({
       operation: 'get_job_trace',
+      method: 'GET',
       endpoint: 'projects/group%2Fsub%2Fapp/jobs/77/trace',
+      body: null,
       resourceIdentity: 'job 77 trace@group/sub/app',
       responseKind: 'text',
       retain: { bytes: MAX_TRACE_BYTES, part: 'tail' },

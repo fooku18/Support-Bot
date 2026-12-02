@@ -75,13 +75,29 @@ export interface SandboxProvider {
   /** The periodic pass: idle TTL, park TTL, parked limit, stale intents. */
   sweep(): Promise<void>;
   /**
-   * Workspace retention's close (try-lock: false when busy): closes a
-   * sandbox the workspace still holds. True once nothing of it is left
+   * A sweeper's close of a sandbox the workspace still holds (try-lock:
+   * false when busy): workspace retention before it deletes the workspace,
+   * and the task-completion sweep once every task MR is merged or closed.
+   * `busy` is checked again under the lock (a run registered before its
+   * first sandbox step holds no lock yet). True once nothing of it is left
    * (closed, or there was none); a close that could not finish keeps its
-   * intent and answers false.
+   * intent and answers false. The close is logged with `reason`.
    */
-  closeForRetention(workspaceId: string): Promise<boolean>;
+  closeUnlessBusy(
+    workspaceId: string,
+    reason: SweepCloseReason,
+    busy: () => boolean,
+  ): Promise<boolean>;
+  /**
+   * The workspaces whose sandbox is hot or suspended (the provider's
+   * records), for the sweeps outside the provider. Throws when the records
+   * can't be listed.
+   */
+  openWorkspaces(): string[];
 }
+
+/** Why a sweeper closes a sandbox (logged). */
+export type SweepCloseReason = 'retention' | 'task-complete';
 
 export type SandboxFailure =
   | 'busy'

@@ -1,13 +1,24 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Daemon } from '../src/daemon.js';
 import {
   SANDBOX_VIDEO_MAX_BYTES,
   type ScreenshotResult,
   type VideoResult,
 } from '../src/protocol.js';
-import { call, cleanupHarnesses, finalLine, harness, ndjsonLines, TOKEN } from './helpers.js';
+import type { Browser } from '../src/screenshot.js';
+import {
+  call,
+  cleanupHarnesses,
+  fakeBrowser,
+  finalLine,
+  harness,
+  ndjsonLines,
+  TOKEN,
+} from './helpers.js';
 
 afterEach(cleanupHarnesses);
 
@@ -144,7 +155,7 @@ describe('POST /v1/video', () => {
     expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
   });
 
-  it('cuts the page load and never encodes more than the requested seconds', async () => {
+  it('keeps the last seconds of the recording, whatever the measured load time', async () => {
     const h = harness();
     const daemon = await h.start();
     // The fake's page under /slow took 7 s to load, more than the 2 s requested.
@@ -153,8 +164,17 @@ describe('POST /v1/video', () => {
     expect(result.durationMs).toBe(2000);
     const args = fs.readFileSync(path.join(h.record, 'ffmpeg-args'), 'utf8').trim().split('\n');
     const input = args.indexOf('-i');
-    // Output options (after the input): the cut is exact, and the MP4 stops after 2 s.
-    expect(args.slice(input + 2, input + 6)).toEqual(['-ss', '7.000', '-t', '2']);
+    // An input option starts 2 s before the recording's end; the MP4 stops after 2 s.
+    expect(args.slice(input - 2, input + 4)).toEqual([
+      '-sseof',
+      '-2',
+      '-i',
+      expect.stringMatching(/\/page\.webm$/),
+      '-t',
+      '2',
+    ]);
+    // The measured load time places no cut; it is only logged.
+    expect(args).not.toContain('-ss');
     expect(h.lines).toContainEqual(
       expect.objectContaining({ event: 'video-saved', durationMs: 2000, loadMs: 7000 }),
     );
@@ -237,3 +257,108 @@ describe('POST /v1/video', () => {
     }
   });
 });
+
+/** Why the system's ffmpeg can't stand in for the image's, or null if it can. */
+function missingFfmpeg(): string | null {
+  const encoders = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+  const probe = spawnSync('ffprobe', ['-version']);
+  if (encoders.status !== 0 || probe.status !== 0) return 'no ffmpeg or ffprobe';
+  for (const encoder of ['libvpx-vp9', 'libx264']) {
+    if (!encoders.stdout.includes(` ${encoder} `)) return `ffmpeg lacks ${encoder}`;
+  }
+  return null;
+}
+
+const missing = missingFfmpeg();
+
+describe.skipIf(missing !== null)(
+  `POST /v1/video with the real ffmpeg${missing === null ? '' : ` (skipped: ${missing})`}`,
+  () => {
+    let webm = '';
+    beforeAll(() => {
+      // Like Playwright's recording (VP9 in Matroska, 25 fps) of a slow page:
+      // 1 s of the load (red), then 2 s of the loaded page (blue). The
+      // timeline is 3 s, though the load took 7 s by the wall clock: the
+      // first frame came late.
+      webm = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-webm-')), 'page.webm');
+      const made = spawnSync(
+        'ffmpeg',
+        [
+          ...['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'],
+          ...['-f', 'lavfi', '-i', 'color=c=red:s=160x120:r=25:d=1'],
+          ...['-f', 'lavfi', '-i', 'color=c=blue:s=160x120:r=25:d=2'],
+          ...['-filter_complex', 'concat=n=2:v=1:a=0', '-c:v', 'libvpx-vp9'],
+          ...['-deadline', 'realtime', '-cpu-used', '8', webm],
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(made.status, made.stderr).toBe(0);
+    });
+    afterAll(() => {
+      if (webm !== '') fs.rmSync(path.dirname(webm), { recursive: true, force: true });
+    });
+
+    /** A browser whose recording is that WebM, after a load of 7 s by the wall clock. */
+    const slowPage: Browser = {
+      screenshot: fakeBrowser.screenshot,
+      async record(_job, dir) {
+        const copy = path.join(dir, 'page.webm');
+        fs.copyFileSync(webm, copy);
+        return { webm: copy, loadMs: 7000, consoleErrors: [] };
+      },
+    };
+
+    /** The colour of the MP4's first or last frame, scaled to one pixel. */
+    function colour(mp4: string, frame: 'first' | 'last'): 'red' | 'blue' | 'other' {
+      const out = spawnSync(
+        'ffmpeg',
+        [
+          ...['-hide_banner', '-loglevel', 'error', '-nostdin'],
+          ...(frame === 'last' ? ['-sseof', '-0.1'] : []),
+          ...['-i', mp4, '-frames:v', '1', '-vf', 'scale=1:1'],
+          ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        ],
+        { maxBuffer: 1024 },
+      );
+      expect(out.status, String(out.stderr)).toBe(0);
+      const [r = 0, g = 0, b = 0] = out.stdout;
+      if (r > 200 && g < 60 && b < 60) return 'red';
+      if (b > 200 && r < 60 && g < 60) return 'blue';
+      return 'other';
+    }
+
+    async function record(seconds: number): Promise<{ result: VideoResult; mp4: string }> {
+      const h = harness();
+      const daemon = await h.start({
+        browser: () => slowPage,
+        ffmpeg: 'ffmpeg',
+        ffprobe: 'ffprobe',
+      });
+      const line = finalLine(
+        await call(daemon, 'POST', '/v1/video', {
+          json: { url: 'http://localhost:3000/slow', seconds },
+        }),
+      );
+      expect(line.error).toBeUndefined();
+      const result = line.result as VideoResult;
+      return { result, mp4: path.join(h.workspace, '.media', result.name) };
+    }
+
+    it('keeps the loaded page for the requested seconds of a timeline shorter than the load', async () => {
+      const { result, mp4 } = await record(2);
+      expect(result.bytes).toBeGreaterThan(0);
+      expect(fs.statSync(mp4).size).toBe(result.bytes);
+      // The encoder may end a frame early, never later than the request.
+      expect(result.durationMs).toBeGreaterThan(1900);
+      expect(result.durationMs).toBeLessThanOrEqual(2000);
+      expect([colour(mp4, 'first'), colour(mp4, 'last')]).toEqual(['blue', 'blue']);
+    });
+
+    it('keeps the whole recording when it is shorter than the requested seconds', async () => {
+      const { result, mp4 } = await record(5);
+      expect(result.durationMs).toBeGreaterThan(2900);
+      expect(result.durationMs).toBeLessThanOrEqual(3000);
+      expect([colour(mp4, 'first'), colour(mp4, 'last')]).toEqual(['red', 'blue']);
+    });
+  },
+);

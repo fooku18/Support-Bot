@@ -9,9 +9,10 @@ a sandbox can be suspended (pod deleted, claim kept) and resumed warm.
 
 With `CODING_MODE=sandbox` the agent develops in one sandbox per Slack
 thread, after the user confirmed its plan ([sandbox mode](#sandbox-mode)).
-`admin-cli sandbox-check` proves the sandbox path on its own. Publication
-(merge requests) is not released yet. The design and its status are in
-[the plan](../plans/k8s-coding-sandbox.md).
+With `CODING_PUBLISH=on` as well, it publishes a verified change to one task
+merge request per repository ([publication](#publication)).
+`admin-cli sandbox-check` proves the sandbox path on its own. The design and
+its status are in [the plan](../plans/k8s-coding-sandbox.md).
 
 ## The daemon
 
@@ -180,8 +181,10 @@ revision, or the image's revision label). The checks:
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
-    `.media`, fetched by name, and a length over the bound refused; a
-    Playwright video recorded by a command and converted to H.264 MP4;
+    `.media`, fetched by name, and a length over the bound refused; of a
+    page that takes 5 s to load: the requested 2 s, all of the loaded page
+    (the conversion keeps the recording's last `seconds`); a Playwright
+    video recorded by a command and converted to H.264 MP4;
 11. start, stop, start on the same volume: exit 0 and the clean-stop marker,
     `networkStateReset: true`, a `restart: unless-stopped` container, the
     sentinel and an image back; `/tmp` still the emptied `.tmp`, and a new
@@ -271,8 +274,9 @@ only) or **closed** (neither):
   `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
   sweep can suspend it.
 - **Close** deletes the pod, then the claim, and waits until both are gone:
-  when the task is complete, after `SANDBOX_PARK_TTL_DAYS`, by the parked
-  limit, or before workspace retention deletes the workspace.
+  when the task is complete (with `CODING_PUBLISH=on`, see "Task
+  completion" below), after `SANDBOX_PARK_TTL_DAYS`, by the parked limit, or
+  before workspace retention deletes the workspace.
 
 The `static` provider (one fixed daemon for the Compose test instance and
 T3) has no pod or claim, and every thread shares its one sandbox:
@@ -291,8 +295,8 @@ T3) has no pod or claim, and every thread shares its one sandbox:
   never clones an earlier scenario's dependency without providing it, nor
   reads its generated overrides. Images and the build cache stay as a
   cache.
-- Retention never closes it: an old thread must not empty the sandbox of the
-  thread that runs now.
+- Neither retention nor the task-completion sweep closes it: an old thread
+  must not empty the sandbox of the thread that runs now.
 
 A transition records its intent before its first change, so a restarted
 agent finishes it. On start the agent adopts its own hot pods, finishes
@@ -401,8 +405,9 @@ lock from its start (or, when confirmed during the run, from its first
 sandbox step) to its end, so no sweep suspends its sandbox meanwhile; at the
 end the sandbox stays hot and the idle sweep (every minute) suspends it after
 `SANDBOX_IDLE_TTL_SECONDS`. A user's cancel suspends it once the cancelled run
-has stopped. Close happens through the park TTL, the parked limit and
-workspace retention, which closes the sandbox (pod, then claim) before it
+has stopped. Close happens through task completion (with
+`CODING_PUBLISH=on`), the park TTL, the parked limit and workspace
+retention, which closes the sandbox (pod, then claim) before it
 deletes the workspace. A thread's checkouts carry edits across runs and its
 git dependencies their full history, so before a run exposes any of it
 (mirror reads, the sandbox's resume, commands, clones) it checks every
@@ -534,6 +539,114 @@ host, including `<path>-client.git`, is still cloned over the network through
 the proxy. No credential reaches the sandbox. The dependency's origin is
 recorded in `workspaces/<id>/git-deps.json` before the upload, and before
 the call's acquire, which may find a replaced claim; no claim loss removes it.
+
+### Publication
+
+`CODING_PUBLISH=on` (with `CODING_MODE=sandbox`; set the same value on the
+tool runtime) adds the tool `publish` to every sandbox run, whatever the
+plan's state, and a publication section to the instructions, which pins its
+own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
+exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 is still refused.
+
+`publish` takes a project, a title, a description (at most 8000 characters)
+and up to 4 media names that `screenshot` or `record_video` returned. In
+this order:
+
+1. **Refusals before anything happens.** A cancelled run, a plan that isn't
+   confirmed, a media name that isn't `screenshot-…png` or `video-…mp4` and
+   an earlier publication of the thread whose outcome is unconfirmed refuse
+   before any GitLab call, acquire or push.
+2. **The mirror.** A sandbox that is hot in this run syncs its changes to
+   the mirror first; a sync the mirror refuses refuses the publication. A
+   sandbox that isn't hot (suspended or lost) is not acquired for the tree:
+   the mirror is what is published.
+3. **The verified tree.** Under the mirror's lock, every check the run
+   recorded with `verify` must have passed at exactly the mirror's digest
+   (any edit needs a fresh `verify`); the tree is then copied into the
+   workspace's candidate store (`verified-snapshots/project-<id>`) and its
+   hashes are checked again when the commit's blobs are written.
+4. **Media.** Each file is fetched from the sandbox's media directory
+   through the daemon (this resumes a suspended sandbox; a lost sandbox's
+   media are gone) and must be a PNG or MP4 by its first bytes and at most
+   32 MiB, under a name whose extension matches.
+5. **The task branch.** The commit is built in a protected staging
+   repository (`publication/staging/<slug>/run-<seq>`) on the clone's base
+   commit for the first publication and on the branch's confirmed head
+   afterwards, authored as the GitLab token's own user (`GET /user`). It is
+   pushed to `support-agent/<first 16 characters of the workspace>` with
+   `ls-remote` and `--force-with-lease`. A branch that moved to anything
+   else than this tree on the expected parent stops publication; a head that
+   already is this tree (a push whose answer was lost) is reused.
+6. **The task merge request.** One per (workspace, project), targeting the
+   branch the checkout was cloned from, found by the source branch and the
+   `[task:<workspace>]` marker before one is created. A merge request that
+   appears on the task branch meanwhile (GitLab answers the creation with a
+   conflict) is updated like a found one, so the tool runtime confirms its
+   section is the task's before anything is confirmed. Its source and target
+   are the checkout's project, never a fork. The bot section of its
+   description (between `<!-- support-agent:start -->` and
+   `<!-- support-agent:end -->`) holds the description, the media's Markdown
+   (uploaded to that project only), the task, run, commit and tree, the
+   verification, and the task marker as its last line; follow-ups replace only that section and keep the title a
+   person changed. The tool runtime replaces the section in the description
+   it reads right before the write, guarded by GitLab's `lock_version`
+   (GitLab 19.7 and later; an earlier GitLab has no such check); a
+   person's save in between makes GitLab refuse the write, and the step
+   reads and writes once more ([GitLab](gitlab.md)). The model's text and
+   the verification commands can't open or close the section; a description that holds the section
+   markers more than once stops the update, and a person fixes it on
+   GitLab. A merged, closed or retargeted task merge request stops
+   publication; a person decides how to go on.
+
+**Durability.** GitLab and the agent share no transaction. The intent
+(`publication/<slug>.json`, fsynced) is written before any remote write. The
+run's receipt in `native_agents.publications` is inserted `uncertain` before
+the first remote effect (the push) and confirmed with the record afterwards;
+a definite failure resolves it as `failed`. A push, upload or merge request
+write without a definite answer, an upload GitLab accepted but placed
+outside the task merge request's project, and a merge request write GitLab
+acknowledged followed by any failure (an answer that doesn't match, a failed
+final check of the task branch, a journal write that fails) leave it
+`uncertain`. The intent keeps the task merge request
+as soon as GitLab acknowledged it. Media
+uploaded before a failed merge request write stay on GitLab unattached.
+With an uncertain receipt, the answer says "Publication outcome
+unconfirmed", every later `publish` in the thread is refused (`publication_uncertain_do_not_replay`), and an operator settles it
+on GitLab. A confirmed receipt adds a "Verified publication" line with the
+merge request to the answer. The run's inspection lists the receipts.
+
+The model's title and description are redacted before they reach GitLab.
+The GitLab credential stays in the agent's Git process environment and the
+tool runtime; it never reaches the sandbox, a tool result or a log line.
+
+**Task completion.** A sandbox is closed (pod, then claim) once **all** of
+its workspace's task merge requests are merged or closed and no run of the
+thread is active. The sandbox lifecycle's pass (every minute) runs this
+sweep after its own, and only while the lifecycle is ready:
+
+- It checks the workspaces whose sandbox is hot or suspended and that have
+  a publication intent (`publication/<slug>.json`, one task merge request
+  per project). The intent is the publication record: it is written before
+  any remote write and keeps the merge request's IID; the receipts are per
+  run.
+- It reads each task merge request with `get_merge_request` through the CLI
+  runtime, for the GitLab assignment the publication recorded (team,
+  channel, instance), while the channel still has that assignment. It
+  never writes to GitLab and fetches no credential.
+- Only `merged` or `closed` counts as done. An open or locked merge
+  request, a read error, a 404, an intent without a merge request and a
+  missing or changed assignment keep the sandbox, with one log line
+  `task completion keeps workspace=<16 characters>: <reason>` for that
+  check.
+- A workspace is read at most once every 10 minutes and at most 3
+  workspaces per pass. A done verdict is kept until then (or until a
+  publication changes), so a busy workspace is closed by a later pass
+  without another read.
+- The close only try-locks the workspace and checks again under the lock
+  that no run is registered and that the publication intents are the ones
+  it read (a run that published again, or published another project, while
+  GitLab was read keeps the sandbox); it logs `sandbox close workspace=<16
+characters> reason=task-complete`. The sweep never acquires a sandbox.
 
 ## `admin-cli sandbox-check`
 

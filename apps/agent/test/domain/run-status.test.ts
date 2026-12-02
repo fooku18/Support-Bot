@@ -43,6 +43,7 @@ describe('run status lines', () => {
     ['screenshot', 'Taking a screenshot…'],
     ['record_video', 'Recording a video…'],
     ['provide_git_dependency', 'Providing a repository to the sandbox…'],
+    ['publish', 'Publishing the merge request…'],
     ['mastra_workspace_write_file', 'Editing files…'],
     ['mastra_workspace_edit_file', 'Editing files…'],
     // Unchanged for explore: its clone and read tools keep their lines.
