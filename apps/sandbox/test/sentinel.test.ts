@@ -92,23 +92,20 @@ describe('sentinel', () => {
 
   it('a sentinel that keeps failing is retried with a growing, bounded backoff that a success resets', async () => {
     const h = harness();
-    await h.start();
-    const runError = path.join(h.record, 'run-error');
-    fs.writeFileSync(runError, 'Error response from daemon: failed to create task: no space left');
     // When each failure was logged (the lines carry no time).
     const failures: Array<Record<string, unknown> & { at: number }> = [];
+    await h.start({
+      log: (event, fields = {}) => {
+        h.lines.push({ event, ...fields });
+        if (event === 'sentinel-restore-failed') failures.push({ ...fields, at: Date.now() });
+      },
+    });
+    const runError = path.join(h.record, 'run-error');
+    fs.writeFileSync(runError, 'Error response from daemon: failed to create task: no space left');
     const failed = () => h.lines.filter((line) => line.event === 'sentinel-restore-failed');
-    const watch = setInterval(() => {
-      for (const line of failed().slice(failures.length))
-        failures.push({ ...line, at: Date.now() });
-    }, 5);
-    try {
-      expect(h.cli('rm', '-f', SENTINEL_CONTAINER).code).toBe(0);
-      // Without a backoff the failure's own events retried it at once, over and over.
-      await eventually(() => failures.length >= 5, 10_000);
-    } finally {
-      clearInterval(watch);
-    }
+    expect(h.cli('rm', '-f', SENTINEL_CONTAINER).code).toBe(0);
+    // Without a backoff the failure's own events retried it at once, over and over.
+    await eventually(() => failures.length >= 5, 10_000);
     // Test backoff: 100 ms doubling up to 400 ms (the daemon: 1 s doubling up to 60 s).
     expect(failures.slice(0, 5).map((line) => [line.attempt, line.retryMs])).toEqual([
       [1, 100],
