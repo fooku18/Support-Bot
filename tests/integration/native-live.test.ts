@@ -4437,11 +4437,12 @@ describe('live-test GitLab project fixtures', () => {
     });
   });
 
-  it('lints trailing whitespace in tracked text files, in merge request pipelines only', () => {
+  it('lints trailing whitespace in the checkout, in merge request pipelines only', () => {
     const ci = parseYaml(fs.readFileSync(`${folder}/ci/lint.yml`, 'utf8'));
     expect(Object.keys(ci)).toEqual(['lint']);
-    // No image key: the runner's default image applies.
-    expect(Object.keys(ci.lint).sort()).toEqual(['rules', 'script']);
+    // The project's trace job image: no git in it, so the script needs none.
+    expect(ci.lint.image).toBe('alpine:3.20');
+    expect(Object.keys(ci.lint).sort()).toEqual(['image', 'rules', 'script']);
     expect(ci.lint.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]);
     expect(ci.lint.script).toHaveLength(1);
     // The job's script under POSIX sh in a synthetic repository.
@@ -4453,18 +4454,20 @@ describe('live-test GitLab project fixtures', () => {
       fs.writeFileSync(path.join(dir, 'clean.md'), 'clean\n');
       fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing \n');
       fs.writeFileSync(path.join(dir, 'binary.bin'), Buffer.from([0, 1, 32, 10]));
-      fs.writeFileSync(path.join(dir, 'untracked.txt'), 'untracked \n');
       git('add', 'clean.md', 'with space.txt', 'binary.bin');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'trailing \n');
       const lint = () =>
         spawnSync('sh', ['-c', ci.lint.script[0]], {
           cwd: dir,
           encoding: 'utf8',
-          env: { PATH: process.env.PATH, TMPDIR: dir },
+          env: { PATH: process.env.PATH },
         });
       const failed = lint();
       expect(failed.status).toBe(1);
       expect(failed.stdout).toContain('with space.txt:1:trailing ');
-      expect(failed.stdout).not.toMatch(/clean\.md|binary\.bin|untracked/);
+      // Binary and clean files pass; nothing under .git is read (the commit
+      // message above ends in whitespace).
+      expect(failed.stdout).not.toMatch(/clean\.md|binary\.bin|\.git\//);
       fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing\n');
       const passed = lint();
       expect(passed.status, passed.stdout).toBe(0);

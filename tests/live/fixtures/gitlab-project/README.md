@@ -13,13 +13,28 @@ that use them.
 | `ci/lint.yml`  | A `lint` job for merge request pipelines only. It fails when a tracked text file has trailing whitespace. Phase C (babysit) reuses it: a task MR's pipeline can be made to fail and be fixed.                             |
 
 To install them, copy both files to the project's root, keeping `ci/`, and
-add this to the project's existing `.gitlab-ci.yml`:
+make three changes to the project's existing `.gitlab-ci.yml`:
 
-```yaml
-include:
-  - local: ci/lint.yml
-```
+- allow merge request pipelines next to the target branch's own, in its
+  `workflow:` rules:
 
-The existing job in `.gitlab-ci.yml` stays: it is the trace fixture of the
-`gitlab-discovery` scenario (`E2E_GITLAB_TRACE_JOB_ID`). The lint job runs only
-in merge request pipelines, so pushes to the target branch don't run it.
+  ```yaml
+  workflow:
+    rules:
+      - if: $CI_COMMIT_BRANCH == "main"
+      - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  ```
+
+- give the existing job, the trace fixture of the `gitlab-discovery`
+  scenario (`E2E_GITLAB_TRACE_JOB_ID`), its own rule so it still runs only on
+  the target branch: `rules: [{ if: $CI_COMMIT_BRANCH == "main" }]`;
+- include the lint job:
+
+  ```yaml
+  include:
+    - local: ci/lint.yml
+  ```
+
+Task branches (`support-agent/…`) then run no branch pipeline; their merge
+requests run the lint job. Commit the change with `[skip ci]`, so the
+target branch's pipeline doesn't run again for it.
