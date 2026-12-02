@@ -586,9 +586,11 @@ this order:
 run's receipt in `native_agents.publications` is inserted `uncertain` before
 the first remote effect (the push) and confirmed with the record afterwards;
 a definite failure resolves it as `failed`. A push, upload or merge request
-write without a definite answer leaves it `uncertain`: the answer says
-"Publication outcome unconfirmed", every later `publish` in the thread is
-refused (`publication_uncertain_do_not_replay`), and an operator settles it
+write without a definite answer, and an upload GitLab accepted but placed
+outside the task merge request's project, leave it `uncertain`. Media
+uploaded before a failed merge request write stay on GitLab unattached.
+With an uncertain receipt, the answer says "Publication outcome
+unconfirmed", every later `publish` in the thread is refused (`publication_uncertain_do_not_replay`), and an operator settles it
 on GitLab. A confirmed receipt adds a "Verified publication" line with the
 merge request to the answer. The run's inspection lists the receipts.
 

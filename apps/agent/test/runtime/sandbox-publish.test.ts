@@ -572,8 +572,11 @@ describe('media in the task MR', () => {
       /media upload outside the task MR project/,
     );
     expect(t.gl.mrs).toHaveLength(0);
-    // The upload changed GitLab: the receipt records it (resolved as failed, not replayed silently).
-    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
+    // The upload changed GitLab where nobody asked: uncertain, so an operator
+    // looks, and the next publish is refused rather than uploading again.
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+    await t.nextRun();
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
   });
 });
 

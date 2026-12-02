@@ -326,7 +326,11 @@ function replaceBotSection(description: string, botSection: string): string {
     : `${description}\n\n${botSection}`;
 }
 
-/** The upload's Markdown, if GitLab placed it in the task MR's project. */
+/**
+ * The upload's Markdown, if GitLab placed it in the task MR's project. An
+ * upload GitLab accepted but placed elsewhere changed GitLab in a way nobody
+ * asked for: the outcome is uncertain (an operator looks; never replayed).
+ */
 function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord): string {
   const data = (result.data ?? {}) as { markdown?: unknown; full_path?: unknown };
   const fullPath = typeof data.full_path === 'string' ? data.full_path : '';
@@ -334,6 +338,8 @@ function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord
   if (typeof data.markdown !== 'string' || !ours.some((prefix) => fullPath.startsWith(prefix)))
     throw new PublisherError(
       'GitLab placed a media upload outside the task MR project; it was not attached',
+      false,
+      null,
       true,
     );
   return data.markdown;
