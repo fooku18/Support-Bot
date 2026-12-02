@@ -18,7 +18,7 @@ beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
   fs.symlinkSync(fs.realpathSync(path.join(repo, 'node_modules')), path.join(root, 'node_modules'));
   bundle = path.join(root, 'index.mjs');
-  const result = await build({
+  await build({
     absWorkingDir: repo,
     entryPoints: ['src/index.ts'],
     bundle: true,
@@ -27,9 +27,7 @@ beforeAll(async () => {
     format: 'esm',
     target: 'node26',
     outfile: bundle,
-    metafile: true,
   });
-  fs.writeFileSync(path.join(root, 'metafile.json'), JSON.stringify(result.metafile));
 });
 
 function start(env: NodeJS.ProcessEnv, args = ['--process-env']) {
@@ -71,6 +69,7 @@ describe('native-only adapter startup', () => {
       expect(result.stderr).toContain('Native adapter startup refused');
       expect(result.stderr).not.toContain('synthetic-legacy-token');
       expect(requests).toBe(0);
+      expect((await start({})).code).toBe(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

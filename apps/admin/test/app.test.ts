@@ -1918,7 +1918,6 @@ describe('admin app', () => {
         body: new URLSearchParams({ name: 'alice', password: 'correct horse battery' }).toString(),
       });
       cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string;
-      await (await call('/workspaces', { headers: { cookie } })).text();
       slack.calls.length = 0;
     });
 

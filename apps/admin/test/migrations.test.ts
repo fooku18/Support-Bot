@@ -91,7 +91,7 @@ describe('settings migrations', () => {
          user_id TEXT NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
        CREATE TABLE channel_users (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
          user_id TEXT NOT NULL, PRIMARY KEY (team_id, channel_id, user_id));
-       INSERT INTO channel_users VALUES ('T0', 'C0', 'U0OLD');`,
+       INSERT INTO channel_users VALUES ('T1', 'C1', 'U0OLD');`,
     );
     const store = await AdminStore.open({ path: target }, KEY);
     try {
@@ -103,8 +103,24 @@ describe('settings migrations', () => {
         botToken: 'xoxb-migration-fixture',
         scopes: '',
       });
+      await store.setChannel('fixture', {
+        teamId: 'T1',
+        channelId: 'C1',
+        name: 'fixture',
+        isPrivate: false,
+        botMember: true,
+        enabled: true,
+      });
     } finally {
       await store.close();
+    }
+    const reopened = await AdminStore.open({ path: target }, KEY);
+    try {
+      const policy = (await reopened.currentDocument())!.authorizationPolicy;
+      expect(policy.bindings).toEqual([{ workspace: 'T1', channels: ['C1'], roles: ['user'] }]);
+      expect(JSON.stringify(policy)).not.toContain('U0OLD');
+    } finally {
+      await reopened.close();
     }
     expect(read(target, 'SELECT team_id FROM installations ORDER BY team_id')).toEqual([
       { team_id: 'T0' },
