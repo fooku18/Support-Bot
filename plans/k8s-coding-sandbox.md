@@ -481,8 +481,11 @@ Restored from `79f4c4a` and adapted:
   set only while it is still the agent's (B3-R2-02 to B3-R2-04). The write
   carries the read's `lock_version`, so GitLab refuses it (409) when a
   person saved in between; the publisher has the runtime read and write
-  once more. Without a `lock_version` (GitLab before 19.7) the update is
-  refused (B3-R2-03, B3-R3-01). The read must also show the checkout's
+  once more (B3-R2-03, B3-R3-01). GitLab before 19.7 (the deployment's
+  19.6.2) answers no `lock_version` and ignores one; there the update is
+  sent without it, right after the runtime's read, and a save within that
+  one round trip is replaced (Premium keeps it in the description history). B3
+  needs GitLab 17.1 or later (the upload's `full_path` pattern). The read must also show the checkout's
   project as source and target (no fork, B3-R3-03), and the task marker on
   the section's last line (B3-R3-04). A merge request that appears during
   creation goes through the same checked update before anything is

@@ -262,6 +262,13 @@ describe("an update of the agent's section", () => {
     });
   });
 
+  it('updates without lock_version on a GitLab before 19.7, whose read has none', async () => {
+    const seen = runtime(true, () => Response.json(taskMr({ lock_version: undefined })));
+    expect(await handleGitlab(update)).toMatchObject({ status: 'completed' });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'PUT']);
+    expect(JSON.parse(seen[1]!.body as string)).toEqual({ description: SECTION });
+  });
+
   it('a stale version GitLab refuses (409) is a failure the runtime does not repeat', async () => {
     const seen = runtime(
       true,
@@ -321,9 +328,9 @@ describe("an update of the agent's section", () => {
       'merge request update not sent: the merge request comes from another project',
     ],
     [
-      'no lock_version (GitLab before 19.7)',
-      () => Response.json(taskMr({ lock_version: undefined })),
-      'merge request update not sent: GitLab answered no lock_version (GitLab 19.7 or later is needed)',
+      'a lock_version that is no number',
+      () => Response.json(taskMr({ lock_version: '5' })),
+      unreadable,
     ],
     [
       'a description without the task marker',

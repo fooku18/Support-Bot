@@ -44,7 +44,9 @@ The typed contract between the agent and the tool runtime is version 7. Both
 come from the same image; the agent refuses a tool runtime with another
 version. Besides the reads, it has three writes. Only the agent's publication
 step calls them. They are never model tools and never appear in the read
-catalog above, so no answer, Code Mode script or exploration can reach them:
+catalog above, so no answer, Code Mode script or exploration can reach them.
+They need GitLab 17.1 or later (the upload's `full_path` pattern); GitLab
+19.7 adds the version check of an update (below).
 
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,7 +64,7 @@ request:
 
 - the same IID, and the same project for a numeric project;
 - source and target in that project (not a fork's merge request);
-- a `lock_version` (GitLab 19.7 or later);
+- a `lock_version` that is a number, when GitLab answers one;
 - `opened`, with the expected target branch, and with the marker's task
   branch (`support-agent/<first 16 characters of the workspace>`) as its
   source branch;
@@ -87,8 +89,14 @@ The update carries the `lock_version` of that read. GitLab refuses it with
 never replaced. Nothing was written, and the runtime doesn't repeat the
 request; the answer's category is `stale` (an update's `409` only). The
 publication step then has the runtime read and write once more; any other
-refusal ends it. GitLab before 19.7 answers no `lock_version`; the runtime then
-refuses the update instead of writing without the check.
+refusal ends it.
+
+GitLab before 19.7 has no such check: its read answers no `lock_version`
+and its update ignores one. The runtime then sends the update without it,
+right after the read with nothing in between. A person's save that lands in
+that one round trip is replaced by the read (GitLab Premium keeps the
+earlier description in the merge request's description history). Every other check above still
+applies.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An

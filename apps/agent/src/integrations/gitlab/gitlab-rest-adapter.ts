@@ -344,7 +344,7 @@ export function buildGitlabRequest(
             ...(title !== undefined ? { title } : {}),
             description,
             // GitLab refuses (409) a title or description changed since the read.
-            lock_version: current.lockVersion,
+            ...(current.lockVersion !== null ? { lock_version: current.lockVersion } : {}),
           },
         },
         `merge_request !${validated.merge_request_iid}${at}`,
@@ -399,8 +399,12 @@ const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
 export interface MergeRequestForUpdate {
   description: string;
   title: string;
-  /** GitLab's version of the title and description; the PUT sends it, so a later edit answers 409. */
-  lockVersion: number;
+  /**
+   * GitLab's version of the title and description (GitLab 19.7 and later);
+   * the PUT sends it, so a later edit answers 409. Null from an earlier
+   * GitLab, whose read has none: the update then goes without the check.
+   */
+  lockVersion: number | null;
 }
 
 type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
@@ -449,10 +453,11 @@ export async function readMergeRequestForUpdate(
   // A fork's merge request into the project shows another repository's changes.
   if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
     return { refused: 'the merge request comes from another project' };
-  // Without GitLab's version check, a person's edit saved between this read
-  // and the write would be replaced (GitLab 19.7 and later answer it).
-  if (!Number.isSafeInteger(mr.lock_version))
-    return { refused: 'GitLab answered no lock_version (GitLab 19.7 or later is needed)' };
+  // GitLab 19.7 and later answer the version the PUT then sends. An earlier
+  // GitLab answers none and has no check: the update goes without it, right
+  // after this read (docs/gitlab.md names the remaining window).
+  const lockVersion = mr.lock_version === undefined ? null : mr.lock_version;
+  if (lockVersion !== null && !Number.isSafeInteger(lockVersion)) return unreadable;
   const section = validated.bot_section;
   const task = taskMarkerOf(section);
   if (task === null) return { refused: 'the section names no task' };
@@ -474,7 +479,7 @@ export async function readMergeRequestForUpdate(
   const current = currentBotSection(description);
   if (current === null || taskMarkerOf(current)?.marker !== task.marker)
     return { refused: "its description no longer carries the task's section" };
-  return { description, title: mr.title, lockVersion: mr.lock_version as number };
+  return { description, title: mr.title, lockVersion: lockVersion as number | null };
 }
 
 /**

@@ -589,7 +589,8 @@ this order:
    (uploaded to that project only), the task, run, commit and tree, the
    verification, and the task marker as its last line; follow-ups replace only that section and keep the title a
    person changed. The tool runtime replaces the section in the description
-   it reads right before the write, guarded by GitLab's `lock_version`; a
+   it reads right before the write, guarded by GitLab's `lock_version`
+   (GitLab 19.7 and later; an earlier GitLab has no such check); a
    person's save in between makes GitLab refuse the write, and the step
    reads and writes once more ([GitLab](gitlab.md)). The model's text and
    the verification commands can't open or close the section; a description that holds the section

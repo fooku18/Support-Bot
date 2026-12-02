@@ -242,7 +242,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|STOP|UNCERTAIN|REPLAY)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|UNCERTAIN|REPLAY)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -372,6 +372,13 @@ async function client() {
   ];
   const PUB2 = [() => publish(true)];
   const PUB3 = [() => published('PUBLISHED_FACT_t3 v2\n'), verified, () => publish(false)];
+  /** A GitLab before 19.7: an update GitLab refuses, then its retry with the same commit. */
+  const LEGACY = [
+    () => published('PUBLISHED_FACT_t3 v2b\n'),
+    verified,
+    () => switched({ release: '19.6', refuse: 'update_merge_request' }, publish(false)),
+    () => publish(false),
+  ];
   const mrChange = (change: Omit<NonNullable<FakeControl['mr']>, 'projectId' | 'iid'>) => ({
     mr: { projectId: SANDBOX_PROJECT.id, iid: 1, ...change },
   });
@@ -415,6 +422,7 @@ async function client() {
     PUB1,
     PUB2,
     PUB3,
+    LEGACY,
     STOP,
     UNCERTAIN,
     REPLAY,
@@ -1154,9 +1162,56 @@ async function client() {
   });
 
   await check(
+    'on-gitlab-before-19-7-a-refused-follow-up-and-its-retry-update-the-same-mr-without-lock-version',
+    async () => {
+      try {
+        const run = await followUp('LEGACY', '100007');
+        const refused = resultOf('LEGACY', 2);
+        assert.equal(refused.error, true, refused.text);
+        assert.match(refused.text, /task MR update failed: \[forbidden\]/);
+        const retried = resultOf('LEGACY', 3);
+        assert.equal(retried.error, false, retried.text);
+        const entries = run.since();
+        assert.equal(
+          pushes(entries, SANDBOX_PROJECT.id).length,
+          1,
+          'one push; the retry reuses it',
+        );
+        const third = headOf(SANDBOX_PROJECT);
+        assert.equal(bare(SANDBOX_PROJECT, ['rev-parse', `${third}^`]), second);
+        const updates = apiWrites(entries).filter((e) => e.operation === 'update_merge_request');
+        assert.deepEqual(
+          updates.map((e) => [e.status, e.lockVersion]),
+          [
+            [403, null],
+            [200, null],
+          ],
+          'no lock_version: this GitLab answers none',
+        );
+        // The runtime read the merge request right before each update.
+        assert.equal(entries.filter((e) => e.operation === 'get_merge_request').length >= 2, true);
+        const state = await fakeState();
+        assert.equal(state.mrs.length, 1);
+        assert.equal(state.mrs[0]!.sha, third);
+        assert(state.mrs[0]!.description.includes(`Commit: ${third}`));
+        assert.equal(state.mrs[0]!.description.split(marker).length, 2, 'the marker once');
+        assert.deepEqual(
+          (await receipts(run.runId)).map((r) => [r.outcome, r.evidence.commit]),
+          [['confirmed', third]],
+          'the retry confirms the same run and project',
+        );
+        second = third;
+        return { runId: run.runId, commit: third };
+      } finally {
+        await control({ release: '19.7' });
+      }
+    },
+  );
+
+  await check(
     'a-merged-closed-or-retargeted-mr-stops-publication-with-no-push-or-write',
     async () => {
-      const run = await followUp('STOP', '100007');
+      const run = await followUp('STOP', '100008');
       assert.match(resultOf('STOP', 2).text, /task MR !1 was merged; publication stopped/);
       assert.match(resultOf('STOP', 3).text, /task MR !1 was closed; publication stopped/);
       assert.match(
@@ -1183,7 +1238,7 @@ async function client() {
 
   let uncertainRun = '';
   await check('an-mr-create-that-times-out-is-uncertain-and-never-replayed', async () => {
-    const run = await followUp('UNCERTAIN', '100008');
+    const run = await followUp('UNCERTAIN', '100009');
     uncertainRun = run.runId;
     for (const step of [0, 1, 2])
       assert.equal(resultOf('UNCERTAIN', step).error, false, resultOf('UNCERTAIN', step).text);
@@ -1215,7 +1270,7 @@ async function client() {
   await check(
     'after-an-uncertain-outcome-every-publish-of-the-thread-is-refused-before-anything-happens',
     async () => {
-      const run = await followUp('REPLAY', '100009');
+      const run = await followUp('REPLAY', '100010');
       for (const step of [0, 1]) {
         const refused = resultOf('REPLAY', step);
         assert.equal(refused.error, true);

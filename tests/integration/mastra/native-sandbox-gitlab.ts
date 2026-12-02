@@ -227,6 +227,12 @@ export interface FakeControl {
   hang?: 'create_merge_request' | 'update_merge_request';
   /** The next call of this operation is refused with 403 and applies nothing. */
   refuse?: 'create_merge_request' | 'update_merge_request';
+  /**
+   * The GitLab release the fake behaves like until changed (default 19.7).
+   * Before 19.7 a merge request has no `lock_version`, and an update's
+   * `lock_version` is ignored.
+   */
+  release?: '19.6' | '19.7';
   /** Changes a merge request as a person on GitLab would. */
   mr?: {
     projectId: number;
@@ -273,7 +279,9 @@ export function serveGitlab(options: {
   const repos = path.join(options.dir, 'repos');
   const mrs: FakeMr[] = [];
   const uploads: FakeUpload[] = [];
-  const control: { hang?: string; refuse?: string } = {};
+  const control: { hang?: string; refuse?: string; release: '19.6' | '19.7' } = {
+    release: '19.7',
+  };
   const projectOf = (segment: string): Project | undefined => {
     const reference = decodeURIComponent(segment);
     return PROJECTS.find((p) => String(p.id) === reference || p.path === reference);
@@ -303,7 +311,7 @@ export function serveGitlab(options: {
     project_id: project.id,
     source_project_id: project.id,
     target_project_id: project.id,
-    lock_version: mr.lock_version,
+    ...(control.release === '19.7' ? { lock_version: mr.lock_version } : {}),
     title: mr.title,
     description: mr.description,
     state: mr.state,
@@ -419,11 +427,16 @@ export function serveGitlab(options: {
       if (method === 'PUT') {
         entry.operation = 'update_merge_request';
         const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+        entry.lockVersion = body.lock_version ?? null;
         if (!mr) return json(res, 404, { message: '404 Not found' });
         if (take('refuse', 'update_merge_request'))
           return json(res, 403, { message: '403 Forbidden' });
         // GitLab's version check (19.7+): a stale version changes nothing.
-        if (body.lock_version !== undefined && body.lock_version !== mr.lock_version)
+        if (
+          control.release === '19.7' &&
+          body.lock_version !== undefined &&
+          body.lock_version !== mr.lock_version
+        )
           return json(res, 409, { message: ['The merge request was changed by someone else'] });
         if (typeof body.title === 'string') mr.title = body.title;
         if (typeof body.description === 'string') mr.description = body.description;
@@ -570,6 +583,7 @@ export function serveGitlab(options: {
         options.record({ route: 'control', change });
         if (change.hang) control.hang = change.hang;
         if (change.refuse) control.refuse = change.refuse;
+        if (change.release) control.release = change.release;
         if (change.mr) {
           const mr = mrs.find(
             (m) => m.projectId === change.mr!.projectId && m.iid === change.mr!.iid,

@@ -409,6 +409,16 @@ describe('REST requests of the writes', () => {
     expect(buildGitlabRequest(sectionUpdate, read('')).body).toMatchObject({
       value: { description: SECTION },
     });
+    // A GitLab before 19.7 answers no version: none is sent.
+    expect(buildGitlabRequest(sectionUpdate, { ...read(current), lockVersion: null }).body).toEqual(
+      {
+        kind: 'json',
+        value: {
+          title: 'New',
+          description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.`,
+        },
+      },
+    );
     // Ambiguous markers: nothing is built.
     expect(() =>
       buildGitlabRequest(sectionUpdate, read(`${BOT_START} quoted\n${current}`)),
