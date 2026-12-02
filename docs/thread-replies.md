@@ -1,9 +1,10 @@
 # Automatic thread replies
 
 Mention the bot in an enabled Slack channel to start a conversation.
-After a confirmed answer, the same requester can continue in the
-original thread without another mention when **Automatic thread replies**
-is enabled. Configure the setting on the channel page of the admin UI or with
+Once a run has settled, the same requester can continue in the original
+thread without another mention when **Automatic thread replies** is
+enabled, also after a run that failed or whose answer was not delivered (a
+plain "try again" works). Configure the setting on the channel page of the admin UI or with
 [`!config`](channel-commands.md#configure). Changes apply at admission,
 including to existing threads. Already admitted work continues.
 
@@ -12,8 +13,10 @@ access. It ignores unrelated messages, copies of explicit mentions and
 unmentioned `!` commands. A reply that is also sent to the channel counts
 as a thread reply. Other participants can make an explicit mention
 subject to channel policy. An unmentioned message that cannot start a
-follow-up, for example while the current answer is not yet delivered,
-stays silent; the adapter logs `automatic reply refused reason=…`.
+follow-up, for example while the current run is still working
+(`task_busy`), or anything but the requester's answer while a posted
+question is open (`thread_requires_explicit_control`), stays silent; the adapter logs
+`automatic reply refused reason=…`.
 Mentions, request controls and service outages still get a private
 refusal notice.
 
@@ -64,8 +67,8 @@ small talk and messages meant for someone else stay silent.
 
 Files without text from the requester and the request controls above skip
 the model; files without text from others stay silent. The model is also skipped for a message that would
-not start a follow-up anyway (replies disabled, or the current answer not
-yet delivered). When the model fails or takes longer than 5 seconds, the
+not start a follow-up anyway (replies disabled, or a posted question
+awaits an answer). When the model fails or takes longer than 5 seconds, the
 message stays silent; a mention still starts a run.
 
 The decider is any model that serves the Jev API (`POST /v1/systemone`),
