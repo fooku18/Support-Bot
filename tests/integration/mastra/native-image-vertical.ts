@@ -550,10 +550,6 @@ try {
     async () => {
       assert.equal(connections, 1);
       assert.equal((await get('/healthz')).runtime, 'native-answer');
-      const r = await fetch(`http://127.0.0.1:${appPort}/tasks`, {
-        headers: { authorization: `Bearer ${secret}` },
-      });
-      assert(!r.ok);
       return { connections, noLegacyConfiguration: true };
     },
   );

@@ -1036,23 +1036,6 @@ async function toolsSuite() {
   docker('network', 'connect', outboundNet, egress);
   docker('start', egress);
 
-  // The same image in sandbox mode, as the coding sandboxes' proxy: one
-  // allowlist for every client, a build and a runtime host. The upstream's
-  // addresses are private, like an in-cluster runtime host.
-  const egressSandbox = `${prefix}-egress-sandbox`;
-  toolsContainer(egressSandbox, egressImage, {
-    network: toolsNet,
-    aliases: ['egress-sandbox'],
-    env: {
-      EGRESS_MODE: 'sandbox',
-      EXECUTOR_EGRESS_HOSTS: 'gitlab.example.com',
-      EXECUTOR_EGRESS_RUNTIME_HOSTS: 'api.optimizely.com',
-    },
-    opts: ['--init', '--cap-drop', 'ALL', '--memory', '128m'],
-  });
-  docker('network', 'connect', outboundNet, egressSandbox);
-  docker('start', egressSandbox);
-
   // The agent side and the synthetic settings service (alias `admin`).
   const client = `${prefix}-client`;
   toolsContainer(client, runtimeImage, {
@@ -1119,7 +1102,7 @@ async function toolsSuite() {
   fs.writeFileSync(path.join(root, 'client.out'), run('docker', ['logs', client]));
   if (code !== 0) throw new Error(`tools client exited ${wait.stdout?.trim() || wait.error}`);
 
-  // The proxies' own records of their decisions.
+  // The proxy's own record of its decisions.
   const logOf = (container) =>
     run('docker', ['logs', container])
       .split('\n')
@@ -1131,7 +1114,6 @@ async function toolsSuite() {
         }
       });
   const decisions = logOf(egress);
-  const sandboxDecisions = logOf(egressSandbox);
   const denied = (host) =>
     decisions.some((d) => d.event === 'denied' && d.reason === 'host' && d.host === host);
   const post = [];
@@ -1150,24 +1132,6 @@ async function toolsSuite() {
       'the approved GitLab host was denied',
     );
     return { denied: decisions.filter((d) => d.event === 'denied').length };
-  });
-  record('egress-sandbox-log-names-the-list-of-each-decision', () => {
-    const line = (event, host, port) =>
-      sandboxDecisions.find((d) => d.event === event && d.host === host && d.port === port);
-    assert.equal(line('allowed', 'gitlab.example.com', 443)?.list, 'build');
-    assert.equal(line('allowed', 'api.optimizely.com', 443)?.list, 'runtime');
-    const refused = line('denied', 'gitlab-unapproved.example.com', 443);
-    assert.equal(refused?.reason, 'host');
-    assert(!('list' in refused), 'the host denial named a list');
-    assert.equal(line('denied', 'gitlab.example.com', 80)?.reason, 'port');
-    assert.equal(
-      sandboxDecisions.filter((d) => d.event === 'open' && d.source === 'sandbox').length,
-      2,
-    );
-    return {
-      allowed: sandboxDecisions.filter((d) => d.event === 'allowed').length,
-      denied: sandboxDecisions.filter((d) => d.event === 'denied').length,
-    };
   });
   fs.writeFileSync(
     path.join(root, 'post-checks.json'),

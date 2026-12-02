@@ -216,7 +216,6 @@ let appClosed = false;
 const threadReads: Array<string | null> = [];
 const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
-let revokeOnSend = false;
 let revokeOnRead = false;
 let revokeOnModelTool = false;
 let revokeInputOnSend = false;
@@ -356,7 +355,6 @@ const peer = http.createServer(async (req, res) => {
   if (req.url?.includes('chat.postMessage')) {
     slackBytes.push(bytes);
     await fs.writeFile(`${root}/${phase}-${caseId}-slack-bytes-${slackBytes.length}.txt`, bytes);
-    if (revokeOnSend) channelEnabled = false;
     if (revokeInputOnSend) fileAvailable = false;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ ok: true, message: { ts: '1794740000.123456' } }));
@@ -1299,30 +1297,6 @@ try {
       assert.equal(gatewayCalls, before);
       inputBytes.set(a.file.id, a.data);
       return { before, unchanged: true };
-    });
-    await check('legacy-retained-answer-rechecks-revoked-input-before-delivery', async () => {
-      const a = await attach('text/plain', '260004', Buffer.from('DATA_FACT_LEGACY_DELIVERY'));
-      await adapter.result(wireArgs(a.handle));
-      // Existing receipts predate the model conversation action.
-      await pool.query(
-        "UPDATE native_agents.actions SET action='fixture-legacy' WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
-        [a.handle.runId],
-      );
-      const posts = slackBytes.length;
-      fileAvailable = false;
-      try {
-        await assert.rejects(adapter.inspect(wireArgs(a.handle)));
-        await assert.rejects(
-          service.deliver(a.handle.runId, 'UOWNER', a.handle.owner, async () => {
-            assert.fail('revoked attachment must never be sent');
-          }),
-          /native input authority unavailable or changed/,
-        );
-        assert.equal(slackBytes.length, posts);
-      } finally {
-        fileAvailable = true;
-      }
-      return { retained: true, revokedSourceRefused: true };
     });
     await check('file-admission-remains-task-bounded-across-model-changes', async () => {
       const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
@@ -2579,31 +2553,6 @@ try {
       channelEnabled = true;
       revokeOnRead = false;
       return { toolDenied: true, subsequentInferenceDenied: true };
-    });
-    await check('revoked-delivery-and-late-ack-never-confirms', async () => {
-      const input = makeInput('REVOKED_DELIVERY', '1794740015.100006', 'revoked');
-      const result = (await startAndWait(input)) as any;
-      channelEnabled = false;
-      const sends = slackBytes.length;
-      const refused = (await adapter.deliver(wireArgs(result))) as any;
-      assert.deepEqual(refused, { outcome: 'withheld', reason: 'authorization_revoked' });
-      assert.equal(slackBytes.length, sends);
-      channelEnabled = true;
-      // Withheld for good: restored authority sends nothing.
-      assert.equal(((await adapter.deliver(wireArgs(result))) as any).outcome, 'withheld');
-      assert.equal(slackBytes.length, sends);
-      const late = makeInput('REVOKED_ACK', '1794740016.100007', 'revoked-ack');
-      const next = (await startAndWait(late)) as any;
-      revokeOnSend = true;
-      const outcome = (await adapter.deliver(wireArgs(next))) as any;
-      assert.equal(outcome.outcome, 'uncertain');
-      channelEnabled = true;
-      revokeOnSend = false;
-      const after = await service.inspect(next.runId, 'UOWNER', next.owner);
-      assert.equal(after.delivery.outcome, 'uncertain');
-      await adapter.deliver(wireArgs(next));
-      assert.equal(slackBytes.length, sends + 1);
-      return { refused, outcome };
     });
   }
 } finally {

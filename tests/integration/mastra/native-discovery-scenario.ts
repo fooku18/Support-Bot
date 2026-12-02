@@ -171,19 +171,6 @@ export async function discoveryScenario(c: any) {
         assert(!answer.result.text.includes('SERVICE_FACT'));
         return { serviceCalls: 0, frameworkValidation: true };
       });
-    await check('absent-assignment-hides-all-service-metadata', async () => {
-      discoveryState.assigned = false;
-      const before = serviceCalls.length;
-      const offset = recorded.length;
-      await run('absent');
-      assert.equal(serviceCalls.length, before);
-      assert.deepEqual(names(recorded[offset]).sort(), ['ask_user', 'search_tools']);
-      const transcript = JSON.stringify(recorded.slice(offset));
-      assert(!transcript.includes("Get a project's metadata"));
-      assert(transcript.includes('No tools found'));
-      discoveryState.assigned = true;
-      return { serviceCalls: 0, searchResults: 0 };
-    });
     await check('channel-assignment-applies-at-the-next-run-unassigned-then-restored', async () => {
       // Each run builds its tool list from the channel's current assignment:
       // unassigned, the next run has no service tool; assigned again, the
@@ -193,7 +180,10 @@ export async function discoveryScenario(c: any) {
       const offset = recorded.length;
       await run('absent');
       assert.equal(serviceCalls.length, before);
-      assert(!names(recorded[offset]).includes('get_project'));
+      assert.deepEqual(names(recorded[offset]).sort(), ['ask_user', 'search_tools']);
+      const transcript = JSON.stringify(recorded.slice(offset));
+      assert(!transcript.includes("Get a project's metadata"));
+      assert(transcript.includes('No tools found'));
       discoveryState.assigned = true;
       const restoredOffset = recorded.length;
       const restored = await run();

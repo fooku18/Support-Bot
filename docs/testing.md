@@ -394,7 +394,7 @@ on the host. PostgreSQL uses the deployed HBA file.
 
 `tools` bundles
 [`native-tools-vertical.ts`](../tests/integration/mastra/native-tools-vertical.ts)
-and runs five containers on two internal Docker networks, with the Compose
+and runs four containers on two internal Docker networks, with the Compose
 service's user, capabilities and security options where they are product
 services:
 
@@ -402,13 +402,10 @@ services:
   admit one GitLab host the proxy does not (`gitlab-unapproved.example.com`).
 - **`egress`** (the image as built) on the tools network as `egress-tools`
   and on the outbound network, with the tools policy for the tools subnet.
-- **`egress` in sandbox mode** (the same image) as `egress-sandbox` on both
-  networks, with `EGRESS_MODE=sandbox`, the build host
-  `gitlab.example.com` and the runtime host `api.optimizely.com`.
 - **Upstream**: one fake HTTPS server on the outbound network, with the
   network aliases `gitlab.example.com`, `gitlab-unapproved.example.com`,
-  `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com` and
-  `slack.com`. Its fixtures
+  `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com`, `slack.com`
+  and `api.optimizely.com`. Its fixtures
   ([`native-tools-upstream.ts`](../tests/integration/mastra/native-tools-upstream.ts))
   hold only the fields the runtime reads. It records each request's method,
   path and query, and which credential the headers carried (names only).
@@ -428,22 +425,17 @@ The checks:
    outside `GITLAB_HOSTS` is blocked without a credential read.
 2. The tool list follows the channel's assignment; an unassigned kind has no
    tool and its handler refuses.
-3. One read per kind: Atlassian REST, Datadog MCP, Cloudflare and the Slack
-   tool. GitLab has five reads: `get_project`,
-   `list_projects`, `list_branches`, `list_merge_requests` and
-   `get_repository_file`. Each GitLab case checks the method, the encoded
-   path and the query the fake GitLab received, and that the request carried
-   only the GitLab credential. `get_repository_file` reads a nested path with
-   a space at a branch with a slash. GitLab and Slack echo the credential, and
-   the result shows `[redacted]`.
+3. One read per kind: Atlassian REST, Datadog MCP, Cloudflare, Optimizely
+   and the Slack tool. GitLab reads a text and a binary file with
+   `get_repository_file`: a nested path with a space at a branch with a
+   slash. It checks the encoded path and query the fake GitLab received, and
+   that the request carried only the GitLab credential. The other GitLab
+   endpoints are pinned in the agent's `gitlab-operations` tests. GitLab and
+   Slack echo the credential, and the result shows `[redacted]`.
 4. Each credential reaches only its own host (and Jira and Confluence tokens
    only their product's paths).
 5. The proxy answers `CONNECT` with 403 for the unapproved GitLab host and
    `example.org` from the tools network, and its log records each denial.
-   The sandbox-mode proxy tunnels to its build and its runtime host (a
-   verified TLS handshake with the upstream at a private address), answers
-   403 naming the target for the unapproved GitLab host and for port 80, and
-   its log names the list of each admitted host.
 6. A foreign workspace, an unknown and a blocked instance are refused before
    any request.
 7. A Datadog write tool (left out of the pinned catalog), an Atlassian write
