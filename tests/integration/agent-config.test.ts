@@ -141,8 +141,11 @@ describe.each([
     mkdirSync(markerDir, { recursive: true });
     const marker = path.join(markerDir, 'support-agent.json');
     try {
-      writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), activeRuns: 0 }));
-      const result = guardCommand('cd nested && docker restart support-agent-runner-1');
+      writeFileSync(
+        marker,
+        JSON.stringify({ at: new Date().toISOString(), activeRuns: 0, runtime: 'native-answer' }),
+      );
+      const result = guardCommand('cd nested && docker restart support-agent-native-answer-1');
       expect(result.status, result.stderr).toBe(0);
     } finally {
       rmSync(marker);

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // PreToolUse hook (Bash): refuse a production command that stops or
-// recreates an execution owner or its transport/storage while work may be active. Recreating the
-// runner inside a model call strands the thread in `needs_recovery`.
+// recreates an execution owner or its transport/storage while work may be active. Recreating
+// native-answer inside a model call strands the thread in `needs_recovery`.
 //
 // Guarded (production only, never the live-test instance):
-//   docker compose … up|restart|stop|down|rm|kill   naming no service or `runner`
-//   docker [container] restart|stop|kill|rm …        naming a `…runner…` container
+//   docker compose … up|restart|stop|down|rm|kill   naming no service or a stateful one
+//   docker [container] restart|stop|kill|rm …        naming a stateful service's container
 // Allowed when the command carries SUPPORT_AGENT_DEPLOY_DRAINED=1 (operator override)
 // or a drain marker of the target project is younger than 10 minutes and
 // recorded no active run (or an explicit --allow-active override). The marker
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { isTestStack, shellWords, simpleCommands } from './shell-commands.mjs';
 
 const MARKER_MAX_AGE_MS = 10 * 60_000;
-const STATEFUL = ['runner', 'native-answer', 'native-postgres', 'adapter'];
+const STATEFUL = ['native-answer', 'native-postgres', 'adapter'];
 const GUARDED = new Set(['up', 'restart', 'stop', 'down', 'rm', 'kill']);
 const COMPOSE_GLOBAL_VALUES = new Set([
   '-f',
@@ -74,13 +74,13 @@ function composeTarget(words, cwd) {
   const subcommand = words[i];
   if (!GUARDED.has(subcommand) || words.includes('--dry-run')) return null;
   const services = [];
-  let scalesRunner = false;
+  let scalesStateful = false;
   for (let j = i + 1; j < words.length; j += 1) {
     const { name, inline } = option(words[j]);
     if (COMPOSE_SUB_VALUES.has(name)) {
       const value = inline ?? words[(j += 1)] ?? '';
       if (name === '--scale' && STATEFUL.some((service) => value.startsWith(service + '=')))
-        scalesRunner = true;
+        scalesStateful = true;
     } else if (!name.startsWith('-')) {
       services.push(name);
     }
@@ -88,7 +88,7 @@ function composeTarget(words, cwd) {
   if (
     services.length > 0 &&
     !services.some((service) => STATEFUL.includes(service)) &&
-    !scalesRunner
+    !scalesStateful
   )
     return null;
   const base = projectDirectory === undefined ? cwd : path.resolve(cwd, projectDirectory);
@@ -98,13 +98,10 @@ function composeTarget(words, cwd) {
     what: `docker compose ${subcommand}${services.length === 0 ? ' (all services)' : ` ${services.join(' ')}`}`,
     envFile,
     project: project ?? envProject ?? path.basename(base).toLowerCase(),
-    native:
-      services.length === 0 ||
-      services.some((service) => ['native-answer', 'native-postgres', 'adapter'].includes(service)),
   };
 }
 
-/** A guarded plain `docker restart|stop|kill|rm` of a runner container, or null. */
+/** A guarded plain `docker restart|stop|kill|rm` of a stateful container, or null. */
 function dockerTarget(words) {
   const start = words[1] === 'container' ? 2 : 1;
   if (!GUARDED.has(words[start]) || words[start] === 'up' || words[start] === 'down') return null;
@@ -117,19 +114,14 @@ function dockerTarget(words) {
       containers.push(name);
     }
   }
-  const runner = containers.find((name) =>
-    /(?:runner|native-answer|native-postgres|adapter)/.test(name),
+  const container = containers.find((name) =>
+    /(?:native-answer|native-postgres|adapter)/.test(name),
   );
-  if (runner === undefined) return null;
-  const project = /^(.+?)[-_](?:runner|native-answer|native-postgres|adapter)(?:[-_]\d+)?$/.exec(
-    runner,
+  if (container === undefined) return null;
+  const project = /^(.+?)[-_](?:native-answer|native-postgres|adapter)(?:[-_]\d+)?$/.exec(
+    container,
   )?.[1];
-  return {
-    what: `docker ${words[start]} ${runner}`,
-    envFile: undefined,
-    project,
-    native: !/runner/.test(runner),
-  };
+  return { what: `docker ${words[start]} ${container}`, envFile: undefined, project };
 }
 
 /** Plain KEY=VALUE parsing (comments and matching quotes), like the services. */
@@ -148,7 +140,7 @@ function readEnv(file) {
 }
 
 /** The newest drain marker of the project among the candidate directories. */
-function freshMarker(project, dirs, nowMs, native) {
+function freshMarker(project, dirs, nowMs) {
   let best = null;
   for (const dir of dirs) {
     const file = path.join(dir, 'artifacts', 'deploy-drain', `${project}.json`);
@@ -171,7 +163,7 @@ function freshMarker(project, dirs, nowMs, native) {
       reason: `the drain marker is ${Math.round(ageMs / 60_000)} min old (at most 10 min)`,
     };
   }
-  if (native && best.marker.runtime !== 'native-answer')
+  if (best.marker.runtime !== 'native-answer')
     return { ok: false, reason: 'native drain marker required' };
   if (best.marker.activeRuns === 0 || best.marker.override === true) return { ok: true };
   return { ok: false, reason: `the drain marker records ${best.marker.activeRuns} active run(s)` };
@@ -216,7 +208,7 @@ function main() {
     const verdict =
       target.project === undefined
         ? { ok: false, reason: 'the Compose project of the container is unknown' }
-        : freshMarker(target.project, dirs, Date.now(), target.native);
+        : freshMarker(target.project, dirs, Date.now());
     if (verdict.ok) continue;
     const envArg =
       target.envFile === undefined ? '.env' : path.relative(cwd, target.envFile) || '.env';
