@@ -20,6 +20,7 @@ import {
   type SandboxLease,
   type SandboxLoss,
   type SandboxProvider,
+  type SweepCloseReason,
 } from '../../../src/infrastructure/sandbox/provider.js';
 
 type State = 'hot' | 'suspended' | 'closed';
@@ -118,11 +119,21 @@ export class FakeSandboxProvider implements SandboxProvider {
     };
   }
 
-  async closeForRetention(workspaceId: string): Promise<boolean> {
-    this.calls.push(`retention-close ${workspaceId}`);
-    if (this.leased.has(workspaceId)) return false;
+  async closeUnlessBusy(
+    workspaceId: string,
+    reason: SweepCloseReason,
+    busy: () => boolean,
+  ): Promise<boolean> {
+    this.calls.push(`${reason}-close ${workspaceId}`);
+    if (this.leased.has(workspaceId) || busy()) return false;
     if (this.states.has(workspaceId)) this.states.set(workspaceId, 'closed');
     return true;
+  }
+
+  openWorkspaces(): string[] {
+    return [...this.states]
+      .filter(([, state]) => state !== 'closed')
+      .map(([workspaceId]) => workspaceId);
   }
 
   async suspend(workspaceId: string): Promise<void> {

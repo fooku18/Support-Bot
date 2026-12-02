@@ -134,15 +134,12 @@ const cases: Case[] = [
     },
     mode: 'sandbox',
   },
+  // B3: publication is available in sandbox mode.
+  { name: 'sandbox with publish', env: { ...sandbox, CODING_PUBLISH: 'on' }, mode: 'sandbox' },
   {
-    name: 'sandbox with publish before it is available',
-    env: { ...sandbox, CODING_PUBLISH: 'on' },
-    refused: 'CODING_PUBLISH=on is not available in this release',
-  },
-  {
-    name: 'sandbox with publish and babysit before they are available',
+    name: 'sandbox with publish and babysit before babysit is available',
     env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '3' },
-    refused: 'CODING_PUBLISH=on is not available in this release',
+    refused: 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release',
   },
   {
     name: 'sandbox with babysit but without publish',
@@ -405,6 +402,16 @@ describe('the coding switches', () => {
       storageDir: store,
       workspaceTtlDays: 7,
     });
+  });
+
+  it('reports CODING_PUBLISH in sandbox mode: off by default, on when set', () => {
+    expect(codingConfiguration({ ...service, ...sandbox }, { cli: true })).toMatchObject({
+      mode: 'sandbox',
+      publish: false,
+    });
+    expect(
+      codingConfiguration({ ...service, ...sandbox, CODING_PUBLISH: 'on' }, { cli: true }),
+    ).toMatchObject({ mode: 'sandbox', publish: true });
   });
 
   it('prints no configured value', () => {

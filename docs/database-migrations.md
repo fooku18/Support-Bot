@@ -27,6 +27,11 @@ only reads it.
   defaulted columns and rewrite values the previous release can still read. It
   drops or renames only what the previous release no longer uses, because a
   rollback runs the previous image on the migrated store.
+- **Leftover tables.** A migration that adds a table an older store may
+  already hold reads its shape from the catalog. It adopts the same shape,
+  recreates another shape only while the table is empty and otherwise fails
+  for the operator to decide. `0003-publications` does this for the empty
+  `publications` table of stores provisioned before #51.
 - **No down migrations.** Roll back a bad migration with a dump or a forward
   fix. Take a dump before a release that adds migrations.
 - **Settings run on two backends.** A settings migration's SQL must run on
@@ -61,6 +66,7 @@ another run applied meanwhile. The native runner holds
 - T3 `settings`: provisions the settings store on PostgreSQL, upgrades a store
   from before migrations while an admin waits, and compares both schemas.
 - T3 `application`: provisions and upgrades the native store, including a
-  store from before migrations.
+  store from before migrations, one migrated to `0002` and the leftover
+  `publications` cases of `0003-publications`.
 
 Add a case to these tests for every new migration that changes data.

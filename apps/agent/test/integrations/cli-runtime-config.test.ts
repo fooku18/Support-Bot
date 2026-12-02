@@ -41,6 +41,10 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
   })),
   { env: { ...base, EGRESS_PROXY_URL: 'ftp://egress:3128' }, reason: 'EGRESS_PROXY_URL must be' },
   { env: { ...base, EGRESS_PROXY_URL: 'egress:3128:x' }, reason: 'EGRESS_PROXY_URL must be' },
+  ...['yes', 'ON', 'true', '1', 'sandbox'].map((value) => ({
+    env: { ...base, CODING_PUBLISH: value },
+    reason: 'CODING_PUBLISH must be one of off, on',
+  })),
 ];
 
 it.each(refused)('config-check and startup refuse alike: $reason', async ({ env, reason }) => {
@@ -57,6 +61,7 @@ it.each(refused)('config-check and startup refuse alike: $reason', async ({ env,
     'CLI_RUNTIME_TOKEN',
     'CLI_RUNTIME_PORT',
     'EGRESS_PROXY_URL',
+    'CODING_PUBLISH',
     ...FORBIDDEN_CLI_RUNTIME_ENV,
   ])
     vi.stubEnv(name, env[name] ?? '');
@@ -86,6 +91,23 @@ it('accepts a clean configuration with its admitted hosts and port', () => {
   expect(
     cliRuntimeConfiguration({ ...base, EGRESS_PROXY_URL: 'http://egress:3128' }).proxyUrl,
   ).toBe('http://egress:3128');
+});
+
+it('reads CODING_PUBLISH: off by default, on only when set to on', () => {
+  expect(cliRuntimeConfiguration(base).codingPublish).toBe(false);
+  for (const value of ['', ' ', 'off', ' off '])
+    expect(cliRuntimeConfiguration({ ...base, CODING_PUBLISH: value }).codingPublish).toBe(false);
+  for (const value of ['on', ' on '])
+    expect(cliRuntimeConfiguration({ ...base, CODING_PUBLISH: value }).codingPublish).toBe(true);
+  const lines: string[] = [];
+  expect(
+    runCliRuntimeConfigCheck(
+      ['--offline', '--role', 'cli-runtime'],
+      { ...base, CODING_PUBLISH: 'on' },
+      (line) => lines.push(line),
+    ),
+  ).toBe(0);
+  expect(lines).toEqual(['config-check: cli-runtime configuration accepted']);
 });
 
 it('refuses usage errors and the agent role', () => {

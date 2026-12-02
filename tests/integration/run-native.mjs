@@ -288,7 +288,32 @@ async function inProcessSuite() {
   assert.equal(provision().status, 0, 'fresh TCP provisioning');
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
-  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'fresh store migrated');
+  const all = '0001-baseline,0002-drop-exports,0003-publications';
+  assert.equal(sql(migrations), all, 'fresh store migrated');
+  // The publications table as the catalog shows it, its identity, and the
+  // runtime's receipt grants (has_*_privilege is true for any listed one).
+  const publications = `SELECT (SELECT string_agg(a.attname||' '||format_type(a.atttypid,a.atttypmod)||' '||a.attnotnull||' '||a.atthasdef, ',' ORDER BY a.attnum)
+      FROM pg_attribute a WHERE a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped)
+    ||'|'||(SELECT string_agg(pg_get_constraintdef(k.oid), ';' ORDER BY pg_get_constraintdef(k.oid) COLLATE "C")
+      FROM pg_constraint k WHERE k.conrelid=t.oid AND k.contype<>'n')
+    FROM (SELECT 'native_agents.publications'::regclass AS oid) t`;
+  const tableOid = "SELECT 'native_agents.publications'::regclass::oid";
+  const receipts = `SELECT has_table_privilege('native_answer','native_agents.publications','SELECT')
+    AND has_table_privilege('native_answer','native_agents.publications','INSERT')
+    AND has_column_privilege('native_answer','native_agents.publications','outcome','UPDATE')
+    AND has_column_privilege('native_answer','native_agents.publications','evidence','UPDATE')
+    AND NOT has_column_privilege('native_answer','native_agents.publications','project','UPDATE')
+    AND NOT has_table_privilege('native_answer','native_agents.publications','DELETE')`;
+  const freshPublications = sql(publications);
+  assert.equal(
+    freshPublications,
+    'task_key text true false,run_id uuid true false,project text true false,outcome text true false,evidence jsonb false false|FOREIGN KEY (run_id) REFERENCES native_agents.requests(run_id);PRIMARY KEY (run_id, project)',
+    'fresh store has the pre-#51 publications table',
+  );
+  assert.equal(sql(receipts), 't', 'fresh store grants the publication receipts');
+  // A store provisioned before #51 and migrations: the empty publications
+  // table is still there (the orphan), as is exports.
+  const orphanOid = sql(tableOid);
   sql(`DROP TABLE native_agents.schema_migrations;
     CREATE TABLE native_agents.exports (id text PRIMARY KEY,
       run_id uuid NOT NULL REFERENCES native_agents.requests);
@@ -299,11 +324,12 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications\n/,
     'adopt a store from before migrations',
   );
-  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', 'adopted store migrated');
+  assert.equal(sql(migrations), all, 'adopted store migrated');
   assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
+  assert.equal(sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
   assert.equal(
     sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
     't',
@@ -319,7 +345,66 @@ async function inProcessSuite() {
     't',
     'upgraded column granted to the runtime',
   );
+  const sealed = '{"version":"coding-application@2"}';
   const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
+  assert.equal(seal, sealed, 'seal unchanged');
+  // A store migrated to 0002 (after #51, after migrations) has no publications table.
+  const before0003 = (table) =>
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id='0003-publications';
+      DROP TABLE native_agents.publications;
+      ${table ?? ''}`);
+  before0003();
+  const added = upgrade();
+  assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
+  assert.match(
+    String(added.stdout),
+    /native migrations applied: 0003-publications\n/,
+    'apply only 0003-publications',
+  );
+  assert.equal(sql(migrations), all, 'store migrated to 0003');
+  assert.equal(sql(publications), freshPublications, 'publications created');
+  assert.equal(sql(receipts), 't', 'upgrade grants the publication receipts');
+  // An empty orphan of another shape is recreated.
+  const otherShape = `CREATE TABLE native_agents.publications (task_key text,
+    run_id uuid, project text, outcome text, PRIMARY KEY(run_id,project));
+    GRANT SELECT ON native_agents.publications TO native_answer`;
+  before0003(otherShape);
+  const otherOid = sql(tableOid);
+  const recreated = upgrade();
+  assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
+  assert.match(String(recreated.stdout), /native migrations applied: 0003-publications\n/);
+  assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
+  assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
+  assert.equal(sql(receipts), 't', 'recreated table grants the publication receipts');
+  // One of another shape that holds a row is left to the operator.
+  before0003(`${otherShape};
+    INSERT INTO native_agents.publications VALUES ('task', gen_random_uuid(), 'group/project', 'merged')`);
+  const held = upgrade();
+  assert.equal(held.status, 1, 'refuse an orphan of another shape that holds rows');
+  assert.match(
+    String(held.stderr),
+    /native upgrade refused \(publications-shape-differs-with-rows\)/,
+  );
+  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', '0003 not recorded');
+  assert.equal(sql('SELECT count(*) FROM native_agents.publications'), '1', 'row kept');
+  assert.notEqual(sql(publications), freshPublications, 'held orphan left unchanged');
+  sql('DELETE FROM native_agents.publications');
+  assert.equal(upgrade().status, 0, 'upgrade once the operator emptied it');
+  assert.equal(sql(publications), freshPublications, 'emptied orphan recreated');
+  assert.equal(sql(receipts), 't', 'emptied orphan grants the publication receipts');
+  // An older image's upgrade sees later migrations as ahead and applies nothing.
+  sql("INSERT INTO native_agents.schema_migrations (id) VALUES ('9999-later')");
+  const ahead = upgrade();
+  assert.equal(ahead.status, 0, 'upgrade a store ahead of this image');
+  assert.match(String(ahead.stdout), /native store ahead of this image: 9999-later/);
+  assert.match(String(ahead.stdout), /native migrations applied: none/);
+  sql("DELETE FROM native_agents.schema_migrations WHERE id='9999-later'");
+  assert.equal(sql(migrations), all, 'every migration applied once');
+  assert.equal(
+    sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')"),
+    sealed,
+    'seal unchanged by the migrations',
+  );
   sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
   assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
   sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
@@ -1071,41 +1156,48 @@ async function toolsSuite() {
     ],
   });
 
-  // The CLI runtime as Compose runs it, plus the run's CA as a trusted root.
-  const runtime = `${prefix}-cli-runtime`;
+  // The CLI runtime as Compose runs it, plus the run's CA as a trusted root:
+  // `cli-runtime` without CODING_PUBLISH (off), `cli-runtime-publish` with it
+  // on, for the trusted GitLab writes (contract v7).
   const caInImage = '/etc/ssl/certs/support-agent-tools-suite-ca.pem';
-  toolsContainer(runtime, runtimeImage, {
-    network: toolsNet,
-    aliases: ['cli-runtime'],
-    env: {
-      CLI_RUNTIME_PORT: '9877',
-      CLI_RUNTIME_TOKEN: runtimeToken,
-      ADMIN_URL: 'http://admin:9883',
-      ADMIN_INTERNAL_TOKEN: adminToken,
-      EGRESS_PROXY_URL: 'http://egress-tools:3128',
-      // The runtime admits the unapproved host; only the proxy refuses it.
-      GITLAB_HOSTS: 'gitlab.example.com,gitlab-unapproved.example.com',
-      ATLASSIAN_SITES: 'example-test-space.atlassian.net',
-      DATADOG_SITES: 'datadoghq.eu',
-      CLOUDFLARE_HOSTS: 'api.cloudflare.com',
-      NODE_EXTRA_CA_CERTS: caInImage,
-    },
-    opts: [
-      '--init',
-      '--cap-drop',
-      'ALL',
-      '--tmpfs',
-      '/tmp:rw,nosuid,nodev,size=64m',
-      '--memory',
-      '256m',
-      '--pids-limit',
-      '128',
-      '--mount',
-      `type=bind,src=${ca},dst=${caInImage},readonly`,
-    ],
-  });
+  const runtimes = [
+    [`${prefix}-cli-runtime`, 'cli-runtime', {}],
+    [`${prefix}-cli-runtime-publish`, 'cli-runtime-publish', { CODING_PUBLISH: 'on' }],
+  ];
+  for (const [name, alias, extra] of runtimes)
+    toolsContainer(name, runtimeImage, {
+      network: toolsNet,
+      aliases: [alias],
+      env: {
+        CLI_RUNTIME_PORT: '9877',
+        CLI_RUNTIME_TOKEN: runtimeToken,
+        ADMIN_URL: 'http://admin:9883',
+        ADMIN_INTERNAL_TOKEN: adminToken,
+        EGRESS_PROXY_URL: 'http://egress-tools:3128',
+        // The runtime admits the unapproved host; only the proxy refuses it.
+        GITLAB_HOSTS: 'gitlab.example.com,gitlab-unapproved.example.com',
+        ATLASSIAN_SITES: 'example-test-space.atlassian.net',
+        DATADOG_SITES: 'datadoghq.eu',
+        CLOUDFLARE_HOSTS: 'api.cloudflare.com',
+        NODE_EXTRA_CA_CERTS: caInImage,
+        ...extra,
+      },
+      opts: [
+        '--init',
+        '--cap-drop',
+        'ALL',
+        '--tmpfs',
+        '/tmp:rw,nosuid,nodev,size=64m',
+        '--memory',
+        '256m',
+        '--pids-limit',
+        '128',
+        '--mount',
+        `type=bind,src=${ca},dst=${caInImage},readonly`,
+      ],
+    });
   docker('start', client);
-  docker('start', runtime);
+  for (const [name] of runtimes) docker('start', name);
 
   const wait = spawnSync('docker', ['wait', client], { encoding: 'utf8', timeout: 120000 });
   const code = Number(wait.stdout?.trim());
@@ -1204,6 +1296,9 @@ async function waitForLog(container, pattern, timeoutMs) {
  * vertical in the runtime image) with PostgreSQL and the fake GitLab on
  * `agent`; the agent, the sandbox and its proxy on `sandbox`; the proxy and
  * the fake GitLab on `outbound`. The sandbox has no route but the proxy.
+ * With `CODING_PUBLISH=on` the agent's own Git and API traffic leaves
+ * through that proxy too, so the fake GitLab sees its pushes and writes
+ * arrive from the proxy's address.
  */
 async function sandboxSuite() {
   const runtimeImage = `support-agent/runtime:${tag}`;
@@ -1223,6 +1318,8 @@ async function sandboxSuite() {
   const random = () => randomBytes(24).toString('hex');
   // Synthetic only: the Git credential the fake GitLab admits and the daemon's token.
   toolCredentials = { git: random(), sandboxToken: random() };
+  // The fake GitLab's control routes (the suite's switches); never the agent's.
+  const controlToken = random();
   const { ca, key, cert } = issueTls(privateDir, ['gitlab.example.com'], 'sandbox suite');
   fs.cpSync(path.join(repo, 'tests/fixtures/repository'), path.join(root, 'fixture-repository'), {
     recursive: true,
@@ -1265,6 +1362,7 @@ async function sandboxSuite() {
       NATIVE_TEST_TLS_CERT: cert,
       NATIVE_TEST_CA: ca,
       NATIVE_TEST_FIXTURE: path.join(root, 'fixture-repository'),
+      NATIVE_TEST_CONTROL_TOKEN: controlToken,
     },
     opts: [
       '--entrypoint',
@@ -1373,6 +1471,9 @@ async function sandboxSuite() {
       NATIVE_TEST_PG_HOST: 'postgres',
       NATIVE_TEST_PG_PASSWORD: password,
       NATIVE_TEST_GIT_CREDENTIAL: toolCredentials.git,
+      NATIVE_TEST_CONTROL_TOKEN: controlToken,
+      // Node's fetch (the CLI runtime's REST calls) trusts the run's CA as Git does.
+      NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/ca-certificates.crt',
       SUPPORT_AGENT_INSTANCE: 't3-sandbox',
       SANDBOX_PROVIDER: 'static',
       SANDBOX_STATIC_URL: 'http://sandbox:8080',
@@ -1416,8 +1517,20 @@ async function sandboxSuite() {
       post.push({ name, status: 'fail', detail: String(e) });
     }
   };
+  const evidence = JSON.parse(
+    fs.readFileSync(path.join(root, 'sandbox-client-evidence.json'), 'utf8'),
+  );
+  // B2's requests (CODING_PUBLISH=off), then the publication's.
+  const b2 = served.slice(0, evidence.b2Requests);
+  const publication = served.slice(evidence.b2Requests);
+  const addressOn = (container, network) =>
+    JSON.parse(docker('inspect', '--format', '{{json .NetworkSettings.Networks}}', container))[
+      network
+    ]?.IPAddress;
   record('sandbox-uploaded-the-checkout-once-and-never-after-the-suspend', () => {
-    const uploads = daemonLog.filter((line) => line.event === 'checkout-uploaded');
+    const uploads = daemonLog.filter(
+      (line) => line.event === 'checkout-uploaded' && line.slug === 't3__sandbox-fixture',
+    );
     assert.equal(uploads.length, 1, JSON.stringify(uploads));
     return { uploads: uploads.length };
   });
@@ -1431,15 +1544,68 @@ async function sandboxSuite() {
       denied: decisions.filter((d) => d.event === 'denied').length,
     };
   });
-  record('fake-gitlab-served-authorized-reads-only', () => {
-    const reads = served.filter((entry) => entry.route === 'git');
+  record('fake-gitlab-served-authorized-reads-only-while-coding-publish-was-off', () => {
+    const reads = b2.filter((entry) => entry.route === 'git');
     assert(reads.length > 0, 'no clone reached the fake GitLab');
-    assert(
-      reads.every((entry) => entry.authorized && !String(entry.path).includes('receive-pack')),
-      JSON.stringify(reads),
-    );
+    for (const entry of b2) {
+      if (entry.route === 'git')
+        assert(entry.authorized && entry.service === 'upload-pack', JSON.stringify(entry));
+      if (entry.route === 'api')
+        assert(entry.authorized && entry.method === 'GET', JSON.stringify(entry));
+    }
+    assert.equal(b2.filter((entry) => entry.route === 'push').length, 0);
     assert.equal(served.filter((entry) => entry.route === 'probe').length, 1);
-    return { reads: reads.length };
+    return { reads: reads.length, api: b2.filter((entry) => entry.route === 'api').length };
+  });
+  record(
+    'publication-pushed-and-wrote-through-the-egress-proxy-with-the-credential-in-headers',
+    () => {
+      const proxy = addressOn(egress, net.outbound);
+      assert(proxy, 'no proxy address on the outbound network');
+      const pushes = publication.filter(
+        (entry) => entry.service === 'receive-pack' && entry.method === 'POST',
+      );
+      const writes = publication.filter((entry) => entry.route === 'api' && entry.method !== 'GET');
+      assert(pushes.length >= 3, JSON.stringify(pushes));
+      assert(writes.length >= 3, JSON.stringify(writes));
+      for (const entry of [...pushes, ...writes]) {
+        assert.equal(entry.remote, proxy, JSON.stringify(entry));
+        assert.equal(entry.authorized, true, JSON.stringify(entry));
+        assert.equal(entry.credentialInUrl, false, JSON.stringify(entry));
+      }
+      // The proxy admitted the agent's own tunnels to the fake GitLab.
+      const fromAgent = decisions.filter(
+        (d) =>
+          d.event === 'allowed' &&
+          d.host === 'gitlab.example.com' &&
+          evidence.addresses.includes(String(d.client)),
+      );
+      assert(fromAgent.length > 0, JSON.stringify(evidence.addresses));
+      return { pushes: pushes.length, writes: writes.length, tunnels: fromAgent.length, proxy };
+    },
+  );
+  record('the-gitlab-credential-never-reached-the-sandbox', () => {
+    // Every file the sandbox holds outside the kernel's views; the needle
+    // travels in the exec's environment, never in a file or an argument.
+    const hits = run(
+      'docker',
+      [
+        'exec',
+        '-e',
+        'T3_NEEDLE',
+        sandbox,
+        'sh',
+        '-c',
+        'grep -rlsF -D skip --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev -e "$T3_NEEDLE" / 2>/dev/null | head -20; true',
+      ],
+      { env: { ...process.env, T3_NEEDLE: toolCredentials.git }, timeout: 600000 },
+    ).trim();
+    assert.equal(hits, '', 'files in the sandbox hold the GitLab credential');
+    assert(
+      !JSON.stringify(daemonLog).includes(toolCredentials.git),
+      "the daemon's log holds the GitLab credential",
+    );
+    return { daemonLogLines: daemonLog.length };
   });
   fs.writeFileSync(
     path.join(root, 'post-checks.json'),

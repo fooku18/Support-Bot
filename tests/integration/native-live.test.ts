@@ -9,6 +9,9 @@ import {
   assertWebFetch,
   assertExplore,
   assertSandbox,
+  assertPublication,
+  assertPublicationProject,
+  publicationEvidence,
   sandboxReset,
   inCodingMode,
   inModelMode,
@@ -43,8 +46,25 @@ import {
 import { longText, respond } from '../../apps/model-stub/src/directives.js';
 import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
+import { parse as parseYaml } from 'yaml';
+import { SENTINEL_IMAGE } from '../../apps/sandbox/src/protocol.js';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const exactly = (code: string) => new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+/** The live-test project of `.env.e2e`, as a publication fixture must name it. */
+const LIVE_PROJECT_ENV = {
+  E2E_GITLAB_HOST: 'gitlab.example.com',
+  E2E_GITLAB_PROJECT: 'group/project',
+  E2E_GITLAB_PROJECT_ID: '42',
+  E2E_GITLAB_TARGET_BRANCH: 'main',
+};
+const publicationFixture = (): Record<string, unknown> => ({
+  host: 'gitlab.example.com',
+  project: 'group/project',
+  projectId: 42,
+  targetBranch: 'main',
+  files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'coding-publish v1\n' }],
+  media: 1,
+});
 it('requires provider-annotated citations in the delivered reply and attached answer', () => {
   const citation = '[RFC 2606](https://www.rfc-editor.org/rfc/rfc2606)';
   const expected = { contains: ['Reserved'] };
@@ -1073,7 +1093,8 @@ describe('native live driver', () => {
       ],
     };
     let seq = 0,
-      askTs = '';
+      askTs = '',
+      pendingQuestion = () => {};
     const state = new Map<string, Record<string, unknown>>(),
       threads = new Map<string, Array<Record<string, unknown>>>(),
       sent: string[] = [];
@@ -1120,17 +1141,22 @@ describe('native live driver', () => {
             suspended: true,
             delivery: null,
           });
-          threads.get(root)!.push({
-            ts: `${seq}.5`,
-            user: 'UAPP',
-            text: 'Which colour?',
-          });
+          // The run is suspended before its question is posted; a status line
+          // shows first. The step waits for the question.
+          threads.get(root)!.push({ ts: `${seq}.4`, user: 'UAPP', text: 'Thinking…' });
+          let reads = 0;
+          pendingQuestion = () => {
+            if (++reads === 2)
+              threads.get(root)!.push({ ts: `${seq}.5`, user: 'UAPP', text: 'Which colour?' });
+          };
         } else if (text === 'teal-42') deliver(root, 'run-ask', 'STUB_ASK_RESULT teal-42', askTs);
         else deliver(root, `run-${seq}`, 'empty', ts);
         return { ts, channel: 'CTEST' };
       }
-      if (method === 'conversations.replies')
+      if (method === 'conversations.replies') {
+        pendingQuestion();
         return { messages: threads.get(String(body.ts)), response_metadata: { next_cursor: '' } };
+      }
       throw Error('unexpected');
     };
     const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
@@ -3173,6 +3199,97 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it('empties the static sandbox before a publish scenario and refuses a publication outside the live-test project', async () => {
+    const s = stackFixture();
+    s.write('.env.e2e', {
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      ...LIVE_PROJECT_ENV,
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const file = `${s.root}/repo/tests/live/scenarios/publish.json`;
+    const write = (project: string) =>
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          name: 'publish flow',
+          covers: ['synthetic publish flow'],
+          budget: { turns: 1, modelRequests: 6 },
+          mode: 'tools',
+          coding: 'publish',
+          requires: ['gitlab'],
+          steps: [
+            {
+              prompt: 'change and publish',
+              contains: ['Verified publication:'],
+              sandbox: true,
+              publication: { ...publicationFixture(), project },
+            },
+          ],
+        }),
+      );
+    const order: string[] = [];
+    let coding = 'publish';
+    let verify: unknown;
+    const deps = {
+      ...s.deps,
+      services: () =>
+        ['native-answer', 'native-postgres', 'adapter', 'sandbox', 'sandbox-egress'].map(
+          (service) => ({ service, running: true, image: 'sha256:same' }),
+        ),
+      nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+        op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+      sandboxReset: () => {
+        order.push('reset');
+        return {
+          processes: 0,
+          containers: 0,
+          checkouts: 1,
+          gitDependencies: 0,
+          media: 1,
+          composeOverrides: 0,
+        };
+      },
+      runScenario: async ({
+        report,
+        verifyPublication,
+      }: {
+        report: { attempts: unknown[] };
+        verifyPublication: unknown;
+      }) => {
+        order.push('steps');
+        verify = verifyPublication;
+        report.attempts.push({ runId: 'r1' });
+      },
+    };
+    const values = { run: true, 'gateway-ready': true };
+    type Ran = { code: number; report: { reason?: string; sandboxReset?: unknown } };
+    try {
+      write(LIVE_PROJECT_ENV.E2E_GITLAB_PROJECT);
+      const ran = await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(order, JSON.stringify(ran.report)).toEqual(['reset', 'steps']);
+      expect(ran.report.sandboxReset).toMatchObject({ checkouts: 1, media: 1 });
+      // The scenario reads its publications back through the agent container.
+      expect(typeof verify).toBe('function');
+      // An instance in plain sandbox mode has no publish tool: blocked before the reset.
+      order.length = 0;
+      coding = 'sandbox';
+      const wrongMode = await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(wrongMode.report.reason).toBe('coding_mode_required');
+      expect(order).toEqual([]);
+      // A publication fixture in another project is refused before anything runs.
+      coding = 'publish';
+      write('group/another-project');
+      const other = await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(other.code).toBe(2);
+      expect(other.report.reason).toBe('invalid_publication_fixture');
+      expect(order).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('releases the lock when the scenario report cannot be written (D-01)', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -3629,6 +3746,772 @@ describe('sandbox scenarios', () => {
       ).toBe(0);
       expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
       expect(state).toMatchObject({ from: 'off', to: 'sandbox', switched: true, restored: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('publish scenarios', () => {
+  type Loose = Record<string, unknown>;
+  type Step = Loose & { publication: Loose & { files: Loose[] } };
+  type Observed = { project: Loose; mr?: Loose; files: Loose[] };
+  const scenario = () =>
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-publish.json', 'utf8'));
+  const resolved = () => resolveScenarioFixtures(scenario(), LIVE_PROJECT_ENV);
+  const workspace = '0123456789abcdef'.repeat(4);
+  const branch = `support-agent/${workspace.slice(0, 16)}`;
+  const commit = (n: number) => String(n).repeat(40);
+  const upload = (n: number) => `![shot-${n}.png](/uploads/${String(n).repeat(32)}/shot-${n}.png)`;
+  const evidence = (over: Record<string, unknown> = {}) => ({
+    state: 'completed',
+    project: 'group/project',
+    commit: commit(1),
+    tree: 'f'.repeat(40),
+    branch,
+    targetBranch: 'main',
+    projectId: 42,
+    mrIid: 7,
+    mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/7',
+    media: ['shot-1.png'],
+    lastError: null,
+    ...over,
+  });
+  const inspection = (
+    over: Record<string, unknown> = {},
+    receipt: Record<string, unknown> = {},
+  ) => ({
+    runId: 'run-2',
+    publications: [
+      {
+        run_id: 'run-2',
+        project: 'group/project',
+        outcome: 'confirmed',
+        evidence: evidence(over),
+        ...receipt,
+      },
+    ],
+  });
+  const description = (sha: string, uploads: string[]) =>
+    [
+      'Adds SUPPORT_AGENT_PUBLISH.md.',
+      '',
+      '<!-- support-agent:start -->',
+      `Commit: ${sha}`,
+      ...uploads,
+      `[task:${workspace}]`,
+      '<!-- support-agent:end -->',
+    ].join('\n');
+  const file = (content: string, sha = commit(1), path = 'SUPPORT_AGENT_PUBLISH.md') => ({
+    file_path: path,
+    commit_id: sha,
+    encoding: 'text',
+    content,
+    size: Buffer.byteLength(content),
+    content_sha256: hash(content),
+  });
+  const observed = (sha = commit(1), uploads = [upload(1)], content = 'coding-publish v1\n') => ({
+    project: { id: 42, path_with_namespace: 'group/project' },
+    mr: {
+      project_id: 42,
+      source_project_id: 42,
+      target_project_id: 42,
+      iid: 7,
+      state: 'opened',
+      source_branch: branch,
+      target_branch: 'main',
+      web_url: 'https://gitlab.example.com/group/project/-/merge_requests/7',
+      sha,
+      description: description(sha, uploads),
+    },
+    files: [file(content, sha)],
+  });
+
+  it('validates the shipped publish scenario and its publication fixtures', () => {
+    const value = resolved();
+    expect(JSON.stringify(value)).not.toContain('{{');
+    expect(validateScenario(value)).toEqual(value);
+    expect(value.coding).toBe('publish');
+    expect(value.steps[0]).toMatchObject({ question: true });
+    expect(value.steps[0].publication).toBeUndefined();
+    expect(value.steps[1]).toMatchObject({
+      prompt: 'Confirm plan',
+      mention: false,
+      resume: true,
+      sandbox: true,
+      publication: { project: 'group/project', projectId: 42, media: 1 },
+    });
+    expect(value.steps[1].publication.followUp).toBeUndefined();
+    expect(value.steps[2]).toMatchObject({ sandbox: true, publication: { followUp: true } });
+    // The read-back needs the channel's GitLab instance.
+    expect(neededTools(scenario())).toEqual(['gitlab']);
+    expect(neededTools({ steps: [{ publication: {} }] })).toEqual(['gitlab']);
+    expect(() => assertPublicationProject(value, LIVE_PROJECT_ENV)).not.toThrow();
+    // A sandbox step also belongs to a publish scenario; a publication only there.
+    expect(() => validateScenario({ ...value, coding: 'sandbox' })).toThrow(
+      'invalid_native_scenario',
+    );
+    for (const change of [{ mode: 'answer', isolation: true }, { requires: [] }, { model: 'stub' }])
+      expect(() => validateScenario({ ...resolved(), ...change })).toThrow();
+  });
+
+  it('refuses every malformed publication fixture', () => {
+    const variant = (change: (steps: Step[]) => void) => {
+      const value = resolved();
+      change(value.steps);
+      return () => validateScenario(value);
+    };
+    const refused: Array<(steps: Step[]) => void> = [
+      // A follow-up before any publication, or a second publication that is not one.
+      (s) => (s[1]!.publication.followUp = true),
+      (s) => delete s[2]!.publication.followUp,
+      (s) => (s[2]!.publication.followUp = 'yes'),
+      // Paths inside the checkout only.
+      (s) => (s[1]!.publication.files[0]!.path = '../escape.md'),
+      (s) => (s[1]!.publication.files[0]!.path = '/etc/passwd'),
+      (s) => (s[1]!.publication.files[0]!.path = 'a//b.md'),
+      (s) => (s[1]!.publication.files[0]!.path = './a.md'),
+      (s) => (s[1]!.publication.files[0]!.content = ''),
+      (s) => (s[1]!.publication.files[0]!.content = 'x'.repeat(2001)),
+      (s) => (s[1]!.publication.files[0]!.extra = true),
+      (s) => (s[1]!.publication.files = []),
+      (s) =>
+        (s[1]!.publication.files = Array.from({ length: 11 }, (_, i) => ({
+          path: `f${i}.md`,
+          content: 'x',
+        }))),
+      (s) => (s[1]!.publication.media = 5),
+      (s) => (s[1]!.publication.media = -1),
+      (s) => (s[1]!.publication.media = 1.5),
+      (s) => (s[1]!.publication.extra = true),
+      (s) => (s[1]!.publication.projectId = '42'),
+      (s) => (s[1]!.publication.projectId = 0),
+      (s) => (s[1]!.publication.project = 'project'),
+      (s) => (s[1]!.publication.host = 'https://gitlab.example.com'),
+      (s) => (s[1]!.publication.targetBranch = ''),
+      (s) => ((s[1] as Loose).publication = []),
+      // Never on a question, a held or a refused step.
+      (s) => (s[0]!.publication = s[1]!.publication),
+    ];
+    for (const change of refused) expect(variant(change)).toThrow();
+    for (const change of refused.slice(0, -1))
+      expect(variant(change)).toThrow('invalid_publication_fixture');
+    // A publication outside a publish scenario.
+    const sandbox = resolved();
+    sandbox.coding = 'sandbox';
+    expect(() => validateScenario(sandbox)).toThrow('invalid_native_scenario');
+  });
+
+  it('reads back only the live-test project of .env.e2e', () => {
+    const value = resolved();
+    expect(() => assertPublicationProject(value, LIVE_PROJECT_ENV)).not.toThrow();
+    for (const [name, other] of [
+      ['E2E_GITLAB_PROJECT', 'group/another-project'],
+      ['E2E_GITLAB_PROJECT_ID', '43'],
+      ['E2E_GITLAB_HOST', 'gitlab.example.org'],
+      ['E2E_GITLAB_TARGET_BRANCH', 'release'],
+      ['E2E_GITLAB_PROJECT', ''],
+    ])
+      expect(() =>
+        assertPublicationProject(value, { ...LIVE_PROJECT_ENV, [name!]: other }),
+      ).toThrow('invalid_publication_fixture');
+    // A scenario without publications needs no project.
+    expect(() =>
+      assertPublicationProject({ steps: [{ prompt: 'x', contains: ['y'] }] }, {}),
+    ).not.toThrow();
+  });
+
+  it("accepts only this run's one confirmed receipt for the fixture", () => {
+    const fixture = publicationFixture();
+    expect(publicationEvidence(inspection(), fixture)).toEqual(evidence());
+    for (const bad of [
+      { runId: 'run-2' },
+      { runId: 'run-2', publications: [] },
+      // An uncertain receipt of the task, this run's or an earlier one.
+      {
+        ...inspection(),
+        publications: [
+          ...inspection().publications,
+          { run_id: 'run-1', outcome: 'uncertain', evidence: null },
+        ],
+      },
+      inspection({}, { outcome: 'uncertain', evidence: null }),
+      inspection({}, { outcome: 'failed', evidence: { error: 'refused' } }),
+      inspection({}, { run_id: 'run-1' }),
+    ])
+      expect(() => publicationEvidence(bad, fixture)).toThrow('publication_not_confirmed');
+    for (const over of [
+      { state: 'failed' },
+      { project: 'group/another-project' },
+      { projectId: 43 },
+      { targetBranch: 'release' },
+      { commit: 'abc' },
+      { commit: null },
+      { branch: 'support-agent/short' },
+      { branch: 'feature/x' },
+      { mrIid: null },
+      { mrIid: 0 },
+      { mrUrl: 'https://gitlab.example.org/group/project/-/merge_requests/7' },
+      { mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/8' },
+      { media: [] },
+      { media: null },
+    ])
+      expect(() => publicationEvidence(inspection(over), fixture), JSON.stringify(over)).toThrow(
+        'publication_receipt_identity_mismatch',
+      );
+    expect(() => publicationEvidence(inspection({}, { evidence: null }), fixture)).toThrow(
+      'publication_receipt_identity_mismatch',
+    );
+    // Without media declared, a publication without uploads passes.
+    expect(
+      publicationEvidence(inspection({ media: [] }), { ...fixture, media: undefined }).media,
+    ).toEqual([]);
+  });
+
+  it('checks the MR, its description, its uploads and each file GitLab holds', () => {
+    const fixture = publicationFixture();
+    expect(assertPublication(inspection(), fixture, observed(), undefined)).toEqual({
+      project: 'group/project',
+      projectId: 42,
+      branch,
+      targetBranch: 'main',
+      commit: commit(1),
+      mrIid: 7,
+      mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/7',
+      media: 1,
+      files: [
+        {
+          path: 'SUPPORT_AGENT_PUBLISH.md',
+          bytes: Buffer.byteLength('coding-publish v1\n'),
+          sha256: hash('coding-publish v1\n'),
+        },
+      ],
+    });
+    // One trailing newline is not significant.
+    expect(() =>
+      assertPublication(
+        inspection(),
+        fixture,
+        observed(commit(1), [upload(1)], 'coding-publish v1'),
+        undefined,
+      ),
+    ).not.toThrow();
+    // GitLab links a video plainly, without the image `!`.
+    expect(() =>
+      assertPublication(
+        inspection({ media: ['clip-1.mp4'] }),
+        fixture,
+        observed(commit(1), [`[clip-1.mp4](/uploads/${'1'.repeat(32)}/clip-1.mp4)`]),
+        undefined,
+      ),
+    ).not.toThrow();
+    // Another task's marker quoted above the footer is text; CRLF keeps the footer.
+    const quoted = observed();
+    quoted.mr!.description = String(quoted.mr!.description).replace(
+      'Commit:',
+      `Like [task:${'f'.repeat(64)}] before.\nCommit:`,
+    );
+    expect(() => assertPublication(inspection(), fixture, quoted, undefined)).not.toThrow();
+    const crlf = observed();
+    crlf.mr!.description = String(crlf.mr!.description).replaceAll('\n', '\r\n');
+    expect(() => assertPublication(inspection(), fixture, crlf, undefined)).not.toThrow();
+    const failing = (code: string, change: (o: Observed) => void) => {
+      const value = observed();
+      change(value);
+      expect(() => assertPublication(inspection(), fixture, value, undefined), code).toThrow(code);
+    };
+    for (const change of [
+      (o: Observed) => (o.project.id = 43),
+      (o: Observed) => (o.project.path_with_namespace = 'group/another-project'),
+      (o: Observed) => (o.mr!.project_id = 43),
+      // A fork's merge request into the project.
+      (o: Observed) => (o.mr!.source_project_id = 43),
+      (o: Observed) => (o.mr!.target_project_id = 43),
+      (o: Observed) => (o.mr!.iid = 8),
+      (o: Observed) => (o.mr!.state = 'merged'),
+      (o: Observed) => (o.mr!.state = 'closed'),
+      (o: Observed) => (o.mr!.source_branch = 'support-agent/ffffffffffffffff'),
+      (o: Observed) => (o.mr!.target_branch = 'release'),
+      (o: Observed) =>
+        (o.mr!.web_url = 'https://gitlab.example.com/group/project/-/merge_requests/8'),
+      (o: Observed) => (o.mr!.sha = commit(2)),
+      (o: Observed) => (o.files = []),
+      (o: Observed) => delete o.mr,
+    ])
+      failing('published_remote_identity_mismatch', change);
+    expect(() => assertPublication(inspection(), fixture, undefined, undefined)).toThrow(
+      'published_remote_identity_mismatch',
+    );
+    for (const change of [
+      (o: Observed) => (o.mr!.description = 'no bot section'),
+      (o: Observed) => (o.mr!.description = null),
+      (o: Observed) =>
+        (o.mr!.description = String(o.mr!.description).replace(
+          `Commit: ${commit(1)}`,
+          `Commit: ${commit(2)}`,
+        )),
+      // The marker names another workspace than the task branch.
+      (o: Observed) =>
+        (o.mr!.description = String(o.mr!.description).replace(workspace, 'f'.repeat(64))),
+      // The marker outside the bot section only.
+      (o: Observed) =>
+        (o.mr!.description = `[task:${workspace}]\n<!-- support-agent:start -->\nCommit: ${commit(1)}\n<!-- support-agent:end -->`),
+      // The marker in the section, but not on its last line.
+      (o: Observed) =>
+        (o.mr!.description = `<!-- support-agent:start -->\n[task:${workspace}]\nCommit: ${commit(1)}\n${upload(1)}\n<!-- support-agent:end -->`),
+      // A second section.
+      (o: Observed) =>
+        (o.mr!.description = `${String(o.mr!.description)}\n${String(o.mr!.description)}`),
+    ])
+      failing('published_mr_description_mismatch', change);
+    // The bot section shows the receipt's uploads, at least the declared number.
+    failing(
+      'published_media_missing',
+      (o: Observed) => (o.mr!.description = description(commit(1), [])),
+    );
+    failing(
+      'published_media_missing',
+      (o: Observed) => (o.mr!.description = description(commit(1), [upload(1), upload(2)])),
+    );
+    failing(
+      'published_media_missing',
+      (o: Observed) =>
+        (o.mr!.description = description(commit(1), ['![x](https://example.com/x.png)'])),
+    );
+    // An upload of another name than the receipt's.
+    failing(
+      'published_media_missing',
+      (o: Observed) => (o.mr!.description = description(commit(1), [upload(2)])),
+    );
+    for (const change of [
+      (o: Observed) => (o.files[0]!.file_path = 'OTHER.md'),
+      (o: Observed) => (o.files[0]!.commit_id = commit(2)),
+      (o: Observed) => (o.files[0]!.encoding = 'base64'),
+      (o: Observed) => (o.files[0]!.content = null),
+    ])
+      failing('published_file_identity_mismatch', change);
+    failing('published_file_bytes_mismatch', (o: Observed) => (o.files[0]!.size = 1));
+    failing(
+      'published_file_bytes_mismatch',
+      (o: Observed) => (o.files[0]!.content_sha256 = hash('x')),
+    );
+    failing(
+      'published_file_content_mismatch',
+      (o: Observed) => (o.files[0] = file('coding-publish v2\n')),
+    );
+    failing(
+      'published_file_content_mismatch',
+      (o: Observed) => (o.files[0] = file('coding-publish v1\n\n')),
+    );
+    // The receipt is checked first.
+    expect(() =>
+      assertPublication(inspection({ state: 'failed' }), fixture, observed(), undefined),
+    ).toThrow('publication_receipt_identity_mismatch');
+  });
+
+  it("accepts a follow-up only as a new commit on the earlier publication's MR", () => {
+    const first = assertPublication(inspection(), publicationFixture(), observed(), undefined);
+    const fixture = {
+      ...publicationFixture(),
+      files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'coding-publish v2\n' }],
+      media: undefined,
+      followUp: true,
+    };
+    const second = inspection({ commit: commit(2), media: [] });
+    const seen = observed(commit(2), [], 'coding-publish v2\n');
+    expect(assertPublication(second, fixture, seen, first)).toMatchObject({
+      mrIid: 7,
+      branch,
+      commit: commit(2),
+      media: 0,
+    });
+    expect(() => assertPublication(second, fixture, seen, undefined)).toThrow(
+      'publication_followup_without_earlier_publication',
+    );
+    for (const previous of [
+      { ...first, mrIid: 8 },
+      { ...first, branch: 'support-agent/ffffffffffffffff' },
+      { ...first, commit: commit(2) },
+    ])
+      expect(() => assertPublication(second, fixture, seen, previous)).toThrow(
+        'publication_followup_not_same_mr_new_commit',
+      );
+  });
+
+  it('runs the exact container read-back with read operations only and no credential output', () => {
+    const fixture = publicationFixture();
+    const e = evidence();
+    let code = '',
+      argument = '';
+    nativeRead(
+      {},
+      'publication',
+      { teamId: 'TTEST', channelId: 'CTEST', fixture, evidence: e },
+      (_d: unknown, args: string[]) => {
+        code = args[6]!;
+        argument = args[7]!;
+        return '{}';
+      },
+    );
+    const config = (tools: unknown[]) => ({
+      installations: [identity.installation],
+      toolAssignments: [
+        { teamId: 'TTEST', channelId: 'CTEST', tools },
+        {
+          teamId: 'TOTHER',
+          channelId: 'CTEST',
+          tools: [{ kind: 'gitlab', host: 'gitlab.example.com', instanceId: 'ti_other' }],
+        },
+      ],
+      version: 1,
+      hash: 'safe',
+    });
+    const gitlab = {
+      kind: 'gitlab',
+      host: 'gitlab.example.com',
+      instanceId: 'ti_gitlab',
+      credentialVersion: 3,
+      ready: true,
+    };
+    // A fake fetch inside the container program: the admin config, then the
+    // tool runtime's answer to each read; it logs each request to stderr.
+    const run = (
+      tools: unknown[],
+      answer: Record<string, unknown> = { status: 'completed', truncated: false },
+    ) => {
+      const prefix = `const config=${JSON.stringify(config(tools))};const answer=${JSON.stringify(answer)};globalThis.fetch=async(url,init)=>{const body=init.body?JSON.parse(init.body):null;process.stderr.write(JSON.stringify({url,auth:init.headers.authorization,body})+'\\n');const r=url.endsWith('/internal/config')?config:{output:JSON.stringify({read:body.operation}),...answer};return {ok:true,status:200,json:async()=>r}};`;
+      const p = spawnSync(
+        process.execPath,
+        ['--input-type=module', '-e', prefix + code, argument],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            ADMIN_URL: 'http://admin.invalid/',
+            ADMIN_INTERNAL_TOKEN: 'never-export-admin',
+            CLI_RUNTIME_URL: 'http://cli-runtime.invalid/',
+            CLI_RUNTIME_TOKEN: 'never-export-runtime',
+          },
+        },
+      );
+      const log = p.stderr
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line) as { url: string; auth: string; body: unknown });
+      return { p, log };
+    };
+    const ok = run([gitlab, { kind: 'webSearch', instanceId: 'ti_search' }]);
+    expect(ok.p.status, ok.p.stderr).toBe(0);
+    expect(JSON.parse(ok.p.stdout)).toEqual({
+      project: { read: 'get_project' },
+      mr: { read: 'get_merge_request' },
+      files: [{ read: 'get_repository_file' }],
+    });
+    expect(ok.p.stdout).not.toMatch(/never-export/);
+    expect(ok.log.map((l) => l.url)).toEqual([
+      'http://admin.invalid/internal/config',
+      'http://cli-runtime.invalid/gitlab',
+      'http://cli-runtime.invalid/gitlab',
+      'http://cli-runtime.invalid/gitlab',
+    ]);
+    expect(ok.log[0]!.auth).toBe('Bearer never-export-admin');
+    expect(ok.log.slice(1).map((l) => l.auth)).toEqual(
+      Array(3).fill('Bearer never-export-runtime'),
+    );
+    const base = {
+      instanceId: 'ti_gitlab',
+      teamId: 'TTEST',
+      credentialVersion: 3,
+      timeoutMs: 30000,
+      maxOutputBytes: 200000,
+    };
+    expect(ok.log.slice(1).map((l) => l.body)).toEqual([
+      {
+        ...base,
+        operation: 'get_project',
+        operationArgs: { kind: 'get_project', project: 'group/project' },
+      },
+      {
+        ...base,
+        operation: 'get_merge_request',
+        operationArgs: {
+          kind: 'get_merge_request',
+          project: 'group/project',
+          merge_request_iid: 7,
+        },
+      },
+      {
+        ...base,
+        operation: 'get_repository_file',
+        operationArgs: {
+          kind: 'get_repository_file',
+          project: 'group/project',
+          file_path: 'SUPPORT_AGENT_PUBLISH.md',
+          ref: commit(1),
+        },
+      },
+    ]);
+    // No single GitLab instance on the fixture's host, an unfinished or
+    // truncated read: the read-back fails and prints nothing.
+    for (const failing of [
+      run([]),
+      run([gitlab, { ...gitlab, instanceId: 'ti_second' }]),
+      run([{ ...gitlab, host: 'gitlab.example.org' }]),
+      run([gitlab], { status: 'failed', truncated: false }),
+      run([gitlab], { status: 'completed', truncated: true }),
+    ]) {
+      expect(failing.p.status).toBe(2);
+      expect(failing.p.stdout).toBe('');
+    }
+    // A receipt that does not name the fixture's project reads nothing from GitLab.
+    nativeRead(
+      {},
+      'publication',
+      { teamId: 'TTEST', channelId: 'CTEST', fixture, evidence: { ...e, project: 'group/other' } },
+      (_d: unknown, args: string[]) => {
+        argument = args[7]!;
+        return '{}';
+      },
+    );
+    const refused = run([gitlab]);
+    expect(refused.p.status).toBe(2);
+    expect(refused.log.map((l) => l.url)).toEqual(['http://admin.invalid/internal/config']);
+    // The driver maps any failure to one fixed code.
+    expect(() =>
+      nativeRead(
+        {},
+        'publication',
+        { teamId: 'TTEST', channelId: 'CTEST', fixture, evidence: e },
+        () => {
+          throw new Error('exit 2');
+        },
+      ),
+    ).toThrow('publication_readback_unavailable');
+  });
+
+  it('reports the coding mode publish only for sandbox mode with CODING_PUBLISH=on', () => {
+    let code = '',
+      argument = '';
+    nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
+      code = args[6]!;
+      argument = args[7]!;
+      return '{}';
+    });
+    const mode = (env: Record<string, string>) => {
+      const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...env },
+      });
+      expect(p.status, p.stderr).toBe(0);
+      return JSON.parse(p.stdout).mode;
+    };
+    expect(mode({ CODING_MODE: 'sandbox', CODING_PUBLISH: 'on' })).toBe('publish');
+    expect(mode({ CODING_MODE: ' sandbox ', CODING_PUBLISH: 'on\n' })).toBe('publish');
+    expect(mode({ CODING_MODE: 'sandbox', CODING_PUBLISH: 'off' })).toBe('sandbox');
+    expect(mode({ CODING_MODE: 'sandbox' })).toBe('sandbox');
+    expect(mode({ CODING_MODE: 'explore', CODING_PUBLISH: 'on' })).toBe('explore');
+    expect(mode({ CODING_PUBLISH: 'on' })).toBe('off');
+    expect(mode({})).toBe('off');
+  });
+
+  it("passes the run's publications through the inspection", () => {
+    let code = '',
+      argument = '';
+    nativeRead(
+      {},
+      'inspect',
+      { installationId: 'UAPP', teamId: 'TTEST', channelId: 'CTEST' },
+      (_d: unknown, args: string[]) => {
+        code = args[6]!;
+        argument = args[7]!;
+        return '{}';
+      },
+    );
+    const publications = inspection().publications;
+    const responses = [
+      { status: 200, body: { runId: 'run-2', owner: 'o1' } },
+      { status: 200, body: { runId: 'run-2', active: false, publications, extra: 'dropped' } },
+    ];
+    const prefix = `const r=${JSON.stringify(responses)};globalThis.fetch=async()=>{const x=r.shift();return {ok:x.status<300,status:x.status,json:async()=>x.body}};`;
+    const p = spawnSync(process.execPath, ['--input-type=module', '-e', prefix + code, argument], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        NATIVE_APPLICATION_PORT: '1',
+        SERVICE_TOKEN: 'never-export-this',
+      },
+    });
+    expect(p.status, p.stderr).toBe(0);
+    const out = JSON.parse(p.stdout);
+    expect(out.publications).toEqual(publications);
+    expect(out.extra).toBeUndefined();
+  });
+
+  it('verifies each publication step with the earlier publication and refuses unexpected ones', async () => {
+    const value = validateScenario({
+      name: 'publish flow',
+      covers: ['synthetic publish flow'],
+      budget: { turns: 2, modelRequests: 6 },
+      mode: 'tools',
+      coding: 'publish',
+      requires: ['gitlab'],
+      steps: [
+        { prompt: 'publish v1', contains: ['published'], publication: publicationFixture() },
+        {
+          prompt: 'publish v2',
+          contains: ['published'],
+          publication: { ...publicationFixture(), followUp: true },
+        },
+      ],
+    });
+    const run = async (
+      publications: (runId: string) => unknown[],
+      verifyPublication?: (...args: unknown[]) => Promise<unknown>,
+      scenarioValue = value,
+    ) => {
+      const app = answeringApp(() => 'published');
+      const report: Record<string, unknown> & { attempts: Array<Record<string, unknown>> } = {
+        attempts: [],
+      };
+      const outcome = await runScenario({
+        scenario: scenarioValue,
+        slack: app.slack,
+        identity: { ...identity, assignedTools: 1, readyKinds: ['gitlab'] },
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => {
+          const state = (await app.inspect(root)) as Record<string, unknown> | null;
+          return state && { ...state, publications: publications(String(state.runId)) };
+        },
+        ...(verifyPublication ? { verifyPublication } : {}),
+      }).then(
+        () => null,
+        (error: Error) => error,
+      );
+      return { outcome, report };
+    };
+    const calls: unknown[][] = [];
+    const verify = async (current: unknown, fixture: unknown, previous: unknown) => {
+      calls.push([(current as { runId: string }).runId, fixture, previous]);
+      return { commit: `commit-${calls.length}` };
+    };
+    const passed = await run((runId) => [{ run_id: runId, outcome: 'confirmed' }], verify);
+    expect(passed.outcome).toBeNull();
+    expect(calls).toEqual([
+      ['run-1', value.steps[0].publication, undefined],
+      ['run-2', value.steps[1].publication, { commit: 'commit-1' }],
+    ]);
+    expect(passed.report.attempts.map((a) => a.publication)).toEqual([
+      { commit: 'commit-1' },
+      { commit: 'commit-2' },
+    ]);
+    // A failed read-back fails the step.
+    const failed = await run(
+      () => [],
+      async () => {
+        throw new LiveError('publication_not_confirmed');
+      },
+    );
+    expect(failed.outcome?.message).toBe('publication_not_confirmed');
+    // Without the read-back, a publication scenario never runs.
+    const unverified = await run(() => []);
+    expect(unverified.outcome?.message).toBe('publication_verification_required');
+    expect(unverified.report.attempts).toEqual([]);
+    // A step that declares no publication must create none.
+    const plain = validateScenario({
+      ...value,
+      steps: [{ prompt: 'just answer', contains: ['published'], discovery: true }],
+    });
+    const unexpected = await run(
+      (runId) => [{ run_id: runId, outcome: 'uncertain' }],
+      verify,
+      plain,
+    );
+    expect(unexpected.outcome?.message).toBe('step_produced_unexpected_publication');
+    expect((await run(() => [], verify, plain)).outcome).toBeNull();
+  });
+
+  it('switches to publish mode for the scenario and always restores off', async () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'publish-mode-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
+      const calls: string[] = [];
+      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
+        calls.push([action, model, coding].filter(Boolean).join(' '));
+        return { ok: true };
+      };
+      let state: Record<string, unknown> | undefined;
+      await expect(
+        inCodingMode(
+          {
+            root: dir,
+            needed: 'publish',
+            values: { 'switch-mode': true },
+            deps: {
+              testStack,
+              composeProject: `native-publish-${path.basename(dir).toLowerCase()}`,
+            },
+            record: (s: never) => (state = s),
+          },
+          async () => {
+            throw new Error('scenario failed');
+          },
+        ),
+      ).rejects.toThrow('scenario failed');
+      expect(calls).toEqual(['down', 'up gateway publish', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'publish', switched: true, restored: true });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('live-test GitLab project fixtures', () => {
+  const folder = 'tests/live/fixtures/gitlab-project';
+
+  it('starts one sentinel service from the preloaded image on the host network', () => {
+    expect(parseYaml(fs.readFileSync(`${folder}/compose.yaml`, 'utf8'))).toEqual({
+      services: {
+        sentinel: { image: SENTINEL_IMAGE, pull_policy: 'never', network_mode: 'host' },
+      },
+    });
+  });
+
+  it('lints trailing whitespace in the checkout, in merge request pipelines only', () => {
+    const ci = parseYaml(fs.readFileSync(`${folder}/ci/lint.yml`, 'utf8'));
+    expect(Object.keys(ci)).toEqual(['lint']);
+    // The project's trace job image: no git in it, so the script needs none.
+    expect(ci.lint.image).toBe('alpine:3.20');
+    expect(Object.keys(ci.lint).sort()).toEqual(['image', 'rules', 'script']);
+    expect(ci.lint.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]);
+    expect(ci.lint.script).toHaveLength(1);
+    // The job's script under POSIX sh in a synthetic repository.
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lint-fixture-'));
+    try {
+      const git = (...args: string[]) =>
+        expect(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+      git('init', '-q');
+      fs.writeFileSync(path.join(dir, 'clean.md'), 'clean\n');
+      fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing \n');
+      fs.writeFileSync(path.join(dir, 'binary.bin'), Buffer.from([0, 1, 32, 10]));
+      git('add', 'clean.md', 'with space.txt', 'binary.bin');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'trailing \n');
+      const lint = () =>
+        spawnSync('sh', ['-c', ci.lint.script[0]], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH },
+        });
+      const failed = lint();
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain('with space.txt:1:trailing ');
+      // Binary and clean files pass; nothing under .git is read (the commit
+      // message above ends in whitespace).
+      expect(failed.stdout).not.toMatch(/clean\.md|binary\.bin|\.git\//);
+      fs.writeFileSync(path.join(dir, 'with space.txt'), 'trailing\n');
+      const passed = lint();
+      expect(passed.status, passed.stdout).toBe(0);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

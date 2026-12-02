@@ -41,8 +41,13 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
 ];
-/** Coding modes a scenario can require; the test instance rests in `off`. */
-export const CODING_SCENARIO_MODES = ['explore', 'sandbox'];
+/** Polls a suspended question step waits for the question before it fails. */
+const QUESTION_POLLS = 4;
+/** Coding modes a scenario can require; the test instance rests in `off`.
+ * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`). */
+export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish'];
+/** Coding modes with the sandbox tools (and the static sandbox's reset). */
+const SANDBOX_CODING_MODES = ['sandbox', 'publish'];
 export class LiveError extends Error {
   constructor(code, blocked = false) {
     super(code);
@@ -288,6 +293,7 @@ export function validateScenario(value) {
         'discovery',
         'explore',
         'sandbox',
+        'publication',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
@@ -295,7 +301,9 @@ export function validateScenario(value) {
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
-      (step.sandbox !== undefined && (step.sandbox !== true || value.coding !== 'sandbox')) ||
+      (step.sandbox !== undefined &&
+        (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
+      (step.publication !== undefined && value.coding !== 'publish') ||
       !validPrompt(step.prompt) ||
       // A held or refused step has no answer of its own; it may only name what
       // must never appear.
@@ -356,12 +364,87 @@ export function validateScenario(value) {
         step.question ||
         step.discovery ||
         step.explore ||
-        step.sandbox
+        step.sandbox ||
+        step.publication
       )
     )
       fail('tool_step_evidence_required');
   }
+  validatePublications(value.steps);
   return value;
+}
+/**
+ * A step's `publication` fixture: the task merge request the step's run must
+ * have published, read back from GitLab with read operations only. `files`
+ * name a path and its exact content at the MR's head commit (one trailing
+ * newline is not significant); `media` is the number of uploads the bot
+ * section must show; `followUp` asserts the earlier publication's MR with a
+ * new commit. The project is the live-test project
+ * ({@link assertPublicationProject}).
+ */
+function validatePublications(steps) {
+  const keys = (v, allowed) =>
+    v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    Object.keys(v).every((k) => allowed.includes(k));
+  let earlier = false;
+  for (const step of steps) {
+    const p = step.publication;
+    if (p === undefined) continue;
+    if (
+      !keys(p, ['host', 'project', 'projectId', 'targetBranch', 'files', 'media', 'followUp']) ||
+      !/^[a-z0-9.-]+$/.test(p.host ?? '') ||
+      !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(p.project ?? '') ||
+      !Number.isSafeInteger(p.projectId) ||
+      p.projectId < 1 ||
+      !/^[A-Za-z0-9_./-]{1,200}$/.test(p.targetBranch ?? '') ||
+      !Array.isArray(p.files) ||
+      !p.files.length ||
+      p.files.length > 10 ||
+      (p.media !== undefined && (!Number.isSafeInteger(p.media) || p.media < 0 || p.media > 4)) ||
+      (p.followUp !== undefined && p.followUp !== true) ||
+      // A follow-up needs an earlier publication; the first one is never one.
+      (p.followUp === true) !== earlier ||
+      step.question ||
+      step.wait === false ||
+      step.refused
+    )
+      fail('invalid_publication_fixture');
+    for (const file of p.files)
+      if (
+        !keys(file, ['path', 'content']) ||
+        typeof file.path !== 'string' ||
+        !file.path ||
+        file.path.length > 300 ||
+        file.path.startsWith('/') ||
+        file.path.split('/').some((x) => !x || x === '..' || x === '.') ||
+        typeof file.content !== 'string' ||
+        !file.content ||
+        file.content.length > 2000
+      )
+        fail('invalid_publication_fixture');
+    earlier = true;
+  }
+}
+/**
+ * The runner writes nothing to GitLab and reads back only the live-test
+ * project (live-test-rules.md, "GitLab writes"): every publication fixture
+ * names `.env.e2e`'s project, its ID, host and target branch.
+ */
+export function assertPublicationProject(scenario, env) {
+  const value = (name) => env[name]?.trim() ?? '';
+  for (const step of scenario.steps) {
+    const p = step.publication;
+    if (
+      p &&
+      (p.project !== value('E2E_GITLAB_PROJECT') ||
+        p.projectId !== Number(value('E2E_GITLAB_PROJECT_ID')) ||
+        p.host !== value('E2E_GITLAB_HOST') ||
+        p.targetBranch !== value('E2E_GITLAB_TARGET_BRANCH'))
+    )
+      fail('invalid_publication_fixture');
+  }
 }
 /** An edit or delete of an earlier step's message (stub suite only). */
 function isChangeStep(step) {
@@ -396,8 +479,8 @@ function validChannelSettings(value) {
   );
 }
 /** Tool kinds a scenario needs in the test channel: its `requires`, `webSearch`
- * and `webFetch` for steps that use them. Every other kind must be
- * unassigned. Works on unvalidated scenario files too. */
+ * and `webFetch` for steps that use them, and GitLab for a publication. Every
+ * other kind must be unassigned. Works on unvalidated scenario files too. */
 export function neededTools(scenario) {
   const steps = [
     ...(Array.isArray(scenario?.steps) ? scenario.steps : []),
@@ -406,6 +489,7 @@ export function neededTools(scenario) {
   const kinds = new Set(Array.isArray(scenario?.requires) ? scenario.requires : []);
   if (steps.some((s) => s?.webSearch)) kinds.add('webSearch');
   if (steps.some((s) => s?.webFetch)) kinds.add('webFetch');
+  if (steps.some((s) => s?.publication)) kinds.add('gitlab');
   return TOOL_KINDS.filter((k) => kinds.has(k));
 }
 /** The exact assignment a scenario needs, from the workspace's existing
@@ -1113,7 +1197,7 @@ function assertVisibleCitations(text, ids) {
 }
 /** Service credentials are read only inside their existing container, never copied to host. */
 export function nativeRead(d, operation, body, execute = compose) {
-  if (!['identity', 'inspect', 'requests', 'model', 'coding'].includes(operation))
+  if (!['identity', 'inspect', 'requests', 'model', 'coding', 'publication'].includes(operation))
     fail('unsupported_native_read');
   if (
     operation === 'requests' &&
@@ -1142,15 +1226,35 @@ export function nativeRead(d, operation, body, execute = compose) {
         }
         console.log(JSON.stringify({requests,inference}));
       } else if(op==='coding') {
-        console.log(JSON.stringify({mode:process.env.CODING_MODE||'off'}));
+        const mode=(process.env.CODING_MODE||'').trim()||'off';
+        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?'publish':mode}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
-      } else if(op==='identity') {
+      } else if(op==='identity'||op==='publication') {
         const c=await call(process.env.ADMIN_URL.replace(/\/$/,'')+'/internal/config',process.env.ADMIN_INTERNAL_TOKEN,null);
         const i=c.installations.find(i=>i.teamId===body.teamId);
         if(!i)throw Error('missing installation');
         const assigned=c.toolAssignments.filter(a=>a.teamId===body.teamId&&a.channelId===body.channelId);
-        console.log(JSON.stringify({installation:i,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
+        if(op==='identity') console.log(JSON.stringify({installation:i,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
+        else {
+          // The channel's own GitLab instance, read operations only.
+          const candidates=assigned.flatMap(a=>a.tools).filter(t=>t.kind==='gitlab'&&t.host===body.fixture.host);
+          if(candidates.length!==1)throw Error('binding');
+          const t=candidates[0];
+          const read=async(args)=>{
+            if(!['get_project','get_merge_request','get_repository_file'].includes(args.kind))throw Error('operation');
+            const r=await call(process.env.CLI_RUNTIME_URL.replace(/\/$/,'')+'/gitlab',process.env.CLI_RUNTIME_TOKEN,{instanceId:t.instanceId,teamId:body.teamId,credentialVersion:t.credentialVersion,operation:args.kind,operationArgs:args,timeoutMs:30000,maxOutputBytes:200000});
+            if(r.status!=='completed'||r.truncated)throw Error('read');
+            return JSON.parse(r.output);
+          };
+          const p=body.fixture, e=body.evidence;
+          if(e.project!==p.project||e.projectId!==p.projectId||!/^[a-f0-9]{40}$/.test(e.commit)||!Number.isSafeInteger(e.mrIid))throw Error('receipt');
+          const project=await read({kind:'get_project',project:p.project});
+          const mr=await read({kind:'get_merge_request',project:p.project,merge_request_iid:e.mrIid});
+          const files=[];
+          for(const file of p.files)files.push(await read({kind:'get_repository_file',project:p.project,file_path:file.path,ref:e.commit}));
+          console.log(JSON.stringify({project,mr,files}));
+        }
       } else {
         const base='http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT;
         let i,refused;
@@ -1162,7 +1266,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -1190,6 +1294,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         requests: 'model_request_count_unavailable',
         model: 'selected_model_unavailable',
         coding: 'coding_mode_unavailable',
+        publication: 'publication_readback_unavailable',
       }[operation] ?? 'native_admin_identity_unavailable',
     );
   }
@@ -1286,6 +1391,137 @@ export function assertSandbox(inspection) {
   };
 }
 
+/**
+ * A `publication` step's receipt (from the run's inspection): exactly one,
+ * this run's, `confirmed`, naming the fixture's project, its target branch,
+ * a task branch `support-agent/<ws16>` and the MR's URL on the fixture's
+ * host. Any other receipt, an uncertain one of the task among them, fails.
+ */
+export function publicationEvidence(inspection, fixture) {
+  const receipts = inspection.publications;
+  if (
+    !Array.isArray(receipts) ||
+    receipts.length !== 1 ||
+    receipts[0].run_id !== inspection.runId ||
+    receipts[0].outcome !== 'confirmed'
+  )
+    throw new LiveError('publication_not_confirmed');
+  const e = receipts[0].evidence;
+  if (
+    !e ||
+    e.state !== 'completed' ||
+    e.project !== fixture.project ||
+    e.projectId !== fixture.projectId ||
+    e.targetBranch !== fixture.targetBranch ||
+    !/^[a-f0-9]{40}$/.test(e.commit ?? '') ||
+    !/^support-agent\/[a-f0-9]{16}$/.test(e.branch ?? '') ||
+    !Number.isSafeInteger(e.mrIid) ||
+    e.mrIid < 1 ||
+    e.mrUrl !== `https://${fixture.host}/${fixture.project}/-/merge_requests/${e.mrIid}` ||
+    !Array.isArray(e.media) ||
+    e.media.length < (fixture.media ?? 0)
+  )
+    throw new LiveError('publication_receipt_identity_mismatch');
+  return e;
+}
+/** The bot section of a task MR's description and its task marker. */
+const BOT_START = '<!-- support-agent:start -->';
+const BOT_END = '<!-- support-agent:end -->';
+/** The task marker on the section's last line, right before its end marker (CRLF too). */
+const TASK_FOOTER = /\r?\n\[task:([a-f0-9]{32,64})\]\r?\n$/;
+/** The description's one bot section (without its markers), or undefined. */
+function botSectionOf(description) {
+  const count = (marker) => description.split(marker).length - 1;
+  if (count(BOT_START) !== 1 || count(BOT_END) !== 1) return undefined;
+  const start = description.indexOf(BOT_START) + BOT_START.length;
+  const end = description.indexOf(BOT_END);
+  return end < start ? undefined : description.slice(start, end);
+}
+/** An upload's Markdown: an image (`![…](…)`) or, for a video, a plain link. Group 1: the name. */
+const UPLOAD_MARKDOWN = /!?\[[^\]\n]*\]\(\/uploads\/[0-9a-f]{10,64}\/([A-Za-z0-9._-]+)\)/g;
+/** A trailing newline is not significant in a declared file. */
+const fileText = (text) => text.replace(/\r?\n$/, '');
+/**
+ * Checks what GitLab holds for a confirmed publication, read back through
+ * the channel's GitLab instance (`observed`: the project, the MR and each
+ * declared file at the receipt's commit): the MR is the receipt's, open, in
+ * the fixture's project, from the task branch into the target branch, at
+ * the receipt's commit, with the task marker and the bot section; each file
+ * has its declared content; the bot section shows the uploads. A follow-up
+ * publication is the earlier one's MR with a new commit.
+ */
+export function assertPublication(inspection, fixture, observed, previous) {
+  const e = publicationEvidence(inspection, fixture);
+  const { project, mr, files } = observed ?? {};
+  if (
+    project?.id !== fixture.projectId ||
+    project.path_with_namespace !== fixture.project ||
+    mr?.project_id !== e.projectId ||
+    mr.source_project_id !== e.projectId ||
+    mr.target_project_id !== e.projectId ||
+    mr.iid !== e.mrIid ||
+    mr.state !== 'opened' ||
+    mr.source_branch !== e.branch ||
+    mr.target_branch !== fixture.targetBranch ||
+    mr.web_url !== e.mrUrl ||
+    mr.sha !== e.commit ||
+    !Array.isArray(files) ||
+    files.length !== fixture.files.length
+  )
+    throw new LiveError('published_remote_identity_mismatch');
+  const description = typeof mr.description === 'string' ? mr.description : '';
+  // The task marker counts only on the section's last line.
+  const bot = botSectionOf(description);
+  const marker = bot === undefined ? undefined : TASK_FOOTER.exec(bot)?.[1];
+  if (
+    marker === undefined ||
+    `support-agent/${marker.slice(0, 16)}` !== e.branch ||
+    !bot.includes(`Commit: ${e.commit}`)
+  )
+    throw new LiveError('published_mr_description_mismatch');
+  // The bot section links exactly the receipt's media, at least the declared number.
+  const uploads = [...bot.matchAll(UPLOAD_MARKDOWN)].map((m) => m[1]).sort();
+  if (
+    uploads.length < (fixture.media ?? 0) ||
+    JSON.stringify(uploads) !== JSON.stringify([...e.media].sort())
+  )
+    throw new LiveError('published_media_missing');
+  if (fixture.followUp) {
+    if (!previous) throw new LiveError('publication_followup_without_earlier_publication');
+    if (previous.mrIid !== e.mrIid || previous.branch !== e.branch || previous.commit === e.commit)
+      throw new LiveError('publication_followup_not_same_mr_new_commit');
+  }
+  const verified = fixture.files.map((expected, index) => {
+    const file = files[index];
+    if (
+      file?.file_path !== expected.path ||
+      file.commit_id !== e.commit ||
+      file.encoding !== 'text' ||
+      typeof file.content !== 'string'
+    )
+      throw new LiveError('published_file_identity_mismatch');
+    // The tool runtime decodes repository files before redacting them.
+    const bytes = Buffer.from(file.content, 'utf8');
+    const sha256 = hash(bytes);
+    if (bytes.length !== file.size || sha256 !== file.content_sha256)
+      throw new LiveError('published_file_bytes_mismatch');
+    if (fileText(file.content) !== fileText(expected.content))
+      throw new LiveError('published_file_content_mismatch');
+    return { path: expected.path, bytes: bytes.length, sha256 };
+  });
+  return {
+    project: e.project,
+    projectId: e.projectId,
+    branch: e.branch,
+    targetBranch: e.targetBranch,
+    commit: e.commit,
+    mrIid: e.mrIid,
+    mrUrl: e.mrUrl,
+    media: uploads.length,
+    files: verified,
+  };
+}
+
 export function assertWebFetch(inspection, step) {
   const receipts = inspection.webFetch;
   const expected = hash(new URL(step.webFetch.url).href);
@@ -1320,10 +1556,14 @@ export async function runScenario({
   models = {},
   manageTools = false,
   gitlabHost = null,
+  verifyPublication,
   signal,
   delay: pause = (ms) => new Promise((r) => setTimeout(r, ms)),
   timeoutMs = 180000,
 }) {
+  // A publication is read back from GitLab; without the read-back it is never asserted.
+  if (scenario.steps.some((s) => s.publication) && !verifyPublication)
+    fail('publication_verification_required');
   // An interrupt ends the current wait; the restores below still run.
   const interrupted = () => new LiveError('interrupted');
   const delay = async (ms) => {
@@ -1699,6 +1939,7 @@ export async function runScenario({
       if (
         retained.state === 'passed' &&
         retained.answer &&
+        (!value.publication || retained.publication) &&
         (!value.webSearch || retained.webSearch) &&
         (!value.webFetch || retained.webFetch)
       ) {
@@ -1903,6 +2144,9 @@ export async function runScenario({
       }
     }
     const until = Date.now() + timeoutMs;
+    // Polls that saw the run suspended and app messages without the question:
+    // the question may still be on its way (a status line can come first).
+    let unmatchedQuestionPolls = 0;
     for (;;) {
       const current = await observe(rootTs, entry);
       if (own(current)) {
@@ -1930,8 +2174,12 @@ export async function runScenario({
             save();
             return rootTs;
           }
-          if (asked.length) throw new LiveError('expected_question_fact_missing');
+          if (asked.length && ++unmatchedQuestionPolls >= QUESTION_POLLS)
+            throw new LiveError('expected_question_fact_missing');
         } else if (current.delivery?.outcome === 'delivered') {
+          // A step that declares no publication must create none.
+          if (!value.publication && current.publications?.length)
+            throw new LiveError('step_produced_unexpected_publication');
           const webSearch = value.webSearch ? assertWebSearch(current, value) : undefined;
           const citations =
             webSearch && report.selectedModel?.route === 'openai'
@@ -1940,6 +2188,13 @@ export async function runScenario({
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
           const explore = value.explore ? assertExplore(current) : undefined;
           const sandbox = value.sandbox ? assertSandbox(current) : undefined;
+          const publication = value.publication
+            ? await verifyPublication(
+                current,
+                value.publication,
+                report.attempts.findLast((a, i) => a.publication && i < index)?.publication,
+              )
+            : undefined;
           const expected = withChannel(value);
           const answer = assertAnswer(
             await threadMessages(slack, channel, rootTs),
@@ -1991,6 +2246,7 @@ export async function runScenario({
             ...(webFetch ? { webFetch } : {}),
             ...(explore ? { explore } : {}),
             ...(sandbox ? { sandbox } : {}),
+            ...(publication ? { publication } : {}),
           });
           save();
           return rootTs;
@@ -2123,6 +2379,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const scenario = validateScenario(
       resolveScenarioFixtures(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), env),
     );
+    assertPublicationProject(scenario, env);
     report.scenario = { name: scenario.name, sha256: hash(JSON.stringify(scenario)) };
     if (scenario.covers) report.covers = scenario.covers;
     if (scenario.budget) report.budget = scenario.budget;
@@ -2224,9 +2481,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       report.resumedFrom = path.resolve(values['resume-report']);
       report.attempts = prior.attempts;
     }
-    // A sandbox scenario starts on an empty static sandbox (handover: reset
-    // between scenarios); a resumed report continues on the sandbox it left.
-    if (scenario.coding === 'sandbox' && !values['resume-report']) {
+    // A sandbox or publish scenario starts on an empty static sandbox (handover:
+    // reset between scenarios); a resumed report continues on the sandbox it left.
+    if (SANDBOX_CODING_MODES.includes(scenario.coding) && !values['resume-report']) {
       report.sandboxReset = (deps.sandboxReset ?? sandboxReset)(d);
       save();
     }
@@ -2269,6 +2526,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       signal: deps.signal,
       ...(deps.delay ? { delay: deps.delay } : {}),
       timeoutMs: scenario.mode === 'tools' ? 660000 : 180000,
+      // Read operations through the channel's GitLab instance only; the runner writes nothing.
+      verifyPublication: async (current, fixture, previous) => {
+        const evidence = publicationEvidence(current, fixture);
+        const observed = read(d, 'publication', { teamId, channelId, fixture, evidence });
+        return assertPublication(current, fixture, observed, previous);
+      },
       inspect: (rootTs, auth) =>
         read(d, 'inspect', {
           installationId: identity.installation.botUserId,

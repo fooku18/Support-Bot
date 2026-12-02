@@ -267,15 +267,16 @@ tool is gone at the next run and back once assigned again is T3
 
 Gateway suite (T5), `tests/live/scenarios/`:
 
-| Scenario                 | Tools                                         | Also needs                                                                                 | What it shows, besides the stub suite                                         |
-| ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `answer-continuity.json` | None                                          |                                                                                            | The model applies a correction and keeps another thread out                   |
-| `gitlab-discovery.json`  | `gitlab`                                      | `E2E_GITLAB_*` including the trace job                                                     | Typed GitLab reads and the head and tail of a long job trace                  |
-| `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                 | Explore: a clone and a read in the thread's workspace                         |
-| `coding-sandbox.json`    | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox) | A plan, a confirming thread reply, then a change and a command in the sandbox |
-| `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                | The model picks each read-only service tool                                   |
-| `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`   | Hosted search within the selected provider                                    |
-| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6             | Direct page fetch                                                             |
+| Scenario                 | Tools                                         | Also needs                                                                                 | What it shows, besides the stub suite                                                              |
+| ------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `answer-continuity.json` | None                                          |                                                                                            | The model applies a correction and keeps another thread out                                        |
+| `gitlab-discovery.json`  | `gitlab`                                      | `E2E_GITLAB_*` including the trace job                                                     | Typed GitLab reads and the head and tail of a long job trace                                       |
+| `coding-explore.json`    | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                 | Explore: a clone and a read in the thread's workspace                                              |
+| `coding-sandbox.json`    | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox) | A plan, a confirming thread reply, then a change and a command in the sandbox                      |
+| `coding-publish.json`    | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)            | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR |
+| `service-tools.json`     | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                | The model picks each read-only service tool                                                        |
+| `web-search.json`        | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`   | Hosted search within the selected provider                                                         |
+| `web-fetch.json`         | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6             | Direct page fetch                                                                                  |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.
@@ -342,14 +343,14 @@ fresh PostgreSQL 17 containers. `application` is the default. For suites that us
 Unix sockets, use a checkout with a short absolute path if the driver reports
 that the PostgreSQL socket path is too long.
 
-| Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                          | Needs                                              | Duration | Records |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------- | ------: |
-| `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                         | PostgreSQL image                                   | 2 min    |      82 |
-| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation | `--image-tag`, `openssl`                           | 24 s     |      22 |
-| `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                               | `--image-tag`                                      | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                  | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      16 |
-| `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume                                                                                                      | `--image-tag` (`runtime`, `sandbox`), `openssl`    | 55 s     |      16 |
-| `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                            | PostgreSQL image                                   | 25 s     |       2 |
+| Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                                                                       | Needs                                              | Duration | Records |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------- | ------: |
+| `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                                                      | PostgreSQL image                                   | 2 min    |      82 |
+| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                              | `--image-tag`, `openssl`                           | 24 s     |      22 |
+| `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                                                                            | `--image-tag`                                      | 9 s      |       8 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the three GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                          | `--image-tag` (`cli-runtime`, `egress`), `openssl` | 20 s     |      18 |
+| `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume; then, with `CODING_PUBLISH=on`, publication through the proxy: the task MR, a follow-up commit, a screenshot upload, the receipts and every stop | `--image-tag` (`runtime`, `sandbox`), `openssl`    | 55 s     |      16 |
+| `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                                                                         | PostgreSQL image                                   | 25 s     |       2 |
 
 `application` provisions a store with the real `provision` and `upgrade`
 entrypoints, bundles
@@ -476,19 +477,28 @@ fake GitLab on `outbound`. The sandbox has no route but its proxy.
   runc: the 17 capabilities, not privileged, `SANDBOX_RUNC_COMPAT=1`, a
   named volume at `/workspace` and its `.tmp` at `/tmp`.
 - **`egress-sandbox`**: the runtime image's `egress` role with
-  `EGRESS_MODE=sandbox` and the build host `gitlab.example.com`.
+  `EGRESS_MODE=sandbox` and the build host `gitlab.example.com`. With
+  publication on, the agent's own Git and API traffic goes through it too.
 - **Fake GitLab** ([`native-sandbox-gitlab.ts`](../tests/integration/mastra/native-sandbox-gitlab.ts),
-  adapted from `79f4c4a`'s fixture): one project over HTTPS Git
-  (`git http-backend`, reads only) seeded from
+  adapted from `79f4c4a`'s fixture): two projects over HTTPS Git
+  (`git http-backend`, clone and push), the first seeded from
   `tests/fixtures/repository` plus two apps on one default port, a tiny
-  Compose stack, an image script, a probe and the run's CA.
+  Compose stack, an image script, a probe and the run's CA. Its REST API
+  answers the reads the agent uses, `get_current_user`, the merge request
+  list, read, create and update, and uploads (`markdown`, `url`,
+  `full_path`). A control endpoint, guarded by a per-run token, makes the
+  next write hang or fail with 403, and marks a merge request merged,
+  closed or retargeted. It logs every request with its remote address and
+  whether it carried the credential, and whether in a header or the URL.
 - **Client**: the real agent service, its sandbox tools and the `static`
   provider from `SANDBOX_*` settings, with a scripted Messages API stub as
   the model, so every tool runs through the real binding. The GitLab API
-  reads are a synthetic binding, as in `application`'s explore phase; the
-  clone is real HTTPS Git.
+  calls go through the CLI runtime's own handler (`handleGitlab`, in
+  process, with its own `CODING_PUBLISH`) and the real REST adapter; the
+  clone and the push are real HTTPS Git.
 
-One thread, three runs. The checks:
+One thread, three runs with `CODING_PUBLISH=off`, then publication runs in
+the same thread with it on. The checks:
 
 1. Before the plan is confirmed the clone goes into the mirror only, a
    command is refused, a read reads the mirror, and the provider sees no
@@ -510,12 +520,42 @@ One thread, three runs. The checks:
 11. a cancel suspends the static sandbox: the running backend stops, the
     checkout stays;
 12. a follow-up in the thread resumes (the notice comes first) without an
-    upload: the file is still there, the backend is not.
+    upload: the file is still there, the backend is not;
+13. with publication off, no write reaches the fake GitLab: no push and no
+    API write, and a direct create through the tool runtime is refused
+    (`CODING_PUBLISH is not on`) before any request.
+
+With `CODING_PUBLISH=on` (the agent's traffic through the proxy):
+
+14. a publication pushes `support-agent/<ws16>` (author and committer from
+    `get_current_user`, parent the cloned commit, the task marker in the
+    message), then GitLab refuses the MR create with 403: the receipt in
+    PostgreSQL is `failed`;
+15. the retry reuses the pushed commit without a second push and creates the
+    task MR into the cloned branch with the marker and a bot section whose
+    `Commit:` is the head; the screenshot's upload Markdown is in it and its
+    `full_path` is in the project; the receipt is `confirmed` with the
+    publication record, and the reply ends with the verified-publication line;
+16. a follow-up publishes a new commit on top of the first to the same MR,
+    with an update only;
+17. a merged, a closed and a retargeted MR each stop publication with no push
+    and no write;
+18. an MR create that times out (in a second project of the same thread)
+    leaves an `uncertain` receipt and the unconfirmed line; the push stays;
+19. after that every publish of the thread is refused
+    (`publication_uncertain_do_not_replay`) before any push, write or
+    receipt;
+20. every Git and API request carried the credential in a header, never in
+    the URL, and no model request contains it.
 
 Post-checks read the containers' own logs: the daemon uploaded the checkout
 exactly once, the proxy admitted the build host and refused `example.org`,
-and the fake GitLab served only authenticated reads. No retained file holds
-the synthetic Git credential or the daemon's token.
+the fake GitLab served only authenticated reads while publication was off,
+and every push and write after it came from the proxy's address with the
+credential in a header; the proxy admitted the build host for the agent. A
+search of the sandbox's whole filesystem and the daemon's log finds no
+GitLab credential. No retained file holds the synthetic Git credential or
+the daemon's token.
 
 Image builds, image scans and the lockfile audit are not automated yet.
 Live qualification of the image against Slack and direct model providers is T4 and T5.
@@ -643,9 +683,10 @@ scenario needs and back:
 4. It always runs `down` and `up` into the previously recorded mode, also
    after a failure, a block or an interrupt.
 
-A scenario with `"coding": "explore"` or `"coding": "sandbox"` runs only
-with the agent in that coding mode, and every other scenario only with
-coding off. Before each scenario the
+A scenario with `"coding": "explore"`, `"coding": "sandbox"` or
+`"coding": "publish"` runs only with the agent in that coding mode, and every
+other scenario only with coding off. `publish` is sandbox mode with
+`CODING_PUBLISH=on` (`--coding-mode publish`). Before each scenario the
 driver reads the agent's effective `CODING_MODE` in its container and is
 BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
 With `--switch-mode` it runs `test:stack:down` and
@@ -658,12 +699,26 @@ summary record `codingModeSwitch`; a failed return fails the suite
 recorded a `clone_repository` and a `mastra_workspace_read_file` call: the
 answer's wording never counts. A `"sandbox": true` step passes only when its
 run recorded an `exec` or a `verify` (in explore mode neither exists).
-Before a sandbox scenario (not when it resumes a report) the driver empties
+Before a sandbox or publish scenario (not when it resumes a report) the driver empties
 the static sandbox with `sandbox-reset.mjs` in the agent's container and
 records the counts as `sandboxReset`; a failed reset is BLOCKED
 (`sandbox_reset_failed`). A sandbox scenario confirms its plan the way the
 deployment's acceptance tests do: a plain thread reply `Confirm plan` (a
 `resume` step with `"mention": false`).
+
+A `publication` step (publish scenarios only) passes only when its run has
+exactly one receipt, its own and `confirmed`, for the fixture's project and
+target branch, on a `support-agent/<ws16>` branch, and GitLab holds what the
+receipt says. The driver reads that back through the channel's GitLab
+instance with `get_project`, `get_merge_request` and `get_repository_file`
+only, inside the agent container: the MR is open, from the task branch into
+the target branch, at the receipt's commit, with the task marker and a bot
+section naming the commit and showing the uploads, and each declared file
+has its declared content at that commit. A `followUp` publication must be the
+earlier one's MR with a new commit. The fixture must name `.env.e2e`'s
+project, ID, host and target branch (`invalid_publication_fixture`). A step
+without a `publication` whose run publishes anything fails
+(`step_produced_unexpected_publication`).
 
 The summary (or the single scenario's report) records `modelModeSwitch`:
 `from`, `to`, `switched`, `restored` and `restoredMode`. If the restore
@@ -691,6 +746,7 @@ Scenario fields beyond prompts and expected text:
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |
 | `discovery`           | A gateway step of a scenario with tools (`"mode": "tools"`) that only reads                                                                        |
+| `publication`         | Publish scenarios: the task MR the step's run must publish (`host`, `project`, `projectId`, `targetBranch`, `files`, `media`, `followUp`)          |
 
 `channelSettings` uses the settings service API with `E2E_ADMIN_TOKEN`. It reads the exact prior settings first and
 restores them at the end, also after a failure; an unconfirmed restore fails

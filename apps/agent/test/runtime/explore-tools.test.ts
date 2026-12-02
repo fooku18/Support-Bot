@@ -88,6 +88,7 @@ async function binding(bare = remote()) {
     storageDir: path.join(root, 'store'),
     gitlabHost: '127.0.0.1',
     gitlabToken: 'synthetic-token',
+    gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
     redact: (text) => text,
     log: createStageLogger('explore-test'),
     gitlab,

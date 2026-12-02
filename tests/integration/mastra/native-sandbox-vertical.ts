@@ -4,27 +4,45 @@
  * containers of the runtime image. Two roles:
  *
  * - `upstream`: the fake GitLab (`native-sandbox-gitlab.ts`) on 443 with the
- *   run's certificate, seeded from `tests/fixtures/repository`.
+ *   run's certificate, seeded from `tests/fixtures/repository` plus a second,
+ *   tiny project.
  * - `client`: the agent in sandbox mode. The real agent service, its
  *   sandbox tools and the `static` provider (built from `SANDBOX_*` settings
  *   by the production factory) against a sandbox container of the sandbox
  *   image; a scripted Messages API stub plays the model, so every tool runs
  *   through the real binding exactly as a model's call would. PostgreSQL is
- *   real; the GitLab API reads are a synthetic binding (as in the
- *   application suite's explore phase), the clone is real HTTPS Git.
+ *   real; the GitLab API calls go through the CLI runtime's own handler
+ *   (`handleGitlab`, in process, with its own `CODING_PUBLISH`) and the real
+ *   REST adapter to the fake GitLab; the clone and the push are real HTTPS Git.
  *
- * One thread, three runs: the plan run (clone, a refused command, a read of
- * the mirror, `propose_plan`; then the confirming reply and the work), a
- * run that is cancelled (the lifecycle suspends the sandbox: every process
- * stops, the volume stays), and a follow-up that resumes it.
+ * One thread. With `CODING_PUBLISH=off` (B2): the plan run (clone, a refused
+ * command, a read of the mirror, `propose_plan`; then the confirming reply
+ * and the work), a run that is cancelled (the lifecycle suspends the
+ * sandbox: every process stops, the volume stays), and a follow-up that
+ * resumes it; no write reaches the fake GitLab. Then the same thread with
+ * `CODING_PUBLISH=on` (B3), the agent's Git and API traffic through the
+ * egress proxy: a publication GitLab refuses after the push, a retry that
+ * reuses the pushed commit and creates the task MR with the screenshot, a
+ * follow-up that adds a commit to the same MR, a merged, closed and
+ * retargeted MR that stop publication, and a second project whose MR create
+ * times out: its receipt stays uncertain and nothing is published again.
  */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import {
+  CliInstanceRegistry,
+  handleGitlab,
+  initialGitlabState,
+  setInstanceRegistry,
+} from '../../../apps/tool-runtime/src/main.js';
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
@@ -39,15 +57,28 @@ import {
 import { DaemonClient } from '../../../apps/agent/src/infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../../apps/agent/src/infrastructure/sandbox/provider.js';
 import { migrateNative } from '../../../apps/agent/src/infrastructure/storage/native-migrations.js';
+import { configureOutbound } from '../../../apps/agent/src/infrastructure/outbound.js';
+import { operationScopeLabel } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
+import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
+import { GitlabNotSentError } from '../../../apps/agent/src/domain/publication/publish-project.js';
+import { PUBLICATION_UNCONFIRMED_LINE } from '../../../apps/agent/src/domain/delivery/long-answer.js';
 import {
   BACKEND_FACT,
+  CONTROL_HEADER,
+  GITLAB_USER,
   PROBE_ANSWER,
   SANDBOX_PROJECT,
+  SECOND_FACT,
+  SECOND_FILES,
+  SECOND_PROJECT,
   STACK_FACT,
   T3_IMAGE,
+  bareRepository,
   sandboxFixtureFiles,
   seedRepository,
   serveGitlab,
+  type FakeControl,
+  type FakeState,
 } from './native-sandbox-gitlab.js';
 
 const root = process.env.NATIVE_TEST_ROOT;
@@ -56,10 +87,21 @@ const role = process.argv[2];
 const credential = process.env.NATIVE_TEST_GIT_CREDENTIAL ?? '';
 if (credential.length < 32) throw new Error('synthetic Git credential required');
 
+const controlToken = process.env.NATIVE_TEST_CONTROL_TOKEN ?? '';
+if (controlToken.length < 32) throw new Error('synthetic control token required');
+
 if (role === 'upstream') {
   const dir = path.join(root, 'gitlab');
   const files = sandboxFixtureFiles(fs.readFileSync(process.env.NATIVE_TEST_CA!, 'utf8'));
-  const seeded = seedRepository(dir, process.env.NATIVE_TEST_FIXTURE!, files);
+  const seeded = {
+    [SANDBOX_PROJECT.path]: seedRepository(
+      dir,
+      SANDBOX_PROJECT,
+      process.env.NATIVE_TEST_FIXTURE!,
+      files,
+    ),
+    [SECOND_PROJECT.path]: seedRepository(dir, SECOND_PROJECT, null, SECOND_FILES),
+  };
   fs.writeFileSync(path.join(root, 'gitlab-seed.json'), JSON.stringify(seeded));
   const log = path.join(root, 'gitlab-requests.jsonl');
   serveGitlab({
@@ -67,6 +109,7 @@ if (role === 'upstream') {
     key: fs.readFileSync(process.env.NATIVE_TEST_TLS_KEY!),
     cert: fs.readFileSync(process.env.NATIVE_TEST_TLS_CERT!),
     credential,
+    controlToken,
     record: (entry) => fs.appendFileSync(log, `${JSON.stringify(entry)}\n`),
   }).listen(443, () => console.log('fake GitLab listening on 443'));
 } else if (role === 'client') {
@@ -75,6 +118,61 @@ if (role === 'upstream') {
 
 async function client() {
   const SLUG = SANDBOX_PROJECT.path.split('/').join('__');
+  const SLUG2 = SECOND_PROJECT.path.split('/').join('__');
+  // ---- the fake GitLab's records and switches (the suite's own, not the agent's) ----
+  const requestLog = path.join(root!, 'gitlab-requests.jsonl');
+  /** Every request the fake GitLab recorded, in order. */
+  const served = (): Array<Record<string, any>> =>
+    fs.existsSync(requestLog)
+      ? fs
+          .readFileSync(requestLog, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  const fakeCall = (method: 'GET' | 'POST', route: string, body?: unknown) =>
+    new Promise<any>((resolve, reject) => {
+      const req = https.request(
+        `https://gitlab.example.com/-/${route}`,
+        {
+          method,
+          headers: { [CONTROL_HEADER]: controlToken, 'content-type': 'application/json' },
+          timeout: 15_000,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () =>
+            res.statusCode === 200
+              ? resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+              : reject(new Error(`fake GitLab ${route} answered ${res.statusCode}`)),
+          );
+        },
+      );
+      req.on('error', reject);
+      req.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+  const control = (change: FakeControl): Promise<void> => fakeCall('POST', 't3-control', change);
+  const fakeState = (): Promise<FakeState> => fakeCall('GET', 't3-state');
+  /** Git in a bare repository of the fake GitLab (the suite's shared run folder). */
+  const bare = (project: typeof SANDBOX_PROJECT | typeof SECOND_PROJECT, args: string[]) =>
+    execFileSync(
+      'git',
+      ['--git-dir', bareRepository(path.join(root!, 'gitlab'), project), ...args],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: '/nonexistent',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          // The bare repository belongs to the fake GitLab's process.
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'safe.directory',
+          GIT_CONFIG_VALUE_0: '*',
+        },
+      },
+    ).trim();
   const requireAgent = createRequire(
     path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
   );
@@ -142,7 +240,11 @@ async function client() {
       if (m.role !== 'user') continue;
       const parts = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
       for (const p of parts)
-        if (p.type === 'text') marker = /SANDBOX_T3_(PLAN|HOLD|RESUME)/.exec(p.text)?.[1] ?? marker;
+        if (p.type === 'text')
+          marker =
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|UNCERTAIN|REPLAY)\b/.exec(
+              p.text,
+            )?.[1] ?? marker;
     }
     return marker;
   };
@@ -237,9 +339,93 @@ async function client() {
       },
     }),
   ];
-  const scripts: Record<string, Array<(calls: any[]) => { name: string; input: unknown }>> = {
+
+  // ---- publication (CODING_PUBLISH=on) ------------------------------------------
+  /** The screenshot the plan run took; it stays in `/workspace/.media` and is attached. */
+  let shot = '';
+  const published = (content: string) => ({
+    name: 'mastra_workspace_write_file',
+    input: { path: `${SLUG}/t3/published.txt`, content },
+  });
+  const verified = () => ({
+    name: 'verify',
+    input: { project: SANDBOX_PROJECT.path, command: 'npm test --silent' },
+  });
+  const publish = (media: boolean) => ({
+    name: 'publish',
+    input: {
+      project: SANDBOX_PROJECT.path,
+      title: 'Publish the T3 fact',
+      description: 'Adds t3/published.txt; `npm test` passed in the sandbox.',
+      ...(media ? { media: [shot] } : {}),
+    },
+  });
+  /** A switch of the fake GitLab, set just before the step that meets it. */
+  const switched = async <T>(change: FakeControl, step: T) => {
+    await control(change);
+    return step;
+  };
+  const PUB1 = [
+    () => published('PUBLISHED_FACT_t3 v1\n'),
+    verified,
+    () => switched({ refuse: 'create_merge_request' }, publish(true)),
+  ];
+  const PUB2 = [() => publish(true)];
+  const PUB3 = [() => published('PUBLISHED_FACT_t3 v2\n'), verified, () => publish(false)];
+  /** A GitLab before 19.7: an update GitLab refuses, then its retry with the same commit. */
+  const LEGACY = [
+    () => published('PUBLISHED_FACT_t3 v2b\n'),
+    verified,
+    () => switched({ release: '19.6', refuse: 'update_merge_request' }, publish(false)),
+    () => publish(false),
+  ];
+  const mrChange = (change: Omit<NonNullable<FakeControl['mr']>, 'projectId' | 'iid'>) => ({
+    mr: { projectId: SANDBOX_PROJECT.id, iid: 1, ...change },
+  });
+  const STOP = [
+    () => published('PUBLISHED_FACT_t3 v3\n'),
+    verified,
+    () => switched(mrChange({ state: 'merged' }), publish(false)),
+    () => switched(mrChange({ state: 'closed' }), publish(false)),
+    () => switched(mrChange({ state: 'opened', target_branch: 'release' }), publish(false)),
+  ];
+  const UNCERTAIN = [
+    () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+    () => ({
+      name: 'mastra_workspace_write_file',
+      input: { path: `${SLUG2}/second.txt`, content: `${SECOND_FACT}\n` },
+    }),
+    () => ({
+      name: 'verify',
+      input: { project: SECOND_PROJECT.path, command: `grep -q ${SECOND_FACT} second.txt` },
+    }),
+    () =>
+      switched(
+        { hang: 'create_merge_request' },
+        {
+          name: 'publish',
+          input: { project: SECOND_PROJECT.path, title: 'Publish the second fact' },
+        },
+      ),
+  ];
+  const REPLAY = [
+    () => ({
+      name: 'publish',
+      input: { project: SECOND_PROJECT.path, title: 'Publish the second fact' },
+    }),
+    () => publish(false),
+  ];
+  type Step = { name: string; input: unknown };
+  const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
     RESUME,
+    PUB1,
+    PUB2,
+    PUB3,
+    LEGACY,
+    STOP,
+    UNCERTAIN,
+    REPLAY,
   };
 
   const model = http.createServer(async (req, res) => {
@@ -258,7 +444,7 @@ async function client() {
     let content: any[];
     let reason = 'tool_use';
     if (calls.length < script.length) {
-      const next = script[calls.length]!(calls);
+      const next = await script[calls.length]!(calls);
       emitted.push({ marker: marker!, name: next.name });
       content = [
         { type: 'tool_use', id: `t3${marker}-${calls.length}`, name: next.name, input: next.input },
@@ -384,10 +570,79 @@ async function client() {
   await sandbox.start();
   assert.equal(sandbox.unavailable(), null, 'the static sandbox lifecycle is ready');
   const storageDir = path.join(root!, 'coding-store');
-  const gitlabReads: unknown[] = [];
+  /**
+   * The CLI runtime's GitLab side in process: its registry with the
+   * instance's credential and its own `CODING_PUBLISH`, as the deployment
+   * sets it on the agent and the CLI runtime alike.
+   */
+  const installRuntime = (codingPublish: boolean) => {
+    const registry = new CliInstanceRegistry({
+      admitted: {
+        gitlab: new Set(['gitlab.example.com']),
+        atlassian: new Set(),
+        datadog: new Set(),
+        cloudflare: new Set(),
+      },
+      codingPublish,
+    });
+    registry.install({
+      instance: {
+        id: INSTANCE,
+        teamId: TEAM,
+        kind: 'gitlab',
+        label: 'Synthetic GitLab',
+        host: 'gitlab.example.com',
+        settings: {},
+        credentialVersion: 1,
+        hasCredential: true,
+      },
+      unusable: null,
+      gitlab: {
+        credential,
+        state: {
+          ...initialGitlabState('gitlab.example.com'),
+          ready: true,
+          status: 'ready',
+          detail: 'synthetic',
+        },
+      },
+    });
+    setInstanceRegistry(registry);
+  };
+  installRuntime(false);
+  const gitlabCalls: string[] = [];
+  /** The typed GitLab call of `nativeCoding` (bindings/coding.ts) without its HTTP hop. */
+  const trustedGitlab = async (operation: any) => {
+    gitlabCalls.push(operation.kind);
+    const response = await handleGitlab({
+      instanceId: INSTANCE,
+      teamId: TEAM,
+      credentialVersion: 1,
+      operation: operation.kind,
+      operationArgs: operation,
+      // The deployment allows 30 s; 10 s keeps the timed-out create short.
+      timeoutMs: 10_000,
+      maxOutputBytes: 200_000,
+    });
+    if (response.status === 'not_run') throw new GitlabNotSentError('GitLab operation refused');
+    if (response.truncated) throw new Error('GitLab evidence incomplete');
+    return normalizeGitlabOutput({
+      operation: operation.kind,
+      project: operationScopeLabel(operation),
+      status: response.status,
+      httpStatus: response.httpStatus,
+      output: response.output.replaceAll(credential, '[redacted]'),
+      error: response.error,
+      ...('page' in operation ? { page: operation.page } : {}),
+      ...('per_page' in operation ? { per_page: operation.per_page } : {}),
+      ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
+      textMeta: response.textMeta,
+    });
+  };
   const coding: CodingBinding = {
     mode: 'sandbox',
     version: 'sandbox-1',
+    publish: false,
     sandbox,
     async prepare({ authorize }) {
       await authorize();
@@ -395,26 +650,10 @@ async function client() {
         storageDir,
         gitlabHost: 'gitlab.example.com',
         gitlabToken: credential,
+        gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
         redact: (text: string) => text.replaceAll(credential, '[redacted]'),
         log,
-        // The typed API read (T3 `tools` covers the CLI runtime); the clone is real HTTPS Git.
-        gitlab: async (operation: any) => {
-          gitlabReads.push(operation);
-          return {
-            ok: true,
-            operation: operation.kind,
-            project: SANDBOX_PROJECT.path,
-            data: {
-              id: SANDBOX_PROJECT.id,
-              path_with_namespace: SANDBOX_PROJECT.path,
-              default_branch: SANDBOX_PROJECT.branch,
-              web_url: null,
-            },
-            pagination: {},
-            truncated: false,
-            warnings: [],
-          } as never;
-        },
+        gitlab: trustedGitlab,
       };
     },
   };
@@ -422,34 +661,36 @@ async function client() {
     throw new Error('Unavailable scoped service');
   };
   const limits = { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 };
-  const service = createNativeAgentService({
-    pool,
-    log,
-    storage: store,
-    configuration,
-    bindModel: (selection) =>
-      testModel(`http://127.0.0.1:${modelPort}`, randomBytes(12).toString('hex'), selection),
-    instructions: nativeInstructions(limits, { coding: 'sandbox' }),
-    coding,
-    channelInstructions: async () => 'TRUSTED_CHANNEL_T3.',
-    services: async () => ({
-      unavailable: [],
-      enabled: new Set(),
-      catalog: { gitlab: false, slackSearch: false },
-      services: {
-        gitlab: unavailable,
-        atlassian: unavailable,
-        datadog: unavailable,
-        datadogDescribe: unavailable,
-        cloudflareGet: unavailable,
-        cloudflareGraphql: unavailable,
-        slackGetUser: unavailable,
-        slackLookupUserByEmail: unavailable,
-        slackSearchMessages: unavailable,
-      },
-    }),
-    limits,
-  });
+  const agentService = (binding: CodingBinding) =>
+    createNativeAgentService({
+      pool,
+      log,
+      storage: store,
+      configuration,
+      bindModel: (selection) =>
+        testModel(`http://127.0.0.1:${modelPort}`, randomBytes(12).toString('hex'), selection),
+      instructions: nativeInstructions(limits, { coding: 'sandbox', publish: binding.publish }),
+      coding: binding,
+      channelInstructions: async () => 'TRUSTED_CHANNEL_T3.',
+      services: async () => ({
+        unavailable: [],
+        enabled: new Set(),
+        catalog: { gitlab: false, slackSearch: false },
+        services: {
+          gitlab: unavailable,
+          atlassian: unavailable,
+          datadog: unavailable,
+          datadogDescribe: unavailable,
+          cloudflareGet: unavailable,
+          cloudflareGraphql: unavailable,
+          slackGetUser: unavailable,
+          slackLookupUserByEmail: unavailable,
+          slackSearchMessages: unavailable,
+        },
+      }),
+      limits,
+    });
+  let service = agentService(coding);
 
   const baseTs = String(Math.floor(Date.now() / 1000));
   const rootTs = `${baseTs}.100001`;
@@ -608,6 +849,7 @@ async function client() {
       /Screenshot of http:\/\/127\.0\.0\.1:3100\/ \(\S+ in \/workspace\/\.media\)/,
     );
     const name = /\((\S+) in \/workspace\/\.media\)/.exec(text)![1]!;
+    shot = name;
     const png = await daemon.media(name);
     assert.equal(png.contentType, 'image/png');
     assert(png.content.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')), 'a PNG');
@@ -701,12 +943,389 @@ async function client() {
     return { suspendedAt, ready: ready.at(-1) };
   });
 
+  // ---- CODING_PUBLISH=off: nothing B2 did wrote to GitLab -----------------------
+  /** Requests the fake GitLab served before publication was switched on. */
+  let b2Requests = 0;
+  await check('with-coding-publish-off-no-write-reaches-the-fake-gitlab', async () => {
+    const before = served();
+    const writes = before.filter(
+      (e) => (e.route === 'api' && e.method !== 'GET') || e.service === 'receive-pack',
+    );
+    assert.deepEqual(writes, [], 'B2 wrote to GitLab');
+    assert(
+      before.some((e) => e.route === 'api' && e.operation === 'get_project' && e.authorized),
+      'the clone read the project through the CLI runtime',
+    );
+    // The CLI runtime itself refuses a write before any upstream call.
+    const refused = await handleGitlab({
+      instanceId: INSTANCE,
+      teamId: TEAM,
+      credentialVersion: 1,
+      operation: 'create_merge_request',
+      operationArgs: {
+        kind: 'create_merge_request',
+        project: String(SANDBOX_PROJECT.id),
+        source_branch: 'support-agent/0000000000000000',
+        target_branch: SANDBOX_PROJECT.branch,
+        title: 'never sent',
+      },
+      timeoutMs: 10_000,
+      maxOutputBytes: 10_000,
+    });
+    assert.equal(refused.status, 'not_run', JSON.stringify(refused));
+    assert.match(refused.output, /CODING_PUBLISH is not on/);
+    assert.equal(served().length, before.length, 'the refused write reached the fake GitLab');
+    b2Requests = before.length;
+    return { requests: b2Requests, gitlabCalls: [...new Set(gitlabCalls)] };
+  });
+
+  // ---- CODING_PUBLISH=on, the same thread -------------------------------------------
+  await service.close();
+  installRuntime(true);
+  // The agent's Git and API traffic leaves through the egress proxy from here on.
+  configureOutbound('http://egress-sandbox:3128');
+  service = agentService({ ...coding, version: 'sandbox-publish-1', publish: true });
+  const workspaceId = path.basename(workspaceDir());
+  const branch = `support-agent/${workspaceId.slice(0, 16)}`;
+  const marker = `[task:${workspaceId}]`;
+  const mrUrl = `https://gitlab.example.com/${SANDBOX_PROJECT.path}/-/merge_requests/1`;
+  const receipts = async (runId: string) =>
+    (
+      await pool.query(
+        'SELECT project,outcome,evidence FROM native_agents.publications WHERE run_id=$1 ORDER BY project',
+        [runId],
+      )
+    ).rows as Array<{ project: string; outcome: string; evidence: any }>;
+  const followUp = async (marker: string, micros: string) => {
+    const from = served().length;
+    const started = await service.start(input(`SANDBOX_T3_${marker} publish`, micros));
+    const done: any = await service.result(started.runId, 'UOWNER', started.owner);
+    assert.match(done.text, new RegExp(`^SANDBOX_T3_${marker}_DONE`), JSON.stringify(done));
+    return { runId: started.runId, owner: started.owner, done, since: () => served().slice(from) };
+  };
+  const pushes = (entries: Array<Record<string, any>>, project: number) =>
+    entries.filter(
+      (e) => e.service === 'receive-pack' && e.method === 'POST' && e.project === project,
+    );
+  const apiWrites = (entries: Array<Record<string, any>>) =>
+    entries.filter((e) => e.route === 'api' && e.method !== 'GET');
+  const headOf = (project: typeof SANDBOX_PROJECT | typeof SECOND_PROJECT) =>
+    bare(project, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]);
+  const seed = JSON.parse(fs.readFileSync(path.join(root!, 'gitlab-seed.json'), 'utf8'));
+  let first = '';
+  let second = '';
+
+  await check(
+    'a-publication-gitlab-refuses-after-the-push-resolves-its-receipt-as-failed',
+    async () => {
+      const run = await followUp('PUB1', '100004');
+      const refused = resultOf('PUB1', 2);
+      assert.equal(refused.error, true, refused.text);
+      assert.match(refused.text, /task MR creation failed: \[forbidden\]/);
+      assert.equal(resultOf('PUB1', 1).error, false, resultOf('PUB1', 1).text);
+      const [receipt, ...more] = await receipts(run.runId);
+      assert.equal(more.length, 0);
+      assert.equal(receipt?.outcome, 'failed', JSON.stringify(receipt));
+      assert.match(receipt.evidence.error, /task MR creation failed/);
+      const entries = run.since();
+      assert.equal(pushes(entries, SANDBOX_PROJECT.id).length, 1, 'one push');
+      first = headOf(SANDBOX_PROJECT);
+      assert.equal(
+        bare(SANDBOX_PROJECT, ['log', '-1', '--format=%an <%ae>|%cn <%ce>|%P', first]),
+        `${GITLAB_USER.name} <${GITLAB_USER.email}>|${GITLAB_USER.name} <${GITLAB_USER.email}>|${seed[SANDBOX_PROJECT.path].commit}`,
+        'the token user authored and committed it on the cloned base',
+      );
+      assert.match(
+        bare(SANDBOX_PROJECT, ['log', '-1', '--format=%B', first]),
+        new RegExp(marker.replace(/[[\]]/g, '\\$&')),
+      );
+      assert.equal(
+        bare(SANDBOX_PROJECT, ['show', `${first}:t3/published.txt`]),
+        'PUBLISHED_FACT_t3 v1',
+      );
+      const state = await fakeState();
+      assert.deepEqual(state.mrs, [], 'GitLab refused the merge request');
+      const creates = entries.filter((e) => e.operation === 'create_merge_request');
+      assert.deepEqual(
+        creates.map((e) => e.status),
+        [403],
+      );
+      return { runId: run.runId, commit: first };
+    },
+  );
+
+  await check(
+    'a-retry-reuses-the-pushed-commit-and-creates-the-task-mr-with-the-screenshot',
+    async () => {
+      const run = await followUp('PUB2', '100005');
+      const text = resultOf('PUB2', 0).text;
+      assert.equal(resultOf('PUB2', 0).error, false, text);
+      assert(
+        text.includes(
+          `Published ${SANDBOX_PROJECT.path}: commit ${first.slice(0, 12)} on ${branch} and merge request !1 (${mrUrl}) into ${SANDBOX_PROJECT.branch}. It shows ${shot}`,
+        ),
+        text,
+      );
+      const entries = run.since();
+      assert.deepEqual(pushes(entries, SANDBOX_PROJECT.id), [], 'no second push');
+      assert.equal(headOf(SANDBOX_PROJECT), first, 'the same commit');
+      assert(
+        entries.some((e) => e.operation === 'get_current_user'),
+        'the author came from GitLab',
+      );
+      const state = await fakeState();
+      assert.equal(state.mrs.length, 1, JSON.stringify(state.mrs));
+      const mr = state.mrs[0]!;
+      assert.equal(mr.projectId, SANDBOX_PROJECT.id);
+      assert.equal(mr.iid, 1);
+      assert.equal(mr.source_branch, branch);
+      assert.equal(mr.target_branch, SANDBOX_PROJECT.branch);
+      assert.equal(mr.state, 'opened');
+      assert.equal(mr.sha, first);
+      assert.equal(mr.title, 'support-agent: Publish the T3 fact');
+      assert.equal(mr.description.split(marker).length, 2, 'the marker once');
+      const bot =
+        /<!-- support-agent:start -->([\s\S]*)<!-- support-agent:end -->/.exec(
+          mr.description,
+        )?.[1] ?? '';
+      assert(bot.includes(`Commit: ${first}`), bot);
+      // The screenshot: uploaded to the task MR's project, its Markdown in the bot section.
+      const upload = state.uploads.at(-1)!;
+      assert.equal(upload.projectId, SANDBOX_PROJECT.id);
+      assert.equal(upload.png, true);
+      assert(
+        upload.full_path.startsWith(`/-/project/${SANDBOX_PROJECT.id}/uploads/`),
+        upload.full_path,
+      );
+      assert(upload.url.endsWith(`/${shot}`), upload.url);
+      assert(bot.includes(upload.markdown), bot);
+      const [receipt] = await receipts(run.runId);
+      assert.equal(receipt?.outcome, 'confirmed', JSON.stringify(receipt));
+      assert.deepEqual(receipt.evidence, {
+        state: 'completed',
+        project: SANDBOX_PROJECT.path,
+        commit: first,
+        tree: receipt.evidence.tree,
+        branch,
+        targetBranch: SANDBOX_PROJECT.branch,
+        projectId: SANDBOX_PROJECT.id,
+        mrIid: 1,
+        mrUrl,
+        media: [shot],
+        lastError: null,
+      });
+      assert.equal(typeof receipt.evidence.tree, 'string');
+      const inspected: any = await service.inspect(run.runId, 'UOWNER', run.owner);
+      assert.deepEqual(
+        inspected.publications.map((p: any) => p.outcome),
+        ['confirmed'],
+      );
+      assert(
+        run.done.text.includes(
+          `Verified publication: ${SANDBOX_PROJECT.path} branch ${branch}, commit ${first}, MR ${mrUrl}.`,
+        ),
+        run.done.text,
+      );
+      return { runId: run.runId, upload: upload.full_path };
+    },
+  );
+
+  await check('a-follow-up-adds-a-commit-to-the-same-mr', async () => {
+    const run = await followUp('PUB3', '100006');
+    assert.equal(resultOf('PUB3', 2).error, false, resultOf('PUB3', 2).text);
+    const entries = run.since();
+    assert.equal(pushes(entries, SANDBOX_PROJECT.id).length, 1);
+    second = headOf(SANDBOX_PROJECT);
+    assert.notEqual(second, first);
+    assert.equal(
+      bare(SANDBOX_PROJECT, ['rev-parse', `${second}^`]),
+      first,
+      'on the previous commit',
+    );
+    assert.equal(
+      bare(SANDBOX_PROJECT, ['show', `${second}:t3/published.txt`]),
+      'PUBLISHED_FACT_t3 v2',
+    );
+    assert.deepEqual(
+      apiWrites(entries).map((e) => e.operation),
+      ['update_merge_request'],
+    );
+    const state = await fakeState();
+    assert.equal(state.mrs.length, 1);
+    assert.equal(state.mrs[0]!.sha, second);
+    assert(state.mrs[0]!.description.includes(`Commit: ${second}`));
+    const [receipt] = await receipts(run.runId);
+    assert.equal(receipt?.outcome, 'confirmed');
+    assert.equal(receipt.evidence.commit, second);
+    assert.equal(receipt.evidence.mrIid, 1);
+    return { runId: run.runId, commit: second };
+  });
+
+  await check(
+    'on-gitlab-before-19-7-a-refused-follow-up-and-its-retry-update-the-same-mr-without-lock-version',
+    async () => {
+      try {
+        const run = await followUp('LEGACY', '100007');
+        const refused = resultOf('LEGACY', 2);
+        assert.equal(refused.error, true, refused.text);
+        assert.match(refused.text, /task MR update failed: \[forbidden\]/);
+        const retried = resultOf('LEGACY', 3);
+        assert.equal(retried.error, false, retried.text);
+        const entries = run.since();
+        assert.equal(
+          pushes(entries, SANDBOX_PROJECT.id).length,
+          1,
+          'one push; the retry reuses it',
+        );
+        const third = headOf(SANDBOX_PROJECT);
+        assert.equal(bare(SANDBOX_PROJECT, ['rev-parse', `${third}^`]), second);
+        const updates = apiWrites(entries).filter((e) => e.operation === 'update_merge_request');
+        assert.deepEqual(
+          updates.map((e) => [e.status, e.lockVersion]),
+          [
+            [403, 'absent'],
+            [200, 'absent'],
+          ],
+          'no lock_version: this GitLab answers none',
+        );
+        // The runtime read the merge request right before each update.
+        for (const update of updates) {
+          const before = entries[entries.indexOf(update) - 1];
+          assert.equal(before?.operation, 'get_merge_request', JSON.stringify(before));
+          assert.equal(before.iid, update.iid);
+        }
+        const state = await fakeState();
+        assert.equal(state.mrs.length, 1);
+        assert.equal(state.mrs[0]!.sha, third);
+        assert(state.mrs[0]!.description.includes(`Commit: ${third}`));
+        assert.equal(state.mrs[0]!.description.split(marker).length, 2, 'the marker once');
+        assert.deepEqual(
+          (await receipts(run.runId)).map((r) => [r.outcome, r.evidence.commit]),
+          [['confirmed', third]],
+          'the retry confirms the same run and project',
+        );
+        second = third;
+        return { runId: run.runId, commit: third };
+      } finally {
+        await control({ release: '19.7' });
+      }
+    },
+  );
+
+  await check(
+    'a-merged-closed-or-retargeted-mr-stops-publication-with-no-push-or-write',
+    async () => {
+      const run = await followUp('STOP', '100008');
+      assert.match(resultOf('STOP', 2).text, /task MR !1 was merged; publication stopped/);
+      assert.match(resultOf('STOP', 3).text, /task MR !1 was closed; publication stopped/);
+      assert.match(
+        resultOf('STOP', 4).text,
+        /task MR !1 was retargeted or replaced; publication stopped/,
+      );
+      for (const step of [2, 3, 4]) assert.equal(resultOf('STOP', step).error, true);
+      const entries = run.since();
+      assert.deepEqual(pushes(entries, SANDBOX_PROJECT.id), []);
+      assert.deepEqual(apiWrites(entries), []);
+      assert.equal(headOf(SANDBOX_PROJECT), second);
+      assert.deepEqual(await receipts(run.runId), [], 'a definite stop before any remote effect');
+      await control({
+        mr: {
+          projectId: SANDBOX_PROJECT.id,
+          iid: 1,
+          state: 'opened',
+          target_branch: SANDBOX_PROJECT.branch,
+        },
+      });
+      return { runId: run.runId };
+    },
+  );
+
+  let uncertainRun = '';
+  await check('an-mr-create-that-times-out-is-uncertain-and-never-replayed', async () => {
+    const run = await followUp('UNCERTAIN', '100009');
+    uncertainRun = run.runId;
+    for (const step of [0, 1, 2])
+      assert.equal(resultOf('UNCERTAIN', step).error, false, resultOf('UNCERTAIN', step).text);
+    const failed = resultOf('UNCERTAIN', 3);
+    assert.equal(failed.error, true);
+    assert.match(
+      failed.text,
+      /^Publication outcome unconfirmed: task MR creation outcome uncertain: .*Never publish again in this thread/,
+    );
+    const [receipt, ...more] = await receipts(run.runId);
+    assert.equal(more.length, 0);
+    assert.deepEqual(receipt, {
+      project: SECOND_PROJECT.path,
+      outcome: 'uncertain',
+      evidence: null,
+    });
+    // GitLab took the create; its answer never came.
+    const entries = run.since();
+    assert.equal(pushes(entries, SECOND_PROJECT.id).length, 1);
+    const creates = entries.filter((e) => e.operation === 'create_merge_request');
+    assert.equal(creates.length, 1, JSON.stringify(creates));
+    assert.equal(creates[0]!.hung, true);
+    const state = await fakeState();
+    assert.equal(state.mrs.filter((mr) => mr.projectId === SECOND_PROJECT.id).length, 1);
+    assert(run.done.text.includes(PUBLICATION_UNCONFIRMED_LINE), run.done.text);
+    return { runId: run.runId };
+  });
+
+  await check(
+    'after-an-uncertain-outcome-every-publish-of-the-thread-is-refused-before-anything-happens',
+    async () => {
+      const run = await followUp('REPLAY', '100010');
+      for (const step of [0, 1]) {
+        const refused = resultOf('REPLAY', step);
+        assert.equal(refused.error, true);
+        assert.match(refused.text, /publication_uncertain_do_not_replay/);
+      }
+      // Only the thread's access check reads GitLab: no user, no MR, no push, no write.
+      const entries = run.since();
+      assert(entries.length > 0);
+      assert.deepEqual(
+        [...new Set(entries.map((e) => `${e.route} ${e.method} ${e.operation ?? ''}`))],
+        ['api GET get_project'],
+        JSON.stringify(entries),
+      );
+      assert.deepEqual(await receipts(run.runId), []);
+      const inspected: any = await service.inspect(run.runId, 'UOWNER', run.owner);
+      assert.deepEqual(
+        inspected.publications.map((p: any) => [p.run_id, p.outcome]),
+        [[uncertainRun, 'uncertain']],
+      );
+      assert(run.done.text.includes(PUBLICATION_UNCONFIRMED_LINE), run.done.text);
+      return { runId: run.runId };
+    },
+  );
+
+  await check(
+    'publication-carried-the-credential-in-headers-only-and-never-into-the-sandbox',
+    async () => {
+      const entries = served().slice(b2Requests);
+      assert(entries.length > 0);
+      for (const e of entries.filter((e) => e.route === 'git' || e.route === 'api')) {
+        assert.equal(e.authorized, true, JSON.stringify(e));
+        assert.equal(e.credentialInUrl, false, JSON.stringify(e));
+      }
+      // The model saw no credential; run-native searches the sandbox's files and the daemon's log.
+      assert(!JSON.stringify(recorded).includes(credential), 'a model request held the credential');
+      return { requests: entries.length };
+    },
+  );
+
   fs.writeFileSync(
     path.join(root!, 'sandbox-client-evidence.json'),
     JSON.stringify(
       {
         providerCalls,
-        gitlabReads,
+        gitlabCalls,
+        // The fake GitLab's records up to this index are B2's (CODING_PUBLISH=off).
+        b2Requests,
+        addresses: Object.values(os.networkInterfaces())
+          .flat()
+          .filter((a) => a?.family === 'IPv4' && !a.internal)
+          .map((a) => a!.address),
         logs: logs.map((l) => l.replaceAll(credential, '[redacted]')),
         modelRequests: recorded.length,
         promptSha256: createHash('sha256').update(JSON.stringify(recorded)).digest('hex'),

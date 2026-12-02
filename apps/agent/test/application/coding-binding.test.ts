@@ -3,16 +3,21 @@
  * context without a ready assignment, the credential only after the runtime
  * confirms the instance, and every GitLab call re-checked and redacted.
  */
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { testSelection } from '../model-fixture.js';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeCoding } from '../../src/application/bindings/coding.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
+import { writeIntent } from '../../src/domain/publication/publisher.js';
+import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const TOKEN = 'glpat-fixture-credential-4567';
 const INSTANCE = 'ti_1150000000000001';
@@ -25,6 +30,8 @@ let secretReads = 0;
 let secretStatus = 200;
 let codingTokens: Array<string | undefined> = [];
 let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
+/** The `/gitlab` answer's output; default a project that echoes the credential. */
+let gitlabOutput: unknown = null;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -87,11 +94,13 @@ beforeAll(async () => {
           JSON.stringify({
             status: 'completed',
             httpStatus: 200,
-            output: JSON.stringify({
-              id: 7,
-              path_with_namespace: 'group/app',
-              description: `echoed ${TOKEN}`,
-            }),
+            output: JSON.stringify(
+              gitlabOutput ?? {
+                id: 7,
+                path_with_namespace: 'group/app',
+                description: `echoed ${TOKEN}`,
+              },
+            ),
             truncated: false,
           }),
         );
@@ -111,6 +120,7 @@ beforeEach(() => {
   secretStatus = 200;
   codingTokens = [];
   runtimeCalls = [];
+  gitlabOutput = null;
 });
 
 function config(assigned: boolean) {
@@ -284,4 +294,98 @@ it('requires an absolute store', () => {
       token: 'x',
     }),
   ).toThrow('absolute coding store required');
+});
+
+describe('the task-completion sweep of the binding', () => {
+  const WORKSPACE = 'c'.repeat(64);
+  let storageDir: string;
+  beforeEach(() => {
+    storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-binding-'));
+  });
+  afterEach(() => fs.rmSync(storageDir, { recursive: true, force: true }));
+
+  const fixture = (options: { publish: boolean; instanceId?: string }) => {
+    const provider = new FakeSandboxProvider({
+      endpoint: 'http://127.0.0.1:1/',
+      token: 't',
+      health: { protocol: 2, version: '0', revision: 'r' },
+      workspace: 'live',
+    });
+    provider.states.set(WORKSPACE, 'suspended');
+    writeIntent(storageDir, WORKSPACE, 'group__app', {
+      version: 1,
+      assignment: {
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        instanceId: options.instanceId ?? INSTANCE,
+      },
+      projectId: 7,
+      canonicalPath: 'group/app',
+      host: 'gitlab.example.com',
+      taskBranch: `support-agent/${WORKSPACE.slice(0, 16)}`,
+      targetBranch: 'main',
+      transportUrl: 'https://gitlab.example.com/group/app.git',
+      expectedRemoteHead: null,
+      testedTreeHash: 'f'.repeat(32),
+      commit: null,
+      tree: null,
+      operationId: 'op',
+      runId: 'run-1',
+      runSeq: 1,
+      state: 'completed',
+      mrIid: 3,
+      mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/3',
+      mrTitle: null,
+      lastError: null,
+      updatedAtMs: 1,
+    });
+    const sandbox = new SandboxRuntime({
+      provider: () => provider,
+      commandTimeoutMs: 600_000,
+      log: { info() {}, warn() {}, error() {} },
+    });
+    const coding = nativeCoding({
+      codingToken: CODING_TOKEN,
+      configuration: async () => config(true),
+      storageDir,
+      workspaceTtlDays: 7,
+      adminUrl: base,
+      adminToken: 'fixture-admin-token',
+      url: base,
+      token: 'fixture-cli-token',
+      sandbox,
+      publish: options.publish,
+    });
+    return { provider, coding };
+  };
+
+  it('is absent without CODING_PUBLISH=on', () => {
+    expect(fixture({ publish: false }).coding.completeTasks).toBeUndefined();
+  });
+
+  it('reads the task MR through the CLI runtime for the recorded assignment, without a secret, and closes when it is merged', async () => {
+    const { provider, coding } = fixture({ publish: true });
+    gitlabOutput = { iid: 3, project_id: 7, state: 'merged' };
+    await coding.completeTasks!(provider, () => false);
+    expect(runtimeCalls).toEqual([{ operation: 'get_merge_request', instanceId: INSTANCE }]);
+    expect(secretReads).toBe(0);
+    expect(provider.states.get(WORKSPACE)).toBe('closed');
+  });
+
+  it("keeps the sandbox without a GitLab call when the channel's assignment changed", async () => {
+    const { provider, coding } = fixture({ publish: true, instanceId: 'ti_1150000000000002' });
+    gitlabOutput = { iid: 3, project_id: 7, state: 'merged' };
+    await coding.completeTasks!(provider, () => false);
+    expect(runtimeCalls).toEqual([]);
+    expect(provider.states.get(WORKSPACE)).toBe('suspended');
+  });
+
+  it('keeps the sandbox while the instance is not ready in the CLI runtime', async () => {
+    const { provider, coding } = fixture({ publish: true });
+    ready = false;
+    gitlabOutput = { iid: 3, project_id: 7, state: 'merged' };
+    await coding.completeTasks!(provider, () => false);
+    expect(runtimeCalls).toEqual([]);
+    expect(provider.states.get(WORKSPACE)).toBe('suspended');
+  });
 });

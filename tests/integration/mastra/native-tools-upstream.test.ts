@@ -8,6 +8,11 @@ import {
   ATLASSIAN_CLOUD_ID,
   ATLASSIAN_EMAIL,
   createUpstreamHandler,
+  GITLAB_BINARY_BYTES,
+  GITLAB_MR_IID,
+  GITLAB_MR_REVIEWER_TEXT,
+  GITLAB_TASK_BRANCH,
+  GITLAB_UPLOAD_SECRET,
   misroutedCredentials,
   type ToolCredentials,
   type UpstreamRecord,
@@ -55,7 +60,38 @@ async function upstream() {
       req.on('error', reject);
       req.end(body === undefined ? undefined : JSON.stringify(body));
     });
-  return { records, request, close: () => server.close() };
+  /** Any method with a raw body (the writes' JSON and multipart forms). */
+  const raw = (
+    host: string,
+    target: string,
+    method: string,
+    headers: Record<string, string>,
+    body: Buffer,
+  ) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, path: target, method, headers: { host, ...headers } },
+        (res) => {
+          const parts: Buffer[] = [];
+          res.on('data', (p) => parts.push(p));
+          res.on('end', () =>
+            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(parts).toString() }),
+          );
+        },
+      );
+      req.on('error', reject);
+      req.end(body);
+    });
+  return { records, request, raw, close: () => server.close() };
+}
+
+/** A multipart body as fetch would send it. */
+async function multipart(form: FormData): Promise<{ type: string; body: Buffer }> {
+  const request = new Request('http://form.invalid', { method: 'POST', body: form });
+  return {
+    type: request.headers.get('content-type')!,
+    body: Buffer.from(await request.arrayBuffer()),
+  };
 }
 
 describe('native tools suite harness', () => {
@@ -92,6 +128,137 @@ describe('native tools suite harness', () => {
       ]);
       expect(JSON.stringify(u.records)).not.toContain('synthetic-000');
       expect(JSON.stringify(u.records)).not.toContain(basic);
+    } finally {
+      u.close();
+    }
+  });
+
+  it('answers the three GitLab writes like GitLab, on the fixture project only', async () => {
+    const u = await upstream();
+    const token = { 'private-token': credentials.gitlab };
+    const json = { ...token, 'content-type': 'application/json' };
+    const mrs = '/api/v4/projects/fixture%2Fproject/merge_requests';
+    try {
+      const created = await u.raw(
+        'gitlab.example.com',
+        mrs,
+        'POST',
+        json,
+        Buffer.from(
+          JSON.stringify({ source_branch: GITLAB_TASK_BRANCH, target_branch: 'main', title: 'T' }),
+        ),
+      );
+      expect(created.status).toBe(201);
+      expect(JSON.parse(created.body)).toMatchObject({ iid: GITLAB_MR_IID, title: 'T' });
+      expect(created.body).toContain(credentials.gitlab);
+      const wrongTarget = await u.raw(
+        'gitlab.example.com',
+        mrs,
+        'POST',
+        json,
+        Buffer.from(JSON.stringify({ source_branch: GITLAB_TASK_BRANCH, target_branch: 'dev' })),
+      );
+      expect(wrongTarget.status).toBe(422);
+      const current = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'GET',
+        token,
+        Buffer.alloc(0),
+      );
+      const { description, lock_version } = JSON.parse(current.body) as {
+        description: string;
+        lock_version: number;
+      };
+      expect(description.startsWith(`${GITLAB_MR_REVIEWER_TEXT}\n\n`)).toBe(true);
+      const updated = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(
+          JSON.stringify({ description: description.replace('old', 'new'), lock_version }),
+        ),
+      );
+      expect(JSON.parse(updated.body)).toMatchObject({ iid: GITLAB_MR_IID });
+      // GitLab's version check: a write over a version not read is refused.
+      const stale = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(
+          JSON.stringify({ description: description.replace('old', 'new'), lock_version: 1 }),
+        ),
+      );
+      expect(stale.status).toBe(409);
+      const rewritten = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(
+          JSON.stringify({ description: description.replace('setup', '[redacted]'), lock_version }),
+        ),
+      );
+      expect(rewritten.status).toBe(422);
+      const closing = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(JSON.stringify({ state_event: 'close' })),
+      );
+      expect(closing.status).toBe(400);
+
+      const uploads = '/api/v4/projects/fixture%2Fproject/uploads';
+      const png = new FormData();
+      png.append('file', new Blob([GITLAB_BINARY_BYTES], { type: 'image/png' }), 'shot.png');
+      const sent = await multipart(png);
+      const uploaded = await u.raw(
+        'gitlab.example.com',
+        uploads,
+        'POST',
+        { ...token, 'content-type': sent.type },
+        sent.body,
+      );
+      expect(uploaded.status).toBe(201);
+      const url = `/uploads/${GITLAB_UPLOAD_SECRET}/shot.png`;
+      expect(JSON.parse(uploaded.body)).toMatchObject({
+        url,
+        full_path: `/-/project/4242${url}`,
+        markdown: `![shot](${url})`,
+      });
+      const fake = new FormData();
+      fake.append('file', new Blob([Buffer.from('GIF89a')], { type: 'image/png' }), 'a.png');
+      const wrong = await multipart(fake);
+      expect(
+        (
+          await u.raw(
+            'gitlab.example.com',
+            uploads,
+            'POST',
+            { ...token, 'content-type': wrong.type },
+            wrong.body,
+          )
+        ).status,
+      ).toBe(400);
+      // The unapproved host has no write fixture.
+      expect(
+        (await u.raw('gitlab-unapproved.example.com', mrs, 'POST', json, Buffer.from('{}'))).status,
+      ).toBe(404);
+      expect(u.records.map((r) => `${r.method} ${r.path} ${r.status}`)).toEqual([
+        `POST ${mrs} 201`,
+        `POST ${mrs} 422`,
+        `GET ${mrs}/${GITLAB_MR_IID} 200`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 200`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 409`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 422`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 400`,
+        `POST ${uploads} 201`,
+        `POST ${uploads} 400`,
+        `POST ${mrs} 404`,
+      ]);
     } finally {
       u.close();
     }

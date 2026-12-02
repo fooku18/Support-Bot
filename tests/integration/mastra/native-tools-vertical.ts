@@ -34,20 +34,26 @@ import {
   gitlabViaRuntime,
 } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
 import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
+import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   ATLASSIAN_CLOUD_ID,
   ATLASSIAN_EMAIL,
   ATLASSIAN_SITE,
   CHANNEL_ID,
   DATADOG_SITE,
+  GITLAB_BINARY_BYTES,
   GITLAB_BINARY_PATH,
   GITLAB_BLOCKED_HOST,
   GITLAB_FILE_PATH,
   GITLAB_FILE_TEXT,
   GITLAB_HOST,
+  GITLAB_MR_IID,
   GITLAB_PROJECT,
   GITLAB_RELEASE_BRANCH,
+  GITLAB_TASK_BRANCH,
+  GITLAB_TASK_ID,
   GITLAB_UNAPPROVED_HOST,
+  GITLAB_UPLOAD_SECRET,
   OPTIMIZELY_FLAG,
   OTHER_TEAM_ID,
   SLACK_BOT_USER,
@@ -89,7 +95,9 @@ if (mode === 'upstream') {
 // --- client -----------------------------------------------------------------
 
 async function client(): Promise<void> {
+  // The CLI runtime as deployed (CODING_PUBLISH unset, so off) and a second one with it on.
   const runtimeUrl = 'http://cli-runtime:9877';
+  const publishUrl = 'http://cli-runtime-publish:9877';
   const runtimeToken = process.env.NATIVE_TEST_RUNTIME_TOKEN!;
   const adminToken = process.env.NATIVE_TEST_ADMIN_TOKEN!;
   const ids = {
@@ -304,11 +312,21 @@ async function client(): Promise<void> {
     let report: Awaited<ReturnType<typeof readiness>> | undefined;
     for (;;) {
       report = await readiness();
-      const state = (id: string) => report!.instances.find((i) => i.instanceId === id)?.state;
+      // The publishing runtime probes too: it settles before any check counts requests.
+      const publishing = await fetchCliRuntimeReadiness(publishUrl, runtimeToken).catch(
+        () => undefined,
+      );
+      const settledIn = (instances: readonly { instanceId: string; state: string }[]) => {
+        const state = (id: string) => instances.find((i) => i.instanceId === id)?.state;
+        return (
+          all.every((id) => state(id) === 'ready') &&
+          state(ids.gitlabUnapproved) === 'error' &&
+          state(ids.gitlabBlocked) === 'blocked'
+        );
+      };
       const settled =
-        all.every((id) => state(id) === 'ready') &&
-        state(ids.gitlabUnapproved) === 'error' &&
-        state(ids.gitlabBlocked) === 'blocked' &&
+        settledIn(report.instances) &&
+        settledIn(publishing?.instances ?? []) &&
         [...all, ids.gitlabUnapproved, ids.gitlabBlocked].every((id) => statuses.has(id));
       if (settled) break;
       if (Date.now() > end)
@@ -435,6 +453,160 @@ async function client(): Promise<void> {
       [GITLAB_BINARY_PATH, null, true, 'binary file content is not returned as text'],
     );
     return { request: `${read.method} ${read.path}${read.raw}`, bytes: result.data.size };
+  });
+
+  /**
+   * One trusted GitLab call (the agent's publication path, never a model
+   * tool) to the CLI runtime at `url`, as `bindings/coding.ts` sends it.
+   */
+  const trusted = (url: string, operation: string, args: Record<string, unknown>) => {
+    const validated = validateGitlabOperation(operation, args);
+    return gitlabViaRuntime(
+      {
+        instanceId: ids.gitlab,
+        teamId: TEAM_ID,
+        credentialVersion: 1,
+        operation: validated.kind,
+        operationArgs: validated,
+        timeoutMs: 30_000,
+        maxOutputBytes: 200_000,
+      },
+      url,
+      runtimeToken,
+      40_000,
+    );
+  };
+  const mrPath = '/api/v4/projects/fixture%2Fproject/merge_requests';
+  const uploadPath = '/api/v4/projects/fixture%2Fproject/uploads';
+  /** Larger than the runtime's 1 MB body bound for everything but a publishing upload. */
+  const largePng = Buffer.concat([GITLAB_BINARY_BYTES, Buffer.alloc(1_500_000)]);
+  const writes: Array<[string, Record<string, unknown>]> = [
+    [
+      'create_merge_request',
+      {
+        project: GITLAB_PROJECT,
+        source_branch: GITLAB_TASK_BRANCH,
+        target_branch: 'main',
+        title: 'support-agent: tools suite',
+        description: 'TOOLS_FACT_gitlab_mr',
+      },
+    ],
+    [
+      'update_merge_request',
+      {
+        project: GITLAB_PROJECT,
+        merge_request_iid: GITLAB_MR_IID,
+        bot_section: `<!-- support-agent:start -->\nTOOLS_FACT_gitlab_mr updated\n[task:${GITLAB_TASK_ID}]\n<!-- support-agent:end -->`,
+        expected_target_branch: 'main',
+      },
+    ],
+    [
+      'upload_project_file',
+      {
+        project: GITLAB_PROJECT,
+        file_name: 'screenshot.png',
+        content_base64: GITLAB_BINARY_BYTES.toString('base64'),
+      },
+    ],
+  ];
+  const gitlabWrites = (from: number) =>
+    upstream()
+      .slice(from)
+      .filter((r) => r.host === GITLAB_HOST && r.method !== 'GET');
+
+  await check('gitlab-writes-are-refused-before-any-upstream-call-with-publish-off', async () => {
+    const before = upstream().length;
+    const refused: string[] = [];
+    for (const [operation, args] of writes) {
+      const response = await trusted(runtimeUrl, operation, args);
+      assert.equal(response.status, 'not_run', `${operation}: ${response.status}`);
+      assert.equal(response.refused, `GitLab write ${operation} refused: CODING_PUBLISH is not on`);
+      refused.push(response.refused);
+    }
+    // A large upload does not even pass the request bound of a runtime that is
+    // off: it answers 400 or drops the connection while the body still streams.
+    await assert.rejects(
+      trusted(runtimeUrl, 'upload_project_file', {
+        project: GITLAB_PROJECT,
+        file_name: 'large.png',
+        content_base64: largePng.toString('base64'),
+      }),
+      /HTTP 400|connection to the isolated tool runtime failed/,
+    );
+    assert.deepEqual(gitlabWrites(before), [], 'a refused write reached GitLab');
+    // Reads work through the same runtime.
+    const read = await trusted(runtimeUrl, 'get_project', { project: GITLAB_PROJECT });
+    assert.equal(read.status, 'completed');
+    assert.equal(read.httpStatus, 200);
+    return { refused, read: read.httpStatus };
+  });
+
+  await check('gitlab-writes-reach-gitlab-through-egress-with-publish-on', async () => {
+    const before = upstream().length;
+    const results: Record<string, unknown> = {};
+    for (const [operation, args] of [
+      ...writes,
+      [
+        'upload_project_file',
+        {
+          project: GITLAB_PROJECT,
+          file_name: 'large.png',
+          content_base64: largePng.toString('base64'),
+        },
+      ] as [string, Record<string, unknown>],
+    ]) {
+      const response = await trusted(publishUrl, operation, args);
+      assert.equal(response.status, 'completed', JSON.stringify(response).slice(0, 300));
+      const result = normalizeGitlabOutput({
+        operation: operation as never,
+        project: GITLAB_PROJECT,
+        status: response.status,
+        httpStatus: response.httpStatus,
+        output: response.output,
+        truncated: response.truncated,
+        error: response.error,
+      });
+      assert.equal(result.ok, true, JSON.stringify(result).slice(0, 300));
+      assert.deepEqual(leaks(result), []);
+      results[`${operation} ${String(args.file_name ?? '')}`.trim()] = result.data;
+    }
+    const mr = results.create_merge_request as Record<string, unknown>;
+    assert.equal(mr.iid, GITLAB_MR_IID);
+    // GitLab echoed the credential; the runtime redacted it.
+    assert.equal(mr.description, 'TOOLS_FACT_gitlab_mr\necho [redacted]');
+    for (const name of ['screenshot.png', 'large.png']) {
+      const url = `/uploads/${GITLAB_UPLOAD_SECRET}/${name}`;
+      assert.deepEqual(results[`upload_project_file ${name}`], {
+        markdown: `![${name.replace('.png', '')}](${url})`,
+        url,
+        full_path: `/-/project/4242${url}`,
+      });
+    }
+    const sent = gitlabWrites(before);
+    assert.deepEqual(
+      sent.map((r) => `${r.method} ${r.path} ${r.status}`),
+      [
+        `POST ${mrPath} 201`,
+        `PUT ${mrPath}/${GITLAB_MR_IID} 200`,
+        `POST ${uploadPath} 201`,
+        `POST ${uploadPath} 201`,
+      ],
+    );
+    for (const r of sent) assert.deepEqual(r.credentials, ['gitlab']);
+    // The update read the MR first; the upstream accepted it only with the
+    // reviewer's text unchanged (the PUT's 200 above).
+    assert(
+      upstream()
+        .slice(before)
+        .some(
+          (r) => r.method === 'GET' && r.path === `${mrPath}/${GITLAB_MR_IID}` && r.status === 200,
+        ),
+      'the update did not read the merge request first',
+    );
+    // Reads work there too.
+    const read = await trusted(publishUrl, 'get_project', { project: GITLAB_PROJECT });
+    assert.equal(read.status, 'completed');
+    return { writes: sent.map((r) => `${r.method} ${r.path} ${r.status}`) };
   });
 
   await check('atlassian-read-through-egress', async () => {

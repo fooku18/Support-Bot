@@ -34,7 +34,7 @@ const request: NativeAgentInput = {
 
 afterEach(() => vi.useRealTimers());
 
-function setup() {
+function setup(extra: Partial<CodingBinding> = {}) {
   const taskKey = buildTaskKey(request);
   const row = {
     run_id: RUN,
@@ -57,8 +57,10 @@ function setup() {
   const coding: CodingBinding = {
     mode: 'sandbox',
     version: 'sandbox-1',
+    publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,
+    ...extra,
   };
   const connect = vi.fn();
   const service = createNativeAgentService({
@@ -131,4 +133,32 @@ it('runs the sandbox lifecycle’s sweep every minute until the service closes',
   await service.close();
   await vi.advanceTimersByTimeAsync(120_000);
   expect(sandbox.pass).toHaveBeenCalledTimes(2);
+});
+
+it('with publication, each pass hands the task-completion sweep the ready provider and the running threads', async () => {
+  vi.useFakeTimers();
+  const completeTasks = vi.fn(async () => {});
+  const { service, sandbox, workspaceId } = setup({ completeTasks });
+  const provider = { kind: 'fake' };
+  sandbox.pass.mockImplementation(async (after?: (ready: unknown) => Promise<void>) => {
+    await after?.(provider);
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(completeTasks).toHaveBeenCalledOnce();
+  const [ready, active] = completeTasks.mock.calls[0] as unknown as [
+    unknown,
+    (id: string) => boolean,
+  ];
+  expect(ready).toBe(provider);
+  // No run is registered for the thread.
+  expect(active(workspaceId)).toBe(false);
+  await service.close();
+});
+
+it('without publication, the pass gets no task-completion sweep', async () => {
+  vi.useFakeTimers();
+  const { service, sandbox } = setup();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined);
+  await service.close();
 });

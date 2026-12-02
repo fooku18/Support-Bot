@@ -15,9 +15,10 @@ export type VideoJob = Required<VideoRequest>;
 export interface Browser {
   screenshot(job: ScreenshotJob): Promise<{ png: Buffer; consoleErrors: string[] }>;
   /**
-   * Records the page into `dir` for `seconds` after it loaded; answers the
-   * WebM's path there and `loadMs`, the time from the recording's start
-   * until the page loaded (cut from the MP4).
+   * Records the page into `dir` and stops `seconds` after it loaded, so the
+   * recording's last `seconds` show the loaded page; answers the WebM's path
+   * there and `loadMs`, the wall-clock time from opening the page until it
+   * loaded (only logged: the recording's own timeline can be shorter).
    */
   record(
     job: VideoJob,
@@ -128,6 +129,7 @@ export function playwrightBrowser(env: () => Record<string, string>): Browser {
         const consoleErrors = collectErrors(page);
         await page.goto(job.url, { waitUntil: 'load', timeout: PAGE_TIMEOUT_MS });
         const loadMs = Date.now() - started;
+        // The conversion keeps the recording's last `seconds`: all after the load.
         await page.waitForTimeout(job.seconds * 1000);
         const video = page.video();
         // Closing the context writes the video out.

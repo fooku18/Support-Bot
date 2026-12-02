@@ -155,9 +155,14 @@ export class StaticSandboxProvider implements SandboxProvider {
     return { acquire: (signal) => this.acquire(workspaceId, signal), release: () => {} };
   }
 
-  /** Nothing of a static sandbox belongs to one workspace. */
-  async closeForRetention(): Promise<boolean> {
+  /** Nothing of a static sandbox belongs to one workspace: a sweeper's close changes nothing. */
+  async closeUnlessBusy(): Promise<boolean> {
     return true;
+  }
+
+  /** No workspace holds a sandbox of its own. */
+  openWorkspaces(): string[] {
+    return [];
   }
 
   /** Runs a fixed script in the sandbox; its last line is `containers=<n>`. */

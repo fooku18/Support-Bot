@@ -1,0 +1,121 @@
+import type { Pool } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const framework = vi.hoisted(() => ({ init: vi.fn(), getWorkflowRunById: vi.fn() }));
+vi.mock('@mastra/pg', () => ({
+  PostgresStore: class {
+    init = framework.init;
+    getStore = async () => ({ getWorkflowRunById: framework.getWorkflowRunById });
+  },
+}));
+const migrations = vi.hoisted(() => ({ migrate: vi.fn(), pending: vi.fn() }));
+vi.mock('../../src/infrastructure/storage/native-migrations.js', () => ({
+  migrateNative: migrations.migrate,
+  pendingNativeMigrations: migrations.pending,
+}));
+
+const {
+  checkNativeStorage,
+  NATIVE_STORAGE_VERSION,
+  provisionNativeApplication,
+  upgradeNativeApplication,
+} = await import('../../src/infrastructure/storage/native-store.js');
+
+const seal = JSON.stringify({ version: NATIVE_STORAGE_VERSION });
+const publicationGrant =
+  'GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;';
+
+/** A maintenance or runtime pool that records every statement, in order with
+ * the migration run. */
+function pool(answer: (sql: string) => Record<string, unknown>[] = () => []) {
+  const steps: string[] = [];
+  migrations.migrate.mockImplementation(async () => steps.push('migrate'));
+  const fake = {
+    query: async (sql: string) => {
+      steps.push(sql);
+      if (sql.startsWith('SELECT current_user, current_database() AS db')) {
+        const rows = answer(sql);
+        return { rows: rows.length ? rows : [{ current_user: 'postgres', db: 'native_answer' }] };
+      }
+      if (sql.includes("obj_description(oid,'pg_namespace')")) return { rows: [{ seal }] };
+      if (sql.includes('format(')) return { rows: [{ sql: 'COMMENT' }] };
+      const rows = answer(sql);
+      return { rows, rowCount: rows.length };
+    },
+  };
+  return { pool: fake as unknown as Pool, steps };
+}
+
+const runtime = {
+  current_user: 'native_answer',
+  db: 'native_answer',
+  rolsuper: false,
+  rolcreatedb: false,
+  rolcreaterole: false,
+  rolreplication: false,
+  db_create: false,
+  framework_create: false,
+  app_create: false,
+  public_create: false,
+  seal,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  migrations.pending.mockResolvedValue([]);
+});
+
+describe('native store grants', () => {
+  it('grants the runtime its publication receipt columns when provisioning', async () => {
+    const { pool: maintenance, steps } = pool();
+    await provisionNativeApplication(maintenance);
+    const grants = steps.at(-1)!;
+    expect(steps.indexOf('migrate')).toBeLessThan(steps.length - 1);
+    expect(grants).toContain(
+      'GRANT SELECT ON ALL TABLES IN SCHEMA native_agents TO native_answer;',
+    );
+    expect(grants).toContain(publicationGrant);
+  });
+
+  it('grants them again after the migrations of an upgrade', async () => {
+    const { pool: maintenance, steps } = pool();
+    await upgradeNativeApplication(maintenance);
+    expect(steps.at(-2)).toBe('migrate');
+    expect(steps.at(-1)).toContain(publicationGrant);
+  });
+});
+
+describe('checkNativeStorage', () => {
+  const grants = { insert: true, outcome: true, evidence: true };
+  let steps: string[] = [];
+  const check = (granted: Record<string, boolean>) => {
+    const store = pool((sql) =>
+      sql.startsWith('SELECT current_user')
+        ? [runtime]
+        : sql.includes('native_agents.publications')
+          ? [granted]
+          : [],
+    );
+    steps = store.steps;
+    return checkNativeStorage(store.pool);
+  };
+
+  it('accepts the runtime with the publication receipt grants', async () => {
+    await check(grants);
+    expect(framework.getWorkflowRunById).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a missing publication insert or receipt update grant', async () => {
+    for (const missing of ['insert', 'outcome', 'evidence'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native publication receipts unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a store that lacks a migration before it reads the grants', async () => {
+    migrations.pending.mockResolvedValue(['0003-publications']);
+    await expect(check(grants)).rejects.toThrow('native store lacks migrations 0003-publications');
+    expect(steps.some((sql) => sql.includes('native_agents.publications'))).toBe(false);
+  });
+});
