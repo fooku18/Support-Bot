@@ -53,7 +53,8 @@ never started stay quiet.
   sender of the old `channelId` shape as a one-channel list: without that,
   one stored test sender refuses the whole configuration document in the
   agent and the adapter and breaks the Workspaces page. Staging has none.
-- **Not done (YAGNI):** a decider gate for new threads, per-channel bot
+- **Not done (YAGNI):** a decider gate for new threads (built later in
+  [new-thread-decider.md](new-thread-decider.md)), per-channel bot
   lists.
 
 ## Work

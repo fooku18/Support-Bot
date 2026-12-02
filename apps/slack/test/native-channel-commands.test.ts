@@ -437,6 +437,37 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.length).toBe(before);
   });
 
+  it('starts a new thread unless the decider says it needs no answer', async () => {
+    const { send, calls, responses, ack } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/systemone',
+      THREAD_REPLY_DECIDER_MODEL: 'clef-flash',
+    });
+    fixtures.newThreads = true;
+    let decider = () =>
+      Response.json({
+        answers: { reply: { type: 'choice', choice: 'silent', probabilities: {} } },
+      });
+    responses.set('/v1/systemone', () => decider());
+    await send('Thanks all for the quick reaction yesterday', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(1);
+    expect(
+      (calls.find((c) => c.path === '/v1/systemone')?.body as { state: string }).state,
+    ).toMatch(/^A person posted/);
+    expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
+    expect(ack).toHaveBeenCalledOnce();
+    decider = () =>
+      Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } });
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    decider = () => new Response('busy', { status: 503 });
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
+    await send('<@UBOT> thanks, all fixed', { type: 'app_mention' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
+  });
+
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {
     const { send, calls } = await setup();
     await send('and for yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
@@ -679,12 +710,16 @@ describe('native startup command routing at the Socket Mode call site', () => {
   });
 
   it('starts and drains the retained durable receipt worker with adapter lifecycle', async () => {
-    const { calls } = await setup();
-    expect(calls.some((c) => c.path.endsWith('/claim-receipt'))).toBe(true);
-    await adapter!.close();
-    const count = calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(calls).toHaveLength(count);
+    const { ChannelCommandHandler } = await import('../src/channel-commands.js');
+    const stop = vi.spyOn(ChannelCommandHandler.prototype, 'stop');
+    try {
+      const { calls } = await setup();
+      expect(calls.some((c) => c.path.endsWith('/claim-receipt'))).toBe(true);
+      await adapter!.close();
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      stop.mockRestore();
+    }
   });
 });
 

@@ -20,17 +20,20 @@ describe('parseModelKeys', () => {
   });
 
   it('fails closed on malformed lists and a default outside the list', () => {
-    for (const [models, defaultKey] of [
-      ['sonnet', 'sonnet'],
-      ['default=x', 'default'],
-      ['Sonnet=x', 'Sonnet'],
-      ['sonnet=x,sonnet=y', 'sonnet'],
-      ['sonnet=x', 'opus'],
-      ['', 'sonnet'],
+    const entry = (key: string) => ({ key, route: 'anthropic', model: `claude-${key}` });
+    const list = (...keys: string[]) => JSON.stringify(keys.map(entry));
+    for (const [models, defaultKey, problem] of [
+      ['sonnet', 'sonnet', 'MODEL_CATALOG must be a JSON array'],
+      ['', 'sonnet', 'MODEL_CATALOG must be a JSON array'],
+      [list('default'), 'default', 'MODEL_CATALOG entry has an invalid or duplicate key'],
+      [list('Sonnet'), 'Sonnet', 'MODEL_CATALOG entry has an invalid or duplicate key'],
+      [list('sonnet', 'sonnet'), 'sonnet', 'MODEL_CATALOG entry has an invalid or duplicate key'],
+      [list('sonnet'), 'opus', 'MODEL_DEFAULT_KEY must name a key in MODEL_CATALOG'],
     ] as const) {
-      const parsed = parseModelKeys(models, defaultKey);
-      expect(parsed.models).toBeNull();
-      expect(parsed.problems.length).toBeGreaterThan(0);
+      expect(parseModelKeys(models, defaultKey)).toEqual({
+        models: null,
+        problems: [`- ${problem}`],
+      });
     }
   });
 

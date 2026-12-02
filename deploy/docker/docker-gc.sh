@@ -14,25 +14,19 @@
 # - `docker image prune -f --filter label=org.support-agent.image=1`: dangling images
 #   built from the Dockerfile's base stage only (no -a). Tagged images, images
 #   any container uses (stopped ones included) and other projects' images stay.
-# - `docker image rm support-agent/<name>:ctest` (never -f) for each
-#   labelled :ctest image no container uses: the container suites tag them and
-#   rebuild them at their next start. Images of the prod and test
-#   instances (:local, :test) and rollback tags are never removed.
 # - `docker builder prune -f --filter until=168h`: build cache unused for a
 #   week; rebuilds within a week stay fast.
 # - `docker builder prune -f --max-used-space 10GB`: then least recently used
 #   cache until at most 10 GB remain.
 #
 # Volumes, containers and networks are never touched. --dry-run lists the
-# dangling Support Agent images and the :ctest images it would remove, and removes
-# nothing. Ends with one summary line:
-#   docker-gc: images_removed=N ctest_removed=N ctest_kept=N image_bytes=N cache_bytes=N
-# (bytes from Docker's rounded totals, :ctest removals not counted; `unknown`
-# when Docker printed none).
+# dangling Support Agent images it would remove, and removes nothing. Ends with
+# one summary line:
+#   docker-gc: images_removed=N image_bytes=N cache_bytes=N
+# (bytes from Docker's rounded totals; `unknown` when Docker printed none).
 #
 # Images are host-wide, so one run covers every instance. Run daily by
-# support-agent-docker-gc.timer; `npm run test:stack:up` runs the same image prune
-# after a successful start. See docs/production-recovery.md.
+# support-agent-docker-gc.timer. See docs/production-recovery.md.
 set -euo pipefail
 
 DRY_RUN=0
@@ -50,7 +44,6 @@ while [ $# -gt 0 ]; do
 done
 
 LABEL_FILTER=label=org.support-agent.image=1
-CTEST_REFERENCE='reference=support-agent/*:ctest'
 CACHE_CAP=10GB
 
 # Dangling Support Agent images, one line each, into the array named by $1.
@@ -59,21 +52,6 @@ dangling() {
   listing=$(docker image ls --no-trunc --filter dangling=true --filter "$LABEL_FILTER" \
     --format '{{.ID}} {{.CreatedSince}} {{.Size}}') || die 'docker image ls failed'
   mapfile -t "$1" < <(printf '%s' "$listing" | grep -v '^$' || true)
-}
-
-# Labelled :ctest images no container (running or stopped) uses, into the
-# array named by $1.
-unused_ctest() {
-  local listing ref users
-  listing=$(docker image ls --filter "$CTEST_REFERENCE" --filter "$LABEL_FILTER" \
-    --format '{{.Repository}}:{{.Tag}}') || die 'docker image ls failed'
-  local -a refs=()
-  while IFS= read -r ref; do
-    [[ $ref == support-agent/*:ctest ]] || continue
-    users=$(docker ps -aq --filter "ancestor=$ref") || die 'docker ps failed'
-    [ -z "$users" ] && refs+=("$ref")
-  done <<<"$listing"
-  mapfile -t "$1" < <(if [ ${#refs[@]} -gt 0 ]; then printf '%s\n' "${refs[@]}"; fi)
 }
 
 # Docker prints decimal sizes (0B, 512kB, 1.2GB); whole bytes, or `unknown`.
@@ -104,26 +82,14 @@ sum_bytes() {
 }
 
 dangling before
-unused_ctest ctest
 
 if [ "$DRY_RUN" = 1 ]; then
   for line in "${before[@]}"; do printf 'docker-gc: dangling %s\n' "$line"; done
-  for ref in "${ctest[@]}"; do printf 'docker-gc: ctest %s\n' "$ref"; done
-  printf 'docker-gc: dry-run images_dangling=%s ctest_unused=%s\n' "${#before[@]}" "${#ctest[@]}"
+  printf 'docker-gc: dry-run images_dangling=%s\n' "${#before[@]}"
   exit 0
 fi
 
 image_out=$(docker image prune -f --filter "$LABEL_FILTER") || die 'docker image prune failed'
-ctest_removed=0
-ctest_kept=0
-for ref in "${ctest[@]}"; do
-  # A container created since the listing makes Docker refuse; it stays.
-  if docker image rm "$ref" >/dev/null 2>&1; then
-    ctest_removed=$((ctest_removed + 1))
-  else
-    ctest_kept=$((ctest_kept + 1))
-  fi
-done
 age_out=$(docker builder prune -f --filter until=168h) || die 'docker builder prune failed'
 cap_out=$(docker builder prune -f --max-used-space "$CACHE_CAP") || die 'docker builder prune failed'
 dangling after
@@ -132,7 +98,7 @@ image_total=$(total 'Total reclaimed space:' <<<"$image_out")
 age_total=$(total 'Total:' <<<"$age_out")
 cap_total=$(total 'Total:' <<<"$cap_out")
 
-printf 'docker-gc: images_removed=%s ctest_removed=%s ctest_kept=%s image_bytes=%s cache_bytes=%s\n' \
-  "$((${#before[@]} - ${#after[@]}))" "$ctest_removed" "$ctest_kept" \
+printf 'docker-gc: images_removed=%s image_bytes=%s cache_bytes=%s\n' \
+  "$((${#before[@]} - ${#after[@]}))" \
   "$(to_bytes "${image_total:-}")" \
   "$(sum_bytes "$(to_bytes "${age_total:-}")" "$(to_bytes "${cap_total:-}")")"
