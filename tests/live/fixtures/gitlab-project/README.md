@@ -4,7 +4,8 @@ These files belong in the live-test GitLab project that `.env.e2e` names
 (`E2E_GITLAB_PROJECT`, on its target branch `E2E_GITLAB_TARGET_BRANCH`), and in
 no other project. The runner never writes them: an operator, or the
 implementer preparing the test instance, commits them to the project once.
-See [live-test setup](../../../../docs/live-test-setup.md).
+The support-bot repository's `docs/live-test-setup.md` describes the scenarios
+that use them.
 
 | File           | Purpose                                                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

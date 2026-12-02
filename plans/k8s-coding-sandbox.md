@@ -1154,8 +1154,23 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
       behind the CLI runtime's own `CODING_PUBLISH`; GitLab contract v7.
 - [x] The `publications` table as native migration `0003-publications`,
       its grants and the runtime check; T3 store suites cover it.
-- [ ] The live runner's coding mode; T3 `sandbox` publication; T5
-      `coding-publish`.
+- [x] The live runner's `publish` coding mode with publication fixtures
+      and a read-only GitLab read-back (from `2e37359`, without exports);
+      `tests/live/scenarios/coding-publish.json`; the test stack's
+      `--coding-mode publish`.
+- [x] T3 `sandbox` publication cases against the fake GitLab (push, the
+      same MR twice, a retry reusing the commit, uncertain never replayed,
+      merged, closed and retargeted MRs stop, an upload, the credential in
+      headers only).
+- [x] Fixture files for the live-test project
+      (`tests/live/fixtures/gitlab-project/`): a Compose file on the
+      sandbox's offline sentinel image and a lint job for merge request
+      pipelines (reused by C).
+- [ ] Push the fixture files to the live-test project; T3 `sandbox` run;
+      T5 `coding-publish`.
+- [ ] Each `coding-publish` run leaves its task branch, merge request and
+      screenshot in the live-test project as evidence; tests never close
+      them, so they accumulate until the operator cleans up.
 
 PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
 
