@@ -149,6 +149,16 @@ describe('the suspect store and POST /v1/docker/reset', () => {
         dockerStoreSuspect: true,
         dockerStateReset: false,
       });
+      const failing = await run(daemon, { command: 'echo "tests failed"; exit 1' });
+      expect(failing.status.exitCode).toBe(1);
+      const printing = await run(daemon, { command: `echo "${CONTENT_STORE_ERROR}"` });
+      expect(printing.status.exitCode).toBe(0);
+      expect(await workspace(daemon), name).toMatchObject({
+        dockerStoreSuspect: true,
+        dockerStateReset: false,
+      });
+      expect(h.starts(), name).toHaveLength(2);
+      expect(fs.readFileSync(volumeFile(h), 'utf8'), name).toBe('dependencies');
       // The first build fails with the content-store error; the agent asks for a check.
       expect(await check(daemon)).toEqual({ ok: false, reason: 'store-suspect' });
       expect(await reset(daemon)).toEqual({ running: false, ok: true, error: null });
@@ -175,7 +185,10 @@ describe('the suspect store and POST /v1/docker/reset', () => {
     h.cli('x-lose-images');
     await first.shutdown();
     const daemon = await h.start();
-    expect((await workspace(daemon)).dockerStoreSuspect).toBe(true);
+    expect(await workspace(daemon)).toMatchObject({
+      dockerStoreSuspect: true,
+      dockerStateReset: false,
+    });
     // A passing command printing the error text resets nothing (output is never read) ...
     const passing = await run(daemon, { command: `echo "${CONTENT_STORE_ERROR}"` });
     expect(passing.status.exitCode).toBe(0);

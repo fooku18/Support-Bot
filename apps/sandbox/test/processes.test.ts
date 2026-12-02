@@ -76,7 +76,7 @@ describe('processes', () => {
   it('start, poll with offsets, and report the exit', async () => {
     const daemon = await harness().start();
     const started = await call(daemon, 'POST', '/v1/processes', {
-      json: { command: 'echo first; sleep 0.3; echo second; exit 7' },
+      json: { command: 'echo first; sleep 0.3; echo second >&2; exit 7' },
     });
     expect(started.status).toBe(200);
     const id = (started.body as { id: string }).id;
