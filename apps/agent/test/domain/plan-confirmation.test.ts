@@ -82,8 +82,35 @@ describe('isPlanConfirmation', () => {
       'Confirm plan *Sent using* Claude',
       'Confirm plan *Sent using* <!here>',
       '*Sent using* <@U0APP>',
+      // Only the app's exact form: separating whitespace, both asterisks or
+      // none, the label's case, an uppercase raw user ID, one attribution.
+      'Confirm planSent using<@U0APP>',
+      'Confirm plan*Sent using* <@U0APP>',
+      'Confirm plan *Sent using*<@U0APP>',
+      'Confirm plan *Sent using <@U0APP>',
+      'Confirm plan Sent using* <@U0APP>',
+      'Confirm plan _Sent using_ <@U0APP>',
+      'Confirm plan *sent using* <@U0APP>',
+      'Confirm plan *Sent using* <@u0app>',
+      'Confirm plan *Sent using* <@U0APP> *Sent using* <@U0APP>',
+      'Confirm plan *Sent using* *Sent using* <@U0APP>',
     ])
       expect(isPlanConfirmation(text), text).toBe(false);
+  });
+
+  it('decides long feedback in linear time', () => {
+    // A whitespace run inside the line must not be rescanned from each
+    // position (replies are bounded to 10,000 characters; this is ten times that).
+    const run = ' '.repeat(100_000);
+    const started = performance.now();
+    for (const text of [
+      `Confirm plan${run}x`,
+      `Confirm plan${run}*Sent using*${run}x`,
+      `x${run}*Sent using* <@U0APP>`,
+      `<@UBOT>${run}Confirm plan${run}y`,
+    ])
+      expect(isPlanConfirmation(text)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it('removes leading user mentions in the forms the agent receives', () => {

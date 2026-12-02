@@ -22,11 +22,17 @@ listed exactly this form as not confirming.
 
 ## Decisions and approach
 
-- The rule drops one trailing app attribution from the first line before it
-  compares: `*Sent using* <@U…>` (asterisks optional, with or without a
-  label), only at the line's end. Everything else on the line still counts,
-  so `Confirm plan, but use yarn *Sent using* <@U…>` and
-  `Confirm plan @assistant *Sent using* <@U…>` stay feedback.
+- After its leading mentions, the first line is `Confirm plan`
+  (case-insensitive), followed by nothing or by one app attribution exactly
+  as the app appends it: whitespace, `*Sent using*` or `Sent using`,
+  whitespace, one raw user mention (`<@U…>` or `<@W…>`, uppercase, with or
+  without a label), to the line's end. Everything else on the line still
+  counts, so `Confirm plan, but use yarn *Sent using* <@U…>`,
+  `Confirm plan @assistant *Sent using* <@U…>`,
+  `Confirm planSent using<@U…>` and two attributions stay feedback.
+- The attribution check is anchored at both ends and runs only on the text
+  after the phrase, so a long reply is scanned once (review round 1,
+  F121-01 and F121-02).
 - The adapter is unchanged: it forwards Slack's `text` as delivered, and the
   agent decides (the shared case table covers both).
 - This changes the decision of 2026-12-01 (two cases of the table flip from
@@ -35,11 +41,13 @@ listed exactly this form as not confirming.
 
 ## Work
 
-- [x] `isPlanConfirmation` drops the trailing attribution
+- [x] `isPlanConfirmation` accepts the phrase followed by one app
+      attribution in its exact form
       (`apps/agent/src/contracts/plan-confirmation.ts`).
 - [x] Case table (`tests/fixtures/plan-confirmation-cases.json`): the
       deployment's reply and the plain-reply form confirm; a condition, a
-      trailing mention before the attribution and text after it don't. The
+      trailing mention before the attribution, text after it, a malformed
+      attribution and two attributions don't. The
       agent's matcher test and the adapter's routing test both read it; the
       adapter test proves the mention route resumes the plan with the text
       as typed and starts no request.
@@ -66,8 +74,8 @@ listed exactly this form as not confirming.
     the deployment.
   - The attribution only in blocks needs no run: a plan reply is decided on
     `event.text` alone, which is then the first case.
-- Live: the deployment's sandbox-mode scenario with a confirming reply,
-  after merge.
+- Live acceptance (gateway suite on the designated test instance, with
+  this branch's images): see Open items.
 
 ## Rollout
 
@@ -77,4 +85,8 @@ its next pin; sandbox mode then accepts the reply its test sender posts.
 ## Open items
 
 - [x] Jakob approves the rule change (2026-12-02, handover revision 33).
-- [ ] The deployment's sandbox-mode scenario passes with a confirming reply.
+- [ ] **Live acceptance:** the gateway `coding-sandbox` scenario on the
+      designated test instance with this branch's images, the confirming
+      reply carrying the same-line attribution. Pending.
+- [ ] **Deployment (after merge):** its sandbox-mode scenario passes with a
+      confirming reply.
