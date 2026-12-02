@@ -63,8 +63,9 @@ The operator approved every finding, including the production deletions.
 ## Verification
 
 - Deterministic, branch `test/cleanup-root-t2` on `ddcac87`:
-  - `scripts/test.ps1 -Source <worktree>` (T0, T1, T2 on Windows, then the Linux-only tests the change touches): see
-    the pull request for the result of the final revision.
+  - `scripts/test.ps1 -Source <worktree>` at `596658b` (the test changes; later commits touch only this plan): T0
+    clean; T1 admin 161 (2 skipped), agent 982, egress 61, model-stub 19, slack 234 passed; T2 root 151 passed on
+    Windows; the Linux-only `admin-backup-script.test.ts` 11 passed in a Linux container. All passed.
   - `npm run build --workspace @support-agent/tool-runtime`: `dist/` holds `cli-runtime-service.js` and
     `config-check.js`, both byte-identical to the build with `main`'s script.
   - Root T2 before the change: 159 passed; after: 151 passed (8 tests deleted).
