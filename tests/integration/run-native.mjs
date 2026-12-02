@@ -1156,41 +1156,48 @@ async function toolsSuite() {
     ],
   });
 
-  // The CLI runtime as Compose runs it, plus the run's CA as a trusted root.
-  const runtime = `${prefix}-cli-runtime`;
+  // The CLI runtime as Compose runs it, plus the run's CA as a trusted root:
+  // `cli-runtime` without CODING_PUBLISH (off), `cli-runtime-publish` with it
+  // on, for the trusted GitLab writes (contract v7).
   const caInImage = '/etc/ssl/certs/support-agent-tools-suite-ca.pem';
-  toolsContainer(runtime, runtimeImage, {
-    network: toolsNet,
-    aliases: ['cli-runtime'],
-    env: {
-      CLI_RUNTIME_PORT: '9877',
-      CLI_RUNTIME_TOKEN: runtimeToken,
-      ADMIN_URL: 'http://admin:9883',
-      ADMIN_INTERNAL_TOKEN: adminToken,
-      EGRESS_PROXY_URL: 'http://egress-tools:3128',
-      // The runtime admits the unapproved host; only the proxy refuses it.
-      GITLAB_HOSTS: 'gitlab.example.com,gitlab-unapproved.example.com',
-      ATLASSIAN_SITES: 'support-agent-test.atlassian.net',
-      DATADOG_SITES: 'datadoghq.eu',
-      CLOUDFLARE_HOSTS: 'api.cloudflare.com',
-      NODE_EXTRA_CA_CERTS: caInImage,
-    },
-    opts: [
-      '--init',
-      '--cap-drop',
-      'ALL',
-      '--tmpfs',
-      '/tmp:rw,nosuid,nodev,size=64m',
-      '--memory',
-      '256m',
-      '--pids-limit',
-      '128',
-      '--mount',
-      `type=bind,src=${ca},dst=${caInImage},readonly`,
-    ],
-  });
+  const runtimes = [
+    [`${prefix}-cli-runtime`, 'cli-runtime', {}],
+    [`${prefix}-cli-runtime-publish`, 'cli-runtime-publish', { CODING_PUBLISH: 'on' }],
+  ];
+  for (const [name, alias, extra] of runtimes)
+    toolsContainer(name, runtimeImage, {
+      network: toolsNet,
+      aliases: [alias],
+      env: {
+        CLI_RUNTIME_PORT: '9877',
+        CLI_RUNTIME_TOKEN: runtimeToken,
+        ADMIN_URL: 'http://admin:9883',
+        ADMIN_INTERNAL_TOKEN: adminToken,
+        EGRESS_PROXY_URL: 'http://egress-tools:3128',
+        // The runtime admits the unapproved host; only the proxy refuses it.
+        GITLAB_HOSTS: 'gitlab.example.com,gitlab-unapproved.example.com',
+        ATLASSIAN_SITES: 'support-agent-test.atlassian.net',
+        DATADOG_SITES: 'datadoghq.eu',
+        CLOUDFLARE_HOSTS: 'api.cloudflare.com',
+        NODE_EXTRA_CA_CERTS: caInImage,
+        ...extra,
+      },
+      opts: [
+        '--init',
+        '--cap-drop',
+        'ALL',
+        '--tmpfs',
+        '/tmp:rw,nosuid,nodev,size=64m',
+        '--memory',
+        '256m',
+        '--pids-limit',
+        '128',
+        '--mount',
+        `type=bind,src=${ca},dst=${caInImage},readonly`,
+      ],
+    });
   docker('start', client);
-  docker('start', runtime);
+  for (const [name] of runtimes) docker('start', name);
 
   const wait = spawnSync('docker', ['wait', client], { encoding: 'utf8', timeout: 120000 });
   const code = Number(wait.stdout?.trim());
