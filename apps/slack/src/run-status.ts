@@ -41,12 +41,17 @@ export function createRunStatuses() {
         return typeof posted?.ts === 'string' ? { slack, channel, ts: posted.ts } : undefined;
       });
       // A refused authorization fails this call, never the run's later steps.
-      runs.set(
-        runId,
-        next.catch(() => undefined),
-      );
+      const step = next.catch(() => undefined);
+      runs.set(runId, step);
+      // A step that ends with no line shown leaves no entry behind (e.g. a
+      // refused line after the run's cleanup), unless newer work is queued.
+      void step.then((shown) => {
+        if (!shown && runs.get(runId) === step) runs.delete(runId);
+      });
       return next;
     },
+    /** How many runs have a step or a shown line (for tests and diagnostics). */
+    size: () => runs.size,
     async clear(runId: string) {
       const entry = runs.get(runId);
       runs.delete(runId);

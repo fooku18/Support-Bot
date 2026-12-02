@@ -377,6 +377,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // deleted request gets no status line, as it gets no answer. The task
         // key names only the thread. The check runs inside the run's
         // serialized status step, so presentation's cleanup waits for it.
+        // The installation must still be active for every line, an edit too.
+        resolve(identity);
         await statuses.show(body.runId, body.channel, body.rootTs, body.text, async () => {
           const installation = await authority({
             ...identity,

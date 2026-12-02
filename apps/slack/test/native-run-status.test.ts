@@ -154,6 +154,14 @@ describe('run status in the Slack adapter', () => {
     expect(chat.update).not.toHaveBeenCalled();
   });
 
+  it('refuses an edit once the installation is gone (F116-R2-01)', async () => {
+    const { chat, status } = await setup();
+    expect((await status('Thinking…')).status).toBe(200);
+    fixtures.installation = undefined;
+    expect((await status('Checking Datadog…')).status).toBe(503);
+    expect(chat.update).not.toHaveBeenCalled();
+  });
+
   it('checks the request again before it posts after a refused first post (F116-01)', async () => {
     // Slack refused the first post, so no line is shown; the request is then
     // deleted. The next line must not post a fresh message for it.
@@ -216,6 +224,24 @@ describe('run statuses', () => {
     await cleared;
     expect(chat.postMessage).not.toHaveBeenCalled();
     expect(chat.delete).not.toHaveBeenCalled();
+  });
+
+  it('leaves no entry behind for a refused line after the cleanup (F116-R2-02)', async () => {
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    const statuses = createRunStatuses();
+    await statuses.clear('run-1');
+    await expect(
+      statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+        throw new Error('request deleted');
+      }),
+    ).rejects.toThrow('request deleted');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statuses.size()).toBe(0);
+    // A line that is shown keeps its entry until the cleanup.
+    await statuses.show('run-2', 'C1', rootTs, 'Thinking…', async () => slack);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statuses.size()).toBe(1);
   });
 
   it('keeps the next step working after a refused one', async () => {
