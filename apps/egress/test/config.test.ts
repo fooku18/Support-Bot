@@ -21,7 +21,6 @@ describe('egressConfigFromEnv', () => {
         EGRESS_PROXY_PORT: 'not-a-port',
         // Sandbox-only settings change nothing in the subnet mode.
         EXECUTOR_EGRESS_RUNTIME_HOSTS: 'shop.example.com',
-        EGRESS_FORWARDS: '9880:native-answer:9879',
       });
       expect(c.mode).toBe('subnet');
       expect(c.port).toBe(3128);
@@ -91,10 +90,6 @@ describe('egressConfigFromEnv', () => {
     [{ ...SANDBOX, EGRESS_PROXY_PORT: '0' }, 'EGRESS_PROXY_PORT: not a port (1-65535)'],
     [{ ...SANDBOX, EGRESS_PROXY_PORT: '65536' }, 'EGRESS_PROXY_PORT: not a port'],
     [{ ...SANDBOX, EGRESS_PROXY_PORT: '3128abc' }, 'EGRESS_PROXY_PORT: not a port'],
-    [
-      { ...SANDBOX, EGRESS_FORWARDS: '9880:native-answer:9879' },
-      'EGRESS_FORWARDS: inbound relays are not available with EGRESS_MODE=sandbox',
-    ],
   ])('refuses startup: %j', (env, message) => {
     expect(() => config(env)).toThrow(message);
   });

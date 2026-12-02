@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import os from 'node:os';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceReport } from '../src/protocol.js';
 import { WorkspaceReporter } from '../src/workspace.js';
 
@@ -53,6 +54,11 @@ async function timed(report: Promise<WorkspaceReport>) {
 
 const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
 describe('workspace digests', () => {
   it('serve the background result to the first request without walking again', async () => {
     const { state, workspace } = reporter(1000);
@@ -73,26 +79,30 @@ describe('workspace digests', () => {
     const { state, workspace } = reporter(100);
     await workspace.computeDigests();
     await workspace.report(); // the background result
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.spyOn(fs.promises, 'statfs').mockResolvedValue({ bavail: 1, bsize: 1 } as fs.StatsFs);
     // A walk slower than the client's deadline.
     state.walkMs = 600;
-    const slow = await Promise.all([1, 2, 3, 4, 5].map(() => timed(workspace.report())));
-    for (const { ms, result } of slow) {
-      expect(ms).toBeLessThan(400);
+    const slow = [1, 2, 3, 4, 5].map(() => timed(workspace.report()));
+    await vi.advanceTimersByTimeAsync(100);
+    for (const { ms, result } of await Promise.all(slow)) {
+      expect(ms).toBe(100);
       expect(result).toMatchObject({
         digestsPending: true,
         checkouts: { demo: { digest: null } },
       });
     }
     // More requests while it still runs join it: no queue of walks.
-    const again = await timed(workspace.report());
-    expect(again.result.digestsPending).toBe(true);
+    const again = timed(workspace.report());
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await again).result.digestsPending).toBe(true);
     expect(state.walks).toBe(2);
     expect(state.maxActive).toBe(1);
 
-    await settle(600);
+    await vi.advanceTimersByTimeAsync(400);
     // The walk ended after its requests gave up: the next request gets it at once.
     const fresh = await timed(workspace.report());
-    expect(fresh.ms).toBeLessThan(50);
+    expect(fresh.ms).toBe(0);
     expect(fresh.result).toMatchObject({
       digestsPending: false,
       checkouts: { demo: { digest: 'd2' } },
@@ -101,7 +111,9 @@ describe('workspace digests', () => {
 
     // A fast walk answers fresh again.
     state.walkMs = 0;
-    expect((await workspace.report()).checkouts.demo?.digest).toBe('d3');
+    const fast = workspace.report();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await fast).checkouts.demo?.digest).toBe('d3');
     expect(state.maxActive).toBe(1);
   });
 

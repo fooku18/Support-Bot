@@ -14,7 +14,7 @@ import { validateScreenshot, type Browser } from './screenshot.js';
 import type { WorkspaceReporter } from './workspace.js';
 
 /** Envoy reuses idle upstream connections for 300 s; the daemon keeps them longer. */
-export const KEEP_ALIVE_TIMEOUT_MS = 310_000;
+const KEEP_ALIVE_TIMEOUT_MS = 310_000;
 
 interface Context {
   req: http.IncomingMessage;

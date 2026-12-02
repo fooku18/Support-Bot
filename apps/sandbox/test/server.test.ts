@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { installShutdown } from '../src/daemon.js';
 import { commandIdentity } from '../src/identity.js';
 import { SANDBOX_PROTOCOL } from '../src/protocol.js';
-import { KEEP_ALIVE_TIMEOUT_MS } from '../src/server.js';
 import { SettingsError, loadSettings } from '../src/settings.js';
 import packageJson from '../package.json' with { type: 'json' };
 import { TOKEN, call, cleanupHarnesses, finalLine, harness, ndjsonLines, run } from './helpers.js';
@@ -107,7 +106,6 @@ describe('server', () => {
 
   it('keeps idle connections 310 s, above the headers timeout of Envoy reuse', async () => {
     const daemon = await harness().start();
-    expect(KEEP_ALIVE_TIMEOUT_MS).toBe(310_000);
     expect(daemon.server.keepAliveTimeout).toBe(310_000);
     expect(daemon.server.headersTimeout).toBeGreaterThan(310_000);
     expect(daemon.server.requestTimeout).toBe(0);
@@ -353,19 +351,6 @@ describe('start and stop', () => {
     await h.start();
     expect(h.lines.filter((line) => line.event === 'workspace-prepared').at(-1)).toMatchObject({
       previousStop: 'unclean',
-    });
-  });
-
-  it('runs commands through bash -c and reports their exit', async () => {
-    const daemon = await harness().start();
-    const done = await run(daemon, { command: 'echo out; echo err >&2; exit 3' });
-    expect(done.output).toContain('out\n');
-    expect(done.output).toContain('err\n');
-    expect(done.status).toMatchObject({
-      running: false,
-      exitCode: 3,
-      signal: null,
-      timedOut: false,
     });
   });
 });

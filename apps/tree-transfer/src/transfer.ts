@@ -38,7 +38,7 @@ export const TREE_TRANSFER_VERSION = 2;
 /** Media type of a v2 tree upload (`/work/sync`). */
 export const TREE_MEDIA_TYPE = 'application/x-support-agent-tree-v2';
 /** Bytes a link target may have (UTF-8). */
-export const MAX_LINK_TARGET_BYTES = 1024;
+const MAX_LINK_TARGET_BYTES = 1024;
 /** Link expansions one resolution may perform (Linux MAXSYMLINKS). */
 export const MAX_LINK_EXPANSIONS = 40;
 
