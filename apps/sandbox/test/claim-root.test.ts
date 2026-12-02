@@ -76,6 +76,75 @@ describe('the claim root and the daemon’s directories', () => {
     },
   );
 
+  /** The error a root-squashed volume answers a change of owner or mode with. */
+  const refused = (syscall: string) => () => {
+    throw Object.assign(new Error(`EPERM: operation not permitted, ${syscall}`), {
+      code: 'EPERM',
+      errno: -1,
+      syscall,
+    });
+  };
+
+  /** A start that ends before dockerd and before it listens, with `message` as the termination message. */
+  async function expectUnsafeStart(h: ReturnType<typeof harness>, message: string) {
+    await expect(h.start()).rejects.toThrow(message);
+    expect(fs.readFileSync(h.terminationLog, 'utf8')).toBe(message);
+    expect(h.events()).toEqual(['workspace-unsafe']);
+    expect(h.starts()).toEqual([]);
+  }
+
+  it('ends the start with workspace-unsafe when the root is the daemon’s but its mode can’t be set (B2-R6-01)', async () => {
+    const h = harness();
+    fs.mkdirSync(h.workspace);
+    fs.chmodSync(h.workspace, 0o777);
+    // A root-squashed volume whose root is the daemon's already: no fchown, a refused fchmod.
+    const fchown = vi.spyOn(fs, 'fchownSync');
+    vi.spyOn(fs, 'fchmodSync').mockImplementation(refused('fchmod'));
+    await expectUnsafeStart(
+      h,
+      `workspace-unsafe: ${h.workspace} has mode 0777 and the daemon (uid ${ownUid}) can't make it 0755 (EPERM)`,
+    );
+    expect(fchown).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(h.workspace, '.sandbox'))).toBe(false);
+  });
+
+  it('ends the start with workspace-unsafe when the root’s owner can’t be set (B2-R6-01)', async () => {
+    const h = harness();
+    fs.mkdirSync(h.workspace);
+    // Another daemon uid, so the root needs an owner change; the volume refuses it, as for root too.
+    vi.spyOn(process, 'geteuid').mockReturnValue(ownUid + 1);
+    vi.spyOn(fs, 'fchownSync').mockImplementation(refused('fchown'));
+    const fchmod = vi.spyOn(fs, 'fchmodSync');
+    await expectUnsafeStart(
+      h,
+      `workspace-unsafe: ${h.workspace} belongs to uid ${ownUid} and the daemon (uid ${ownUid + 1}) can't take it over (EPERM)`,
+    );
+    expect(fchmod).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(h.workspace, '.sandbox'))).toBe(false);
+  });
+
+  it.each(['.sandbox', '.sandbox/staging', '.sandbox/compose-overrides', '.media'])(
+    'ends the start with workspace-unsafe when the mode of %s can’t be set (B2-R6-01)',
+    async (name) => {
+      const h = harness();
+      const dir = path.join(h.workspace, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.chmodSync(dir, 0o777);
+      fs.writeFileSync(path.join(dir, 'kept'), '');
+      const chmod = fs.chmodSync.bind(fs);
+      vi.spyOn(fs, 'chmodSync').mockImplementation((target, to) => {
+        if (target === dir) refused('chmod')();
+        chmod(target, to);
+      });
+      await expectUnsafeStart(
+        h,
+        `workspace-unsafe: ${dir} has mode 0777 and the daemon (uid ${ownUid}) can't make it 0755 (EPERM)`,
+      );
+      // Not even staging, emptied at a start, is emptied when it couldn't be made the daemon's.
+      expect(fs.existsSync(path.join(dir, 'kept'))).toBe(true);
+    },
+  );
+
   it('refuses to start on a root that is a link', async () => {
     const h = harness();
     const real = path.join(h.root, 'real-workspace');

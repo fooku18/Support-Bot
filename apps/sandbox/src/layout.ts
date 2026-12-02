@@ -102,15 +102,20 @@ export function realDirectory(dir: string, runAs: RunAs, options: { empty?: bool
   if (stat === null) fs.mkdirSync(dir, { mode: 0o755 });
   else if (options.empty === true) {
     fs.chmodSync(dir, 0o755);
-    // Names as bytes: a name that isn't valid UTF-8 would decode to another
-    // name, and rmSync with force ignores that it doesn't exist. rmSync
-    // removes a link, never what it points to.
-    const prefix = Buffer.from(`${dir}/`);
-    for (const name of fs.readdirSync(dir, { encoding: 'buffer' })) {
-      fs.rmSync(Buffer.concat([prefix, name]), { recursive: true, force: true });
-    }
+    emptyDirectory(dir);
   }
   ownPath(dir, runAs);
+}
+
+/** Removes every entry of `dir`, keeping the directory itself. */
+function emptyDirectory(dir: string): void {
+  // Names as bytes: a name that isn't valid UTF-8 would decode to another
+  // name, and rmSync with force ignores that it doesn't exist. rmSync
+  // removes a link, never what it points to.
+  const prefix = Buffer.from(`${dir}/`);
+  for (const name of fs.readdirSync(dir, { encoding: 'buffer' })) {
+    fs.rmSync(Buffer.concat([prefix, name]), { recursive: true, force: true });
+  }
 }
 
 /** The account the daemon runs as (root in the image; the test's user elsewhere). */
@@ -199,7 +204,8 @@ function claimRoot(root: string, account: DaemonAccount): void {
         );
       }
     }
-    if ((stat.mode & 0o7777) !== 0o755) fs.fchmodSync(fd, 0o755);
+    const mode = stat.mode & 0o7777;
+    if (mode !== 0o755) daemonMode(root, mode, account, () => fs.fchmodSync(fd, 0o755));
   } finally {
     fs.closeSync(fd);
   }
@@ -223,8 +229,25 @@ function daemonDirectory(
     throw new UnsafeWorkspaceError(
       `${dir} belongs to uid ${stat.uid}, not the daemon's uid ${account.uid}`,
     );
-  realDirectory(dir, null, options);
-  fs.chmodSync(dir, 0o755);
+  realDirectory(dir, null);
+  daemonMode(dir, lstatIfPresent(dir)?.mode ?? 0, account, () => fs.chmodSync(dir, 0o755));
+  if (options.empty === true) emptyDirectory(dir);
+}
+
+/**
+ * Gives one of the daemon's directories mode 0755. A file system that
+ * refuses it (a root-squashed volume whose root is `0:0` already, so no
+ * owner change came first) leaves the claim unsafe: the start fails with
+ * `workspace-unsafe` in the termination message, not a bare error.
+ */
+function daemonMode(dir: string, mode: number, account: DaemonAccount, apply: () => void): void {
+  try {
+    apply();
+  } catch (err) {
+    throw new UnsafeWorkspaceError(
+      `${dir} has mode ${(mode & 0o7777).toString(8).padStart(4, '0')} and the daemon (uid ${account.uid}) can't make it 0755 (${errorCode(err)})`,
+    );
+  }
 }
 
 /**

@@ -107,7 +107,8 @@ verifies the path `/workspace` → `.sandbox` → `compose-overrides`: each a
 real directory (not a link), owned by the daemon's uid, with neither group
 nor other write permission (no sticky-bit exception: the daemon sets these
 modes itself). A claim it can't make safe (a root that is a link, a root it
-can't take over, a file system that refuses the change) ends the start
+can't take over, a file system that refuses a change of owner or mode, as a
+root-squashed volume does even for a root that is the daemon's) ends the start
 before anything listens: `workspace-unsafe: <reason>` goes to the
 termination message and the daemon exits 1. The root, `.sandbox` and its
 other contents (state, the reset record) are protected the same way as the
