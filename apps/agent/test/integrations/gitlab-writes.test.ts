@@ -1,0 +1,675 @@
+/**
+ * The three trusted GitLab writes of contract v7 (`create_merge_request`,
+ * `update_merge_request`, `upload_project_file`): never model tools, strictly
+ * validated, sent without following a redirect, and normalized so the
+ * publication path can tell a definite refusal from an uncertain outcome.
+ */
+import { createHash } from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  GITLAB_OPERATION_METADATA,
+  GITLAB_READ_OPERATIONS,
+  GITLAB_UPLOAD_MAX_BASE64,
+  GITLAB_UPLOAD_MAX_BYTES,
+  GITLAB_WRITE_OPERATIONS,
+  isGitlabOperationName,
+  isGitlabTransportOperationName,
+  validateGitlabOperation,
+  validateTransportGitlabArgs,
+} from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  buildGitlabRequest,
+  normalizeGitlabOutput,
+  sendGitlabRequest,
+  type GitlabFetch,
+} from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { createServiceToolDefinitions } from '../../src/integrations/tools/service-catalog.js';
+import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
+import {
+  gitlabViaRuntime,
+  RuntimeConnectionError,
+} from '../../src/integrations/tools/runtime-client.js';
+import { SANDBOX_MEDIA_MAX_BYTES, SANDBOX_VIDEO_MAX_BYTES } from '../../../sandbox/src/protocol.js';
+
+/** The model-facing GitLab catalog: names, descriptions and input schemas. */
+function modelCatalog() {
+  const broker = new Proxy({}, { get: () => async () => ({ ok: true, output: '' }) });
+  return createServiceToolDefinitions(broker as never, new Set(), { gitlab: true }).map(
+    (definition) => ({
+      name: definition.name,
+      description: definition.description,
+      schema: z.toJSONSchema(z.object(definition.inputSchema)),
+    }),
+  );
+}
+
+/** A PNG's signature and the start of its header chunk (34 bytes: base64 ends in `==`). */
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('0000000d49484452000000100000001008060000001ff3ff6100', 'hex'),
+]);
+/** An MP4's `ftyp` box (major brand `isom`, as ffmpeg writes it), then a box header. */
+const mp4 = (brand = 'isom') =>
+  Buffer.concat([
+    Buffer.from([0, 0, 0, 0x18]),
+    Buffer.from(`ftyp${brand}`, 'latin1'),
+    Buffer.from([0, 0, 2, 0]),
+    Buffer.from('isomiso2', 'latin1'),
+    Buffer.from([0, 0, 0, 8]),
+    Buffer.from('free', 'latin1'),
+  ]);
+const MP4 = mp4();
+const b64 = (bytes: Buffer) => bytes.toString('base64');
+const upload = (fields: Record<string, unknown> = {}) =>
+  validateGitlabOperation('upload_project_file', {
+    project: 'group/app',
+    file_name: 'screenshot.png',
+    content_base64: b64(PNG),
+    ...fields,
+  });
+
+describe('the model-facing GitLab catalog (contract v7)', () => {
+  it('is byte-identical to main and holds no write', () => {
+    const catalog = modelCatalog();
+    // Taken on main ca620ba (contract v6, reads only).
+    expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
+      '71930e870989298b2cfe2bac1f7961c31153ab95e909a13c6ecba5fb50c2af8f',
+    );
+    expect(GITLAB_OPERATION_METADATA.map((entry) => entry.name)).toEqual([
+      ...GITLAB_READ_OPERATIONS,
+    ]);
+    const names = catalog.map((entry) => entry.name);
+    for (const write of GITLAB_WRITE_OPERATIONS) {
+      expect(names).not.toContain(write);
+      expect(isGitlabOperationName(write)).toBe(false);
+      expect(isGitlabTransportOperationName(write)).toBe(true);
+    }
+    const tools = createReadServiceTools({
+      services: {} as never,
+      enabled: new Set(),
+      catalog: { gitlab: true },
+      authorize: async () => {},
+    });
+    for (const write of GITLAB_WRITE_OPERATIONS) expect(tools).not.toHaveProperty(write);
+  });
+
+  it('bounds an upload by the larger of the sandbox screenshot and video bounds', () => {
+    expect(GITLAB_UPLOAD_MAX_BYTES).toBe(
+      Math.max(SANDBOX_MEDIA_MAX_BYTES, SANDBOX_VIDEO_MAX_BYTES),
+    );
+    expect(GITLAB_UPLOAD_MAX_BASE64).toBe(Math.ceil(GITLAB_UPLOAD_MAX_BYTES / 3) * 4);
+  });
+});
+
+describe('create_merge_request', () => {
+  const create = (fields: Record<string, unknown> = {}) =>
+    validateGitlabOperation('create_merge_request', {
+      project: 'group/app',
+      source_branch: 'support-agent/task-1',
+      target_branch: 'main',
+      title: 'support-agent: fix the filter',
+      description: 'Body',
+      ...fields,
+    });
+
+  it('accepts the project, both branches, a title and an optional description', () => {
+    expect(create()).toEqual({
+      kind: 'create_merge_request',
+      project: 'group/app',
+      source_branch: 'support-agent/task-1',
+      target_branch: 'main',
+      title: 'support-agent: fix the filter',
+      description: 'Body',
+    });
+    expect(create({ description: undefined, project: 42 })).toEqual({
+      kind: 'create_merge_request',
+      project: '42',
+      source_branch: 'support-agent/task-1',
+      target_branch: 'main',
+      title: 'support-agent: fix the filter',
+    });
+  });
+
+  it.each<[Record<string, unknown>, RegExp]>([
+    [{ project: 'https://gitlab.example.com/group/app' }, /project must be a plain/],
+    [{ project: 'app' }, /must include its group/],
+    [{ project: '../group/app' }, /segment is not supported/],
+    [{ source_branch: 'main' }, /source_branch and target_branch must differ/],
+    [{ target_branch: 'support-agent/other' }, /support-agent\/ branches are never merge targets/],
+    [{ target_branch: 'main branch' }, /target_branch contains unsupported characters/],
+    [{ source_branch: undefined }, /source_branch is required/],
+    [{ title: undefined }, /title is required/],
+    [{ title: '  ' }, /title must be a non-empty string up to 255/],
+    [{ title: 'x'.repeat(256) }, /title must be a non-empty string up to 255/],
+    [{ description: 'x'.repeat(60_001) }, /description must be a non-empty string up to 60000/],
+    [{ description: 'a\0b' }, /description contains unsupported characters/],
+    [{ labels: ['bug'] }, /unknown argument "labels"/],
+    [{ remove_source_branch: true }, /unknown argument "remove_source_branch"/],
+    [{ assignee_ids: [1] }, /unknown argument "assignee_ids"/],
+  ])('refuses %j', (fields, message) => {
+    expect(() => create(fields)).toThrow(message);
+  });
+});
+
+describe('update_merge_request', () => {
+  const update = (fields: Record<string, unknown>) =>
+    validateGitlabOperation('update_merge_request', {
+      project: 'group/app',
+      merge_request_iid: 7,
+      ...fields,
+    });
+
+  it('changes the title, the description or both', () => {
+    expect(update({ title: 'T' })).toEqual({
+      kind: 'update_merge_request',
+      project: 'group/app',
+      merge_request_iid: 7,
+      title: 'T',
+    });
+    expect(update({ description: 'D' })).toEqual({
+      kind: 'update_merge_request',
+      project: 'group/app',
+      merge_request_iid: 7,
+      description: 'D',
+    });
+    expect(update({ title: 'T', description: 'D' })).toMatchObject({
+      title: 'T',
+      description: 'D',
+    });
+  });
+
+  it.each<[Record<string, unknown>, RegExp]>([
+    [{}, /nothing to update/],
+    [{ title: 'T', merge_request_iid: 0 }, /merge_request_iid must be a positive safe integer/],
+    [{ title: 'T', merge_request_iid: '7' }, /merge_request_iid must be a positive safe integer/],
+    [{ title: 'T', project: 'group/app.git' }, /segment is not supported/],
+    [{ state_event: 'close' }, /unknown argument "state_event"/],
+    [{ title: 'T', state_event: 'close' }, /unknown argument "state_event"/],
+    [{ title: 'T', target_branch: 'main' }, /unknown argument "target_branch"/],
+    [{ title: 'T', labels: ['x'] }, /unknown argument "labels"/],
+    [{ title: 'T', reviewer_ids: [1] }, /unknown argument "reviewer_ids"/],
+    [{ description: '' }, /description must be a non-empty string/],
+  ])('refuses %j', (fields, message) => {
+    expect(() => update(fields)).toThrow(message);
+  });
+});
+
+describe('upload_project_file', () => {
+  it('accepts a PNG named .png and an MP4 named .mp4', () => {
+    expect(upload()).toEqual({
+      kind: 'upload_project_file',
+      project: 'group/app',
+      file_name: 'screenshot.png',
+      content_base64: b64(PNG),
+    });
+    for (const brand of ['isom', 'iso2', 'mp42', 'avc1'])
+      expect(
+        upload({ file_name: 'video-20261201T120000Z-ab12.mp4', content_base64: b64(mp4(brand)) }),
+      ).toMatchObject({ file_name: 'video-20261201T120000Z-ab12.mp4' });
+  });
+
+  it('checks the type by magic bytes, never by the name alone', () => {
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ content_base64: b64(Buffer.from('GIF89a......')) }, /neither a PNG nor an MP4/],
+      [{ content_base64: b64(Buffer.from('<svg xmlns="x"/>')) }, /neither a PNG nor an MP4/],
+      [{ content_base64: b64(PNG.subarray(0, 7)) }, /neither a PNG nor an MP4/],
+      [{ content_base64: b64(MP4) }, /is a MP4, but its name ends in \.png/],
+      [{ file_name: 'clip.mp4' }, /is a PNG, but its name ends in \.mp4/],
+      // ISO base media files that are not MP4 video.
+      [{ file_name: 'a.mp4', content_base64: b64(mp4('heic')) }, /neither a PNG nor an MP4/],
+      [{ file_name: 'a.mp4', content_base64: b64(mp4('avif')) }, /neither a PNG nor an MP4/],
+      [{ file_name: 'a.mp4', content_base64: b64(mp4('qt  ')) }, /neither a PNG nor an MP4/],
+      // An `ftyp` box whose size runs past the file.
+      [
+        {
+          file_name: 'a.mp4',
+          content_base64: b64(Buffer.concat([Buffer.from([0, 0, 1, 0]), MP4.subarray(4, 16)])),
+        },
+        /neither a PNG nor an MP4/,
+      ],
+    ];
+    for (const [fields, message] of cases) expect(() => upload(fields)).toThrow(message);
+  });
+
+  it('refuses an empty file, a file over the bound and non-canonical base64', () => {
+    expect(() => upload({ content_base64: '' })).toThrow(/the file is empty/);
+    expect(() => upload({ content_base64: 'A'.repeat(GITLAB_UPLOAD_MAX_BASE64 + 4) })).toThrow(
+      /exceeds 33554432 bytes/,
+    );
+    const atBound = Buffer.alloc(GITLAB_UPLOAD_MAX_BYTES);
+    PNG.copy(atBound);
+    expect(upload({ content_base64: b64(atBound) })).toMatchObject({ file_name: 'screenshot.png' });
+    // One byte more has the same base64 length; the decoded size decides.
+    const over = Buffer.alloc(GITLAB_UPLOAD_MAX_BYTES + 1);
+    PNG.copy(over);
+    expect(b64(over).length).toBe(GITLAB_UPLOAD_MAX_BASE64);
+    expect(() => upload({ content_base64: b64(over) })).toThrow(/exceeds 33554432 bytes/);
+    for (const content of [
+      `${b64(PNG)}\n`,
+      b64(PNG).replace(/=+$/, ''),
+      `${b64(PNG).slice(0, 8)} ${b64(PNG).slice(8)}`,
+      `${b64(PNG).slice(0, -4)}-_==`,
+      // Non-zero padding bits decode, but are not what the bytes encode to.
+      `${b64(PNG).slice(0, -2)}B=`,
+    ])
+      expect(() => upload({ content_base64: content })).toThrow(/not canonical base64|empty/);
+    expect(() => upload({ content_base64: 42 })).toThrow(/content_base64 must be a base64 string/);
+  });
+
+  it('accepts only a plain, safe file name with the extension of its type', () => {
+    for (const name of [
+      '../screenshot.png',
+      'dir/screenshot.png',
+      '/screenshot.png',
+      '.png',
+      '.hidden.png',
+      '-screenshot.png',
+      'screen shot.png',
+      'screenshot.PNG',
+      'screenshot.png\n',
+      'screen\0shot.png',
+      'screen‮shot.png',
+      'screenshot.png.exe',
+      'screenshot.gif',
+      'screenshot',
+      `${'s'.repeat(124)}.png`,
+      42,
+    ])
+      expect(() => upload({ file_name: name }), JSON.stringify(name)).toThrow(/file_name must be/);
+    expect(upload({ file_name: `${'s'.repeat(123)}.png` })).toMatchObject({
+      file_name: `${'s'.repeat(123)}.png`,
+    });
+  });
+
+  it('refuses unknown keys and a bad project', () => {
+    expect(() => upload({ content_type: 'image/png' })).toThrow(/unknown argument "content_type"/);
+    expect(() => upload({ path: '/workspace/.media/a.png' })).toThrow(/unknown argument "path"/);
+    expect(() => upload({ project: 'gitlab.example.com:group/app' })).toThrow(/project must be/);
+  });
+
+  it('re-validates the transport shape with a matching kind at the runtime boundary', () => {
+    const validated = upload();
+    expect(validateTransportGitlabArgs('upload_project_file', validated)).toEqual(validated);
+    expect(() => validateTransportGitlabArgs('create_merge_request', validated)).toThrow(
+      /mismatch/,
+    );
+    expect(() =>
+      validateTransportGitlabArgs('upload_project_file', { ...validated, file_name: 'a.mp4' }),
+    ).toThrow(/is a PNG/);
+  });
+});
+
+describe('REST requests of the writes', () => {
+  it('builds exact methods, endpoints and bodies', () => {
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('create_merge_request', {
+          project: 'group/sub/app',
+          source_branch: 'support-agent/t1',
+          target_branch: 'release/1.2',
+          title: 'T',
+          description: 'D',
+        }),
+      ),
+    ).toMatchObject({
+      operation: 'create_merge_request',
+      method: 'POST',
+      endpoint: 'projects/group%2Fsub%2Fapp/merge_requests',
+      body: {
+        kind: 'json',
+        value: {
+          source_branch: 'support-agent/t1',
+          target_branch: 'release/1.2',
+          title: 'T',
+          remove_source_branch: false,
+          description: 'D',
+        },
+      },
+      responseKind: 'json',
+    });
+    const update = buildGitlabRequest(
+      validateGitlabOperation('update_merge_request', {
+        project: 'group/app',
+        merge_request_iid: 9,
+        description: 'D',
+      }),
+    );
+    expect(update).toMatchObject({
+      method: 'PUT',
+      endpoint: 'projects/group%2Fapp/merge_requests/9',
+      body: { kind: 'json', value: { description: 'D' } },
+    });
+    const file = buildGitlabRequest(upload({ project: 4242 }));
+    expect(file).toMatchObject({
+      method: 'POST',
+      endpoint: 'projects/4242/uploads',
+      body: { kind: 'file', name: 'screenshot.png', contentType: 'image/png' },
+    });
+    expect((file.body as { bytes: Buffer }).bytes.equals(PNG)).toBe(true);
+    expect(
+      buildGitlabRequest(upload({ file_name: 'clip.mp4', content_base64: b64(MP4) })).body,
+    ).toMatchObject({ contentType: 'video/mp4' });
+    expect(
+      buildGitlabRequest(validateGitlabOperation('get_project', { project: 'g/p' })),
+    ).toMatchObject({ method: 'GET', body: null });
+  });
+
+  /** Records each request; answers with `respond`. */
+  function recorder(respond: () => Response) {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl: GitlabFetch = async (url, init) => {
+      seen.push({ url: url.href, init });
+      return respond();
+    };
+    return { seen, fetchImpl };
+  }
+  const send = (validated: Parameters<typeof buildGitlabRequest>[0], fetchImpl: GitlabFetch) =>
+    sendGitlabRequest(buildGitlabRequest(validated), 'gitlab.example.com', 'held-token', {
+      timeoutMs: 5_000,
+      maxOutputBytes: 100_000,
+      fetchImpl,
+    });
+
+  it('sends JSON and multipart bodies with the token only in PRIVATE-TOKEN', async () => {
+    const json = recorder(() => new Response('{"iid":3}', { status: 201 }));
+    expect(
+      await send(
+        validateGitlabOperation('create_merge_request', {
+          project: 'group/app',
+          source_branch: 'support-agent/t1',
+          target_branch: 'main',
+          title: 'T',
+        }),
+        json.fetchImpl,
+      ),
+    ).toEqual({ status: 'completed', httpStatus: 201, output: '{"iid":3}', truncated: false });
+    expect(json.seen).toHaveLength(1);
+    expect(json.seen[0]!.url).toBe(
+      'https://gitlab.example.com/api/v4/projects/group%2Fapp/merge_requests',
+    );
+    expect(json.seen[0]!.init).toMatchObject({
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        accept: 'application/json',
+        'private-token': 'held-token',
+        'content-type': 'application/json',
+      },
+    });
+    expect(JSON.parse(json.seen[0]!.init.body as string)).toEqual({
+      source_branch: 'support-agent/t1',
+      target_branch: 'main',
+      title: 'T',
+      remove_source_branch: false,
+    });
+
+    const form = recorder(() => new Response('{}', { status: 201 }));
+    await send(upload(), form.fetchImpl);
+    const init = form.seen[0]!.init;
+    expect(init.method).toBe('POST');
+    // fetch writes the multipart content type with its boundary.
+    expect(init.headers).toEqual({ accept: 'application/json', 'private-token': 'held-token' });
+    const body = init.body as FormData;
+    expect([...body.keys()]).toEqual(['file']);
+    const part = body.get('file') as File;
+    expect([part.name, part.type]).toEqual(['screenshot.png', 'image/png']);
+    expect(Buffer.from(await part.arrayBuffer()).equals(PNG)).toBe(true);
+    for (const { url, init } of [...json.seen, ...form.seen]) {
+      expect(url).not.toContain('held-token');
+      expect(JSON.stringify(init.headers)).not.toMatch(/authorization|bearer/i);
+      expect(typeof init.body === 'string' ? init.body : '').not.toContain('held-token');
+    }
+  });
+
+  it('never follows a redirect that answers a write', async () => {
+    const writes = [
+      validateGitlabOperation('create_merge_request', {
+        project: 'group/old',
+        source_branch: 'support-agent/t1',
+        target_branch: 'main',
+        title: 'T',
+      }),
+      validateGitlabOperation('update_merge_request', {
+        project: 'group/old',
+        merge_request_iid: 1,
+        title: 'T',
+      }),
+      upload({ project: 'group/old' }),
+    ];
+    for (const status of [301, 302, 303, 307, 308])
+      for (const validated of writes) {
+        // A same-origin API target a read would follow.
+        const gitlab = recorder(
+          () => new Response(null, { status, headers: { location: '/api/v4/projects/77' } }),
+        );
+        const result = await send(validated, gitlab.fetchImpl);
+        expect(result).toMatchObject({ status: 'failed', httpStatus: status });
+        expect(result.error).toMatch(/redirect that is not followed/);
+        expect(gitlab.seen).toHaveLength(1);
+        const normalized = normalizeGitlabOutput({
+          operation: validated.kind,
+          project: 'group/old',
+          ...result,
+        });
+        expect(normalized).toMatchObject({ ok: false, errorCategory: 'upstream' });
+        // GitLab answered: a definite refusal, nothing written.
+        expect(normalized.uncertain).toBeUndefined();
+      }
+  });
+});
+
+describe('normalized results of the writes', () => {
+  const normalize = (
+    operation: 'create_merge_request' | 'update_merge_request' | 'upload_project_file',
+    status: 'completed' | 'failed' | 'timed_out',
+    httpStatus: number | null,
+    output: unknown,
+    truncated = false,
+  ) =>
+    normalizeGitlabOutput({
+      operation,
+      project: 'group/app',
+      status,
+      httpStatus,
+      output: typeof output === 'string' ? output : JSON.stringify(output),
+      truncated,
+    });
+
+  it('returns the merge request fields of a created or updated merge request', () => {
+    const mr = {
+      id: 1,
+      iid: 3,
+      project_id: 4242,
+      title: 'T',
+      description: 'D',
+      state: 'opened',
+      source_branch: 'support-agent/t1',
+      target_branch: 'main',
+      sha: 'abc',
+      web_url: 'https://gitlab.example.com/group/app/-/merge_requests/3',
+      author: { id: 9, username: 'bot', name: 'Bot', avatar_url: 'https://x' },
+      squash: false,
+    };
+    for (const operation of ['create_merge_request', 'update_merge_request'] as const) {
+      const result = normalize(operation, 'completed', 201, mr);
+      expect(result).toMatchObject({ ok: true, operation, project: 'group/app' });
+      expect(result.data).toEqual({
+        ...mr,
+        author: { id: 9, username: 'bot', name: 'Bot' },
+        squash: undefined,
+      });
+      expect(result.uncertain).toBeUndefined();
+    }
+    expect(normalize('create_merge_request', 'completed', 201, [mr])).toMatchObject({
+      ok: false,
+      errorCategory: 'invalid_response',
+      uncertain: true,
+    });
+  });
+
+  it('returns the upload markdown, url and full path in the shapes GitLab answers', () => {
+    const url = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/screenshot.png';
+    for (const fullPath of [
+      `/-/project/4242${url}`,
+      `/group/app${url}`,
+      `/group/sub/my.app${url}`,
+    ]) {
+      const result = normalize('upload_project_file', 'completed', 201, {
+        id: 5,
+        alt: 'screenshot',
+        url,
+        full_path: fullPath,
+        markdown: `![screenshot](${url})`,
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(result.data).toEqual({ markdown: `![screenshot](${url})`, url, full_path: fullPath });
+    }
+    const video = '/uploads/0123456789abcdef0123456789abcdef/clip.mp4';
+    expect(
+      normalize('upload_project_file', 'completed', 201, {
+        url: video,
+        full_path: `/-/project/1${video}`,
+        markdown: `[clip](${video})`,
+      }).data,
+    ).toMatchObject({ url: video });
+  });
+
+  it('refuses an upload answer in any other shape, as uncertain (GitLab may hold the file)', () => {
+    const url = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/screenshot.png';
+    const good = { url, full_path: `/-/project/1${url}`, markdown: `![s](${url})` };
+    for (const answer of [
+      { ...good, url: `https://evil.example${url}` },
+      { ...good, url: '/uploads/../../admin/a.png' },
+      { ...good, url: '/uploads/XYZ/screenshot.png' },
+      { ...good, url: undefined },
+      { ...good, markdown: '![s](https://evil.example/a.png)' },
+      { ...good, markdown: `![s](${url}) <script>` },
+      { ...good, markdown: `![s\n](${url})` },
+      { ...good, markdown: undefined },
+      { ...good, full_path: url.replace('screenshot', 'other') },
+      { ...good, full_path: `/group/../app${url}` },
+      { ...good, full_path: `https://evil.example${url}` },
+      { ...good, full_path: `//evil.example${url}` },
+      { ...good, full_path: undefined },
+    ]) {
+      const result = normalize('upload_project_file', 'completed', 201, answer);
+      expect(result, JSON.stringify(answer)).toMatchObject({
+        ok: false,
+        data: null,
+        errorCategory: 'invalid_response',
+        uncertain: true,
+      });
+    }
+  });
+
+  it('classifies refusals as definite and lost or failed answers as uncertain', () => {
+    const definite: Array<[number, string, string]> = [
+      [400, '{"message":"title is too long"}', 'invalid_input'],
+      [401, '{"message":"401 Unauthorized"}', 'authentication'],
+      [403, '{"message":"403 Forbidden"}', 'forbidden'],
+      [404, '{"message":"404 Project Not Found"}', 'not_found'],
+      [409, '{"message":["Another open merge request already exists"]}', 'conflict'],
+      [
+        422,
+        '{"message":["Another open merge request already exists for this source branch: !3"]}',
+        'conflict',
+      ],
+      [422, '{"message":"Branch does not exist"}', 'invalid_input'],
+      [429, '{"message":"Retry later"}', 'rate_limit'],
+    ];
+    for (const [httpStatus, body, category] of definite) {
+      const result = normalize('create_merge_request', 'failed', httpStatus, body);
+      expect(result, String(httpStatus)).toMatchObject({ ok: false, errorCategory: category });
+      expect(result.uncertain).toBeUndefined();
+    }
+    const uncertain: Array<
+      ['completed' | 'failed' | 'timed_out', number | null, string, boolean, string]
+    > = [
+      ['timed_out', null, '', false, 'timeout'],
+      ['failed', null, '', false, 'upstream'],
+      ['failed', 500, '{"message":"500 Internal Server Error"}', false, 'upstream'],
+      ['failed', 502, 'Bad Gateway', false, 'upstream'],
+      ['failed', 201, '{"iid":', true, 'invalid_response'],
+      ['completed', 201, '<html>', false, 'invalid_response'],
+    ];
+    for (const operation of GITLAB_WRITE_OPERATIONS)
+      for (const [status, httpStatus, body, truncated, category] of uncertain) {
+        const result = normalize(operation, status, httpStatus, body, truncated);
+        expect(result, `${operation} ${status} ${httpStatus}`).toMatchObject({
+          ok: false,
+          errorCategory: category,
+          uncertain: true,
+        });
+      }
+    // A read never carries the mark.
+    expect(
+      normalizeGitlabOutput({
+        operation: 'get_project',
+        project: 'g/p',
+        status: 'timed_out',
+        httpStatus: null,
+        output: '',
+      }).uncertain,
+    ).toBeUndefined();
+  });
+});
+
+describe('the agent → tool runtime transport of a write', () => {
+  it('resends a read once on a lost connection, never a write', async () => {
+    let requests = 0;
+    let drop = 0;
+    const server = http.createServer((req, res) => {
+      requests += 1;
+      if (drop > 0) {
+        drop -= 1;
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({ status: 'completed', httpStatus: 200, output: '{}', truncated: false }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const via = (validated: Parameters<typeof buildGitlabRequest>[0]) =>
+      gitlabViaRuntime(
+        {
+          instanceId: 'ti_0000000000000001',
+          teamId: 'T1',
+          operation: validated.kind,
+          operationArgs: validated,
+          timeoutMs: 5_000,
+          maxOutputBytes: 10_000,
+        },
+        url,
+        'runtime-token',
+        10_000,
+      );
+    try {
+      drop = 1;
+      expect(await via(validateGitlabOperation('get_project', { project: 'g/p' }))).toMatchObject({
+        status: 'completed',
+      });
+      expect(requests).toBe(2);
+      for (const validated of [
+        validateGitlabOperation('update_merge_request', {
+          project: 'g/p',
+          merge_request_iid: 1,
+          title: 'T',
+        }),
+        upload(),
+      ]) {
+        const before = requests;
+        drop = 1;
+        await expect(via(validated)).rejects.toBeInstanceOf(RuntimeConnectionError);
+        expect(requests - before).toBe(1);
+      }
+    } finally {
+      server.close();
+    }
+  });
+});

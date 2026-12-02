@@ -266,7 +266,7 @@ const server = http.createServer(async (req, res) => {
           gitlab: {
             ready: true,
             host: 'gitlab.synthetic.invalid',
-            contractVersion: 6,
+            contractVersion: 7,
           },
         },
       ],

@@ -33,7 +33,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   GITLAB_CONTRACT_VERSION,
+  GITLAB_UPLOAD_MAX_BASE64,
   isGitlabTransportOperationName,
+  isGitlabWriteOperation,
   validateTransportGitlabArgs,
   type ValidatedGitlabArgs,
 } from '../../agent/src/integrations/gitlab/gitlab-operations.js';
@@ -246,6 +248,8 @@ export interface CliInstanceRegistryDeps {
   optimizelyFetch?: OptimizelyFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
+  /** `CODING_PUBLISH=on`: the three GitLab writes may pass. Off unless set. */
+  codingPublish?: boolean;
   log?(line: string): void;
 }
 
@@ -259,6 +263,11 @@ export class CliInstanceRegistry {
 
   get(instanceId: string): CliInstanceEntry | undefined {
     return this.entries.get(instanceId);
+  }
+
+  /** Whether this runtime lets the GitLab writes through (`CODING_PUBLISH=on`). */
+  get codingPublish(): boolean {
+    return this.deps.codingPublish === true;
   }
 
   /** Installs a prepared entry (tests and qualification). */
@@ -718,7 +727,8 @@ const TRANSPORT_KEYS = [
 /**
  * Runs one typed GitLab request against the named instance. The runtime
  * builds the fixed REST request from the re-validated operation; host and
- * credential come from the instance, never the request.
+ * credential come from the instance, never the request. A write is refused
+ * before anything else unless this runtime's `CODING_PUBLISH` is `on`.
  */
 export async function handleGitlab(
   body: unknown,
@@ -735,6 +745,8 @@ export async function handleGitlab(
   const parsed = body as Record<string, unknown>;
   if (Object.keys(parsed).some((key) => !TRANSPORT_KEYS.includes(key)))
     return refuse('unknown transport field');
+  if (isGitlabWriteOperation(parsed.operation) && !currentRegistry().codingPublish)
+    return refuse(`GitLab write ${parsed.operation} refused: CODING_PUBLISH is not on`);
   const resolved = resolveInstance(parsed, 'gitlab');
   if ('refused' in resolved) return refuse(resolved.refused);
   if (
@@ -1272,7 +1284,7 @@ export async function handleSlack(
 
 export async function startCliRuntimeServer(): Promise<void> {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port, proxyUrl } = cliRuntimeConfiguration();
+  const { admitted, port, proxyUrl, codingPublish } = cliRuntimeConfiguration();
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1291,6 +1303,7 @@ export async function startCliRuntimeServer(): Promise<void> {
     admitted,
     secret: (instanceId) => sync.secret(instanceId),
     report: (statuses) => sync.report(statuses),
+    codingPublish,
     log: (line) => console.log(line),
   });
   // Provider calls (fetch) leave through the egress proxy; the admin service
@@ -1349,7 +1362,12 @@ export async function startCliRuntimeServer(): Promise<void> {
       };
       const handler = req.method === 'POST' ? handlers[url.pathname] : undefined;
       if (handler !== undefined) {
-        const raw = await readBody(req, 1_000_000);
+        // Only an upload (CODING_PUBLISH=on) carries a file, base64 in the JSON.
+        const bound =
+          codingPublish && url.pathname === '/gitlab'
+            ? GITLAB_UPLOAD_MAX_BASE64 + 1_000_000
+            : 1_000_000;
+        const raw = await readBody(req, bound);
         const body = JSON.parse(raw.toString('utf8')) as unknown;
         const controller = new AbortController();
         res.once('close', () => {
@@ -1365,7 +1383,7 @@ export async function startCliRuntimeServer(): Promise<void> {
   });
   server.listen(port, () => {
     console.log(
-      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts)`,
+      `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts; gitlab writes ${codingPublish ? 'on' : 'off'})`,
     );
   });
   const shutdown = (): void => {
