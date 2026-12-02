@@ -82,7 +82,6 @@ async function setup(env: Record<string, string> = {}) {
                   runId: 'synthetic-run',
                   owner: 'U1',
                   autoReplies: true,
-                  delivered: true,
                   requester: true,
                 },
       );
@@ -306,7 +305,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
         runId: 'synthetic-run',
         owner: 'owner',
         autoReplies: true,
-        delivered: true,
         requester: false,
         requesterId: 'U9',
       }),
@@ -494,7 +492,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
           runId: 'synthetic-run',
           owner: 'owner',
           autoReplies: false,
-          delivered: false,
           requester,
           requesterId: 'U1',
           question,
@@ -544,7 +541,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
           runId: 'synthetic-run',
           owner: 'owner',
           autoReplies: false,
-          delivered: false,
           requester,
           requesterId: 'U1',
           question,
@@ -597,7 +593,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
           runId: 'synthetic-run',
           owner: 'owner',
           autoReplies: false,
-          delivered: false,
           requester: true,
           requesterId: 'U1',
           question,
@@ -684,7 +679,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
           runId: 'synthetic-run',
           owner: 'owner',
           autoReplies: false,
-          delivered: false,
           requester,
           requesterId: 'U1',
           question,
@@ -778,19 +772,38 @@ describe('native startup command routing at the Socket Mode call site', () => {
   });
 
   it.each([
-    ['replies are disabled', { autoReplies: false, delivered: true }],
-    ['the answer is not delivered yet', { autoReplies: true, delivered: false }],
+    ['replies are disabled', { autoReplies: false }],
+    ['a posted question awaits an answer', { autoReplies: true, question: 'tool-1' }],
   ])('never sends the message to the reply decider when %s', async (_name, thread) => {
     const { send, calls, responses } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
       THREAD_REPLY_DECIDER_MODEL: 'decider-model',
     });
     responses.set('/agents/thread', () =>
-      Response.json({ runId: 'synthetic-run', owner: 'U1', requester: true, ...thread }),
+      Response.json({ runId: 'synthetic-run', owner: 'U1', requester: false, ...thread }),
     );
     await send('and for yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
     expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
     expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+  });
+
+  it('sends a plain retry after a failed run to the reply decider like any follow-up', async () => {
+    const { send, calls, responses } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
+      THREAD_REPLY_DECIDER_MODEL: 'decider-model',
+    });
+    responses.set('/agents/thread', () =>
+      Response.json({ runId: 'failed-run', owner: 'U1', requester: true, autoReplies: true }),
+    );
+    responses.set('/v1/classify', () =>
+      Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } }),
+    );
+    await send('try again', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
+    expect(calls.find((c) => c.path === '/agents/followup')?.body).toMatchObject({
+      expectedOwner: 'U1',
+      text: 'try again',
+    });
   });
 
   it('silently acknowledges automatic replies disabled by current service config while mentions and controls keep their routes', async () => {
@@ -852,7 +865,6 @@ describe('plan confirmation from the Slack reply to the resume', () => {
         runId: 'synthetic-run',
         owner: 'owner',
         autoReplies: false,
-        delivered: false,
         requester: true,
         requesterId: 'U1',
         question: 'tool-plan',
@@ -888,7 +900,6 @@ describe('plan confirmation from the Slack reply to the resume', () => {
         runId: 'synthetic-run',
         owner: 'owner',
         autoReplies: false,
-        delivered: false,
         requester,
         requesterId: 'U1',
         question: toolCallId,

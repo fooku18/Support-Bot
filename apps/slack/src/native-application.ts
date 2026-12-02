@@ -97,7 +97,6 @@ type ThreadState = {
   runId: string;
   owner: string;
   autoReplies: boolean;
-  delivered: boolean;
   requester: boolean;
   requesterId: string;
   question?: string;
@@ -582,7 +581,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       installation,
                       'reply',
                     )));
-              if (decideReply && current.autoReplies && current.delivered && !control) {
+              if (decideReply && current.autoReplies && !current.question && !control) {
                 const verdict = await decideReply(
                   decision.request.canonicalText,
                   Boolean(event.files?.length),
