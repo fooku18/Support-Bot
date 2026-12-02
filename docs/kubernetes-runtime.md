@@ -71,11 +71,11 @@ For managed PostgreSQL over TCP, set `NATIVE_PG_SSLMODE=verify-full` on the agen
 
 Coding is off by default. Each step has its own switch on the agent, and merged code never turns one on by itself:
 
-| Setting               | Values                      | Default | Turns on                                                                |
-| --------------------- | --------------------------- | ------- | ----------------------------------------------------------------------- |
-| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: develop in a sandbox |
-| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released              |
-| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released            |
+| Setting               | Values                      | Default | Turns on                                                                                                                                                                     |
+| --------------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CODING_MODE`         | `off`, `explore`, `sandbox` | `off`   | `explore`: clone and read repositories; `sandbox`: develop in a sandbox                                                                                                      |
+| `CODING_PUBLISH`      | `off`, `on`                 | `off`   | Publication; needs `CODING_MODE=sandbox`; not yet released. Set the same value on the tool runtime: it refuses the [GitLab writes](gitlab.md#publication-writes) unless `on` |
+| `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | Pipeline fixing; needs `CODING_PUBLISH=on`; not yet released                                                                                                                 |
 
 The agent refuses to start when a switch enables something whose prerequisite is missing, or a feature this release doesn't have. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
 
@@ -110,7 +110,7 @@ The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP re
 `admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It prints setting names and reasons, never values. Run it from the same image and env as the workload, for example as a CI gate before a deploy:
 
 - `["admin-cli", "config-check", "--offline", "--role", "agent"]`: every setting the agent validates before it connects: the coding switches, the required service settings and URLs, the model catalog and its credentials, PostgreSQL, telemetry, the web reader, the egress proxy and the listening port. Secret files must be mounted as for the workload; they are read to validate them, never printed. `--offline` skips only the filesystem check of `NATIVE_CODING_STORE`.
-- `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535) and `EGRESS_PROXY_URL`.
+- `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535), `EGRESS_PROXY_URL` and `CODING_PUBLISH` (`off` or `on`).
 
 `--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check`, `gitlab-probe` nor `sandbox-check`.
 

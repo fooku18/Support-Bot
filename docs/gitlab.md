@@ -6,9 +6,10 @@ and other read tools still work without one.
 ## What the agent can do
 
 The tool runtime sends typed operations to the GitLab REST API over HTTPS. The
-model never supplies a URL, host, endpoint or credential. A read follows a
-redirect only within the instance host's API (GitLab redirects reads of a
-renamed project).
+model never supplies a URL, host, endpoint or credential. The token travels
+only in the `PRIVATE-TOKEN` header. A read follows at most three redirects,
+and only within the instance host's API (GitLab redirects reads of a renamed
+project). A write follows none.
 
 Answers and Code Mode scripts get the same bounded results: selected fields,
 at most 100 items, long texts cut with a marker, at most 60 000 bytes per
@@ -33,9 +34,43 @@ deployment list, so these name one project. The tools refuse an argument
 they do not know instead of dropping it, so a misspelled filter never widens
 a read.
 
-The contract has no write operations: the agent cannot comment, open or
-change issues or merge requests, merge, retry jobs, start pipelines, or
-change branches, tags, CI variables or project settings.
+The model's tools are these reads only. It cannot comment, open or change
+issues or merge requests, merge, retry jobs, start pipelines, or change
+branches, tags, CI variables or project settings.
+
+### Publication writes
+
+The typed contract between the agent and the tool runtime is version 7. Both
+come from the same image; the agent refuses a tool runtime with another
+version. Besides the reads, it has three writes. Only the agent's publication
+step calls them; they are never model tools:
+
+| Write                  | Request                                             | Accepts                                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_merge_request` | `POST /projects/:id/merge_requests`                 | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
+| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | A new title, a new description or both. Nothing else: no state change, no labels, no people, no branch.                                                                                     |
+| `upload_project_file`  | `POST /projects/:id/uploads` (one `file` form part) | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
+
+An upload answers GitLab's `markdown`, `url` and `full_path`; the
+publication step puts the Markdown into the merge request description. An
+answer in any other shape is an invalid response. Every other argument is
+refused, not dropped.
+
+The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
+`off`; any other value stops it at startup and fails
+`admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
+runtime refuses all three writes before it contacts GitLab, and reads work
+as before. Set the same value on the agent and on the tool runtime.
+
+A write is sent once. The agent never resends it after a lost connection.
+A failed write is either refused (GitLab answered 3xx or 4xx: nothing
+changed) or `uncertain` (no answer, a timeout, a 5xx, or a 2xx answer that
+was cut off or malformed: GitLab may have done it), so the publication step
+reads the state back before it tries again.
+
+Publication needs a project or group access token with the scopes `api` and
+`write_repository` and a fixed expiry, not a personal access token. Give it
+the Developer role on the projects the bot may change.
 
 **The token is the permission boundary.** An instance has no project
 allowlist and no operation list. The agent can read every project the
@@ -57,12 +92,12 @@ The token needs `read_api` and `read_repository` for explore. `admin-cli gitlab-
 
 ## Checklist
 
-| Setting        | Value                                                        | Where                         |
-| -------------- | ------------------------------------------------------------ | ----------------------------- |
-| Host           | Bare hostname, e.g. `gitlab.example.com`, served on port 443 | Your GitLab URL               |
-| Token          | Group, project or personal access token: `read_api`          | [Step 1](#1-create-the-token) |
-| Role           | Reporter on the projects the bot may read                    | [Step 1](#1-create-the-token) |
-| `GITLAB_HOSTS` | The host, in the env file (egress allowlist)                 | [Step 4](#4-admit-the-host)   |
+| Setting        | Value                                                                                                                                                | Where                         |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Host           | Bare hostname, e.g. `gitlab.example.com`, served on port 443                                                                                         | Your GitLab URL               |
+| Token          | Group, project or personal access token: `read_api` (publication: a group or project access token with `api`, `write_repository` and a fixed expiry) | [Step 1](#1-create-the-token) |
+| Role           | Reporter on the projects the bot may read                                                                                                            | [Step 1](#1-create-the-token) |
+| `GITLAB_HOSTS` | The host, in the env file (egress allowlist)                                                                                                         | [Step 4](#4-admit-the-host)   |
 
 ## 1. Create the token
 
@@ -166,7 +201,9 @@ group named in the scenario fixtures. Run
 [`gitlab-discovery.json`](../tests/live/scenarios/gitlab-discovery.json)
 against the selected release revision before recording a live pass. It
 covers the typed reads and a long job trace. Without a model, the T3
-[`tools` suite](testing.md#native-integration-suites-t3) runs a read through
+[`tools` suite](testing.md#native-integration-suites-t3) runs reads through
 the CLI runtime and the egress proxy against a synthetic
-GitLab host. Set the test project in `.env.e2e` (see
+GitLab host, and the three publication writes: refused by a tool runtime with
+`CODING_PUBLISH` off before any request to that host, sent by one with it on.
+Set the test project in `.env.e2e` (see
 [the GitLab test project](live-test-setup.md#11-the-gitlab-test-project)).
