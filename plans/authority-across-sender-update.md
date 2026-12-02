@@ -25,8 +25,6 @@ turned the refusal into a bare 503 without logging why.
   re-add); a trusted-sender update keeps the client. `sameInstallation` in
   `installations.ts` holds that rule, and the three checks (`authority`, the
   message-read recheck, the input-file authority) use it.
-- `authority` returns the current installation, so later calls see the
-  current trusted senders.
 - Revoking a trusted sender still ends its runs: the agent checks the
   accepted origin against its own settings snapshot on every authorization
   (`acceptedOriginAllowed`, `origin_revoked`) before it asks the adapter.
@@ -38,7 +36,7 @@ turned the refusal into a bare 503 without logging why.
 
 - [x] Test: a check across a trusted-sender update is admitted; one across a
       new Slack client is refused (`apps/slack/test/native-channel-commands.test.ts`).
-- [x] `sameInstallation` in the three checks; `authority` returns the current installation.
+- [x] `sameInstallation` in the three checks.
 - [x] Log adapter refusals.
 
 ## Verification

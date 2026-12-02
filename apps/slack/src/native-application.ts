@@ -250,10 +250,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       cursor = history.nextCursor;
       if (!cursor || (root && source)) break;
     }
-    const current = resolve(identity);
-    if (!root || !source || !sameInstallation(current, installation))
+    if (!root || !source || !sameInstallation(resolve(identity), installation))
       throw new Error('source/root authority unavailable');
-    return current;
+    return installation;
   }
   function present(
     handle: { runId: string; owner: string; duplicate?: boolean },
