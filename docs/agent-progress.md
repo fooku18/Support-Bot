@@ -1,8 +1,14 @@
 # Request progress in Slack
 
 The adapter adds an hourglass reaction to an admitted Slack request. It
-removes the reaction after presentation or a terminal outcome. Reactions
-are best-effort indicators. For the request's current state, use `status`
+removes the reaction after presentation or a terminal outcome. While a run
+works, one status line in the thread says what it does ("Thinking…", then
+the tool it calls); the adapter deletes it after presentation, also when
+the run ends without an answer. Every post of that line needs the request's
+message, checked within the run's serialized status step: a request deleted
+before a line would be posted gets none, as it gets no answer, and the
+cleanup at the run's end waits for a step still in flight. Reactions and
+status lines are best-effort indicators. For the request's current state, use `status`
 in the same thread.
 
 Use `cancel` to stop work or `continue <answer>` to answer the agent's

@@ -22,11 +22,15 @@ export interface NativeAgentOptions {
   inputs?: NativeInputClient;
   /** Reads the request's own thread through the adapter. */
   messages?: Pick<NativeMessageClient, 'thread'>;
+  /** The run's status line. The request's message and author let the adapter
+   * check, before a run's first line, that the request still exists. */
   status?(value: {
     taskKey: string;
     channel: string;
     rootTs: string;
+    messageTs: string;
     requesterUserId: string;
+    authorBotId: string | null;
     runId: string;
     text: string;
   }): Promise<unknown>;

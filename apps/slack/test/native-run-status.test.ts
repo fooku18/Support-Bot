@@ -31,6 +31,8 @@ afterEach(async () => {
 });
 
 const rootTs = '1792940000.100001';
+/** The run's request: a mention in the thread, by the synthetic test sender's bot user. */
+const messageTs = '1792940000.200001';
 
 function slackChat(failPost = false) {
   return {
@@ -43,7 +45,7 @@ function slackChat(failPost = false) {
   };
 }
 
-async function setup(chat = slackChat()) {
+async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
   fixtures.installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
@@ -55,7 +57,10 @@ async function setup(chat = slackChat()) {
         }),
         replies: async () => ({
           ok: true,
-          messages: [{ ts: rootTs, user: 'U1' }],
+          messages: [
+            { ts: rootTs, user: 'U1' },
+            ...(thread.requestDeleted ? [] : [{ ts: messageTs, user: 'U1', bot_id: 'BSENDER' }]),
+          ],
           response_metadata: {},
         }),
       },
@@ -84,13 +89,15 @@ async function setup(chat = slackChat()) {
         taskKey: buildTaskKey(identity),
         channel: 'C1',
         rootTs,
+        messageTs,
         requesterUserId: 'U1',
+        authorBotId: 'BSENDER',
         runId: 'run-1',
         text,
         ...changes,
       }),
     });
-  return { chat, status };
+  return { chat, status, thread };
 }
 
 describe('run status in the Slack adapter', () => {
@@ -116,12 +123,53 @@ describe('run status in the Slack adapter', () => {
     const { chat, status } = await setup();
     expect((await status('x', { rootTs: '1792940000.999999' })).status).toBe(503);
     expect((await status('x'.repeat(121))).status).toBe(503);
+    expect((await status('x', { messageTs: undefined })).status).toBe(503);
+    expect((await status('x', { authorBotId: 7 })).status).toBe(503);
+    // Another author than the request's (here a human instead of the bot sender).
+    expect((await status('x', { authorBotId: null })).status).toBe(503);
     expect(chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts no run's first line once its request's message is deleted", async () => {
+    // The stub suite's lifecycle scenario deletes a held request: its run
+    // started before the delete, and its first line, sent after it, must not
+    // appear in the thread (only the root's authority was checked before).
+    const { chat, status } = await setup(slackChat(), { requestDeleted: true });
+    expect((await status('Thinking…')).status).toBe(503);
+    expect(chat.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("edits a shown line without rereading the request's message", async () => {
+    const { chat, status, thread } = await setup();
+    expect((await status('Thinking…')).status).toBe(200);
+    thread.requestDeleted = true;
+    expect((await status('Checking Datadog…')).status).toBe(200);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.update).toHaveBeenCalledTimes(1);
   });
 
   it('carries on when Slack refuses the status post', async () => {
     const { chat, status } = await setup(slackChat(true));
     expect((await status('Thinking…')).status).toBe(200);
+    expect(chat.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses an edit once the installation is gone (F116-R2-01)', async () => {
+    const { chat, status } = await setup();
+    expect((await status('Thinking…')).status).toBe(200);
+    fixtures.installation = undefined;
+    expect((await status('Checking Datadog…')).status).toBe(503);
+    expect(chat.update).not.toHaveBeenCalled();
+  });
+
+  it('checks the request again before it posts after a refused first post (F116-01)', async () => {
+    // Slack refused the first post, so no line is shown; the request is then
+    // deleted. The next line must not post a fresh message for it.
+    const { chat, status, thread } = await setup(slackChat(true));
+    expect((await status('Thinking…')).status).toBe(200);
+    thread.requestDeleted = true;
+    expect((await status('Checking Datadog…')).status).toBe(503);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
     expect(chat.update).not.toHaveBeenCalled();
   });
 });
@@ -130,14 +178,82 @@ describe('run statuses', () => {
   it('deletes the shown message on clear and posts afresh for the next segment', async () => {
     const chat = slackChat();
     const slack = { webClient: { chat } } as never;
+    const authorized = async () => slack;
     const statuses = createRunStatuses();
-    await statuses.show('run-1', slack, 'C1', rootTs, 'Thinking…');
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', authorized);
     await statuses.clear('run-1');
     expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
-    expect(statuses.has('run-1')).toBe(false);
     await statuses.clear('run-1');
     expect(chat.delete).toHaveBeenCalledTimes(1);
-    await statuses.show('run-1', slack, 'C1', rootTs, 'Thinking…');
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', authorized);
     expect(chat.postMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes the cleanup wait for a first line whose request check is still running (F116-02)', async () => {
+    // The request check (Slack's replies) is slow; the run's presentation
+    // and cleanup happen meanwhile. The line posted afterwards must not stay.
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const statuses = createRunStatuses();
+    const shown = statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+      await held;
+      return slack;
+    });
+    const cleared = statuses.clear('run-1');
+    release();
+    await shown;
+    await cleared;
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
+  });
+
+  it('posts nothing when the request check refuses, also with the cleanup waiting (F116-02)', async () => {
+    const chat = slackChat();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const statuses = createRunStatuses();
+    const shown = statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+      await held;
+      throw new Error('request deleted');
+    });
+    const cleared = statuses.clear('run-1');
+    release();
+    await expect(shown).rejects.toThrow('request deleted');
+    await cleared;
+    expect(chat.postMessage).not.toHaveBeenCalled();
+    expect(chat.delete).not.toHaveBeenCalled();
+  });
+
+  it('leaves no entry behind for a refused line after the cleanup (F116-R2-02)', async () => {
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    const statuses = createRunStatuses();
+    await statuses.clear('run-1');
+    await expect(
+      statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+        throw new Error('request deleted');
+      }),
+    ).rejects.toThrow('request deleted');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statuses.size()).toBe(0);
+    // A line that is shown keeps its entry until the cleanup.
+    await statuses.show('run-2', 'C1', rootTs, 'Thinking…', async () => slack);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statuses.size()).toBe(1);
+  });
+
+  it('keeps the next step working after a refused one', async () => {
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    const statuses = createRunStatuses();
+    await expect(
+      statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+        throw new Error('refused');
+      }),
+    ).rejects.toThrow('refused');
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => slack);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
   });
 });
