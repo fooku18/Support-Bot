@@ -38,9 +38,11 @@ import {
   longAnswerMessage,
   splitLongAnswer,
 } from '../../apps/agent/src/domain/delivery/long-answer.js';
-import { longText } from '../../apps/model-stub/src/directives.js';
+import { longText, respond } from '../../apps/model-stub/src/directives.js';
+import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const exactly = (code: string) => new RegExp(`^${code}$`);
 it('requires provider-annotated citations in the delivered reply and attached answer', () => {
   const citation = '[RFC 2606](https://www.rfc-editor.org/rfc/rfc2606)';
   const expected = { contains: ['Reserved'] };
@@ -526,7 +528,7 @@ describe('native live driver', () => {
         ),
     );
     await expect(slack('conversations.replies', { channel: 'CTEST' })).rejects.toThrow(
-      'slack_conversations_replies_missing_scope',
+      exactly('slack_conversations_replies_missing_scope'),
     );
   });
   it('runs the exact container inspection program without exporting service credentials', () => {
@@ -568,15 +570,25 @@ describe('native live driver', () => {
 
   it('validates bounded answer scenarios and refuses unknown and placeholder fields', () => {
     expect(validateScenario(scenario)).toBe(scenario);
-    for (const value of [
-      { ...scenario, mode: 'unknown' },
-      { ...scenario, unknown: true },
-      { ...scenario, steps: [] },
-      { ...scenario, steps: [{ prompt: '<operator: value>', contains: ['x'] }] },
-      { ...scenario, steps: [{ prompt: '<@UBROAD>', contains: ['x'] }] },
-      { ...scenario, steps: [{ ...scenario.steps[0], unknown: true }] },
-    ])
-      expect(() => validateScenario(value)).toThrow();
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [{ ...scenario, mode: 'unknown' }, 'invalid_native_scenario'],
+      [{ ...scenario, unknown: true }, 'invalid_native_scenario'],
+      [{ ...scenario, steps: [] }, 'invalid_native_scenario'],
+      [
+        { ...scenario, steps: [{ prompt: '<operator: value>', contains: ['x'] }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...scenario, steps: [{ prompt: '<@UBROAD>', contains: ['x'] }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...scenario, steps: [{ ...scenario.steps[0], unknown: true }] },
+        'invalid_native_scenario',
+      ],
+    ];
+    for (const [value, code] of refused)
+      expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
   });
   it('checks private harness identity without any network or Docker', async () => {
     const { root, env, write } = fixture();
@@ -663,10 +675,12 @@ describe('native live driver', () => {
       throw Error('synthetic-secret');
     });
     await expect(slack('chat.postMessage', { channel: 'CTEST', text: 'x' })).rejects.toThrow(
-      'slack_send_unknown_no_retry',
+      exactly('slack_send_unknown_no_retry'),
     );
     expect(calls).toBe(1);
-    await expect(slack('chat.scheduleMessage')).rejects.toThrow('unsupported_slack_method');
+    await expect(slack('chat.scheduleMessage')).rejects.toThrow(
+      exactly('unsupported_slack_method'),
+    );
     expect(calls).toBe(1);
   });
   it('continues empty paginated pages and refuses repeating/malformed cursors', async () => {
@@ -714,11 +728,18 @@ describe('native live driver', () => {
       },
     };
     expect(assertAnswer([m], { delivery: d }, 'UAPP', scenario.steps[0]).sha256).toBe(d.sha256);
-    for (const messages of [[m, m], [{ ...m, user: 'UOTHER' }], [{ ...m, text: 'altered' }]])
-      expect(() => assertAnswer(messages, { delivery: d }, 'UAPP', scenario.steps[0])).toThrow();
+    const refused: Array<[unknown[], string]> = [
+      [[m, m], 'delivery_identity_or_duplicate'],
+      [[{ ...m, user: 'UOTHER' }], 'delivery_identity_or_duplicate'],
+      [[{ ...m, text: 'altered' }], 'delivery_bytes_mismatch'],
+    ];
+    for (const [messages, code] of refused)
+      expect(() => assertAnswer(messages, { delivery: d }, 'UAPP', scenario.steps[0])).toThrow(
+        exactly(code),
+      );
     expect(() =>
       assertAnswer([m], { delivery: { ...d, outcome: 'uncertain' } }, 'UAPP', scenario.steps[0]),
-    ).toThrow();
+    ).toThrow(exactly('delivery_not_confirmed'));
   });
   it('executes a full deterministic transport flow and retains every successful send without cleanup', async () => {
     let seq = 0;
@@ -864,7 +885,7 @@ describe('native live driver', () => {
     expect(report.attempts.every((a) => a.workingObserved && a.workingCleared)).toBe(true);
     expect(() =>
       validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], mention: 'false' }] }),
-    ).toThrow();
+    ).toThrow(exactly('invalid_native_scenario'));
   });
   it('requires a page transport for web_fetch scenarios: the page reader or the web runtime', async () => {
     const { root, env, write } = fixture();
@@ -983,18 +1004,25 @@ describe('native live driver', () => {
       budget: { turns: 1, modelRequests: 4 },
       steps: [{ prompt: 'x', contains: ['x'] }],
     };
-    for (const value of [
-      { ...scenario, model: 'unknown' },
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [{ ...scenario, model: 'unknown' }, 'invalid_native_scenario'],
       // A tool step declares what it checks, in both suites.
-      tool,
-      { ...tool, model: 'stub' },
-      { ...ask, steps: [ask.steps[1]] },
-      { ...ask, steps: [ask.steps[0], { ...ask.steps[1], prompt: 'teal' }] },
-      { ...ask, steps: [ask.steps[0], { ...ask.steps[1], prompt: ' ', mention: false }] },
-      { ...ask, isolation: { ...scenario.isolation, question: true } },
-      { ...ask, steps: [{ ...ask.steps[0], question: 'yes' }] },
-    ])
-      expect(() => validateScenario(value)).toThrow();
+      [tool, 'tool_step_evidence_required'],
+      [{ ...tool, model: 'stub' }, 'tool_step_evidence_required'],
+      [{ ...ask, steps: [ask.steps[1]] }, 'invalid_native_scenario'],
+      [
+        { ...ask, steps: [ask.steps[0], { ...ask.steps[1], prompt: 'teal' }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...ask, steps: [ask.steps[0], { ...ask.steps[1], prompt: ' ', mention: false }] },
+        'invalid_native_scenario',
+      ],
+      [{ ...ask, isolation: { ...scenario.isolation, question: true } }, 'invalid_native_scenario'],
+      [{ ...ask, steps: [{ ...ask.steps[0], question: 'yes' }] }, 'invalid_native_scenario'],
+    ];
+    for (const [value, code] of refused)
+      expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
     const gitlab = {
       E2E_GITLAB_HOST: 'gitlab.test.invalid',
       E2E_GITLAB_PROJECT: 'group/fixture',
@@ -1408,15 +1436,36 @@ describe('native live driver', () => {
     expect(() =>
       validateScenario({ ...value, steps: [{ ...value.steps[2], webSearch: { minSearches: 1 } }] }),
     ).toThrow('stub_scenario_needs_no_tools');
-    for (const bad of [
-      { ...value, steps: [value.steps[0]] },
-      { ...value, steps: [value.steps[1]] },
-      { ...value, steps: [value.steps[0], { ...value.steps[1], prompt: 'stop' }] },
-      { ...value, steps: [{ ...value.steps[2], messageAttachments: [{ text: '<@U1>' }] }] },
-      { ...value, steps: [{ ...value.steps[0], contains: ['x'] }, value.steps[1]] },
-      { ...value, model: 'gateway', steps: [{ prompt: 'x', contains: ['x'], discovery: false }] },
-    ])
-      expect(() => validateScenario(bad)).toThrow();
+    const gate = { model: 'gateway', covers: ['x y z'], budget: { turns: 9, modelRequests: 9 } };
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [{ ...value, steps: [value.steps[0]] }, 'invalid_native_scenario'],
+      [{ ...value, steps: [value.steps[1]] }, 'invalid_native_scenario'],
+      [
+        { ...value, steps: [value.steps[0], { ...value.steps[1], prompt: 'stop' }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [{ ...value.steps[2], messageAttachments: [{ text: '<@U1>' }] }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [{ ...value.steps[0], contains: ['x'] }, value.steps[1]] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, ...gate, steps: [{ prompt: 'x', contains: ['x'], discovery: false }] },
+        'invalid_native_scenario',
+      ],
+    ];
+    expect(
+      validateScenario({
+        ...value,
+        ...gate,
+        steps: [{ prompt: 'x', contains: ['x'], discovery: true }],
+      }),
+    ).toBeTruthy();
+    for (const [bad, code] of refused)
+      expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
   });
   it('refuses wrong sender and tool-enabled fixture before posting', async () => {
     for (const kind of ['sender', 'tools']) {
@@ -1439,7 +1488,13 @@ describe('native live driver', () => {
           report: { attempts: [] },
           save: () => {},
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(
+        exactly(
+          kind === 'sender'
+            ? 'sender_identity_not_designated'
+            : 'answer_fixture_requires_channel_without_tools',
+        ),
+      );
       expect(posts).toBe(0);
     }
   });
@@ -1669,26 +1724,17 @@ function fakeWorld(
   };
   return world;
 }
-/** The model stub's replies for the directives the shipped scenarios use. */
+/** The model stub's reply to the prompt after the thread's earlier turns. */
 function stubReply(prompt: string, world: ReturnType<typeof fakeWorld>, memory: string[]) {
-  const lines: string[] = [];
-  for (const line of prompt.split('\n')) {
-    if (line.startsWith('STUB_REPLY ')) lines.push(line.slice(11));
-    if (line === 'STUB_MODEL') lines.push(`STUB_MODEL ${world.models[world.effective()]}`);
-    if (line.startsWith('STUB_SYSTEM '))
-      lines.push(
-        world.settings.prompt?.includes('STUB-PROMPT-7f3a')
-          ? 'STUB_SYSTEM STUB-PROMPT-7f3a'
-          : 'STUB_NONE',
-      );
-    if (line.startsWith('STUB_RECALL ')) {
-      const pattern = new RegExp(line.slice(12), 'g');
-      const corpus = memory.join('\n');
-      const found = [...new Set([...corpus.matchAll(pattern)].map((m) => m[0]))];
-      lines.push(found.length ? `STUB_RECALL ${found.join('; ')}` : 'STUB_NONE');
-    }
-  }
-  return lines.join('\n');
+  const outcome = respond({
+    model: world.models[world.effective()],
+    system: world.settings.prompt ?? '',
+    messages: [...memory, prompt].map((text, i) => ({
+      role: i % 2 ? 'assistant' : 'user',
+      content: [{ type: 'text', text }],
+    })),
+  });
+  return outcome.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 const stubScenario = (name: string) =>
   JSON.parse(fs.readFileSync(`tests/live/scenarios/stub/${name}`, 'utf8'));
@@ -1744,18 +1790,40 @@ describe('stub-suite steps', () => {
         inspect: async (root: string) => answering.state.get(root) ?? null,
       }),
     ).rejects.toThrow('changed_message_answered');
-    for (const bad of [
-      { ...value, model: 'gateway', covers: ['x y z'], budget: { turns: 9, modelRequests: 9 } },
-      { ...value, steps: [value.steps[1]] },
-      { ...value, steps: [value.steps[0], { delete: { step: 0 }, edit: value.steps[1]!.edit }] },
-      { ...value, steps: [value.steps[0], { delete: { step: 0 } }, { delete: { step: 0 } }] },
-      { ...value, steps: [value.steps[0], { edit: { step: 0, prompt: '<@U1> x' } }] },
-      { ...value, steps: [value.steps[0], { delete: { step: 0 }, settleSeconds: 999 }] },
-      { ...value, steps: [value.steps[2], { prompt: 'x', contains: ['x'] }] },
-      { ...value, isolation: { delete: { step: 0 } } },
-      { ...value, steps: [{ prompt: 'x', refused: true, contains: ['x'] }] },
-    ])
-      expect(() => validateScenario(bad)).toThrow();
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [
+        { ...value, model: 'gateway', covers: ['x y z'], budget: { turns: 9, modelRequests: 9 } },
+        'stub_suite_only_step',
+      ],
+      [{ ...value, steps: [value.steps[1]] }, 'invalid_native_scenario'],
+      [
+        { ...value, steps: [value.steps[0], { delete: { step: 0 }, edit: value.steps[1].edit }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [value.steps[0], { delete: { step: 0 } }, { delete: { step: 0 } }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [value.steps[0], { edit: { step: 0, prompt: '<@U1> x' } }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [value.steps[0], { delete: { step: 0 }, settleSeconds: 999 }] },
+        'invalid_native_scenario',
+      ],
+      [
+        { ...value, steps: [value.steps[2], { prompt: 'x', contains: ['x'] }] },
+        'invalid_native_scenario',
+      ],
+      [{ ...value, isolation: { delete: { step: 0 } } }, 'invalid_native_scenario'],
+      [
+        { ...value, steps: [{ prompt: 'x', refused: true, contains: ['x'] }] },
+        'invalid_native_scenario',
+      ],
+    ];
+    for (const [bad, code] of refused)
+      expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
   });
 
   it('refuses to change a message the sender did not post', async () => {
@@ -1887,15 +1955,24 @@ describe('stub-suite steps', () => {
         inspect: async (root: string) => single.state.get(root) ?? null,
       }),
     ).rejects.toThrow('alternate_model_required');
-    for (const bad of [
-      { ...value, model: 'gateway', covers: ['x y z'], budget: { turns: 9, modelRequests: 9 } },
-      { ...value, steps: [{ ...value.steps[1], channelSettings: { enabled: true } }] },
-      { ...value, steps: [{ ...value.steps[1], channelSettings: { model: 'deep' } }] },
-      { ...value, steps: [{ ...value.steps[1], channelSettings: { prompt: '<@U1>' } }] },
-      { ...value, steps: [{ ...value.steps[1], channelSettings: {} }] },
-      { ...value, isolation: { ...value.isolation, channelSettings: { enabled: false } } },
-    ])
-      expect(() => validateScenario(bad)).toThrow();
+    const refused: Array<[Record<string, unknown>, string]> = [
+      [
+        { ...value, model: 'gateway', covers: ['x y z'], budget: { turns: 9, modelRequests: 9 } },
+        'stub_suite_only_step',
+      ],
+      ...[{ enabled: true }, { model: 'deep' }, { prompt: '<@U1>' }, {}].map(
+        (channelSettings): [Record<string, unknown>, string] => [
+          { ...value, steps: [{ ...value.steps[1], channelSettings }] },
+          'invalid_native_scenario',
+        ],
+      ),
+      [
+        { ...value, isolation: { ...value.isolation, channelSettings: { enabled: false } } },
+        'invalid_native_scenario',
+      ],
+    ];
+    for (const [bad, code] of refused)
+      expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
     await expect(
       runScenario({
         scenario: value,
@@ -2312,16 +2389,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       restored: false,
       restoreByHand: {
         assign: [{ kind: 'gitlab', instanceId: 'ti_gitlab', label: 'label ti_gitlab' }],
-        unassign: [
-          'atlassian',
-          'datadog',
-          'cloudflare',
-          'slack',
-          'webSearch',
-          'webFetch',
-          'optimizely',
-          'codeMode',
-        ],
+        unassign: TOOL_KINDS.filter((kind) => kind !== 'gitlab'),
       },
     });
     // An interrupt during a wait ends the scenario; the original comes back.
@@ -2650,15 +2718,14 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
             .split('\n')
             .map((l) => JSON.parse(l) as string[])
         : [];
-    /** The stack commands as `stop`/`up` with or without the stub. */
+    /** The stack commands as `down` (its stops) and `up` with or without the stub. */
     const steps = () =>
       calls()
         .filter((a) => a[0] === 'compose' && (a.includes('stop') || a.includes('up')))
         .map((a) =>
-          a.includes('stop')
-            ? `stop ${a.slice(a.indexOf('stop') + 1).join(' ')}`
-            : `up${a.includes('model-stub') ? ' stub' : ' gateway'}`,
-        );
+          a.includes('stop') ? 'down' : `up${a.includes('model-stub') ? ' stub' : ' gateway'}`,
+        )
+        .filter((step, i, all) => step !== 'down' || all[i - 1] !== 'down');
     const summary = () => {
       const dir = f.root + '/artifacts/native-live';
       return fs
@@ -2726,14 +2793,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       expect(await s.withDocker(() => main(args, s.deps))).toBe(0);
       expect(s.modes).toEqual(['stub', 'stub']);
       expect(fs.readFileSync(s.root + '/model-mode', 'utf8')).toBe('gateway\n');
-      expect(s.steps()).toEqual([
-        'stop adapter',
-        'stop native-answer native-cli-runtime native-postgres admin egress',
-        'up stub',
-        'stop adapter',
-        'stop native-answer model-stub native-cli-runtime native-postgres admin egress',
-        'up gateway',
-      ]);
+      expect(s.steps()).toEqual(['down', 'up stub', 'down', 'up gateway']);
       expect(s.summary()).toMatchObject({
         outcome: 'passed',
         modelModeSwitch: {
@@ -2836,7 +2896,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       expect(message).toContain(
         `npm run test:stack:up -- --instance-dir ${s.root} --model-mode gateway`,
       );
-      expect(s.steps().at(-1)).toBe('stop adapter');
+      expect(s.steps().at(-1)).toBe('down');
     } finally {
       log.mockRestore();
       error.mockRestore();
@@ -3371,11 +3431,11 @@ describe('the environment lock around mode switches', () => {
       fs.writeFileSync(path.join(dir, 'coding-mode'), 'sandboxed\n');
       await expect(
         inCodingMode({ root: dir, needed: 'explore', values, deps }, async () => 1),
-      ).rejects.toThrow();
+      ).rejects.toThrow(exactly('coding-mode is invalid; restart with test:stack:up'));
       expect(fs.existsSync(lockPath)).toBe(false);
       await expect(
         inModelMode({ root: dir, needed: 'stub', values, deps }, async () => 1),
-      ).rejects.toThrow();
+      ).rejects.toThrow(exactly('coding-mode is invalid; restart with test:stack:up'));
       expect(fs.existsSync(lockPath)).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
