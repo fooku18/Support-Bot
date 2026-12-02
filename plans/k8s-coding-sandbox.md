@@ -433,9 +433,30 @@ The tools, all bound to the task's sandbox:
 
 ### Publication (B3)
 
-Enabled only with `CODING_PUBLISH=on`. With `off`, there's no `publish`
-tool, no GitLab write is registered, and the store needs no publication
-grants. Restored from `79f4c4a` and adapted:
+Enabled only with `CODING_PUBLISH=on` (and `CODING_MODE=sandbox`). With
+`off`, there's no `publish` tool and sandbox mode is B2 byte for byte (the
+policy pin is unchanged); with `on`, `publish` is always registered and the
+instructions gain a publication section (pinned as `sandbox-publish-1`).
+Restored from `79f4c4a` and adapted:
+
+- **What is published:** the checkout's mirror, which is authoritative. A
+  hot sandbox's changes are synced into it first; otherwise the tree is
+  published without acquiring a sandbox. Every active verification must have
+  passed at the mirror's current tree digest. The candidate is captured
+  from the mirror under its lock (`SANDBOX_TREE_POLICY`, keyed
+  `project-<id>`) and re-checked against the verified digest.
+- **First commit:** built on the clone's base commit, fetched from the
+  clone's own `.git`, so a target branch that moved since the clone doesn't
+  block it.
+- **Media:** names from `screenshot`/`record_video`, fetched through the
+  daemon before any remote effect (this resumes a suspended sandbox: the
+  files live in its `.media`), checked like `upload_project_file` and
+  uploaded to the task merge request's project only. An upload GitLab places
+  elsewhere is uncertain. Media uploaded before a failed merge request write
+  stay on GitLab unattached.
+- **Description:** the model's text (redacted, at most 8,000 characters) in
+  the bot section; follow-ups replace only that section, keep a title a
+  person changed, and refuse to update a description GitLab answered cut.
 
 - **Task branch:** `support-agent/<workspace16>`, pushed with
   `--force-with-lease` over the trusted transport.
@@ -448,7 +469,11 @@ grants. Restored from `79f4c4a` and adapted:
     write.
   - A retry after a lost push reuses the same commit.
   - An uncertain outcome is reported and never replayed.
-  - Receipts go to `native_agents.publications`.
+  - Receipts go to `native_agents.publications`: `uncertain` before the
+    first remote effect, then `confirmed` (an answer line) or, after a
+    definite failure, `failed` (no answer line). A run upserts its receipt
+    per project. Any uncertain receipt of the thread refuses later
+    publication (`publication_uncertain_do_not_replay`).
 - **GitLab writes (contract v7):** `create_merge_request`,
   `update_merge_request` (title and description) and `upload_project_file`
   (a PNG or MP4 by its magic bytes, at most 32 MiB), sent over the current
@@ -1105,9 +1130,11 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
 
 PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
-- [ ] Restore publication from `79f4c4a`: the publisher, the publish
-      project, the candidate manifest and store, the publication record,
-      and the intents.
+- [x] Restore publication from `79f4c4a`: the publisher, the publish
+      project, the candidate store, the publication record and the intents
+      (the intent journal is the publication record); the `publish` tool.
+- [ ] The task-completion sweep: close a workspace's sandbox once all its
+      task merge requests are merged or closed and no run is active.
 - [x] `create_merge_request`, `update_merge_request` and
       `upload_project_file` over REST, in the agent and the tool runtime,
       behind the CLI runtime's own `CODING_PUBLISH`; GitLab contract v7.
