@@ -40,7 +40,7 @@ export function slackErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
-function safeErrorSummary(err: unknown): string {
+export function safeErrorSummary(err: unknown): string {
   if (err instanceof Error) {
     const message = err.message.length > 200 ? `${err.message.slice(0, 200)}...` : err.message;
     return `${err.name}: ${message}`;

@@ -8,7 +8,8 @@ vi.mock('../src/receiver.js', async (original) => ({
   ...(await original<typeof import('../src/receiver.js')>()),
   createSocketModeReceiver: () => ({ start: async () => {}, stop: async () => {} }),
 }));
-vi.mock('../src/installations.js', () => ({
+vi.mock('../src/installations.js', async (original) => ({
+  ...(await original<typeof import('../src/installations.js')>()),
   InstallationRegistry: class {
     synced = true;
     get() {
