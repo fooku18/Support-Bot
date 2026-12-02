@@ -18,7 +18,6 @@ import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
-import { composeOverrideRecorded } from '../../src/infrastructure/sandbox/session-state.js';
 import {
   planSha256,
   readPlanConfirmation,
@@ -700,6 +699,23 @@ describe('commands and processes', () => {
   });
 });
 
+/** Every `docker compose` argv the harness's fake Docker CLI was called with, in order. */
+function composeCalls(t: { harness(): { record: string } }): string[][] {
+  const log = path.join(t.harness().record, 'cli-args.log');
+  return (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { args: string[] }).args)
+    .filter((args) => args[0] === 'compose');
+}
+
+/** The `-f` files of a `docker compose` argv. */
+const composeFiles = (args: string[]) =>
+  args.flatMap((arg, i) => (args[i - 1] === '-f' ? [arg] : []));
+
+/** The YAML below the header (its comments name the run's port conflicts). */
+const overrideBody = (yaml: string) => yaml.slice(yaml.indexOf('\nservices:'));
+
 describe('Compose through the tool', () => {
   const COMPOSE = [
     'services:',
@@ -715,7 +731,7 @@ describe('Compose through the tool', () => {
   ].join('\n');
   const OVERRIDE = ['services:', '  api:', '    environment:', '      DEBUG: "1"', ''].join('\n');
 
-  it('writes the generated override next to the compose file, ignored by git and never mirrored, and runs it with the repository’s own override', async () => {
+  it('stores the override outside the checkout, runs it after the repository’s own files, shows it, and compose_down passes the same one', async () => {
     const t = await toolsFixture({
       projects: [
         {
@@ -731,24 +747,21 @@ describe('Compose through the tool', () => {
     await t.call('clone_repository', { project: 'group/stack' });
     await t.call('clone_repository', { project: 'group/other' });
     const up = await t.text('compose_up', { project: 'group/stack' });
-    const sandbox = path.join(t.harness().workspace, 'group__stack');
-    const written = fs.readFileSync(path.join(sandbox, 'docker-compose.support-agent.yml'), 'utf8');
+    const name = composeProjectName('group__stack');
+    const overrides = path.join(t.harness().workspace, '.sandbox', 'compose-overrides');
+    const stored = path.join(overrides, `${name}.yml`);
+    const written = fs.readFileSync(stored, 'utf8');
     expect(written).toContain('network_mode: host');
     expect(written).toContain('NX_NATIVE_COMMAND_RUNNER');
-    expect(up).toContain(written.slice(0, 200));
+    // The result shows the YAML, where it is and the command that ran.
+    expect(up).toContain(`Override ${stored} (generated;`);
+    expect(up).toContain(written.slice(0, 2000));
+    expect(up).toContain(
+      `Command (in group__stack): 'docker' 'compose' '-p' '${name}' '-f' 'compose.yaml' '-f' 'compose.override.yaml' '-f' '${stored}' 'up'`,
+    );
     expect(up).toMatch(/web: listens on 80\/tcp \(published 8080 → reach it on 80\/tcp\)/);
     expect(up).toMatch(/api: listens on 3000\/tcp/);
-    expect(fs.readFileSync(path.join(sandbox, '.git', 'info', 'exclude'), 'utf8')).toMatch(
-      /^\/docker-compose\.support-agent\.yml$/m,
-    );
-    const name = composeProjectName('group__stack');
-    const cliArgs = fs
-      .readFileSync(path.join(t.harness().record, 'cli-args.log'), 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => (JSON.parse(line) as { args: string[] }).args)
-      .filter((args) => args[0] === 'compose');
-    expect(cliArgs).toContainEqual([
+    expect(composeCalls(t)).toContainEqual([
       'compose',
       '-p',
       name,
@@ -757,177 +770,161 @@ describe('Compose through the tool', () => {
       '-f',
       'compose.override.yaml',
       '-f',
-      'docker-compose.support-agent.yml',
+      stored,
       'up',
       '-d',
       '--build',
       '--remove-orphans',
     ]);
-    // A later sync never mirrors it.
-    await t.text('exec', { project: 'group/stack', command: 'true' });
-    const mirror = path.join(t.paths.checkouts, 'group__stack');
-    expect(fs.existsSync(path.join(mirror, 'docker-compose.support-agent.yml'))).toBe(false);
-    // The other checkout's stack is its own project, and the first stack's ports are reserved.
+    // Nothing in the checkout, nothing for git to ignore, nothing mirrored.
+    const sandbox = path.join(t.harness().workspace, 'group__stack');
+    expect(fs.readdirSync(sandbox).filter((entry) => entry.includes('support-agent'))).toEqual([]);
+    const exclude = path.join(sandbox, '.git', 'info', 'exclude');
+    expect(fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '').not.toContain(
+      'support-agent',
+    );
+    // The other checkout's stack is its own project and override; the first stack's ports are reserved.
     const other = await t.text('compose_up', { project: 'group/other' });
     expect(other).toMatch(/PORT CONFLICT 80\/tcp: web, group__stack web/);
     expect(other).toMatch(/PORT CONFLICT 3000\/tcp: api, group__stack api/);
     expect(composeProjectName('group__other')).not.toBe(name);
+    expect(composeFiles(composeCalls(t).at(-1)!).at(-1)).toBe(
+      path.join(overrides, `${composeProjectName('group__other')}.yml`),
+    );
+    // compose_down passes the same stored override, with the same settings.
     const down = await t.text('compose_down', { project: 'group/stack' });
     expect(down).toMatch(/^docker compose down/);
-    const last = fs
-      .readFileSync(path.join(t.harness().record, 'cli-args.log'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => (JSON.parse(line) as { args: string[] }).args)
-      .filter((args) => args[0] === 'compose')
-      .at(-1);
-    expect(last?.slice(-2)).toEqual(['down', '--remove-orphans']);
+    const last = composeCalls(t).at(-1)!;
+    expect(last.slice(-2)).toEqual(['down', '--remove-orphans']);
     expect(last).not.toContain('-v');
+    expect(composeFiles(last)).toEqual(['compose.yaml', 'compose.override.yaml', stored]);
+    expect(overrideBody(fs.readFileSync(stored, 'utf8'))).toBe(overrideBody(written));
   });
 });
 
-describe('the Compose override never replaces a file it did not write', () => {
+describe('a command’s file named like the old checkout override (B2-R4-01)', () => {
   const COMPOSE = ['services:', '  web:', '    image: nginx:1.27', ''].join('\n');
+  /** Where 95de187 wrote the override; now a name like any other. */
   const FILE = 'docker-compose.support-agent.yml';
-  const USER = ['services:', '  web:', '    environment:', '      MINE: "1"', ''].join('\n');
+  const MINE = ['services:', '  web:', '    environment:', '      MINE: "1"', ''].join('\n');
 
-  it('a tracked file of that name is refused before anything is written; sandbox and mirror stay intact', async () => {
-    const t = await toolsFixture({
-      projects: [{ id: 88, path: 'group/stack', files: { 'compose.yaml': COMPOSE, [FILE]: USER } }],
+  /**
+   * Runs `meanwhile` once, right before compose_up sends its override to the
+   * daemon, wherever it goes (95de187 wrote it into the checkout through the
+   * file API): every daemon call goes through the client's `request`.
+   */
+  function beforeOverrideSent(meanwhile: () => void) {
+    const proto = DaemonClient.prototype as unknown as {
+      request(options: { method: string; path: string }, ...rest: unknown[]): Promise<unknown>;
+    };
+    const request = proto.request;
+    let done = false;
+    vi.spyOn(proto, 'request').mockImplementation(function (this: unknown, options, ...rest) {
+      if (
+        !done &&
+        options.method === 'PUT' &&
+        (options.path.startsWith('v1/compose-overrides/') || options.path.includes(FILE))
+      ) {
+        done = true;
+        meanwhile();
+      }
+      return request.call(this, options, ...rest);
     });
-    t.confirm();
-    await t.nextRun();
-    await t.call('clone_repository', { project: 'group/stack' });
-    const sandbox = path.join(t.harness().workspace, 'group__stack');
-    const mirror = path.join(t.paths.checkouts, 'group__stack');
-    await expect(t.call('compose_up', { project: 'group/stack' })).rejects.toThrow(
-      /^Refused: compose_up writes its generated override to group__stack\/docker-compose\.support-agent\.yml, but the repository tracks a file of that name, and compose_up never overwrites it\. Nothing was written and no stack was started\./,
-    );
-    // A later step's sync changes nothing either.
-    await t.text('exec', { project: 'group/stack', command: 'true' });
-    expect(fs.readFileSync(path.join(sandbox, FILE), 'utf8')).toBe(USER);
-    expect(fs.readFileSync(path.join(mirror, FILE), 'utf8')).toBe(USER);
-    const exclude = path.join(sandbox, '.git', 'info', 'exclude');
-    expect(fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '').not.toContain(FILE);
-    const cliLog = path.join(t.harness().record, 'cli-args.log');
-    expect(fs.existsSync(cliLog) ? fs.readFileSync(cliLog, 'utf8') : '').not.toMatch(/"compose"/);
-  });
+  }
 
-  it('an untracked file of the user’s is refused, also with the generated header; an override it generated is replaced', async () => {
+  async function stack(files: Record<string, string> = {}) {
     const t = await toolsFixture({
-      projects: [{ id: 89, path: 'group/other', files: { 'compose.yaml': COMPOSE } }],
+      projects: [{ id: 89, path: 'group/other', files: { 'compose.yaml': COMPOSE, ...files } }],
     });
     t.confirm();
     await t.nextRun();
     await t.call('clone_repository', { project: 'group/other' });
-    const sandbox = path.join(t.harness().workspace, 'group__other', FILE);
-    const mirror = path.join(t.paths.checkouts, 'group__other', FILE);
-    const refused =
-      /but a file compose_up did not write is there, and compose_up never overwrites it/;
-    // The model wrote one (mirrored, as it isn't ignored).
-    await t.call('mastra_workspace_write_file', { path: `group__other/${FILE}`, content: USER });
-    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(refused);
-    expect(fs.readFileSync(sandbox, 'utf8')).toBe(USER);
-    expect(fs.readFileSync(mirror, 'utf8')).toBe(USER);
-    // The header alone doesn't make it the agent's: compose_up has no record of writing it.
-    const lookalike = `# Generated by the support agent's compose_up, which rewrites it on every call.\n${USER}`;
-    await t.call('mastra_workspace_write_file', {
-      path: `group__other/${FILE}`,
-      content: lookalike,
-    });
-    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(refused);
-    expect(fs.readFileSync(sandbox, 'utf8')).toBe(lookalike);
-    // Once it is gone, compose_up writes its own, and replaces that one on the next call.
-    await t.call('mastra_workspace_delete', { path: `group__other/${FILE}` });
-    await t.text('compose_up', { project: 'group/other' });
-    const generated = fs.readFileSync(sandbox, 'utf8');
-    expect(generated).toMatch(/^# Generated by the support agent's compose_up/);
-    fs.appendFileSync(sandbox, '# changed in the sandbox\n');
-    await t.text('compose_up', { project: 'group/other' });
-    expect(fs.readFileSync(sandbox, 'utf8')).toBe(generated);
-    // Ignored, so the mirror no longer has it.
-    expect(fs.existsSync(mirror)).toBe(false);
-  });
-});
-
-describe('the Compose override never replaces a file that comes or changes after its check', () => {
-  const COMPOSE = ['services:', '  web:', '    image: nginx:1.27', ''].join('\n');
-  const FILE = 'docker-compose.support-agent.yml';
-  const USER = ['services:', '  web:', '    environment:', '      MINE: "1"', ''].join('\n');
-
-  /** Runs `meanwhile` right before the daemon is asked to write the override. */
-  function beforeOverrideWrite(meanwhile: () => void) {
-    const write = DaemonClient.prototype.writeFile;
-    vi.spyOn(DaemonClient.prototype, 'writeFile').mockImplementation(function (
-      this: DaemonClient,
-      ...args: Parameters<DaemonClient['writeFile']>
-    ) {
-      if (args[0].endsWith(`/${FILE}`)) meanwhile();
-      return write.apply(this, args);
-    });
+    const workspace = t.harness().workspace;
+    const dir = path.join(workspace, '.sandbox', 'compose-overrides');
+    return {
+      t,
+      file: path.join(workspace, 'group__other', FILE),
+      dir,
+      stored: path.join(dir, `${composeProjectName('group__other')}.yml`),
+      /** A file outside everything: a link planted in the daemon's directory points here. */
+      victim: path.join(t.harness().root, 'victim.yml'),
+    };
   }
 
-  async function stack() {
-    const t = await toolsFixture({
-      projects: [{ id: 89, path: 'group/other', files: { 'compose.yaml': COMPOSE } }],
-    });
-    t.confirm();
-    await t.nextRun();
-    await t.call('clone_repository', { project: 'group/other' });
-    const checkout = path.join(t.harness().workspace, 'group__other');
-    const composeCalls = () => {
-      const log = path.join(t.harness().record, 'cli-args.log');
-      return (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
-        .split('\n')
-        .filter((line) => line.includes('"compose"')).length;
-    };
-    const exclude = () => {
-      const file = path.join(checkout, '.git', 'info', 'exclude');
-      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-    };
-    return { t, file: path.join(checkout, FILE), composeCalls, exclude };
+  /** The stack started with the stored override only, which holds the generated YAML. */
+  function expectGeneratedOnly(
+    t: Awaited<ReturnType<typeof stack>>['t'],
+    stored: string,
+    result: string,
+  ) {
+    const last = composeCalls(t).at(-1)!;
+    expect(last.slice(-4)).toEqual(['up', '-d', '--build', '--remove-orphans']);
+    expect(composeFiles(last)).toEqual(['compose.yaml', stored]);
+    expect(fs.lstatSync(stored).isFile()).toBe(true);
+    const yaml = fs.readFileSync(stored, 'utf8');
+    expect(yaml).toMatch(/^# Generated by the support agent's compose_up/);
+    expect(yaml).not.toContain('MINE');
+    expect(result).toContain(yaml.slice(0, 2000));
   }
 
-  it('a file that appears between the check and the placement keeps its bytes: refused, no ignore entry, no stack', async () => {
-    const { t, file, composeCalls, exclude } = await stack();
-    // A background setup step creates the file after compose_up found the path free.
-    beforeOverrideWrite(() => fs.writeFileSync(file, USER));
-    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
-      /^Refused: compose_up writes its generated override to group__other\/docker-compose\.support-agent\.yml, but something appeared there after compose_up checked the path, and compose_up never overwrites it\./,
-    );
-    expect(fs.readFileSync(file, 'utf8')).toBe(USER);
-    // Not hidden from git (so the next sync mirrors it), and not taken for the agent's own.
-    expect(exclude()).not.toContain(FILE);
-    expect(composeOverrideRecorded(t.paths, `group__other/${FILE}`)).toBe(false);
-    expect(composeCalls()).toBe(0);
-    vi.restoreAllMocks();
-    await t.text('exec', { project: 'group/other', command: 'true' });
-    expect(fs.readFileSync(path.join(t.paths.checkouts, 'group__other', FILE), 'utf8')).toBe(USER);
-    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
-      /a file compose_up did not write is there/,
-    );
-    expect(fs.readFileSync(file, 'utf8')).toBe(USER);
+  it('a command’s file there before compose_up, and a link and a file it planted in the override directory: untouched, unused, the stack starts', async () => {
+    const { t, file, dir, stored, victim } = await stack();
+    fs.writeFileSync(victim, 'theirs\n');
+    // A command, as the command account: its own file in the checkout, a link at the
+    // stored override's name and a file of its own in the daemon's directory. (Under
+    // the image the directory is root's and refuses both; the contract test checks that.)
+    await t.text('exec', {
+      project: 'group/other',
+      command: [
+        `printf '%b' ${JSON.stringify(MINE)} > ${FILE}`,
+        `mkdir -p ${dir}`,
+        `ln -s ${victim} ${stored}`,
+        `printf 'services: {}' > ${dir}/planted.yml`,
+      ].join(' && '),
+    });
+    const up = await t.text('compose_up', { project: 'group/other' });
+    // Ran, not refused (the harness's Docker CLI only records the call).
+    expect(up).toMatch(/^docker compose up \(project group__other-[0-9a-f]{8}\)/);
+    expectGeneratedOnly(t, stored, up);
+    expect(fs.readFileSync(file, 'utf8')).toBe(MINE);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('theirs\n');
+    expect(composeCalls(t).flat().join(' ')).not.toMatch(/planted|support-agent\.yml/);
+    // It is the command's file like any other: mirrored, never hidden from git.
+    expect(fs.readFileSync(path.join(t.paths.checkouts, 'group__other', FILE), 'utf8')).toBe(MINE);
   });
 
-  it('a generated override changed between the check and its replacement is not overwritten', async () => {
-    const { t, file, composeCalls } = await stack();
+  it('a file a command puts there while compose_up runs, also over the previous one keeping its time, keeps its bytes and is never used', async () => {
+    const { t, file, stored, victim } = await stack();
+    fs.writeFileSync(victim, 'theirs\n');
     await t.text('compose_up', { project: 'group/other' });
-    const generated = fs.readFileSync(file, 'utf8');
-    const calls = composeCalls();
-    // Someone edits it after compose_up read and verified it.
-    const edited = `${generated}# a change made meanwhile\n`;
-    beforeOverrideWrite(() => {
-      fs.writeFileSync(file, edited);
-      const later = new Date(Date.now() + 5000);
-      fs.utimesSync(file, later, later);
+    // A background process installs its own file while the second compose_up runs,
+    // with the time of the file it replaces (the case an mtime check can't tell), and
+    // a link at the stored override's name.
+    beforeOverrideSent(() => {
+      const before = fs.existsSync(file) ? fs.statSync(file) : null;
+      fs.writeFileSync(`${file}.new`, MINE);
+      if (before !== null) fs.utimesSync(`${file}.new`, before.atime, before.mtime);
+      fs.renameSync(`${file}.new`, file);
+      fs.mkdirSync(path.dirname(stored), { recursive: true });
+      fs.rmSync(stored, { force: true });
+      fs.symlinkSync(victim, stored);
     });
-    await expect(t.call('compose_up', { project: 'group/other' })).rejects.toThrow(
-      /but its generated file there changed after compose_up checked it, and compose_up never overwrites it\./,
-    );
-    expect(fs.readFileSync(file, 'utf8')).toBe(edited);
-    expect(composeCalls()).toBe(calls);
-    // Its record stays: the file it found there was its own.
-    expect(composeOverrideRecorded(t.paths, `group__other/${FILE}`)).toBe(true);
+    const up = await t.text('compose_up', { project: 'group/other' });
+    expect(fs.readFileSync(file, 'utf8')).toBe(MINE);
+    // Ran, not refused (the harness's Docker CLI only records the call).
+    expect(up).toMatch(/^docker compose up \(project group__other-[0-9a-f]{8}\)/);
+    expectGeneratedOnly(t, stored, up);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('theirs\n');
+  });
+
+  it('a file of that name the repository tracks is neither changed nor used', async () => {
+    const { t, file, stored } = await stack({ [FILE]: MINE });
+    const up = await t.text('compose_up', { project: 'group/other' });
+    expectGeneratedOnly(t, stored, up);
+    await t.text('compose_down', { project: 'group/other' });
+    expect(composeFiles(composeCalls(t).at(-1)!)).toEqual(['compose.yaml', stored]);
+    expect(fs.readFileSync(file, 'utf8')).toBe(MINE);
+    expect(fs.readFileSync(path.join(t.paths.checkouts, 'group__other', FILE), 'utf8')).toBe(MINE);
   });
 });
 

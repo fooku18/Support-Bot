@@ -243,6 +243,10 @@ describe('the develop level', () => {
       node: process.version,
     });
     expect(step(report, 'd4')).toMatchObject({
+      // Stored by the daemon outside the checkout, under the stack's project name.
+      override: expect.stringMatching(
+        /\/\.sandbox\/compose-overrides\/sandbox-check-[0-9a-f]{16}\.yml$/,
+      ),
       services: [
         { name: 'api', port: expect.any(Number) },
         { name: 'web', port: expect.any(Number) },

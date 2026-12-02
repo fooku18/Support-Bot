@@ -9,11 +9,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   claimLossDelivered,
-  composeOverrideRecorded,
   pendingClaimLoss,
   recordClaimLoss,
   readRunStoreState,
-  recordComposeOverride,
   updateRunStoreState,
 } from '../../../src/infrastructure/sandbox/session-state.js';
 import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
@@ -52,15 +50,10 @@ describe('decision 89 state per run', () => {
   it('a file missing from a workspace sandbox mode has used gets the same safe answer, not an empty state', () => {
     const p = paths();
     updateRunStoreState(p, 'run-1', { checkPending: true });
-    recordComposeOverride(p, 'app/docker-compose.support-agent.yml');
     // The workspace was used (a confirmed plan); then the file is lost.
     fs.writeFileSync(path.join(p.root, 'plan.json'), '{}');
     fs.rmSync(path.join(p.root, 'sandbox-session.json'));
     expect(readRunStoreState(p, 'run-1')).toEqual({ checkPending: false, resetDone: true });
-    expect(composeOverrideRecorded(p, 'app/docker-compose.support-agent.yml')).toBe(false);
-    expect(() => recordComposeOverride(p, 'app/docker-compose.support-agent.yml')).toThrow(
-      /can't be read/,
-    );
   });
 
   it('keeps the newest runs only', () => {
@@ -71,22 +64,6 @@ describe('decision 89 state per run', () => {
     ) as { runs: Record<string, unknown> };
     expect(Object.keys(stored.runs)).toHaveLength(32);
     expect(readRunStoreState(p, 'run-39').resetDone).toBe(true);
-  });
-});
-
-describe('the Compose overrides compose_up wrote', () => {
-  it('are recorded per file and kept with the other state; an unreadable file records nothing', () => {
-    const p = paths();
-    expect(composeOverrideRecorded(p, 'app/docker-compose.support-agent.yml')).toBe(false);
-    recordComposeOverride(p, 'app/docker-compose.support-agent.yml');
-    updateRunStoreState(p, 'run-1', { checkPending: true });
-    expect(composeOverrideRecorded(p, 'app/docker-compose.support-agent.yml')).toBe(true);
-    expect(composeOverrideRecorded(p, 'other/docker-compose.support-agent.yml')).toBe(false);
-    fs.writeFileSync(path.join(p.root, 'sandbox-session.json'), '{"version":1,"ru');
-    expect(composeOverrideRecorded(p, 'app/docker-compose.support-agent.yml')).toBe(false);
-    expect(() => recordComposeOverride(p, 'app/docker-compose.support-agent.yml')).toThrow(
-      /can't be read/,
-    );
   });
 });
 

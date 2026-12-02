@@ -15,10 +15,6 @@
  *   claim right after, so an agent restart before a tool result carried it
  *   would otherwise lose it (a clean new pod reports no Docker reset).
  *
- * - The Compose override files `compose_up` wrote (`<slug>/<path>`): it
- *   replaces an existing file of that name only when it is one of these and
- *   still starts with the generated header.
- *
  * Written whole and atomically (temporary file, fsync, rename). A file that
  * exists but can't be read counts as the safe answer: the run's reset is
  * used up, and no notice was delivered. Sandbox mode creates the file empty
@@ -37,8 +33,6 @@ import type { WorkspacePaths } from '../storage/workspace-paths.js';
 const STATE_VERSION = 1;
 /** Run entries kept, the last changed: one run at a time per thread, so a few suffice. */
 const MAX_RUNS = 32;
-/** Override files kept, the last written: a few per checkout. */
-const MAX_COMPOSE_OVERRIDES = 64;
 
 /** Decision 89's state of one run. */
 export interface RunStoreState {
@@ -53,8 +47,6 @@ interface SessionState {
   runs: Record<string, RunStoreState & { atMs: number }>;
   /** The pod whose Docker notice a tool result carried; null when none or invalidated. */
   dockerNoticePodUid: string | null;
-  /** The override files compose_up wrote, `<slug>/<path>`. */
-  composeOverrides?: string[];
   /** The loss a tool result still owes the model, against the claim that replaced it. */
   claimLoss?: ClaimLoss | null;
 }
@@ -94,11 +86,6 @@ function read(paths: WorkspacePaths): SessionState | null {
       parsed.runs === null ||
       typeof parsed.runs !== 'object' ||
       !(parsed.dockerNoticePodUid === null || typeof parsed.dockerNoticePodUid === 'string') ||
-      !(
-        parsed.composeOverrides === undefined ||
-        (Array.isArray(parsed.composeOverrides) &&
-          parsed.composeOverrides.every((entry) => typeof entry === 'string'))
-      ) ||
       !(
         parsed.claimLoss === undefined ||
         parsed.claimLoss === null ||
@@ -194,39 +181,4 @@ export function claimLossDelivered(paths: WorkspacePaths, claimUid: string | nul
   const state = read(paths);
   if (state?.claimLoss && state.claimLoss.claimUid === claimUid)
     write(paths, { ...state, claimLoss: null });
-}
-
-/**
- * Records an override file compose_up is about to write. It throws when the
- * file can't be read: a write that isn't recorded would be refused next time.
- */
-export function recordComposeOverride(paths: WorkspacePaths, file: string): void {
-  const state = read(paths);
-  if (state === null)
-    throw new Error(
-      "the sandbox session's state (sandbox-session.json) can't be read, so compose_up can't record its override",
-    );
-  const others = (state.composeOverrides ?? []).filter((entry) => entry !== file);
-  write(paths, {
-    ...state,
-    composeOverrides: [...others, file].slice(-MAX_COMPOSE_OVERRIDES),
-  });
-}
-
-/**
- * Takes back a record `recordComposeOverride` made for a write that was
- * refused (something else is at the path); an unreadable file is left.
- */
-export function forgetComposeOverride(paths: WorkspacePaths, file: string): void {
-  const state = read(paths);
-  if (state?.composeOverrides?.includes(file))
-    write(paths, {
-      ...state,
-      composeOverrides: state.composeOverrides.filter((entry) => entry !== file),
-    });
-}
-
-/** Whether compose_up wrote this override file (`<slug>/<path>`). */
-export function composeOverrideRecorded(paths: WorkspacePaths, file: string): boolean {
-  return read(paths)?.composeOverrides?.includes(file) === true;
 }

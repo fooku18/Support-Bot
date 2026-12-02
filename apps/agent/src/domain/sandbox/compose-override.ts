@@ -1,8 +1,8 @@
 /**
  * The Compose override behind `compose_up` / `compose_down` (PR B2-2). Pure:
  * it reads the repository's compose file(s) as text and returns the override
- * YAML, where to write it, the `docker compose` argv and a report. The tool
- * package does the I/O.
+ * YAML, the directory to run `docker compose` in, its argv for a stored
+ * override and a report. The tool package does the I/O.
  *
  * Why an override: under gVisor bridge networks have no outbound access
  * (dockerd runs with `--iptables=false`), so every service runs on the
@@ -34,10 +34,13 @@
  * ports each service will listen on, the conflicts and what it could not
  * analyse; the YAML header repeats the conflicts so the model sees them.
  *
- * Requirements on the tool package: the override file is ignored in the
- * checkout (`.git/info/exclude`) and never mirrored or published; it is
- * rewritten on every `compose_up`. `-f` disables Compose's automatic
- * `compose.override.yaml`, so pass a repository's override file explicitly.
+ * Requirements on the tool package: the override is stored outside the
+ * checkout (the sandbox daemon's `PUT /v1/compose-overrides/<id>`) and passed
+ * by its absolute path after the repository's files (`commands`); it holds
+ * no relative path, so nothing in it depends on where it is stored (Compose
+ * resolves relative paths against the project directory, the first file's
+ * directory). `-f` disables Compose's automatic `compose.override.yaml`, so
+ * pass a repository's override file explicitly.
  *
  * `!reset` and nested interpolation need Compose 2.24 or later; the sandbox
  * image pins the Compose plugin 5.8.1 (`deploy/Dockerfile`, target
@@ -46,7 +49,6 @@
 import path from 'node:path';
 import { Document, parseDocument, Scalar, visit, type Node, type YAMLMap } from 'yaml';
 
-export const COMPOSE_OVERRIDE_FILE = 'docker-compose.support-agent.yml';
 export const MAX_COMPOSE_FILES = 8;
 export const MAX_COMPOSE_FILE_BYTES = 512 * 1024;
 export const MAX_COMPOSE_SERVICES = 64;
@@ -185,16 +187,22 @@ export interface ComposeReport {
   unanalysed: ComposeUnanalysed[];
 }
 
-export interface ComposeOverride {
-  /** Where to write the override, relative to the checkout (next to the first compose file). */
-  overridePath: string;
-  /** The directory to run `docker compose` in, relative to the checkout (`.` for its root). */
-  cwd: string;
-  yaml: string;
+export interface ComposeCommands {
   /** `up -d --build --remove-orphans`: detached (poll with `wait_for_port`), rebuilt from the changed tree. */
   upArgv: string[];
   /** `down --remove-orphans`, never `-v`: named volumes survive. */
   downArgv: string[];
+}
+
+export interface ComposeOverride {
+  /** The directory to run `docker compose` in, relative to the checkout (`.` for its root). */
+  cwd: string;
+  yaml: string;
+  /**
+   * The argv with the override stored at `overrideFile` (absolute): the
+   * repository's files relative to `cwd`, then the override.
+   */
+  commands(overrideFile: string): ComposeCommands;
   report: ComposeReport;
 }
 
@@ -269,13 +277,18 @@ export function generateComposeOverride(
   }
 
   const cwd = path.posix.dirname(paths[0]!);
-  const overridePath = cwd === '.' ? COMPOSE_OVERRIDE_FILE : `${cwd}/${COMPOSE_OVERRIDE_FILE}`;
-  const base = ['docker', 'compose', '-p', options.projectName];
-  for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
-  base.push('-f', COMPOSE_OVERRIDE_FILE);
-  for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
-  const upArgv = [...base, 'up', '-d', '--build', '--remove-orphans'];
-  const downArgv = [...base, 'down', '--remove-orphans'];
+  const commands = (overrideFile: string): ComposeCommands => {
+    if (!path.posix.isAbsolute(overrideFile))
+      throw new ComposeOverrideError('invalid-input', 'the stored override needs an absolute path');
+    const base = ['docker', 'compose', '-p', options.projectName];
+    for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
+    base.push('-f', overrideFile);
+    for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
+    return {
+      upArgv: [...base, 'up', '-d', '--build', '--remove-orphans'],
+      downArgv: [...base, 'down', '--remove-orphans'],
+    };
+  };
 
   const reports: ComposeServiceReport[] = [];
   const overrides = new Map<string, ServiceOverride>();
@@ -304,14 +317,7 @@ export function generateComposeOverride(
   // Stable sort: per service in the order found, the stack's own notes first.
   unanalysed.sort((a, b) => compareText(a.service ?? '', b.service ?? ''));
   const report: ComposeReport = { services: reports, conflicts, unanalysed };
-  return {
-    overridePath,
-    cwd,
-    yaml: renderOverride(overrides, report, upArgv, downArgv, cwd),
-    upArgv,
-    downArgv,
-    report,
-  };
+  return { cwd, yaml: renderOverride(overrides, report), commands, report };
 }
 
 // ---------------------------------------------------------------- input
@@ -345,11 +351,6 @@ function validateInput(
   if (new Set(paths).size !== paths.length)
     throw new ComposeOverrideError('invalid-input', 'a compose file is listed twice');
   for (const [index, file] of files.entries()) {
-    if (path.posix.basename(paths[index]!) === COMPOSE_OVERRIDE_FILE)
-      throw new ComposeOverrideError(
-        'invalid-input',
-        `${paths[index]} is the generated override itself, not a repository compose file`,
-      );
     const bytes = Buffer.byteLength(file.content, 'utf8');
     if (bytes > MAX_COMPOSE_FILE_BYTES)
       throw new ComposeOverrideError(
@@ -923,21 +924,11 @@ function proxyValues(repoValues: Json, allNames: readonly string[]): Json {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => compareText(a, b)));
 }
 
-const shellWord = (word: string) => (/^[A-Za-z0-9_./=:,+-]+$/.test(word) ? word : `'${word}'`);
-
-/** The override's first comment line: with a record of the path, what marks it as generated. */
-export const COMPOSE_OVERRIDE_MARK =
-  "Generated by the support agent's compose_up, which rewrites it on every call.";
-
-function headerComment(
-  report: ComposeReport,
-  upArgv: readonly string[],
-  downArgv: readonly string[],
-  cwd: string,
-): string {
+function headerComment(report: ComposeReport): string {
   const lines = [
-    COMPOSE_OVERRIDE_MARK,
-    'Not part of the repository: never commit it.',
+    "Generated by the support agent's compose_up and compose_down, which store it again on every call.",
+    'The sandbox keeps it outside the checkout; docker compose gets it with -f after the',
+    "repository's compose files.",
     '',
     'Bridge networks have no outbound access in this sandbox, so every service runs on the',
     'host network: published `ports:` do not apply and each service listens on its',
@@ -978,9 +969,9 @@ function headerComment(
   );
   lines.push(
     '',
-    'To adjust, edit this file and run in ' + (cwd === '.' ? 'the checkout root' : cwd) + ':',
-    `  ${upArgv.map(shellWord).join(' ')}`,
-    `  ${downArgv.map(shellWord).join(' ')}`,
+    "To change a setting, change the repository's compose files or environment, or put the",
+    'change in a file of your own and run the docker compose command compose_up reported',
+    'with exec, adding -f <that file> after this one.',
   );
   return lines
     .join('\n')
@@ -992,9 +983,6 @@ function headerComment(
 function renderOverride(
   overrides: ReadonlyMap<string, ServiceOverride>,
   report: ComposeReport,
-  upArgv: readonly string[],
-  downArgv: readonly string[],
-  cwd: string,
 ): string {
   const doc = new Document({});
   const services = doc.createNode({}) as YAMLMap;
@@ -1019,6 +1007,6 @@ function renderOverride(
   }
   doc.contents = doc.createNode({}) as YAMLMap;
   doc.contents.set('services', services);
-  doc.commentBefore = headerComment(report, upArgv, downArgv, cwd);
+  doc.commentBefore = headerComment(report);
   return doc.toString({ lineWidth: 0, nullStr: '' });
 }

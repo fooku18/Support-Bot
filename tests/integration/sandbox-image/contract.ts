@@ -851,18 +851,19 @@ async function main(): Promise<void> {
       [{ path: 'compose.yaml', content: DEVELOP_FIXTURE['compose.yaml']! }],
       { projectName: 'contract-develop' },
     );
-    const env = {
-      CHECK_IMAGE: tag,
-      CHECK_MARKER: 'contract-marker',
-      CHECK_OVERRIDE: override.yaml,
-    };
-    const base = override.upArgv.slice(0, override.upArgv.indexOf('up')).join(' ');
-    await sh(client, `printf '%s' "$CHECK_OVERRIDE" > ${override.overridePath}`, {
+    // As compose_up does: the daemon stores the override outside the checkout. A
+    // command's file of the name the override once had is neither changed nor used.
+    const theirs = 'services:\n  web:\n    environment:\n      THEIRS: "1"\n';
+    await sh(client, `printf '%b' ${shellQuote(theirs)} > docker-compose.support-agent.yml`, {
       cwd: 'develop',
-      env,
     });
+    const stored = await client.storeComposeOverride('contract-develop', override.yaml);
+    equal(stored, '/workspace/.sandbox/compose-overrides/contract-develop.yml', 'stored override');
+    const { upArgv, downArgv } = override.commands(stored);
+    const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker' };
+    const base = upArgv.slice(0, upArgv.indexOf('up')).join(' ');
     try {
-      await sh(client, `${override.upArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+      await sh(client, `${upArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
       for (const service of override.report.services) {
         const port = service.listens[0]!.port;
         expect(await client.waitForPort(port, 60_000), `${service.name} never listened on ${port}`);
@@ -883,9 +884,21 @@ async function main(): Promise<void> {
         { cwd: 'develop', env },
       );
       equal(resolved, '127.0.0.1', 'web inside api');
+      // Compose merged the stored override, never the checkout's file.
+      const merged = await sh(client, `${base} config --format json`, { cwd: 'develop', env });
+      expect(!merged.includes('THEIRS'), 'the checkout file was used as an override');
+      const services = (JSON.parse(merged) as { services: Record<string, Record<string, unknown>> })
+        .services;
+      for (const [name, service] of Object.entries(services))
+        equal(service.network_mode, 'host', `${name}'s network mode`);
     } finally {
-      await sh(client, `${override.downArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+      await sh(client, `${downArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
     }
+    equal(
+      await sh(client, 'cat docker-compose.support-agent.yml', { cwd: 'develop' }),
+      theirs.trim(),
+      "the command's file",
+    );
     // The bundle of the previous check, cloned inside the check image.
     const cloned = await sh(
       client,
@@ -894,6 +907,37 @@ async function main(): Promise<void> {
     equal(cloned, 'contract-dependency', 'cloned content in the check image');
     return versions.replace('\n', ', ');
   });
+
+  await check(
+    'compose overrides: outside the checkouts, readable but not writable by commands',
+    async () => {
+      const dir = '/workspace/.sandbox/compose-overrides';
+      const stored = await client.storeComposeOverride('contract-owner', 'services: {}\n');
+      equal(stored, `${dir}/contract-owner.yml`, 'stored path');
+      equal(
+        await sh(client, `stat -c %u:%a ${dir} ${stored} && cat ${stored}`),
+        '0:755\n0:644\nservices: {}',
+        'owners, modes and content',
+      );
+      // A command (uid 1000) can neither plant a link or file there nor change one.
+      for (const command of [
+        `ln -s /tmp/elsewhere ${dir}/planted.yml`,
+        `touch ${dir}/planted.yml`,
+        `printf x > ${stored}`,
+        `rm -f ${stored}`,
+        `ln -sf /tmp/elsewhere ${stored}`,
+      ]) {
+        const result = await client.exec({ command, timeoutMs: 10_000 });
+        expect(result.exitCode !== 0, `a command could: ${command}`);
+      }
+      equal(
+        await sh(client, `ls -A ${dir} && cat ${stored}`),
+        'contract-develop.yml\ncontract-owner.yml\nservices: {}',
+        'the directory',
+      );
+      return stored;
+    },
+  );
 
   await check('screenshot: real Chromium, a PNG', async () => {
     const id = await client.startProcess({

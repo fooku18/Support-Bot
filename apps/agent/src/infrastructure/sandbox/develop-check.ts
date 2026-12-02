@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import { SANDBOX_VIDEO_MAX_BYTES, type ProcessStatus } from '../../../../sandbox/src/protocol.js';
 import {
   generateComposeOverride,
+  type ComposeCommands,
   type ComposeOverride,
 } from '../../domain/sandbox/compose-override.js';
 import { CheckoutMirror } from '../../domain/sandbox/mirror.js';
@@ -145,6 +146,8 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
     stackUp: false,
     webPort: 0,
     override: null as ComposeOverride | null,
+    /** The argv with the override the daemon stored. */
+    commands: null as ComposeCommands | null,
   };
   const needsCheckout = () => (state.uploaded ? null : 'no fixture checkout (step d1 failed)');
   const needsImage = () =>
@@ -197,7 +200,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
   const compose = (argv: string[]) => argv.map(quote).join(' ');
   const composeCwd = () => path.posix.join(DEVELOP_SLUG, state.override!.cwd);
   const composeBase = () => {
-    const argv = state.override!.upArgv;
+    const argv = state.commands!.upArgv;
     return argv.slice(0, argv.indexOf('up'));
   };
 
@@ -322,15 +325,11 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
                 .join(', ') || 'none'
             }`,
         );
-      // As the tool does: the override is written next to the compose file and ignored by git.
-      await ok(
-        'writing the override',
-        `printf '%s' "$CHECK_OVERRIDE" > ${quote(override.overridePath)} && mkdir -p .git/info && ` +
-          `printf '%s\\n' ${quote(`/${override.overridePath}`)} >> .git/info/exclude`,
-        { cwd: DEVELOP_SLUG, env: { CHECK_OVERRIDE: override.yaml } },
-      );
+      // As the tool does: the daemon stores it outside the checkout, under the project name.
+      const stored = await client().storeComposeOverride(project, override.yaml, signal);
+      state.commands = override.commands(stored);
       state.composeStarted = true;
-      await ok('docker compose up', compose(override.upArgv), {
+      await ok('docker compose up', compose(state.commands.upArgv), {
         cwd: composeCwd(),
         env: composeEnv,
       });
@@ -361,6 +360,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
       state.stackUp = true;
       return {
         project,
+        override: stored,
         services: ports,
         extraHosts: override.report.services.map((s) => s.hostnames).flat(),
         unanalysed: override.report.unanalysed.length,
@@ -456,7 +456,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
     'compose-down',
     async () => {
       const base = compose(composeBase());
-      await ok('docker compose down', compose(state.override!.downArgv), {
+      await ok('docker compose down', compose(state.commands!.downArgv), {
         cwd: composeCwd(),
         env: composeEnv,
       });

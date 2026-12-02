@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseDocument, type Node } from 'yaml';
 import {
-  COMPOSE_OVERRIDE_FILE,
   ComposeOverrideError,
   generateComposeOverride,
   MAX_COMPOSE_FILE_BYTES,
@@ -14,6 +13,9 @@ import {
   type ComposeOverride,
   type ComposeOverrideOptions,
 } from '../../../src/domain/sandbox/compose-override.js';
+
+/** Where the tests say the override is stored (the daemon answers the real path). */
+const STORED = '/workspace/.sandbox/compose-overrides/demo.yml';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'compose');
 
@@ -64,27 +66,15 @@ const noProxy = (entries: string) => ({
 describe('compose override: host networking', () => {
   it('runs a two-service app with ports and a named network on the host network', () => {
     const result = generate(fixture('two-service', 'deploy/'));
-    expect(result.overridePath).toBe(`deploy/${COMPOSE_OVERRIDE_FILE}`);
     expect(result.cwd).toBe('deploy');
     const base = ['docker', 'compose', '-p', 'demo', '-f', 'compose.yaml'];
-    expect(result.upArgv).toEqual([
-      ...base,
-      '-f',
-      COMPOSE_OVERRIDE_FILE,
-      'up',
-      '-d',
-      '--build',
-      '--remove-orphans',
-    ]);
-    expect(result.downArgv).toEqual([
-      ...base,
-      '-f',
-      COMPOSE_OVERRIDE_FILE,
-      'down',
-      '--remove-orphans',
-    ]);
-    expect(result.downArgv).not.toContain('-v');
-    expect(result.downArgv).not.toContain('--volumes');
+    const { upArgv, downArgv } = result.commands(STORED);
+    // The stored override comes last, by its absolute path: nothing of it is in the checkout.
+    expect(upArgv).toEqual([...base, '-f', STORED, 'up', '-d', '--build', '--remove-orphans']);
+    expect(downArgv).toEqual([...base, '-f', STORED, 'down', '--remove-orphans']);
+    expect(downArgv).not.toContain('-v');
+    expect(downArgv).not.toContain('--volumes');
+    expect(() => result.commands('demo.yml')).toThrow(/absolute path/);
 
     const { services, tagOf } = readOverride(result.yaml);
     expect(Object.keys(services)).toEqual(['redis', 'web']);
@@ -131,9 +121,8 @@ describe('compose override: host networking', () => {
     expect(result.report.unanalysed).toEqual([]);
   });
 
-  it('places the override at the checkout root when the compose file is there', () => {
+  it('runs in the checkout root when the compose file is there', () => {
     const result = generate(fixture('two-service'));
-    expect(result.overridePath).toBe(COMPOSE_OVERRIDE_FILE);
     expect(result.cwd).toBe('.');
   });
 
@@ -390,7 +379,7 @@ describe('compose override: environment', () => {
 describe('compose override: several -f files', () => {
   it('merges the files the way Compose does for the keys it reads', () => {
     const result = generate(fixture('multi', 'app/'));
-    expect(result.upArgv.slice(0, 10)).toEqual([
+    expect(result.commands(STORED).upArgv.slice(0, 10)).toEqual([
       'docker',
       'compose',
       '-p',
@@ -400,7 +389,7 @@ describe('compose override: several -f files', () => {
       '-f',
       'compose.dev.yaml',
       '-f',
-      COMPOSE_OVERRIDE_FILE,
+      STORED,
     ]);
     const { services, tagOf } = readOverride(result.yaml);
     expect(Object.keys(services)).toEqual(['cache', 'mail', 'web']);
@@ -427,7 +416,7 @@ describe('compose override: several -f files', () => {
     ];
     const result = generate(files);
     expect(result.cwd).toBe('deploy');
-    expect(result.upArgv).toContain('../compose.ci.yaml');
+    expect(result.commands(STORED).upArgv).toContain('../compose.ci.yaml');
   });
 });
 
@@ -481,8 +470,9 @@ describe('compose override: what it cannot analyse', () => {
       'child',
       'debug',
     ]);
-    expect(result.upArgv).toEqual(expect.arrayContaining(['--profile', 'debug']));
-    expect(result.downArgv.indexOf('--profile')).toBeLessThan(result.downArgv.indexOf('down'));
+    const { upArgv, downArgv } = result.commands(STORED);
+    expect(upArgv).toEqual(expect.arrayContaining(['--profile', 'debug']));
+    expect(downArgv.indexOf('--profile')).toBeLessThan(downArgv.indexOf('down'));
   });
 
   it('reports a top-level include', () => {
@@ -509,21 +499,22 @@ describe('compose override: output', () => {
     const one = generate([{ path: 'compose.yaml', content: forward }]);
     const two = generate([{ path: 'compose.yaml', content: backward }]);
     expect(one.yaml).toBe(two.yaml);
-    expect(one).toEqual(generate([{ path: 'compose.yaml', content: forward }]));
+    const again = generate([{ path: 'compose.yaml', content: forward }]);
+    expect([again.yaml, again.cwd, again.report]).toEqual([one.yaml, one.cwd, one.report]);
+    expect(again.commands(STORED)).toEqual(one.commands(STORED));
   });
 
   it('starts with a header saying it is generated and how to adjust it', () => {
     const { yaml } = generate(fixture('two-service', 'deploy/'));
     const header = yaml.split('\nservices:')[0]!;
     expect(header.split('\n').every((line) => line === '' || line.startsWith('#'))).toBe(true);
-    expect(header).toContain("# Generated by the support agent's compose_up");
-    expect(header).toContain('never commit it');
+    expect(header).toContain("# Generated by the support agent's compose_up and compose_down");
+    expect(header).toContain('outside the checkout');
     expect(header).toContain('# Port conflicts: none detected.');
     expect(header).toContain('#   web: 8080 -> 3000/tcp');
-    expect(header).toContain('To adjust, edit this file and run in deploy:');
-    expect(header).toContain(
-      '#   docker compose -p demo -f compose.yaml -f docker-compose.support-agent.yml up -d --build --remove-orphans',
-    );
+    expect(header).toContain('adding -f <that file> after this one');
+    // No path at all: the YAML is the same wherever it is stored.
+    expect(header).not.toContain('docker compose -p');
   });
 });
 
@@ -607,11 +598,6 @@ describe('compose override: refusals', () => {
     );
     refuses(() => generate(one(content, 'a/../../c.yaml')), 'invalid-input', /leaves the checkout/);
     refuses(() => generate(one(content, 'deploy/')), 'invalid-input', /directory/);
-    refuses(
-      () => generate(one(content, `deploy/${COMPOSE_OVERRIDE_FILE}`)),
-      'invalid-input',
-      /generated override itself/,
-    );
     refuses(
       () => generate([...one(content), ...one(content, './compose.yaml')]),
       'invalid-input',

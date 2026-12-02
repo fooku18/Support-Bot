@@ -2,7 +2,9 @@
  * The generated override against the real `docker compose`: `config` merges
  * the fixture's files with the override and must show host networking, no
  * published ports, the extra hosts and the environment, with the proxy
- * variables set and unset. `config` needs only the Compose CLI plugin, no
+ * variables set and unset. The override is stored outside the fixture's
+ * directory, as the daemon stores it outside the checkout, and relative
+ * paths still resolve against the first compose file's directory. `config` needs only the Compose CLI plugin, no
  * daemon; without the plugin the suite is skipped and says why.
  */
 import { execFileSync } from 'node:child_process';
@@ -53,21 +55,24 @@ function mergedConfig(
   name: string,
   files: string[],
   proxy: Record<string, string> | null,
-): { result: ComposeOverride; merged: Merged } {
+): { result: ComposeOverride; merged: Merged; dir: string } {
   const dir = fs.mkdtempSync(path.join(scratch, `${name}-`));
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
   const result = generateComposeOverride(
     files.map((file) => ({ path: file, content: fs.readFileSync(path.join(dir, file), 'utf8') })),
     { projectName: 'override-test' },
   );
-  fs.writeFileSync(path.join(dir, result.overridePath), result.yaml);
+  // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
+  const stored = path.join(fs.mkdtempSync(path.join(scratch, 'stored-')), 'override-test.yml');
+  fs.writeFileSync(stored, result.yaml);
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
     if (!/^(https?|no|all)_proxy$/i.test(key) && !key.startsWith('COMPOSE_')) env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
-  const argv = result.upArgv.slice(1, result.upArgv.indexOf('up'));
+  const { upArgv } = result.commands(stored);
+  const argv = upArgv.slice(1, upArgv.indexOf('up'));
   const output = execFileSync('docker', [...argv, 'config', '--format', 'json'], {
     cwd: path.join(dir, result.cwd),
     env,
@@ -75,7 +80,7 @@ function mergedConfig(
     timeout: 30_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return { result, merged: JSON.parse(output) as Merged };
+  return { result, merged: JSON.parse(output) as Merged, dir };
 }
 
 /** `extra_hosts` as Compose prints it (a list of `name=ip` or a mapping), as `name=ip` strings. */
@@ -168,11 +173,15 @@ describe.skipIf(version === null)(
       );
       expect((merged.services.db!.environment as Json).POSTGRES_PASSWORD).toBe('example');
 
-      const build = mergedConfig('build', ['compose.yaml'], PROXY).merged.services;
+      const built = mergedConfig('build', ['compose.yaml'], PROXY);
+      const build = built.merged.services;
       expect(build.api!.build).toMatchObject({
         dockerfile: 'Dockerfile',
         args: { NODE_ENV: 'production', HTTP_PROXY: PROXY.HTTP_PROXY },
       });
+      // The build contexts resolve against the checkout, not the override's directory.
+      expect((build.api!.build as Json).context).toBe(path.join(built.dir, 'api'));
+      expect((build.worker!.build as Json).context).toBe(path.join(built.dir, 'worker'));
       expect(build.worker!.environment).toMatchObject({ QUEUE: 'jobs' });
 
       const multi = mergedConfig('multi', ['compose.yaml', 'compose.dev.yaml'], null).merged
