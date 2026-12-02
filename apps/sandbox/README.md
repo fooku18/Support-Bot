@@ -37,6 +37,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `POST /v1/video`                    | NDJSON; `{url, seconds, width?, height?}` → `{name, bytes, durationMs, consoleErrors}`: a Playwright recording converted to H.264 MP4 in `.media` (below)                                |
 | `GET /v1/media/<name>`              | The bytes of a screenshot (`image/png`) or video (`video/mp4`) in `.media`                                                                                                               |
 | `DELETE /v1/media`                  | `{removed}`: empties `.media`, counting the screenshots and videos (the `static` provider's close)                                                                                       |
+| `PUT /v1/compose-overrides/<id>`    | Body: a generated Compose override (`application/yaml`, at most 1 MiB); result `{path}`, the stored file to pass to `docker compose -f` (below)                                          |
 | `GET /v1/files/stat?path=`          | `FileInfo` (below)                                                                                                                                                                       |
 | `GET /v1/files/content?path=`       | The file's bytes (`application/octet-stream`), its `mtimeMs` in `x-sandbox-mtime-ms`                                                                                                     |
 | `PUT /v1/files/content?path=&…`     | Body: the bytes (`application/octet-stream`); query `overwrite`, `parents`, `append`, `expectedMtimeMs`; answers `FileInfo`                                                              |
@@ -70,15 +71,15 @@ added, so a plain `docker run` or `docker build` gets the proxy too.
 
 ## The workspace
 
-| Path                   | Owner          | Content                                                                                   |
-| ---------------------- | -------------- | ----------------------------------------------------------------------------------------- |
-| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                            |
-| `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers (below) |
-| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                      |
-| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`) |
-| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)               |
-| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, emptied only by `DELETE /v1/media`   |
-| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                      |
+| Path                   | Owner          | Content                                                                                                          |
+| ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `/workspace/<slug>`    | uid 1000       | A checkout; its own git repository in `/workspace/<slug>/.git`                                                   |
+| `/workspace/.sandbox`  | the daemon     | State and logs: upload manifests, `digest-cache`, `dockerd.log`, staging, markers, the Compose overrides (below) |
+| `/workspace/.home`     | uid 1000       | `HOME` of commands, with `.docker` (`DOCKER_CONFIG`)                                                             |
+| `/workspace/.tmp`      | uid 1000       | `TMPDIR` of commands; emptied in place on every start (a template may mount it at `/tmp`)                        |
+| `/workspace/.git-deps` | uid 1000       | Bare repositories of git dependencies and `gitconfig` (`GIT_CONFIG_GLOBAL`)                                      |
+| `/workspace/.media`    | the daemon     | Screenshots and videos (below); kept across resumes, emptied only by `DELETE /v1/media`                          |
+| `/workspace/docker`    | root (dockerd) | The Docker data root                                                                                             |
 
 A slug is one plain name component of at most 255 characters (letters,
 digits, `.`, `_` and `-`, not starting with `.` or `-`); the names above and
@@ -297,6 +298,26 @@ with `video-failed` and keeps no file. An MP4 over 20 MiB (`SANDBOX_VIDEO_MAX_BY
 `too-large` and a failed conversion with `video-failed`; neither leaves a
 file, and the staging directory goes in every case. A screenshot's PNG over
 32 MiB fails with `too-large`.
+
+**Compose overrides.** `PUT /v1/compose-overrides/<id>` stores the
+override the agent's `compose_up` and `compose_down` generate outside every
+checkout, as `/workspace/.sandbox/compose-overrides/<id>.yml`, and answers
+that path; `docker compose` gets it with `-f` after the repository's own
+files. A command can therefore neither take the override's place nor lose a
+file of its own to it: nothing is ever written into a checkout. The id
+matches `[a-z0-9][a-z0-9_-]{0,62}` (400 `invalid-override-id`; the agent
+uses the Compose project name, one per checkout), the body is at most 1 MiB
+(`SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES`, 413 `too-large`) of
+`application/yaml` (415). The directory belongs to the daemon (root, 0755;
+created on start, a link or file in its place replaced, kept across
+starts) and each file is 0644: commands, which run `docker compose` as uid
+1000, read the overrides but can't add, replace or link anything there. A
+store opens the directory with `O_DIRECTORY | O_NOFOLLOW`, writes a
+temporary file (`O_EXCL | O_NOFOLLOW`, fsynced) and renames it over
+`<id>.yml` by names relative to that descriptor: a reader sees the old or
+the new file, and a link at the name is replaced, never followed. It then
+keeps the 32 overrides written last (`SANDBOX_COMPOSE_OVERRIDES_KEPT`, the
+new one always) and removes everything else in the directory.
 
 **Git dependencies.** A bundle is unpacked with `git clone --bare` into
 `/workspace/.git-deps/<host>/<path>.git`; `gitconfig` (rewritten on every start

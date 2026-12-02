@@ -6,7 +6,8 @@
  * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
  * for the `static` provider `DELETE /v1/processes`,
  * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
- * `DELETE /v1/media`.
+ * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` (additive: an
+ * older agent never calls it).
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -289,6 +290,27 @@ export const SANDBOX_MEDIA_MAX_BYTES = 32 * 1024 ** 2;
 export interface RemoveMediaResult {
   removed: number;
 }
+
+/**
+ * `PUT /v1/compose-overrides/<id>` stores a generated Compose override
+ * outside every checkout, in the daemon's own directory
+ * `/workspace/.sandbox/compose-overrides` (root, 0755; each file 0644, so
+ * `docker compose` run as the command account reads it and no command can
+ * change it). The body is the YAML (`COMPOSE_OVERRIDE_MEDIA_TYPE`, at most
+ * `SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES`; 413 `too-large`, 415
+ * `unsupported-media-type`); the id matches
+ * `SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN` (400 `invalid-override-id`), the
+ * agent uses the Compose project name. It replaces `<id>.yml` atomically
+ * and keeps the `SANDBOX_COMPOSE_OVERRIDES_KEPT` stored last.
+ */
+export interface ComposeOverrideResult {
+  /** The stored file's absolute path, to pass to `docker compose -f`. */
+  path: string;
+}
+export const COMPOSE_OVERRIDE_MEDIA_TYPE = 'application/yaml';
+export const SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES = 1024 ** 2;
+export const SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN = '[a-z0-9][a-z0-9_-]{0,62}';
+export const SANDBOX_COMPOSE_OVERRIDES_KEPT = 32;
 
 /**
  * `POST /v1/docker/check` (NDJSON result): positive-evidence integrity check

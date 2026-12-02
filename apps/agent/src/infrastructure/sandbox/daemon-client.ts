@@ -2,8 +2,8 @@
  * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
  * protocol 2): health and the workspace report (the providers), the tree
  * upload, processes, ports, screenshots and changes (`sandbox-check`), and
- * the file API, videos, media, git dependencies and the Docker store's check
- * and reset (B2's remote workspace and tools). Every
+ * the file API, videos, media, git dependencies, the Compose overrides and
+ * the Docker store's check and reset (B2's remote workspace and tools). Every
  * request carries the bearer token and goes over direct
  * `node:http(s)`, never the egress proxy: the daemon is a pod IP or, for the
  * static provider, a service name.
@@ -27,15 +27,18 @@ import {
   validateWorkChanges,
 } from '../../../../tree-transfer/src/transfer.js';
 import {
+  COMPOSE_OVERRIDE_MEDIA_TYPE,
   FILE_MEDIA_TYPE,
   FILE_MTIME_HEADER,
   GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_CHANGE_BOUNDS,
+  SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
   SANDBOX_GIT_BUNDLE_MAX_BYTES,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_TREE_POLICY,
   TREE_MEDIA_TYPE,
   type ChangesResponse,
+  type ComposeOverrideResult,
   type CopyRequest,
   type DockerCheckResult,
   type DockerResetStatus,
@@ -618,6 +621,33 @@ export class DaemonClient {
       if (!status.running) return status;
       await sleep(this.pollMs, signal);
     }
+  }
+
+  /**
+   * Stores a generated Compose override in the daemon's directory, outside
+   * every checkout, as `<id>.yml` (replacing it); answers the absolute path
+   * to pass to `docker compose -f`. Content above
+   * `SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES` is refused here.
+   */
+  async storeComposeOverride(id: string, yaml: string, signal?: AbortSignal): Promise<string> {
+    const raw = Buffer.from(yaml, 'utf8');
+    if (raw.length > SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES)
+      throw new DaemonError(
+        'client',
+        413,
+        `the override has ${raw.length} bytes, more than ${SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES}`,
+        'too-large',
+      );
+    const result = await this.json<ComposeOverrideResult>({
+      method: 'PUT',
+      path: `v1/compose-overrides/${encodeURIComponent(id)}`,
+      raw,
+      contentType: COMPOSE_OVERRIDE_MEDIA_TYPE,
+      signal,
+    });
+    if (typeof result?.path !== 'string' || !result.path.startsWith('/'))
+      throw new DaemonError('protocol', 200, 'sandbox daemon sent an invalid override path');
+    return result.path;
   }
 
   /** One file of the media directory, by the name a screenshot or video answered. */

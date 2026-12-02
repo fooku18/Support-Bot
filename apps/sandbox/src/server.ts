@@ -2,6 +2,7 @@ import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { TREE_MEDIA_TYPE } from '../../tree-transfer/src/transfer.js';
 import { validateSlug, type Checkouts } from './checkouts.js';
+import { validateOverrideId, type ComposeOverrides } from './compose-overrides.js';
 import type { DockerSupervisor } from './docker/supervisor.js';
 import { RequestError } from './errors.js';
 import { invalidPath, tooLarge, validateGrep, type WorkspaceFiles } from './file-api.js';
@@ -12,9 +13,11 @@ import type { Logger } from './log.js';
 import { portOpen } from './ports.js';
 import type { Processes } from './processes.js';
 import {
+  COMPOSE_OVERRIDE_MEDIA_TYPE,
   FILE_MEDIA_TYPE,
   FILE_MTIME_HEADER,
   GIT_BUNDLE_MEDIA_TYPE,
+  SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
   SANDBOX_FILE_MAX_BYTES,
   type HealthResponse,
   type PortStatus,
@@ -50,6 +53,7 @@ export interface ServerDeps {
   gitDeps: GitDependencies;
   browser: Browser;
   media: Media;
+  composeOverrides: ComposeOverrides;
   docker: DockerSupervisor;
   /** NDJSON keep-alive interval (15 s in production). */
   keepAliveIntervalMs: number;
@@ -92,20 +96,28 @@ function integer(query: URLSearchParams, name: string): number | undefined {
   return Number(value);
 }
 
-/** A file body, refused with 413 as soon as it exceeds `SANDBOX_FILE_MAX_BYTES` (the rest is drained). */
-async function readFileBody(req: http.IncomingMessage): Promise<Buffer> {
-  requireMediaType(req, FILE_MEDIA_TYPE);
-  const tooBig = () => tooLarge(`a file body may have at most ${SANDBOX_FILE_MAX_BYTES} bytes`);
-  if (Number(req.headers['content-length'] ?? 0) > SANDBOX_FILE_MAX_BYTES) throw tooBig();
+/** A body of `mediaType`, refused with 413 as soon as it exceeds `max` (the rest is drained). */
+async function readBoundedBody(
+  req: http.IncomingMessage,
+  mediaType: string,
+  max: number,
+  what: string,
+): Promise<Buffer> {
+  requireMediaType(req, mediaType);
+  const tooBig = () => tooLarge(`${what} may have at most ${max} bytes`);
+  if (Number(req.headers['content-length'] ?? 0) > max) throw tooBig();
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > SANDBOX_FILE_MAX_BYTES) throw tooBig();
+    if (size > max) throw tooBig();
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
 }
+
+const readFileBody = (req: http.IncomingMessage) =>
+  readBoundedBody(req, FILE_MEDIA_TYPE, SANDBOX_FILE_MAX_BYTES, 'a file body');
 
 /**
  * The file API's routes (protocol 2): plain JSON, except the content
@@ -276,6 +288,29 @@ export function mediaRoutes(deps: {
   ];
 }
 
+/**
+ * The generated Compose overrides (`PUT /v1/compose-overrides/<id>`,
+ * additive in protocol 2). Exported for the agent's fake daemon.
+ */
+export function composeOverrideRoutes(deps: { composeOverrides: ComposeOverrides }): Route[] {
+  return [
+    {
+      method: 'PUT',
+      pattern: /^\/v1\/compose-overrides\/([^/]+)$/,
+      handle: async ({ req, res, params }) => {
+        const id = validateOverrideId(params[0] ?? '');
+        const body = await readBoundedBody(
+          req,
+          COMPOSE_OVERRIDE_MEDIA_TYPE,
+          SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
+          'an override',
+        );
+        sendJson(res, 200, deps.composeOverrides.store(id, body));
+      },
+    },
+  ];
+}
+
 type FieldKind = 'string' | 'boolean' | 'boolean?';
 type Fields<T extends Record<string, FieldKind>> = {
   [K in keyof T as T[K] extends 'boolean?' ? never : K]: T[K] extends 'string' ? string : boolean;
@@ -374,6 +409,7 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
       },
     },
     ...mediaRoutes(deps),
+    ...composeOverrideRoutes(deps),
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/check$/,

@@ -6,8 +6,10 @@
  * - `GET /v1/health` and `GET /v1/workspace`, the providers' endpoints, answer
  *   what the test sets per key (`behaviors`, `defaults`).
  * - Protocol 2's file API (`/v1/files/…`), `POST /v1/screenshot`,
- *   `POST /v1/video` and `GET /v1/media/<name>` are the daemon's own routes
- *   (`fileRoutes`, `mediaRoutes` and `serveRoute` of `apps/sandbox`) over a
+ *   `POST /v1/video`, `GET /v1/media/<name>` and
+ *   `PUT /v1/compose-overrides/<id>` are the daemon's own routes
+ *   (`fileRoutes`, `mediaRoutes`, `composeOverrideRoutes` and `serveRoute`
+ *   of `apps/sandbox`) over a
  *   temporary workspace per key (`workspaceDir(key)`): the same paths, link
  *   rules, bounds and error codes. A checkout is any directory the test
  *   creates there (`addCheckout`); the browser and ffmpeg are fakes: a
@@ -18,11 +20,18 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { ComposeOverrides } from '../../../../sandbox/src/compose-overrides.js';
 import { WorkspaceFiles } from '../../../../sandbox/src/file-api.js';
 import { reservedName } from '../../../../sandbox/src/layout.js';
 import { Media } from '../../../../sandbox/src/media.js';
 import type { Browser } from '../../../../sandbox/src/screenshot.js';
-import { fileRoutes, mediaRoutes, serveRoute, type Route } from '../../../../sandbox/src/server.js';
+import {
+  composeOverrideRoutes,
+  fileRoutes,
+  mediaRoutes,
+  serveRoute,
+  type Route,
+} from '../../../../sandbox/src/server.js';
 import type {
   HealthResponse,
   WorkspaceReport,
@@ -124,7 +133,7 @@ export class FakeDaemon {
     this.root ??= fs.mkdtempSync(path.join(os.tmpdir(), 'fake-daemon-'));
     const dir = path.join(this.root, key, 'workspace');
     const staging = path.join(this.root, key, 'staging');
-    for (const sub of [dir, staging, path.join(dir, '.media')])
+    for (const sub of [dir, staging, path.join(dir, '.media'), path.join(dir, '.sandbox')])
       fs.mkdirSync(sub, { recursive: true });
     // A fake ffmpeg: copies its input (after -i) to its output (the last argument).
     const ffmpeg = path.join(this.root, key, 'ffmpeg');
@@ -165,6 +174,12 @@ export class FakeDaemon {
     const routes = [
       ...fileRoutes({ files, ...shared }),
       ...mediaRoutes({ browser: fakeBrowser(this.browserCalls), media, ...shared }),
+      ...composeOverrideRoutes({
+        composeOverrides: new ComposeOverrides({
+          dir: path.join(dir, '.sandbox', 'compose-overrides'),
+          log: () => undefined,
+        }),
+      }),
     ];
     entry = { dir, routes };
     this.workspaces.set(key, entry);
@@ -172,9 +187,10 @@ export class FakeDaemon {
   }
 
   private handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const routed = /^\/pods\/([^/]+)(\/v1\/(?:files|media|screenshot|video)(?:[/?].*)?)$/.exec(
-      req.url ?? '',
-    );
+    const routed =
+      /^\/pods\/([^/]+)(\/v1\/(?:files|media|screenshot|video|compose-overrides)(?:[/?].*)?)$/.exec(
+        req.url ?? '',
+      );
     if (routed) {
       const [, key, rest] = routed as unknown as [string, string, string];
       const expected = this.tokenFor(key);

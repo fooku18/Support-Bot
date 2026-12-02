@@ -6,6 +6,7 @@ import { Checkouts } from './checkouts.js';
 import { commandEnv, type CommandEnvironment } from './child-env.js';
 import { DigestCache } from './digest-cache.js';
 import { WorkspaceFiles } from './file-api.js';
+import { ComposeOverrides } from './compose-overrides.js';
 import { Media } from './media.js';
 import { writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
@@ -189,6 +190,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ffprobe: options.ffprobe,
       log,
     }),
+    composeOverrides: new ComposeOverrides({ dir: layout.composeOverrides, log }),
     docker,
     keepAliveIntervalMs: options.keepAliveIntervalMs,
     log,

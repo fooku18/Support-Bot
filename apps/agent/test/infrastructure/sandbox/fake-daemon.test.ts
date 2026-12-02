@@ -58,6 +58,28 @@ describe('the fake daemon, protocol 2', () => {
     ]);
   });
 
+  it("stores a Compose override in the pod's daemon directory, outside the checkouts", async () => {
+    const fake = await started();
+    fake.addCheckout('pod-a', 'demo');
+    const client = new DaemonClient(fake.url('pod-a'), 'token-a');
+    const stored = await client.storeComposeOverride('demo-0123abcd', 'services: {}\n');
+    expect(stored).toBe(
+      path.join(fake.workspaceDir('pod-a'), '.sandbox', 'compose-overrides', 'demo-0123abcd.yml'),
+    );
+    expect(fs.readFileSync(stored, 'utf8')).toBe('services: {}\n');
+    const refused = await client
+      .storeComposeOverride('Demo', 'services: {}\n')
+      .catch((error: DaemonError) => error);
+    expect(refused).toMatchObject({ status: 400, code: 'invalid-override-id', kind: 'refusal' });
+    // The client refuses an override above the bound before anything is sent.
+    const before = fake.requests.length;
+    const big = await client
+      .storeComposeOverride('demo', 'x'.repeat(1024 ** 2 + 1))
+      .catch((error: DaemonError) => error);
+    expect(big).toMatchObject({ kind: 'client', code: 'too-large' });
+    expect(fake.requests).toHaveLength(before);
+  });
+
   it('refuses a wrong token and an unknown pod', async () => {
     const fake = await started();
     const wrong = new DaemonClient(fake.url('pod-a'), 'other');

@@ -6,8 +6,9 @@ import { ownPath, type RunAs } from './identity.js';
 /**
  * The claim at `/workspace`. Checkouts are `/workspace/<slug>`; everything
  * else at the top level is reserved. `.sandbox` belongs to the daemon (state,
- * logs, staging) and holds nothing a command needs; `.home`, `.tmp` and
- * `.git-deps` belong to the command account.
+ * logs, staging, the generated Compose overrides, which commands read but
+ * can't change); `.home`, `.tmp` and `.git-deps` belong to the command
+ * account.
  */
 export interface Layout {
   root: string;
@@ -25,6 +26,8 @@ export interface Layout {
   dockerResetRecord: string;
   /** `DOCKER_CONFIG` of the daemon's own Docker CLI calls. */
   dockerCliConfig: string;
+  /** The generated Compose overrides (`PUT /v1/compose-overrides/<id>`); the daemon's, 0755. */
+  composeOverrides: string;
   home: string;
   dockerConfig: string;
   tmp: string;
@@ -67,6 +70,7 @@ export function workspaceLayout(root: string): Layout {
     storeSuspect: path.join(state, 'store-suspect'),
     dockerResetRecord: path.join(state, 'docker-reset.json'),
     dockerCliConfig: path.join(state, 'docker-cli'),
+    composeOverrides: path.join(state, 'compose-overrides'),
     home,
     dockerConfig: path.join(home, '.docker'),
     tmp: path.join(root, '.tmp'),
@@ -125,6 +129,9 @@ export function prepareWorkspace(layout: Layout, runAs: RunAs): PreviousStop {
   realDirectory(layout.staging, null, { empty: true });
   realDirectory(layout.checkoutState, null);
   realDirectory(layout.dockerCliConfig, null);
+  // Kept across starts, like `.media`: a stack the model started by hand may still name one.
+  realDirectory(layout.composeOverrides, null);
+  fs.chmodSync(layout.composeOverrides, 0o755);
   let previous: PreviousStop = isNew ? 'new' : 'unclean';
   if (fs.existsSync(layout.cleanStop)) {
     previous = 'clean';

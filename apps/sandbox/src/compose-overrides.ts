@@ -1,0 +1,137 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { RequestError } from './errors.js';
+import { realDirectory } from './layout.js';
+import type { Logger } from './log.js';
+import {
+  SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN,
+  SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
+  SANDBOX_COMPOSE_OVERRIDES_KEPT,
+  type ComposeOverrideResult,
+} from './protocol.js';
+
+const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
+const ID_RE = new RegExp(`^${SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN}$`);
+const STORED_RE = new RegExp(`^${SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN}\\.yml$`);
+
+/** `PUT /v1/compose-overrides/<id>`'s id, or 400. */
+export function validateOverrideId(raw: string): string {
+  if (!ID_RE.test(raw)) {
+    throw new RequestError(
+      400,
+      'invalid-override-id',
+      `an override id matches ${SANDBOX_COMPOSE_OVERRIDE_ID_PATTERN}`,
+    );
+  }
+  return raw;
+}
+
+/**
+ * The generated Compose overrides (README "Compose overrides"):
+ * `/workspace/.sandbox/compose-overrides/<id>.yml`, outside every checkout,
+ * so nothing a command does in a checkout can take the override's place or
+ * lose its bytes to it. The directory belongs to the daemon (root, 0755 in
+ * the image) and each file is 0644: `docker compose`, run as the command
+ * account, reads them, and no command can add, replace or link anything
+ * there. A store writes a new temporary file and renames it over `<id>.yml`
+ * (a link at that name is replaced, never followed), all by names relative
+ * to the directory opened with `O_NOFOLLOW`. It keeps the
+ * `SANDBOX_COMPOSE_OVERRIDES_KEPT` written last and removes anything else.
+ */
+export class ComposeOverrides {
+  constructor(private readonly deps: { dir: string; log: Logger }) {}
+
+  /** Stores `content` as `<id>.yml`; answers the path to pass with `-f`. */
+  store(id: string, content: Buffer): ComposeOverrideResult {
+    validateOverrideId(id);
+    if (content.length > SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES) {
+      throw new RequestError(
+        413,
+        'too-large',
+        `an override may have at most ${SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES} bytes`,
+      );
+    }
+    const name = `${id}.yml`;
+    const dir = this.openDirectory();
+    const at = (entry: string) => `/proc/self/fd/${dir}/${entry}`;
+    try {
+      const temp = `.writing-${randomBytes(8).toString('hex')}`;
+      try {
+        const fd = fs.openSync(at(temp), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644);
+        try {
+          fs.writeFileSync(fd, content);
+          fs.fchmodSync(fd, 0o644);
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        try {
+          fs.renameSync(at(temp), at(name));
+        } catch (err) {
+          // Only a directory at the name stops a rename: it goes, then the rename again.
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code !== 'EISDIR' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err;
+          fs.rmSync(at(name), { recursive: true, force: true });
+          fs.renameSync(at(temp), at(name));
+        }
+      } finally {
+        fs.rmSync(at(temp), { force: true });
+      }
+      fs.fsyncSync(dir);
+      this.prune(dir, name);
+    } finally {
+      fs.closeSync(dir);
+    }
+    this.deps.log('compose-override-stored', { id, bytes: content.length });
+    return { path: path.join(this.deps.dir, name) };
+  }
+
+  /**
+   * The directory, opened without following a link; a link or file in its
+   * place is replaced by a directory (as at the start), and its mode is
+   * 0755 again.
+   */
+  private openDirectory(): number {
+    const open = () => fs.openSync(this.deps.dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    let fd: number;
+    try {
+      fd = open();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') throw err;
+      realDirectory(this.deps.dir, null);
+      fd = open();
+    }
+    fs.fchmodSync(fd, 0o755);
+    return fd;
+  }
+
+  /**
+   * Removes everything but stored overrides (a temporary file a crash
+   * left), and the stored ones beyond the newest
+   * `SANDBOX_COMPOSE_OVERRIDES_KEPT`; `keep` always stays.
+   */
+  private prune(dir: number, keep: string): void {
+    const at = (entry: string) => `/proc/self/fd/${dir}/${entry}`;
+    const stored: { name: string; mtimeMs: number }[] = [];
+    let removed = 0;
+    for (const entry of fs.readdirSync(`/proc/self/fd/${dir}`)) {
+      if (entry === keep) continue;
+      const stat = fs.lstatSync(at(entry), { throwIfNoEntry: false });
+      if (stat === undefined) continue;
+      if (STORED_RE.test(entry) && stat.isFile()) {
+        stored.push({ name: entry, mtimeMs: stat.mtimeMs });
+        continue;
+      }
+      fs.rmSync(at(entry), { recursive: true, force: true });
+      removed += 1;
+    }
+    stored.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const { name } of stored.slice(SANDBOX_COMPOSE_OVERRIDES_KEPT - 1)) {
+      fs.rmSync(at(name), { force: true });
+      removed += 1;
+    }
+    if (removed > 0) this.deps.log('compose-overrides-pruned', { removed });
+  }
+}
