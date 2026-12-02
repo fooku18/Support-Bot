@@ -11,6 +11,7 @@ import type { ChannelToolDto } from '../../contracts/dto.js';
 import { MAX_CHANNEL_PROMPT_CHARS, MODEL_KEY_PATTERN } from '../../contracts/protocol.js';
 import { isModelEffort } from '../../contracts/model-catalog.js';
 import {
+  CHANNEL_NAME,
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
   MAX_LABEL_CHARS,
@@ -181,9 +182,16 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     if (typeof autoReplies !== 'boolean') fail(`${where}.autoReplies must be a boolean`);
     const newThreads = entry.newThreads ?? false;
     if (typeof newThreads !== 'boolean') fail(`${where}.newThreads must be a boolean`);
+    const channelName = entry.channelName ?? null;
+    if (
+      channelName !== null &&
+      (typeof channelName !== 'string' || !CHANNEL_NAME.test(channelName))
+    )
+      fail(`${where}.channelName must be null or a Slack channel name`);
     return {
       teamId: entry.teamId,
       channelId: entry.channelId,
+      channelName,
       modelKey,
       effort,
       systemPrompt,

@@ -25,7 +25,7 @@ import {
 } from '../domain/files/native-inputs.js';
 import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/thread-inputs.js';
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
-import { withThreadContext } from '../integrations/slack/message-client.js';
+import { withRequestContext, withThreadContext } from '../integrations/slack/message-client.js';
 import {
   nativeInputMessage,
   nativeInputParts,
@@ -353,8 +353,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         'prompt' in input
           ? await threadContext(r, conversation, input.prompt, signal.signal)
           : { seen: false, request: '' };
-      const request = thread.request;
-      if ('prompt' in input && request !== input.prompt) await guard();
+      if ('prompt' in input && thread.request !== input.prompt) await guard();
+      const request =
+        'prompt' in input
+          ? withRequestContext(thread.request, current.channel.name, new Date())
+          : '';
       let prompt: Parameters<typeof runtime.agent.stream>[0] = request;
       const requester = inputIdentity(r.accepted);
       const own = r.accepted.files ?? [];
