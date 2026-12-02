@@ -18,7 +18,7 @@ function document() {
         ],
       },
     ],
-    channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
+    channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true, name: 'team-support' }],
     modelAssignments: [{ teamId: 'TTEAM', channelId: 'CCHAN', modelKey: 'small' }],
     effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
     promptAssignments: [
@@ -63,6 +63,7 @@ it('retains every compiled admin section, source identity and exact channel choi
     { teamId: 'TTEAM', botId: 'BALERT', userId: 'UALERT', channelIds: ['CCHAN'] },
   ]);
   expect(parsed.document.toolAssignments[0]).toMatchObject({
+    channelName: 'team-support',
     modelKey: 'small',
     effort: 'high',
     systemPrompt: 'Exact channel instructions',
@@ -104,6 +105,9 @@ it('refuses malformed or omitted sections even when their document hash is recom
     },
     (v) => {
       v.toolAssignments[0]!.effort = 'huge';
+    },
+    (v) => {
+      v.toolAssignments[0]!.channelName = '#Team Support';
     },
     (v) => {
       v.authorizationPolicy.defaults = { decision: 'allow' };
