@@ -572,52 +572,57 @@ export function toolsPage(
         </div>
       </div>
       <div class="row-side">${toolLamp(instance, statuses.get(instance.id))}</div>
-      <div class="row-actions">
-        ${postButton(
-          `${base}/${instance.id}/status`,
-          instance.status === 'enabled' ? 'Disable' : 'Enable',
-          context.csrf,
-          { status: instance.status === 'enabled' ? 'disabled' : 'enabled' },
-          instance.status === 'enabled' ? 'quiet' : 'primary',
-          instance.status === 'enabled'
-            ? { icon: 'disable', iconOnly: true, tone: 'stop' }
-            : { icon: 'enable', iconOnly: true, tone: 'go' },
-        )}
-        <a href="#edit-${instance.id}" ${iconAttrs('Edit')}>${icon('edit')}</a>
-        <div
-          class="modal"
-          id="edit-${instance.id}"
-          role="dialog"
-          aria-label="Edit ${instance.label}"
-        >
-          <a class="modal-bg" href="#" aria-label="Close" tabindex="-1"></a>
-          <form class="stack modal-card" method="post" action="${base}/${instance.id}">
-            <div class="modal-head">
-              <h2>${icon('edit')}Edit ${instance.label}</h2>
-              <a href="#" ${iconAttrs('Close')}>${icon('close')}</a>
-            </div>
-            ${csrfField(context.csrf)}
-            <label class="field"
-              >Label <input name="label" value="${instance.label}" required
-            /></label>
-            ${settingsFields(instance.kind, instance)} ${credentialFields(instance.kind, instance)}
-            <div class="actions">
-              <button type="submit">${icon('save')}Save</button>
-              <a class="button ghost" href="#">Cancel</a>
-            </div>
-          </form>
-        </div>
-        ${
-          users.length > 0
-            ? html`<span class="sub">Unassign to delete</span>`
-            : confirmButton(
-                `${base}/${instance.id}/delete`,
-                'Delete',
-                'Deletes the instance and its stored credential.',
+      ${
+        context.visitor
+          ? ''
+          : html`<div class="row-actions">
+              ${postButton(
+                `${base}/${instance.id}/status`,
+                instance.status === 'enabled' ? 'Disable' : 'Enable',
                 context.csrf,
-              )
-        }
-      </div>
+                { status: instance.status === 'enabled' ? 'disabled' : 'enabled' },
+                instance.status === 'enabled' ? 'quiet' : 'primary',
+                instance.status === 'enabled'
+                  ? { icon: 'disable', iconOnly: true, tone: 'stop' }
+                  : { icon: 'enable', iconOnly: true, tone: 'go' },
+              )}
+              <a href="#edit-${instance.id}" ${iconAttrs('Edit')}>${icon('edit')}</a>
+              <div
+                class="modal"
+                id="edit-${instance.id}"
+                role="dialog"
+                aria-label="Edit ${instance.label}"
+              >
+                <a class="modal-bg" href="#" aria-label="Close" tabindex="-1"></a>
+                <form class="stack modal-card" method="post" action="${base}/${instance.id}">
+                  <div class="modal-head">
+                    <h2>${icon('edit')}Edit ${instance.label}</h2>
+                    <a href="#" ${iconAttrs('Close')}>${icon('close')}</a>
+                  </div>
+                  ${csrfField(context.csrf)}
+                  <label class="field"
+                    >Label <input name="label" value="${instance.label}" required
+                  /></label>
+                  ${settingsFields(instance.kind, instance)}
+                  ${credentialFields(instance.kind, instance)}
+                  <div class="actions">
+                    <button type="submit">${icon('save')}Save</button>
+                    <a class="button ghost" href="#">Cancel</a>
+                  </div>
+                </form>
+              </div>
+              ${
+                users.length > 0
+                  ? html`<span class="sub">Unassign to delete</span>`
+                  : confirmButton(
+                      `${base}/${instance.id}/delete`,
+                      'Delete',
+                      'Deletes the instance and its stored credential.',
+                      context.csrf,
+                    )
+              }
+            </div>`
+      }
     </div>`;
   });
   const createForms = TOOL_KINDS.map(
@@ -645,8 +650,12 @@ export function toolsPage(
       <div class="list">
         ${rows.length > 0 ? rows : html`<p class="empty">No tool instance yet. Add one below.</p>`}
       </div>
-      <div class="section-h"><h2>${icon('plus')}Add a tool instance</h2></div>
-      <div class="adders">${createForms}</div>
+      ${
+        context.visitor
+          ? html`<p><a href="/login">Sign in</a> to manage tool connections.</p>`
+          : html`<div class="section-h"><h2>${icon('plus')}Add a tool instance</h2></div>
+              <div class="adders">${createForms}</div>`
+      }
       <div class="split even">
         <div>${modelPanel(context, `${base}/model`, model, 'workspace')}</div>
         <div>${promptPanel(context, `${base}/prompt`, prompt, 'workspace')}</div>

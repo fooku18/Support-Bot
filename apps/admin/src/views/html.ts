@@ -594,6 +594,7 @@ const ADMINISTRATION: Array<[Section, string, string]> = [
 
 export interface PageContext {
   adminName: string | null;
+  visitor?: boolean;
   csrf: string | null;
   studioUrl?: string | null;
   notice?: { kind: 'ok' | 'err'; text: string } | undefined;
@@ -649,6 +650,10 @@ function current(on: boolean): Raw {
 }
 
 function signOut(context: PageContext, className: string, label: Raw): Raw {
+  if (context.visitor)
+    return html`<a href="/login" class="${className}" aria-label="Sign in" title="Sign in"
+      >Sign in</a
+    >`;
   return html`<form class="inline" method="post" action="/logout">
     ${csrfField(context.csrf)}<button
       type="submit"

@@ -9,6 +9,7 @@ import { parseModelKeys, type ModelKeys } from './models.js';
 export interface AdminConfig {
   /** Public base URL behind the reverse proxy, e.g. https://support-agent-test-admin.example. */
   publicUrl: string;
+  uiLoginRequired: boolean;
   /** Bearer credential for /internal/* (the agent and the adapter). */
   internalToken: string;
   /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
@@ -69,6 +70,9 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     return raw;
   };
   const publicUrl = value('ADMIN_PUBLIC_URL').replace(/\/+$/, '');
+  const uiLogin = getValue('ADMIN_UI_LOGIN_REQUIRED')?.trim() ?? 'true';
+  if (uiLogin !== 'true' && uiLogin !== 'false')
+    problems.push('- ADMIN_UI_LOGIN_REQUIRED: must be true or false');
   if (publicUrl.length > 0) {
     try {
       const parsed = new URL(publicUrl);
@@ -202,6 +206,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   }
   return {
     publicUrl,
+    uiLoginRequired: uiLogin !== 'false',
     internalToken,
     secretToken,
     codingSecretToken,

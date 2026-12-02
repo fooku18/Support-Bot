@@ -44,6 +44,7 @@ describe('live notice versions of signed-in pages', () => {
   beforeEach(async () => {
     const config: AdminConfig = {
       publicUrl: 'https://admin.example.test',
+      uiLoginRequired: true,
       internalToken: 'internal-token-internal-token-internal-token',
       secretToken: null,
       codingSecretToken: null,

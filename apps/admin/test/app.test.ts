@@ -103,11 +103,13 @@ describe('admin app', () => {
   let server: http.Server;
   let apiToken: string;
   let config: AdminConfig;
+  let app: ReturnType<typeof createApp>;
 
   beforeEach(async () => {
     slack = await fakeSlack();
     config = {
       publicUrl: 'https://admin.example.test',
+      uiLoginRequired: true,
       internalToken: INTERNAL,
       secretToken: null,
       codingSecretToken: null,
@@ -127,14 +129,13 @@ describe('admin app', () => {
     store = await AdminStore.open({ path: ':memory:' }, config.storeKey);
     apiToken = newApiToken();
     await store.createApiToken('test', 'harness', tokenHash(apiToken));
-    const started = await listen(
-      createApp({
-        config,
-        store,
-        slack: new SlackApi({ apiUrl: slack.url }),
-        log: () => undefined,
-      }),
-    );
+    app = createApp({
+      config,
+      store,
+      slack: new SlackApi({ apiUrl: slack.url }),
+      log: () => undefined,
+    });
+    const started = await listen(app);
     base = started.url;
     server = started.server;
   });
@@ -217,6 +218,42 @@ describe('admin app', () => {
     expect((await call('/login')).status).toBe(200);
     expect((await call('/workspaces')).headers.get('location')).toBe('/login');
     expect((await call('/api/installations')).status).toBe(401);
+  });
+
+  it('admits guests per deployment and browser without granting persistent credentials', async () => {
+    await pair();
+    config.uiLoginRequired = false;
+    const page = await call('/workspaces');
+    expect(page.status).toBe(200);
+    const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
+    const headers = { cookie };
+    expect(await app.resolveSession(cookie)).toMatchObject({ adminId: null });
+    expect(await app.resolveSession(cookie + 'x')).toBeNull();
+    expect((await fetch(`${base}/`, { headers })).status).toBe(403);
+    for (const path of ['/admins', '/tokens']) {
+      expect((await call(path, { headers })).headers.get('location')).toBe('/login');
+      expect((await call(path, { method: 'POST', headers, body: { csrf } })).status).toBe(401);
+    }
+    for (const path of ['/api/installations', '/api/costs'])
+      expect((await call(path, { headers })).status).toBe(401);
+    expect((await call('/costs.csv', { headers })).status).toBe(200);
+    expect(
+      (await call('/workspaces/T0TEAM1/tools', { method: 'POST', headers, body: { csrf } })).status,
+    ).toBe(401);
+    const path = '/workspaces/T0TEAM1/channels/C0CHAN1';
+    const other = (await call('/')).headers.get('set-cookie')!.split(';')[0]!;
+    const post = (cookie: string) =>
+      call(path, { method: 'POST', headers: { cookie }, body: { csrf, enabled: 'false' } });
+    expect((await post(other)).status).toBe(403);
+    expect((await post(cookie)).status).toBe(303);
+    expect(await store.listAudit(10)).toContainEqual(
+      expect.objectContaining({ actor: 'ui:anonymous' }),
+    );
+    config.uiLoginRequired = true;
+    expect((await call('/', { headers })).headers.get('location')).toBe('/login');
+    expect((await post(cookie)).status).toBe(401);
+    expect(await app.resolveSession(cookie)).toBeNull();
   });
 
   it('serves a paired workspace and hands its token to the adapter', async () => {
@@ -1396,6 +1433,7 @@ describe('admin app', () => {
         createApp({
           config: {
             publicUrl: 'https://admin.example.test',
+            uiLoginRequired: true,
             internalToken: INTERNAL,
             secretToken: null,
             codingSecretToken: null,

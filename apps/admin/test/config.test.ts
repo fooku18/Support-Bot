@@ -12,6 +12,15 @@ const settings: Record<string, string> = {
 };
 
 describe('settings database configuration', () => {
+  it('requires login unless explicitly disabled', () => {
+    const load = (value?: string) =>
+      loadConfig((name) => (name === 'ADMIN_UI_LOGIN_REQUIRED' ? value : settings[name]))
+        .uiLoginRequired;
+    expect(load()).toBe(true);
+    expect(load('true')).toBe(true);
+    expect(load('false')).toBe(false);
+    expect(() => load('off')).toThrow(/ADMIN_UI_LOGIN_REQUIRED/);
+  });
   it('selects PostgreSQL explicitly or keeps the existing SQLite path', () => {
     const connectionString = 'postgresql://settings@db.example.test/settings';
     const load = (overrides: Record<string, string>) => {
