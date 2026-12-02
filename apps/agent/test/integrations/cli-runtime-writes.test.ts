@@ -1,7 +1,8 @@
 /**
  * The CLI runtime's gate on the three GitLab writes: its own
  * `CODING_PUBLISH` must be `on`, checked before any upstream call. Reads work
- * either way.
+ * either way. An update of the agent's section reads the merge request whole
+ * and unredacted first and sends a person's text back unchanged.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -12,12 +13,14 @@ import {
 } from '../../../tool-runtime/src/main.js';
 import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
 import type { GitlabFetch } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { BOT_END, BOT_START } from '../../src/integrations/gitlab/mr-bot-section.js';
 
 const TEAM = 'T0TEAM1';
 const INSTANCE = 'ti_0000000000000001';
 const HOST = 'gitlab.example.invalid';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 const UPLOAD_URL = '/uploads/66dbcd21ec5d24ed6ea225176098d52b/screenshot.png';
+const SECTION = `${BOT_START}\nNew section.\n${BOT_END}`;
 
 interface Seen {
   method: string;
@@ -26,8 +29,14 @@ interface Seen {
   body: RequestInit['body'];
 }
 
-/** A ready GitLab instance behind a fake GitLab that records every request. */
-function runtime(codingPublish?: boolean) {
+/**
+ * A ready GitLab instance behind a fake GitLab that records every request.
+ * `mr` answers the read of merge request !3.
+ */
+function runtime(
+  codingPublish?: boolean,
+  mr: () => Response = () => Response.json({ iid: 3, description: null }),
+) {
   const seen: Seen[] = [];
   const fetchImpl: GitlabFetch = async (url, init) => {
     seen.push({
@@ -47,6 +56,7 @@ function runtime(codingPublish?: boolean) {
       );
     if (init.method === 'POST' || init.method === 'PUT')
       return Response.json({ iid: 3, title: 'T', state: 'opened' }, { status: 201 });
+    if (url.pathname.endsWith('/merge_requests/3')) return mr();
     return Response.json({ id: 4242, path_with_namespace: 'group/app' });
   };
   const registry = new CliInstanceRegistry({
@@ -97,7 +107,11 @@ const writes = [
     title: 'T',
     description: 'D',
   }),
-  call('update_merge_request', { project: 'group/app', merge_request_iid: 3, description: 'D2' }),
+  call('update_merge_request', {
+    project: 'group/app',
+    merge_request_iid: 3,
+    bot_section: SECTION,
+  }),
   call('upload_project_file', {
     project: 'group/app',
     file_name: 'screenshot.png',
@@ -156,12 +170,13 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
     expect(JSON.parse(results[2]!.output)).toMatchObject({ url: UPLOAD_URL });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
       'POST /api/v4/projects/group%2Fapp/merge_requests',
+      'GET /api/v4/projects/group%2Fapp/merge_requests/3',
       'PUT /api/v4/projects/group%2Fapp/merge_requests/3',
       'POST /api/v4/projects/group%2Fapp/uploads',
     ]);
     for (const s of seen) expect(s.headers['private-token']).toBe('runtime-held-secret');
-    expect(JSON.parse(seen[1]!.body as string)).toEqual({ description: 'D2' });
-    const file = (seen[2]!.body as FormData).get('file') as File;
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({ description: SECTION });
+    const file = (seen[3]!.body as FormData).get('file') as File;
     expect([file.name, file.type, file.size]).toEqual(['screenshot.png', 'image/png', PNG.length]);
     expect(await handleGitlab(read)).toMatchObject({ status: 'completed' });
   });
@@ -196,5 +211,54 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
       expect(result.refused).toMatch(pattern);
     }
     expect(seen).toEqual([]);
+  });
+});
+
+describe("an update of the agent's section", () => {
+  const update = writes[1]!;
+
+  it("sends a person's text back whole and unredacted, with only the section replaced", async () => {
+    // Text the runtime's redaction would rewrite, and more than a normalized read keeps.
+    const before = `Basic setup and Bearer tokens, by a reviewer.\n${'r'.repeat(20_000)}\n\n`;
+    const after = `\n\nglpat-reviewer-pasted-0123456789 stays as the reviewer wrote it.`;
+    const seen = runtime(true, () =>
+      Response.json({ iid: 3, description: `${before}${BOT_START}\nold\n${BOT_END}${after}` }),
+    );
+    expect(await handleGitlab(update)).toMatchObject({ status: 'completed', httpStatus: 201 });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'PUT']);
+    expect(JSON.parse(seen[1]!.body as string)).toEqual({
+      description: `${before}${SECTION}${after}`,
+    });
+  });
+
+  it.each<[string, () => Response]>([
+    ['a failed read', () => Response.json({ message: '500' }, { status: 500 })],
+    ['a missing merge request', () => Response.json({ message: '404' }, { status: 404 })],
+    ['an answer that is not JSON', () => new Response('<html>', { status: 200 })],
+    ['another merge request', () => Response.json({ iid: 4, description: 'x' })],
+    ['no description field', () => Response.json({ iid: 3 })],
+    [
+      'an answer over the bound',
+      () => Response.json({ iid: 3, description: 'x'.repeat(9_000_000) }),
+    ],
+  ])('is not sent after %s', async (_label, mr) => {
+    const seen = runtime(true, mr);
+    expect(await handleGitlab(update)).toMatchObject({
+      status: 'not_run',
+      refused: 'merge request update not sent: its description could not be read whole',
+    });
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('sends a title alone without a read', async () => {
+    const seen = runtime(true);
+    const title = call('update_merge_request', {
+      project: 'group/app',
+      merge_request_iid: 3,
+      title: 'T2',
+    });
+    expect(await handleGitlab(title)).toMatchObject({ status: 'completed' });
+    expect(seen.map((s) => s.method)).toEqual(['PUT']);
+    expect(JSON.parse(seen[0]!.body as string)).toEqual({ title: 'T2' });
   });
 });

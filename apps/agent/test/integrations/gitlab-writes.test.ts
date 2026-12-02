@@ -26,6 +26,7 @@ import {
   sendGitlabRequest,
   type GitlabFetch,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { BOT_END, BOT_START } from '../../src/integrations/gitlab/mr-bot-section.js';
 import { createServiceToolDefinitions } from '../../src/integrations/tools/service-catalog.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
@@ -63,6 +64,7 @@ const mp4 = (brand = 'isom') =>
   ]);
 const MP4 = mp4();
 const b64 = (bytes: Buffer) => bytes.toString('base64');
+const SECTION = `${BOT_START}\nNew section.\n${BOT_END}`;
 const upload = (fields: Record<string, unknown> = {}) =>
   validateGitlabOperation('upload_project_file', {
     project: 'group/app',
@@ -162,22 +164,22 @@ describe('update_merge_request', () => {
       ...fields,
     });
 
-  it('changes the title, the description or both', () => {
+  it("changes the title, the agent's section of the description or both", () => {
     expect(update({ title: 'T' })).toEqual({
       kind: 'update_merge_request',
       project: 'group/app',
       merge_request_iid: 7,
       title: 'T',
     });
-    expect(update({ description: 'D' })).toEqual({
+    expect(update({ bot_section: SECTION })).toEqual({
       kind: 'update_merge_request',
       project: 'group/app',
       merge_request_iid: 7,
-      description: 'D',
+      bot_section: SECTION,
     });
-    expect(update({ title: 'T', description: 'D' })).toMatchObject({
+    expect(update({ title: 'T', bot_section: SECTION })).toMatchObject({
       title: 'T',
-      description: 'D',
+      bot_section: SECTION,
     });
   });
 
@@ -191,7 +193,13 @@ describe('update_merge_request', () => {
     [{ title: 'T', target_branch: 'main' }, /unknown argument "target_branch"/],
     [{ title: 'T', labels: ['x'] }, /unknown argument "labels"/],
     [{ title: 'T', reviewer_ids: [1] }, /unknown argument "reviewer_ids"/],
-    [{ description: '' }, /description must be a non-empty string/],
+    // The whole description is never sent: only the agent's section.
+    [{ description: 'D' }, /unknown argument "description"/],
+    [{ bot_section: '' }, /bot_section must be a non-empty string/],
+    [{ bot_section: 'D' }, /one marked section/],
+    [{ bot_section: `${SECTION}\nafter` }, /one marked section/],
+    [{ bot_section: `${BOT_START}\n${SECTION}` }, /one marked section/],
+    [{ bot_section: `${BOT_START}\n${BOT_END}\n${BOT_END}` }, /one marked section/],
   ])('refuses %j', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
   });
@@ -330,18 +338,41 @@ describe('REST requests of the writes', () => {
       },
       responseKind: 'json',
     });
-    const update = buildGitlabRequest(
-      validateGitlabOperation('update_merge_request', {
-        project: 'group/app',
-        merge_request_iid: 9,
-        description: 'D',
-      }),
-    );
-    expect(update).toMatchObject({
+    const sectionUpdate = validateGitlabOperation('update_merge_request', {
+      project: 'group/app',
+      merge_request_iid: 9,
+      bot_section: SECTION,
+    });
+    // The section replaces the agent's part of the description read; the rest stays.
+    const current = `Basic setup by a reviewer.\n\n${BOT_START}\nold\n${BOT_END}\n\nMore notes.`;
+    expect(buildGitlabRequest(sectionUpdate, current)).toMatchObject({
       method: 'PUT',
       endpoint: 'projects/group%2Fapp/merge_requests/9',
-      body: { kind: 'json', value: { description: 'D' } },
+      body: {
+        kind: 'json',
+        value: { description: `Basic setup by a reviewer.\n\n${SECTION}\n\nMore notes.` },
+      },
     });
+    // No section yet: it is appended; an empty description becomes the section.
+    expect(buildGitlabRequest(sectionUpdate, 'Notes.').body).toEqual({
+      kind: 'json',
+      value: { description: `Notes.\n\n${SECTION}` },
+    });
+    expect(buildGitlabRequest(sectionUpdate, '').body).toEqual({
+      kind: 'json',
+      value: { description: SECTION },
+    });
+    // Without the description read, nothing is built.
+    expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/current description was not read/);
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('update_merge_request', {
+          project: 'group/app',
+          merge_request_iid: 9,
+          title: 'T',
+        }),
+      ).body,
+    ).toEqual({ kind: 'json', value: { title: 'T' } });
     const file = buildGitlabRequest(upload({ project: 4242 }));
     expect(file).toMatchObject({
       method: 'POST',

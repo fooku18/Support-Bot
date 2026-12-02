@@ -25,8 +25,11 @@
  *   written, and their Markdown goes into the bot section.
  * - The model's description lives in the bot section, so follow-ups update
  *   it, and a follow-up updates the title while it is still the agent's.
- *   GitLab's reads cap a description at 12,000 characters, so an update of
- *   one GitLab answered cut refuses instead of dropping a person's text.
+ *   The update sends only the section: the tool runtime puts it into the
+ *   description it reads whole and unredacted, so a person's text around it
+ *   is never cut or rewritten.
+ * - Once GitLab acknowledged a merge request write, an answer that doesn't
+ *   match or a final branch check that fails is uncertain, never replayed.
  * - No completed-publication shortcut and no per-checkout publication
  *   record: an unchanged tree reuses the task branch's head (no push), and
  *   the intent journal is the workspace's publication record.
@@ -44,6 +47,7 @@ import {
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import { BOT_END, BOT_START } from '../../integrations/gitlab/mr-bot-section.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { buildCandidateManifestAsync } from './candidate-manifest.js';
 import { candidateScopeForProject, captureCandidate, dropCandidates } from './candidate-store.js';
@@ -77,8 +81,6 @@ export const MAX_PUBLISH_MEDIA = 4;
 export const MAX_PUBLISH_DESCRIPTION = 8000;
 /** Longest model title (the MR title adds the `support-agent: ` prefix). */
 export const MAX_PUBLISH_TITLE = 240;
-/** GitLab's reads answer a description up to this many characters (`MAX_TEXT_FIELD`). */
-const READABLE_DESCRIPTION = 12_000;
 
 /** One media file fetched from the sandbox for the task MR. */
 export interface MediaFile {
@@ -133,12 +135,7 @@ interface MrData {
   state: string;
   title: string;
   description: string;
-  /** GitLab's read cut the description: an update would drop the rest. */
-  truncated: boolean;
 }
-
-const BOT_START = '<!-- support-agent:start -->';
-const BOT_END = '<!-- support-agent:end -->';
 
 function asMr(data: unknown): MrData {
   const record = (data ?? {}) as Record<string, unknown>;
@@ -163,7 +160,6 @@ function asMr(data: unknown): MrData {
     state: record.state,
     title: typeof record.title === 'string' ? record.title : '',
     description: typeof record.description === 'string' ? record.description : '',
-    truncated: record.description_truncated === true,
   };
 }
 
@@ -321,12 +317,21 @@ async function findTaskMr(
   return validateTaskMr(ours[0] as MrData, options, record, targetBranch, marker);
 }
 
-function replaceBotSection(description: string, botSection: string): string {
-  const start = description.indexOf(BOT_START);
-  const end = description.indexOf(BOT_END);
-  return start >= 0 && end > start
-    ? `${description.slice(0, start)}${botSection}${description.slice(end + BOT_END.length)}`
-    : `${description}\n\n${botSection}`;
+/**
+ * Reads the answer of a write GitLab acknowledged. The write changed GitLab,
+ * so an answer that can't be read or doesn't match is uncertain: never replayed.
+ */
+function acknowledged<T>(what: string, interpret: () => T): T {
+  try {
+    return interpret();
+  } catch (err) {
+    throw new PublisherError(
+      `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'unreadable answer'}`,
+      false,
+      null,
+      true,
+    );
+  }
 }
 
 /**
@@ -606,19 +611,13 @@ async function publishVerifiedTree(
     );
     let mr: MrData;
     if (checked !== null) {
-      if (checked.truncated)
-        throw new PublisherError(
-          `the task MR !${checked.iid}'s description is longer than ${READABLE_DESCRIPTION} characters, so it can't be updated without losing text; publication stopped (shorten it on GitLab, then publish again)`,
-          true,
-        );
-      const next = replaceBotSection(checked.description, botSection);
       const updated = requireOk(
         await write(
           options.gitlab,
           validateGitlabOperation('update_merge_request', {
             project: String(verified.projectId),
             merge_request_iid: checked.iid,
-            description: next,
+            bot_section: botSection,
             // A title a person changed stays theirs.
             ...(intent.mrTitle !== null && checked.title === intent.mrTitle ? { title } : {}),
           }),
@@ -626,7 +625,9 @@ async function publishVerifiedTree(
         ),
         'task MR update',
       );
-      mr = validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, checked.iid);
+      mr = acknowledged('task MR update', () =>
+        validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, checked.iid),
+      );
     } else {
       persist({ state: 'mr_outcome_uncertain' });
       const created = await write(
@@ -649,30 +650,42 @@ async function publishVerifiedTree(
           );
         mr = found;
       } else {
-        mr = validateTaskMr(
-          asMr(requireOk(created, 'task MR creation').data),
-          options,
-          verified,
-          targetBranch,
-          marker,
+        const ok = requireOk(created, 'task MR creation');
+        mr = acknowledged('task MR creation', () =>
+          validateTaskMr(asMr(ok.data), options, verified, targetBranch, marker),
         );
       }
     }
-    if (
-      (await lsRemoteHead(identity.transportUrl, verified.taskBranch, options.gitlabToken)) !==
-      commit
-    )
-      throw new PublisherError(
-        'remote task branch changed externally; explicit recovery required',
-        true,
-      );
+    // The task MR is known before the final check: a failure from here on
+    // leaves its identity in the intent (and an uncertain receipt).
     persist({
       mrIid: mr.iid,
       mrUrl: mr.web_url,
       mrTitle: checked === null || checked.title === intent.mrTitle ? title : intent.mrTitle,
-      state: 'completed',
-      lastError: null,
     });
+    let finalHead: string | null;
+    try {
+      finalHead = await lsRemoteHead(
+        identity.transportUrl,
+        verified.taskBranch,
+        options.gitlabToken,
+      );
+    } catch (err) {
+      throw new PublisherError(
+        `task branch check after the MR write outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,
+        false,
+        null,
+        true,
+      );
+    }
+    if (finalHead !== commit)
+      throw new PublisherError(
+        'remote task branch changed externally after the MR write; explicit recovery required',
+        false,
+        null,
+        true,
+      );
+    persist({ state: 'completed', lastError: null });
     options.log.info(
       `publication confirmed project=${verified.project} branch=${verified.taskBranch} commit=${commit.slice(0, 12)} mr=${mr.iid} media=${attached.length} tree=${digest.slice(0, 12)}`,
     );

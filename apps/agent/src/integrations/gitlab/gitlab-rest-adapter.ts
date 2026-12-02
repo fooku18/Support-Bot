@@ -24,6 +24,7 @@ import {
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
+import { replaceBotSection } from './mr-bot-section.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -119,8 +120,15 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  * Builds the fixed REST request for one validated operation. The project is
  * a URL-encoded path segment (`group%2Fname` or a numeric ID); every other
  * model value is URL-encoded or placed in the JSON body.
+ *
+ * An `update_merge_request` with a `bot_section` needs the merge request's
+ * current description, read whole and unredacted (`readMergeRequestDescription`):
+ * the section replaces the agent's part of it, and the rest is sent back as read.
  */
-export function buildGitlabRequest(validated: ValidatedGitlabArgs): GitlabRequest {
+export function buildGitlabRequest(
+  validated: ValidatedGitlabArgs,
+  currentDescription?: string,
+): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
     method: 'GET',
@@ -315,7 +323,9 @@ export function buildGitlabRequest(validated: ValidatedGitlabArgs): GitlabReques
         },
         `new merge_request ${validated.source_branch.slice(0, 80)} -> ${validated.target_branch.slice(0, 80)}${at}`,
       );
-    case 'update_merge_request':
+    case 'update_merge_request': {
+      if (validated.bot_section !== undefined && currentDescription === undefined)
+        throw new Error('update_merge_request: the current description was not read');
       return write(
         'PUT',
         `${base}/merge_requests/${validated.merge_request_iid}`,
@@ -323,11 +333,14 @@ export function buildGitlabRequest(validated: ValidatedGitlabArgs): GitlabReques
           kind: 'json',
           value: {
             ...(validated.title !== undefined ? { title: validated.title } : {}),
-            ...(validated.description !== undefined ? { description: validated.description } : {}),
+            ...(validated.bot_section !== undefined
+              ? { description: replaceBotSection(currentDescription!, validated.bot_section) }
+              : {}),
           },
         },
         `merge_request !${validated.merge_request_iid}${at}`,
       );
+    }
     case 'upload_project_file':
       return write(
         'POST',
@@ -368,6 +381,42 @@ export interface GitlabHttpResult {
   error?: string;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
+}
+
+/** Bound of the merge request read before an update: GitLab caps a description at 1,048,576 characters. */
+const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The merge request's current description before an update of the agent's
+ * section, read whole by the credential-owning runtime: never cut, never
+ * redacted. Null when the read failed, was cut or is unreadable; the update
+ * is then not sent.
+ */
+export async function readMergeRequestDescription(
+  validated: { project: string; merge_request_iid: number },
+  host: string,
+  token: string,
+  options: { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch },
+): Promise<string | null> {
+  const read = await sendGitlabRequest(
+    buildGitlabRequest({
+      kind: 'get_merge_request',
+      project: validated.project,
+      merge_request_iid: validated.merge_request_iid,
+    }),
+    host,
+    token,
+    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES },
+  );
+  if (read.status !== 'completed' || read.truncated) return null;
+  try {
+    const mr = JSON.parse(read.output) as { iid?: unknown; description?: unknown };
+    if (mr.iid !== validated.merge_request_iid) return null;
+    if (mr.description === null) return '';
+    return typeof mr.description === 'string' ? mr.description : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

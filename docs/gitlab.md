@@ -49,8 +49,17 @@ catalog above, so no answer, Code Mode script or exploration can reach them:
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create_merge_request` | `POST /projects/:id/merge_requests`                 | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
-| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | A new title, a new description or both. Nothing else: no state change, no labels, no people, no branch.                                                                                     |
+| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | A new title, the agent's section of the description, or both. Nothing else: no state change, no labels, no people, no branch.                                                               |
 | `upload_project_file`  | `POST /projects/:id/uploads` (one `file` form part) | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
+
+The agent never sends a whole description in an update, only its section
+(from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`). The
+tool runtime first reads the merge request itself, whole and unredacted, and
+sends that description back with only the section replaced (or the section
+appended when there is none). A person's text around it reaches GitLab
+unchanged, even text the runtime's redaction would rewrite in an answer, or
+text longer than a read answers. When the runtime can't read the whole
+description, it doesn't send the update.
 
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An

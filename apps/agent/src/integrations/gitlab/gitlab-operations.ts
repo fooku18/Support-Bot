@@ -19,12 +19,15 @@
  *
  * The model gets the reads only. Three writes serve the agent's trusted
  * publication path and are never model tools: `create_merge_request`,
- * `update_merge_request` (title and description only) and
+ * `update_merge_request` (the title, and the agent's section of the
+ * description, which the runtime replaces in the description it reads) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
  * Merging, closing, branch or tag deletion, notes, issues, pipelines, CI
  * variables and project settings are not part of this contract.
  */
+
+import { isBotSection } from './mr-bot-section.js';
 
 export const GITLAB_CONTRACT_VERSION = 7;
 
@@ -777,7 +780,8 @@ export type ValidatedGitlabArgs =
       project: string;
       merge_request_iid: number;
       title?: string;
-      description?: string;
+      /** The agent's section (`mr-bot-section.ts`); the runtime puts it into the current description. */
+      bot_section?: string;
     }
   | {
       kind: 'upload_project_file';
@@ -1217,18 +1221,22 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
     case 'update_merge_request': {
       assertNoUnknownKeys(
         input,
-        ['project', 'merge_request_iid', 'title', 'description'],
+        ['project', 'merge_request_iid', 'title', 'bot_section'],
         operation,
       );
       const title = parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, false);
-      const description = parseText(
-        input.description,
+      const section = parseText(
+        input.bot_section,
         operation,
-        'description',
+        'bot_section',
         MAX_DESCRIPTION_LENGTH,
         false,
       );
-      if (title === undefined && description === undefined) {
+      if (section !== undefined && !isBotSection(section))
+        throw new GitlabOperationError(
+          'update_merge_request: bot_section must be one marked section of the description',
+        );
+      if (title === undefined && section === undefined) {
         throw new GitlabOperationError('update_merge_request: nothing to update');
       }
       return {
@@ -1236,7 +1244,7 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         project: project(),
         merge_request_iid: requireIid(input, 'merge_request_iid', operation),
         ...(title !== undefined ? { title } : {}),
-        ...(description !== undefined ? { description } : {}),
+        ...(section !== undefined ? { bot_section: section } : {}),
       };
     }
     case 'upload_project_file': {

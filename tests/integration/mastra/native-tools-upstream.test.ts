@@ -10,6 +10,7 @@ import {
   createUpstreamHandler,
   GITLAB_BINARY_BYTES,
   GITLAB_MR_IID,
+  GITLAB_MR_REVIEWER_TEXT,
   GITLAB_TASK_BRANCH,
   GITLAB_UPLOAD_SECRET,
   misroutedCredentials,
@@ -158,14 +159,31 @@ describe('native tools suite harness', () => {
         Buffer.from(JSON.stringify({ source_branch: GITLAB_TASK_BRANCH, target_branch: 'dev' })),
       );
       expect(wrongTarget.status).toBe(422);
+      const current = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'GET',
+        token,
+        Buffer.alloc(0),
+      );
+      const description = (JSON.parse(current.body) as { description: string }).description;
+      expect(description.startsWith(`${GITLAB_MR_REVIEWER_TEXT}\n\n`)).toBe(true);
       const updated = await u.raw(
         'gitlab.example.com',
         `${mrs}/${GITLAB_MR_IID}`,
         'PUT',
         json,
-        Buffer.from(JSON.stringify({ description: 'D' })),
+        Buffer.from(JSON.stringify({ description: description.replace('old', 'new') })),
       );
       expect(JSON.parse(updated.body)).toMatchObject({ iid: GITLAB_MR_IID });
+      const rewritten = await u.raw(
+        'gitlab.example.com',
+        `${mrs}/${GITLAB_MR_IID}`,
+        'PUT',
+        json,
+        Buffer.from(JSON.stringify({ description: description.replace('setup', '[redacted]') })),
+      );
+      expect(rewritten.status).toBe(422);
       const closing = await u.raw(
         'gitlab.example.com',
         `${mrs}/${GITLAB_MR_IID}`,
@@ -214,7 +232,9 @@ describe('native tools suite harness', () => {
       expect(u.records.map((r) => `${r.method} ${r.path} ${r.status}`)).toEqual([
         `POST ${mrs} 201`,
         `POST ${mrs} 422`,
+        `GET ${mrs}/${GITLAB_MR_IID} 200`,
         `PUT ${mrs}/${GITLAB_MR_IID} 200`,
+        `PUT ${mrs}/${GITLAB_MR_IID} 422`,
         `PUT ${mrs}/${GITLAB_MR_IID} 400`,
         `POST ${uploads} 201`,
         `POST ${uploads} 400`,

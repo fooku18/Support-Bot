@@ -36,6 +36,7 @@ import {
   normalizeGitlabOutput,
   type GitlabNormalizedResult,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { replaceBotSection } from '../../src/integrations/gitlab/mr-bot-section.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
   createSandboxBinding,
@@ -109,6 +110,24 @@ function publishingGitlab(
       httpStatus,
       output: JSON.stringify({ message }),
     });
+  const created = (validated: ValidatedGitlabArgs): GitlabNormalizedResult => {
+    if (validated.kind !== 'create_merge_request') throw new Error('not a creation');
+    if (mrs.some((mr) => mr.source_branch === validated.source_branch && mr.state === 'opened'))
+      return failed(validated, 409, 'Another open merge request already exists');
+    const iid = mrs.length + 1;
+    const mr: FakeMr = {
+      iid,
+      project_id: 4242,
+      web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/${iid}`,
+      source_branch: validated.source_branch,
+      target_branch: validated.target_branch,
+      state: 'opened',
+      title: validated.title,
+      description: validated.description ?? '',
+    };
+    mrs.push(mr);
+    return ok(validated, { ...mr });
+  };
   const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
     calls.push(validated);
     const answer = answers.get(validated.kind);
@@ -129,27 +148,14 @@ function publishingGitlab(
         const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid);
         return mr ? ok(validated, { ...mr }) : failed(validated, 404, '404 Not found');
       }
-      case 'create_merge_request': {
-        if (mrs.some((mr) => mr.source_branch === validated.source_branch && mr.state === 'opened'))
-          return failed(validated, 409, 'Another open merge request already exists');
-        const iid = mrs.length + 1;
-        const mr: FakeMr = {
-          iid,
-          project_id: 4242,
-          web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/${iid}`,
-          source_branch: validated.source_branch,
-          target_branch: validated.target_branch,
-          state: 'opened',
-          title: validated.title,
-          description: validated.description ?? '',
-        };
-        mrs.push(mr);
-        return ok(validated, { ...mr });
-      }
+      case 'create_merge_request':
+        return created(validated);
       case 'update_merge_request': {
         const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
         if (validated.title !== undefined) mr.title = validated.title;
-        if (validated.description !== undefined) mr.description = validated.description;
+        // The tool runtime puts the section into the description it reads.
+        if (validated.bot_section !== undefined)
+          mr.description = replaceBotSection(mr.description, validated.bot_section);
         return ok(validated, { ...mr });
       }
       case 'upload_project_file': {
@@ -174,6 +180,8 @@ function publishingGitlab(
     calls,
     writes,
     answers,
+    /** GitLab's creation of an MR, for an answer that does more around it. */
+    created,
     uploadsInto(prefix: string) {
       uploadProject = prefix;
     },
@@ -467,6 +475,56 @@ describe('the publish tool', () => {
     // Only the thread's access check reads GitLab; nothing is resolved, pushed or written.
     expect(t.gl.calls.slice(calls).map((c) => c.kind)).toEqual(['get_project']);
     expect(t.gl.mrs).toHaveLength(0);
+  });
+
+  it('an MR update GitLab acknowledged with an unreadable answer is uncertain, and the next publish writes nothing', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    // GitLab applied the update but answered an empty object (HTTP 200).
+    t.gl.answers.set('update_merge_request', (validated) => ({
+      ok: true,
+      operation: validated.kind,
+      project: operationScopeLabel(validated),
+      data: {},
+      pagination: {},
+      truncated: false,
+      warnings: [],
+    }));
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /task MR update outcome uncertain: GitLab returned an unreadable merge request/,
+    );
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'uncertain']);
+    t.gl.answers.delete('update_merge_request');
+    await t.nextRun();
+    const writes = t.gl.writes().length;
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
+    expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('a failed branch check after an acknowledged MR write is uncertain; the intent keeps the task MR', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const remote = path.join(t.root, 'remotes', 'app.git');
+    // GitLab creates the MR; then the remote can't be read.
+    t.gl.answers.set('create_merge_request', (validated) => {
+      t.gl.answers.delete('create_merge_request');
+      fs.renameSync(remote, `${remote}.away`);
+      return t.gl.created(validated);
+    });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /task branch check after the MR write outcome uncertain/,
+    );
+    fs.renameSync(`${remote}.away`, remote);
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+    expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toMatchObject({ mrIid: 1 });
+    await t.nextRun();
+    const writes = t.gl.writes().length;
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
+    expect(t.gl.writes()).toHaveLength(writes);
+    expect(t.gl.mrs).toHaveLength(1);
   });
 
   it.each([

@@ -495,7 +495,8 @@ async function client(): Promise<void> {
       {
         project: GITLAB_PROJECT,
         merge_request_iid: GITLAB_MR_IID,
-        description: 'TOOLS_FACT_gitlab_mr updated',
+        bot_section:
+          '<!-- support-agent:start -->\nTOOLS_FACT_gitlab_mr updated\n<!-- support-agent:end -->',
       },
     ],
     [
@@ -591,6 +592,16 @@ async function client(): Promise<void> {
       ],
     );
     for (const r of sent) assert.deepEqual(r.credentials, ['gitlab']);
+    // The update read the MR first; the upstream accepted it only with the
+    // reviewer's text unchanged (the PUT's 200 above).
+    assert(
+      upstream()
+        .slice(before)
+        .some(
+          (r) => r.method === 'GET' && r.path === `${mrPath}/${GITLAB_MR_IID}` && r.status === 200,
+        ),
+      'the update did not read the merge request first',
+    );
     // Reads work there too.
     const read = await trusted(publishUrl, 'get_project', { project: GITLAB_PROJECT });
     assert.equal(read.status, 'completed');

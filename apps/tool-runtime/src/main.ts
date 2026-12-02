@@ -42,6 +42,7 @@ import {
 import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
+  readMergeRequestDescription,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
@@ -808,8 +809,21 @@ export async function handleGitlab(
   );
   let outcome: GitlabHttpResult;
   try {
+    // The agent's section goes into the description read here, whole and
+    // unredacted, so a person's text around it is sent back unchanged.
+    let current: string | undefined;
+    if (validated.kind === 'update_merge_request' && validated.bot_section !== undefined) {
+      const read = await readMergeRequestDescription(validated, state.host, gitlab.credential, {
+        timeoutMs,
+        signal,
+        fetchImpl: gitlab.fetchImpl,
+      });
+      if (read === null)
+        return refuse('merge request update not sent: its description could not be read whole');
+      current = read;
+    }
     outcome = await sendGitlabRequest(
-      buildGitlabRequest(validated),
+      buildGitlabRequest(validated, current),
       state.host,
       gitlab.credential,
       {
