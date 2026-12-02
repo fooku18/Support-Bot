@@ -64,6 +64,16 @@ same rules, except where a rule says "stub suite only".
 - **GitLab:** read-only through the test GitLab instance assigned to the test
   channel. Its token is scoped to the test group. Assert only facts of the
   test projects named in the scenario fixtures.
+- **GitLab writes (the one exception, gateway suite only):** the coding
+  publication scenarios (`coding-publish`) may let the agent create and update
+  its task merge request, upload a screenshot or video to it and push its
+  task branch (`support-agent/<workspace>`), and the fixture setup may push
+  the test project's fixture files. Only in the one live-test project named
+  by `.env.e2e`'s `E2E_GITLAB_PROJECT`, which the operator chose for these
+  writes; it is not the deployment's test project. Never merge, close or
+  delete anything, never write to the target branch outside the fixture
+  setup, and never write to any other project. The writes are evidence: keep
+  them.
 - **Atlassian:** read-only through the test Atlassian instance (the test site,
   scoped Jira and Confluence read tokens) only. Never use an unscoped or MCP
   token, and never write to Jira or Confluence. Assert only the fixture facts
