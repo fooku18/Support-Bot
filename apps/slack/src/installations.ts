@@ -28,6 +28,10 @@ export interface Installation {
   slack: SlackDeps;
 }
 
+export function sameInstallation(a: Installation, b: Installation): boolean {
+  return a.slack === b.slack;
+}
+
 export interface InstallationLookup {
   /** The usable installation of a team, or undefined (unknown, removed or unverified). */
   get(teamId: string): Installation | undefined;

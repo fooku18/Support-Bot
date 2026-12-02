@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { InstallationLookup } from './installations.js';
+import { sameInstallation, type InstallationLookup } from './installations.js';
 import { isChannelMember } from './membership.js';
 import { fetchRepliesPage } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
@@ -72,7 +72,8 @@ export function nativeInputHandler(options: { token: string; installations: Inst
       }
       async function authority() {
         signal.throwIfAborted();
-        if (resolve(identity) !== installation) throw new Error('installation replaced');
+        if (!sameInstallation(resolve(identity), installation))
+          throw new Error('installation replaced');
         await assertPrivateWorkspaceChannel(installation.slack, identity.channelId);
         for (const user of new Set([identity.userId, ...receipts.map((r) => r.identity.userId)]))
           if (!(await isChannelMember(installation, identity.channelId, user)))
