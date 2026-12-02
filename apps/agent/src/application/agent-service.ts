@@ -672,7 +672,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       owner: found.owner,
       autoReplies: coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId).channel
         .autoReplies,
-      delivered: Boolean(delivered.rowCount),
       requester,
       requesterId: found.accepted.userId,
       question: posted?.toolCallId,
@@ -767,8 +766,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('BEGIN');
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
-        // An ordinary reply cannot hijack another requester or abandon an
-        // unresolved native question/uncertain delivery.
+        // An ordinary reply cannot hijack another requester or abandon a
+        // posted native question.
         const current = (
           await tx.query<IdentityRow>(
             'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
@@ -783,11 +782,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               (current.accepted.authorBotId ?? null) !== safe.authorBotId))
         )
           fail('thread_owner_required');
-        const delivered = await tx.query(
-          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='delivered'",
-          [current.run_id],
-        );
-        if (!delivered.rowCount) fail('thread_requires_explicit_control');
+        if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
       }
       inserted = await tx.query(
         `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash) VALUES($1,$2,$3,$4,$5,$6)

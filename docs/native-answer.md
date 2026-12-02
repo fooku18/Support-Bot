@@ -174,8 +174,9 @@ and exact answer text with delivery metadata.
 Mention the bot to start a conversation. An hourglass reaction marks an admitted
 request while Mastra runs; it is removed after result/question presentation or
 failure. Slack reactions are best-effort UI, not proof of successful execution.
-After a confirmed answer, the same requester can send ordinary replies in that
-thread without mentioning the bot while **Automatic thread replies** is enabled.
+Once a run has settled, delivered or not, the same requester can send ordinary
+replies in that thread without mentioning the bot while **Automatic thread
+replies** is enabled.
 Admission checks the channel's current setting; turning it off silences later
 ordinary replies in existing threads. Explicit mentions and `continue`, `cancel`
 and `status` remain available. An already admitted run is not canceled by this
@@ -200,7 +201,8 @@ answers a suspended question, with or without `continue`; other people answer it
 with `continue <answer>`. Continuation obtains the current `ask_user`
 suspension from framework inspection, including after restart, and resumes only
 once. Controls with files or an empty answer refuse without consuming the resume.
-Busy or uncertain requests require an explicit control or a new mention.
+While a run is busy or its posted question is open, an ordinary reply starts
+nothing; use a control or a new mention.
 
 Every final answer ends with **Helpful** and **Not helpful** buttons. Any channel
 member may vote; the adapter stores the click through the admin
