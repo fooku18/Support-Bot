@@ -1,12 +1,13 @@
 /**
- * Trusted Git transport. Restored from 79f4c4a (publisher.ts): this is the
- * clone half; publication (staging commit, push, intents) returns with the
- * publish step.
+ * Trusted Git transport for clone and publication. Restored from 79f4c4a
+ * (publisher.ts).
  *
- * The clone derives project, branch and destination from a trusted
- * GitLabProjectIdentity (GitLab's own answer through the typed `get_project`
- * read), never from agent-writable `.git/config`, remotes, local journals,
- * Slack text, or SDK tool calls.
+ * The publisher derives project, branch, target, and destination from a
+ * trusted GitLabProjectIdentity (GitLab's own answer through the typed
+ * `get_project` read), never from agent-writable `.git/config`, remotes,
+ * local journals, Slack text, or SDK tool calls. Merge requests are handled
+ * by the typed GitLab operations in the tool runtime (see
+ * publish-project.ts); this module only moves Git objects.
  *
  * Credential discipline:
  * - The GitLab token travels via `GIT_CONFIG_COUNT` HTTP Basic headers in
@@ -17,23 +18,87 @@
  *   submodule recursion. Fetched repository data is untrusted:
  *   repository-controlled code never executes in the credentialed transport
  *   process.
+ * - Publication builds the commit in a protected staging repository from
+ *   the captured candidate of the mirror (`candidate-store.ts`). The commit
+ *   tree is verified against the candidate before any push.
+ * - The commit's author and committer are the GitLab token's own user
+ *   (`GET /user`), so GitLab push rules that require a known commit author
+ *   accept it. A declined push keeps the remote's redacted reason.
+ *
+ * Durability (GitLab and the agent share no transaction):
+ * - Publication intent (project ID, task branch, target branch, expected
+ *   remote head, tested tree hash, commit, run) is persisted before remote
+ *   writes.
+ * - Only the task branch is ever pushed, never the target/default branch.
+ *   Remote branches are never deleted and unrelated history is never
+ *   overwritten. Follow-ups build on the recorded published head;
+ *   non-fast-forward conflicts require explicit recovery (no blind force).
+ * - A lost push acknowledgment reuses the same commit: a remote head equal
+ *   to the local one counts as pushed.
+ *
+ * Adaptations: the transfer module is the shared `apps/tree-transfer`; the
+ * intent drops the pre-#51 `attempt` (a run has one attempt) and gains the
+ * merge request title the agent last wrote (`publish-project.ts` updates a
+ * title only while it is still the agent's); the options lose the unused
+ * `stagingRoot`.
  */
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { outboundProxyUrl } from '../../infrastructure/outbound.js';
 import type { GitLabProjectIdentity } from './gitlab-policy.js';
+
+export type PublicationState =
+  'publication_pending' | 'branch_confirmed' | 'mr_outcome_uncertain' | 'completed' | 'failed';
+
+export interface PublicationIntent {
+  version: 1;
+  projectId: number;
+  canonicalPath: string;
+  host: string;
+  taskBranch: string;
+  targetBranch: string;
+  transportUrl: string;
+  expectedRemoteHead: string | null;
+  testedTreeHash: string;
+  commit: string | null;
+  tree: string | null;
+  operationId: string;
+  runId: string;
+  runSeq: number;
+  state: PublicationState;
+  mrIid: number | null;
+  mrUrl: string | null;
+  /** The title the agent last gave the task MR: a different one is a person's and stays. */
+  mrTitle: string | null;
+  lastError: string | null;
+  updatedAtMs: number;
+}
 
 export class PublisherError extends Error {
   readonly terminal: boolean;
   /** Redacted Git stderr behind the failure, for the runner log (never a credential). */
   readonly detail: string | null;
-  constructor(message: string, terminal = false, detail: string | null = null) {
+  /** The remote may have changed (a push or write whose answer was lost): never replayed. */
+  readonly uncertain: boolean;
+  constructor(message: string, terminal = false, detail: string | null = null, uncertain = false) {
     super(message);
     this.name = 'PublisherError';
     this.terminal = terminal;
     this.detail = detail;
+    this.uncertain = uncertain;
   }
+}
+
+/** Author and committer of published commits: the GitLab token's own user. */
+export interface CommitIdentity {
+  name: string;
+  email: string;
 }
 
 export interface PublisherOptions {
@@ -290,4 +355,405 @@ export async function bundleApprovedProject(
     options.signal,
   );
   return { commit: await git(['rev-parse', 'HEAD'], workDir, trustedGitEnv(null)) };
+}
+
+/**
+ * Streamed publication candidate: the verified manifest (path/mode/size/
+ * sha256, link targets) plus a reader for each regular file's bytes.
+ * Publication streams every file through blob creation while re-verifying
+ * its content hash, so the commit is provably the tested candidate without
+ * buffering any file. A link's blob is its target from the manifest; the
+ * reader is never asked for a link.
+ */
+export interface SnapshotSource {
+  manifest: TreeManifest;
+  read: (relativePath: string) => fs.ReadStream;
+}
+
+export function snapshotTreeHash(
+  entries: Array<{ path: string; sha256: string; mode?: string }>,
+): string {
+  const hash = createHash('sha256');
+  for (const file of [...entries].sort((a, b) => (a.path < b.path ? -1 : 1))) {
+    hash.update(`${file.path}\0${file.mode ?? '100644'}\0${file.sha256}\0`);
+  }
+  return hash.digest('hex').slice(0, 32);
+}
+
+/** Creates one blob by streaming (bounded memory) while re-verifying the hash. */
+async function streamBlob(
+  stagingDir: string,
+  source: Readable,
+  expectedSha256: string,
+): Promise<string> {
+  const hash = createHash('sha256');
+  return await new Promise<string>((resolve, reject) => {
+    const child = spawn('git', ['hash-object', '-w', '--stdin'], {
+      cwd: stagingDir,
+      env: trustedGitEnv(null),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let blob = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      blob += chunk.toString('utf8');
+    });
+    child.stderr.on('data', () => {});
+    child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new PublisherError('Git blob creation failed', true));
+        return;
+      }
+      if (hash.digest('hex') !== expectedSha256) {
+        reject(
+          new PublisherError(
+            'candidate file changed after verification; publication stopped',
+            true,
+          ),
+        );
+        return;
+      }
+      resolve(blob.trim());
+    });
+    // Hash updates precede the pipe's write; the pipe handles backpressure.
+    source.on('data', (chunk) => {
+      hash.update(chunk as Buffer);
+    });
+    source.on('error', () =>
+      reject(new PublisherError('candidate file could not be read; publication stopped', true)),
+    );
+    source.pipe(child.stdin);
+    child.stdin.on('error', () => {});
+  });
+}
+
+/** Submodule entries (mode 160000) of a fetched commit's tree: path -> commit. */
+async function gitlinksOf(stagingDir: string, commit: string): Promise<Map<string, string>> {
+  const listed = await git(
+    ['ls-tree', '-r', '-z', '--full-tree', commit],
+    stagingDir,
+    trustedGitEnv(null),
+  );
+  const gitlinks = new Map<string, string>();
+  for (const record of listed.split('\0')) {
+    const match = /^160000 commit ([0-9a-f]{40,64})\t(.+)$/s.exec(record);
+    if (match !== null) gitlinks.set(match[2] as string, match[1] as string);
+  }
+  return gitlinks;
+}
+
+/**
+ * A snapshot leaf equal to, below or above a submodule path would change
+ * the submodule, which publication does not support.
+ */
+function assertSubmodulesUntouched(
+  manifest: TreeManifest,
+  gitlinks: ReadonlyMap<string, string>,
+): void {
+  if (gitlinks.size === 0) return;
+  const above = new Map<string, string>();
+  for (const gitlink of gitlinks.keys()) {
+    const parts = gitlink.split('/');
+    for (let i = 1; i < parts.length; i += 1) above.set(parts.slice(0, i).join('/'), gitlink);
+  }
+  for (const entry of manifest.files) {
+    const parts = entry.path.split('/');
+    for (let i = 1; i <= parts.length; i += 1) {
+      const prefix = parts.slice(0, i).join('/');
+      if (gitlinks.has(prefix))
+        throw new PublisherError(`submodule path changed: ${prefix.slice(0, 200)}`, true);
+    }
+    const covered = above.get(entry.path);
+    if (covered !== undefined)
+      throw new PublisherError(`submodule path changed: ${covered.slice(0, 200)}`, true);
+  }
+}
+
+/**
+ * Build objects directly from the streamed candidate: no checkout, hooks, or
+ * filters. Regular files stream through blob creation, a link's blob is its
+ * manifest target (mode 120000), and every submodule entry (160000) of the
+ * confirmed parent is carried into the index unchanged (the checkout
+ * holds no submodule content).
+ *
+ * The parent is the task branch's confirmed head (`parentCommit`, re-fetched
+ * and compared) or, for the first publication, the commit the checkout was
+ * cloned at (`baseCommit`), fetched from the clone itself (`baseRepository`)
+ * so a target branch that moved since the clone doesn't stop it; the merge
+ * request shows the change against its merge base.
+ *
+ * A tree equal to the base refuses (nothing to publish). A tree equal to
+ * `parentCommit` is already published: an earlier run pushed it and stopped
+ * before its merge request, so that head is the commit (`reused`). A task
+ * branch that moved past the parent to a commit of exactly this tree on that
+ * parent is a push whose acknowledgment was lost: that commit is `reused`
+ * too. Any other move stops publication.
+ */
+export async function buildStagingCommit(
+  options: PublisherOptions & {
+    stagingDir: string;
+    snapshot: SnapshotSource;
+    message: string;
+    taskBranch: string;
+    /** The GitLab token's own user (GitLab push rules require a known author). */
+    author: CommitIdentity;
+    parentCommit?: string | null;
+    baseCommit?: string;
+    /** A local repository holding `baseCommit` at its `HEAD` (the checkout's clone). */
+    baseRepository?: string;
+    /** The task branch's remote head before the first publication (a lost first push). */
+    remoteHead?: string | null;
+  },
+): Promise<{ commit: string; tree: string; reused: boolean }> {
+  const { identity, token, stagingDir, snapshot, message, taskBranch } = options;
+  assertDestination(identity, taskBranch);
+  fs.mkdirSync(stagingDir, { recursive: true });
+  if (fs.readdirSync(stagingDir).length)
+    throw new PublisherError('staging directory must be empty', true);
+  const env = trustedGitEnv(null);
+  await git(['init', '-q'], stagingDir, env);
+  const fetch = async (source: string, ref: string, depth: number, credential: string | null) => {
+    await git(
+      ['fetch', '--depth', String(depth), '--no-tags', source, ref],
+      stagingDir,
+      trustedGitEnv(credential),
+      options.commandTimeoutMs ?? 120_000,
+      undefined,
+      options.signal,
+    );
+    return await git(['rev-parse', 'FETCH_HEAD'], stagingDir, env);
+  };
+  // Depth 2 on the task branch: a head past the parent comes with its parent.
+  const taskHead = () => fetch(identity.transportUrl, `refs/heads/${taskBranch}`, 2, token);
+  let parent: string;
+  let moved: string | null = null;
+  if (options.parentCommit) {
+    parent = options.parentCommit;
+    const fetched = await taskHead();
+    if (fetched !== parent) moved = fetched;
+  } else {
+    const fetched =
+      options.baseRepository !== undefined
+        ? await fetch(options.baseRepository, 'HEAD', 1, null)
+        : await fetch(identity.transportUrl, `refs/heads/${identity.targetBranch}`, 1, token);
+    parent = options.baseCommit ?? fetched;
+    if (fetched !== parent)
+      throw new PublisherError('remote base changed; explicit recovery required', true);
+    if (options.remoteHead) moved = await taskHead();
+  }
+  const changedExternally = () =>
+    new PublisherError('remote task branch changed externally; explicit recovery required', true);
+  if (
+    moved !== null &&
+    (await git(['rev-parse', '--verify', '-q', `${moved}^1`], stagingDir, env).catch(() => '')) !==
+      parent
+  )
+    throw changedExternally();
+  const gitlinks = await gitlinksOf(stagingDir, parent);
+  assertSubmodulesUntouched(snapshot.manifest, gitlinks);
+  await git(['read-tree', '--empty'], stagingDir, env);
+  const entries: string[] = [];
+  const expected: string[] = [];
+  const seen = new Set<string>();
+  for (const file of snapshot.manifest.files) {
+    if (file.path.length > 1024 || seen.has(file.path))
+      throw new PublisherError('unsupported snapshot path', true);
+    try {
+      validateRelativePath(file.path);
+    } catch {
+      throw new PublisherError('unsupported snapshot path', true);
+    }
+    seen.add(file.path);
+    const blob = await streamBlob(
+      stagingDir,
+      file.kind === 'symlink'
+        ? Readable.from([Buffer.from(file.target, 'utf8')])
+        : snapshot.read(file.path),
+      file.sha256,
+    );
+    entries.push(`${file.mode} ${blob}\t${file.path}\0`);
+    expected.push(`${file.mode} blob ${blob}\t${file.path}\0`);
+  }
+  for (const [gitlink, commit] of gitlinks) {
+    entries.push(`160000 ${commit}\t${gitlink}\0`);
+    expected.push(`160000 commit ${commit}\t${gitlink}\0`);
+  }
+  expected.sort();
+  await git(['update-index', '-z', '--index-info'], stagingDir, env, 30_000, entries.join(''));
+  const tree = await git(['write-tree'], stagingDir, env);
+  const actual = await git(['ls-tree', '-rz', tree], stagingDir, env);
+  if (
+    JSON.stringify(
+      actual
+        .split('\0')
+        .filter(Boolean)
+        .map((e) => e + '\0')
+        .sort(),
+    ) !== JSON.stringify(expected)
+  )
+    throw new PublisherError('staged tree differs from tested snapshot', true);
+  const head = async (commit: string, reused: boolean) => {
+    await git(['update-ref', `refs/heads/${taskBranch}`, commit], stagingDir, env);
+    await git(['symbolic-ref', 'HEAD', `refs/heads/${taskBranch}`], stagingDir, env);
+    return { commit, tree, reused };
+  };
+  if (moved !== null) {
+    if ((await git(['rev-parse', `${moved}^{tree}`], stagingDir, env)) !== tree)
+      throw changedExternally();
+    return head(moved, true);
+  }
+  if (tree === (await git(['rev-parse', `${parent}^{tree}`], stagingDir, env))) {
+    if (!options.parentCommit)
+      throw new PublisherError('snapshot is unchanged; no commit to publish', true);
+    return head(parent, true);
+  }
+  const authorEnv = {
+    ...env,
+    GIT_AUTHOR_NAME: options.author.name,
+    GIT_AUTHOR_EMAIL: options.author.email,
+    GIT_COMMITTER_NAME: options.author.name,
+    GIT_COMMITTER_EMAIL: options.author.email,
+  };
+  const commit = await git(
+    ['commit-tree', tree, '-p', parent],
+    stagingDir,
+    authorEnv,
+    30_000,
+    message.slice(0, 2000),
+  );
+  return head(commit, false);
+}
+
+export async function lsRemoteHead(
+  transportUrl: string,
+  branch: string,
+  token: string,
+  timeoutMs = 30_000,
+): Promise<string | null> {
+  const result = await git(
+    ['ls-remote', transportUrl, `refs/heads/${branch}`],
+    os.tmpdir(),
+    trustedGitEnv(token),
+    timeoutMs,
+  );
+  return result.split(/\s+/)[0] || null;
+}
+
+/**
+ * Pushes the staged head to the task branch: `ls-remote` first (a head
+ * already there counts as pushed), the ancestry of the expected head, then
+ * `--force-with-lease` against it, and `ls-remote` again to confirm. A
+ * failure after the push started is the caller's uncertain outcome.
+ */
+export async function pushTaskBranch(
+  options: PublisherOptions & {
+    stagingDir: string;
+    taskBranch: string;
+    expectedRemoteHead: string | null;
+  },
+): Promise<{ remoteHead: string; alreadyPresent: boolean }> {
+  const { identity, token, stagingDir, taskBranch, expectedRemoteHead } = options;
+  assertDestination(identity, taskBranch);
+  const localHead = await git(['rev-parse', 'HEAD'], stagingDir, trustedGitEnv(null));
+  const remoteHead = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+  if (remoteHead === localHead) return { remoteHead, alreadyPresent: true };
+  if (remoteHead !== expectedRemoteHead)
+    throw new PublisherError(
+      'remote task branch changed externally; explicit recovery required',
+      true,
+    );
+  if (expectedRemoteHead)
+    await git(
+      ['merge-base', '--is-ancestor', expectedRemoteHead, localHead],
+      stagingDir,
+      trustedGitEnv(null),
+    );
+  // The ancestry check forbids rewriting history; the lease closes the race
+  // between inspection and push, including branch creation by another writer.
+  // From here on a failure the remote did not state (a transport error, a
+  // timeout, a lost confirmation) may have moved the branch: uncertain.
+  let confirmed: string | null;
+  try {
+    await git(
+      [
+        'push',
+        `--force-with-lease=refs/heads/${taskBranch}:${expectedRemoteHead ?? ''}`,
+        identity.transportUrl,
+        `${localHead}:refs/heads/${taskBranch}`,
+      ],
+      stagingDir,
+      trustedGitEnv(token),
+      options.commandTimeoutMs ?? 120_000,
+      undefined,
+      options.signal,
+    );
+    confirmed = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+  } catch (err) {
+    if (err instanceof PublisherError && err.terminal) throw err;
+    throw new PublisherError(
+      `push outcome uncertain: ${err instanceof Error ? err.message.slice(0, 300) : 'interrupted'}`,
+      false,
+      err instanceof PublisherError ? err.detail : null,
+      true,
+    );
+  }
+  if (confirmed !== localHead)
+    throw new PublisherError('push outcome uncertain: unexpected remote head', false, null, true);
+  return { remoteHead: confirmed, alreadyPresent: false };
+}
+
+// --- Publication intent journal (local durability, fsynced) ---
+
+/** One intent file per (workspace, project): `publication/<project-slug>.json`. */
+function intentFileFor(storageDir: string, workspaceId: string, slug: string): string {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/.test(slug) || slug.includes('..')) {
+    throw new PublisherError('invalid publication slug', true);
+  }
+  return path.join(storageDir, 'workspaces', workspaceId, 'publication', `${slug}.json`);
+}
+
+export function readIntent(
+  storageDir: string,
+  workspaceId: string,
+  slug: string,
+): PublicationIntent | null {
+  try {
+    const raw = fs.readFileSync(intentFileFor(storageDir, workspaceId, slug), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PublicationIntent>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.taskBranch !== 'string' ||
+      typeof parsed.state !== 'string'
+    ) {
+      return null;
+    }
+    return { mrTitle: null, ...parsed } as PublicationIntent;
+  } catch {
+    return null;
+  }
+}
+
+export function writeIntent(
+  storageDir: string,
+  workspaceId: string,
+  slug: string,
+  intent: PublicationIntent,
+): void {
+  const file = intentFileFor(storageDir, workspaceId, slug);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.writing`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify({ ...intent, updatedAtMs: Date.now() }));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, file);
+  const dir = fs.openSync(path.dirname(file), 'r');
+  try {
+    fs.fsyncSync(dir);
+  } finally {
+    fs.closeSync(dir);
+  }
 }

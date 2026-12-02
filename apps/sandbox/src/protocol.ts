@@ -284,6 +284,8 @@ export interface VideoResult {
  * `invalid-media-name` for anything but such a name, 404 `no-such-media`.
  */
 export const SANDBOX_MEDIA_MAX_BYTES = 32 * 1024 ** 2;
+/** A media name: what the daemon generates, nothing else (no path, no link). */
+export const SANDBOX_MEDIA_NAME = /^(screenshot|video)-\d{8}T\d{6}Z-[0-9a-f]{8}\.(png|mp4)$/;
 
 /**
  * `DELETE /v1/media`: empties the media directory (the `static` provider's

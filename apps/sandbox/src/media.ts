@@ -6,6 +6,7 @@ import { RequestError } from './errors.js';
 import type { Logger } from './log.js';
 import {
   SANDBOX_MEDIA_MAX_BYTES,
+  SANDBOX_MEDIA_NAME as MEDIA_NAME_RE,
   SANDBOX_VIDEO_MAX_BYTES,
   type RemoveMediaResult,
   type ScreenshotResult,
@@ -13,8 +14,6 @@ import {
 } from './protocol.js';
 import type { Browser, ScreenshotJob, VideoJob } from './screenshot.js';
 
-/** A media name: what the daemon generates, nothing else (no path, no link). */
-const MEDIA_NAME_RE = /^(screenshot|video)-\d{8}T\d{6}Z-[0-9a-f]{8}\.(png|mp4)$/;
 const FFMPEG_TIMEOUT_MS = 180_000;
 const FFPROBE_TIMEOUT_MS = 30_000;
 const MAX_STDERR = 4000;
