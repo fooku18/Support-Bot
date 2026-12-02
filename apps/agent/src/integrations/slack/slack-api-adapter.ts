@@ -304,6 +304,26 @@ function parseScopes(header: string | null): string[] | null {
 export type SlackRequest =
   { verb: 'GET'; params: Record<string, string> } | { verb: 'POST'; body: Record<string, unknown> };
 
+const DATE_BOUND = /(^|\s)(after|before):(\d{4})-(\d{2})-(\d{2})(?=\s|$)/gi;
+
+/**
+ * Slack's `after:` and `before:` leave out the named day, so `after:` the
+ * day of an incident finds nothing from that day. Each bound moves one day
+ * outward, which makes both include the named day; `on:`, `during:` and
+ * relative dates stay as written, and so does a date that does not exist.
+ */
+export function inclusiveSlackDates(query: string): string {
+  return query.replace(
+    DATE_BOUND,
+    (match, lead: string, bound: string, y: string, m: string, d: string) => {
+      const day = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+      if (day.toISOString().slice(0, 10) !== `${y}-${m}-${d}`) return match;
+      day.setUTCDate(day.getUTCDate() + (bound.toLowerCase() === 'after' ? -1 : 1));
+      return `${lead}${bound}:${day.toISOString().slice(0, 10)}`;
+    },
+  );
+}
+
 /**
  * The pinned search body: public channels and messages only, Slack's page
  * size, bot and app posts included and their blocks returned:
@@ -315,7 +335,7 @@ export function slackSearchBody(
   cursor: string | null,
 ): Record<string, unknown> {
   return {
-    query,
+    query: inclusiveSlackDates(query),
     action_token: actionToken,
     channel_types: ['public_channel'],
     content_types: ['messages'],
@@ -543,6 +563,8 @@ export interface SlackSearchMessage {
   permalink: string | null;
   /** Set when the message exists but search returned none of its content. */
   contentUnavailable?: true;
+  /** Set on this assistant's own posts: earlier answers, not independent evidence. */
+  fromThisAssistant?: true;
 }
 
 /** The model-facing search answer (decision 6). */
@@ -598,6 +620,7 @@ export function slackPermalink(value: unknown, workspaceHost: string | null): st
 export function normalizeSlackSearchMessage(
   raw: unknown,
   workspaceHost: string | null,
+  botUserId: string | null = null,
 ): { message: SlackSearchMessage; capped: boolean } | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const entry = raw as Record<string, unknown>;
@@ -645,6 +668,7 @@ export function normalizeSlackSearchMessage(
       text: capped ? `${clean.slice(0, SLACK_SEARCH_MAX_TEXT_CHARS - 1)}…` : clean,
       permalink: slackPermalink(entry.permalink, workspaceHost),
       ...(clean.length === 0 ? { contentUnavailable: true as const } : {}),
+      ...(botUserId !== null && authorId === botUserId ? { fromThisAssistant: true as const } : {}),
     },
     capped,
   };
@@ -660,6 +684,7 @@ export function normalizeSlackSearchMessage(
 export function normalizeSlackSearchResult(
   http: SlackHttpResult,
   workspaceHost: string | null,
+  botUserId: string | null = null,
 ): { messages: SlackSearchMessage[]; capped: boolean; nextCursor: string | null } | null {
   const results = http.body?.results;
   if (results === null || typeof results !== 'object' || Array.isArray(results)) return null;
@@ -668,7 +693,7 @@ export function normalizeSlackSearchResult(
   const messages: SlackSearchMessage[] = [];
   let capped = false;
   for (const entry of raw.slice(0, SLACK_SEARCH_PAGE * 2)) {
-    const normalized = normalizeSlackSearchMessage(entry, workspaceHost);
+    const normalized = normalizeSlackSearchMessage(entry, workspaceHost, botUserId);
     if (normalized === null) continue;
     messages.push(normalized.message);
     capped ||= normalized.capped;

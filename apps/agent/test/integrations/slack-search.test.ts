@@ -15,12 +15,20 @@ import {
   SLACK_SEARCH_MAX_TEXT_CHARS,
   SlackRequestError,
   classifySlackError,
+  inclusiveSlackDates,
   sendSlackRequest,
   slackPermalink,
   validateSlackRequest,
 } from '../../src/integrations/slack/slack-api-adapter.js';
 import { SlackApiProvider } from '../../src/integrations/slack/slack-api-provider.js';
-import { ACTION_TOKEN, BOT_TOKEN, SLACK_TEAM, fakeSlack, searchHit } from './helpers/slack-api.js';
+import {
+  ACTION_TOKEN,
+  BOT_TOKEN,
+  BOT_USER,
+  SLACK_TEAM,
+  fakeSlack,
+  searchHit,
+} from './helpers/slack-api.js';
 
 const BOUNDS = { timeoutMs: 10_000, maxOutputBytes: 50_000 };
 const SCOPES = 'users:read,users:read.email,search:read.public,chat:write';
@@ -65,6 +73,49 @@ describe('Slack search validation', () => {
       { query: 'party', action_token: 'x' },
     ])
       expect(() => validateSlackRequest('searchMessages', bad)).toThrow(SlackRequestError);
+  });
+});
+
+describe('Slack search date bounds', () => {
+  it('moves after: and before: one day outward so both include the named day', () => {
+    expect(inclusiveSlackDates('checkout stall after:2026-07-15')).toBe(
+      'checkout stall after:2026-07-14',
+    );
+    expect(inclusiveSlackDates('before:2026-03-01 in:#alerts')).toBe(
+      'before:2026-03-02 in:#alerts',
+    );
+    expect(inclusiveSlackDates('x AFTER:2026-01-01 Before:2025-12-31')).toBe(
+      'x AFTER:2025-12-31 Before:2026-01-01',
+    );
+    expect(inclusiveSlackDates('after:2024-03-01 before:2024-02-28')).toBe(
+      'after:2024-02-29 before:2024-02-29',
+    );
+  });
+
+  it('leaves on:, during:, relative, invalid and embedded dates as written', () => {
+    for (const query of [
+      'on:2026-07-15',
+      'during:2026-07',
+      'after:yesterday before:today',
+      'after:2026-02-30',
+      'after:2026-13-01',
+      'after:2026-7-15',
+      'note-after:2026-07-15',
+      'after:2026-07-15x',
+    ])
+      expect(inclusiveSlackDates(query)).toBe(query);
+  });
+
+  it('sends the inclusive bounds to Slack', async () => {
+    const { provider, api } = await searchProvider();
+    await provider.search(
+      { query: 'stall in:#alerts after:2026-07-15 before:2026-07-15' },
+      ACTION_TOKEN,
+      BOUNDS,
+    );
+    expect(searches(api)[0]!.body).toMatchObject({
+      query: 'stall in:#alerts after:2026-07-14 before:2026-07-16',
+    });
   });
 });
 
@@ -386,6 +437,29 @@ const EMPTY_HIT = {
   is_author_bot: true,
   blocks: [{ type: 'divider' }, { type: 'actions', elements: [{ type: 'button' }] }],
 };
+
+describe("Slack search: the assistant's own posts", () => {
+  it('marks hits authored by this bot user and nothing else', async () => {
+    const { provider } = await searchProvider({
+      searchPages: [
+        [
+          searchHit(1, { author_user_id: BOT_USER, is_author_bot: true }),
+          searchHit(2, { is_author_bot: true }),
+          searchHit(3),
+        ],
+      ],
+    });
+    const result = await provider.search({ query: 'checkout' }, ACTION_TOKEN, BOUNDS);
+    const { messages } = JSON.parse(result.output) as {
+      messages: { authorId: string | null; fromThisAssistant?: true }[];
+    };
+    expect(messages.map((message) => message.fromThisAssistant ?? false)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+});
 
 describe('Slack search hit content', () => {
   async function searchOf(...hits: Record<string, unknown>[]) {
