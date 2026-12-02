@@ -50,20 +50,26 @@ The operator approved every finding, including the production deletions.
 - [x] `native-live.test.ts`: drop the retired-value refusals (`claude-code`, `publications`, `exports`, `channelTools`,
       `beforeRunId`, `mock`), run the shipped message lifecycle scenario inside the inline lifecycle test, delete the
       lock-held block that the E-01 test covers.
-- [x] `native-live.test.ts`: the mode-switch tests assert the `down`/`up` sequence, not the `compose stop` lists;
-      `restoreByHand.unassign` derives from `TOOL_KINDS`.
+- [x] `native-live.test.ts`: the mode-switch tests assert the `down`/`up` sequence, that each down stops the adapter
+      first and that leaving stub mode stops the stub, not the full `compose stop` lists; `restoreByHand.unassign`
+      derives from `TOOL_KINDS`.
 - [x] `native-live.test.ts`: exact codes for the Slack client checks and all mutation loops.
 - [x] `native-deployment.test.ts`: the base compose test and the page reader overlay test keep network, capability
-      and secret-scope invariants without literal pins.
+      and secret-scope invariants without literal pins: the adapter targets native-answer, native-upgrade runs `upgrade`
+      after a healthy native-postgres, the stub has its `/healthz` check, and the page reader's model and key file use
+      the required `${...:?...}` form.
 - [x] `publish-images.test.ts`: delete "only reports the Trivy scan" and the sandbox image path pin; the first
       promotion asserts record content and tag outcome instead of the buildx argv and git call sequence.
+- [x] Review round: the lock-held block's two refusals with zero stack commands stay covered by the E-01 test
+      (`inCodingMode` for `off`/`explore`, `inModelMode` for `gateway`/`stub`); `exactly()` escapes the code;
+      `agent-config.test.ts` removes the drain receipts its native receipt test writes.
 - [x] Systemd units: drop the timer schedule values from the docker-gc and admin-backup tests; the service wiring,
       `After=docker.service` and the ExecStop ordering stay.
 
 ## Verification
 
 - Deterministic, branch `test/cleanup-root-t2` on `ddcac87`:
-  - `scripts/test.ps1 -Source <worktree>` at `596658b` (the test changes; later commits touch only this plan): T0
+  - `scripts/test.ps1 -Source <worktree>` at `596658b` and again after the review fixes at `ad2cf2a`: T0
     clean; T1 admin 161 (2 skipped), agent 982, egress 61, model-stub 19, slack 234 passed; T2 root 151 passed on
     Windows; the Linux-only `admin-backup-script.test.ts` 11 passed in a Linux container. All passed.
   - `npm run build --workspace @support-agent/tool-runtime`: `dist/` holds `cli-runtime-service.js` and
