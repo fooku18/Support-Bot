@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 in review)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 in progress)
 
 ## Summary
 
@@ -449,18 +449,24 @@ grants. Restored from `79f4c4a` and adapted:
   - A retry after a lost push reuses the same commit.
   - An uncertain outcome is reported and never replayed.
   - Receipts go to `native_agents.publications`.
-- **GitLab writes:** only `create_merge_request` and `update_merge_request`
-  (title and description) come back, sent over the current REST transport.
-  A write follows no redirect. Notes, issues, pipelines and job retries stay
-  removed. The read catalog never offers the writes.
-- **Store:**
-  - The seal stays `coding-application@2`, and there are no new tables.
-  - `native_agents.publications` returns to fresh provisioning, exactly as
-    it was before #51.
-  - The `upgrade` entrypoint creates it if missing (`IF NOT EXISTS`) and
-    grants it. Stores provisioned before #51 still have the empty table.
-  - The runtime check requires the publication grants only when
-    `CODING_PUBLISH=on`.
+- **GitLab writes (contract v7):** `create_merge_request`,
+  `update_merge_request` (title and description) and `upload_project_file`
+  (a PNG or MP4 by its magic bytes, at most 32 MiB), sent over the current
+  REST transport on the agent's trusted path only. The CLI runtime refuses
+  them unless its own `CODING_PUBLISH` is `on`. A write follows no redirect
+  and is never resent; a failed write is `uncertain` unless GitLab answered
+  300–499. Notes, issues, pipelines and job retries stay removed. The read
+  catalog never offers the writes.
+- **Store (migration `0003-publications`):**
+  - The seal stays `coding-application@2`.
+  - `native_agents.publications` comes back as native migration
+    `0003-publications`, with the shape it had before #51. A store
+    provisioned before #51 still has the empty table: the migration adopts it
+    when its shape matches, recreates it when it is empty and differs, and
+    refuses otherwise. There is no `IF NOT EXISTS` and no new output line.
+  - The application grants are applied after each migration run, and the
+    runtime check requires them unconditionally, like every other table's.
+    An image waits until every migration it knows has run.
   - `native_agents.exports` isn't restored.
 
 ### Phase C: babysit
@@ -1102,10 +1108,11 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
 - [ ] Restore publication from `79f4c4a`: the publisher, the publish
       project, the candidate manifest and store, the publication record,
       and the intents.
-- [ ] `create_merge_request` and `update_merge_request` over REST, in the
-      agent and the tool runtime, with the GitLab contract version bumped.
-- [ ] The `publications` table in provisioning and upgrade, and the
-      conditional runtime check.
+- [x] `create_merge_request`, `update_merge_request` and
+      `upload_project_file` over REST, in the agent and the tool runtime,
+      behind the CLI runtime's own `CODING_PUBLISH`; GitLab contract v7.
+- [x] The `publications` table as native migration `0003-publications`,
+      its grants and the runtime check; T3 store suites cover it.
 - [ ] The live runner's coding mode; T3 `sandbox` publication; T5
       `coding-publish`.
 
@@ -1225,11 +1232,11 @@ through T5 and after merge, by switching them on in a test channel.
 
 ## Open items
 
-- [ ] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
+- [x] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
       load (`-ss <loadMs>`); on a slow machine the recording's own
       timeline can be shorter and the cut empty (`video-failed`). Take the
       last `seconds` of the recording (`-sseof`) instead.
-- [ ] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
+- [x] **B3 (from B2, B2-R7-01):** the sandbox-mode instructions qualify the
       shared "another team owns the topic: routing is the reply" sentence,
       so a confirmed plan for another team's repository isn't contradicted.
 - [x] **`main`, after B2 merges (separate PR #116):** the Slack adapter
@@ -1239,21 +1246,21 @@ through T5 and after merge, by switching them on in a test channel.
       each status line, and the adapter checks them before every post of a
       run's line, inside the run's serialized status step, so the cleanup at
       the run's end waits for a check still in flight.
-- [ ] **Deployment:** check whether the store already has
-      `native_agents.publications`. If not, run `upgrade` before B3 is
-      enabled.
+- [ ] **Deployment:** run `upgrade` before the B3 images serve, and check
+      that `schema_migrations` lists `0003-publications`.
 - [ ] **T5:** the test instance needs the sandbox container. Docker inside
       it needs the capabilities above on the test host.
 - [ ] **Later:** check which Node versions the target repos require.
-- [ ] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
+- [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations
       (`native-migrations.ts`, umzug). B3-3 (`publications` through the
       `upgrade` role with `CREATE TABLE IF NOT EXISTS`, the unchanged seal,
       the exact `publications: ensured` line), the handover's section 8
       "Publication store (B3)" row and the deployment's evidence before D5
       assumed the old path and must be re-planned as a migration. B1 does
-      not touch the database.
-- [ ] **B2 (minor follow-ups from the B1 review):** the upload rollback
+      not touch the database. Re-planned in handover revision 32: B3-3 is
+      the migration `0003-publications`.
+- [x] **B2 (minor follow-ups from the B1 review):** the upload rollback
       also checks `.git`'s device and inode; the Docker CLI runner flushes
       its UTF-8 decoders at the end; the `.tmp` mode test restores the
       directory's write permission in a `finally`.
