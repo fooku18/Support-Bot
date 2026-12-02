@@ -1,6 +1,6 @@
 # Plain follow-up after a failed run
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -55,13 +55,21 @@ authorization, and the channel's **Automatic thread replies** setting.
   posted question. The new adapter test fails against `main`'s adapter. The
   T3 retry check was not run against the old service; its old rule refused
   every follow-up without a delivery row.
-- Live: BLOCKED until the image is deployed to staging; then in #test-1234 a
-  run that ends without an answer, followed by a plain "try again".
+- Live: passed on staging, 2026-12-02 20:20 UTC, in the test channel
+  (root `1796242824.347079`). A mention asked a free-text question; an
+  unmentioned `cancel` stopped the run with no delivered answer; a plain,
+  unmentioned "try again" was accepted by the reply decider (p=0.866) and
+  started a new run, which answered 10 s later. No
+  `thread_requires_explicit_control` refusal. The model read "try again"
+  after a cancel as confirming the cancel and did not ask again; that is
+  model behaviour, not admission.
 
 ## Rollout
 
-Merge, then pin the image in the deployment repo (`scripts/pin-support-bot.sh`).
+Merged as `87a4827` (#124). Deployed to staging on 2026-12-02 with
+deployment MR !69 (merge `c9030354`, pipeline 2861162); pods on the new
+digest without restarts.
 
 ## Open items
 
-- [ ] Deploy and live check: a failed run, then a plain "try again".
+None.
