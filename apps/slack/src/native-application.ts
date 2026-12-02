@@ -183,7 +183,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       redirect: 'error',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(path === '/agents/present' ? 900000 : 180000),
+      signal: AbortSignal.timeout(path === '/agents/present' ? 3_900_000 : 180000),
     });
     if (!response.ok) {
       if (response.status === 409) {
