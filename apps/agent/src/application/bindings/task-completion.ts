@@ -20,9 +20,11 @@
  *   per pass. A done verdict is kept until the interval passes or the
  *   intents change, so a busy workspace is closed on a later pass without a
  *   second read.
- * - The close: the provider's try-lock close, which checks `busy` again
- *   under the lock. The sweep never acquires a sandbox and only reads the
- *   intents.
+ * - The close: the provider's try-lock close, which checks again under
+ *   the lock that no run is active and that the intents are still the ones
+ *   the verdict read (a run that published another project, or published
+ *   again, while GitLab was read keeps the sandbox). The sweep never
+ *   acquires a sandbox and only reads the intents.
  */
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
@@ -69,6 +71,13 @@ interface Verdict {
 
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, 200);
+
+/** The intents a verdict was made on: a new or changed publication changes it. */
+function fingerprintOf(intents: Array<{ slug: string; intent: PublicationIntent | null }>): string {
+  return JSON.stringify(
+    intents.map(({ slug, intent }) => [slug, intent?.mrIid, intent?.updatedAtMs]),
+  );
+}
 
 function recordedAssignment(intent: PublicationIntent): PublicationAssignment | null {
   const value = (intent as { assignment?: unknown }).assignment;
@@ -122,9 +131,7 @@ export class TaskCompletionSweep {
         if (busy(workspaceId)) continue;
         const intents = listIntents(this.options.storageDir, workspaceId);
         if (intents.length === 0) continue;
-        const fingerprint = JSON.stringify(
-          intents.map(({ slug, intent }) => [slug, intent?.mrIid, intent?.updatedAtMs]),
-        );
+        const fingerprint = fingerprintOf(intents);
         let verdict = this.verdicts.get(workspaceId);
         if (
           verdict === undefined ||
@@ -139,7 +146,21 @@ export class TaskCompletionSweep {
             this.options.log.info(`task completion keeps workspace=${ws16}: ${verdict.keep}`);
         }
         if (verdict.keep !== null) continue;
-        if (await provider.closeUnlessBusy(workspaceId, 'task-complete', () => busy(workspaceId))) {
+        const decided = verdict.fingerprint;
+        const changed = () => {
+          try {
+            return fingerprintOf(listIntents(this.options.storageDir, workspaceId)) !== decided;
+          } catch {
+            return true;
+          }
+        };
+        if (
+          await provider.closeUnlessBusy(
+            workspaceId,
+            'task-complete',
+            () => busy(workspaceId) || changed(),
+          )
+        ) {
           this.verdicts.delete(workspaceId);
           this.options.log.info(`sandbox closed workspace=${ws16} reason=task-complete`);
         }

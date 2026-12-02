@@ -203,6 +203,32 @@ describe('the task-completion sweep', () => {
     expect(p.states.get(ws(1))).toBe('hot');
   });
 
+  it('re-checks the intents under the lock: a run that publishes another project and ends during the read keeps the sandbox', async () => {
+    const p = provider(1);
+    publish(1, 11, 1);
+    mrs.set('11!1', 'merged');
+    let published = false;
+    const s = new TaskCompletionSweep({
+      storageDir,
+      // While the first MR is read, a follow-up run publishes a second project and ends.
+      gitlab: async (...args) => {
+        const answer = await gitlab(...args);
+        if (!published) publish(1, 12, 5);
+        published = true;
+        return answer;
+      },
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+      now: () => now,
+    });
+    await s.pass(p, idle);
+    expect(p.calls).toEqual([`task-complete-close ${ws(1)}`]);
+    expect(p.states.get(ws(1))).toBe('hot');
+    // The next pass reads both task MRs: the new one is open.
+    await s.pass(p, idle);
+    expect(calls.map((c) => `${c.project}!${c.iid}`)).toEqual(['11!1', '11!1', '12!5']);
+    expect(p.states.get(ws(1))).toBe('hot');
+  });
+
   it('keeps the sandbox on a read error, a 404 or a missing assignment, logs once per pass and reads again only after the interval', async () => {
     const p = provider(1, 2, 3);
     publish(1, 11, 1);
