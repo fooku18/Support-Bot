@@ -580,7 +580,7 @@ and under gVisor (`runsc --platform=systrap`):
 
 1. **Sentinel:** the image's tar loads (tag and label as above); `docker run
 --rm support-agent/sentinel:1 --exit` exits 0; without it the container
-   runs and `docker stop` ends it within a second; after a start,
+   runs and ends on `SIGTERM` from `docker stop` (exit code 0); after a start,
    `support-agent-sentinel` is running, survives `docker system prune -af`,
    and is back within seconds after `docker stop` + `docker system prune
 -af` (the image reloaded) or `docker rm -f`.

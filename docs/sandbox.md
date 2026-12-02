@@ -154,7 +154,7 @@ revision, or the image's revision label). The checks:
    writes;
 5. a background process: its port, its log, its stop;
 6. `dockerd` and the sentinel: loaded with its label, running, `--exit`,
-   stopped within a second, back after `docker stop` plus
+   ending on `SIGTERM` (exit code 0), back after `docker stop` plus
    `docker system prune -af` and after `docker rm -f`;
 7. a two-service Compose stack with host networking;
 8. a plain `docker run` reaching the proxy through the shim and the CLI's

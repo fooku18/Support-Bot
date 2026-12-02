@@ -1067,7 +1067,11 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       sandbox step; each run re-checks that the thread's earlier checkouts
       are still readable with the channel's current access (PR A's open
       point); Compose commands are bounded by the run's budget, not by
-      `exec`'s limit.
+      `exec`'s limit. Since the sync with `main` at `0fc1e84`, the sandbox
+      instructions build on the built-in instructions v2 (#105): its shared
+      sections, a role and a reply that cover the work in the sandbox, then
+      `## Repositories`, `## Plan first` and `## Work in the sandbox`; the
+      sandbox execution-policy hash changed once with them.
 - [x] B2-4: the T3 `sandbox` suite (green, 16 records, about 55 s), the
       Compose test stack's opt-in sandbox (`--coding-mode sandbox`,
       `deploy/compose.sandbox.yaml`), the `static` provider's suspend (every
