@@ -454,6 +454,20 @@ Restored from `79f4c4a` and adapted:
   uploaded to the task merge request's project only. An upload GitLab places
   elsewhere is uncertain. Media uploaded before a failed merge request write
   stay on GitLab unattached.
+- **Task completion (decision 73):** with `CODING_PUBLISH=on`, the
+  sandbox's periodic pass checks hot and suspended sandboxes whose workspace
+  has publication intents. Each intent records the channel's GitLab
+  assignment. The sweep reads each task merge request with
+  `get_merge_request` through the CLI runtime, for the recorded instance
+  only, and fetches no secret. It reads each workspace at most once per 10
+  minutes, and at most 3 workspaces per pass. Only `merged` or `closed`
+  counts as done; anything else, a read error or a changed assignment keeps
+  the sandbox. When all are done, the provider's `closeUnlessBusy`
+  (try-lock, no registered run, reason `task-complete`) closes it, as
+  retention does. A done result is cached for the interval. A merge request
+  reopened within it can therefore still lead to a close: the next step
+  then starts again from the mirror. Phase C adds "no CI watch is active" at
+  the marked hook.
 - **Description:** the model's text (redacted, at most 8,000 characters) in
   the bot section; follow-ups replace only that section, keep a title a
   person changed, and refuse to update a description GitLab answered cut.
@@ -1133,7 +1147,7 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
 - [x] Restore publication from `79f4c4a`: the publisher, the publish
       project, the candidate store, the publication record and the intents
       (the intent journal is the publication record); the `publish` tool.
-- [ ] The task-completion sweep: close a workspace's sandbox once all its
+- [x] The task-completion sweep: close a workspace's sandbox once all its
       task merge requests are merged or closed and no run is active.
 - [x] `create_merge_request`, `update_merge_request` and
       `upload_project_file` over REST, in the agent and the tool runtime,
