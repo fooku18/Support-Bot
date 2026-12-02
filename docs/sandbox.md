@@ -274,8 +274,9 @@ only) or **closed** (neither):
   `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
   sweep can suspend it.
 - **Close** deletes the pod, then the claim, and waits until both are gone:
-  when the task is complete, after `SANDBOX_PARK_TTL_DAYS`, by the parked
-  limit, or before workspace retention deletes the workspace.
+  when the task is complete (with `CODING_PUBLISH=on`, see "Task
+  completion" below), after `SANDBOX_PARK_TTL_DAYS`, by the parked limit, or
+  before workspace retention deletes the workspace.
 
 The `static` provider (one fixed daemon for the Compose test instance and
 T3) has no pod or claim, and every thread shares its one sandbox:
@@ -294,8 +295,8 @@ T3) has no pod or claim, and every thread shares its one sandbox:
   never clones an earlier scenario's dependency without providing it, nor
   reads its generated overrides. Images and the build cache stay as a
   cache.
-- Retention never closes it: an old thread must not empty the sandbox of the
-  thread that runs now.
+- Neither retention nor the task-completion sweep closes it: an old thread
+  must not empty the sandbox of the thread that runs now.
 
 A transition records its intent before its first change, so a restarted
 agent finishes it. On start the agent adopts its own hot pods, finishes
@@ -400,8 +401,9 @@ lock from its start (or, when confirmed during the run, from its first
 sandbox step) to its end, so no sweep suspends its sandbox meanwhile; at the
 end the sandbox stays hot and the idle sweep (every minute) suspends it after
 `SANDBOX_IDLE_TTL_SECONDS`. A user's cancel suspends it once the cancelled run
-has stopped. Close happens through the park TTL, the parked limit and
-workspace retention, which closes the sandbox (pod, then claim) before it
+has stopped. Close happens through task completion (with
+`CODING_PUBLISH=on`), the park TTL, the parked limit and workspace
+retention, which closes the sandbox (pod, then claim) before it
 deletes the workspace. A thread's checkouts carry edits across runs and its
 git dependencies their full history, so before a run exposes any of it
 (mirror reads, the sandbox's resume, commands, clones) it checks every
@@ -597,8 +599,33 @@ merge request to the answer. The run's inspection lists the receipts.
 The model's title and description are redacted before they reach GitLab.
 The GitLab credential stays in the agent's Git process environment and the
 tool runtime; it never reaches the sandbox, a tool result or a log line.
-Completing a task merge request (a sweep after the merge) is not part of
-this release.
+
+**Task completion.** A sandbox is closed (pod, then claim) once **all** of
+its workspace's task merge requests are merged or closed and no run of the
+thread is active. The sandbox lifecycle's pass (every minute) runs this
+sweep after its own, and only while the lifecycle is ready:
+
+- It checks the workspaces whose sandbox is hot or suspended and that have
+  a publication intent (`publication/<slug>.json`, one task merge request
+  per project). The intent is the publication record: it is written before
+  any remote write and keeps the merge request's IID; the receipts are per
+  run.
+- It reads each task merge request with `get_merge_request` through the CLI
+  runtime, for the GitLab assignment the publication recorded (team,
+  channel, instance), while the channel still has that assignment. It
+  never writes to GitLab and fetches no credential.
+- Only `merged` or `closed` counts as done. An open or locked merge
+  request, a read error, a 404, an intent without a merge request and a
+  missing or changed assignment keep the sandbox, with one log line
+  `task completion keeps workspace=<16 characters>: <reason>` for that
+  check.
+- A workspace is read at most once every 10 minutes and at most 3
+  workspaces per pass. A done verdict is kept until then (or until a
+  publication changes), so a busy workspace is closed by a later pass
+  without another read.
+- The close only try-locks the workspace and checks again under the lock
+  that no run is registered; it logs `sandbox close workspace=<16
+characters> reason=task-complete`. The sweep never acquires a sandbox.
 
 ## `admin-cli sandbox-check`
 
