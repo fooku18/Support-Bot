@@ -43,7 +43,8 @@ branches, tags, CI variables or project settings.
 The typed contract between the agent and the tool runtime is version 7. Both
 come from the same image; the agent refuses a tool runtime with another
 version. Besides the reads, it has three writes. Only the agent's publication
-step calls them; they are never model tools:
+step calls them. They are never model tools and never appear in the read
+catalog above, so no answer, Code Mode script or exploration can reach them:
 
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,13 +55,17 @@ step calls them; they are never model tools:
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An
 answer in any other shape is an invalid response. Every other argument is
-refused, not dropped.
+refused, not dropped. The publication step also reads `get_current_user`,
+the token's own user, to author its commits; that read is not a model tool
+either.
 
 The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
 `off`; any other value stops it at startup and fails
 `admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
 runtime refuses all three writes before it contacts GitLab, and reads work
-as before. Set the same value on the agent and on the tool runtime.
+as before. Set the same value on the agent and on the tool runtime. The
+agent offers the `publish` tool only in `CODING_MODE=sandbox` with
+`CODING_PUBLISH=on`.
 
 A write is sent once. The agent never resends it after a lost connection.
 A failed write is either refused (GitLab answered 3xx or 4xx: nothing
@@ -205,5 +210,12 @@ covers the typed reads and a long job trace. Without a model, the T3
 the CLI runtime and the egress proxy against a synthetic
 GitLab host, and the three publication writes: refused by a tool runtime with
 `CODING_PUBLISH` off before any request to that host, sent by one with it on.
+The T3 [`sandbox` suite](testing.md#native-integration-suites-t3) publishes
+from the coding sandbox to a fake GitLab: the push, the task merge request,
+a follow-up commit, a screenshot upload, the receipts, and the stops on a
+merged, closed, retargeted or uncertain merge request. With a real model,
+[`coding-publish.json`](../tests/live/scenarios/coding-publish.json) publishes
+to the live-test project and reads the result back with reads only
+([live-test setup](live-test-setup.md#coding-publish)).
 Set the test project in `.env.e2e` (see
 [the GitLab test project](live-test-setup.md#11-the-gitlab-test-project)).
