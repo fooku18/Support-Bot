@@ -1133,9 +1133,9 @@ PR **B2: develop** (`CODING_MODE=sandbox`, without `publish`)
       uid 1000 in the sandbox). An `up` outside sandbox mode removes the
       sandbox's stopped containers, so a stack without the overlay (an older
       checkout's) adopts the project again.
-- [ ] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
+- [x] T4 stub suite and T5 `coding-sandbox` on the test instance: a first
       run on the images of `f905e9c` passed `coding-sandbox`; the final head
-      is still to run.
+      `23cfd9c` ran them too (see Verification).
 - [x] Web tools in coding runs (operator, 2026-11-30): web search in every
       coding run; web fetch only with a ready `webFetch` assignment in the
       channel, as in answer mode; web tools stay in the agent, and the
@@ -1166,11 +1166,19 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
       (`tests/live/fixtures/gitlab-project/`): a Compose file on the
       sandbox's offline sentinel image and a lint job for merge request
       pipelines (reused by C).
-- [ ] Push the fixture files to the live-test project; T3 `sandbox` run;
-      T5 `coding-publish`.
-- [ ] Each `coding-publish` run leaves its task branch, merge request and
+- [x] Push the fixture files to the live-test project (commit `474e485a`
+      on its default branch: `compose.yaml`, `ci/lint.yml` and the
+      `.gitlab-ci.yml` changes the fixture README describes, with
+      `[skip ci]`; checked by read-back); T3 `sandbox` run; T5
+      `coding-publish`.
+- [x] Each `coding-publish` run leaves its task branch, merge request and
       screenshot in the live-test project as evidence; tests never close
-      them, so they accumulate until the operator cleans up.
+      them, so they accumulate until the operator cleans up
+      (`docs/live-test-setup.md`).
+- [x] The live runner's question step waits for the question: a status
+      line can come before it while the run is already suspended, and the
+      step failed on that line (`expected_question_fact_missing` in the
+      first `coding-publish` run). It now fails after four such polls.
 
 PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
 
@@ -1264,6 +1272,38 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     `web-fetch` fail as on `main`.
 - **PR B2, review:** seven rounds (Astra; rounds 5–7 deltas approved by
   Jakob and the orchestrator); round 7 approved `23cfd9c`.
+- **PR B3, deterministic (head `969ba03`, images `b3-969ba03`):** T0–T2;
+  T3 `sandbox` 26 records (7 publication cases against the fake GitLab),
+  `application` 82, `settings` 2, `backup` 18 (migrations `0001` to
+  `0003-publications`), `telemetry` 8, `tools` 18. The first `sandbox` run
+  failed `two-apps-on-one-default-port-moved-by-their-env-reach-the-intended-backend`
+  once: `process_logs` did not yet show the backend's `listening` line
+  although its port was open and it had served a request. The rerun
+  passed. The check is B2 code; the log line can lag behind the port
+  (open item). T3 `tools` first failed `datadog-read-through-egress`: an
+  oversized upload refused by the publish-off CLI runtime reset the
+  keep-alive connection the next request reused. Fixed in `512464e` (the
+  runtime stops reading and closes the connection after its answer) with a
+  test that fails on the old code.
+- **PR B3, live (Compose test instance, images `b3-969ba03`):**
+  - T4 stub suite: all scenarios pass except `cancel`, which fails the
+    same way on `main` (`e2b7aef`, report `64d9a34b`): no reply after the
+    cancel (`expected_answer_fact_missing`).
+  - T5 `coding-sandbox` passes (report `16639075`).
+  - T5 `coding-publish` passes (report `ce95d1a6`, driver at `0f37783`):
+    the plan question, a `Confirm plan` reply, a change, a screenshot and
+    `publish` open one task merge request in the live-test project; the
+    follow-up run updates the same merge request with a new commit; the
+    read-back confirms branch, commit, files and media. The first run
+    failed in the driver, not in the bot (the question-step item above).
+  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, the
+    page reader times out) and fails the same way on `main` (`e2b7aef`,
+    report `95288fc4`).
+  - Afterwards the test instance rests on the `main-e2b7aef28bc9` images,
+    gateway mode, coding off. Its native store keeps `0003-publications`;
+    `main` images log a store ahead of them and run.
+  - The head merges `main` (`e2b7aef`, the adapter's wait for long runs)
+    after these runs.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1304,8 +1344,13 @@ through T5 and after merge, by switching them on in a test channel.
       the run's end waits for a check still in flight.
 - [ ] **Deployment:** run `upgrade` before the B3 images serve, and check
       that `schema_migrations` lists `0003-publications`.
-- [ ] **T5:** the test instance needs the sandbox container. Docker inside
-      it needs the capabilities above on the test host.
+- [x] **T5:** the test instance needs the sandbox container. Docker inside
+      it needs the capabilities above on the test host (in place since B2;
+      `coding-sandbox` and `coding-publish` pass).
+- [ ] **T3 `sandbox` flake (seen in B3):** the `two-apps…` check reads
+      `process_logs` once after `wait_for_port`; the backend's `listening`
+      line can lag. Poll the logs for a few seconds, or move the check to a
+      later step.
 - [ ] **Later:** check which Node versions the target repos require.
 - [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations
