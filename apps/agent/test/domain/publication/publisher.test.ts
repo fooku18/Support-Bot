@@ -141,6 +141,49 @@ describe('trusted Git transport (real Git remotes)', () => {
     );
   });
 
+  it('streams a base tree whose listing is larger than the Git output bound', async () => {
+    // The base: 70,000 files under long paths, about 12 MB of `ls-tree` records
+    // (over the 8 MiB bound of a buffered Git call), sharing one blob.
+    const seed = path.join(path.dirname(remote.remoteDir), 'seed');
+    const files = Array.from(
+      { length: 70_000 },
+      (_, i) => `M 100644 :1 d${i % 100}/${'f'.repeat(100)}${i}\n`,
+    );
+    const stream = [
+      'blob\nmark :1\ndata 2\nx\n',
+      `commit refs/heads/main\ncommitter t <t@local> 0 +0000\ndata 5\nlarge\nfrom ${remote.seedCommit}\n`,
+      ...files,
+      '\n',
+    ].join('');
+    const imported = spawnSync('git', ['fast-import', '--quiet'], {
+      cwd: seed,
+      input: stream,
+      timeout: 60_000,
+    });
+    expect(imported.status).toBe(0);
+    git(seed, ['push', '-q', 'origin', 'main']);
+    const checkout = path.join(work, 'checkout');
+    const branch = 'support-agent/abcdef1234567890';
+    await cloneApprovedProject({ ...options, checkoutDir: checkout, taskBranch: branch });
+    const published = path.join(work, 'published');
+    fs.mkdirSync(published);
+    fs.writeFileSync(path.join(published, 'README.md'), '# smaller\n');
+    const staging = path.join(work, 'staging');
+    const { commit } = await buildStagingCommit({
+      ...options,
+      author,
+      stagingDir: staging,
+      snapshot: manifestOf(published),
+      message: 'support-agent: smaller [op:large]',
+      taskBranch: branch,
+    });
+    const listed = spawnSync('git', ['ls-tree', '--name-only', commit], {
+      cwd: staging,
+      encoding: 'utf8',
+    });
+    expect(String(listed.stdout).trim()).toBe('README.md');
+  }, 120_000);
+
   it('ignores mutated workspace .git/config: publication derives from trusted policy', async () => {
     const checkout = path.join(work, 'checkout');
     const branch = 'support-agent/abcdef1234567890';

@@ -287,6 +287,70 @@ async function git(
   });
 }
 
+/** Longest NUL-delimited record of a streamed listing (mode, type, object ID, path). */
+const MAX_GIT_RECORD_BYTES = 64 * 1024;
+
+/**
+ * Streams a NUL-delimited Git listing record by record, so a tree with many
+ * files is never held whole (the sandbox's tree policy admits more than the
+ * 8 MiB bound of `git`). `onRecord` may throw to stop.
+ */
+async function gitRecords(
+  args: string[],
+  cwd: string,
+  env: Record<string, string>,
+  onRecord: (record: string) => void,
+  timeoutMs = 60_000,
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+    });
+    let pending: Buffer = Buffer.alloc(0);
+    let stderr = '';
+    let stopped: unknown = null;
+    const stop = (error: unknown) => {
+      stopped ??= error;
+      child.kill('SIGKILL');
+    };
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (stopped !== null) return;
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      let start = 0;
+      try {
+        for (let at = pending.indexOf(0, start); at >= 0; at = pending.indexOf(0, start)) {
+          onRecord(pending.subarray(start, at).toString('utf8'));
+          start = at + 1;
+        }
+      } catch (error) {
+        stop(error);
+        return;
+      }
+      pending = pending.subarray(start);
+      if (pending.length > MAX_GIT_RECORD_BYTES)
+        stop(new PublisherError('Git listing record too long', true));
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-8000);
+    });
+    child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
+    child.on('close', (code) => {
+      if (stopped !== null) return reject(stopped);
+      if (code !== 0) return reject(classifyGitFailure(redactGitStderr(stderr, env)));
+      try {
+        if (pending.length > 0) onRecord(pending.toString('utf8'));
+      } catch (error) {
+        return reject(error);
+      }
+      resolve();
+    });
+  });
+}
+
 export async function cloneApprovedProject(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string },
 ): Promise<{ baseCommit: string; baseTree: string }> {
@@ -441,16 +505,17 @@ async function streamBlob(
 
 /** Submodule entries (mode 160000) of a fetched commit's tree: path -> commit. */
 async function gitlinksOf(stagingDir: string, commit: string): Promise<Map<string, string>> {
-  const listed = await git(
+  const gitlinks = new Map<string, string>();
+  await gitRecords(
     ['ls-tree', '-r', '-z', '--full-tree', commit],
     stagingDir,
     trustedGitEnv(null),
+    (record) => {
+      if (!record.startsWith('160000 ')) return;
+      const match = /^160000 commit ([0-9a-f]{40,64})\t(.+)$/s.exec(record);
+      if (match !== null) gitlinks.set(match[2] as string, match[1] as string);
+    },
   );
-  const gitlinks = new Map<string, string>();
-  for (const record of listed.split('\0')) {
-    const match = /^160000 commit ([0-9a-f]{40,64})\t(.+)$/s.exec(record);
-    if (match !== null) gitlinks.set(match[2] as string, match[1] as string);
-  }
   return gitlinks;
 }
 
@@ -565,7 +630,7 @@ export async function buildStagingCommit(
   assertSubmodulesUntouched(snapshot.manifest, gitlinks);
   await git(['read-tree', '--empty'], stagingDir, env);
   const entries: string[] = [];
-  const expected: string[] = [];
+  const expected = new Set<string>();
   const seen = new Set<string>();
   for (const file of snapshot.manifest.files) {
     if (file.path.length > 1024 || seen.has(file.path))
@@ -584,25 +649,20 @@ export async function buildStagingCommit(
       file.sha256,
     );
     entries.push(`${file.mode} ${blob}\t${file.path}\0`);
-    expected.push(`${file.mode} blob ${blob}\t${file.path}\0`);
+    expected.add(`${file.mode} blob ${blob}\t${file.path}`);
   }
   for (const [gitlink, commit] of gitlinks) {
     entries.push(`160000 ${commit}\t${gitlink}\0`);
-    expected.push(`160000 commit ${commit}\t${gitlink}\0`);
+    expected.add(`160000 commit ${commit}\t${gitlink}`);
   }
-  expected.sort();
   await git(['update-index', '-z', '--index-info'], stagingDir, env, 30_000, entries.join(''));
   const tree = await git(['write-tree'], stagingDir, env);
-  const actual = await git(['ls-tree', '-rz', tree], stagingDir, env);
-  if (
-    JSON.stringify(
-      actual
-        .split('\0')
-        .filter(Boolean)
-        .map((e) => e + '\0')
-        .sort(),
-    ) !== JSON.stringify(expected)
-  )
+  // Every listed entry is an expected one, once, and none is missing.
+  let differs = false;
+  await gitRecords(['ls-tree', '-rz', tree], stagingDir, env, (record) => {
+    if (record !== '' && !expected.delete(record)) differs = true;
+  });
+  if (differs || expected.size > 0)
     throw new PublisherError('staged tree differs from tested snapshot', true);
   const head = async (commit: string, reused: boolean) => {
     await git(['update-ref', `refs/heads/${taskBranch}`, commit], stagingDir, env);
