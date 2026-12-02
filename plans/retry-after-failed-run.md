@@ -49,12 +49,17 @@ authorization, and the channel's **Automatic thread replies** setting.
 
 ## Verification
 
-- Deterministic: pending.
-- Live: pending.
+- Deterministic: T0–T2 passed (Slack 286 tests, agent 1115). T3
+  `application` passed (83 records, 71 s) with both new checks. Before the
+  change the new adapter test fails (no decider call for a thread without
+  `delivered`) and the T3 retry check fails with
+  `thread_requires_explicit_control`.
+- Live: BLOCKED until the image is deployed to staging; then in #test-1234 a
+  run that ends without an answer, followed by a plain "try again".
 
 ## Rollout
 
-Pending.
+Merge, then pin the image in the deployment repo (`scripts/pin-support-bot.sh`).
 
 ## Open items
 
