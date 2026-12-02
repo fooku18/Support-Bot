@@ -231,12 +231,10 @@ const cases: Case[] = [
 ];
 
 const asRoot = process.getuid?.() === 0;
-const checkable = asRoot
-  ? cases.filter((entry) => entry.env.NATIVE_CODING_STORE !== readonly)
-  : cases;
 
 describe('the coding switches', () => {
-  it.each(checkable)('config-check and startup agree: $name', async (entry) => {
+  it.for(cases)('config-check and startup agree: $name', async (entry, { skip }) => {
+    skip(asRoot && entry.env.NATIVE_CODING_STORE === readonly, 'root can write a read-only store');
     for (const offline of [false, true]) {
       const expected = offline && entry.offline ? entry.offline : entry;
       const lines: string[] = [];
