@@ -201,7 +201,7 @@ describe('compileDocument tool assignments', () => {
   const base = {
     installations: [installation],
     channels: [
-      { teamId: 'T0TEAM1', channelId: 'C0CHAN1', enabled: true },
+      { teamId: 'T0TEAM1', channelId: 'C0CHAN1', enabled: true, name: 'team-support' },
       { teamId: 'T0TEAM1', channelId: 'C0CHAN2', enabled: true },
       { teamId: 'T0TEAM1', channelId: 'C0OFF', enabled: false },
     ],
@@ -267,9 +267,11 @@ describe('compileDocument tool assignments', () => {
       'atlassian',
       'codeMode',
     ]);
+    expect(document.toolAssignments[0]?.channelName).toBe('team-support');
     expect(document.toolAssignments[1]).toEqual({
       teamId: 'T0TEAM1',
       channelId: 'C0CHAN2',
+      channelName: null,
       modelKey: null,
       effort: null,
       systemPrompt: null,

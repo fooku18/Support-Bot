@@ -136,6 +136,7 @@ export interface CoordinatorRunConfiguration {
   /** Runtime-owned logical-run session pin, populated by the first session ACK. */
   nativeSession?: { id: string; resumed: boolean };
   channel: {
+    name: string | null;
     modelKey: string | null;
     effort: ModelEffort | null;
     systemPrompt: string | null;
@@ -156,6 +157,7 @@ export function coordinatorRunConfiguration(
   return {
     config: { version: config.version, hash: config.hash, adminHash: snapshot.hash },
     channel: {
+      name: channel?.channelName ?? null,
       modelKey: channel?.modelKey ?? null,
       effort: (channel?.effort ?? null) as ModelEffort | null,
       systemPrompt: channel?.systemPrompt ?? null,

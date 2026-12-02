@@ -14,6 +14,7 @@ import {
 } from './generated/authorization-policy.js';
 import {
   ATLASSIAN_READ_OPERATIONS,
+  CHANNEL_NAME,
   kindNeedsProbe,
   MCP_KINDS,
   TOOL_KIND_CODES,
@@ -48,6 +49,7 @@ export interface ChannelRow {
   teamId: string;
   channelId: string;
   enabled: boolean;
+  name?: string;
 }
 
 export interface CompiledInstallation {
@@ -337,6 +339,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     return {
       teamId: row.teamId,
       channelId: row.channelId,
+      channelName: row.name && CHANNEL_NAME.test(row.name) ? row.name : null,
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
       effort: efforts.get(key) ?? efforts.get(row.teamId) ?? null,
       systemPrompt: prompts.get(key) ?? prompts.get(row.teamId) ?? null,

@@ -447,6 +447,9 @@ export function parseAtlassianCredential(stored: string): AtlassianCredential {
 
 // --- Compiled channel assignment (document section `toolAssignments`) ---------------
 
+/** A Slack channel name without `#`: lowercase letters, digits, `-`, `_` and `.`, at most 80. */
+export const CHANNEL_NAME = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+
 /** One assigned instance as the agent and the runner see it: non-secret settings only. */
 export interface AssignedTool {
   kind: ToolKind;
@@ -473,6 +476,8 @@ export interface AssignedTool {
 export interface ChannelToolAssignment {
   teamId: string;
   channelId: string;
+  /** The channel's Slack name without `#`, as the admin last saw it; null when unknown. */
+  channelName: string | null;
   /**
    * The channel's effective model key (channel choice, else the workspace
    * default); null runs the deployment default (`MODEL_DEFAULT_KEY`).
