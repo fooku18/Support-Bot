@@ -163,18 +163,40 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as Uint8Array);
-    total += buf.length;
-    if (total > maxBytes) {
-      throw new Error('request body exceeds the bounded size');
-    }
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
+/**
+ * The request's body, at most `maxBytes`. Past the bound it stops reading
+ * (the request is paused, not destroyed) and rejects: the caller answers
+ * with `answerRequestError`, which closes the connection.
+ */
+export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const onData = (chunk: Buffer | string): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        req.off('data', onData);
+        req.pause();
+        reject(new Error('request body exceeds the bounded size'));
+        return;
+      }
+      chunks.push(buf);
+    };
+    req.on('data', onData);
+    req.once('end', () => resolve(Buffer.concat(chunks)));
+    req.once('error', reject);
+  });
+}
+
+/**
+ * A refused request's answer. A request whose body wasn't read to its end
+ * (an upload over the bound) closes the connection after the answer: its
+ * unread bytes must never reach the next request on a kept-alive connection.
+ */
+export function answerRequestError(req: IncomingMessage, res: ServerResponse, err: unknown): void {
+  if (!req.complete) res.setHeader('connection', 'close');
+  json(res, 400, { error: err instanceof Error ? err.message.slice(0, 200) : 'bad request' });
 }
 
 /** Result of one typed GitLab request (redacted; a repository file decoded first). */
@@ -1378,7 +1400,7 @@ export async function startCliRuntimeServer(): Promise<void> {
       }
       json(res, 404, { error: 'not found' });
     } catch (err) {
-      json(res, 400, { error: err instanceof Error ? err.message.slice(0, 200) : 'bad request' });
+      answerRequestError(req, res, err);
     }
   });
   server.listen(port, () => {
