@@ -42,7 +42,7 @@ import { longText, respond } from '../../apps/model-stub/src/directives.js';
 import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-const exactly = (code: string) => new RegExp(`^${code}$`);
+const exactly = (code: string) => new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 it('requires provider-annotated citations in the delivered reply and attached answer', () => {
   const citation = '[RFC 2606](https://www.rfc-editor.org/rfc/rfc2606)';
   const expected = { contains: ['Reserved'] };
@@ -2726,6 +2726,21 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
           a.includes('stop') ? 'down' : `up${a.includes('model-stub') ? ' stub' : ' gateway'}`,
         )
         .filter((step, i, all) => step !== 'down' || all[i - 1] !== 'down');
+    /** The services of each `compose stop`, grouped by `down`. */
+    const downs = () => {
+      const groups: string[][][] = [];
+      let stopping = false;
+      for (const a of calls().filter(
+        (c) => c[0] === 'compose' && (c.includes('stop') || c.includes('up')),
+      )) {
+        if (a.includes('stop')) {
+          if (!stopping) groups.push([]);
+          groups.at(-1)!.push(a.slice(a.indexOf('stop') + 1));
+        }
+        stopping = a.includes('stop');
+      }
+      return groups;
+    };
     const summary = () => {
       const dir = f.root + '/artifacts/native-live';
       return fs
@@ -2743,7 +2758,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         restore();
       }
     };
-    return { ...f, deps, modes, calls, steps, summary, withDocker };
+    return { ...f, deps, modes, calls, steps, downs, summary, withDocker };
   }
 
   it('blocks a mode mismatch without --switch-mode and names the flag', async () => {
@@ -2794,6 +2809,9 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       expect(s.modes).toEqual(['stub', 'stub']);
       expect(fs.readFileSync(s.root + '/model-mode', 'utf8')).toBe('gateway\n');
       expect(s.steps()).toEqual(['down', 'up stub', 'down', 'up gateway']);
+      // Each down stops intake first; leaving stub mode stops the stub too.
+      for (const stops of s.downs()) expect(stops[0]).toEqual(['adapter']);
+      expect(s.downs()[1]!.flat()).toContain('model-stub');
       expect(s.summary()).toMatchObject({
         outcome: 'passed',
         modelModeSwitch: {
@@ -2897,6 +2915,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         `npm run test:stack:up -- --instance-dir ${s.root} --model-mode gateway`,
       );
       expect(s.steps().at(-1)).toBe('down');
+      expect(s.downs().at(-1)).toEqual([['adapter']]);
     } finally {
       log.mockRestore();
       error.mockRestore();

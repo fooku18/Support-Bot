@@ -217,11 +217,19 @@ describe('native deployment conversion', () => {
     // the egress proxy gets the model and base URL to admit the reader's host.
     const c = parse(fs.readFileSync(overlay, 'utf8'));
     expect(Object.keys(c.services).sort()).toEqual(['egress', 'native-answer']);
+    const required = (name: string) => new RegExp(`^\\$\\{${name}:\\?.+\\}$`);
     const [secret] = Object.keys(c.secrets);
     expect(Object.keys(c.secrets)).toEqual([secret]);
+    expect(c.secrets[secret!].file).toMatch(required('NATIVE_WEB_FETCH_API_KEY_FILE'));
     expect(c.services['native-answer'].secrets).toEqual([secret]);
+    expect(c.services['native-answer'].environment.NATIVE_WEB_FETCH_MODEL).toMatch(
+      required('NATIVE_WEB_FETCH_MODEL'),
+    );
     expect(c.services['native-answer'].environment.NATIVE_WEB_FETCH_API_KEY_FILE).toBe(
       `/run/secrets/${secret}`,
+    );
+    expect(c.services.egress.environment.NATIVE_WEB_FETCH_MODEL).toMatch(
+      required('NATIVE_WEB_FETCH_MODEL'),
     );
     expect(Object.keys(c.services.egress.environment).sort()).toEqual([
       'NATIVE_WEB_FETCH_BASE_URL',
@@ -440,10 +448,15 @@ describe('native deployment conversion', () => {
 
   it('keeps maintenance and the stub opt-in, the networks internal and egress the only way out', () => {
     const c = parse(fs.readFileSync('deploy/compose.yaml', 'utf8'));
+    expect(new URL(c.services.adapter.environment.NATIVE_APPLICATION_URL).hostname).toBe(
+      'native-answer',
+    );
     expect(c.services['native-provision'].profiles).toEqual(['maintenance']);
     expect(c.services['native-upgrade']).toMatchObject({
       profiles: ['maintenance'],
+      command: ['upgrade'],
       network_mode: 'none',
+      depends_on: { 'native-postgres': { condition: 'service_healthy' } },
     });
     expect(c.services['native-upgrade'].secrets).toBeUndefined();
     expect(c.services['native-upgrade'].image).toBe(c.services['native-provision'].image);
@@ -455,6 +468,7 @@ describe('native deployment conversion', () => {
     expect(stub.cap_drop).toEqual(['ALL']);
     expect(stub.ports).toBeUndefined();
     expect(stub.secrets).toBeUndefined();
+    expect(JSON.stringify(stub.healthcheck.test)).toContain('/healthz');
     // Coding is off unless test:stack:up --coding-mode asks for it; env files can't select it.
     expect(c.services['native-answer'].environment.CODING_MODE).toBe(
       '${NATIVE_TEST_CODING_MODE:-off}',
