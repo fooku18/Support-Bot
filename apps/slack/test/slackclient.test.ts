@@ -366,13 +366,16 @@ describe('native read-only rate limits', () => {
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('port unavailable');
+      const waits: number[] = [];
       const client = createSlackClient('synthetic', {
         slackApiUrl: `http://127.0.0.1:${address.port}/`,
         boundedReadRetries: true,
+        readRetryDelay: async (ms) => {
+          waits.push(ms);
+        },
       });
-      const start = Date.now();
       expect((await client.conversations.members({ channel: 'CTEST' })).members).toEqual([]);
-      expect(Date.now() - start).toBeGreaterThanOrEqual(950);
+      expect(waits).toEqual([1000]);
       await expect(
         client.chat.postMessage({ channel: 'CTEST', text: 'never replay' }),
       ).rejects.toBeDefined();
@@ -383,6 +386,7 @@ describe('native read-only rate limits', () => {
       await expect(
         client.conversations.replies({ channel: 'CTEST', ts: '1.000001' }),
       ).rejects.toBeDefined();
+      expect(waits).toEqual([1000, 1000, 1000]);
       expect(Object.fromEntries(calls)).toEqual({
         '/conversations.members': 2,
         '/chat.postMessage': 1,

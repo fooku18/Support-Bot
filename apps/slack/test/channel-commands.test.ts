@@ -381,6 +381,21 @@ describe('receipt reconciliation', () => {
     expect(stopped).toBe(true);
     expect(request).toHaveBeenCalledOnce();
   });
+  it('polls for receipts every second until stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      const { handler, request } = setup();
+      request.mockResolvedValue(null);
+      handler.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(request).toHaveBeenCalledTimes(2);
+      await handler.stop();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('reconciles a possibly posted receipt before any repost', async () => {
     const { handler, request, webClient } = setup();
     request

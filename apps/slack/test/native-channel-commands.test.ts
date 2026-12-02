@@ -710,12 +710,13 @@ describe('native startup command routing at the Socket Mode call site', () => {
   });
 
   it('starts and drains the retained durable receipt worker with adapter lifecycle', async () => {
+    const { ChannelCommandHandler } = await import('../src/channel-commands.js');
+    const stop = vi.spyOn(ChannelCommandHandler.prototype, 'stop');
     const { calls } = await setup();
     expect(calls.some((c) => c.path.endsWith('/claim-receipt'))).toBe(true);
     await adapter!.close();
-    const count = calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(calls).toHaveLength(count);
+    expect(stop).toHaveBeenCalledOnce();
+    stop.mockRestore();
   });
 });
 
