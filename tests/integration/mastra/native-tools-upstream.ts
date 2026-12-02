@@ -131,58 +131,6 @@ async function answer(
         web_url: `https://${GITLAB_HOST}/fixture/project`,
       });
     const project = `/api/v4/projects/${GITLAB_PROJECT}`;
-    const web = `https://${GITLAB_HOST}/${GITLAB_PROJECT}`;
-    // The list reads answer any query: the suite asserts the query it received.
-    if (method === 'GET' && path === '/api/v4/projects')
-      return send(res, 200, [
-        {
-          id: 4242,
-          name: 'project',
-          path_with_namespace: GITLAB_PROJECT,
-          default_branch: 'main',
-          description: `TOOLS_FACT_gitlab_list_projects echo ${credentials.gitlab}`,
-          web_url: web,
-        },
-        {
-          id: 4243,
-          name: 'other',
-          path_with_namespace: 'fixture/other',
-          default_branch: 'trunk',
-          description: null,
-          web_url: `https://${GITLAB_HOST}/fixture/other`,
-        },
-      ]);
-    if (method === 'GET' && path === `${project}/repository/branches`)
-      return send(res, 200, [
-        {
-          name: GITLAB_RELEASE_BRANCH,
-          default: false,
-          protected: true,
-          merged: false,
-          web_url: `${web}/-/tree/${GITLAB_RELEASE_BRANCH}`,
-          commit: {
-            id: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
-            short_id: '5f1e2d3c',
-            title: `TOOLS_FACT_gitlab_branch_release echo ${credentials.gitlab}`,
-            committed_date: '2026-11-19T10:00:00.000Z',
-          },
-        },
-      ]);
-    if (method === 'GET' && path === `${project}/merge_requests`)
-      return send(res, 200, [
-        {
-          id: 90017,
-          iid: 17,
-          project_id: 4242,
-          title: 'TOOLS_FACT_gitlab_mr_17 Prepare the November release',
-          description: `echo ${credentials.gitlab}`,
-          state: 'merged',
-          source_branch: GITLAB_RELEASE_BRANCH,
-          target_branch: 'main',
-          web_url: `${web}/-/merge_requests/17`,
-          merged_at: '2026-11-19T12:00:00.000Z',
-        },
-      ]);
     // Like GitLab: an unknown ref is a 404.
     // Like GitLab's files API: the content base64-encoded. The text file
     // echoes the credential inside the encoded content: the runtime must
