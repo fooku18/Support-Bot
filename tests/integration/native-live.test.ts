@@ -3994,6 +3994,15 @@ describe('publish scenarios', () => {
         undefined,
       ),
     ).not.toThrow();
+    // GitLab links a video plainly, without the image `!`.
+    expect(() =>
+      assertPublication(
+        inspection({ media: ['clip-1.mp4'] }),
+        fixture,
+        observed(commit(1), [`[clip-1.mp4](/uploads/${'1'.repeat(32)}/clip-1.mp4)`]),
+        undefined,
+      ),
+    ).not.toThrow();
     const failing = (code: string, change: (o: Observed) => void) => {
       const value = observed();
       change(value);
@@ -4047,6 +4056,11 @@ describe('publish scenarios', () => {
       'published_media_missing',
       (o: Observed) =>
         (o.mr!.description = description(commit(1), ['![x](https://example.com/x.png)'])),
+    );
+    // An upload of another name than the receipt's.
+    failing(
+      'published_media_missing',
+      (o: Observed) => (o.mr!.description = description(commit(1), [upload(2)])),
     );
     for (const change of [
       (o: Observed) => (o.files[0]!.file_path = 'OTHER.md'),

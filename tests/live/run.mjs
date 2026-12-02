@@ -1426,7 +1426,8 @@ export function publicationEvidence(inspection, fixture) {
 }
 /** The bot section of a task MR's description and its task marker. */
 const BOT_SECTION = /<!-- support-agent:start -->([\s\S]*?)<!-- support-agent:end -->/;
-const UPLOAD_MARKDOWN = /!\[[^\]\n]*\]\(\/uploads\/[0-9a-f]{10,64}\/[A-Za-z0-9._-]+\)/g;
+/** An upload's Markdown: an image (`![…](…)`) or, for a video, a plain link. Group 1: the name. */
+const UPLOAD_MARKDOWN = /!?\[[^\]\n]*\]\(\/uploads\/[0-9a-f]{10,64}\/([A-Za-z0-9._-]+)\)/g;
 /** A trailing newline is not significant in a declared file. */
 const fileText = (text) => text.replace(/\r?\n$/, '');
 /**
@@ -1466,8 +1467,12 @@ export function assertPublication(inspection, fixture, observed, previous) {
     !bot.includes(`Commit: ${e.commit}`)
   )
     throw new LiveError('published_mr_description_mismatch');
-  const uploads = bot.match(UPLOAD_MARKDOWN) ?? [];
-  if (uploads.length < (fixture.media ?? 0) || uploads.length !== e.media.length)
+  // The bot section links exactly the receipt's media, at least the declared number.
+  const uploads = [...bot.matchAll(UPLOAD_MARKDOWN)].map((m) => m[1]).sort();
+  if (
+    uploads.length < (fixture.media ?? 0) ||
+    JSON.stringify(uploads) !== JSON.stringify([...e.media].sort())
+  )
     throw new LiveError('published_media_missing');
   if (fixture.followUp) {
     if (!previous) throw new LiveError('publication_followup_without_earlier_publication');
