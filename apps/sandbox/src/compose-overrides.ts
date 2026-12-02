@@ -67,9 +67,8 @@ export class ComposeOverrides {
     const dir = this.openDirectory();
     let removed = 0;
     try {
-      for (const entry of fs.readdirSync(`/proc/self/fd/${dir}`)) {
-        const at = `/proc/self/fd/${dir}/${entry}`;
-        if (STORED_RE.test(entry) && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile())
+      for (const { name, at } of entries(dir)) {
+        if (STORED_RE.test(name) && fs.lstatSync(at, { throwIfNoEntry: false })?.isFile())
           removed += 1;
         fs.rmSync(at, { recursive: true, force: true });
       }
@@ -169,25 +168,39 @@ export class ComposeOverrides {
    * `SANDBOX_COMPOSE_OVERRIDES_KEPT`; `keep` always stays.
    */
   private prune(dir: number, keep: string): void {
-    const at = (entry: string) => `/proc/self/fd/${dir}/${entry}`;
-    const stored: { name: string; mtimeMs: number }[] = [];
+    const stored: { at: Buffer; mtimeMs: number }[] = [];
     let removed = 0;
-    for (const entry of fs.readdirSync(`/proc/self/fd/${dir}`)) {
-      if (entry === keep) continue;
-      const stat = fs.lstatSync(at(entry), { throwIfNoEntry: false });
+    for (const { name, at } of entries(dir)) {
+      if (name === keep) continue;
+      const stat = fs.lstatSync(at, { throwIfNoEntry: false });
       if (stat === undefined) continue;
-      if (STORED_RE.test(entry) && stat.isFile()) {
-        stored.push({ name: entry, mtimeMs: stat.mtimeMs });
+      if (STORED_RE.test(name) && stat.isFile()) {
+        stored.push({ at, mtimeMs: stat.mtimeMs });
         continue;
       }
-      fs.rmSync(at(entry), { recursive: true, force: true });
+      fs.rmSync(at, { recursive: true, force: true });
       removed += 1;
     }
     stored.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const { name } of stored.slice(SANDBOX_COMPOSE_OVERRIDES_KEPT - 1)) {
-      fs.rmSync(at(name), { force: true });
+    for (const { at } of stored.slice(SANDBOX_COMPOSE_OVERRIDES_KEPT - 1)) {
+      fs.rmSync(at, { force: true });
       removed += 1;
     }
     if (removed > 0) this.deps.log('compose-overrides-pruned', { removed });
   }
+}
+
+/**
+ * The entries of the directory open at `dir`, each with its path as the
+ * original bytes (`at`) and its decoded name, only to match against
+ * `STORED_RE`. A name that isn't valid UTF-8 decodes to another name
+ * (U+FFFD in place of the bad bytes), which `rmSync` with `force` would
+ * silently miss; it never matches `STORED_RE`, so it is never counted.
+ */
+function entries(dir: number): { name: string; at: Buffer }[] {
+  const prefix = Buffer.from(`/proc/self/fd/${dir}/`);
+  return fs.readdirSync(prefix, { encoding: 'buffer' }).map((name) => ({
+    name: name.toString('utf8'),
+    at: Buffer.concat([prefix, name]),
+  }));
 }

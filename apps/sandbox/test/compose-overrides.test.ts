@@ -186,6 +186,54 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     fs.chmodSync(h.workspace, 0o755);
   });
 
+  // B2-R6-02: names are read and removed as bytes; decoded, an invalid one names another entry.
+  describe('entries whose names aren’t valid UTF-8', () => {
+    const setup = async () => {
+      const h = harness();
+      const daemon = await h.start();
+      const dir = path.join(h.workspace, '.sandbox', 'compose-overrides');
+      const raw = (...parts: (string | number[])[]) =>
+        Buffer.concat([Buffer.from(`${dir}/`), ...parts.map((part) => Buffer.from(part))]);
+      return {
+        h,
+        daemon,
+        /** The directory's names as hex, so a bad name can't pass as another. */
+        listing: () =>
+          fs
+            .readdirSync(dir, { encoding: 'buffer' })
+            .map((name) => name.toString('hex'))
+            .sort(),
+        plant: () => {
+          fs.writeFileSync(raw([0xff]), 'x');
+          // Looks like a stored override, but isn't one: never counted.
+          fs.writeFileSync(raw('stack-', [0xfe], '.yml'), 'x');
+          fs.mkdirSync(raw('.writing-', [0xc3, 0x28]));
+        },
+      };
+    };
+    const hex = (id: string) => Buffer.from(`${id}.yml`).toString('hex');
+
+    it('are pruned by a store, which keeps the override it stored', async () => {
+      const { h, daemon, listing, plant } = await setup();
+      plant();
+      expect((await put(daemon, 'stack-a', YAML)).status).toBe(200);
+      expect(listing()).toEqual([hex('stack-a')]);
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({ event: 'compose-overrides-pruned', removed: 3 }),
+      );
+    });
+
+    it('are removed by DELETE /v1/compose-overrides, which counts only the stored overrides', async () => {
+      const { daemon, listing, plant } = await setup();
+      for (const id of ['stack-a', 'stack-b'])
+        expect((await put(daemon, id, YAML)).status).toBe(200);
+      plant();
+      const reply = await call(daemon, 'DELETE', '/v1/compose-overrides');
+      expect([reply.status, reply.body]).toEqual([200, { removed: 2 }]);
+      expect(listing()).toEqual([]);
+    });
+  });
+
   // B2-R5-01: Compose opens the stored path later, so its parents must still be the daemon's.
   it('refuses with 500 workspace-unsafe while /workspace or .sandbox is no longer the daemon’s', async () => {
     const h = harness();
