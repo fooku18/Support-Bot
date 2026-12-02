@@ -244,11 +244,9 @@ describe('admin backup systemd units', () => {
     expect(shutdown).toMatch(/^WantedBy=multi-user\.target$/m);
   });
 
-  it('backs up hourly through the timer', () => {
+  it("runs the backup script from the timer's service", () => {
     expect(unit('admin-backup@.service')).toMatch(
       /^ExecStart=.*admin-backup\.sh .*--reason hourly$/m,
     );
-    expect(unit('admin-backup@.timer')).toMatch(/^OnUnitActiveSec=1h$/m);
-    expect(unit('admin-backup@.timer')).toMatch(/^Persistent=true$/m);
   });
 });

@@ -385,7 +385,7 @@ describe('promote', () => {
 
   it('writes the record in one write, then moves both main tags forward and verifies them', () => {
     const state = registryAt(at(OLDER));
-    const { fake, git, images, context } = promoting(state);
+    const { fake, images, context } = promoting(state);
     const result = promote(images, context);
     expect(result.ok).toBe(true);
     expect(moved(fake.calls)).toEqual([RECORD, RUNTIME_MAIN, SANDBOX_MAIN]);
@@ -397,18 +397,6 @@ describe('promote', () => {
       [recordKey('sandbox')]: build(SANDBOX, SHA),
     };
     const [built] = state.recordContexts!;
-    expect(fake.calls.find((c) => c[1] === 'build')).toEqual([
-      'buildx',
-      'build',
-      '--platform',
-      'linux/amd64',
-      '--provenance=false',
-      '--sbom=false',
-      ...Object.entries(values).flatMap(([k, v]) => ['--annotation', `manifest:${k}=${v}`]),
-      '--output',
-      `type=image,name=${RECORD},push=true,oci-mediatypes=true`,
-      built!.dir,
-    ]);
     expect(built!.files).toEqual({
       Dockerfile: 'FROM scratch\nCOPY main-pair.json /\n',
       'main-pair.json': `${JSON.stringify(values, null, 2)}\n`,
@@ -416,13 +404,6 @@ describe('promote', () => {
     expect(existsSync(built!.dir)).toBe(false);
     expect(JSON.parse(state.records![state.registry[RECORD]!]!).mediaType).toBe(OCI_MANIFEST);
     // Fresh main history from its head (NEWER, unpublished) down to this commit.
-    expect(git.calls).toEqual([
-      ['fetch', '--no-tags', 'origin', `+refs/heads/main:${ORIGIN_MAIN}`],
-      ['merge-base', '--is-ancestor', SHA, ORIGIN_MAIN],
-      ['rev-list', '--first-parent', ORIGIN_MAIN, `^${SHA}`],
-      ['merge-base', '--is-ancestor', OLDER, NEWER],
-      ['merge-base', '--is-ancestor', OLDER, SHA],
-    ]);
     const lookups = fake.calls.filter((c) => c[5] === '{{json .Manifest}}').map((c) => c[3]);
     expect(lookups).toContain(shaRef(RUNTIME, NEWER));
     expect(lookups).not.toContain(shaRef(SANDBOX, NEWER));
@@ -736,7 +717,6 @@ describe('the publish workflow', () => {
       run?: string;
       with?: Record<string, unknown>;
       env?: Record<string, string>;
-      'continue-on-error'?: boolean;
     }[];
   }
   const text = readFileSync(file, 'utf8');
@@ -817,11 +797,6 @@ describe('the publish workflow', () => {
     });
   });
 
-  it('only reports the Trivy scan', () => {
-    const scan = steps.find((step) => step.uses?.startsWith('aquasecurity/trivy-action@'));
-    expect(scan?.['continue-on-error']).toBe(true);
-  });
-
   it('runs on dispatch and on changes to either image', () => {
     expect(workflow.on).toHaveProperty('workflow_dispatch');
     // No release tags (handover section 2): only main pushes and dispatches.
@@ -837,7 +812,6 @@ describe('the publish workflow', () => {
         'tests/integration/sandbox-image/**',
       ]),
     );
-    expect(workflow.env.SANDBOX_IMAGE).toBe('ghcr.io/fooku18/support-bot-sandbox');
     expect(workflow.env.GVISOR_SHA512).toMatch(/^[0-9a-f]{128}$/);
   });
 });

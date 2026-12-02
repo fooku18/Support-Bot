@@ -4,13 +4,6 @@ await build({
   entryPoints: {
     'cli-runtime-service': 'src/main.ts',
     'config-check': 'src/config-check.ts',
-    'qualification/cloudflare-api-adapter':
-      '../agent/src/integrations/cloudflare/cloudflare-api-adapter.ts',
-    'qualification/cloudflare-api-provider':
-      '../agent/src/integrations/cloudflare/cloudflare-api-provider.ts',
-    'qualification/datadog-mcp-adapter': '../agent/src/integrations/datadog/datadog-mcp-adapter.ts',
-    'qualification/datadog-mcp-provider':
-      '../agent/src/integrations/datadog/datadog-mcp-provider.ts',
   },
   bundle: true,
   packages: 'external',

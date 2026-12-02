@@ -14,8 +14,7 @@
         ".agents/hooks/deploy-guard.mjs",
         "scripts/*.mjs",
         "tests/integration/mastra/*-vertical.ts",
-        "tests/integration/sandbox-image/contract.ts",
-        "tests/integration/tools/*-qualification.mjs"
+        "tests/integration/sandbox-image/contract.ts"
       ]
     },
     "apps/agent": {

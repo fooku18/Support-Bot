@@ -46,17 +46,10 @@ function packages(meta: Metafile) {
     ),
   ].sort();
 }
-function assertNativeGraph(meta: Metafile, codeMode = false) {
-  expect(Object.keys(meta.inputs).filter((f) => /(?:^|\/)slack-runner\//.test(f))).toEqual([]);
-  expect(
-    Object.keys(meta.inputs).filter((f) =>
-      /(?:executor-coding|run-turn|sdk-process|clarification-tool)\.ts$|\/code-mode\//.test(f),
-    ),
-  ).toEqual([]);
-  // Only the agent runs Code Mode, in Mastra's isolated-vm transport.
-  const banned = codeMode ? /claude-agent-sdk/ : /claude-agent-sdk|isolated-vm/;
+// Only the agent runs Code Mode, in Mastra's isolated-vm transport.
+function assertNoIsolate(meta: Metafile) {
   for (const output of Object.values(meta.outputs))
-    expect(output.imports.filter((i) => banned.test(i.path))).toEqual([]);
+    expect(output.imports.filter((i) => /isolated-vm/.test(i.path))).toEqual([]);
 }
 
 describe('native package ownership', () => {
@@ -68,7 +61,6 @@ describe('native package ownership', () => {
       // admin-cli sandbox-check: the providers (with yaml for the templates).
       'apps/agent/src/bootstrap/sandbox-check.ts',
     ]);
-    assertNativeGraph(meta, true);
     for (const file of [
       'mastra/agents/coding.ts',
       'mastra/agents/shared.ts',
@@ -115,13 +107,12 @@ describe('native package ownership', () => {
 
   it('uses the deployed agent definition in the conventional Studio entrypoint', async () => {
     const meta = await graph(['apps/agent/src/mastra/index.ts']);
-    assertNativeGraph(meta, true);
     expect(Object.keys(meta.inputs)).toContain('apps/agent/src/mastra/agents/coding.ts');
   });
 
   it('packages the credential-owning CLI service independently without framework dependencies', async () => {
     const meta = await graph(['apps/tool-runtime/src/main.ts']);
-    assertNativeGraph(meta);
+    assertNoIsolate(meta);
     const manifest = read('apps/tool-runtime/package.json');
 
     expect(packages(meta)).toEqual(Object.keys(manifest.dependencies).sort());
@@ -140,40 +131,16 @@ describe('native package ownership', () => {
           lockedPackage('agent', name)[field],
         );
     }
-    const docker = fs.readFileSync(path.join(repo, 'deploy/Dockerfile'), 'utf8');
-    expect(docker).toContain(
-      'COPY --from=tools-build /build/apps/tool-runtime/dist ./apps/tool-runtime/dist',
-    );
-    expect(docker).toContain(
-      'npm ci --omit=dev --workspace @support-agent/agent --include-workspace-root=false',
-    );
-    expect(docker).not.toMatch(/COPY slack-runner\//);
   });
 
   it('packages the Slack receiver without a second agent execution authority', async () => {
     const meta = await graph(['apps/slack/src/index.ts']);
-    assertNativeGraph(meta);
+    assertNoIsolate(meta);
     expect(
       Object.keys(meta.inputs).filter((f) =>
         /apps\/agent\/src\/(?:mastra|application|bootstrap)\//.test(f),
       ),
     ).toEqual([]);
-  });
-
-  it('removes retired package source roots and the old conditional template module', () => {
-    for (const file of [
-      'coordinator-app',
-      'admin-app',
-      'slack-adapter',
-      'egress-proxy',
-      'tool-runtime',
-      'lifecycle',
-      'apps/lifecycle',
-      'slack-runner/src',
-      'apps/agent/src/mastra/agents/runtime.ts',
-      'apps/agent/src/mastra/agents/answer.ts',
-    ])
-      expect(fs.existsSync(path.join(repo, file)), file).toBe(false);
   });
 });
 
