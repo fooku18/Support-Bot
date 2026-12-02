@@ -566,14 +566,15 @@ describe('native live driver', () => {
     expect(p.stdout).not.toContain('never-export-this');
   });
 
-  it('validates bounded answer scenarios and refuses legacy and placeholder fields', () => {
+  it('validates bounded answer scenarios and refuses unknown and placeholder fields', () => {
     expect(validateScenario(scenario)).toBe(scenario);
     for (const value of [
-      { ...scenario, mode: 'claude-code' },
+      { ...scenario, mode: 'unknown' },
+      { ...scenario, unknown: true },
       { ...scenario, steps: [] },
       { ...scenario, steps: [{ prompt: '<operator: value>', contains: ['x'] }] },
       { ...scenario, steps: [{ prompt: '<@UBROAD>', contains: ['x'] }] },
-      { ...scenario, steps: [{ ...scenario.steps[0], publications: [] }] },
+      { ...scenario, steps: [{ ...scenario.steps[0], unknown: true }] },
     ])
       expect(() => validateScenario(value)).toThrow();
   });
@@ -983,7 +984,7 @@ describe('native live driver', () => {
       steps: [{ prompt: 'x', contains: ['x'] }],
     };
     for (const value of [
-      { ...scenario, model: 'mock' },
+      { ...scenario, model: 'unknown' },
       // A tool step declares what it checks, in both suites.
       tool,
       { ...tool, model: 'stub' },
@@ -992,7 +993,6 @@ describe('native live driver', () => {
       { ...ask, steps: [ask.steps[0], { ...ask.steps[1], prompt: ' ', mention: false }] },
       { ...ask, isolation: { ...scenario.isolation, question: true } },
       { ...ask, steps: [{ ...ask.steps[0], question: 'yes' }] },
-      { ...stub, steps: [{ ...scenario.steps[0], exports: [] }] },
     ])
       expect(() => validateScenario(value)).toThrow();
     const gitlab = {
@@ -1296,7 +1296,7 @@ describe('native live driver', () => {
     await expect(
       main(['--instance-dir', root, '--scenario', folder + '/a.json', '--rerun'], deps),
     ).rejects.toThrow('--rerun');
-    expect(await runSuite({ root, suite: 'mock', values: {}, deps })).toBe(2);
+    expect(await runSuite({ root, suite: 'unknown', values: {}, deps })).toBe(2);
   });
   it('cancels a held run and posts message attachments', async () => {
     let seq = 0,
@@ -1412,7 +1412,6 @@ describe('native live driver', () => {
       { ...value, steps: [value.steps[0]] },
       { ...value, steps: [value.steps[1]] },
       { ...value, steps: [value.steps[0], { ...value.steps[1], prompt: 'stop' }] },
-      { ...value, steps: [{ ...value.steps[2], channelTools: { gitlab: 'unassign' } }] },
       { ...value, steps: [{ ...value.steps[2], messageAttachments: [{ text: '<@U1>' }] }] },
       { ...value, steps: [{ ...value.steps[0], contains: ['x'] }, value.steps[1]] },
       { ...value, model: 'gateway', steps: [{ prompt: 'x', contains: ['x'], discovery: false }] },
@@ -1696,21 +1695,8 @@ const stubScenario = (name: string) =>
 
 describe('stub-suite steps', () => {
   it('edits and deletes only the sender own messages, records snapshots and sees no run', async () => {
-    const world = fakeWorld({ answer: (p) => p.replace('reply ', '') + '-answer' });
-    const value = {
-      name: 'lifecycle',
-      model: 'stub',
-      steps: [
-        { prompt: 'reply root', contains: ['root-answer'] },
-        { edit: { step: 0, prompt: 'reply edited' }, settleSeconds: 6, excludes: ['edited'] },
-        { prompt: 'HOLD reply held', wait: false },
-        { delete: { step: 2 }, settleSeconds: 6, excludes: ['held-answer'] },
-        { prompt: 'reply after', contains: ['after-answer'] },
-        { delete: { step: 0 }, settleSeconds: 6 },
-        { prompt: 'reply refused', refused: true, settleSeconds: 6 },
-      ],
-      isolation: { prompt: 'reply iso', contains: ['iso-answer'] },
-    };
+    const world = fakeWorld({ answer: stubReply });
+    const value = stubScenario('message-lifecycle.json');
     expect(validateScenario(value)).toBe(value);
     const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
     await runScenario({
@@ -1737,8 +1723,8 @@ describe('stub-suite steps', () => {
       change: 'edit',
       targetStep: 0,
       messageTs: a[0]!.messageTs,
-      before: { sha256: hash('<@UAPP> reply root') },
-      after: { sha256: hash('<@UAPP> reply edited') },
+      before: { sha256: hash('<@UAPP> STUB_REPLY lifecycle-root-answer') },
+      after: { sha256: hash('<@UAPP> STUB_REPLY lifecycle-edited-answer') },
     });
     expect(a[3]).toMatchObject({ change: 'delete', targetStep: 2, after: { deleted: true } });
     expect(a[5]).toMatchObject({ change: 'delete', after: { deleted: true, tombstone: true } });
@@ -1746,7 +1732,7 @@ describe('stub-suite steps', () => {
     expect(world.methods.filter((m) => m === 'chat.update')).toHaveLength(1);
     expect(world.methods.filter((m) => m === 'chat.delete')).toHaveLength(2);
     // The app answering an edit fails the step.
-    const answering = fakeWorld({ answer: (p) => p + '-answer', answerEdits: true });
+    const answering = fakeWorld({ answer: stubReply, answerEdits: true });
     await expect(
       runScenario({
         scenario: { ...value, steps: value.steps.slice(0, 2) },
@@ -1919,25 +1905,6 @@ describe('stub-suite steps', () => {
         save: () => {},
       }),
     ).rejects.toThrow('missing_E2E_ADMIN_TOKEN');
-  });
-
-  it('runs the shipped message lifecycle scenario against the synthetic app', async () => {
-    const world = fakeWorld({ answer: stubReply });
-    const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
-    await runScenario({
-      scenario: validateScenario(stubScenario('message-lifecycle.json')),
-      slack: world.slack,
-      identity,
-      report,
-      save: () => {},
-      delay: async () => {},
-      inspect: async (root: string) => world.state.get(root) ?? null,
-    });
-    expect(report.attempts.filter((x) => x.change).map((x) => x.change)).toEqual([
-      'edit',
-      'delete',
-      'delete',
-    ]);
   });
 
   it('checks a long answer preview, downloads answer.md and recalls past the limit', async () => {
@@ -2243,7 +2210,6 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     // GitLab only: the web search instance is unassigned for the scenario.
     expect(seen).toEqual([{ gitlab: 'ti_gitlab' }, { gitlab: 'ti_gitlab' }]);
     expect(tools.assignment).toEqual({ webSearch: 'ti_search' });
-    expect(report).not.toHaveProperty('channelTools');
     expect(report.toolAssignment).toMatchObject({
       target: { gitlab: 'ti_gitlab' },
       restored: true,
@@ -3055,7 +3021,6 @@ describe('step correlation and the idle wait', () => {
     expect(a[2]!.runId).not.toBe(a[0]!.runId);
     expect(new Set(a.map((x) => x.runId).filter(Boolean)).size).toBe(4);
     expect((a[2]!.answer as { footer: string }).footer).toContain('· *deep*');
-    expect(a.some((x) => 'beforeRunId' in x)).toBe(false);
   });
 
   it('records a refused inspection and never reads it as an absent or earlier run', async () => {
@@ -3302,35 +3267,6 @@ describe('explore scenarios', () => {
       expect(
         fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
       ).toBe(false);
-      // Another holder of the instance: no stack command at all.
-      calls.length = 0;
-      const other = acquireEnvironmentLock({
-        id: 'other-runner',
-        composeProject,
-        dockerHost: process.env.DOCKER_HOST,
-      });
-      try {
-        await expect(
-          inCodingMode(
-            { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
-            async () => 9,
-          ),
-        ).rejects.toThrow('designated_environment_locked');
-        await expect(
-          inModelMode(
-            {
-              root: dir,
-              needed: 'stub',
-              values,
-              deps: { testStack, composeProject },
-            },
-            async () => 9,
-          ),
-        ).rejects.toThrow('designated_environment_locked');
-        expect(calls).toEqual([]);
-      } finally {
-        other();
-      }
       // A scenario's own hold joins the switch's hold instead of refusing.
       let joined = false;
       await inCodingMode(

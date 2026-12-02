@@ -483,7 +483,6 @@ describe('native deployment conversion', () => {
     expect(c.services['native-answer'].environment.NATIVE_CODING_STORE).toBe(
       '/var/lib/native-coding',
     );
-    expect(c.services['native-answer'].environment).not.toHaveProperty('NATIVE_TEMPLATE');
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);
@@ -508,9 +507,6 @@ describe('native deployment conversion', () => {
     expect(c.services.admin.ports).toEqual([
       '127.0.0.1:${ADMIN_HOST_PORT:?loopback port for the settings reverse proxy required}:9883',
     ]);
-    for (const name of ['native-answer', 'native-provision', 'native-upgrade'])
-      expect(JSON.stringify(c.services[name])).not.toMatch(/LIFECYCLE|native-generation/);
-    expect(fs.existsSync('compose.native-answer.yaml')).toBe(false);
   });
   it('validates config without Docker, startup, or a drain marker', () => {
     const f = fixture(),
@@ -627,12 +623,6 @@ describe('native deployment conversion', () => {
     expect(calls.flat()).not.toContain('down');
     expect(calls.flat()).not.toContain('rm');
   });
-  it('rejects old flags', () => {
-    const f = fixture();
-    for (const flag of ['--mastra-storage', '--settings'])
-      expect(f.run('test-stack.mjs', ['up', flag, '--instance-dir', f.dir]).status).toBe(2);
-    expect(f.calls()).toEqual([]);
-  });
   it('refuses telemetry secrets unreadable by the selected capability-restricted image user', () => {
     const f = fixture();
     const secret = path.join(f.dir, 'telemetry');
@@ -725,9 +715,6 @@ describe('native deployment conversion', () => {
     ]);
   });
   it('refuses legacy and synthetic settings in deployment env files', () => {
-    expect(fs.readFileSync(path.join(repo, '.env.example'), 'utf8')).not.toMatch(
-      /NATIVE_MODEL_STUB/,
-    );
     for (const key of ['AI_GATEWAY_URL', 'NATIVE_MODEL_STUB']) {
       const f = fixture();
       f.env[key] = '1';

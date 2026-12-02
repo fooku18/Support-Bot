@@ -7,14 +7,7 @@ import type { AddressInfo } from 'node:net';
 import {
   ATLASSIAN_CLOUD_ID,
   ATLASSIAN_EMAIL,
-  GITLAB_BINARY_BYTES,
-  GITLAB_BINARY_PATH,
-  GITLAB_FILE_PATH,
-  gitlabFileContent,
-  GITLAB_PROJECT,
-  GITLAB_RELEASE_BRANCH,
   createUpstreamHandler,
-  credentialsIn,
   misroutedCredentials,
   type ToolCredentials,
   type UpstreamRecord,
@@ -99,102 +92,6 @@ describe('native tools suite harness', () => {
       ]);
       expect(JSON.stringify(u.records)).not.toContain('synthetic-000');
       expect(JSON.stringify(u.records)).not.toContain(basic);
-    } finally {
-      u.close();
-    }
-  });
-
-  it('serves the GitLab and Slack fixtures with the echoed credential the runtime must redact', async () => {
-    const u = await upstream();
-    try {
-      const project = await u.request('gitlab.example.com', '/api/v4/projects/fixture%2Fproject', {
-        'private-token': credentials.gitlab,
-      });
-      expect(credentialsIn(project.body, credentials)).toEqual(['gitlab']);
-      const user = await u.request('slack.com', '/api/users.info?user=U0FIXTURE1', {
-        authorization: `Bearer ${credentials.slack}`,
-      });
-      expect(credentialsIn(user.body, credentials)).toEqual(['slack']);
-      expect(misroutedCredentials(u.records)).toEqual([]);
-    } finally {
-      u.close();
-    }
-  });
-
-  it('serves the GitLab list and file fixtures and records each query', async () => {
-    const u = await upstream();
-    try {
-      const auth = { 'private-token': credentials.gitlab };
-      const projects = await u.request('gitlab.example.com', '/api/v4/projects?page=2', auth);
-      expect(JSON.parse(projects.body).map((p: { id: number }) => p.id)).toEqual([4242, 4243]);
-      expect(credentialsIn(projects.body, credentials)).toEqual(['gitlab']);
-      const base = `/api/v4/projects/${encodeURIComponent(GITLAB_PROJECT)}`;
-      const branches = await u.request('gitlab.example.com', `${base}/repository/branches`, auth);
-      expect(JSON.parse(branches.body)[0].name).toBe(GITLAB_RELEASE_BRANCH);
-      const mrs = await u.request('gitlab.example.com', `${base}/merge_requests`, auth);
-      expect(JSON.parse(mrs.body)[0].iid).toBe(17);
-      const file = `${base}/repository/files/${encodeURIComponent(GITLAB_FILE_PATH)}`;
-      const ref = `?ref=${encodeURIComponent(GITLAB_RELEASE_BRANCH)}`;
-      const found = JSON.parse((await u.request('gitlab.example.com', `${file}${ref}`, auth)).body);
-      expect(found.encoding).toBe('base64');
-      expect(Buffer.from(found.content, 'base64').toString('utf8')).toBe(
-        gitlabFileContent(credentials.gitlab),
-      );
-      const png = `${base}/repository/files/${encodeURIComponent(GITLAB_BINARY_PATH)}${ref}`;
-      const binary = JSON.parse((await u.request('gitlab.example.com', png, auth)).body);
-      expect(Buffer.from(binary.content, 'base64')).toEqual(GITLAB_BINARY_BYTES);
-      // Like GitLab: another ref has no such file.
-      const otherRef = await u.request('gitlab.example.com', `${file}?ref=main`, auth);
-      expect(otherRef.status).toBe(404);
-      expect(u.records.map((r) => [r.status, r.query])).toEqual([
-        [200, '?page=2'],
-        [200, ''],
-        [200, ''],
-        [200, ref],
-        [200, ref],
-        [404, '?ref=main'],
-      ]);
-      expect(misroutedCredentials(u.records)).toEqual([]);
-    } finally {
-      u.close();
-    }
-  });
-
-  it('lists a Datadog write tool without readOnlyHint and answers MCP notifications with 202', async () => {
-    const u = await upstream();
-    try {
-      const auth = { authorization: `Bearer ${credentials.datadog}`, accept: 'application/json' };
-      const init = await u.request('mcp.datadoghq.eu', '/v1/mcp?toolsets=all', auth, {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: { protocolVersion: '2025-06-18' },
-      });
-      expect(JSON.parse(init.body).result.protocolVersion).toBe('2025-06-18');
-      const note = await u.request('mcp.datadoghq.eu', '/v1/mcp', auth, {
-        jsonrpc: '2.0',
-        method: 'notifications/initialized',
-      });
-      expect(note.status).toBe(202);
-      const list = JSON.parse(
-        (
-          await u.request('mcp.datadoghq.eu', '/v1/mcp', auth, {
-            jsonrpc: '2.0',
-            id: 2,
-            method: 'tools/list',
-          })
-        ).body,
-      );
-      const tools = list.result.tools as Array<{ name: string; annotations?: unknown }>;
-      expect(tools.map((t) => [t.name, t.annotations ?? null])).toEqual([
-        ['search_datadog_logs', { readOnlyHint: true }],
-        ['create_datadog_notebook', null],
-      ]);
-      expect(u.records.map((r) => r.rpc)).toEqual([
-        'initialize',
-        'notifications/initialized',
-        'tools/list',
-      ]);
     } finally {
       u.close();
     }

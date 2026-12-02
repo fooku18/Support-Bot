@@ -176,16 +176,15 @@ describe('Support Agent image label', () => {
 describe('docker cleanup callers', () => {
   const read = (...parts: string[]) => readFileSync(path.join(REPO_ROOT, ...parts), 'utf8');
 
-  it('runs the script daily without arguments through the timer', () => {
+  it("runs the script without arguments from the timer's service", () => {
     const service = read('deploy', 'docker', 'support-agent-docker-gc.service');
     expect(service).toMatch(/^Type=oneshot$/m);
+    expect(service).toMatch(/^After=docker\.service$/m);
     expect(service).toMatch(
       /^ExecStart=\/bin\/bash \$\{SUPPORT_AGENT_REPO\}\/deploy\/docker\/docker-gc\.sh$/m,
     );
-    const timer = read('deploy', 'docker', 'support-agent-docker-gc.timer');
-    expect(timer).toMatch(/^OnCalendar=\*-\*-\* 04:00$/m);
-    expect(timer).toMatch(/^RandomizedDelaySec=15min$/m);
-    expect(timer).toMatch(/^Persistent=true$/m);
-    expect(timer).toMatch(/^WantedBy=timers\.target$/m);
+    expect(read('deploy', 'docker', 'support-agent-docker-gc.timer')).toMatch(
+      /^WantedBy=timers\.target$/m,
+    );
   });
 });

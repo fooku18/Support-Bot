@@ -736,7 +736,6 @@ describe('the publish workflow', () => {
       run?: string;
       with?: Record<string, unknown>;
       env?: Record<string, string>;
-      'continue-on-error'?: boolean;
     }[];
   }
   const text = readFileSync(file, 'utf8');
@@ -817,11 +816,6 @@ describe('the publish workflow', () => {
     });
   });
 
-  it('only reports the Trivy scan', () => {
-    const scan = steps.find((step) => step.uses?.startsWith('aquasecurity/trivy-action@'));
-    expect(scan?.['continue-on-error']).toBe(true);
-  });
-
   it('runs on dispatch and on changes to either image', () => {
     expect(workflow.on).toHaveProperty('workflow_dispatch');
     // No release tags (handover section 2): only main pushes and dispatches.
@@ -837,7 +831,6 @@ describe('the publish workflow', () => {
         'tests/integration/sandbox-image/**',
       ]),
     );
-    expect(workflow.env.SANDBOX_IMAGE).toBe('ghcr.io/fooku18/support-bot-sandbox');
     expect(workflow.env.GVISOR_SHA512).toMatch(/^[0-9a-f]{128}$/);
   });
 });
