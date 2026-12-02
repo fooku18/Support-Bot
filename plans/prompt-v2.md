@@ -1,6 +1,6 @@
 # Built-in instructions v2
 
-Status: Human review
+Status: Done
 
 ## Summary
 
@@ -60,7 +60,13 @@ records and opens the reply with the bottom line.
 
 ## Rollout
 
-Merge after the replay comparison. Every channel's execution-policy hash changes once.
+Merged as `3ee7f3a` after the replay comparison. Every channel's execution-policy hash changes once.
+
+- Deployed 2026-12-02 08:32 UTC to the operator's Kubernetes deployment (pin of `3ee7f3a`, runtime image
+  `sha256:6025c745…`). All workloads restarted once on the new image; the agent bundle contains the new sections.
+- Post-deploy mention in the test channel: an ownership question answered in 32 s from the repository's team
+  declaration and the team directory, with both records cited. It ignored the asker's "keep it short" (two evidence
+  bullets and a list of further channels).
 
 ## Open items
 
