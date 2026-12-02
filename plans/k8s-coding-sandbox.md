@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 in progress)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 ready to merge, #122)
 
 ## Summary
 
@@ -1299,10 +1299,13 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     `web-fetch` fail as on `main`.
 - **PR B2, review:** seven rounds (Astra; rounds 5–7 deltas approved by
   Jakob and the orchestrator); round 7 approved `23cfd9c`.
-- **PR B3, deterministic (head `969ba03`, images `b3-969ba03`):** T0–T2;
-  T3 `sandbox` 26 records (7 publication cases against the fake GitLab),
-  `application` 82, `settings` 2, `backup` 18 (migrations `0001` to
-  `0003-publications`), `telemetry` 8, `tools` 18. The first `sandbox` run
+- **PR B3, deterministic (head `f52b3c8`, synced with `main` at `87a4827`):**
+  T0–T2 pass. T3 with images built from the merge `3fa6983` (tag
+  `b3-3fa6983`; `f52b3c8` changes only an agent test, and the images copy
+  no tests): `sandbox` 27 records (8 publication cases against the fake
+  GitLab, one as GitLab 19.6), `tools` 18, `application` 83, `backup` 18
+  (migrations `0001` to `0003-publications`), `settings` 2, `telemetry` 8.
+  Earlier, at `969ba03`, the first `sandbox` run
   failed `two-apps-on-one-default-port-moved-by-their-env-reach-the-intended-backend`
   once: `process_logs` did not yet show the backend's `listening` line
   although its port was open and it had served a request. The rerun
@@ -1312,25 +1315,35 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   keep-alive connection the next request reused. Fixed in `512464e` (the
   runtime stops reading and closes the connection after its answer) with a
   test that fails on the old code.
-- **PR B3, live (Compose test instance, images `b3-969ba03`):**
-  - T4 stub suite: all scenarios pass except `cancel`, which fails the
-    same way on `main` (`e2b7aef`, report `64d9a34b`): no reply after the
-    cancel (`expected_answer_fact_missing`).
-  - T5 `coding-sandbox` passes (report `16639075`).
-  - T5 `coding-publish` passes (report `ce95d1a6`, driver at `0f37783`):
-    the plan question, a `Confirm plan` reply, a change, a screenshot and
-    `publish` open one task merge request in the live-test project; the
-    follow-up run updates the same merge request with a new commit; the
-    read-back confirms branch, commit, files and media. The first run
-    failed in the driver, not in the bot (the question-step item above).
-  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, the
-    page reader times out) and fails the same way on `main` (`e2b7aef`,
-    report `95288fc4`).
-  - Afterwards the test instance rests on the `main-e2b7aef28bc9` images,
-    gateway mode, coding off. Its native store keeps `0003-publications`;
-    `main` images log a store ahead of them and run.
-  - The head merges `main` (`e2b7aef`, the adapter's wait for long runs)
-    after these runs.
+- **PR B3, live (Compose test instance, images `b3-3fa6983`):**
+  - T4 stub suite: all scenarios pass except `cancel`
+    (`expected_answer_fact_missing`, report `e20007d7`), which fails the
+    same way on `main` (`87a4827`, report `b4543920`).
+  - T5 `coding-sandbox` passes (report `878caadc`).
+  - T5 `coding-publish` passes (report `cd1b4fcf`), with the final update
+    contract: the plan question, a `Confirm plan` reply, a change, a
+    screenshot and `publish` open one task merge request in the live-test
+    project; the follow-up run updates the same merge request through the
+    runtime's checked read; the read-back confirms branch, commit, files,
+    media, the section's footer marker and both project IDs.
+  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, report
+    `9aaacde6`) and fails the same way on `main` (`87a4827`, report
+    `bd437958`).
+  - Afterwards the test instance rests on the `main-87a4827b6402` images,
+    gateway mode, coding off. Its native store keeps `0003-publications`.
+  - The earlier B3 head (`969ba03`) passed the same scenarios with the same
+    two shared failures (`main` `e2b7aef`).
+- **PR B3, branch images (publish workflow, `workflow_dispatch`, run
+  46969555122 at `f52b3c8`):** `ghcr.io/fooku18/support-bot@sha256:b6aca388ce800b02c59d41aec1f12c15ca1773bd9ae88a4b629bd7047c8a4721`
+  and `ghcr.io/fooku18/support-bot-sandbox@sha256:c3f56b7ee865a18943ba4eb6e12af12e73f97487fc26977b88d3e5ae4ae93a90`;
+  the sandbox image contract passes 26/26 under runc and 26/26 under runsc
+  (gVisor). No pre-merge staging check (Rollout).
+- **PR B3, review:** six rounds (Astra; rounds 5 and 6 approved by the
+  orchestrator). Findings: round 1 five major and two minor, round 2 four
+  major and one minor, round 3 three major and one minor, round 4 one
+  major and three minor, round 5 two minor, all fixed. Round 6 approved
+  `da9e4fd` with one nit (docs, fixed in `34fe892`). The deployment's
+  GitLab 19.6.2 has no `lock_version`; B3 supports it from `f4ed0f1`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
