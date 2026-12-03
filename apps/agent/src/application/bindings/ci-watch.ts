@@ -203,17 +203,17 @@ export class CiWatchPoller {
   /**
    * Before a publication's push: records who publishes `pending.slug`, for
    * which receipt and since when. A restart after the push finds it.
-   * Another run's pending record of the checkout may be a confirmed
-   * publication whose watch a restart left to the recovery: it is never
-   * overwritten, so this publication is refused until the next idle pass
-   * resolved it (C-R4-01). This run's own record (its earlier publication)
-   * is replaced.
+   * A pending record still there is unresolved (a confirmed publication
+   * whose watch a restart or a failed promotion left to the recovery, or an
+   * uncertain one), also one of this run: it is never overwritten, so this
+   * publication is refused until an idle pass resolved it (C-R4-01,
+   * C-R5-01). A promotion or a sure failure removes the record.
    */
   begin(workspaceId: string, pending: PendingWatch): void {
     const earlier = listPending(this.options.storageDir, workspaceId).find(
       (entry) => entry.slug === pending.slug,
     );
-    if (earlier && earlier.pending?.runId !== pending.runId)
+    if (earlier)
       throw new Error(
         `an earlier publication of ${pending.slug} awaits its watch recovery (run ${earlier.pending?.runId ?? 'unknown'})`,
       );
@@ -350,34 +350,53 @@ export class CiWatchPoller {
       let ended = false;
       for (const { slug, watch } of watches) {
         if (hooks.busy(workspaceId)) break;
-        if (watch === null) {
-          // Nothing in it can be trusted to report to: it goes, logged.
-          this.options.log.warn(
-            `ci watch removed workspace=${workspaceId.slice(0, 16)} slug=${slug}: the record is unreadable`,
-          );
-          removeWatch(this.options.storageDir, workspaceId, slug);
-          ended = true;
-          continue;
-        }
-        // An end decided before a restart: its report, not a new decision.
-        if (watch.ended !== null) {
-          await this.finish(workspaceId, watch, hooks);
-          ended = true;
-          continue;
-        }
+        // A failure of one watch (a record that can't be written, say) is
+        // logged and kept; the other watches and the task-completion sweep
+        // after the pass still run (C-R5-02).
         try {
-          await this.step(workspaceId, watch, hooks);
+          if (await this.handle(workspaceId, slug, watch, hooks)) ended = true;
         } catch (error) {
-          if (!(error instanceof WatchEnd)) {
-            this.options.log.warn(
-              `ci watch kept workspace=${workspaceId.slice(0, 16)} slug=${slug} reason=${message(error)}`,
-            );
-            continue;
-          }
-          if (await this.end(workspaceId, error.watch ?? watch, error, hooks)) ended = true;
+          this.options.log.warn(
+            `ci watch kept workspace=${workspaceId.slice(0, 16)} slug=${slug} reason=${message(error)}`,
+          );
         }
       }
-      if (ended) hooks.ended(workspaceId);
+      try {
+        if (ended) hooks.ended(workspaceId);
+      } catch (error) {
+        this.options.log.warn(
+          `ci watch task-completion check failed workspace=${workspaceId.slice(0, 16)} reason=${message(error)}`,
+        );
+      }
+    }
+  }
+
+  /** One watch of the pass; true when it ended. */
+  private async handle(
+    workspaceId: string,
+    slug: string,
+    watch: CiWatch | null,
+    hooks: CiWatchHooks,
+  ): Promise<boolean> {
+    if (watch === null) {
+      // Nothing in it can be trusted to report to: it goes, logged.
+      this.options.log.warn(
+        `ci watch removed workspace=${workspaceId.slice(0, 16)} slug=${slug}: the record is unreadable`,
+      );
+      removeWatch(this.options.storageDir, workspaceId, slug);
+      return true;
+    }
+    // An end decided before a restart: its report, not a new decision.
+    if (watch.ended !== null) {
+      await this.finish(workspaceId, watch, hooks);
+      return true;
+    }
+    try {
+      await this.step(workspaceId, watch, hooks);
+      return false;
+    } catch (error) {
+      if (!(error instanceof WatchEnd)) throw error;
+      return this.end(workspaceId, error.watch ?? watch, error, hooks);
     }
   }
 

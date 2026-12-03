@@ -671,9 +671,9 @@ GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
 it. An uncertain outcome (also a confirmation whose database answer was
 lost) keeps it. A pending record left behind becomes the watch on the next
 pass only if its receipt was confirmed for the commit the publication
-journal completed; otherwise it goes. Another run's pending record is never
-overwritten: a publication of the same checkout is refused until an idle
-pass has resolved it. A record or journal that can't be read (an I/O
+journal completed; otherwise it goes. A pending record still there (also
+one of the same run) is never overwritten: a publication of the same
+checkout is refused until an idle pass has resolved it. A record or journal that can't be read (an I/O
 error) is kept for the next pass; only a record whose content is damaged
 goes. The watch holds the task
 merge request, the published commit and the earlier ones of this watch, the
@@ -697,7 +697,9 @@ assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
 A workspace with an active run is skipped, also when a run starts during
 the pass's reads. A read that fails, also while
 the channel no longer has the recorded GitLab assignment, keeps the watch
-for the next pass (logged `ci watch kept … reason=…`) until it expires. In
+for the next pass (logged `ci watch kept … reason=…`) until it expires.
+So does a record that can't be written; the other watches and the
+task-completion sweep still run. In
 order:
 
 1. 24 hours after the last publication the watch ends.

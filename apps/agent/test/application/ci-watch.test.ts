@@ -1043,9 +1043,83 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     pipeline(100, A, 'running');
     await restarted.pass(hooks);
     expect(watchNow()).toMatchObject({ sha: A, attempts: 0 });
-    // Resolved: run 2 may publish now, and a run replaces its own record.
+    // Resolved: run 2 may publish now; its own unresolved record isn't replaced either.
     restarted.begin(WS, pending('run-2'));
-    expect(() => restarted.begin(WS, pending('run-2'))).not.toThrow();
+    expect(() => restarted.begin(WS, pending('run-2'))).toThrow(/awaits its watch recovery/);
+  });
+
+  it("refuses the same run's next publication while its confirmed one awaits recovery (C-R5-01)", async () => {
+    const p = poller();
+    // Run 1's publication of A was confirmed, but its promotion to the watch
+    // failed (a journal read error): the pending record stays.
+    publish(p, A, false, { watched: false });
+    // Run 1 publishes again in the same run: refused before any write, and
+    // its cleanup (the tool's `began` is false) leaves the record.
+    expect(() =>
+      p.begin(WS, {
+        version: 1,
+        slug: SLUG,
+        runId: 'run-1',
+        project: 'group/app',
+        thread: THREAD,
+        fixRun: false,
+        pushedAtMs: now,
+      }),
+    ).toThrow(/awaits its watch recovery/);
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
+    // The idle pass recovers the watch of A.
+    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'running');
+    await poller().pass(hooks);
+    expect(watchNow()).toMatchObject({ sha: A, attempts: 0 });
+    expect(listPending(storageDir, WS)).toEqual([]);
+  });
+
+  it("a watch whose record can't be written is kept; the other workspaces' watches still end (C-R5-02)", async () => {
+    const p = poller();
+    publish(p, A);
+    // A second workspace with the same watch, after the first in the pass's order.
+    const other = 'b'.repeat(16) + 'e'.repeat(48);
+    fs.cpSync(
+      path.join(storageDir, 'workspaces', WS, 'watch'),
+      path.join(storageDir, 'workspaces', other, 'watch'),
+      {
+        recursive: true,
+      },
+    );
+    pipeline(100, A, 'success');
+    const open = fs.openSync.bind(fs);
+    const spy = vi.spyOn(fs, 'openSync').mockImplementation(((
+      file: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (String(file).includes(path.join(WS, 'watch')) && String(file).endsWith('.writing'))
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      return (open as (...args: unknown[]) => number)(file, ...rest);
+    }) as typeof fs.openSync);
+    const seen: string[] = [];
+    const record = (name: string) => (workspaceId: string) =>
+      void seen.push(`${name} ${workspaceId === WS ? 'first' : 'second'}`);
+    try {
+      await expect(
+        p.pass({
+          ...hooks,
+          report: async (workspaceId) => record('report')(workspaceId),
+          suspend: async (workspaceId) => record('suspend')(workspaceId),
+          ended: record('ended'),
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toEqual(['report second', 'ended second']);
+    expect(watchNow()).toMatchObject({ sha: A, ended: null });
+    expect(lines.some((line) => line.includes(`ci watch kept workspace=${WS.slice(0, 16)}`))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(storageDir, 'workspaces', other, 'watch', `${SLUG}.json`))).toBe(
+      false,
+    );
   });
 
   it('keeps watch, pending and journal records through a read error; only bytes that fail validation are damage (C-R4-02)', async () => {

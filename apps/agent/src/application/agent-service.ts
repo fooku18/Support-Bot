@@ -114,7 +114,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const afterSweep =
     ciWatch || completeTasks
       ? async (provider: SandboxProvider) => {
-          if (ciWatch) await ciWatch.poller.pass(watchHooks());
+          // The pass never throws; the sweep runs after it in any case.
+          if (ciWatch)
+            await ciWatch.poller.pass(watchHooks()).catch((error: unknown) => {
+              options.log.warn(`ci watch pass failed reason=${reason(error)}`);
+            });
           await completeTasks?.(provider, (id) => running.has(id));
         }
       : undefined;
