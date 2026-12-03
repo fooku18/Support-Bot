@@ -35,9 +35,18 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
     reason:
       'CLI runtime must not receive controller credentials (SLACK_BOT_TOKEN,ANTHROPIC_API_KEY)',
   },
-  { env: { ...base, MCP_DENY_CIDRS: '8.8.8.8,' }, reason: 'MCP_DENY_CIDRS: invalid entry ""' },
-  { env: { ...base, MCP_DENY_CIDRS: '::/129' }, reason: 'MCP_DENY_CIDRS: invalid entry "::/129"' },
-  { env: { ...base, MCP_MESH_ROUTED_HOSTS: '*.bad..host' }, reason: 'MCP_MESH_ROUTED_HOSTS' },
+  {
+    env: { ...base, MCP_DENY_CIDRS: '8.8.8.8,' },
+    reason: 'MCP_DENY_CIDRS: invalid entry at position 2',
+  },
+  {
+    env: { ...base, MCP_DENY_CIDRS: 'synthetic-pasted-secret' },
+    reason: 'MCP_DENY_CIDRS: invalid entry at position 1',
+  },
+  {
+    env: { ...base, MCP_MESH_ROUTED_HOSTS: '*.good.example,synthetic-pasted-secret' },
+    reason: 'MCP_MESH_ROUTED_HOSTS: invalid entry at position 2',
+  },
   {
     env: { ...base, MCP_EGRESS_PROXY_URL: 'file:///tmp/foo' },
     reason: 'Invalid MCP_EGRESS_PROXY_URL',
@@ -62,6 +71,7 @@ it.each(refused)('config-check and startup refuse alike: $reason', async ({ env,
     ),
   ).toBe(1);
   expect(lines).toHaveLength(1);
+  expect(lines[0]).not.toContain('synthetic-pasted-secret');
   expect(lines[0]).toContain(`config-check: cli-runtime configuration refused: ${reason}`);
   // Startup reads process.env: replace every variable the rules look at.
   for (const name of [

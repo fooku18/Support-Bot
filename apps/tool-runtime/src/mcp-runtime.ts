@@ -37,6 +37,43 @@ interface Entry {
   session?: McpSession;
   networkFailure?: 'publicAddress' | 'dns' | 'tls';
 }
+// Node/OpenSSL peer identity and certificate-chain verification failures.
+const tlsVerificationCodes = new Set([
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'CERT_SIGNATURE_FAILURE',
+  'CRL_SIGNATURE_FAILURE',
+  'CERT_NOT_YET_VALID',
+  'CERT_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'CRL_HAS_EXPIRED',
+  'ERROR_IN_CERT_NOT_BEFORE_FIELD',
+  'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD',
+  'ERROR_IN_CRL_NEXT_UPDATE_FIELD',
+  'OUT_OF_MEM',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_REVOKED',
+  'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED',
+  'INVALID_PURPOSE',
+  'CERT_UNTRUSTED',
+  'CERT_REJECTED',
+  'HOSTNAME_MISMATCH',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CA_MD_TOO_WEAK',
+  'EE_KEY_TOO_SMALL',
+  'CA_KEY_TOO_SMALL',
+  'INVALID_NON_CA',
+  'KEYUSAGE_NO_CERTSIGN',
+]);
 function sessionStage(e: Entry) {
   return e.session?.info.protocolVersion ? 'toolsList' : 'initialize';
 }
@@ -172,12 +209,7 @@ export class McpRuntime {
           const cause = (err as { cause?: Error & { code?: string } })?.cause;
           if (cause?.message === 'Endpoint resolves to a denied network')
             e.networkFailure = 'publicAddress';
-          else if (
-            cause?.code?.includes('CERT') ||
-            cause?.code?.includes('TLS') ||
-            cause?.code?.includes('SSL')
-          )
-            e.networkFailure = 'tls';
+          else if (tlsVerificationCodes.has(cause?.code ?? '')) e.networkFailure = 'tls';
           else if (['ENOTFOUND', 'EAI_AGAIN'].includes(cause?.code ?? '')) e.networkFailure = 'dns';
           throw err;
         }

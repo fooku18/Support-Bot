@@ -36,8 +36,7 @@ export function startMcpRuntime({
     async (endpoint) => {
       if (!process.env.ADMIN_SECRET_TOKEN) throw new Error('MCP credential release disabled');
       if (proxyUrl && !mcpProxyUrl) throw new Error('Dedicated MCP proxy unavailable');
-      mcpPolicy.checkHost(endpoint.hostname);
-      if (!mcpProxyUrl) await mcpPolicy.resolve(endpoint.hostname);
+      await mcpPolicy.resolve(endpoint.hostname);
       return mcpTransport(endpoint, mcpPolicy, mcpProxyUrl);
     },
   );

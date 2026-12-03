@@ -3,12 +3,11 @@ import type net from 'node:net';
 import { cidrContains, type Cidr } from './net.js';
 import { defaultDialer, parseTarget } from './proxy.js';
 import { mcpDestinationPolicy } from './mcp-destination.js';
-import type { McpHosts } from './mcp-hosts.js';
 
 /** The caller binds this listener to the private MCP interface only. TLS stays end to end. */
 export function mcpConnectServer(
   subnet: Cidr,
-  hosts: Pick<McpHosts, 'require'>,
+  hosts: { require(host: string): string | void },
   policy: ReturnType<typeof mcpDestinationPolicy>,
   log = (reason: string) => console.log(JSON.stringify({ event: 'mcp-connect-refused', reason })),
   dial = defaultDialer,
@@ -69,7 +68,16 @@ export function mcpConnectServer(
         upstream.destroy();
         return;
       }
-      hosts.require(host);
+      const serverId = hosts.require(host);
+      console.log(
+        JSON.stringify({
+          event: 'mcp-connect',
+          decision: 'admitted',
+          host,
+          port: target.port,
+          serverId,
+        }),
+      );
       tunnels.set(client, host);
       upstream.on('error', () => client.destroy());
       upstream.once('close', () => client.destroy());

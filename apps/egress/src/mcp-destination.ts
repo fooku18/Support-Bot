@@ -40,7 +40,7 @@ const registry = {
 
 function parseNetworks(entries: string[]): BlockList {
   const ranges = new BlockList();
-  for (const raw of entries) {
+  for (const [index, raw] of entries.entries()) {
     const entry = raw.trim();
     const [address = '', prefix, ...extra] = entry.split('/');
     const family = isIP(address);
@@ -53,7 +53,7 @@ function parseNetworks(entries: string[]): BlockList {
       (prefix !== undefined && !/^\d{1,3}$/.test(prefix)) ||
       bits > max
     )
-      throw new Error(`MCP_DENY_CIDRS: invalid entry "${entry}"`);
+      throw new Error(`MCP_DENY_CIDRS: invalid entry at position ${index + 1}`);
     ranges.addSubnet(address, bits, family === 4 ? 'ipv4' : 'ipv6');
   }
   return ranges;
@@ -72,10 +72,10 @@ export function mcpDestinationPolicy(env: NodeJS.ProcessEnv) {
   const networks = parseNetworks(cidrs ? cidrs.split(',') : []);
   const hostList = env.MCP_MESH_ROUTED_HOSTS?.trim();
   const mesh = hostList
-    ? hostList.split(',').map((raw) => {
+    ? hostList.split(',').map((raw, index) => {
         const pattern = normalizeHost(raw.trim());
         if (!hostname.test(pattern.replace(/^\*\./, '')))
-          throw new Error('MCP_MESH_ROUTED_HOSTS: invalid hostname pattern');
+          throw new Error(`MCP_MESH_ROUTED_HOSTS: invalid entry at position ${index + 1}`);
         return pattern;
       })
     : [];

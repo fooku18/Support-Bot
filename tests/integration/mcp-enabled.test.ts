@@ -32,7 +32,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it.each(['direct', 'connect', 'connect-dns-failure'])(
+it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-incomplete-chain'])(
   'enabled %s path crosses real admin, cli-runtime and upstream HTTP boundaries',
   async (mode) => {
     const teamId = 'T1',
@@ -67,24 +67,71 @@ it.each(['direct', 'connect', 'connect-dns-failure'])(
       { stdio: 'ignore' },
     );
     const ca = readFileSync(cert);
+    let peerKey = key,
+      peerCert = cert;
+    if (mode === 'connect-incomplete-chain') {
+      // Sign a leaf with a fixture-only issuer, then send just the leaf.
+      peerKey = join(dir, 'leaf.key');
+      peerCert = join(dir, 'leaf.crt');
+      const csr = join(dir, 'leaf.csr');
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-new',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-subj',
+          '/CN=fixture.example',
+          '-keyout',
+          peerKey,
+          '-out',
+          csr,
+        ],
+        { stdio: 'ignore' },
+      );
+      execFileSync(
+        'openssl',
+        [
+          'x509',
+          '-req',
+          '-in',
+          csr,
+          '-CA',
+          cert,
+          '-CAkey',
+          key,
+          '-CAcreateserial',
+          '-days',
+          '1',
+          '-out',
+          peerCert,
+        ],
+        { stdio: 'ignore' },
+      );
+    }
     const tool = { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
     const fake = fakeDatadog({
       tools: [{ ...tool, name: name + 'x' }, { ...tool, name: name + 'y' }, tool],
     });
-    const peer = https.createServer({ key: readFileSync(key), cert: ca }, async (req, res) => {
-      if (req.headers.authorization !== 'Bearer ' + bearer) {
-        res.writeHead(401).end();
-        return;
-      }
-      const bytes = [];
-      for await (const chunk of req) bytes.push(chunk);
-      const reply = await fake.fetchImpl(new URL('https://fixture.example/mcp'), {
-        method: req.method!,
-        headers: req.headers as Record<string, string>,
-        body: Buffer.concat(bytes).toString(),
-      });
-      res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(await reply.text());
-    });
+    const peer = https.createServer(
+      { key: readFileSync(peerKey), cert: readFileSync(peerCert) },
+      async (req, res) => {
+        if (req.headers.authorization !== 'Bearer ' + bearer) {
+          res.writeHead(401).end();
+          return;
+        }
+        const bytes = [];
+        for await (const chunk of req) bytes.push(chunk);
+        const reply = await fake.fetchImpl(new URL('https://fixture.example/mcp'), {
+          method: req.method!,
+          headers: req.headers as Record<string, string>,
+          body: Buffer.concat(bytes).toString(),
+        });
+        res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(await reply.text());
+      },
+    );
     const db = await AdminStore.open({ path: ':memory:' }, Buffer.alloc(32, 7));
     const app = createApp({
       store: db,
@@ -111,6 +158,10 @@ it.each(['direct', 'connect', 'connect-dns-failure'])(
       },
     });
     const admin = http.createServer(app);
+    let releases = 0;
+    admin.on('request', (req) => {
+      if (req.url?.endsWith('/access-token')) releases++;
+    });
     const adminUrl = await listen(admin);
     await listen(peer);
     let runtime: http.Server | undefined, proxy: http.Server | undefined;
@@ -152,6 +203,8 @@ it.each(['direct', 'connect', 'connect-dns-failure'])(
         ...real.mcpPolicy,
         async resolve(host: string) {
           expect(host).toBe('fixture.example');
+          if (mode === 'connect-denied')
+            return real.mcpPolicy.resolve(host, async () => [{ address: '127.0.0.1', family: 4 }]);
           if (mode === 'connect-dns-failure')
             return real.mcpPolicy.resolve(host, async () => {
               throw new Error('fixture DNS failure');
@@ -176,12 +229,19 @@ it.each(['direct', 'connect', 'connect-dns-failure'])(
       }
       const connect = tls.connect.bind(tls);
       vi.spyOn(tls, 'connect').mockImplementation(((opts: tls.ConnectionOptions) =>
-        connect({ ...opts, port: port(peer), ca })) as typeof tls.connect);
+        connect({
+          ...opts,
+          port: port(peer),
+          ca: mode === 'connect-incomplete-chain' ? undefined : ca,
+        })) as typeof tls.connect);
       // Only this Vitest worker replaces the startup policy. Production reads its ordinary environment.
       vi.spyOn(startup, 'cliRuntimeConfiguration').mockReturnValue({
         ...real,
         port: 0,
-        mcpPolicy: policy,
+        mcpPolicy:
+          mode === 'connect-dns-failure'
+            ? { ...policy, resolve: async () => [{ address: '1.1.1.1', family: 4 }] }
+            : policy,
         mcpProxyUrl: proxyUrl,
       });
       runtime = await startCliRuntimeServer();
@@ -207,7 +267,12 @@ it.each(['direct', 'connect', 'connect-dns-failure'])(
       expect(response.status).toBe(200);
       const pin = (await response.json()) as Record<string, unknown>;
       const { status } = await db.mcp.detail(teamId, config.id);
-      if (mode === 'connect-dns-failure') {
+      if (mode === 'connect-denied') {
+        expect(releases).toBe(0);
+        expect(status).toMatchObject({ ready: false, checks: { publicAddress: 'failed' } });
+      } else if (mode === 'connect-incomplete-chain') {
+        expect(status).toMatchObject({ ready: false, checks: { tls: 'failed' } });
+      } else if (mode === 'connect-dns-failure') {
         expect(status).toMatchObject({ ready: false, checks: { dns: 'failed' } });
         expect(fake.seen).toHaveLength(0);
       } else {

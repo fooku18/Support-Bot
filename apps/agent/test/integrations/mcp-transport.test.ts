@@ -42,11 +42,22 @@ it.each(['direct', 'proxy', 'untrusted-proxy'])(
     );
     const ca = readFileSync(cert);
     let requests = 0;
-    const server = https.createServer({ key: readFileSync(key), cert: ca }, (req, res) => {
+    let reply: number | 'reset' = 302;
+    const posted: string[] = [];
+    const server = https.createServer({ key: readFileSync(key), cert: ca }, async (req, res) => {
       requests++;
       expect(req.headers.authorization).toBe('Bearer synthetic-fixture-token');
       expect((req.socket as tls.TLSSocket).servername).toBe('fixture.example');
-      res.writeHead(302, { location: 'https://elsewhere.example/mcp', connection: 'close' }).end();
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      posted.push(Buffer.concat(chunks).toString());
+      if (reply === 'reset') {
+        req.socket.destroy();
+        return;
+      }
+      res
+        .writeHead(reply, { location: 'https://elsewhere.example/mcp', connection: 'close' })
+        .end();
     });
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
     const addr = server.address();
@@ -77,7 +88,9 @@ it.each(['direct', 'proxy', 'untrusted-proxy'])(
     const proxy = mcpConnectServer(
       parseCidr('127.0.0.0/8')!,
       {
-        require: (host) => expect(host).toBe(endpoint.hostname),
+        require: (host) => {
+          expect(host).toBe(endpoint.hostname);
+        },
       },
       fixturePolicy,
       () => {},
@@ -110,11 +123,29 @@ it.each(['direct', 'proxy', 'untrusted-proxy'])(
         category: 'redirect_refused',
       });
       expect(requests).toBe(1);
+      for (const outcome of [421, 503, 'reset'] as const) {
+        reply = outcome;
+        const before = requests;
+        const body = JSON.stringify({ method: 'tools/call', id: before });
+        const result = transport.fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { authorization: 'Bearer synthetic-fixture-token' },
+          body,
+        });
+        if (outcome === 'reset') await expect(result).rejects.toThrow();
+        else {
+          const response = await result;
+          expect(response.status).toBe(outcome);
+          await response.text();
+        }
+        expect(requests).toBe(before + 1);
+        expect(posted.at(-1)).toBe(body);
+      }
       ip = '10.0.0.1';
       await expect(send(endpoint, { method: 'POST' })).rejects.toMatchObject({
         category: 'network',
       });
-      expect(requests).toBe(1);
+      expect(requests).toBe(4);
     } finally {
       vi.unstubAllEnvs();
       spy.mockRestore();

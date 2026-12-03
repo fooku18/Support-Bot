@@ -25,6 +25,8 @@ it.each([
 });
 
 it('admits only current public hosts and expires the last successful list during admin outages', async () => {
+  const serverId = 'a'.repeat(24);
+  const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
   let now = 100;
   let enabled = false;
   let listed = 'public.example';
@@ -33,7 +35,10 @@ it('admits only current public hosts and expires the last successful list during
     mcpEgressConfiguration(env).admin,
     async () => {
       if (fail) return new Response(null, { status: 503 });
-      return Response.json({ enabled, servers: [{ endpoint: 'https://' + listed + '/mcp' }] });
+      return Response.json({
+        enabled,
+        servers: [{ id: serverId, endpoint: 'https://' + listed + '/mcp' }],
+      });
     },
     () => now,
   );
@@ -68,6 +73,7 @@ it('admits only current public hosts and expires the last successful list during
         host: '127.0.0.1',
         port: (server.address() as net.AddressInfo).port,
         method: 'CONNECT',
+        headers: { 'x-fixture': 'secret-header-value' },
         path,
       });
       req.once('error', fail);
@@ -83,6 +89,9 @@ it('admits only current public hosts and expires the last successful list during
     enabled = true;
     await hosts.refresh();
     expect(await connect('public.example:443')).toMatch(/^200/);
+    expect(logs.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+      { event: 'mcp-connect', decision: 'admitted', host: 'public.example', port: 443, serverId },
+    ]);
     expect(await connect('other.example:443')).toContain('not listed');
     expect(await connect('public.example:80')).toContain('443 required');
     for (ip of ['10.0.0.1', '8.8.8.8'])
@@ -99,6 +108,7 @@ it('admits only current public hosts and expires the last successful list during
     expect(denied).toContain('Admin host list unavailable');
     expect(dial).toHaveBeenCalledTimes(2);
   } finally {
+    logs.mockRestore();
     server.close();
     upstream.close();
   }

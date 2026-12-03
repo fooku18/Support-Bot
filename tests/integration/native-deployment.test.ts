@@ -427,6 +427,15 @@ describe('native deployment conversion', () => {
       expect(f.calls()).toEqual([]);
     }
   });
+  it('names both native subnets when one contains the other', () => {
+    const f = fixture();
+    f.env.NATIVE_MCP_ADMIN_SUBNET = '172.30.11.128/25';
+    f.save();
+    const result = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('NATIVE_MCP_ADMIN_SUBNET overlaps NATIVE_TOOLS_SUBNET');
+    expect(f.calls()).toEqual([]);
+  });
   it('requires the Socket Mode app token unless Socket Mode is off, and refuses it when off', () => {
     const f = fixture();
     for (const [mode, token, error] of [

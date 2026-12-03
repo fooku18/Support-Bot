@@ -201,8 +201,18 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     if (isIP(address) !== 4 || prefix > 32 || !privateRange)
       throw new Error(`${key} must name a private IPv4 subnet`);
   }
-  if (new Set(subnets.map((key) => env[key])).size !== subnets.length)
-    throw new Error(`${subnets.join(', ')} must differ`);
+  const ranges = [];
+  for (const key of subnets) {
+    const [address, bits] = env[key].split('/');
+    if (isIP(address) !== 4 || Number(bits) > 32) throw new Error(`${key} is invalid`);
+    const ip = address.split('.').reduce((n, octet) => n * 256 + Number(octet), 0);
+    const size = 2 ** (32 - Number(bits));
+    const start = Math.floor(ip / size) * size;
+    const end = start + size - 1;
+    const overlap = ranges.find((other) => start <= other.end && other.start <= end);
+    if (overlap) throw new Error(`${key} overlaps ${overlap.key}`);
+    ranges.push({ key, start, end });
+  }
   if (!/^[1-9][0-9]{0,4}$/.test(env.ADMIN_HOST_PORT) || Number(env.ADMIN_HOST_PORT) > 65535)
     throw new Error('ADMIN_HOST_PORT is invalid');
   if (

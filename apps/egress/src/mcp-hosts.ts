@@ -25,7 +25,7 @@ export function mcpAdminConfig(env: NodeJS.ProcessEnv) {
 }
 
 export class McpHosts {
-  private hosts = new Set<string>();
+  private hosts = new Map<string, string | undefined>();
   private validUntil = 0;
   private pending?: Promise<void>;
   constructor(
@@ -51,13 +51,18 @@ export class McpHosts {
         await response.body?.cancel();
         return;
       }
-      const list = (await response.json()) as { enabled: boolean; servers: { endpoint: string }[] };
+      const list = (await response.json()) as {
+        enabled: boolean;
+        servers: { endpoint: string; id?: string }[];
+      };
       if (typeof list.enabled !== 'boolean' || !Array.isArray(list.servers)) return;
-      this.hosts = new Set(
-        (list.enabled ? list.servers : []).map(({ endpoint }) =>
-          new URL(endpoint).hostname.toLowerCase().replace(/\.$/, ''),
-        ),
-      );
+      const hosts = new Map<string, string | undefined>();
+      for (const { endpoint, id } of list.enabled ? list.servers : []) {
+        const host = new URL(endpoint).hostname.toLowerCase().replace(/\.$/, '');
+        // Multiple servers may share a TLS host. CONNECT cannot identify their paths.
+        hosts.set(host, !hosts.has(host) && id && /^[0-9a-f]{24}$/.test(id) ? id : undefined);
+      }
+      this.hosts = hosts;
       this.validUntil = started + MAX_HOST_AGE_MS;
     } catch {
       // Expiry is enforced on every admission, including during an in-flight refresh.
@@ -66,5 +71,6 @@ export class McpHosts {
   require(host: string) {
     if (this.now() >= this.validUntil) throw new Error('Admin host list unavailable');
     if (!this.hosts.has(host)) throw new Error('Endpoint host is not listed');
+    return this.hosts.get(host);
   }
 }

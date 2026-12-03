@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { Agent, Pool, ProxyAgent, type Dispatcher } from 'undici';
 import { mcpDestinationPolicy } from '../../egress/src/mcp-destination.js';
 import type { McpFetch } from '../../agent/src/integrations/mcp/mcp-client.js';
@@ -63,9 +64,37 @@ export function mcpTransport(
           },
         },
       });
-  const fetchImpl: McpFetch = (url, init) => {
+  const fetchImpl: McpFetch = async (url, init) => {
     if (url.href !== endpoint.href) throw new Error('Unbound MCP endpoint');
-    return fetch(url, { ...init, dispatcher, redirect: 'manual' });
+    const method = init.method;
+    if (method !== 'POST' && method !== 'DELETE') throw new Error('Unsupported MCP method');
+    // Fetch retries a replayable POST on 421. Dispatch once, including for discovery:
+    // the session alone decides whether another discovery attempt is appropriate.
+    const requestBody = init.body == null ? null : new Response(init.body).body;
+    const { statusCode, headers, body } = await dispatcher
+      .request({
+        origin: url.origin,
+        path: url.pathname,
+        method,
+        idempotent: false,
+        headers: Object.fromEntries(new Headers(init.headers)),
+        body: requestBody ? Readable.from(requestBody) : null,
+        signal: init.signal,
+      })
+      .catch((cause: unknown) => {
+        throw new Error('MCP request failed', { cause });
+      });
+    const responseHeaders = new Headers();
+    for (const [name, value] of Object.entries(headers)) {
+      if (Array.isArray(value)) for (const entry of value) responseHeaders.append(name, entry);
+      else if (value !== undefined) responseHeaders.set(name, value);
+    }
+    const empty = statusCode === 204 || statusCode === 205 || statusCode === 304;
+    if (empty) await body.dump();
+    return new Response(empty ? null : (Readable.toWeb(body) as ReadableStream<Uint8Array>), {
+      status: statusCode,
+      headers: responseHeaders,
+    });
   };
   return { fetchImpl, close: () => dispatcher.destroy() };
 }
