@@ -904,48 +904,79 @@ it("a fix run waits while the current owner's answer awaits its presentation, an
   await s.service.close();
 });
 
-it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01, H-R2-01)", async () => {
+it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01, H-R2-01, H-R3-01)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
-  let hold: Promise<void> | null = null;
-  let startDuringRead: string | null = null;
-  let endDuringRead: (() => void) | null = null;
+  const OTHER = '00000000-0000-4000-8000-0000000000b2';
+  // Each run's delivery, as the table holds it.
+  const outcomes = new Map<string, string>();
+  const sent: string[] = [];
+  let sendGate: Promise<void> | null = null;
+  let claimGate: Promise<void> | null = null;
+  let onClaim: (() => void) | null = null;
+  let onRead: (() => Promise<void>) | null = null;
+  let readAfter = false;
+  const send: NativeAgentSender = async (value) => {
+    sent.push(value.text);
+    await sendGate;
+    return { ts: '1794740099.000002' };
+  };
   const sends: Promise<unknown>[] = [];
-  const send: NativeAgentSender = async () => ({ ts: '1794740099.000001' });
   const deliver = (runId = s.row.run_id) => {
-    const sent = s.service.deliver(runId, request.userId, s.row.owner, send).catch(() => {});
-    sends.push(sent);
-    return sent;
+    const done = s.service.deliver(runId, request.userId, s.row.owner, send).catch(() => {});
+    sends.push(done);
+    return done;
   };
   const s = setup(watch.binding, {
     send,
-    query: (sql) => {
+    query: (sql, values) => {
       if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2'))
         return { rows: [], rowCount: 0 };
-      // The send waits here until released; it then finds no request and ends.
-      if (hold && sql.startsWith('SELECT * FROM native_agents.requests WHERE run_id'))
-        return hold.then(() => ({ rows: [], rowCount: 0 })) as never;
+      if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
+        return { rows: [], rowCount: 0 };
+      if (
+        sql.startsWith(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model:%'",
+        )
+      )
+        return { rows: [{ action: 'model:m:medium' }], rowCount: 1 };
+      const transition =
+        /SET outcome='(\w+)'(?:,slack_ts=\$2)?\s+WHERE run_id=\$1 AND outcome='(\w+)'/.exec(sql);
+      if (transition) {
+        const runId = String(values[0]);
+        const apply = () => {
+          if (outcomes.get(runId) !== transition[2]) return { rows: [], rowCount: 0 };
+          outcomes.set(runId, transition[1]!);
+          const text = 'The answer.';
+          const row = {
+            run_id: runId,
+            operation_id: '00000000-0000-4000-8000-0000000000c1',
+            text,
+            sha256: 'x',
+            bytes: text.length,
+          };
+          return { rows: [row], rowCount: 1 };
+        };
+        if (transition[1] !== 'uncertain' || !claimGate) return apply();
+        // The claim of the retained answer: applied, its answer held in flight.
+        const result = apply();
+        onClaim?.();
+        return claimGate.then(() => result) as never;
+      }
       return null;
     },
     clientQuery: (sql) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
       if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
-        const uncertain = { rows: [{ outcome: 'uncertain' }], rowCount: 1 };
-        if (endDuringRead) {
-          // Under way when the admission began, it ends while the row is read.
-          const release = endDuringRead;
-          endDuringRead = null;
-          release();
-          return Promise.all(sends).then(() => uncertain) as never;
-        }
-        if (startDuringRead) {
-          // It starts and ends while the row is read.
-          const runId = startDuringRead;
-          startDuringRead = null;
-          return deliver(runId).then(() => uncertain) as never;
-        }
-        return uncertain;
+        // The row as the read sees it: at its start, or after what happens
+        // during it (`readAfter`).
+        const now = () => ({ rows: [{ outcome: outcomes.get(s.row.run_id) }], rowCount: 1 });
+        const seen = now();
+        const during = onRead;
+        onRead = null;
+        if (!during) return seen;
+        return during().then(() => (readAfter ? now() : seen)) as never;
       }
       return null;
     },
@@ -954,28 +985,83 @@ it("a fix run waits while a send of the owner's answer is under way: `uncertain`
   await passOnce(s);
   const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
   const busy = { outcome: 'busy', reason: 'answer_presentation_pending' };
-  // A send under way: the delivery is `uncertain` before Slack is called.
+  const unknown = { outcome: 'delivery_unknown' };
+  const sending = async () => {
+    for (let i = 0; i < 50 && sent.length === 0; i++) await Promise.resolve();
+    expect(sent).toHaveLength(1);
+  };
+  const reset = async () => {
+    await Promise.all(sends);
+    outcomes.set(s.row.run_id, 'retained');
+    sent.length = 0;
+    sendGate = claimGate = null;
+    onClaim = null;
+    readAfter = false;
+  };
   let release!: () => void;
-  hold = new Promise<void>((resolve) => (release = resolve));
-  deliver();
+
+  // A send under way: the answer is `uncertain` before Slack is called.
+  await reset();
+  sendGate = new Promise<void>((resolve) => (release = resolve));
+  void deliver();
+  await sending();
   expect(await admit()).toEqual(busy);
   release();
-  await Promise.all(sends);
-  // A send under way at the start of the admission that ends during its read.
-  hold = new Promise<void>((resolve) => (endDuringRead = resolve));
-  deliver();
+
+  // A send under way when the admission began, which ends during its read.
+  await reset();
+  sendGate = new Promise<void>((resolve) => (release = resolve));
+  void deliver();
+  await sending();
+  onRead = async () => {
+    release();
+    await Promise.all(sends);
+  };
   expect(await admit()).toEqual(busy);
-  await Promise.all(sends);
-  // A send that starts while the admission reads the row.
-  startDuringRead = s.row.run_id;
-  expect(await admit()).toEqual(busy);
-  await Promise.all(sends);
-  // Another run's send meanwhile doesn't present this answer (H-R2-01).
-  startDuringRead = '00000000-0000-4000-8000-0000000000b2';
-  expect(await admit()).toEqual({ outcome: 'delivery_unknown' });
-  await Promise.all(sends);
-  // With no send under way, an `uncertain` answer ended unconfirmed.
-  expect(await admit()).toEqual({ outcome: 'delivery_unknown' });
+
+  // A claim in flight when the admission begins: it took the answer.
+  await reset();
+  claimGate = new Promise<void>((resolve) => (release = resolve));
+  await new Promise<void>((issued) => {
+    onClaim = issued;
+    void deliver();
+  });
+  const first = admit();
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  release();
+  expect(await first).toEqual(busy);
+
+  // A claim issued during the read, still in flight when the read ends: it
+  // took the answer the read sees, so the admission waits for it.
+  await reset();
+  claimGate = new Promise<void>((resolve) => (release = resolve));
+  readAfter = true;
+  onRead = () =>
+    new Promise<void>((issued) => {
+      onClaim = issued;
+      void deliver();
+    });
+  const admitted = admit();
+  // Released once the read ended and the admission waits for the claim.
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  release();
+  expect(await admitted).toEqual(busy);
+
+  // A presentation of an answer already `uncertain` (a `status` mention)
+  // takes nothing and sends nothing: the delivery is unknown (H-R3-01).
+  await reset();
+  outcomes.set(s.row.run_id, 'uncertain');
+  onRead = () => deliver().then(() => {});
+  expect(await admit()).toEqual(unknown);
+  expect(sent).toEqual([]);
+
+  // Another run's send during the read doesn't present this answer (H-R2-01).
+  await reset();
+  outcomes.set(s.row.run_id, 'uncertain');
+  outcomes.set(OTHER, 'retained');
+  onRead = () => deliver(OTHER).then(() => {});
+  expect(await admit()).toEqual(unknown);
+  expect(sent).toEqual(['The answer.']);
   await s.service.close();
 });
 

@@ -761,7 +761,9 @@ watch. An answer left `uncertain` (the agent stopped while sending it)
 may or may not have reached Slack and is never sent again, so no fix run
 may follow it: when the admission finds the thread owner's answer
 `uncertain` and no send of it is under way in the agent (a send marks it
-`uncertain` before it calls Slack, and the admission then waits as busy),
+`uncertain` when it takes the retained answer, before it calls Slack, and
+the admission then waits as busy; a presentation that finds it taken
+already, after a `status` mention, sends nothing and doesn't count),
 the watch ends at once (`delivery_unknown`) and reports "The
 delivery of the answer for task merge request !<iid> is unknown, so CI
 fixes have stopped. The CI watch ends." An answer still `retained` can be

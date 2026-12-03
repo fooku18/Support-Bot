@@ -961,14 +961,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             )
           ).rows[0];
         } finally {
-          sent = sends.end();
+          sent = await sends.end();
         }
         if (answer?.outcome === 'retained') fail('answer_presentation_pending');
         if (answer?.outcome === 'uncertain') {
           // A send marks it `uncertain` before it calls Slack: a send of this
-          // answer under way, or one that started while the row was read, is
-          // still presenting it (H-R1-01); another run's send is not
-          // (H-R2-01). Only one this process isn't sending is unknown.
+          // answer under way, or one that took it while the row was read, is
+          // still presenting it (H-R1-01); another run's send (H-R2-01) or a
+          // presentation that found it taken already (H-R3-01) is not. Only
+          // one this process isn't sending is unknown.
           if (sent) fail('answer_presentation_pending');
           fail('answer_delivery_unknown');
         }
