@@ -73,29 +73,33 @@ export function mcpList(
             : html`<p class="empty">No remote MCP servers configured.</p>`
         }
       </section>
-      <details class="card">
-        <summary class="card-h">Add MCP server</summary>
-        <form method="post" class="card-b stack" action="${base}">
-          ${csrfField(context.csrf)}
-          <label>Server name<input required name="label" maxlength="80" /></label
-          ><label>Slug<input required name="slug" placeholder="org-chart" /></label>
-          <label
-            >Endpoint<input
-              required
-              type="url"
-              name="endpoint"
-              placeholder="https://example.org/mcp"
-          /></label>
-          <label
-            >Bearer token<input
-              required
-              type="password"
-              name="token"
-              autocomplete="new-password"
-              minlength="16" /></label
-          ><button>Add server</button>
-        </form>
-      </details>`,
+      ${
+        context.visitor
+          ? null
+          : html`<details class="card">
+              <summary class="card-h">Add MCP server</summary>
+              <form method="post" class="card-b stack" action="${base}">
+                ${csrfField(context.csrf)}
+                <label>Server name<input required name="label" maxlength="80" /></label
+                ><label>Slug<input required name="slug" placeholder="org-chart" /></label>
+                <label
+                  >Endpoint<input
+                    required
+                    type="url"
+                    name="endpoint"
+                    placeholder="https://example.org/mcp"
+                /></label>
+                <label
+                  >Bearer token<input
+                    required
+                    type="password"
+                    name="token"
+                    autocomplete="new-password"
+                    minlength="16" /></label
+                ><button>Add server</button>
+              </form>
+            </details>`
+      }`,
     options,
   );
 }
@@ -122,86 +126,97 @@ export function mcpDetailPage(
     context,
     html`<div class="split">
       <div>
-        <form class="card mcp-permissions" action="${url}/permissions" method="post">
-          <div class="card-h">
-            <h2>${icon('shield')}Tool permissions</h2>
-            <p>These permissions apply to every channel using this server.</p>
-          </div>
-          <div class="card-b stack">
-            ${revision}<input
-              type="hidden"
-              name="inventory"
-              value="${inventoryFingerprint(status?.inventory ?? [])}"
-            />
-            <input
-              type="hidden"
-              name="displayed"
-              value="${JSON.stringify(inventoryNames(status?.inventory ?? []))}"
-            />
-            <fieldset class="mcp-mode">
-              <legend>Permission mode</legend>
-              <label
-                ><input
-                  type="radio"
-                  name="mode"
-                  value="auto"
-                  ${s.mode === 'auto' ? 'checked' : ''}
-                />
-                Auto</label
-              >
-              <label
-                ><input
-                  type="radio"
-                  name="mode"
-                  value="custom"
-                  ${s.mode === 'custom' ? 'checked' : ''}
-                />
-                Custom</label
-              >
-            </fieldset>
-            ${changes.map((change) => html`<p class="notice wait">${change}</p>`)}
-            ${(['auto', 'custom'] as const).map(
-              (mode) =>
-                html`<div class="mcp-${mode} stack">
-                  <p>
-                    ${mode === 'auto' ? 'Auto trusts the server’s read-only annotations, including for new tools. Use a read-only token. Uncheck a tool to deny it.' : 'Select the exact tools this server may offer. New tools start off.'}
-                  </p>
-                  ${
-                    status?.inventory.length
-                      ? status.inventory.map((t) => {
-                          const selectable =
-                            t.classification === 'read_only' ||
-                            (mode === 'custom' && t.classification === 'unannotated');
-                          const badge =
-                            t.classification === 'blocked'
-                              ? `Blocked · ${t.reason ?? 'unavailable'}`
-                              : t.classification === 'read_only'
-                                ? 'Read-only'
-                                : 'Unannotated · make sure the token is read-only';
-                          return html`<label class="row"
-                            ><input
-                              type="checkbox"
-                              name="${mode}_${t.name}"
-                              value="${t.schemaHash}"
-                              ${selectable ? '' : 'disabled'}
-                              ${selectable && (mode === 'auto' ? !denied.has(t.name) : allowed.has(t.name)) ? 'checked' : ''}
-                            /><span class="row-main"
-                              ><span class="id">${t.name}</span
-                              ><span class="badge">${badge}</span></span
-                            ></label
-                          >`;
-                        })
-                      : html`<p>No current tool inventory.</p>`
-                  }
-                </div>`,
-            )}
-          </div>
-          <div class="card-f">
-            <button ${status?.ready || status?.inventory.length ? '' : 'disabled'}>
-              ${icon('save')}Save permissions
-            </button>
-          </div>
-        </form>
+        ${
+          context.visitor
+            ? html`<section class="card">
+                <div class="card-h"><h2>Tool permissions</h2></div>
+                <div class="card-b stack">
+                  <p>${s.mode === 'auto' ? 'Auto' : 'Custom'}</p>
+                  ${changes.map((change) => html`<p class="notice wait">${change}</p>`)}
+                  ${status?.inventory.map((t) => html`<div class="row"><span class="id">${t.name}</span><span class="badge">${t.classification}</span></div>`)}
+                </div>
+              </section>`
+            : html`<form class="card mcp-permissions" action="${url}/permissions" method="post">
+                <div class="card-h">
+                  <h2>${icon('shield')}Tool permissions</h2>
+                  <p>These permissions apply to every channel using this server.</p>
+                </div>
+                <div class="card-b stack">
+                  ${revision}<input
+                    type="hidden"
+                    name="inventory"
+                    value="${inventoryFingerprint(status?.inventory ?? [])}"
+                  />
+                  <input
+                    type="hidden"
+                    name="displayed"
+                    value="${JSON.stringify(inventoryNames(status?.inventory ?? []))}"
+                  />
+                  <fieldset class="mcp-mode">
+                    <legend>Permission mode</legend>
+                    <label
+                      ><input
+                        type="radio"
+                        name="mode"
+                        value="auto"
+                        ${s.mode === 'auto' ? 'checked' : ''}
+                      />
+                      Auto</label
+                    >
+                    <label
+                      ><input
+                        type="radio"
+                        name="mode"
+                        value="custom"
+                        ${s.mode === 'custom' ? 'checked' : ''}
+                      />
+                      Custom</label
+                    >
+                  </fieldset>
+                  ${changes.map((change) => html`<p class="notice wait">${change}</p>`)}
+                  ${(['auto', 'custom'] as const).map(
+                    (mode) =>
+                      html`<div class="mcp-${mode} stack">
+                        <p>
+                          ${mode === 'auto' ? 'Auto trusts the server’s read-only annotations, including for new tools. Use a read-only token. Uncheck a tool to deny it.' : 'Select the exact tools this server may offer. New tools start off.'}
+                        </p>
+                        ${
+                          status?.inventory.length
+                            ? status.inventory.map((t) => {
+                                const selectable =
+                                  t.classification === 'read_only' ||
+                                  (mode === 'custom' && t.classification === 'unannotated');
+                                const badge =
+                                  t.classification === 'blocked'
+                                    ? `Blocked · ${t.reason ?? 'unavailable'}`
+                                    : t.classification === 'read_only'
+                                      ? 'Read-only'
+                                      : 'Unannotated · make sure the token is read-only';
+                                return html`<label class="row"
+                                  ><input
+                                    type="checkbox"
+                                    name="${mode}_${t.name}"
+                                    value="${t.schemaHash}"
+                                    ${selectable ? '' : 'disabled'}
+                                    ${selectable && (mode === 'auto' ? !denied.has(t.name) : allowed.has(t.name)) ? 'checked' : ''}
+                                  /><span class="row-main"
+                                    ><span class="id">${t.name}</span
+                                    ><span class="badge">${badge}</span></span
+                                  ></label
+                                >`;
+                              })
+                            : html`<p>No current tool inventory.</p>`
+                        }
+                      </div>`,
+                  )}
+                </div>
+                <div class="card-f">
+                  <button ${status?.ready || status?.inventory.length ? '' : 'disabled'}>
+                    ${icon('save')}Save permissions
+                  </button>
+                </div>
+              </form>`
+        }
       </div>
       <div>
         <section class="card">
@@ -219,27 +234,31 @@ export function mcpDetailPage(
                     <dd>${status?.checks[key] ?? 'pending'}</dd>`,
               )}
             </dl>
-            <details>
-              <summary>Edit connection</summary>
-              <form method="post" class="stack" action="${url}/connection">
-                ${revision}
-                <label
-                  >Server name<input name="label" required maxlength="80" value="${s.label}"
-                /></label>
-                <label
-                  >Endpoint<input name="endpoint" required type="url" value="${s.endpoint}"
-                /></label>
-                <label
-                  >Replace Bearer token<input
-                    name="token"
-                    type="password"
-                    autocomplete="new-password"
-                    minlength="16"
-                /></label>
-                <p>Changing the endpoint requires a new token and clears tool permissions.</p>
-                <button>Save connection</button>
-              </form>
-            </details>
+            ${
+              context.visitor
+                ? null
+                : html`<details>
+                    <summary>Edit connection</summary>
+                    <form method="post" class="stack" action="${url}/connection">
+                      ${revision}
+                      <label
+                        >Server name<input name="label" required maxlength="80" value="${s.label}"
+                      /></label>
+                      <label
+                        >Endpoint<input name="endpoint" required type="url" value="${s.endpoint}"
+                      /></label>
+                      <label
+                        >Replace Bearer token<input
+                          name="token"
+                          type="password"
+                          autocomplete="new-password"
+                          minlength="16"
+                      /></label>
+                      <p>Changing the endpoint requires a new token and clears tool permissions.</p>
+                      <button>Save connection</button>
+                    </form>
+                  </details>`
+            }
           </div>
         </section>
         <section class="card">
@@ -248,14 +267,18 @@ export function mcpDetailPage(
             ${d.channels.length ? d.channels.map((id) => html`<a href="/workspaces/${s.teamId}/channels/${id}/tools">#${channels.find((c) => c.channelId === id)?.name || id}</a>`) : 'No channels use this server.'}
           </div>
         </section>
-        <details class="card">
-          <summary class="card-h">Delete server</summary>
-          <form class="card-b" method="post" action="${url}/delete">
-            ${revision}
-            <p>Remove all channel assignments before deleting this server.</p>
-            <button ${d.channels.length ? 'disabled' : ''}>Delete server</button>
-          </form>
-        </details>
+        ${
+          context.visitor
+            ? null
+            : html`<details class="card">
+                <summary class="card-h">Delete server</summary>
+                <form class="card-b" method="post" action="${url}/delete">
+                  ${revision}
+                  <p>Remove all channel assignments before deleting this server.</p>
+                  <button ${d.channels.length ? 'disabled' : ''}>Delete server</button>
+                </form>
+              </details>`
+        }
       </div>
     </div>`,
     { ...options, crumbs: [...(options.crumbs ?? []), ['MCP servers', base]], sub: s.slug },

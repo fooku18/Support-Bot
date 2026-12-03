@@ -314,41 +314,45 @@ export class McpServerStore {
     ids: unknown,
     fingerprint: unknown,
   ) {
-    return (
-      await this.db.mutate(actor, 'mcp.assign', `${teamId}/${channelId}`, {}, async () => {
-        if (
-          !Array.isArray(ids) ||
-          !ids.every((id): id is string => typeof id === 'string' && MCP_SERVER_ID.test(id)) ||
-          new Set(ids).size !== ids.length
-        )
-          throw new StoreError('invalid server selection');
-        if (ids.length > MCP_CHANNEL_LIMIT)
-          throw new StoreError('channel exceeds 16 MCP servers', 409);
-        const current = await this.assignmentView(teamId, channelId);
-        if (fingerprint !== current.fingerprint)
-          throw new StoreError(
-            'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
-            409,
-          );
-        const previous = current.serverIds;
-        await this.db.run(
-          'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
-          teamId,
-          channelId,
+    return this.db.transaction(async () => {
+      if (
+        !Array.isArray(ids) ||
+        !ids.every((id): id is string => typeof id === 'string' && MCP_SERVER_ID.test(id)) ||
+        new Set(ids).size !== ids.length
+      )
+        throw new StoreError('invalid server selection');
+      if (ids.length > MCP_CHANNEL_LIMIT)
+        throw new StoreError('channel exceeds 16 MCP servers', 409);
+      const current = await this.assignmentView(teamId, channelId);
+      if (fingerprint !== current.fingerprint)
+        throw new StoreError(
+          'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
+          409,
         );
-        for (const id of ids) {
-          await this.server(teamId, id);
+      const previous = current.serverIds;
+      if (ids.length === previous.length && ids.every((id) => previous.includes(id)))
+        return (await this.db.currentDocument())!;
+      return (
+        await this.db.mutate(actor, 'mcp.assign', `${teamId}/${channelId}`, {}, async () => {
           await this.db.run(
-            'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
+            'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
             teamId,
             channelId,
-            id,
           );
-        }
-        await this.refreshBlocked(previous, new Set([`${teamId}/${channelId}`]));
-        await this.checkPolicy();
-      })
-    ).document;
+          for (const id of ids) {
+            await this.server(teamId, id);
+            await this.db.run(
+              'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
+              teamId,
+              channelId,
+              id,
+            );
+          }
+          await this.refreshBlocked(previous, new Set([`${teamId}/${channelId}`]));
+          await this.checkPolicy();
+        })
+      ).document;
+    });
   }
 
   async report(id: string, body: Record<string, unknown>) {

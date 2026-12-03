@@ -361,6 +361,142 @@ describe('admin app', () => {
     expect((await get('/workspaces/T0TEAM1/channels')).status).toBe(200);
   });
 
+  it('submits the rendered maximum permission form and excludes disabled and untrusted fields', async () => {
+    await pair();
+    await store.createAdmin('cli', 'tester', await hashPassword('fixture password for tester'));
+    const login = await form(
+      '/login',
+      { name: 'tester', password: 'fixture password for tester' },
+      '',
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    await store.mcp.switch('fixture', true);
+    const server = await store.mcp.create('fixture', 'T0TEAM1', {
+      slug: 'sample',
+      label: 'Sample',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const url = '/workspaces/T0TEAM1/mcp-servers/' + server.id;
+    const tools = Array.from({ length: 1000 }, (_, i) => ({
+      name: ('get_' + i + '_').padEnd(128, 'x'),
+      schemaHash: 'a'.repeat(64),
+      classification: 'read_only',
+      inputSchemaBytes: 2,
+    }));
+    const report = (rev: number, inventory: unknown[], detail: string | null = null) =>
+      store.mcp.report(server.id, {
+        configRevision: rev,
+        ready: detail === null,
+        checks: { toolsList: 'passed' },
+        detail,
+        inventory,
+      });
+    await report(1, tools);
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 1,
+      expectedEndpointRevision: 1,
+      mode: 'custom',
+      allowed: tools.map(({ name, schemaHash }) => ({ name, schemaHash })),
+    });
+    await report(2, tools);
+    const renderedForm = async () => {
+      const page = await (await call(url, { headers: { cookie } })).text();
+      return page.match(/<form class="card mcp-permissions"[\s\S]*?<\/form>/)![0];
+    };
+    const inputs = (html: string) => Array.from(html.matchAll(/<input\b[^>]*>/g), (m) => m[0]);
+    const submitted: Record<string, string> = {};
+    for (const input of inputs(await renderedForm())) {
+      if (
+        /\bdisabled\b/.test(input) ||
+        (/type="(?:checkbox|radio)"/.test(input) && !/\bchecked\b/.test(input))
+      )
+        continue;
+      const name = /name="([^"]+)"/.exec(input)![1]!;
+      submitted[name] = /value="([^"]*)"/
+        .exec(input)![1]!
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&');
+    }
+    expect(new URLSearchParams(submitted).toString().length).toBeGreaterThan(512 * 1024);
+    expect((await form(url + '/permissions', submitted, cookie)).status).toBe(303);
+    expect((await store.mcp.detail('T0TEAM1', server.id)).server.configRevision).toBe(3);
+    const markup = '<b>untrusted</b>';
+    await report(
+      3,
+      [
+        {
+          ...tools[0],
+          name: 'plain_read',
+          classification: 'unannotated',
+          description: markup + 'description',
+        },
+        {
+          ...tools[0],
+          name: '!<blocked>',
+          classification: 'blocked',
+          reason: 'invalid_name',
+          schemaHash: null,
+        },
+        {
+          ...tools[0],
+          name: '!large',
+          classification: 'blocked',
+          reason: 'schema_too_large',
+          schemaHash: null,
+        },
+      ],
+      markup + 'detail',
+    );
+    const page = await (await call(url, { headers: { cookie } })).text();
+    expect(page).not.toContain(markup);
+    expect(page).not.toContain('!<blocked>');
+    const customRow = page.split('name="custom_plain_read"')[1]!.split('</label')[0];
+    expect(customRow).toContain('Unannotated · make sure the token is read-only');
+    expect(page).not.toContain('untrusted&lt;/b&gt;description');
+    expect(page).not.toContain('untrusted&lt;/b&gt;detail');
+    expect(page).toContain('schema_too_large');
+    const controls = inputs(page);
+    for (const mode of ['auto', 'custom']) {
+      for (const name of ['!&lt;blocked&gt;', '!large'])
+        expect(controls.find((i) => i.includes('name="' + mode + '_' + name + '"'))).toMatch(
+          /\bdisabled\b/,
+        );
+    }
+    expect(controls.find((i) => i.includes('name="auto_plain_read"'))).toMatch(/\bdisabled\b/);
+    expect(controls.find((i) => i.includes('name="custom_plain_read"'))).not.toMatch(
+      /\bdisabled\b/,
+    );
+    const hiddenValue = (name: string) =>
+      controls
+        .find((input) => input.includes('name="' + name + '"'))!
+        .match(/value="([^"]*)"/)![1]!
+        .replaceAll('&quot;', '"')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&');
+    for (const [mode, name] of [
+      ['custom', '!<blocked>'],
+      ['custom', '!large'],
+      ['auto', 'plain_read'],
+    ] as const) {
+      await form(
+        url + '/permissions',
+        {
+          csrf: submitted.csrf!,
+          expectedConfigRevision: '3',
+          expectedEndpointRevision: '1',
+          inventory: hiddenValue('inventory'),
+          displayed: hiddenValue('displayed'),
+          mode,
+          [mode + '_' + name]: 'a'.repeat(64),
+        },
+        cookie,
+      );
+      expect((await store.mcp.detail('T0TEAM1', server.id)).server.configRevision).toBe(3);
+    }
+  });
+
   it('gates MCP credential release on direct service auth, the runtime identity and the secret token', async () => {
     await pair();
     const basePath = '/installations/T0TEAM1/mcp-servers';
@@ -563,6 +699,35 @@ describe('admin app', () => {
     expect(
       (await call('/workspaces/T0TEAM1/tools', { method: 'POST', headers, body: { csrf } })).status,
     ).toBe(401);
+    const switchPath = '/config/mcp-servers';
+    const guestPost = (url: string) => form(url, { csrf, enabled: 'on' }, cookie);
+    expect((await guestPost(switchPath)).status).toBe(401);
+    expect(await store.mcp.enabled()).toBe(false);
+    expect(await (await call('/config', { headers })).text()).not.toContain(
+      'action="/config/mcp-servers"',
+    );
+    await store.mcp.switch('fixture', true);
+    const server = await store.mcp.create('fixture', 'T0TEAM1', {
+      slug: 'sample',
+      label: 'Sample',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const root = '/workspaces/T0TEAM1/mcp-servers',
+      detail = root + '/' + server.id;
+    for (const url of [
+      root,
+      detail + '/connection',
+      detail + '/permissions',
+      detail + '/delete',
+      switchPath,
+    ])
+      expect((await guestPost(url)).status).toBe(401);
+    expect(await (await call(root, { headers })).text()).not.toContain('Add MCP server');
+    const readOnly = await (await call(detail, { headers })).text();
+    expect(readOnly).toContain('Tool permissions');
+    for (const control of ['Save permissions', 'Edit connection', 'Delete server'])
+      expect(readOnly).not.toContain(control);
     const path = '/workspaces/T0TEAM1/channels/C0CHAN1';
     const other = (await call('/')).headers.get('set-cookie')!.split(';')[0]!;
     const post = (cookie: string) =>
@@ -1428,6 +1593,20 @@ describe('admin app', () => {
         cookie,
       );
       expect((await view()).serverIds).toEqual(both.serverIds);
+      const unchanged = {
+        csrf,
+        mcpFingerprint: both.fingerprint,
+        ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
+      };
+      const countAssigns = async () =>
+        (await store.get("SELECT count(*) AS n FROM audit WHERE action='mcp.assign'"))?.n;
+      const count = await countAssigns(),
+        version = (await store.currentDocument())!.version;
+      await form(ui, unchanged, cookie);
+      expect((await store.currentDocument())?.version).toBe(version);
+      expect(await countAssigns()).toBe(count);
+      await form(ui, { ...unchanged, kind_gitlab: gitlab.id }, cookie);
+      expect(await countAssigns()).toBe(count);
     });
 
     it('manages instances and channel tools through the UI without ever showing a credential', async () => {

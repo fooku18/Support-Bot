@@ -1277,6 +1277,8 @@ export function createApp(deps: AppDeps): AdminApp {
         const requireEnabled = async () => {
           if (!(await store.mcp.enabled())) throw new HttpError(404, 'not found');
         };
+        if (req.method === 'POST' && !session.admin)
+          throw new HttpError(401, 'sign in to manage MCP servers');
         await requireEnabled();
         const base = `/workspaces/${teamId}/mcp-servers`,
           id = parts[3],
@@ -1637,6 +1639,7 @@ export function createApp(deps: AppDeps): AdminApp {
       return;
     }
     if (req.method === 'POST' && req.path === '/config/mcp-servers') {
+      if (!session.admin) throw new HttpError(401, 'sign in to manage MCP servers');
       await store.mcp.switch(actor, req.body.enabled === 'on');
       back('/config', 'ok', 'MCP setting saved.');
       return;
@@ -1804,7 +1807,7 @@ export function createApp(deps: AppDeps): AdminApp {
                     /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/.test(
                       url.pathname,
                     )
-                  ? 512 * 1024
+                  ? 2 * 1024 * 1024 // Two permission panels and URL-encoded displayed names.
                   : incoming.method === 'PATCH' &&
                       /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
                         url.pathname,

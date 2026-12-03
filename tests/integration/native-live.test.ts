@@ -5361,7 +5361,7 @@ it.each(['directory', 'project', 'port', 'disabled', 'direct-disabled', 'endpoin
         server: {
           endpoint: 'https://other.invalid/mcp',
           mode: 'custom',
-          allowed: [{ name: 'get_org_chart' }],
+          allowed: [{ name: 'get_org_chart', schemaHash: 'a'.repeat(64) }],
           configRevision: 1,
         },
         status: { ready: true, configRevision: 1 },
@@ -5445,7 +5445,11 @@ it.each(['match', 'missing', 'classification', 'duplicate'])(
   'checks the %s reference inventory against the recorded contract',
   async (variant) => {
     const names = ['lookup_person', 'get_org_chart', 'list_unit_members'];
-    const inventory = names.map((name) => ({ name, classification: 'unannotated' }));
+    const inventory = names.map((name) => ({
+      name,
+      classification: 'unannotated',
+      schemaHash: 'a'.repeat(64),
+    }));
     if (variant === 'missing') inventory.splice(0, inventory.length, inventory[1]!);
     if (variant === 'classification') inventory[0]!.classification = 'read_only';
     if (variant === 'duplicate') inventory[0] = inventory[1]!;
@@ -5458,7 +5462,7 @@ it.each(['match', 'missing', 'classification', 'duplicate'])(
           endpoint,
           configRevision: 1,
           mode: 'custom',
-          allowed: [{ name: 'get_org_chart' }],
+          allowed: [{ name: 'get_org_chart', schemaHash: 'a'.repeat(64) }],
         },
         status: { ready: true, configRevision: 1, inventory },
         channels: ['CTEST'],
@@ -5668,7 +5672,7 @@ it('saves the original tool IDs before unassigning and resumes a posted L2 reque
   }
 });
 
-it.each(['assign', 'remove', 'off', 'other-channel'])(
+it.each(['assign', 'remove', 'off', 'other-channel', 'schema-drift'])(
   'guards the %s reference assignment operation',
   async (action) => {
     const endpoint = 'https://example.invalid/mcp',
@@ -5693,7 +5697,7 @@ it.each(['assign', 'remove', 'off', 'other-channel'])(
             server: {
               endpoint,
               mode: 'custom',
-              allowed: [{ name: 'get_org_chart' }],
+              allowed: [{ name: 'get_org_chart', schemaHash: 'a'.repeat(64) }],
               configRevision: 1,
             },
             status: {
@@ -5702,6 +5706,7 @@ it.each(['assign', 'remove', 'off', 'other-channel'])(
               inventory: ['get_org_chart', 'lookup_person', 'list_unit_members'].map((name) => ({
                 name,
                 classification: 'unannotated',
+                schemaHash: (action === 'schema-drift' ? 'b' : 'a').repeat(64),
               })),
             },
             channels: remove ? ['CTEST'] : action === 'other-channel' ? ['COTHER'] : [],
@@ -5710,7 +5715,7 @@ it.each(['assign', 'remove', 'off', 'other-channel'])(
       },
     );
     const result = admin.changeOrgChartAssignment(endpoint, !remove);
-    if (action === 'off' || action === 'other-channel') {
+    if (action === 'off' || action === 'other-channel' || action === 'schema-drift') {
       await expect(result).rejects.toThrow();
       expect(writes).toEqual([]);
     } else {

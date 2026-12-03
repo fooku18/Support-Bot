@@ -893,6 +893,12 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
       JSON.stringify(status.inventory.map((tool) => tool.name).sort()) !== JSON.stringify(expected)
     )
       fail('mcp_reference_inventory_mismatch');
+    const pin = server.allowed[0];
+    if (
+      !/^[a-f0-9]{64}$/.test(pin.schemaHash) ||
+      status.inventory.find((tool) => tool.name === pin.name)?.schemaHash !== pin.schemaHash
+    )
+      fail('mcp_reference_schema_mismatch');
   }
   return {
     async mcpAssignmentCount() {

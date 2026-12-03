@@ -1220,22 +1220,26 @@ export function configPage(
   return page(
     'Application settings',
     context,
-    html`<form class="card" method="post" action="/config/mcp-servers">
-        <div class="card-h">
-          <h2>${icon('tools')}Remote MCP servers</h2>
-          <p>
-            Connect workspace servers and assign their read tools to channels. Switching off keeps
-            saved servers and tokens.
-          </p>
-        </div>
-        <div class="card-b">
-          ${csrfField(context.csrf)}<label
-            ><input name="enabled" type="checkbox" ${context.mcpEnabled ? 'checked' : ''} /> Enable
-            remote MCP servers</label
-          >
-        </div>
-        <div class="card-f"><button>${icon('save')}Save</button></div>
-      </form>
+    html`${
+        context.visitor
+          ? null
+          : html`<form class="card" method="post" action="/config/mcp-servers">
+              <div class="card-h">
+                <h2>${icon('tools')}Remote MCP servers</h2>
+                <p>
+                  Connect workspace servers and assign their read tools to channels. Switching off
+                  keeps saved servers and tokens.
+                </p>
+              </div>
+              <div class="card-b">
+                ${csrfField(context.csrf)}<label
+                  ><input name="enabled" type="checkbox" ${context.mcpEnabled ? 'checked' : ''} />
+                  Enable remote MCP servers</label
+                >
+              </div>
+              <div class="card-f"><button>${icon('save')}Save</button></div>
+            </form>`
+      }
       <section class="card">
         <div class="card-h">
           <h2>${icon('shield')}Configuration in force</h2>
