@@ -75,6 +75,26 @@ function requireMcpTestTarget(root, d) {
   )
     fail('mcp_test_instance_required');
 }
+function channelAdmin(d, env, deps) {
+  if (!env.E2E_ADMIN_TOKEN?.trim()) fail('missing_E2E_ADMIN_TOKEN');
+  return (deps.adminClient ?? adminClient)({
+    origin: d.env.ADMIN_PUBLIC_URL,
+    token: env.E2E_ADMIN_TOKEN,
+    teamId: env.E2E_SLACK_TEAM_ID,
+    channelId: env.E2E_SLACK_CHANNEL_ID,
+  });
+}
+async function checkL2Target(root, d, env, deps) {
+  requireMcpTestTarget(root, d);
+  await channelAdmin(d, env, deps).checkOrgChart(env.E2E_MCP_REFERENCE_ENDPOINT);
+}
+async function requireNoMcpAssignments(admin, compiled = 0) {
+  if (compiled > 0) fail('ordinary_scenario_requires_no_mcp');
+  if (!admin) fail('missing_E2E_ADMIN_TOKEN');
+  const stored = await admin.mcpAssignmentCount();
+  if (!Number.isSafeInteger(stored) || stored < 0) fail('mcp_assignments_unreadable');
+  if (stored > 0) fail('ordinary_scenario_requires_no_mcp');
+}
 export function validateScenario(value, file) {
   const l2 = file && path.resolve(file) === path.join(repoRoot, l2Path);
   if (
@@ -867,6 +887,20 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         status.configRevision !== server.configRevision
       )
         fail('mcp_reference_assignment_required');
+      const contract = JSON.parse(
+        fs.readFileSync(
+          path.join(repoRoot, 'tests/fixtures/mcp/n8n-org-chart/contract.json'),
+          'utf8',
+        ),
+      );
+      const expected = contract['tools/list'].result.tools.map((tool) => tool.name).sort();
+      if (
+        !Array.isArray(status.inventory) ||
+        !status.inventory.every((tool) => tool?.classification === 'unannotated') ||
+        JSON.stringify(status.inventory.map((tool) => tool.name).sort()) !==
+          JSON.stringify(expected)
+      )
+        fail('mcp_reference_inventory_mismatch');
     },
     /** The channel's exact assignment: kind → instance, label and readiness. */
     async assignment() {
@@ -1783,8 +1817,7 @@ export async function runScenario({
     // source authority before inference and delivery. The harness sender has only
     // its designated posting/history role; it does not need application scopes.
     const l2 = scenario.name === 'mcp-org-chart';
-    if (!l2 && (identity.assignedMcpServers > 0 || (await admin?.mcpAssignmentCount?.()) > 0))
-      fail('ordinary_scenario_requires_no_mcp');
+    if (!l2) await requireNoMcpAssignments(admin, identity.assignedMcpServers);
     if (l2) {
       if (!admin) fail('missing_E2E_ADMIN_TOKEN');
       await admin.checkOrgChart(referenceEndpoint);
@@ -2626,6 +2659,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       composeProject: d.project,
       onHeld: () => fail('designated_environment_locked'),
     });
+    if (scenario.name === 'mcp-org-chart') await checkL2Target(root, d, env, deps);
     const services = (deps.services ?? requireNativeProject)(d);
     if (
       !['native-answer', 'native-postgres', 'adapter', ...(stub ? ['model-stub'] : [])].every((s) =>
@@ -2681,9 +2715,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (scenario.steps.some((step) => step.webSearch) && !selection.webSearch)
       fail('selected_model_hosted_search_unavailable');
     report.selectedModel = selection;
+    const identity = read(d, 'identity', { teamId, channelId });
+    const admin = channelAdmin(d, env, deps);
     if (skipPassed && !values['resume-report']) {
       const prior = priorPass(root, report.scenario.sha256, report.images, report.selectedModel);
       if (prior) {
+        await requireNoMcpAssignments(admin, identity.assignedMcpServers);
         report.outcome = 'skipped_unchanged';
         report.passedReport = prior.report;
         return { code: 0, report, output };
@@ -2712,9 +2749,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     }
     report.before = before;
     save();
-    const identity = read(d, 'identity', { teamId, channelId });
-    const manageTools = !!env.E2E_ADMIN_TOKEN?.trim();
-    report.toolsManaged = manageTools;
+    report.toolsManaged = true;
     if (
       !identity.installation.trustedBotSenders.some((sender) =>
         sender.channelIds.includes(channelId),
@@ -2730,19 +2765,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       report,
       save,
       models: Object.fromEntries(catalog.models.map(({ key, model }) => [key, model])),
-      // With the settings-service token the driver manages the channel's tool
-      // assignment; without it the channel is checked as it is.
-      ...(manageTools || scenario.steps.some((s) => s.channelSettings)
-        ? {
-            admin: (deps.adminClient ?? adminClient)({
-              origin: d.env.ADMIN_PUBLIC_URL,
-              token: env.E2E_ADMIN_TOKEN,
-              teamId,
-              channelId,
-            }),
-          }
-        : {}),
-      manageTools,
+      admin,
+      manageTools: true,
       referenceEndpoint: env.E2E_MCP_REFERENCE_ENDPOINT,
       gitlabHost: GITLAB_FIXTURE.host[1].test(env.E2E_GITLAB_HOST?.trim() ?? '')
         ? env.E2E_GITLAB_HOST.trim()
@@ -2967,13 +2991,7 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
   try {
     if (values.scenario && path.resolve(values.scenario) === path.join(repoRoot, l2Path)) {
       const { d, env } = loadLive(root);
-      requireMcpTestTarget(root, d);
-      await (deps.adminClient ?? adminClient)({
-        origin: d.env.ADMIN_PUBLIC_URL,
-        token: env.E2E_ADMIN_TOKEN,
-        teamId: env.E2E_SLACK_TEAM_ID,
-        channelId: env.E2E_SLACK_CHANNEL_ID,
-      }).checkOrgChart(env.E2E_MCP_REFERENCE_ENDPOINT);
+      await checkL2Target(root, d, env, deps);
     }
     const from = (deps.readModelMode ?? readModelMode)(root);
     state.from = from;

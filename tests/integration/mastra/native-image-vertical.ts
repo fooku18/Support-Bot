@@ -175,8 +175,9 @@ function document() {
     ],
   } as never);
 }
-const sources: any[] =
-  phase === 'backup-restore' ? JSON.parse(await fs.readFile(`${root}/sources.json`, 'utf8')) : [];
+const sources: any[] = ['backup-restore', 'previous-reader'].includes(phase)
+  ? JSON.parse(await fs.readFile(`${root}/sources.json`, 'utf8'))
+  : [];
 const posts: any[] = [],
   ephemeral: any[] = [],
   reactions: any[] = [],
@@ -517,6 +518,23 @@ try {
   await launch(`${native}/main.mjs`, baseEnv, 'application');
   await waitFor(() => get('/readyz'));
   await waitFor(async () => socket);
+  if (phase === 'previous-reader') {
+    await check('previous-agent-reads-pinned-request-and-inserts-with-empty-default', async () => {
+      const { answer } = JSON.parse(await fs.readFile(`${root}/backup-cases.json`, 'utf8'));
+      const pins = async (id: string) =>
+        (await pool.query('SELECT mcp_pins FROM native_agents.requests WHERE run_id=$1', [id]))
+          .rows[0].mcp_pins;
+      assert.equal((await pins(answer.handle.runId)).length, 1);
+      const request = { ...answer.handle, actor: answer.event.user };
+      assert.equal((await call('inspect', request)).delivery.outcome, 'delivered');
+      assert.equal((await call('result', request)).text, 'Assembled answer — amber 🦊.');
+      assert.equal(posts.length, 0);
+      const fresh = event('ANSWER_ASSEMBLED');
+      await emit(fresh);
+      assert.equal((await delivered(fresh)).text, 'Assembled answer — amber 🦊.');
+      assert.deepEqual(await pins((await row(fresh)).runId), []);
+    });
+  }
   if (phase === 'backup-source' || phase === 'backup-restore')
     await backupScenario({
       root,

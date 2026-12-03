@@ -22,7 +22,7 @@ import {
   resolveScenarioFixtures,
   slackClient,
   threadMessages,
-  runScenario,
+  runScenario as liveRunScenario,
   loadLive,
   keepsPermissionBits,
   main,
@@ -48,6 +48,13 @@ import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
 import { parse as parseYaml } from 'yaml';
 import { SENTINEL_IMAGE } from '../../apps/sandbox/src/protocol.js';
+// Synthetic driver peers have a verified empty stored assignment unless a case supplies one.
+function runScenario(options: Parameters<typeof liveRunScenario>[0]) {
+  return liveRunScenario({
+    ...options,
+    admin: { mcpAssignmentCount: async () => 0, ...options.admin },
+  });
+}
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const exactly = (code: string) => new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 /** The live-test project of `.env.e2e`, as a publication fixture must name it. */
@@ -337,6 +344,7 @@ function fixture() {
     );
   write('.env.testing', env);
   write('.env.e2e', {
+    E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
     E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
     E2E_SLACK_TEAM_ID: 'TTEST',
     E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -1280,6 +1288,7 @@ describe('native live driver', () => {
     let image = 'sha256:one';
     let runs = 0;
     const deps = {
+      adminClient: () => ({ mcpAssignmentCount: async () => 0 }),
       repo,
       services: () =>
         ['native-answer', 'native-postgres', 'adapter', 'admin'].map((service) => ({
@@ -1340,6 +1349,24 @@ describe('native live driver', () => {
     expect(summaries().at(-1)).toMatchObject({ outcome: 'passed', counts: { passed: 2 } });
     expect(await main(args, deps)).toBe(0);
     expect(runs).toBe(7);
+    const newlyAssigned = { ...deps, adminClient: () => ({ mcpAssignmentCount: async () => 1 }) };
+    expect(await main(args, newlyAssigned)).toBe(2);
+    expect(summaries().at(-1).scenarios[0]).toMatchObject({
+      outcome: 'blocked',
+      reason: 'ordinary_scenario_requires_no_mcp',
+    });
+    expect(runs).toBe(7);
+    // Even an otherwise matching cached pass requires an authoritative stored count.
+    const e2ePath = path.join(root, '.env.e2e');
+    fs.writeFileSync(
+      e2ePath,
+      fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
+    );
+    expect(await main(args, deps)).toBe(2);
+    expect(summaries().at(-1).scenarios[0]).toMatchObject({
+      outcome: 'blocked',
+      reason: 'missing_E2E_ADMIN_TOKEN',
+    });
     // Two gateway scenarios may not claim the same behaviour.
     fs.writeFileSync(folder + '/c.json', JSON.stringify({ ...scenario, name: 'copy' }));
     expect(await main(args, deps)).toBe(2);
@@ -2125,7 +2152,7 @@ describe('stub-suite steps', () => {
     for (const [bad, code] of refused)
       expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
     await expect(
-      runScenario({
+      liveRunScenario({
         scenario: value,
         slack: world.slack,
         identity,
@@ -2504,7 +2531,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     }
     // Managing tools needs the token.
     await expect(
-      runScenario({
+      liveRunScenario({
         scenario,
         slack: answeringApp(answer).slack,
         identity,
@@ -2570,7 +2597,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(pending.posted).toHaveLength(1);
   });
 
-  it('manages tools only with E2E_ADMIN_TOKEN and checks the channel as it is without it', async () => {
+  it('requires E2E_ADMIN_TOKEN before starting a scenario and managing its assignments', async () => {
     const { root, env, write } = fixture();
     write('.env.testing', {
       ...env,
@@ -2604,9 +2631,13 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       '--run',
       '--gateway-ready',
     ];
-    expect(await main(args, deps)).toBe(0);
-    expect(seen[0]).toMatchObject({ manageTools: false });
-    expect(seen[0]!.admin).toBeUndefined();
+    const e2ePath = path.join(root, '.env.e2e');
+    fs.writeFileSync(
+      e2ePath,
+      fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
+    );
+    expect(await main(args, deps)).toBe(2);
+    expect(seen).toHaveLength(0);
     write('.env.e2e', {
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
@@ -2615,7 +2646,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       E2E_GITLAB_HOST: 'gitlab.test.invalid',
     });
     expect(await main(args, deps)).toBe(0);
-    expect(seen[1]).toMatchObject({
+    expect(seen[0]).toMatchObject({
       manageTools: true,
       gitlabHost: 'gitlab.test.invalid',
       admin: { options: { teamId: 'TTEST', channelId: 'CTEST' } },
@@ -3204,6 +3235,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
   it('empties the static sandbox before a publish scenario and refuses a publication outside the live-test project', async () => {
     const s = stackFixture();
     s.write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
       E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -3295,6 +3327,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
   it("empties the sandbox before a babysit scenario and counts its fix runs' model requests", async () => {
     const s = stackFixture();
     s.write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
       E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -5285,7 +5318,7 @@ describe('explicit MCP instance check', () => {
   });
 });
 
-it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
+it.each(['directory', 'project', 'port', 'disabled', 'direct-disabled', 'endpoint'])(
   'L2 refuses %s before running any stack command',
   async (reason) => {
     const f = fixture();
@@ -5296,6 +5329,7 @@ it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
     const simulatedHome = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
     const stack = vi.fn();
     const port = reason === 'port' ? '8445' : '8444';
+    if (reason === 'direct-disabled') f.setMode('stub');
     f.write('.env.testing', {
       ...f.env,
       COMPOSE_PROJECT_NAME: reason === 'project' ? 'wrong-mcp' : 'support-agent-mcp',
@@ -5324,7 +5358,9 @@ it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
         channels: ['CTEST'],
       },
     ];
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi
+      .spyOn(console, reason === 'direct-disabled' ? 'log' : 'error')
+      .mockImplementation(() => {});
     try {
       expect(
         await main(
@@ -5333,12 +5369,13 @@ it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
             f.root,
             '--scenario',
             'tests/live/scenarios/l2/mcp-org-chart.json',
-            '--switch-mode',
+            ...(reason === 'direct-disabled' ? [] : ['--switch-mode']),
             '--run',
           ],
           {
             composeProject: 'mcp-check-' + randomUUID(),
             testStack: stack,
+            services: stack,
             adminClient: (opts: unknown) =>
               adminClient(
                 opts,
@@ -5348,7 +5385,7 @@ it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
         ),
       ).toBe(2);
       expect(log.mock.calls.flat().join(' ')).toContain(
-        reason === 'disabled'
+        reason === 'disabled' || reason === 'direct-disabled'
           ? 'mcp_switch_off'
           : reason === 'endpoint'
             ? 'mcp_reference_endpoint_required'
@@ -5377,5 +5414,61 @@ it.each(['compiled', 'stored'])(
       }),
     ).rejects.toThrow('ordinary_scenario_requires_no_mcp');
     expect(world.methods).not.toContain('chat.postMessage');
+  },
+);
+
+it('blocks an ordinary stub before posting without the admin token to verify stored assignments', async () => {
+  const world = fakeWorld({ answer: stubReply });
+  await expect(
+    liveRunScenario({
+      scenario: stubScenario('ask-resume.json'),
+      slack: world.slack,
+      identity: { ...identity, assignedMcpServers: 0 },
+      report: { attempts: [] },
+      save: () => {},
+    }),
+  ).rejects.toMatchObject({ message: 'missing_E2E_ADMIN_TOKEN', blocked: true });
+  expect(world.methods).not.toContain('chat.postMessage');
+});
+
+it.each(['match', 'missing', 'classification', 'duplicate'])(
+  'checks the %s reference inventory against the recorded contract',
+  async (variant) => {
+    const names = ['lookup_person', 'get_org_chart', 'list_unit_members'];
+    const inventory = names.map((name) => ({ name, classification: 'unannotated' }));
+    if (variant === 'missing') inventory.splice(0, inventory.length, inventory[1]!);
+    if (variant === 'classification') inventory[0]!.classification = 'read_only';
+    if (variant === 'duplicate') inventory[0] = inventory[1]!;
+    const endpoint = 'https://fixture.invalid/mcp';
+    const responses = [
+      { enabled: true },
+      { servers: [{ id: 'one', slug: 'n8n-org-chart' }] },
+      {
+        server: {
+          endpoint,
+          configRevision: 1,
+          mode: 'custom',
+          allowed: [{ name: 'get_org_chart' }],
+        },
+        status: { ready: true, configRevision: 1, inventory },
+        channels: ['CTEST'],
+      },
+    ];
+    const admin = adminClient(
+      {
+        origin: 'https://admin.invalid',
+        teamId: 'TTEST',
+        channelId: 'CTEST',
+        token: 'synthetic-admin',
+      },
+      async () => Response.json(responses.shift()),
+    );
+    const check = admin.checkOrgChart(endpoint);
+    if (variant === 'match') await expect(check).resolves.toBeUndefined();
+    else
+      await expect(check).rejects.toMatchObject({
+        message: 'mcp_reference_inventory_mismatch',
+        blocked: true,
+      });
   },
 );

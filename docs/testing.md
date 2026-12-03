@@ -208,12 +208,7 @@ channel's tools and restores them.
 It only assigns and unassigns existing instances. It never creates, edits or
 deletes an instance and never reads or sends a credential.
 
-**Without `E2E_ADMIN_TOKEN`**, the driver checks the channel as it is. An
-answer scenario on a channel with tools is BLOCKED
-(`answer_fixture_requires_channel_without_tools`), a tool scenario without a
-ready assignment of its kind too (`ready_<kind>_assignment_required`). A
-device without the token runs the scenarios without tools on a channel
-without tools: `--tools none`.
+Every ordinary scenario checks the stored MCP assignments with `E2E_ADMIN_TOKEN`, including before reusing a cached pass. A missing token, an unreadable assignment or an assigned MCP server blocks the scenario.
 
 #### Tool scopes
 
@@ -385,6 +380,8 @@ bundles replace the image's own application files, so the image supplies the
 OS and the locked dependencies. PostgreSQL is reached through a Unix socket in
 the run folder. A separate container runs a Code Mode script with only the
 image's own install.
+
+For rollback qualification, add `--previous-image-tag <tag>` to the backup command. Build that local `support-agent/native-answer` image from the pre-migration revision on main. Its packaged agent reads a pinned request on the migrated store and creates an old-format request whose pins default to an empty list.
 
 `backup` follows the
 [restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore):

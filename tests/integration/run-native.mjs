@@ -20,6 +20,7 @@ const { values } = parseArgs({
   options: {
     suite: { type: 'string', default: 'application' },
     'image-tag': { type: 'string' },
+    'previous-image-tag': { type: 'string' },
     // `sandbox` only: the sandbox image's tag when it differs from the runtime image's.
     'sandbox-image-tag': { type: 'string' },
   },
@@ -36,7 +37,12 @@ if (imageSuites.includes(suite) !== Boolean(tag))
 const sandboxTag = values['sandbox-image-tag'] ?? (suite === 'sandbox' ? tag : undefined);
 if (sandboxTag && suite !== 'sandbox')
   throw new Error('--sandbox-image-tag belongs to --suite sandbox');
-for (const value of [tag, sandboxTag])
+const previousTag = values['previous-image-tag'];
+if (previousTag && (suite !== 'backup' || previousTag === tag))
+  throw new Error(
+    '--previous-image-tag requires the backup suite and a distinct native-answer image',
+  );
+for (const value of [tag, sandboxTag, previousTag])
   if (value && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(value))
     throw new Error('invalid image tag');
 
@@ -590,8 +596,9 @@ function imagePhase(phase, { socket, password }) {
     '/tmp:rw,nosuid,nodev,size=128m',
     '--mount',
     `type=bind,src=${root},dst=${root}`,
-    '--mount',
-    `type=bind,src=${root}/native,dst=/app/apps/agent/dist/native,readonly`,
+    ...(phase === 'previous-reader'
+      ? []
+      : ['--mount', `type=bind,src=${root}/native,dst=/app/apps/agent/dist/native,readonly`]),
     '--mount',
     `type=bind,src=${root}/tls/cert.pem,dst=/etc/ssl/certs/ca-certificates.crt,readonly`,
     ...nodeModules.flatMap((dir) => ['--mount', `type=bind,src=${dir},dst=${dir},readonly`]),
@@ -605,7 +612,7 @@ function imagePhase(phase, { socket, password }) {
     `NATIVE_TEST_PASSWORD_FILE=${password}`,
     '--entrypoint',
     'node',
-    image,
+    phase === 'previous-reader' ? `support-agent/native-answer:${previousTag}` : image,
     `${root}/fixture/vertical.mjs`,
     phase,
   ];
@@ -726,6 +733,33 @@ async function backupSuite() {
   const sourcePg = `${prefix}-source-pg`;
   await startPg(sourcePg, { socket: source.socket, hba });
   for (const phase of ['provision', 'answer-only', 'backup-source']) imagePhase(phase, source);
+  if (previousTag) {
+    // Seed a pinned request on the migrated store before starting the previous image.
+    const { answer } = JSON.parse(fs.readFileSync(path.join(root, 'backup-cases.json'), 'utf8'));
+    const pin = {
+      id: 'a'.repeat(24),
+      slug: 'reference',
+      endpointDigest: 'b'.repeat(64),
+      endpointRevision: 1,
+      grantGeneration: 1,
+      toolCatalogHash: 'c'.repeat(64),
+    };
+    const maintenance = new Pool({
+      host: source.socket,
+      user: 'postgres',
+      database: 'native_answer',
+    });
+    try {
+      const updated = await maintenance.query(
+        'UPDATE native_agents.requests SET mcp_pins=$1 WHERE run_id=$2',
+        [JSON.stringify([pin]), answer.handle.runId],
+      );
+      assert.equal(updated.rowCount, 1);
+    } finally {
+      await maintenance.end();
+    }
+    imagePhase('previous-reader', source);
+  }
   imageCodeMode();
 
   // Every writer has stopped with its fixture container. Snapshot, dump, recheck.
