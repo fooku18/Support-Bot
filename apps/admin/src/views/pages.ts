@@ -1241,6 +1241,12 @@ function grouped(value: number): string {
   return value.toLocaleString('en-US');
 }
 
+const spendFormat = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 6,
+});
+
 function costTable(rows: CostRow[], title: string): Raw {
   const most = Math.max(1, ...rows.map((row) => row.requests));
   return html`<div class="table">
@@ -1254,13 +1260,14 @@ function costTable(rows: CostRow[], title: string): Raw {
           <th class="num">Interrupted</th>
           <th class="num">Input tokens</th>
           <th class="num">Output tokens</th>
+          <th class="num">Agent model estimate (USD)</th>
         </tr>
       </thead>
       <tbody>
         ${
           rows.length === 0
             ? html`<tr>
-                <td class="empty" colspan="7">No model attempts in this range.</td>
+                <td class="empty" colspan="8">No model attempts in this range.</td>
               </tr>`
             : rows.map(
                 (row) =>
@@ -1285,6 +1292,17 @@ function costTable(rows: CostRow[], title: string): Raw {
                     </td>
                     <td class="num" data-label="Input tokens">${grouped(row.inputTokens)}</td>
                     <td class="num" data-label="Output tokens">${grouped(row.outputTokens)}</td>
+                    <td class="num" data-label="Agent model estimate (USD)">
+                      ${row.stepUsd === null ? 'Unavailable' : spendFormat.format(row.stepUsd)}
+                      ${
+                        row.steps > 0 && row.pricedSteps < row.steps
+                          ? html`<span class="sub"
+                              >${grouped(row.pricedSteps)} of ${grouped(row.steps)} steps
+                              priced</span
+                            >`
+                          : ''
+                      }
+                    </td>
                   </tr>`,
               )
         }
@@ -1507,7 +1525,6 @@ export function costsPage(
         <div class="stat">
           <div class="stat-l">${icon('zap')}Output tokens</div>
           <div class="stat-v">${count(totals.outputTokens)}</div>
-          <div class="stat-s">Billed USD is unavailable.</div>
         </div>
       </div>
       <section class="card">
@@ -1547,7 +1564,7 @@ export function costsPage(
       </p>`,
     {
       section: 'costs',
-      sub: 'Provider inference attempts and reported token usage by UTC day. Billed USD is unavailable.',
+      sub: 'Estimated token cost of agent model steps by UTC day. Excludes unpriced steps, the reply decider and model-backed tools.',
       ...(live === undefined
         ? {}
         : { liveNotice: { topics: ['costs'], ...live, text: 'New cost data arrived.' } }),

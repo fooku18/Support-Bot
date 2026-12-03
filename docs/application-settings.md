@@ -71,7 +71,7 @@ For Compose (SQLite) deployments, keep `ADMIN_STORE_DIR` and use the
 [admin snapshot script](../deploy/docker/admin-backup.sh).
 Keep the encryption key separately in the protected instance configuration.
 
-Mastra owns execution telemetry. Direct-provider reports record attempts and available token usage. Billed USD is unavailable for those requests. Historical Gateway cost records remain available.
+On **Costs → Channel**, the agent model estimate sums completed model steps during the selected UTC dates. The agent prices token usage with gateway catalog rates, or with public list prices for an exact upstream model match. A partial subtotal shows how many steps could be priced. Old attempts without step estimates remain unpriced. The estimate excludes the Slack reply decider and model-backed tools. Mastra Studio shows the sum for a fully priced generation when diagnostics are enabled.
 
 See [Studio](mastra-studio.md) for telemetry access and privacy,
 [Kubernetes credential configuration](settings-deployment.md#kubernetes-credential-configuration)

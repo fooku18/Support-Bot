@@ -19,6 +19,8 @@ import {
 } from '../../contracts/model-catalog.js';
 import type { RunAttribution } from './attribution.js';
 import type { CostSink } from './ledger.js';
+import { gatewayPriceCatalog } from './price-catalog.js';
+import type { TokenRates } from './estimate.js';
 
 export type ProviderAccess =
   | {
@@ -42,6 +44,7 @@ export interface ModelBinding {
   access: ProviderAccess;
   fetchImpl?: typeof fetch;
   accounting?: { sink: CostSink; run: RunAttribution };
+  rates?: () => TokenRates | undefined;
   onCitation?: (markdown: string) => void;
 }
 
@@ -206,6 +209,7 @@ export function loadModelProviders(env: NodeJS.ProcessEnv, fetchImpl?: typeof fe
     ...model,
     connection: credentials.get(modelConnection(model.route))!.identity,
   }));
+  const prices = new Map<ModelConnection, (model: string) => TokenRates | undefined>();
   function bind(selection: ResolvedModel, accounting?: ModelBinding['accounting']): ModelBinding {
     const credential = credentials.get(modelConnection(selection.route));
     if (
@@ -220,11 +224,32 @@ export function loadModelProviders(env: NodeJS.ProcessEnv, fetchImpl?: typeof fe
       )
     )
       throw new Error('model binding refused');
+    const connection = modelConnection(selection.route);
+    const { access, identity } = credential;
+    if (
+      accounting &&
+      !stub &&
+      identity !== connection &&
+      !prices.has(connection) &&
+      'apiKey' in access &&
+      access.baseURL
+    ) {
+      prices.set(
+        connection,
+        gatewayPriceCatalog(
+          access.baseURL,
+          access.apiKey,
+          models.filter((m) => modelConnection(m.route) === connection).map((m) => m.model),
+          fetchImpl ?? modelFetch,
+        ),
+      );
+    }
     return {
       selection,
       access: credential.access,
       fetchImpl: fetchImpl ?? (stub ? fetch : modelFetch),
       accounting,
+      rates: () => prices.get(modelConnection(selection.route))?.(selection.model),
     };
   }
   return { modelPolicy: { ...effective, models }, bind };

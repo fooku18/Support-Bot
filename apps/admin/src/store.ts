@@ -22,11 +22,13 @@ import {
 } from './compile.js';
 import {
   COST_GROUPS,
+  EMPTY_COST_SUMS,
   utcDay,
   type CostGroup,
   type CostLedgerStatus,
   type CostRequestRow,
   type CostRunRow,
+  type CostStepRow,
   type CostSums,
 } from './costs.js';
 import {
@@ -1372,7 +1374,11 @@ export class AdminStore {
    * already stored (a retried post) are ignored, so nothing is counted
    * twice. Telemetry, not configuration: no audit row.
    */
-  async recordCostRows(batch: { requests: CostRequestRow[]; runs: CostRunRow[] }): Promise<{
+  async recordCostRows(batch: {
+    requests: CostRequestRow[];
+    runs: CostRunRow[];
+    steps?: CostStepRow[];
+  }): Promise<{
     requests: number;
     runs: number;
   }> {
@@ -1440,7 +1446,26 @@ export class AdminStore {
           row.outcome,
         );
       }
-      if (requests + runs > 0) this.notify(['costs']);
+      let steps = 0;
+      for (const row of batch.steps ?? []) {
+        steps += await this.run(
+          `INSERT INTO agent_step_estimates (id, day, instance, team_id, channel_id, requester_user_id, run_id, mode, route, model, connection, estimate_usd)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+          row.id,
+          utcDay(row.completedAt),
+          row.instance,
+          row.teamId,
+          row.channelId,
+          row.requesterUserId,
+          row.runId,
+          row.mode,
+          row.route,
+          row.model,
+          row.connection,
+          row.estimateUsd,
+        );
+      }
+      if (requests + runs + steps > 0) this.notify(['costs']);
       return { requests, runs };
     });
   }
@@ -1463,17 +1488,7 @@ export class AdminStore {
           key: Object.fromEntries(
             columns.map((column) => [column, row[column] === null ? null : row[column]]),
           ) as CostSums['key'],
-          requests: 0,
-          completedRequests: 0,
-          failedRequests: 0,
-          interruptedRequests: 0,
-          runs: 0,
-          runsWithEstimate: 0,
-          estimateUsd: 0,
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheReadTokens: 0,
-          cacheCreationTokens: 0,
+          ...EMPTY_COST_SUMS,
         };
         merged.set(key, sums);
       }
@@ -1517,6 +1532,16 @@ export class AdminStore {
         sums.cacheCreationTokens = Number(row.cache_creation);
       }
     }
+    for (const row of await this.all(
+      `SELECT ${select}, COUNT(*) AS steps, COUNT(estimate_usd) AS priced_steps, COALESCE(SUM(estimate_usd),0) AS step_usd FROM agent_step_estimates WHERE day BETWEEN ? AND ? GROUP BY ${select}`,
+      range.from,
+      range.to,
+    )) {
+      const sums = entry(row);
+      sums.steps = Number(row.steps);
+      sums.pricedSteps = Number(row.priced_steps);
+      sums.stepUsd = Number(row.step_usd);
+    }
     return [...merged.values()];
   }
 
@@ -1528,6 +1553,7 @@ export class AdminStore {
     return this.transaction(async () => {
       const before = utcDay(now - retentionDays * 86_400_000);
       const requests = await this.run('DELETE FROM provider_requests WHERE day < ?', before);
+      await this.run('DELETE FROM agent_step_estimates WHERE day < ?', before);
       const runs = await this.run('DELETE FROM cost_runs WHERE day < ?', before);
       if (requests > 0 || runs > 0) {
         await this.audit('system', 'costs.prune', 'costs', { before, requests, runs });

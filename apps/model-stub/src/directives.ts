@@ -128,7 +128,8 @@ function systemText(system: unknown): string {
 
 function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
+  for (const line of (request ?? '').split(/\r?\n/)) {
     const match = /\bSTUB_(REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM)\b[ \t]*(.*)$/.exec(line);
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
   }

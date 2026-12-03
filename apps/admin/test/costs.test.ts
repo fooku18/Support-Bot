@@ -80,9 +80,21 @@ describe('cost ledger store', () => {
   afterEach(async () => await store.close());
 
   it('stores a batch once: a retried post inserts nothing', async () => {
-    const batch = { requests: [request(), request()], runs: [run()] };
+    const batch = {
+      requests: [request(), request()],
+      runs: [run()],
+      steps: [{ ...request(), estimateUsd: 0 }],
+    };
     expect(await store.recordCostRows(batch)).toEqual({ requests: 2, runs: 1 });
     expect(await store.recordCostRows(batch)).toEqual({ requests: 0, runs: 0 });
+    const view = await buildCostsView(
+      store,
+      { from: '2026-10-15', to: '2026-10-15' },
+      'channel',
+      400,
+      NOW,
+    );
+    expect(view.rows[0]).toMatchObject({ stepUsd: 0, pricedSteps: 1, steps: 1, requests: 2 });
     expect(await store.costLedgerStatus()).toMatchObject({
       requestRows: 2,
       runRows: 1,
@@ -288,6 +300,10 @@ describe('costs view', () => {
         request({ channelId: 'C0OTHER', outcome: 'interrupted' }),
       ],
       runs: [run({ completedAt: NOW - DAY_MS }), run({ runId: 'run-2', channelId: 'C0OTHER' })],
+      steps: [0.000735, null].map((estimateUsd) => ({
+        ...request({ channelId: 'C0OTHER', requesterUserId: 'U0BOB' }),
+        estimateUsd,
+      })),
     });
   });
   afterEach(async () => await store.close());
@@ -320,10 +336,16 @@ describe('costs view', () => {
     // An unnamed channel falls back to its ID.
     expect(view.rows[0]).toMatchObject({
       label: 'C0OTHER',
-      billedUsd: null,
+      stepUsd: 0.000735,
+      pricedSteps: 1,
       interruptedRequests: 1,
     });
-    expect(view.totals).toMatchObject({ requests: 3, runs: 2, billedUsd: null });
+    expect(view.totals).toMatchObject({
+      requests: 3,
+      runs: 2,
+      stepUsd: 0.000735,
+      pricedSteps: 1,
+    });
     expect(view.ledger).toMatchObject({ requestRows: 3, runRows: 2, retentionDays: 400 });
 
     const requesters = await buildCostsView(
@@ -346,14 +368,14 @@ describe('costs view', () => {
     );
     const lines = costsCsv(view).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'teamId,channelId,label,requests,completed_requests,failed_requests,interrupted_requests,billed_usd,runs,estimate_usd,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens',
+      'teamId,channelId,label,requests,completed_requests,failed_requests,interrupted_requests,billed_usd,runs,estimate_usd,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,agent_model_estimate_usd,priced_steps,steps',
     );
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toBe('T0TEAM1,C0OTHER,C0OTHER,2,1,0,1,,1,0.012,200,20,50,5');
+    expect(lines[1]).toBe('T0TEAM1,C0OTHER,C0OTHER,2,1,0,1,,1,0.012,200,20,50,5,0.000735,1,2');
     const people = costsCsv(
       await buildCostsView(store, { from: '2026-10-15', to: '2026-10-15' }, 'requester', 400, NOW),
     );
-    expect(people).toContain(`T0TEAM1,U0BOB,U0BOB,1,1,0,0,,0,,100,10,0,0`);
+    expect(people).toContain(`T0TEAM1,U0BOB,U0BOB,1,1,0,0,,0,,100,10,0,0,0.000735,1,2`);
   });
 
   it('renders the page with escaped names, the basis, presets and ledger health', async () => {
@@ -371,7 +393,9 @@ describe('costs view', () => {
     expect(body).not.toContain('<script>general');
     expect(body).toContain('Team &lt;One&gt; · T0TEAM1/C0GENERAL');
     expect(body).toContain('Day (UTC)');
-    expect(body).toContain('Billed USD is unavailable.');
+    expect(body).toContain('$0.000735');
+    expect(body.replace(/\s+/g, ' ')).toContain('1 of 2 steps priced');
+    expect(body).toContain('Unavailable');
     expect(body).toContain('/costs.csv?from=2026-10-01&amp;to=2026-10-15&amp;group=day');
     expect(body).toContain('/costs?from=2026-10-01&amp;to=2026-10-15&amp;group=requester');
     expect(body.replace(/\s+/g, ' ')).toContain('· instance test · kept 400 days.');
