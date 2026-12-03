@@ -1448,7 +1448,8 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   unfixable job), `tools` 18, `application` 83, `backup` 18, `settings` 2,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
   After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
-  `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8.
+  `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
+  pass with the same counts.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1545,6 +1546,10 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **Later (C):** the watch's report reaches Slack with the delivery
       metadata of an answer (`answer: true`), like every `/native-delivery`
       notice. A notice flag would let tools tell the two apart.
+- [ ] **`apps/sandbox` (seen by the round-2 reviewer, not in this PR's
+      diff):** the T1 shutdown test (`apps/sandbox/test/server.test.ts`)
+      once found the child process still present right after the shutdown
+      callback; the file passed on rerun.
 - [ ] **Later:** check which Node versions the target repos require.
 - [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations
