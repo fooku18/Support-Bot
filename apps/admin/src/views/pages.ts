@@ -339,7 +339,13 @@ export function channelsPage(
           }
           ${
             row.current !== undefined
-              ? html`<a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>`
+              ? html`<a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
+                  ${confirmButton(
+                    `${base}/${row.id}/delete`,
+                    'Remove saved channel',
+                    `Remove #${row.name}? This deletes its saved settings, tool assignments and memory, ends configuration sessions and cancels pending command receipts. The Slack channel is unchanged. If Slack still lists it, it will appear here as disabled.`,
+                    context.csrf,
+                  )}`
               : html``
           }
         </div>

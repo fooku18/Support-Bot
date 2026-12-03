@@ -163,6 +163,13 @@ describe('admin app', () => {
     });
   const api = async (path: string, method = 'GET', body?: unknown): Promise<Response> =>
     await call(`/api${path}`, { method, body, headers: { authorization: `Bearer ${apiToken}` } });
+  const form = (path: string, body: Record<string, string>, cookie: string) =>
+    fetch(`${base}${path}`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'x-forwarded-proto': 'https', cookie },
+      body: new URLSearchParams(body),
+    });
   const internalConfig = (etag?: string): Promise<Response> =>
     fetch(`${base}/internal/config`, {
       headers: {
@@ -1227,17 +1234,6 @@ describe('admin app', () => {
     it('manages instances and channel tools through the UI without ever showing a credential', async () => {
       const { gitlab, atlassian } = await setup();
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
-      const form = (path: string, body: Record<string, string>, cookie: string) =>
-        fetch(`${base}${path}`, {
-          method: 'POST',
-          redirect: 'manual',
-          headers: {
-            'x-forwarded-proto': 'https',
-            'content-type': 'application/x-www-form-urlencoded',
-            cookie,
-          },
-          body: new URLSearchParams(body).toString(),
-        });
       const signedIn = await form(
         '/login',
         { name: 'alice', password: 'correct horse battery' },
@@ -2158,6 +2154,50 @@ describe('admin app', () => {
     it('links each channel to its tools page', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
       expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
+    });
+
+    it('forgets an archived channel without contacting Slack and offers it unsaved on rediscovery', async () => {
+      const path = '/workspaces/T0TEAM1/channels';
+      const target = `${path}/C0GENERAL/delete`;
+      slack.memberChannels.delete('C0GENERAL');
+      const listing = await page(path);
+      expect(listing).toContain(`action="${target}"`);
+      const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
+      const remove = (token: string) => form(target, { csrf: token }, cookie);
+      for (const id of ['', 'C0GENERAL', 'C0OTHER']) {
+        await store.run(
+          'INSERT INTO prompt_assignments VALUES(?,?,?,?)',
+          'T0TEAM1',
+          id,
+          'prompt',
+          1,
+        );
+      }
+      await store.run(
+        'INSERT INTO channel_memory VALUES(?,?,?,?)',
+        'T0TEAM1',
+        'C0GENERAL',
+        1,
+        '{}',
+      );
+      slack.calls.length = 0;
+      expect((await remove('wrong')).status).toBe(403);
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).not.toBeNull();
+      const removed = await remove(csrf);
+      expect(removed.headers.get('location')).toContain(path);
+      expect(slack.calls).toEqual([]);
+      expect((await remove(csrf)).status).toBe(404);
+      expect(
+        await store.all('SELECT channel_id FROM prompt_assignments ORDER BY channel_id'),
+      ).toEqual([{ channel_id: '' }, { channel_id: 'C0OTHER' }]);
+      expect(await store.all('SELECT id FROM channel_memory')).toEqual([]);
+      expect(await page(path)).not.toContain('C0GENERAL');
+      expect((await call(`${path}/C0GENERAL/tools`, { headers: { cookie } })).status).toBe(404);
+      slack.memberChannels.add('C0GENERAL');
+      const rediscovered = await page(`${path}?refresh=1`);
+      expect(rediscovered).toContain('C0GENERAL');
+      expect(rediscovered).not.toContain(target);
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toBeNull();
     });
 
     it('waits out a short Retry-After and keeps the last listing when Slack stays limited', async () => {

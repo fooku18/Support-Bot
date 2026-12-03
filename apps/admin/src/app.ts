@@ -1434,6 +1434,11 @@ export function createApp(deps: AppDeps): AdminApp {
       }
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
         const channelsPath = `/workspaces/${teamId}/channels`;
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
+          const document = await store.deleteChannel(actor, teamId, channelId);
+          back(channelsPath, 'ok', `Saved channel removed (config v${document.version}).`);
+          return;
+        }
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
