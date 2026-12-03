@@ -10,6 +10,7 @@ import {
 } from '@mastra/core/observability';
 import { MastraStorageExporter, Observability } from '@mastra/observability';
 import { contentFreeSpan, safeLogFilter } from './observability.js';
+import { generationEstimate } from './step-estimates.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const trace = /^[a-f0-9]{32}$/i;
@@ -176,6 +177,17 @@ class PrivateStorageExporter extends MastraStorageExporter {
     const m = event.metric;
     if (!metricNames.has(m.name) || !Number.isFinite(m.value) || m.value < 0) return;
     const model = this.model(m.costContext?.model ?? m.labels.model);
+    const cost = m.costContext?.estimatedCost;
+    const usd =
+      typeof cost === 'number' &&
+      Number.isFinite(cost) &&
+      cost >= 0 &&
+      cost < 1_000_000 &&
+      m.costContext?.costUnit === 'USD' &&
+      m.costContext.costMetadata?.source === 'support-agent-estimate' &&
+      !m.costContext.costMetadata?.error
+        ? { estimatedCost: cost, costUnit: 'USD' }
+        : {};
     await super.onMetricEvent({
       type: 'metric',
       metric: {
@@ -188,7 +200,9 @@ class PrivateStorageExporter extends MastraStorageExporter {
         usageId: safeId(m.usageId, uuid),
         labels: ['ok', 'error'].includes(m.labels.status ?? '') ? { status: m.labels.status! } : {},
         correlationContext: context(this.options, m.correlationContext),
-        ...(model ? { costContext: { model, provider: this.options.route ?? 'anthropic' } } : {}),
+        ...(model
+          ? { costContext: { model, provider: this.options.route ?? 'anthropic', ...usd } }
+          : {}),
       },
     });
   }
@@ -229,6 +243,7 @@ export function createPrivateDiagnostics(models: string[], options: DiagnosticsS
         default: {
           serviceName: options.source === 'slack' ? 'support-agent-slack' : 'support-agent-studio',
           exporters: [new PrivateStorageExporter(allowedModels, options)],
+          spanOutputProcessors: [generationEstimate],
           logging: { enabled: true, level: 'info' },
         },
       },

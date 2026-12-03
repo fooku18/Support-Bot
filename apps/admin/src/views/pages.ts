@@ -1260,7 +1260,7 @@ function costTable(rows: CostRow[], title: string): Raw {
           <th class="num">Interrupted</th>
           <th class="num">Input tokens</th>
           <th class="num">Output tokens</th>
-          <th class="num">Reported spend (USD)</th>
+          <th class="num">Agent model estimate (USD)</th>
         </tr>
       </thead>
       <tbody>
@@ -1292,12 +1292,12 @@ function costTable(rows: CostRow[], title: string): Raw {
                     </td>
                     <td class="num" data-label="Input tokens">${grouped(row.inputTokens)}</td>
                     <td class="num" data-label="Output tokens">${grouped(row.outputTokens)}</td>
-                    <td class="num" data-label="Reported spend (USD)">
-                      ${row.billedUsd === null ? 'Unavailable' : spendFormat.format(row.billedUsd)}
+                    <td class="num" data-label="Agent model estimate (USD)">
+                      ${row.stepUsd === null ? 'Unavailable' : spendFormat.format(row.stepUsd)}
                       ${
-                        row.pricedRequests > 0 && row.pricedRequests < row.requests
+                        row.steps > 0 && row.pricedSteps < row.steps
                           ? html`<span class="sub"
-                              >${grouped(row.pricedRequests)} of ${grouped(row.requests)} attempts
+                              >${grouped(row.pricedSteps)} of ${grouped(row.steps)} steps
                               priced</span
                             >`
                           : ''
@@ -1564,7 +1564,7 @@ export function costsPage(
       </p>`,
     {
       section: 'costs',
-      sub: 'Provider inference attempts, token usage and reported spend by UTC day. Spend excludes attempts without a reported price.',
+      sub: 'Estimated token cost of agent model steps by UTC day. Excludes unpriced steps, the reply decider and model-backed tools.',
       ...(live === undefined
         ? {}
         : { liveNotice: { topics: ['costs'], ...live, text: 'New cost data arrived.' } }),

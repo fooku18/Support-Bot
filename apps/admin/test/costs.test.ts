@@ -298,6 +298,10 @@ describe('costs view', () => {
         request({ channelId: 'C0OTHER', outcome: 'interrupted' }),
       ],
       runs: [run({ completedAt: NOW - DAY_MS }), run({ runId: 'run-2', channelId: 'C0OTHER' })],
+      steps: [0.000735, null].map((estimateUsd) => ({
+        ...request({ channelId: 'C0OTHER', requesterUserId: 'U0BOB' }),
+        estimateUsd,
+      })),
     });
   });
   afterEach(async () => await store.close());
@@ -362,10 +366,12 @@ describe('costs view', () => {
     );
     const lines = costsCsv(view).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'teamId,channelId,label,requests,completed_requests,failed_requests,interrupted_requests,billed_usd,runs,estimate_usd,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,priced_requests',
+      'teamId,channelId,label,requests,completed_requests,failed_requests,interrupted_requests,billed_usd,runs,estimate_usd,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,priced_requests,agent_model_estimate_usd,priced_steps,steps',
     );
     expect(lines).toHaveLength(2);
-    expect(lines[1]).toBe('T0TEAM1,C0OTHER,C0OTHER,2,1,0,1,0.00042,1,0.012,200,20,50,5,1');
+    expect(lines[1]).toBe(
+      'T0TEAM1,C0OTHER,C0OTHER,2,1,0,1,0.00042,1,0.012,200,20,50,5,1,0.000735,1,2',
+    );
     const people = costsCsv(
       await buildCostsView(store, { from: '2026-10-15', to: '2026-10-15' }, 'requester', 400, NOW),
     );
@@ -387,8 +393,8 @@ describe('costs view', () => {
     expect(body).not.toContain('<script>general');
     expect(body).toContain('Team &lt;One&gt; · T0TEAM1/C0GENERAL');
     expect(body).toContain('Day (UTC)');
-    expect(body).toContain('$0.00042');
-    expect(body.replace(/\s+/g, ' ')).toContain('1 of 2 attempts priced');
+    expect(body).toContain('$0.000735');
+    expect(body.replace(/\s+/g, ' ')).toContain('1 of 2 steps priced');
     expect(body).toContain('Unavailable');
     expect(body).toContain('/costs.csv?from=2026-10-01&amp;to=2026-10-15&amp;group=day');
     expect(body).toContain('/costs?from=2026-10-01&amp;to=2026-10-15&amp;group=requester');

@@ -72,6 +72,21 @@ export interface CostRunRow {
   outcome: RunOutcome;
 }
 
+export type CostStepRow = Pick<
+  CostRequestRow,
+  | 'id'
+  | 'instance'
+  | 'completedAt'
+  | 'teamId'
+  | 'channelId'
+  | 'requesterUserId'
+  | 'runId'
+  | 'mode'
+  | 'route'
+  | 'model'
+  | 'connection'
+> & { estimateUsd: number | null };
+
 export class CostInputError extends Error {
   constructor(message: string) {
     super(message);
@@ -205,9 +220,10 @@ function parseRows<T>(value: unknown, name: string, fields: Record<string, Field
 export function parseCostBatch(
   body: Record<string, unknown>,
   now = Date.now(),
-): { requests: CostRequestRow[]; runs: CostRunRow[] } {
+): { requests: CostRequestRow[]; runs: CostRunRow[]; steps?: CostStepRow[] } {
   for (const key of Object.keys(body)) {
-    if (key !== 'requests' && key !== 'runs') throw new CostInputError(`${key} is not a field`);
+    if (key !== 'requests' && key !== 'runs' && key !== 'steps')
+      throw new CostInputError(`${key} is not a field`);
   }
   const requests = parseRows<CostRequestRow>(body.requests, 'requests', requestFields(now));
   const runs = parseRows<CostRunRow>(body.runs, 'runs', runFields(now));
@@ -216,7 +232,33 @@ export function parseCostBatch(
       throw new CostInputError(`requests[${index}].runId is required for ${row.mode} rows`);
     }
   }
-  return { requests, runs };
+  const {
+    id,
+    instance,
+    completedAt,
+    teamId,
+    channelId,
+    requesterUserId,
+    mode,
+    route,
+    model,
+    connection,
+  } = requestFields(now);
+  const steps = parseRows<CostStepRow>(body.steps, 'steps', {
+    id,
+    instance,
+    completedAt,
+    teamId,
+    channelId,
+    requesterUserId,
+    runId: pattern(RUN_ID, 'a run ID', false),
+    mode,
+    route,
+    model,
+    connection,
+    estimateUsd: money,
+  });
+  return { requests, runs, ...(steps.length ? { steps } : {}) };
 }
 
 // -- ranges and groups -----------------------------------------------------------
@@ -278,6 +320,9 @@ export function costPresets(now = Date.now()): Array<{ label: string; range: Cos
 
 /** Raw sums of one group key, as the store computes them. */
 export interface CostSums {
+  steps: number;
+  pricedSteps: number;
+  stepUsd: number;
   pricedRequests: number;
   billedUsd: number;
   key: Record<string, string | number | null>;
@@ -303,6 +348,9 @@ export interface CostLedgerStatus {
 }
 
 export interface CostAggregate {
+  steps: number;
+  pricedSteps: number;
+  stepUsd: number | null;
   requests: number;
   completedRequests: number;
   failedRequests: number;
@@ -364,6 +412,9 @@ function usd(value: number): number {
 
 export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
   return {
+    steps: sums.steps,
+    pricedSteps: sums.pricedSteps,
+    stepUsd: sums.pricedSteps ? sums.stepUsd : null,
     requests: sums.requests,
     completedRequests: sums.completedRequests,
     failedRequests: sums.failedRequests,
@@ -380,6 +431,9 @@ export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
 }
 
 export const EMPTY_COST_SUMS: Omit<CostSums, 'key'> = {
+  steps: 0,
+  pricedSteps: 0,
+  stepUsd: 0,
   pricedRequests: 0,
   billedUsd: 0,
   requests: 0,
@@ -510,6 +564,9 @@ export function costsCsv(view: CostsView): string {
     'cache_read_tokens',
     'cache_creation_tokens',
     'priced_requests',
+    'agent_model_estimate_usd',
+    'priced_steps',
+    'steps',
   ];
   const lines = view.rows.map((row) =>
     [
@@ -527,6 +584,9 @@ export function costsCsv(view: CostsView): string {
       row.cacheReadTokens,
       row.cacheCreationTokens,
       row.pricedRequests,
+      row.stepUsd,
+      row.pricedSteps,
+      row.steps,
     ]
       .map(csvField)
       .join(','),

@@ -35,6 +35,15 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     name: '0010-provider-request-spend',
     up: (db) => db.exec('ALTER TABLE provider_requests ADD COLUMN billed_usd DOUBLE PRECISION'),
   },
+  {
+    name: '0011-agent-step-estimates',
+    up: (db) =>
+      db.exec(`CREATE TABLE agent_step_estimates (
+    id TEXT PRIMARY KEY, day TEXT NOT NULL, instance TEXT NOT NULL, team_id TEXT, channel_id TEXT,
+    requester_user_id TEXT, run_id TEXT NOT NULL, mode TEXT NOT NULL, route TEXT NOT NULL,
+    model TEXT NOT NULL, connection TEXT NOT NULL, estimate_usd DOUBLE PRECISION
+  ); CREATE INDEX agent_step_estimates_by_day ON agent_step_estimates(day, team_id, channel_id)`),
+  },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
