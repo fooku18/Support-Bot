@@ -93,6 +93,13 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
     up: (client) => client.query('DROP TABLE IF EXISTS native_agents.exports'),
   },
   { name: '0003-publications', up: ensurePublications },
+  {
+    name: '0004-mcp-run-pins',
+    up: (client) =>
+      client.query(
+        "ALTER TABLE native_agents.requests ADD COLUMN mcp_pins jsonb NOT NULL DEFAULT '[]'",
+      ),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

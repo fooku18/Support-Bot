@@ -5256,3 +5256,31 @@ describe('the environment lock around mode switches', () => {
     }
   });
 });
+
+describe('explicit MCP instance check', () => {
+  const file = 'tests/live/scenarios/l2/mcp-org-chart.json';
+  const scenario = JSON.parse(fs.readFileSync(file, 'utf8'));
+  it('accepts only the designated file, prompt and depth', () => {
+    expect(validateScenario(scenario, file)).toEqual(scenario);
+    expect(() => validateScenario(scenario)).toThrow('stub_scenario_needs_no_tools');
+    expect(() =>
+      validateScenario(
+        { ...scenario, steps: [{ ...scenario.steps[0], prompt: 'STUB_MCP other read {}' }] },
+        file,
+      ),
+    ).toThrow('invalid_mcp_instance_check');
+  });
+  it('refuses the instance check before any change or channel read when disabled', async () => {
+    const fetcher = vi.fn(async () => Response.json({ enabled: false }));
+    const admin = adminClient(
+      { origin: 'https://test.invalid', token: 'synthetic', teamId: 'TTEST', channelId: 'CTEST' },
+      fetcher,
+    );
+    await expect(admin.checkOrgChart()).rejects.toThrow('mcp_switch_off');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(
+      new URL('https://test.invalid/api/settings/mcp-servers'),
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+});

@@ -200,11 +200,15 @@ export async function createNativeStudio(options: {
   await guard();
   const binding = await service.services(identity, stop.signal);
   // Message reads act for a Slack thread's requester; Studio has no thread.
-  const reads = createReadServiceTools({
-    ...binding,
-    catalog: { ...binding.catalog, slackMessages: false },
-    authorize: guard,
-  });
+  const mcpPins = (await service.mcp?.accept(initial, identity, stop.signal)) ?? [];
+  const reads = {
+    ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard),
+    ...createReadServiceTools({
+      ...binding,
+      catalog: { ...binding.catalog, slackMessages: false },
+      authorize: guard,
+    }),
+  };
   const codeMode =
     Object.keys(reads).length > 0 && channelToolGranted(initial, identity, 'codeMode')
       ? nativeCodeModeTools(reads, () => guard('codeMode'))
@@ -229,7 +233,7 @@ export async function createNativeStudio(options: {
     ...service.limits,
     contextTokens: modelBinding.selection.contextTokens,
   });
-  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION]))}`;
+  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : [])]))}`;
   const middleware: Middleware = async (c, next) => {
     // Native request context ownership checks also fence cold resumes from an
     // older trusted definition. UI-selected resource IDs never confer authority.

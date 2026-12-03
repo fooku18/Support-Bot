@@ -181,7 +181,7 @@ running the test. Keep the IDs out of the discovery prompts.
 Answer scenarios need a channel without tools, so that a real model must
 answer from the conversation alone; tool scenarios need theirs.
 A scenario needs the kinds in its `requires`, and `webSearch` or `webFetch`
-when a step uses it. Only gateway scenarios
+when a step uses it. Within the default suites, only gateway scenarios
 need tools: the driver refuses a stub scenario that needs one
 (`stub_scenario_needs_no_tools`), so in the stub suite it only clears the
 channel's tools and restores them.
@@ -843,3 +843,20 @@ channel and approved test tool instances. The sender credential stays in
 the same app. Never substitute missing operator fixtures or print
 credentials. See [live-test-rules.md](live-test-rules.md) for the complete authorization
 boundaries.
+
+### Remote MCP instance checks
+
+L1 runs the standalone client once against the reference n8n server. On the dedicated instance run
+`npm run mcp:probe -- --instance-dir ~/support-agent-mcp-test --server n8n-org-chart`.
+It compares discovery with the recorded contract and reads the org chart at depth one.
+
+L2 uses the stub model and the real n8n server. After owner approval, the operator enables MCP,
+selects only `get_org_chart` in Custom mode and assigns only n8n to the designated test channel.
+Run `npm run test:native:live -- --instance-dir ~/support-agent-mcp-test --scenario tests/live/scenarios/l2/mcp-org-chart.json --run --switch-mode`.
+The driver verifies the switch and assignment before posting. The model calls once and posts the
+number of nonempty tree lines. Ordinary T4 and CI exclude this scenario. Restore the exact prior
+assignment and selection and switch MCP off after the check, including on failure.
+
+L3 uses gateway mode with the same single assignment and requires separate owner approval.
+Ask the natural question from the plan once, verify the model chose the assigned server and
+`get_org_chart`, and retain structural evidence only. M5 adds live-driver assignment support.

@@ -182,3 +182,27 @@ describe('respond', () => {
     );
   });
 });
+
+it('discovers and invokes MCP once and renders only a structural result', () => {
+  const request = user('STUB_MCP n8n-org-chart get_org_chart {"max_depth":1}');
+  const search = toolUse(respond({ messages: [request], tools }));
+  expect(search.name).toBe('search_tools');
+  const loaded = [...tools, { name: 'mcp_call' }];
+  const call = toolUse(respond({ messages: [request], tools: loaded }));
+  expect(call.input).toEqual({
+    server: 'n8n-org-chart',
+    tool: 'get_org_chart',
+    arguments: { max_depth: 1 },
+  });
+  const messages = [request, { role: 'assistant', content: [call] }];
+  expect(replyText(respond({ messages, tools: loaded }))).toBe('STUB_MCP_ERROR');
+  const good = JSON.stringify({
+    result: { ok: true, output: JSON.stringify([{ tree: 'Synthetic One\nSynthetic Two' }]) },
+  });
+  expect(
+    replyText(respond({ messages: [...messages, result(call.id, good)], tools: loaded })),
+  ).toBe('STUB_MCP_RESULT get_org_chart tree_lines=2');
+  expect(
+    replyText(respond({ messages: [...messages, result(call.id, 'tool refused')], tools: loaded })),
+  ).toBe('STUB_MCP_ERROR');
+});

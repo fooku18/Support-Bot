@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import os from 'node:os';
 /** Designated-instance scenario driver (T4 and T5).
  * The instance's model mode is the one `test:stack:up --model-mode` recorded.
  * On a stub instance the driver runs `"model": "stub"` scenarios against the
@@ -64,7 +65,22 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const fail = (code) => {
   throw new LiveError(code, true);
 };
-export function validateScenario(value) {
+const l2Path = 'tests/live/scenarios/l2/mcp-org-chart.json';
+const l2Prompt = 'STUB_MCP n8n-org-chart get_org_chart {"max_depth":1}';
+export function validateScenario(value, file) {
+  const l2 = file && path.resolve(file) === path.join(repoRoot, l2Path);
+  if (
+    l2 &&
+    (value?.name !== 'mcp-org-chart' ||
+      value.model !== 'stub' ||
+      value.mode !== 'tools' ||
+      value.steps?.length !== 1 ||
+      value.steps[0]?.prompt !== l2Prompt ||
+      value.isolation ||
+      Object.keys(value.steps[0]).some((k) => !['prompt', 'contains'].includes(k)))
+  )
+    fail('invalid_mcp_instance_check');
+  if (!l2 && /\bSTUB_MCP\b/.test(JSON.stringify(value))) fail('stub_scenario_needs_no_tools');
   const keys = (v, allowed) =>
     v &&
     typeof v === 'object' &&
@@ -364,6 +380,7 @@ export function validateScenario(value) {
     // search, fetch or question.
     if (
       value.mode === 'tools' &&
+      !l2 &&
       !(
         step.webSearch ||
         step.webFetch ||
@@ -815,6 +832,27 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
   };
   const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
   return {
+    async checkOrgChart() {
+      if ((await call('GET', new URL('/api/settings/mcp-servers', origin))).enabled !== true)
+        fail('mcp_switch_off');
+      const { servers } = await call('GET', installation + '/mcp-servers');
+      if (servers?.length !== 1 || servers[0].slug !== 'n8n-org-chart')
+        fail('mcp_reference_server_required');
+      const { server, status, channels } = await call(
+        'GET',
+        installation + '/mcp-servers/' + servers[0].id,
+      );
+      if (
+        server.mode !== 'custom' ||
+        server.allowed.length !== 1 ||
+        server.allowed[0].name !== 'get_org_chart' ||
+        channels.length !== 1 ||
+        channels[0] !== channelId ||
+        status?.ready !== true ||
+        status.configRevision !== server.configRevision
+      )
+        fail('mcp_reference_assignment_required');
+    },
     /** The channel's exact assignment: kind → instance, label and readiness. */
     async assignment() {
       const view = await call('GET', `${channel}/tools`);
@@ -1723,6 +1761,11 @@ export async function runScenario({
     // The installed application checks current channel sharing, membership and
     // source authority before inference and delivery. The harness sender has only
     // its designated posting/history role; it does not need application scopes.
+    const l2 = scenario.name === 'mcp-org-chart';
+    if (l2) {
+      if (!admin) fail('missing_E2E_ADMIN_TOKEN');
+      await admin.checkOrgChart();
+    }
     const tools = manageTools
       ? await assignTools()
       : { assignedTools: identity.assignedTools, readyKinds: identity.readyKinds };
@@ -1739,7 +1782,8 @@ export async function runScenario({
       if (!ready.has(kind)) fail(`ready_${kind}_assignment_required`);
     if (scenario.mode !== 'tools' && !searches && !fetches && tools.assignedTools !== 0)
       fail('answer_fixture_requires_channel_without_tools');
-    if (scenario.mode === 'tools' && !tools.assignedTools) fail('tools_fixture_requires_tools');
+    if (scenario.mode === 'tools' && !l2 && !tools.assignedTools)
+      fail('tools_fixture_requires_tools');
     report.identity = {
       teamId: auth.team_id,
       channelId: channel,
@@ -2529,7 +2573,17 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const { d, env } = loadLive(root);
     const scenario = validateScenario(
       resolveScenarioFixtures(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), env),
+      file,
     );
+    if (
+      scenario.name === 'mcp-org-chart' &&
+      (report.file !== l2Path ||
+        d.project !== 'support-agent-mcp' ||
+        new URL(d.env.ADMIN_PUBLIC_URL).port !== '8444' ||
+        fs.realpathSync(root) !==
+          fs.realpathSync(path.join(os.homedir(), 'support-agent-mcp-test')))
+    )
+      fail('mcp_test_instance_required');
     assertPublicationProject(scenario, env);
     report.scenario = { name: scenario.name, sha256: hash(JSON.stringify(scenario)) };
     if (scenario.covers) report.covers = scenario.covers;
