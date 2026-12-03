@@ -107,8 +107,15 @@ export function mcpList(
     options,
   );
 }
-function accessLabel(server: McpServerConfig, tool: McpInventoryTool) {
+function classificationLabel(tool: McpInventoryTool) {
   if (tool.classification === 'blocked') return `Blocked · ${tool.reason ?? 'unavailable'}`;
+  return tool.classification === 'read_only'
+    ? 'Read-only'
+    : 'Unannotated · make sure the token is read-only';
+}
+
+function accessLabel(server: McpServerConfig, tool: McpInventoryTool) {
+  if (tool.classification === 'blocked') return classificationLabel(tool);
   if (server.mode === 'auto') {
     if (server.denied.includes(tool.name)) return 'Denied';
     return tool.classification === 'read_only' ? 'Allowed' : 'Not selected';
@@ -148,7 +155,7 @@ export function mcpDetailPage(
                 <div class="card-b stack">
                   <p>${s.mode === 'auto' ? 'Auto' : 'Custom'}</p>
                   ${changes.map((change) => html`<p class="notice wait">${change}</p>`)}
-                  ${status?.inventory.map((t) => html`<div class="row"><span class="id">${t.name}</span><span class="badge">${accessLabel(s, t)}</span></div>`)}
+                  ${status?.inventory.map((t) => html`<div class="row"><span class="id">${t.name}</span><span class="badge">${classificationLabel(t)}</span>${t.classification === 'blocked' ? null : html`<span class="badge">${accessLabel(s, t)}</span>`}</div>`)}
                 </div>
               </section>`
             : html`<form class="card mcp-permissions" action="${url}/permissions" method="post">
@@ -201,12 +208,6 @@ export function mcpDetailPage(
                                 const selectable =
                                   t.classification === 'read_only' ||
                                   (mode === 'custom' && t.classification === 'unannotated');
-                                const badge =
-                                  t.classification === 'blocked'
-                                    ? `Blocked · ${t.reason ?? 'unavailable'}`
-                                    : t.classification === 'read_only'
-                                      ? 'Read-only'
-                                      : 'Unannotated · make sure the token is read-only';
                                 return html`<label class="row"
                                   ><input
                                     type="checkbox"
@@ -216,7 +217,7 @@ export function mcpDetailPage(
                                     ${selectable && (mode === 'auto' ? !denied.has(t.name) : allowed.has(t.name)) ? 'checked' : ''}
                                   /><span class="row-main"
                                     ><span class="id">${t.name}</span
-                                    ><span class="badge">${badge}</span></span
+                                    ><span class="badge">${classificationLabel(t)}</span></span
                                   ></label
                                 >`;
                               })

@@ -521,3 +521,11 @@ Base `038cee3`. Native migration `0004-mcp-run-pins` gives existing requests an 
 - L1 and L3 are pending at the final reviewed head. After the orchestrator gives the go, run the standalone L1 probe once immediately before the approved L3. M5 repeats only L3, which exercises the M5 assignment path end to end. The M4 L2 result stands.
 - T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,661 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/03825124/summary.json), [21 tools](../artifacts/native/tools/d559020e/summary.json), [21 backup](../artifacts/native/backup/cf37b2fa/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/fa8b5e48/summary.json).
 - The dedicated instance records the per-scenario T4 results for image tag `mcp-m5-r2` in `artifacts/native-live/suite-8cce27f7-f0af-4383-9e7b-c876a78b8ad5/summary.json`.
+
+### M5 review round 3
+
+- Guests see classification alongside effective access. The guest render test grants an unannotated tool in Custom and checks both its classification warning and its Allowed badge.
+- A permission Save over the Auto denial limit explains that the 1,000 entries include denials for disappeared tools. The HTTP regression fills the limit with absent names, attempts one additional denial, verifies that the saved list survives, then switches to Custom and verifies that the denial list clears and the selected tool is pinned.
+- The five existing M5 commits rebased onto main without patch changes. L1 and L3 remain pending at the final reviewed head.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,665 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/fad82349/summary.json), [21 tools](../artifacts/native/tools/c0c4dc50/summary.json), [21 backup](../artifacts/native/backup/d1ffb811/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/d84c4a7a/summary.json).
+- The dedicated instance records per-scenario T4 results for image tag `mcp-m5-r3` in `artifacts/native-live/suite-54d476a3-f5d8-4848-b561-3e7cc0dcb83e/summary.json`.

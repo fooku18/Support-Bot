@@ -356,6 +356,37 @@ describe('admin app', () => {
     expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toBeNull();
     await report(5, [extra]);
     expect(await (await get(url)).text()).not.toContain('new_read is new');
+    const stale = Array.from({ length: 1000 }, (_, i) => 'old_' + i);
+    await store.mcp.update('test', 'T0TEAM1', server!.id, {
+      expectedConfigRevision: 5,
+      expectedEndpointRevision: 2,
+      mode: 'auto',
+      denied: stale,
+    });
+    await report(6, [extra]);
+    const full = await (await get(url)).text();
+    const permissions = {
+      csrf,
+      expectedConfigRevision: '6',
+      expectedEndpointRevision: '2',
+      inventory: hidden(full, 'inventory'),
+      displayed: hidden(full, 'displayed').replaceAll('&quot;', '"'),
+    };
+    await form(url + '/permissions', { ...permissions, mode: 'auto' }, cookie);
+    expect(await (await get(url)).text()).toContain(
+      'Auto supports at most 1000 denied tools. Denials of disappeared tools count toward this limit.',
+    );
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).server.denied).toEqual(stale.sort());
+    await form(
+      url + '/permissions',
+      { ...permissions, mode: 'custom', custom_new_read: extra.schemaHash },
+      cookie,
+    );
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).server).toMatchObject({
+      mode: 'custom',
+      denied: [],
+      allowed: [{ name: extra.name, schemaHash: extra.schemaHash }],
+    });
     await form(config, { csrf }, cookie);
     expect((await get(url)).status).toBe(404);
     expect((await get('/workspaces/T0TEAM1/channels')).status).toBe(200);
@@ -751,8 +782,12 @@ describe('admin app', () => {
       mode: 'custom',
       allowed: [{ name: tool.name, schemaHash: tool.schemaHash }],
     });
+    tool.classification = 'unannotated';
     await report(2);
-    expect(await guestView()).toContain('Allowed');
+    const granted = await guestView();
+    expect(granted).toContain('Unannotated · make sure the token is read-only');
+    expect(granted).toContain('Allowed');
+    tool.classification = 'read_only';
     await store.mcp.update('fixture', 'T0TEAM1', server.id, {
       expectedConfigRevision: 2,
       expectedEndpointRevision: 1,

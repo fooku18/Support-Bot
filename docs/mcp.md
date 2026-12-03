@@ -13,6 +13,10 @@ Tools with mutating names or unsafe annotations, invalid schemas or excessive sc
 
 Later additions are marked **new** in both permission modes, including tools that Auto admits immediately. **Save permissions** acknowledges the tool names displayed when you opened the page. A tool discovered before you press Save but after opening the page keeps its new notice. A changed or missing entry from the displayed inventory requires you to reload before saving.
 
+## Known phase 1 limitation
+
+Auto keeps a tool’s denial if the tool disappears, so it stays denied if it returns. These entries count toward the limit of 1,000 denied tools per server. The UI cannot remove an individual denial while the tool is absent. If you reach the limit, switch to **Custom**, select the tools you want to allow, and press **Save permissions**. This clears the Auto denial list.
+
 ## Change or remove access
 
 The connection form never displays a saved token. Leave the replacement token blank to keep it. Changing the endpoint requires a new token and clears the old selection. Unassign a server from every channel before deleting it. To suspend all remote MCP access, switch it off in **Application settings** and save. Admin retains the saved configuration and publishes the legacy document.

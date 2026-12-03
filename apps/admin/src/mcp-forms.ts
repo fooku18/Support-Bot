@@ -1,3 +1,4 @@
+import { MCP_SELECTION_LIMIT } from './mcp-data.js';
 import { StoreError, type AdminStore } from './store.js';
 import { inventoryFingerprint, inventoryNames, hasInventory } from './mcp-reviewed.js';
 import { currentStatus } from './views/mcp.js';
@@ -94,6 +95,10 @@ export async function saveMcpForm(
             ]),
           ]
         : [];
+    if (denied.length > MCP_SELECTION_LIMIT)
+      throw new StoreError(
+        `Auto supports at most ${MCP_SELECTION_LIMIT} denied tools. Denials of disappeared tools count toward this limit.`,
+      );
     await store.mcp.update(
       actor,
       teamId,
