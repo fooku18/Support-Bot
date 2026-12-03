@@ -97,7 +97,7 @@
       "content": [
         {
           "type": "text",
-          "text": "[{\"tree\":\"Example Person <person@example.invalid>\\nExample Person <person@example.invalid>\",\"legend\":\"Example Person\",\"field_2\":\"Example Person\"}]"
+          "text": "[{\"tree\":\"👤 leader@example.invalid\\n👤 jane.example@example-team.invalid (Lead)\",\"legend\":\"Example Person\",\"field_2\":\"Example Person\"}]"
         }
       ]
     }

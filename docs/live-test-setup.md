@@ -465,8 +465,7 @@ the registered bot and user IDs, then posts as the sender. With
 instances the scenario needs (none for a stub scenario) and restores the
 original assignment at the end,
 also after a failure or Ctrl-C (see
-[tools per scenario](testing.md#tools-per-scenario)). Without the token, a
-missing or not ready assignment is BLOCKED.
+[tools per scenario](testing.md#tools-per-scenario)). A missing token blocks the stored MCP assignment check for ordinary stub scenarios, including cached passes. Gateway runs can use a preconfigured channel without a token.
 
 Which scenarios need which tools, tokens and fixtures, and what each shows,
 is listed under [scenario prerequisites](testing.md#scenario-prerequisites).
@@ -484,8 +483,7 @@ the run fails with `channel_settings_restore_unconfirmed`, and the report's
 
 The answer scenarios (every stub scenario) need a channel without tools, the
 gateway tool scenarios a channel with them. With `E2E_ADMIN_TOKEN` the driver
-sets this per scenario. Without it, a suite blocks the scenarios whose
-assignments do not match; run the matching gateway group with `--tools`.
+sets this per scenario. Every ordinary stub scenario requires a verified empty stored MCP assignment.
 Never delete messages other than the stub suite's own-message steps (see
 [live-test-rules.md](live-test-rules.md)).
 
@@ -693,8 +691,8 @@ leaves a failed and a passed merge request pipeline on GitLab.
 | `channel_tool_assignment_unconfirmed`                                            | The settings service did not show the assignment the driver set; the driver restored the original                                                                                                                                           |
 | `channel_tools_unreadable` / `tool_instances_unreadable`                         | The settings service API returned an unexpected view; check the driver and admin API versions together. Use the current driver and rebuild the test images from the same revision                                                           |
 | `no_scenario_in_tool_scope`                                                      | `--tools` selects no scenario of the suite                                                                                                                                                                                                  |
-| `ready_<kind>_assignment_required`                                               | Gateway suite without `E2E_ADMIN_TOKEN`: assign a ready instance of that tool kind to the test channel, or use `--tools`                                                                                                                    |
-| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (`channel-settings.json` and managed tools need it)                                                                                                               |
+| `ready_<kind>_assignment_required`                                               | Assign a ready instance of that tool kind to the test channel, or use `--tools`                                                                                                                                                             |
+| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (ordinary stub scenarios need the stored MCP assignment count)                                                                                                    |
 | `channel_tool_restore_unconfirmed`                                               | The driver could not confirm the original tool assignment; set the report's `toolAssignment.restoreByHand` in the settings service                                                                                                          |
 | `channel_settings_restore_unconfirmed`                                           | Set the values in the report's `channelSettings.restoreByHand` in the settings service by hand                                                                                                                                              |
 | `alternate_model_required`                                                       | `MODEL_CATALOG` needs a second key with a different model ID                                                                                                                                                                                |
@@ -709,8 +707,8 @@ leaves a failed and a passed merge request pipeline on GitLab.
 | `sender_credential_not_harness_only`                                             | The sender token also appears in `.env.testing`                                                                                                                                                                                             |
 | `designated_channel_not_trusted`                                                 | The test sender's channel in the settings service differs from `E2E_SLACK_CHANNEL_ID`                                                                                                                                                       |
 | `sender_identity_not_designated`                                                 | `auth.test` team, bot or user ID differs from the registered sender, or the token is the app's own                                                                                                                                          |
-| `answer_fixture_requires_channel_without_tools`                                  | Without `E2E_ADMIN_TOKEN`: unassign all tools from the test channel, or add the token                                                                                                                                                       |
-| `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Without `E2E_ADMIN_TOKEN`: assign a ready `webSearch` / `webFetch` instance                                                                                                                                                                 |
+| `answer_fixture_requires_channel_without_tools`                                  | Check the test channel’s built-in tool assignments                                                                                                                                                                                          |
+| `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Assign a ready `webSearch` / `webFetch` instance                                                                                                                                                                                            |
 | `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                                                                                     |
 | `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                                                                                     |
 | `sandbox_reset_failed`                                                           | The static sandbox could not be emptied: check `npm run test:stack:ps`, the `sandbox` service's health and `NATIVE_SANDBOX_TOKEN`; the agent must run in sandbox mode                                                                       |

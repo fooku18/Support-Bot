@@ -7,6 +7,7 @@ import { nativeInstructions } from '../application/instructions.js';
 import { Pool, type PoolClient } from 'pg';
 import { startNativeApplication } from '../application/server.js';
 import { nativeConfiguration } from '../application/configuration/native-configuration.js';
+import { nativeMcpBinding } from '../application/bindings/mcp.js';
 import { nativeReadServices } from '../application/bindings/read-services.js';
 import { checkNativeStorage, nativeStore } from '../infrastructure/storage/native-store.js';
 import { awaitNativeMigrations } from '../infrastructure/storage/native-migrations.js';
@@ -265,6 +266,7 @@ export async function startNativeAnswerProcess(
         messages,
         status: (value) => adapter('/native-status', value),
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
+        ...(cli ? { mcp: nativeMcpBinding(cli, configuration) } : {}),
         services: nativeReadServices({
           configuration,
           cli,

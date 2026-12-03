@@ -22,7 +22,7 @@ import {
   resolveScenarioFixtures,
   slackClient,
   threadMessages,
-  runScenario,
+  runScenario as liveRunScenario,
   loadLive,
   keepsPermissionBits,
   main,
@@ -48,6 +48,13 @@ import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
 import { parse as parseYaml } from 'yaml';
 import { SENTINEL_IMAGE } from '../../apps/sandbox/src/protocol.js';
+// Synthetic driver peers have a verified empty stored assignment unless a case supplies one.
+function runScenario(options: Parameters<typeof liveRunScenario>[0]) {
+  return liveRunScenario({
+    ...options,
+    admin: { mcpAssignmentCount: async () => 0, ...options.admin },
+  });
+}
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const exactly = (code: string) => new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 /** The live-test project of `.env.e2e`, as a publication fixture must name it. */
@@ -337,6 +344,7 @@ function fixture() {
     );
   write('.env.testing', env);
   write('.env.e2e', {
+    E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
     E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
     E2E_SLACK_TEAM_ID: 'TTEST',
     E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -812,10 +820,12 @@ describe('native live driver', () => {
         return { messages: messages.get(String(body.ts)), response_metadata: { next_cursor: '' } };
       throw Error('unexpected method');
     };
-    await runScenario({
+    // A preconfigured gateway channel can already have a stored MCP assignment.
+    await liveRunScenario({
       scenario,
       slack,
-      identity,
+      identity: { ...identity, assignedMcpServers: 1 },
+      admin: { mcpAssignmentCount: async () => 1 },
       report,
       save: () => saves++,
       inspect: async (root: string) => current.get(root) ?? null,
@@ -1280,6 +1290,7 @@ describe('native live driver', () => {
     let image = 'sha256:one';
     let runs = 0;
     const deps = {
+      adminClient: () => ({ mcpAssignmentCount: async () => 0 }),
       repo,
       services: () =>
         ['native-answer', 'native-postgres', 'adapter', 'admin'].map((service) => ({
@@ -1340,6 +1351,17 @@ describe('native live driver', () => {
     expect(summaries().at(-1)).toMatchObject({ outcome: 'passed', counts: { passed: 2 } });
     expect(await main(args, deps)).toBe(0);
     expect(runs).toBe(7);
+    const newlyAssigned = { ...deps, adminClient: () => ({ mcpAssignmentCount: async () => 1 }) };
+    expect(await main(args, newlyAssigned)).toBe(0);
+    expect(summaries().at(-1).counts.skipped_unchanged).toBe(2);
+    expect(runs).toBe(7);
+    const e2ePath = path.join(root, '.env.e2e');
+    fs.writeFileSync(
+      e2ePath,
+      fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
+    );
+    expect(await main(args, deps)).toBe(0);
+    expect(summaries().at(-1).counts.skipped_unchanged).toBe(2);
     // Two gateway scenarios may not claim the same behaviour.
     fs.writeFileSync(folder + '/c.json', JSON.stringify({ ...scenario, name: 'copy' }));
     expect(await main(args, deps)).toBe(2);
@@ -2125,7 +2147,7 @@ describe('stub-suite steps', () => {
     for (const [bad, code] of refused)
       expect(() => validateScenario(bad), JSON.stringify(bad)).toThrow(exactly(code));
     await expect(
-      runScenario({
+      liveRunScenario({
         scenario: value,
         slack: world.slack,
         identity,
@@ -2504,7 +2526,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     }
     // Managing tools needs the token.
     await expect(
-      runScenario({
+      liveRunScenario({
         scenario,
         slack: answeringApp(answer).slack,
         identity,
@@ -2570,7 +2592,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(pending.posted).toHaveLength(1);
   });
 
-  it('manages tools only with E2E_ADMIN_TOKEN and checks the channel as it is without it', async () => {
+  it('runs a preconfigured gateway channel without a token and manages its tools with a token', async () => {
     const { root, env, write } = fixture();
     write('.env.testing', {
       ...env,
@@ -2604,9 +2626,13 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       '--run',
       '--gateway-ready',
     ];
+    const e2ePath = path.join(root, '.env.e2e');
+    fs.writeFileSync(
+      e2ePath,
+      fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
+    );
     expect(await main(args, deps)).toBe(0);
     expect(seen[0]).toMatchObject({ manageTools: false });
-    expect(seen[0]!.admin).toBeUndefined();
     write('.env.e2e', {
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
@@ -2912,6 +2938,21 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     return { ...f, deps, modes, calls, steps, downs, summary, withDocker };
   }
 
+  it('rechecks stored MCP assignments before reusing a default stub pass', async () => {
+    const s = stackFixture();
+    s.setMode('stub');
+    const args = ['--instance-dir', s.root, '--suite', 'stub', '--run'];
+    let assigned = 0;
+    const deps = { ...s.deps, adminClient: () => ({ mcpAssignmentCount: async () => assigned }) };
+    expect(await main(args, deps)).toBe(0);
+    assigned = 1;
+    expect(await main(args, deps)).toBe(2);
+    expect(s.summary().scenarios.map((v: { reason: string }) => v.reason)).toEqual(
+      Array(2).fill('ordinary_scenario_requires_no_mcp'),
+    );
+    expect(s.modes).toHaveLength(2);
+  });
+
   it('blocks a mode mismatch without --switch-mode and names the flag', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -3204,6 +3245,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
   it('empties the static sandbox before a publish scenario and refuses a publication outside the live-test project', async () => {
     const s = stackFixture();
     s.write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
       E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -3295,6 +3337,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
   it("empties the sandbox before a babysit scenario and counts its fix runs' model requests", async () => {
     const s = stackFixture();
     s.write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
       E2E_SLACK_CHANNEL_ID: 'CTEST',
@@ -5255,4 +5298,372 @@ describe('the environment lock around mode switches', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe('explicit MCP instance check', () => {
+  const file = 'tests/live/scenarios/l2/mcp-org-chart.json';
+  const scenario = JSON.parse(fs.readFileSync(file, 'utf8'));
+  it('accepts only the designated file, prompt and depth', () => {
+    expect(validateScenario(scenario, file)).toEqual(scenario);
+    expect(() => validateScenario(scenario)).toThrow('stub_scenario_needs_no_tools');
+    expect(() =>
+      validateScenario(
+        { ...scenario, steps: [{ ...scenario.steps[0], prompt: 'STUB_MCP other read {}' }] },
+        file,
+      ),
+    ).toThrow('invalid_mcp_instance_check');
+  });
+  it('refuses the instance check before any change or channel read when disabled', async () => {
+    const fetcher = vi.fn(async () => Response.json({ enabled: false }));
+    const admin = adminClient(
+      { origin: 'https://test.invalid', token: 'synthetic', teamId: 'TTEST', channelId: 'CTEST' },
+      fetcher,
+    );
+    await expect(admin.checkOrgChart()).rejects.toThrow('mcp_switch_off');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(
+      new URL('https://test.invalid/api/settings/mcp-servers'),
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+});
+
+it.each(['directory', 'project', 'port', 'disabled', 'direct-disabled', 'endpoint'])(
+  'L2 refuses %s before running any stack command',
+  async (reason) => {
+    const f = fixture();
+    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-target-'));
+    const designated = path.join(home, 'support-agent-mcp-test');
+    fs.symlinkSync(reason === 'directory' ? home : f.root, designated);
+    const os = await import('node:os');
+    const simulatedHome = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
+    const stack = vi.fn();
+    const port = reason === 'port' ? '8445' : '8444';
+    if (reason === 'direct-disabled') f.setMode('stub');
+    f.write('.env.testing', {
+      ...f.env,
+      COMPOSE_PROJECT_NAME: reason === 'project' ? 'wrong-mcp' : 'support-agent-mcp',
+      ADMIN_PUBLIC_URL: 'https://admin.test.invalid:' + port,
+      ADMIN_HOST_PORT: port,
+    });
+    f.write('.env.e2e', {
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      E2E_ADMIN_TOKEN: 'synthetic-admin-access',
+      E2E_MCP_REFERENCE_ENDPOINT: 'https://fixture.invalid/mcp',
+    });
+    const fetcher = vi.fn(async (_method: unknown) => Response.json({ enabled: false }));
+    const replies = [
+      { enabled: true },
+      { servers: [{ id: 'one', slug: 'n8n-org-chart' }] },
+      {
+        server: {
+          endpoint: 'https://other.invalid/mcp',
+          mode: 'custom',
+          allowed: [{ name: 'get_org_chart' }],
+          configRevision: 1,
+        },
+        status: { ready: true, configRevision: 1 },
+        channels: ['CTEST'],
+      },
+    ];
+    const log = vi
+      .spyOn(console, reason === 'direct-disabled' ? 'log' : 'error')
+      .mockImplementation(() => {});
+    try {
+      expect(
+        await main(
+          [
+            '--instance-dir',
+            f.root,
+            '--scenario',
+            'tests/live/scenarios/l2/mcp-org-chart.json',
+            ...(reason === 'direct-disabled' ? [] : ['--switch-mode']),
+            '--run',
+          ],
+          {
+            composeProject: 'mcp-check-' + randomUUID(),
+            testStack: stack,
+            services: stack,
+            adminClient: (opts: unknown) =>
+              adminClient(
+                opts,
+                reason === 'endpoint' ? async () => Response.json(replies.shift()) : fetcher,
+              ),
+          },
+        ),
+      ).toBe(2);
+      expect(log.mock.calls.flat().join(' ')).toContain(
+        reason === 'disabled' || reason === 'direct-disabled'
+          ? 'mcp_switch_off'
+          : reason === 'endpoint'
+            ? 'mcp_reference_endpoint_required'
+            : 'mcp_test_instance_required',
+      );
+      expect(stack).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      simulatedHome.mockRestore();
+      fs.rmSync(home, { recursive: true });
+    }
+  },
+);
+it.each(['compiled', 'stored'])(
+  'refuses ordinary scenarios before posting with a %s MCP assignment',
+  async (source) => {
+    const world = fakeWorld({ answer: stubReply });
+    await expect(
+      runScenario({
+        scenario: stubScenario('ask-resume.json'),
+        slack: world.slack,
+        identity: { ...identity, assignedMcpServers: source === 'compiled' ? 1 : 0 },
+        admin: { mcpAssignmentCount: async () => (source === 'stored' ? 1 : 0) },
+        report: { attempts: [] },
+        save: () => {},
+      }),
+    ).rejects.toThrow('ordinary_scenario_requires_no_mcp');
+    expect(world.methods).not.toContain('chat.postMessage');
+  },
+);
+
+it('blocks an ordinary stub before posting without the admin token to verify stored assignments', async () => {
+  const world = fakeWorld({ answer: stubReply });
+  await expect(
+    liveRunScenario({
+      scenario: stubScenario('ask-resume.json'),
+      slack: world.slack,
+      identity: { ...identity, assignedMcpServers: 0 },
+      report: { attempts: [] },
+      save: () => {},
+    }),
+  ).rejects.toMatchObject({ message: 'missing_E2E_ADMIN_TOKEN', blocked: true });
+  expect(world.methods).not.toContain('chat.postMessage');
+});
+
+it.each(['match', 'missing', 'classification', 'duplicate'])(
+  'checks the %s reference inventory against the recorded contract',
+  async (variant) => {
+    const names = ['lookup_person', 'get_org_chart', 'list_unit_members'];
+    const inventory = names.map((name) => ({ name, classification: 'unannotated' }));
+    if (variant === 'missing') inventory.splice(0, inventory.length, inventory[1]!);
+    if (variant === 'classification') inventory[0]!.classification = 'read_only';
+    if (variant === 'duplicate') inventory[0] = inventory[1]!;
+    const endpoint = 'https://fixture.invalid/mcp';
+    const responses = [
+      { enabled: true },
+      { servers: [{ id: 'one', slug: 'n8n-org-chart' }] },
+      {
+        server: {
+          endpoint,
+          configRevision: 1,
+          mode: 'custom',
+          allowed: [{ name: 'get_org_chart' }],
+        },
+        status: { ready: true, configRevision: 1, inventory },
+        channels: ['CTEST'],
+      },
+    ];
+    const admin = adminClient(
+      {
+        origin: 'https://admin.invalid',
+        teamId: 'TTEST',
+        channelId: 'CTEST',
+        token: 'synthetic-admin',
+      },
+      async () => Response.json(responses.shift()),
+    );
+    const check = admin.checkOrgChart(endpoint);
+    if (variant === 'match') await expect(check).resolves.toBeUndefined();
+    else
+      await expect(check).rejects.toMatchObject({
+        message: 'mcp_reference_inventory_mismatch',
+        blocked: true,
+      });
+  },
+);
+
+async function l2EvidenceFixture() {
+  const f = fixture();
+  f.setMode('stub');
+  const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-evidence-'));
+  fs.symlinkSync(f.root, path.join(home, 'support-agent-mcp-test'));
+  const os = await import('node:os');
+  const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
+  f.write('.env.testing', {
+    ...f.env,
+    COMPOSE_PROJECT_NAME: 'support-agent-mcp',
+    ADMIN_PUBLIC_URL: 'https://admin.test.invalid:8444',
+  });
+  const deps = {
+    services: () =>
+      ['native-answer', 'native-postgres', 'adapter', 'model-stub'].map((service) => ({
+        service,
+        running: true,
+        image: 'fixture',
+      })),
+    status: () => ({ idle: true, waits: [] }),
+    nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+      mockModelRead(d, op, body, 1),
+  };
+  return {
+    f,
+    deps,
+    cleanup: () => {
+      homedir.mockRestore();
+      fs.rmSync(home, { recursive: true });
+    },
+  };
+}
+it.each(['passed', 'failed'])(
+  'keeps raw L2 results out of every evidence file and driver log when %s',
+  async (outcome) => {
+    const { f, deps, cleanup } = await l2EvidenceFixture();
+    const sensitive = 'Synthetic Person <evidence-sentinel@example.invalid>';
+    const logs = [
+      vi.spyOn(console, 'log').mockImplementation(() => {}),
+      vi.spyOn(console, 'error').mockImplementation(() => {}),
+    ];
+    const artifactDir = path.join(f.root, 'artifacts/native-live');
+    function reports() {
+      return fs
+        .readdirSync(artifactDir, { recursive: true, encoding: 'utf8' })
+        .map((file) => path.join(artifactDir, file))
+        .filter((file) => fs.statSync(file).isFile())
+        .map((file) => fs.readFileSync(file, 'utf8'));
+    }
+    try {
+      const code = await main(
+        [
+          '--instance-dir',
+          f.root,
+          '--scenario',
+          'tests/live/scenarios/l2/mcp-org-chart.json',
+          '--run',
+          '--switch-mode',
+        ],
+        {
+          adminClient: () => ({ checkOrgChart: async () => {} }),
+          ...deps,
+          runScenario: async ({
+            report,
+            save,
+          }: {
+            report: { attempts: unknown[] };
+            save: () => void;
+          }) => {
+            report.attempts.push({
+              runId: 'fixture',
+              rawResult: sensitive,
+              answer: { footer: sensitive, chart: { depth: 1, nodes: 1 } },
+            });
+            save();
+            expect(reports().join('')).not.toContain('evidence-sentinel');
+            if (outcome === 'failed') throw new LiveError(sensitive);
+          },
+        },
+      );
+      expect(code).toBe(outcome === 'passed' ? 0 : 1);
+      expect(reports()).toHaveLength(1);
+      expect(JSON.parse(reports()[0]!)).toMatchObject({
+        outcome,
+        depth: 1,
+        nodes: 1,
+        tool: 'get_org_chart',
+      });
+      expect(
+        [...reports(), ...logs.flatMap((log) => log.mock.calls.flat())].join(' '),
+      ).not.toContain('evidence-sentinel');
+    } finally {
+      logs.forEach((log) => log.mockRestore());
+      cleanup();
+    }
+  },
+);
+
+it('saves the original tool IDs before unassigning and resumes a posted L2 request from disk', async () => {
+  const { f, deps, cleanup } = await l2EvidenceFixture();
+  const sensitive = 'evidence-sentinel@example.invalid';
+  const app = answeringApp(() => 'STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
+  const tools = fakeTools({ gitlab: 'ti_gitlab' }, [
+    { id: 'ti_gitlab', kind: 'gitlab', ready: true },
+  ]);
+  let interrupt = true;
+  const dir = path.join(f.root, 'artifacts/native-live');
+  const reportFiles = () =>
+    fs
+      .readdirSync(dir)
+      .map((entry) => path.join(dir, entry, 'report.json'))
+      .filter((file) => fs.existsSync(file));
+  const options = {
+    ...deps,
+    delay: async () => {},
+    adminClient: () => ({
+      ...tools.admin,
+      checkOrgChart: async () => {},
+      assignment: async () =>
+        Object.fromEntries(
+          Object.entries(await tools.admin.assignment()).map(([k, v]) => [
+            k,
+            { ...v, label: sensitive },
+          ]),
+        ),
+      unassign: async (kind: string) => {
+        expect(JSON.parse(fs.readFileSync(reportFiles()[0]!, 'utf8')).toolAssignment).toEqual({
+          original: { gitlab: { instanceId: 'ti_gitlab' } },
+          state: 'changing',
+        });
+        await tools.admin.unassign(kind);
+      },
+    }),
+    runScenario: (args: Parameters<typeof liveRunScenario>[0]) =>
+      liveRunScenario({
+        ...args,
+        slack: app.slack,
+        inspect: async (root: string) => {
+          if (interrupt) {
+            tools.admin.failAssign = true;
+            throw new LiveError(sensitive);
+          }
+          return app.inspect(root);
+        },
+      }),
+  };
+  const args = [
+    '--instance-dir',
+    f.root,
+    '--run',
+    '--scenario',
+    'tests/live/scenarios/l2/mcp-org-chart.json',
+  ];
+  try {
+    expect(await main(args, options)).toBe(1);
+    const retained = reportFiles()[0]!;
+    expect(JSON.parse(fs.readFileSync(retained, 'utf8'))).toMatchObject({
+      reason: 'channel_tool_restore_unconfirmed',
+      project: 'support-agent-mcp',
+      channel: { teamId: 'TTEST', channelId: 'CTEST' },
+      scenario: { sha256: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      selectedModel: { key: 'fixture' },
+      toolAssignment: { restored: false, original: { gitlab: { instanceId: 'ti_gitlab' } } },
+      attempts: [{ state: 'waiting', rootTs: '1.1', messageTs: '1.1' }],
+    });
+    interrupt = false;
+    tools.admin.failAssign = false;
+    expect(await main([...args, '--resume-report', retained], options)).toBe(0);
+    expect(app.posted).toHaveLength(1);
+    expect(tools.assignment).toEqual({ gitlab: 'ti_gitlab' });
+    const resumed = reportFiles().find((file) => file !== retained)!;
+    expect(JSON.parse(fs.readFileSync(resumed, 'utf8'))).toMatchObject({
+      outcome: 'passed',
+      depth: 1,
+      nodes: 2,
+      toolAssignment: { restored: true },
+      attempts: [{ runId: 'run-1', state: 'passed', answer: { operationId: 'op-1' } }],
+    });
+    for (const file of reportFiles())
+      expect(fs.readFileSync(file, 'utf8')).not.toContain(sensitive);
+  } finally {
+    cleanup();
+  }
 });

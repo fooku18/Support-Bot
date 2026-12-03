@@ -20,6 +20,7 @@ const { values } = parseArgs({
   options: {
     suite: { type: 'string', default: 'application' },
     'image-tag': { type: 'string' },
+    'previous-image-tag': { type: 'string' },
     // `sandbox` only: the sandbox image's tag when it differs from the runtime image's.
     'sandbox-image-tag': { type: 'string' },
   },
@@ -36,7 +37,12 @@ if (imageSuites.includes(suite) !== Boolean(tag))
 const sandboxTag = values['sandbox-image-tag'] ?? (suite === 'sandbox' ? tag : undefined);
 if (sandboxTag && suite !== 'sandbox')
   throw new Error('--sandbox-image-tag belongs to --suite sandbox');
-for (const value of [tag, sandboxTag])
+const previousTag = values['previous-image-tag'];
+if (previousTag && (suite !== 'backup' || previousTag === tag))
+  throw new Error(
+    '--previous-image-tag requires the backup suite and a distinct native-answer image',
+  );
+for (const value of [tag, sandboxTag, previousTag])
   if (value && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(value))
     throw new Error('invalid image tag');
 
@@ -289,7 +295,7 @@ async function inProcessSuite() {
   assert.equal(provision().status, 0, 'fresh TCP provisioning');
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
-  const all = '0001-baseline,0002-drop-exports,0003-publications';
+  const all = '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins';
   assert.equal(sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
@@ -316,6 +322,7 @@ async function inProcessSuite() {
   // table is still there (the orphan), as is exports.
   const orphanOid = sql(tableOid);
   sql(`DROP TABLE native_agents.schema_migrations;
+    ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
     CREATE TABLE native_agents.exports (id text PRIMARY KEY,
       run_id uuid NOT NULL REFERENCES native_agents.requests);
     GRANT SELECT ON native_agents.exports TO native_answer`);
@@ -325,7 +332,7 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications\n/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins\n/,
     'adopt a store from before migrations',
   );
   assert.equal(sql(migrations), all, 'adopted store migrated');
@@ -351,7 +358,8 @@ async function inProcessSuite() {
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
-    sql(`DELETE FROM native_agents.schema_migrations WHERE id='0003-publications';
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins');
+      ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
       DROP TABLE native_agents.publications;
       ${table ?? ''}`);
   before0003();
@@ -359,7 +367,7 @@ async function inProcessSuite() {
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
     String(added.stdout),
-    /native migrations applied: 0003-publications\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins\n/,
     'apply only 0003-publications',
   );
   assert.equal(sql(migrations), all, 'store migrated to 0003');
@@ -373,7 +381,10 @@ async function inProcessSuite() {
   const otherOid = sql(tableOid);
   const recreated = upgrade();
   assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
-  assert.match(String(recreated.stdout), /native migrations applied: 0003-publications\n/);
+  assert.match(
+    String(recreated.stdout),
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins\n/,
+  );
   assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
   assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
   assert.equal(sql(receipts), 't', 'recreated table grants the publication receipts');
@@ -410,6 +421,8 @@ async function inProcessSuite() {
   assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
   sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
   const phases = [
+    'mcp',
+    'mcp-cold',
     'discovery',
     'discovery-cold',
     'checks',
@@ -466,13 +479,21 @@ async function inProcessSuite() {
       if (!ready) throw new Error(`${phase} did not reach its kill point`);
       continue;
     }
-    const result = spawnSync(process.execPath, [path.join(root, 'vertical.mjs'), phase], {
-      cwd: repo,
-      env,
-      encoding: 'utf8',
-      timeout: 180000,
-      maxBuffer: 8 * 1024 ** 2,
-    });
+    const result = spawnSync(
+      process.execPath,
+      [
+        ...(phase.startsWith('mcp') ? ['--no-node-snapshot'] : []),
+        path.join(root, 'vertical.mjs'),
+        phase,
+      ],
+      {
+        cwd: repo,
+        env,
+        encoding: 'utf8',
+        timeout: 180000,
+        maxBuffer: 8 * 1024 ** 2,
+      },
+    );
     fs.writeFileSync(log, (result.stdout ?? '') + (result.stderr ?? ''));
     if (result.status !== 0) throw new Error(`${phase} failed`);
   }
@@ -575,8 +596,9 @@ function imagePhase(phase, { socket, password }) {
     '/tmp:rw,nosuid,nodev,size=128m',
     '--mount',
     `type=bind,src=${root},dst=${root}`,
-    '--mount',
-    `type=bind,src=${root}/native,dst=/app/apps/agent/dist/native,readonly`,
+    ...(phase === 'previous-reader'
+      ? []
+      : ['--mount', `type=bind,src=${root}/native,dst=/app/apps/agent/dist/native,readonly`]),
     '--mount',
     `type=bind,src=${root}/tls/cert.pem,dst=/etc/ssl/certs/ca-certificates.crt,readonly`,
     ...nodeModules.flatMap((dir) => ['--mount', `type=bind,src=${dir},dst=${dir},readonly`]),
@@ -590,7 +612,7 @@ function imagePhase(phase, { socket, password }) {
     `NATIVE_TEST_PASSWORD_FILE=${password}`,
     '--entrypoint',
     'node',
-    image,
+    phase === 'previous-reader' ? `support-agent/native-answer:${previousTag}` : image,
     `${root}/fixture/vertical.mjs`,
     phase,
   ];
@@ -711,6 +733,33 @@ async function backupSuite() {
   const sourcePg = `${prefix}-source-pg`;
   await startPg(sourcePg, { socket: source.socket, hba });
   for (const phase of ['provision', 'answer-only', 'backup-source']) imagePhase(phase, source);
+  if (previousTag) {
+    // Seed a pinned request on the migrated store before starting the previous image.
+    const { answer } = JSON.parse(fs.readFileSync(path.join(root, 'backup-cases.json'), 'utf8'));
+    const pin = {
+      id: 'a'.repeat(24),
+      slug: 'reference',
+      endpointDigest: 'b'.repeat(64),
+      endpointRevision: 1,
+      grantGeneration: 1,
+      toolCatalogHash: 'c'.repeat(64),
+    };
+    const maintenance = new Pool({
+      host: source.socket,
+      user: 'postgres',
+      database: 'native_answer',
+    });
+    try {
+      const updated = await maintenance.query(
+        'UPDATE native_agents.requests SET mcp_pins=$1 WHERE run_id=$2',
+        [JSON.stringify([pin]), answer.handle.runId],
+      );
+      assert.equal(updated.rowCount, 1);
+    } finally {
+      await maintenance.end();
+    }
+    imagePhase('previous-reader', source);
+  }
   imageCodeMode();
 
   // Every writer has stopped with its fixture container. Snapshot, dump, recheck.
