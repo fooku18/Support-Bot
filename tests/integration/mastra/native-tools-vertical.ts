@@ -1,3 +1,4 @@
+import { replayOrgChart } from './n8n-contract.js';
 import { testSelection } from '../../../apps/agent/test/model-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire assertions against the real runtime */
 /**
@@ -307,6 +308,7 @@ async function client(): Promise<void> {
   };
   const all = [ids.gitlab, ids.atlassian, ids.datadog, ids.cloudflare, ids.slack, ids.optimizely];
 
+  await check('n8n-recorded-contract', () => replayOrgChart());
   await check('runtime-syncs-instances-and-probes-through-the-egress-proxy', async () => {
     const end = Date.now() + 40_000;
     let report: Awaited<ReturnType<typeof readiness>> | undefined;

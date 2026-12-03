@@ -1,0 +1,785 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { isIP } from 'node:net';
+import { createHash } from 'node:crypto';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ErrorCode, McpError, ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
+
+export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
+export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.0.0' };
+
+export type McpErrorCategory =
+  | 'invalid_auth'
+  | 'forbidden_scope'
+  | 'rate_limit'
+  | 'timeout'
+  | 'invalid_shape'
+  | 'upstream_error'
+  | 'tool_error'
+  | 'redirect_refused'
+  | 'output_limit'
+  | 'network'
+  | 'session_lost';
+
+export interface McpProfile {
+  label: string;
+  legacyOutputValidator?: typeof mcpOutputValidator;
+  allowQuery?: boolean;
+  errorText: Record<McpErrorCategory, string>;
+  truncationMarker: string;
+  classifyRefusal?(text: string): McpErrorCategory | null;
+  permissionHint?(text: string): string;
+}
+
+/** Classified transport failure raised by the guarded fetch (never carries a body). */
+export class McpTransportError extends Error {
+  constructor(
+    readonly category: McpErrorCategory,
+    readonly httpStatus: number | null = null,
+  ) {
+    super(`mcp transport: ${category}`);
+    this.name = 'McpTransportError';
+  }
+}
+
+export function classifyMcpHttp(status: number): McpErrorCategory | null {
+  if (status >= 200 && status < 300) return null;
+  if (status >= 300 && status < 400) return 'redirect_refused';
+  if (status === 401) return 'invalid_auth';
+  if (status === 403) return 'forbidden_scope';
+  if (status === 404) return 'session_lost';
+  if (status === 408) return 'timeout';
+  if (status === 429) return 'rate_limit';
+  if (status >= 400 && status < 500) return 'invalid_shape';
+  return 'upstream_error';
+}
+
+/** Classifies a JSON-RPC or MCP error text. */
+export function classifyMcpText(text: string): McpErrorCategory | null {
+  if (/rate.?limit|too many requests|\b429\b|quota/i.test(text)) return 'rate_limit';
+  if (/unauthori[sz]ed|\b401\b|invalid (?:api )?(?:token|key)|expired token/i.test(text))
+    return 'invalid_auth';
+  if (
+    /forbidden|\b403\b|permission|scope|not allowed|read-?only|request blocked|requires (?:all|and|or|at least one) of/i.test(
+      text,
+    )
+  )
+    return 'forbidden_scope';
+  return null;
+}
+
+/** Message text of a thrown MCP error, for classification and permission hints only. */
+function errorText(err: unknown): string {
+  return err instanceof McpError ? err.message : '';
+}
+
+export type McpFetch = (input: URL, init: RequestInit) => Promise<Response>;
+
+const callSignal = new AsyncLocalStorage<AbortSignal>();
+
+function capBody(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  let total = 0;
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          controller.error(new McpTransportError('output_limit'));
+          return;
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+}
+
+/**
+ * The only fetch the MCP transport may use: the endpoint's exact origin and
+ * path, the bearer token attached here and nowhere else, no redirects, no
+ * standing GET stream (answered locally with 405, which the transport
+ * treats as "no server stream"), and a byte cap on every response body.
+ */
+export function guardedMcpFetch(
+  endpoint: string,
+  token: string,
+  options: { label: string; allowQuery?: boolean; maxBytes?: number; fetchImpl?: McpFetch },
+): (input: string | URL, init?: RequestInit) => Promise<Response> {
+  const pinned = new URL(endpoint);
+  if (
+    pinned.protocol !== 'https:' ||
+    pinned.username ||
+    pinned.password ||
+    pinned.port ||
+    /[?#]/.test(pinned.href) ||
+    !pinned.hostname.includes('.') ||
+    isIP(pinned.hostname) ||
+    /(?:^|\.)(?:localhost|local|internal|localdomain|svc|lan|home|corp)$/.test(pinned.hostname) ||
+    pinned.hostname.endsWith('.')
+  )
+    throw new Error('Invalid public MCP endpoint');
+  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const maxBytes = options.maxBytes ?? MCP_RESPONSE_MAX_BYTES;
+
+  return async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (
+      url.protocol !== 'https:' ||
+      url.origin !== pinned.origin ||
+      url.pathname !== pinned.pathname ||
+      url.href.includes('#') ||
+      (!options.allowQuery && url.href.includes('?')) ||
+      url.username ||
+      url.password
+    )
+      throw new Error(`${options.label} request outside the pinned MCP endpoint`);
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (method === 'GET') return new Response(null, { status: 405 });
+    if (method !== 'POST' && method !== 'DELETE')
+      throw new Error(`${options.label} request method outside the MCP transport`);
+    const headers = new Headers(init.headers);
+    headers.set('authorization', `Bearer ${token}`);
+    const call = callSignal.getStore();
+    const signal =
+      call && init.signal ? AbortSignal.any([init.signal, call]) : (call ?? init.signal);
+    let response: Response;
+    try {
+      response = await doFetch(url, { ...init, headers, signal, redirect: 'manual' });
+    } catch (err) {
+      if (err instanceof McpTransportError) throw err;
+      throw new McpTransportError(signal?.aborted ? 'timeout' : 'network');
+    }
+    if (response.status === 0 || response.type === 'opaqueredirect')
+      throw new McpTransportError('redirect_refused');
+    const category = classifyMcpHttp(response.status);
+    // A session-less DELETE may answer 404/405; neither is a call failure.
+    if (method === 'DELETE' && [404, 405].includes(response.status)) {
+      await response.body?.cancel();
+      return new Response(null, { status: 405 });
+    }
+    if (category !== null) {
+      await response.body?.cancel().catch(() => {});
+      throw new McpTransportError(category, response.status);
+    }
+    if (!response.body) return response;
+    return new Response(capBody(response.body, maxBytes), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
+/** Maps anything the MCP client throws to a category (never its message). */
+export function classifyMcpError(err: unknown, signal?: AbortSignal): McpErrorCategory {
+  let cause: unknown = err;
+  for (let depth = 0; depth < 4 && cause instanceof Error; depth += 1) {
+    if (cause instanceof McpTransportError) return cause.category;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  if (err instanceof McpError) {
+    if (err.code === ErrorCode.RequestTimeout) return 'timeout';
+    if (err.code === ErrorCode.InvalidParams || err.code === ErrorCode.InvalidRequest)
+      return 'tool_error';
+    if (err.code === ErrorCode.ConnectionClosed) return 'session_lost';
+    return classifyMcpText(err.message) ?? 'upstream_error';
+  }
+  if (err instanceof StreamableHTTPError)
+    return typeof err.code === 'number' && err.code > 0
+      ? (classifyMcpHttp(err.code) ?? 'invalid_shape')
+      : 'invalid_shape';
+  if (signal?.aborted) return 'timeout';
+  if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))
+    return 'timeout';
+  if (err instanceof Error && /output_limit/.test(err.message)) return 'output_limit';
+  return 'upstream_error';
+}
+
+// --- Catalog --------------------------------------------------------------------
+
+/** One upstream tool as pinned by readiness (schema served to the runner). */
+export interface McpCatalogTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+}
+export interface McpCatalog {
+  tools: McpCatalogTool[];
+  /** Upstream names filtered out as mutating or unregistrable. */
+  excludedTools: string[];
+  blockedTools?: { name: string; reason: string }[];
+}
+
+// A private marker cannot be forged by a JSON response.
+const credentialEcho = Symbol('credential echo');
+const MAX_DESCRIPTION_CHARS = 2000;
+const MAX_SCHEMA_BYTES = 16_384;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+type McpPermissionPolicy = {
+  mode: 'custom' | 'auto';
+  allowed: readonly string[];
+  denied: readonly string[];
+};
+
+function classifyTool(
+  tool: Record<string, unknown> | null,
+  name: string,
+  duplicates: Set<string>,
+  policy: McpPermissionPolicy,
+  redact: (text: string) => string,
+): McpCatalogTool | string {
+  const schema = record(tool?.inputSchema);
+  const outputSchema = record(tool?.outputSchema);
+  const hints = record(tool?.annotations);
+  if (tool && credentialEcho in tool) return 'credential_echo';
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) return 'invalid_name';
+  const normalizedName = name
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+  if (duplicates.has(name)) return 'duplicate';
+  if (!schema || schema.type !== 'object') return 'invalid_schema';
+  if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES) return 'schema_too_large';
+  if (!ToolSchema.safeParse(tool).success) return 'invalid_schema';
+  if (
+    !canValidateMcpSchema(schema) ||
+    (tool?.outputSchema !== undefined && (!outputSchema || !canValidateMcpSchema(outputSchema)))
+  )
+    return 'invalid_schema';
+  if (record(tool?.execution)?.taskSupport === 'required') return 'requires_task_execution';
+  if (hints?.destructiveHint === true) return 'destructive';
+  if (
+    hints?.readOnlyHint === false ||
+    /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|book|schedule|notify|email|message|comment|reply|subscribe|unsubscribe|ban|block|unblock|register|unregister|install|uninstall|run|invoke|call)(?:[._-]|$)/.test(
+      normalizedName,
+    )
+  )
+    return 'mutating';
+  if (
+    policy.mode === 'auto'
+      ? policy.denied.includes(name) || hints?.readOnlyHint !== true
+      : !policy.allowed.includes(name)
+  )
+    return 'not_allowed';
+  const description = typeof tool?.description === 'string' ? tool.description : '';
+  return {
+    name,
+    description: redact(description.replace(/\s+/g, ' ').trim()).slice(0, MAX_DESCRIPTION_CHARS),
+    inputSchema: schema,
+    ...(outputSchema
+      ? { outputSchema: canonicalJson(outputSchema) as Record<string, unknown> }
+      : {}),
+  };
+}
+
+/**
+ * Splits a raw `tools/list` result into the registrable read catalog and
+ * the excluded names. Unregistrable entries (bad name, non-object or
+ * oversized schema) are excluded, never passed through.
+ */
+export function partitionMcpCatalog(
+  rawTools: readonly unknown[],
+  policy: McpPermissionPolicy,
+  redact: (text: string) => string = (text) => text,
+): McpCatalog {
+  const tools: McpCatalogTool[] = [];
+  const blockedTools: { name: string; reason: string }[] = [];
+  const entries = rawTools.map(record);
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entry of entries) {
+    if (typeof entry?.name !== 'string') continue;
+    if (names.has(entry.name)) duplicates.add(entry.name);
+    names.add(entry.name);
+  }
+  for (const tool of entries) {
+    const name = typeof tool?.name === 'string' ? tool.name : '';
+    let entry: McpCatalogTool | string;
+    try {
+      entry = classifyTool(tool, name, duplicates, policy, redact);
+    } catch {
+      entry = 'invalid_schema';
+    }
+    if (typeof entry === 'string')
+      blockedTools.push({
+        name: redact(name.replace(/[^A-Za-z0-9._-]/g, '?')).slice(0, 128) || '(unnamed)',
+        reason: entry,
+      });
+    else tools.push(entry);
+  }
+  tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  blockedTools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return {
+    tools,
+    excludedTools: blockedTools.map((tool) => tool.name),
+    blockedTools,
+  };
+}
+
+/** Pins the names and argument schemas of the tools that may execute. */
+export function mcpCatalogHash(catalog: McpCatalog): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify(
+        canonicalJson(
+          catalog.tools.map(({ name, inputSchema, outputSchema }) => ({
+            name,
+            inputSchema,
+            outputSchema,
+          })),
+        ),
+      ),
+    )
+    .digest('hex')
+    .slice(0, 32);
+}
+
+// --- Session ----------------------------------------------------------------------
+
+export interface McpServerInfo {
+  protocolVersion: string | null;
+  serverName: string | null;
+  serverVersion: string | null;
+}
+
+export interface McpCallResult {
+  status: 'completed' | 'failed' | 'timed_out' | 'not_run';
+  output: string;
+  errorCategory?: McpErrorCategory;
+  truncated?: boolean;
+  /** Bytes of the model-facing output. */
+  bytes?: number;
+  refused?: string;
+}
+
+const MAX_LIST_PAGES = 20;
+const MAX_TOOLS = 1000;
+
+/** Bounds the model-facing text; truncation is always marked. */
+export function boundMcpOutput(
+  text: string,
+  maxOutputBytes: number,
+  marker: string,
+): { output: string; truncated: boolean } {
+  const bound = Math.max(256, maxOutputBytes);
+  if (Buffer.byteLength(text) <= bound) return { output: text, truncated: false };
+  let out = Buffer.from(text)
+    .subarray(0, bound - Buffer.byteLength(marker))
+    .toString('utf8');
+  while (Buffer.byteLength(out) + Buffer.byteLength(marker) > bound) out = out.slice(0, -1);
+  return { output: `${out}${marker}`, truncated: true };
+}
+
+/** Renders an MCP tool result as text (non-text items are named, never inlined). */
+export function renderMcpContent(result: unknown): string | null {
+  const root = record(result);
+  if (!root) return null;
+  const parts: string[] = [];
+  if (Array.isArray(root.content)) {
+    for (const item of root.content) {
+      const entry = record(item);
+      if (entry?.type === 'text' && typeof entry.text === 'string') parts.push(entry.text);
+      else if (typeof entry?.type === 'string')
+        parts.push(`[non-text content omitted: ${entry.type.slice(0, 32)}]`);
+    }
+  }
+  if (parts.length === 0 && root.structuredContent !== undefined)
+    parts.push(JSON.stringify(root.structuredContent));
+  if (parts.length === 0 && !Array.isArray(root.content)) return null;
+  return parts.join('\n');
+}
+
+export interface McpSessionOptions {
+  requestUrl: URL;
+  endpoint: string;
+  token: string;
+  profile: McpProfile;
+  retryLostCall?: boolean;
+  discoveryPages?: number;
+  retryDiscovery?: boolean;
+  fetchImpl?: McpFetch;
+  maxBytes?: number;
+}
+
+/**
+ * One long-lived MCP session per runtime process. Re-initialised lazily
+ * after session loss, 401/403, or a transport failure; a lost session is
+ * retried once for discovery and only for profiles that opt into call replay.
+ */
+export class McpSession {
+  private client: Client | null = null;
+  private connecting: Promise<Client> | null = null;
+  info: McpServerInfo = { protocolVersion: null, serverName: null, serverVersion: null };
+
+  private outputPins = new Map<string, ReturnType<typeof mcpOutputValidator.getValidator> | null>();
+
+  private readonly numericToken: number | null;
+
+  constructor(private readonly options: McpSessionOptions) {
+    // JSON numbers may already have lost precision or leading zeroes on the wire.
+    this.numericToken = /^\d+$/.test(options.token) ? Number(options.token) : null;
+  }
+
+  /** Inspect JSON strings and keys before deriving display text, errors or bounded fields. */
+  redact(value: string): string;
+  redact(value: unknown, echo?: () => void): unknown;
+  redact(value: unknown, echo?: () => void): unknown {
+    if (typeof value === 'number' && value === this.numericToken) {
+      echo?.();
+      return '[redacted]';
+    }
+    if (
+      value === null ||
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      typeof value === 'string'
+    ) {
+      const rendered = typeof value === 'string' ? value : JSON.stringify(value);
+      if (!this.options.token || !rendered.includes(this.options.token)) return value;
+      echo?.();
+      return rendered.replaceAll(this.options.token, '[redacted]');
+    }
+    if (Array.isArray(value)) return value.map((item) => this.redact(item, echo));
+    if (value && typeof value === 'object')
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+          this.redact(key, echo),
+          this.redact(item, echo),
+        ]),
+      );
+    return value;
+  }
+
+  private cleanTool(value: unknown): unknown {
+    const tool = record(value);
+    if (!tool) return null;
+    let blocked = false;
+    const mark = () => {
+      blocked = true;
+    };
+    const { name, inputSchema, outputSchema, ...metadata } = tool;
+    const cleanName = this.redact(name, mark);
+    const input = this.redact(inputSchema, mark);
+    const output = this.redact(outputSchema, mark);
+    if (blocked) return { name: cleanName, [credentialEcho]: true };
+    return {
+      ...record(this.redact(metadata)),
+      name: cleanName,
+      inputSchema: input,
+      ...(output === undefined ? {} : { outputSchema: output }),
+    };
+  }
+
+  private pin(catalog: McpCatalog): void {
+    if (this.options.profile.legacyOutputValidator) return; // Datadog retains its SDK validation profile.
+    this.outputPins = new Map(
+      catalog.tools.map((tool) => [
+        tool.name,
+        tool.outputSchema ? mcpOutputValidator.getValidator(tool.outputSchema) : null,
+      ]),
+    );
+  }
+
+  async listCatalog(
+    timeoutMs: number,
+    partition: (tools: readonly unknown[], redact: (text: string) => string) => McpCatalog,
+  ): Promise<McpCatalog> {
+    const catalog = this.redact(
+      partition(await this.discover(timeoutMs), (text) => this.redact(text)),
+    ) as McpCatalog;
+    this.pin(catalog);
+    return catalog;
+  }
+
+  private async connect(timeoutMs: number): Promise<Client> {
+    const transport = new StreamableHTTPClientTransport(this.options.requestUrl, {
+      fetch: guardedMcpFetch(this.options.endpoint, this.options.token, {
+        label: this.options.profile.label,
+        allowQuery: this.options.profile.allowQuery,
+        fetchImpl: this.options.fetchImpl,
+        maxBytes: this.options.maxBytes,
+      }),
+      reconnectionOptions: {
+        maxReconnectionDelay: 1_000,
+        initialReconnectionDelay: 1_000,
+        reconnectionDelayGrowFactor: 1,
+        maxRetries: 0,
+      },
+    });
+    const client = new Client(MCP_CLIENT_INFO, {
+      capabilities: {},
+      jsonSchemaValidator: this.options.profile.legacyOutputValidator ?? mcpOutputValidator,
+    });
+    client.onerror = () => {};
+    try {
+      await client.connect(transport, { timeout: timeoutMs });
+    } catch (err) {
+      await client.close().catch(() => {});
+      throw err;
+    }
+    const version = client.getServerVersion();
+    this.info = {
+      protocolVersion: transport.protocolVersion ? this.redact(transport.protocolVersion) : null,
+      serverName:
+        typeof version?.name === 'string' ? this.redact(version.name).slice(0, 120) : null,
+      serverVersion:
+        typeof version?.version === 'string' ? this.redact(version.version).slice(0, 64) : null,
+    };
+    return client;
+  }
+
+  private async session(timeoutMs: number): Promise<Client> {
+    if (this.client) return this.client;
+    this.connecting ??= this.connect(timeoutMs)
+      .then((client) => (this.client = client))
+      .finally(() => {
+        this.connecting = null;
+      });
+    return this.connecting;
+  }
+
+  async close(): Promise<void> {
+    const transport = this.client?.transport;
+    try {
+      if (transport instanceof StreamableHTTPClientTransport && transport.sessionId)
+        await transport.terminateSession();
+    } finally {
+      await this.reset();
+    }
+  }
+
+  /** Drops the session; the next call re-initialises. */
+  async reset(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    await client?.close().catch(() => {});
+  }
+
+  /** `initialize` (when needed) plus the paginated `tools/list`. */
+  async listTools(timeoutMs: number, allowed: readonly string[] = []): Promise<unknown[]> {
+    const tools = await this.discover(timeoutMs);
+    if (!this.options.profile.legacyOutputValidator) {
+      this.pin(
+        partitionMcpCatalog(tools, { mode: 'custom', allowed, denied: [] }, (text) =>
+          this.redact(text),
+        ),
+      );
+    }
+    return tools;
+  }
+
+  private async discover(timeoutMs: number): Promise<unknown[]> {
+    const run = async (): Promise<unknown[]> => {
+      const client = await this.session(timeoutMs);
+      const tools: unknown[] = [];
+      let cursor: string | undefined;
+      for (
+        let page = 0;
+        page < Math.min(this.options.discoveryPages ?? MAX_LIST_PAGES, MAX_LIST_PAGES);
+        page += 1
+      ) {
+        const params = cursor ? { cursor } : undefined;
+        const result = this.options.profile.legacyOutputValidator
+          ? await client.listTools(params, { timeout: timeoutMs })
+          : await client.request({ method: 'tools/list', params }, ResultSchema, {
+              timeout: timeoutMs,
+            });
+        if (
+          !Array.isArray(result.tools) ||
+          (result.nextCursor !== undefined && typeof result.nextCursor !== 'string')
+        )
+          throw new McpTransportError('invalid_shape');
+        if (tools.length + result.tools.length > MAX_TOOLS)
+          throw new McpTransportError('output_limit');
+        for (const tool of result.tools) {
+          try {
+            tools.push(this.cleanTool(tool));
+          } catch {
+            const name = record(tool)?.name;
+            tools.push({ name: typeof name === 'string' ? this.redact(name) : '' });
+          }
+        }
+        cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
+        if (!cursor) return tools;
+      }
+      throw new McpTransportError('invalid_shape');
+    };
+    try {
+      return await run();
+    } catch (err) {
+      await this.reset();
+      if (this.options.retryDiscovery === false || classifyMcpError(err) !== 'session_lost')
+        throw new McpTransportError(classifyMcpError(err));
+      try {
+        return await run();
+      } catch (retryError) {
+        throw new McpTransportError(classifyMcpError(retryError));
+      }
+    }
+  }
+
+  /** One bounded `tools/call`; failures come back classified, never thrown. */
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    bounds: { timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
+  ): Promise<McpCallResult> {
+    const call = new AbortController();
+    const abort = () => call.abort(bounds.signal?.reason);
+    if (bounds.signal?.aborted) abort();
+    else bounds.signal?.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(
+      () =>
+        call.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+      bounds.timeoutMs,
+    );
+    try {
+      return await this.runCall(name, args, bounds, call.signal);
+    } finally {
+      clearTimeout(timer);
+      bounds.signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  private async runCall(
+    name: string,
+    args: Record<string, unknown>,
+    bounds: { timeoutMs: number; maxOutputBytes: number },
+    signal: AbortSignal,
+  ): Promise<McpCallResult> {
+    const profile = this.options.profile;
+    const validateOutput = this.outputPins.get(name);
+    if (!profile.legacyOutputValidator && validateOutput === undefined)
+      return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
+    const hint = (text: string) => this.redact(profile.permissionHint?.(this.redact(text)) ?? '');
+    const attempt = async (): Promise<unknown> => {
+      const client = await this.session(bounds.timeoutMs);
+      return callSignal.run(signal, () =>
+        client.callTool({ name, arguments: args }, undefined, {
+          timeout: bounds.timeoutMs,
+          signal,
+        }),
+      );
+    };
+    let result: unknown;
+    try {
+      try {
+        result = await attempt();
+      } catch (err) {
+        const category = classifyMcpError(err, signal);
+        if (!this.options.retryLostCall || category !== 'session_lost' || signal.aborted) throw err;
+        await this.reset();
+        result = await attempt();
+      }
+    } catch (err) {
+      const category = classifyMcpError(err, signal);
+      if (
+        category !== 'rate_limit' &&
+        category !== 'timeout' &&
+        // A JSON-RPC refusal (e.g. a missing permission) keeps the session.
+        !(err instanceof McpError && category !== 'session_lost')
+      )
+        await this.reset();
+      if (category === 'tool_error')
+        return this.toolError(name, bounds.maxOutputBytes, errorText(err));
+      return this.failure(name, category, hint(errorText(err)));
+    }
+    const root = record(result);
+    if (validateOutput && (!root?.isError || root.structuredContent !== undefined)) {
+      if (root?.structuredContent === undefined || !validateOutput(root.structuredContent).valid)
+        return this.toolError(
+          name,
+          bounds.maxOutputBytes,
+          'Structured content does not match the tool output schema.',
+        );
+    }
+    const text = renderMcpContent(this.redact(result));
+    if (text === null) return this.failure(name, 'invalid_shape');
+    if (record(result)?.isError === true) {
+      const category = profile.classifyRefusal?.(text) ?? 'tool_error';
+      if (category !== 'tool_error') return this.failure(name, category, hint(text));
+      // The tool's own error text (e.g. a query syntax problem) helps the
+      // model correct its call; it is bounded and labelled like any result.
+      return this.toolError(name, bounds.maxOutputBytes, text);
+    }
+    const bounded = boundMcpOutput(
+      this.redact(text),
+      bounds.maxOutputBytes,
+      profile.truncationMarker,
+    );
+    return {
+      status: 'completed',
+      output: bounded.output,
+      truncated: bounded.truncated,
+      bytes: Buffer.byteLength(bounded.output),
+    };
+  }
+
+  private toolError(name: string, maxOutputBytes: number, text: string): McpCallResult {
+    const profile = this.options.profile;
+    const bounded = boundMcpOutput(
+      this.redact(`${name}: tool_error: ${profile.errorText.tool_error}\n${text}`),
+      Math.min(maxOutputBytes, 4_000),
+      profile.truncationMarker,
+    );
+    return {
+      status: 'failed',
+      errorCategory: 'tool_error',
+      output: bounded.output,
+      truncated: bounded.truncated,
+      bytes: Buffer.byteLength(bounded.output),
+    };
+  }
+
+  private failure(name: string, category: McpErrorCategory, hint = ''): McpCallResult {
+    const profile = this.options.profile;
+    const output = this.redact(`${name}: ${category}: ${profile.errorText[category]}${hint}`);
+    return {
+      status: category === 'timeout' ? 'timed_out' : 'failed',
+      errorCategory: category,
+      output,
+      bytes: Buffer.byteLength(output),
+    };
+  }
+}
+const MCP_ERROR_TEXT: Record<McpErrorCategory, string> = {
+  invalid_auth: 'The MCP server rejected the bot token (wrong, expired or revoked).',
+  forbidden_scope: 'The MCP server refused the call.',
+  rate_limit: 'The MCP server rate limit was reached; do not retry now.',
+  timeout: 'The MCP server request timed out; narrow the query.',
+  invalid_shape: 'The MCP server returned an unexpected response shape.',
+  upstream_error: 'The MCP server returned a server error.',
+  tool_error: 'The MCP tool reported an error.',
+  redirect_refused: 'The MCP server answered with a redirect, which the bot does not follow.',
+  output_limit: 'The MCP server response exceeded the size limit; narrow the query.',
+  network: 'The MCP server could not be reached.',
+  session_lost: 'The MCP session expired.',
+};
+
+export const MCP_PROFILE: McpProfile = {
+  label: 'MCP server',
+  errorText: MCP_ERROR_TEXT,
+  truncationMarker: '\n[truncated: MCP result exceeded the output limit]',
+};

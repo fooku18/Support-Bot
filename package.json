@@ -13,6 +13,7 @@
     "test:stack:down": "node scripts/test-stack.mjs down",
     "env:parity": "node scripts/env-parity.mjs",
     "slack:manifest": "node scripts/slack-manifest.mjs",
+    "mcp:probe": "esbuild scripts/mcp-probe.mjs --bundle --platform=node --format=esm --external:@modelcontextprotocol/sdk/* --outfile=.run/mcp-probe.mjs && node .run/mcp-probe.mjs",
     "test:packages": "npm run test --workspaces --if-present",
     "generate:protocol": "node scripts/generate-protocol-clients.mjs",
     "lint": "eslint .",
