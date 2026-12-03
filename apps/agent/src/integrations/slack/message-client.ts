@@ -8,6 +8,7 @@ import {
   SLACK_MESSAGE_REFUSALS,
   SLACK_READ_MESSAGES,
   SLACK_READ_TS,
+  slackPermalinkId,
   type SlackChannelThreads,
   type SlackChannelThreadsInput,
   type SlackMessageLink,
@@ -15,6 +16,7 @@ import {
   type SlackMessageRefusal,
   type SlackThreadContext,
 } from '../../contracts/slack-messages.js';
+import { SLACK_SEARCH_TOOL } from './slack-api-adapter.js';
 
 export const SLACK_READ_MESSAGE_TOOL = 'slack_read_message';
 export const SLACK_CHANNEL_THREADS_TOOL = 'slack_channel_threads';
@@ -174,12 +176,25 @@ export interface SlackReadOutput {
   data?: unknown;
 }
 
+const SEARCH_WINDOW_MS = 12 * 3_600_000;
+const SEARCHABLE: ReadonlySet<SlackMessageRefusal> = new Set([
+  'bot_not_member',
+  'requester_not_member',
+]);
+
+function searchHint(link: SlackMessageLink): string {
+  const ms = Math.floor(Number(link.messageTs) * 1000);
+  const day = (offset: number) => new Date(ms + offset).toISOString().slice(0, 10);
+  return `The linked channel is a public channel of this workspace that this read may not open, but search, with the asking user's permissions, can. Find the message with ${SLACK_SEARCH_TOOL}, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding distinctive words from the conversation when a page has no match. The linked message is the result whose permalink contains \`${slackPermalinkId(link.messageTs)}\`, or, without a permalink, the one in channel ${link.channelId} dated ${new Date(ms).toISOString()}; never present another message as it. Search returns text without images or the whole thread: say so when it matters. If it is not found, the bot and the user need to be members of that channel, or the user can paste the message.`;
+}
+
 /** One model-requested read. Failures are fixed sentences, never upstream text. */
 export async function readSlackMessage(
   client: NativeMessageClient,
   identity: SlackReadIdentity,
   args: { permalink?: unknown },
   signal: AbortSignal,
+  options: { search?: boolean } = {},
 ): Promise<SlackReadOutput> {
   const link = parseSlackMessageLink(args.permalink);
   if (!link)
@@ -195,8 +210,13 @@ export async function readSlackMessage(
     signal.throwIfAborted();
     return { ok: false, output: 'Slack could not be read right now; do not retry in this turn.' };
   }
-  if ('refused' in read)
-    return { ok: false, output: `${read.refused}: ${SLACK_READ_REFUSAL_TEXT[read.refused]}` };
+  if ('refused' in read) {
+    const text =
+      options.search && SEARCHABLE.has(read.refused)
+        ? searchHint(link)
+        : SLACK_READ_REFUSAL_TEXT[read.refused];
+    return { ok: false, output: `${read.refused}: ${text}` };
+  }
   return { ok: true, output: JSON.stringify(read), data: read };
 }
 

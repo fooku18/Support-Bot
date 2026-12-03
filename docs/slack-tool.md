@@ -32,7 +32,13 @@ and after the read:
 
 An unknown status counts as a refusal. The model gets the reason and tells the
 user what to change. For a private channel elsewhere it learns only that the
-channel cannot be read. One read returns at most 50 messages and about 24 kB;
+channel cannot be read. When only a membership is missing, the bot's or the
+asking user's, the channel is a public one of this workspace: if
+[message search](#message-search) is offered in that run, the refusal names
+a search for the linked channel and day instead, with the message's
+permalink id, channel and time to match, and the model reports the text from
+the search result, without its images or full thread. Search runs with the
+asking user's permissions, so it shows nothing that user could not open. One read returns at most 50 messages and about 24 kB;
 the linked message always comes first in that budget.
 
 ## Channel threads
