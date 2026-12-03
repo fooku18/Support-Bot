@@ -571,8 +571,20 @@ poller reads, no fix runs, and runs behave as in B3.
   key, requester, fix run, push time) is written; the confirmation turns it
   into the watch. After a restart, a pending record becomes the watch only
   when its receipt is confirmed for the commit the journal completed
-  (C-R1-04, C-R2-05). The end is saved in the file before its report
-  (C-R2-06). Checkout names up to 224 characters (C-R2-04).
+  (C-R1-04, C-R2-05). The pending record is written inside the
+  publication gate; if it can't be, the publication is refused before any
+  GitLab write. Only a sure failure removes it; an uncertain outcome (also
+  a confirmation whose database answer was lost, which the gate now marks
+  uncertain) keeps it for the recovery (C-R3-01). The end is saved in the
+  file before its report (C-R2-06); its key names the watch by its start
+  and commit, so a later watch of the same commit reports its own end
+  (C-R3-02). Checkout names up to 224 characters (C-R2-04).
+  A watch or pending record protects the workspace for 24 hours from its
+  last write: retention keeps the workspace without closing its sandbox,
+  and the Kubernetes provider's park TTL and parked limit skip it, checked
+  again under the workspace's lock (C-R3-03, C-R3-04). An older one has
+  expired, also one a rollback to `CI_FIX_MAX_ATTEMPTS=0` left behind
+  (C-R3-05).
   A pass changes or removes the file only while no run of the workspace
   is active and the file still holds the generation (commit, publication
   time, attempts, fix) the pass read (review C-R1-01).
@@ -1491,6 +1503,14 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   (C-R2-04), the pending record promoted only against a confirmed receipt,
   which replaces the journal reconciliation and closes C-R1-04 (C-R2-05),
   the end saved before its report and one report per thread (C-R2-06).
+  Round 3 (`427da81`): four major and one minor finding. Fixed in the next
+  commit: the pending record kept for an uncertain outcome, a lost
+  confirmation answer marked uncertain, and a pending record that can't be
+  written refusing the publication (C-R3-01); the report key per watch
+  (C-R3-02); watched sandboxes skipped by the park TTL and the parked limit
+  (C-R3-03); retention protecting a pending record (C-R3-04); watch and
+  pending records expiring after 24 hours for retention and the provider
+  (C-R3-05).
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.

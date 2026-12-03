@@ -180,6 +180,54 @@ describe('with a sandbox provider (sandbox mode)', () => {
     expect(lines).toEqual([`workspace kept id=${id(1).slice(0, 16)} reason=watch`]);
   });
 
+  const retain = (closes: string[]) =>
+    sweepWorkspaces({
+      storageDir: store,
+      ttlDays: 7,
+      active: () => false,
+      log,
+      now: NOW,
+      closeSandbox: async (workspaceId) => {
+        closes.push(workspaceId);
+        sandbox(path.join(store, 'workspaces', workspaceId), { state: 'closed' });
+        return true;
+      },
+    });
+
+  it('keeps a workspace whose publication completed but whose watch is only pending (C-R3-04)', async () => {
+    // A run that stopped after its confirmed push: the poller's recovery
+    // turns the pending record into the watch, so its sandbox must stay.
+    const dir = workspace(1, 30, (root) => {
+      sandbox(root, { state: 'suspended' });
+      json(path.join(root, 'publication', 'group__app.json'), { state: 'completed' });
+      json(path.join(root, 'watch', 'group__app.pending'), { version: 1 });
+    });
+    const closes: string[] = [];
+    expect(await retain(closes)).toEqual([]);
+    expect(closes).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(lines).toEqual([`workspace kept id=${id(1).slice(0, 16)} reason=watch`]);
+  });
+
+  it.each(['group__app.json', 'group__app.pending'])(
+    'a %s record older than a watch lives no longer keeps the workspace (C-R3-05)',
+    async (name) => {
+      // Say, a watch left behind when CI_FIX_MAX_ATTEMPTS went back to 0:
+      // no poller removes it, so retention stops honouring it after 24 h.
+      const dir = workspace(1, 30, (root) => {
+        sandbox(root, { state: 'suspended' });
+        const file = path.join(root, 'watch', name);
+        json(file, {});
+        const stale = new Date(NOW - DAY - 1000);
+        fs.utimesSync(file, stale, stale);
+      });
+      const closes: string[] = [];
+      expect(await retain(closes)).toEqual([id(1)]);
+      expect(closes).toEqual([id(1)]);
+      expect(fs.existsSync(dir)).toBe(false);
+    },
+  );
+
   it('keeps the workspace while the close is busy or unfinished', async () => {
     for (const outcome of ['busy', 'unfinished'] as const) {
       const dir = workspace(1, 30, (root) => sandbox(root, { state: 'suspended' }));

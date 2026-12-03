@@ -503,6 +503,50 @@ describe('the publish tool', () => {
     ]);
   });
 
+  it('a pending watch that cannot be written refuses before any GitLab write; an uncertain outcome keeps the pending record (C-R3-01)', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const calls: string[] = [];
+    let failBegin = true;
+    const watch = {
+      begin: vi.fn((slug: string) => {
+        calls.push(`begin ${slug}`);
+        if (failBegin) throw new Error('ENOSPC: no space left on device');
+      }),
+      confirmed: vi.fn((slug: string) => {
+        calls.push(`confirmed ${slug}`);
+        return 'The agent now watches.';
+      }),
+      abandon: vi.fn((slug: string) => calls.push(`abandon ${slug}`)),
+    };
+    await t.nextRun({ watch });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /the pipeline watch could not record this publication.*nothing was published/,
+    );
+    expect(t.gl.writes()).toEqual([]);
+    expect(t.head()).toBeNull();
+    expect(t.gate.receipts).toEqual([]);
+    expect(calls).toEqual([`begin ${SLUG}`]);
+
+    // GitLab's answer to the MR creation is lost: the outcome is uncertain, so
+    // the pending record stays for the poller's recovery to judge by the receipt.
+    failBegin = false;
+    calls.length = 0;
+    t.gl.answers.set('create_merge_request', (validated) =>
+      normalizeGitlabOutput({
+        operation: validated.kind,
+        project: operationScopeLabel(validated),
+        status: 'timed_out',
+        httpStatus: null,
+        output: '',
+      }),
+    );
+    await t.nextRun({ watch });
+    await expect(t.call('publish', publish)).rejects.toThrow(/Publication outcome unconfirmed/);
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+    expect(calls).toEqual([`begin ${SLUG}`]);
+  });
+
   it('after a sandbox loss: publishes the same tree from the mirror without an acquire, reusing the pushed commit, and never duplicates the MR', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

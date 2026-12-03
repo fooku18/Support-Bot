@@ -271,13 +271,16 @@ only) or **closed** (neither):
   `SANDBOX_IDLE_TTL_SECONDS` without a step, when a user cancels, or while
   a [watched](#the-pipeline-watch) task merge request's pipeline runs. At
   `SANDBOX_MAX_PARKED` it first closes the least recently used parked
-  sandbox; when every parked one is busy it waits up to
+  sandbox that no pipeline watch holds; when every parked one is busy or
+  watched it waits up to
   `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
   sweep can suspend it.
 - **Close** deletes the pod, then the claim, and waits until both are gone:
   when the task is complete (with `CODING_PUBLISH=on`, see "Task
   completion" below), after `SANDBOX_PARK_TTL_DAYS`, by the parked limit, or
-  before workspace retention deletes the workspace.
+  before workspace retention deletes the workspace. The park TTL and the
+  parked limit skip a sandbox whose workspace a live pipeline watch holds,
+  checked again under the workspace's lock.
 
 The `static` provider (one fixed daemon for the Compose test instance and
 T3) has no pod or claim, and every thread shares its one sandbox:
@@ -659,19 +662,26 @@ watches each task merge request's pipeline after the agent publishes to it
 and lets the agent fix a failed one. The publish tool's result then says so,
 and the answer tells the thread.
 
-**The record.** Before its push, a publication writes a pending record
+**The record.** Before its push, inside the publication gate, a
+publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
-time). Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
-(one per checkout, fsynced); a failed or unconfirmed publication removes
-it. A pending record a restart left becomes the watch on the next pass
-only if its receipt was confirmed for the commit the publication journal
-completed; otherwise it goes. The watch holds the task
+time); if it can't, the publication is refused before anything reaches
+GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
+(one per checkout, fsynced); a publication that failed for sure removes
+it. An uncertain outcome (also a confirmation whose database answer was
+lost) keeps it. A pending record left behind becomes the watch on the next
+pass only if its receipt was confirmed for the commit the publication
+journal completed; otherwise it goes. The watch holds the task
 merge request, the published commit and the earlier ones of this watch, the
 GitLab assignment of the publication, the thread with the requester of the
 run that published, and the fix runs so far. A person's publication (any
 run but a fix run) starts the watch again with no fix runs used. The file
-survives a restart. While it exists, workspace retention keeps the
-workspace and the task-completion sweep keeps the sandbox. A pass changes
+survives a restart. While a watch or pending record younger than 24 hours
+exists, workspace retention keeps the workspace without closing its
+sandbox, the task-completion sweep keeps the sandbox, and the park TTL and
+parked limit don't close it. An older one has expired (also one left after
+`CI_FIX_MAX_ATTEMPTS` went back to 0, when no pass removes it) and keeps
+nothing. A pass changes
 or removes the record only while no run of the workspace is active and the
 file still holds the generation the pass read, so a publication during the
 pass's reads stays.
@@ -729,8 +739,9 @@ run.
 
 **The end.** The thread gets one report (for example `CI passed: pipeline
 … of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
-once per watch and reason as an action of the thread's current request
-(never twice in a thread); the end is saved in the record before the
+once per watch (its start and commit) and reason as an action of the
+thread's current request (never twice in a thread; a later watch of the
+same commit reports its own end); the end is saved in the record before the
 report, so a restart sends that report, not a new one. Then the record
 goes, and the task-completion check runs for the workspace.
 

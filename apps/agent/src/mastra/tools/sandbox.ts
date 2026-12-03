@@ -875,15 +875,24 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           context.log.warn(
             `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
           );
-        try {
-          // Before the push: a restart after it finds who published and since when.
-          ciWatch?.begin(record.slug, record.project, Date.now());
-        } catch (error) {
-          watchFailed(error);
-        }
+        // Set once this call wrote its pending record (inside the gate, after
+        // its checks, so a refused call never touches an earlier one).
+        let began = false;
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
+            if (ciWatch) {
+              try {
+                // Before the push: a restart after it finds who published and since when.
+                ciWatch.begin(record.slug, record.project, Date.now());
+                began = true;
+              } catch (error) {
+                watchFailed(error);
+                throw new SandboxRefusal(
+                  'Refused: the pipeline watch could not record this publication, so its pipeline would go unwatched; nothing was published. Try again later.',
+                );
+              }
+            }
             // This run's hot sandbox: its last changes reach the mirror first.
             const hot = session as SandboxSession | null;
             if (hot?.started) {
@@ -921,8 +930,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           });
         } catch (error) {
+          // Nothing changed for sure: no watch. An uncertain outcome keeps the
+          // pending record; the poller starts the watch only if the receipt
+          // turns out confirmed for the journal's commit.
           try {
-            ciWatch?.abandon(record.slug);
+            if (began && !isUncertainPublication(error)) ciWatch?.abandon(record.slug);
           } catch (cleanup) {
             watchFailed(cleanup);
           }

@@ -384,8 +384,13 @@ export class CiWatchPoller {
     if (hooks.busy(workspaceId)) return false;
     const final: CiWatch = {
       ...watch,
-      // One report per end: the key holds the commit, so a later watch's end is its own.
-      ended: { key: `${watch.slug}:${short(watch.sha)}:${end.key}`, text: end.text },
+      // One report per end: the key names the watch (its start, kept across
+      // its fix runs) and the commit, so a later watch's end is its own,
+      // also of the same commit.
+      ended: {
+        key: `${watch.slug}:${watch.startedAtMs}:${short(watch.sha)}:${end.key}`,
+        text: end.text,
+      },
     };
     if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return false;
     this.options.log.info(

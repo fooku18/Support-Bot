@@ -79,7 +79,9 @@ let receipts: Map<string, { outcome: string; commit: string | null }>;
 let currentAtAdmission: boolean[];
 /** The jobs read answers with rows left out (the normalizer's bound). */
 let jobsTruncated: boolean;
+/** Reports with the watch's start taken out of the key (`rawKeys` keeps it). */
 let reports: Array<{ key: string; text: string }>;
+let rawKeys: string[];
 let suspends: number;
 let ended: number;
 let busy: boolean;
@@ -101,6 +103,7 @@ beforeEach(() => {
   currentAtAdmission = [];
   jobsTruncated = false;
   reports = [];
+  rawKeys = [];
   suspends = 0;
   ended = 0;
   busy = false;
@@ -227,9 +230,13 @@ const hooks: CiWatchHooks = {
     admissions.push({ eventId: watch.fix!.eventId, prompt, attempts: watch.attempts });
     return admitAnswer;
   },
-  report: async (workspaceId, _watch, key, text) => {
+  report: async (workspaceId, watch, key, text) => {
     expect(workspaceId).toBe(WS);
-    reports.push({ key, text });
+    // The key names the watch by its start (C-R3-02).
+    const start = `${watch.slug}:${watch.startedAtMs}:`;
+    expect(key.startsWith(start)).toBe(true);
+    rawKeys.push(key);
+    reports.push({ key: `${watch.slug}:${key.slice(start.length)}`, text });
   },
   suspend: async (workspaceId) => {
     expect(workspaceId).toBe(WS);
@@ -974,9 +981,13 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     publish(p, A);
     pipeline(100, A, 'success');
     // The agent decided "passed" and stopped before the report went out.
+    const saved = watchNow()!;
     writeWatch(storageDir, WS, {
-      ...watchNow()!,
-      ended: { key: `${SLUG}:${A.slice(0, 12)}:passed`, text: 'CI passed. The CI watch ends.' },
+      ...saved,
+      ended: {
+        key: `${SLUG}:${saved.startedAtMs}:${A.slice(0, 12)}:passed`,
+        text: 'CI passed. The CI watch ends.',
+      },
     });
     mr.state = 'merged';
     await poller().pass(hooks);
@@ -986,6 +997,27 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(reads).toEqual([]);
     expect(watchNow()).toBeNull();
     expect(ended).toBe(1);
+  });
+
+  it('reports each of two successive watches of the same commit once (C-R3-02)', async () => {
+    // A watch of A passes; a later publication of the same commit (say, a
+    // follow-up that only re-published the head) starts a new watch, whose
+    // end is its own report, not a duplicate of the first.
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    now += 60_000;
+    publish(p, A, false, { runId: 'run-2' });
+    pipelines.length = 0;
+    pipeline(101, A, 'success');
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([
+      `${SLUG}:${A.slice(0, 12)}:passed`,
+      `${SLUG}:${A.slice(0, 12)}:passed`,
+    ]);
+    expect(new Set(rawKeys).size).toBe(2);
+    expect(ended).toBe(2);
   });
 
   it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {

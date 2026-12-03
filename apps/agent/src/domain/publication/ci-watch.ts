@@ -354,6 +354,38 @@ export function removePending(
   fs.rmSync(pendingFile(storageDir, workspaceId, slug), { force: true });
 }
 
+/**
+ * Whether the workspace directory holds a watch or pending record written
+ * within the last 24 hours: an older one has expired (a watch ends 24 hours
+ * after its last publication, which wrote it), also when the poller is off
+ * after a rollback to `CI_FIX_MAX_ATTEMPTS=0`. Any read error other than
+ * absence is `unreadable`. Workspace retention and the sweepers' closes keep
+ * a workspace in either case.
+ */
+export function liveWatch(workspaceDir: string, nowMs: number): 'live' | 'none' | 'unreadable' {
+  const dir = path.join(workspaceDir, 'watch');
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'unreadable';
+  }
+  let unreadable = false;
+  for (const name of names) {
+    if (!name.endsWith('.json') && !name.endsWith('.pending')) continue;
+    try {
+      if (fs.statSync(path.join(dir, name)).mtimeMs + WATCH_MAX_AGE_MS > nowMs) return 'live';
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true;
+    }
+  }
+  return unreadable ? 'unreadable' : 'none';
+}
+
+/** `liveWatch` as a yes or no: an unreadable record counts as watched. */
+export const hasLiveWatch = (workspaceDir: string, nowMs: number): boolean =>
+  liveWatch(workspaceDir, nowMs) !== 'none';
+
 /** The workspaces (IDs) that hold at least one watch or pending record. */
 export function watchedWorkspaces(storageDir: string): string[] {
   let ids: string[];
