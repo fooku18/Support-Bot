@@ -1,3 +1,4 @@
+import { saveMcpForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { ChannelCommands, type CommandSource } from './channel-commands.js';
@@ -68,6 +69,9 @@ import {
   ToolKindError,
   type ToolKind,
 } from './generated/tool-kinds.js';
+import { currentStatus, mcpDetailPage, mcpList, toolChanges } from './views/mcp.js';
+import { workspaceOptions } from './views/pages.js';
+import { readinessMessage } from './mcp-readiness.js';
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
@@ -218,6 +222,7 @@ export function createApp(deps: AppDeps): AdminApp {
       studioUrl: config.studioUrl,
       notice,
       workspaces: await store.listInstallations(),
+      mcpEnabled: await store.mcp.enabled(),
     };
   };
   const flash = (session: Session, kind: 'ok' | 'err', text: string): void => {
@@ -1100,6 +1105,21 @@ export function createApp(deps: AppDeps): AdminApp {
     const now = Date.now();
     const range = { from: utcDay(now - 6 * DAY_MS), to: utcDay(now) };
     return {
+      mcpAttention: (await store.mcp.enabled())
+        ? (await store.mcp.listDetails()).flatMap((detail) => {
+            const s = detail.server,
+              status = currentStatus(detail);
+            const reason = readinessMessage(status);
+            return [...(reason ? [reason] : []), ...toolChanges(detail)].map((message) => ({
+              icon: 'alert' as const,
+              tone: 'off' as const,
+              title: s.label,
+              detail: message,
+              href: `/workspaces/${s.teamId}/mcp-servers/${s.id}`,
+              action: 'Review',
+            }));
+          })
+        : [],
       costs: await buildCostsView(store, range, 'day', config.costRetentionDays, now),
       installations: await store.listInstallations(),
       channels: await store.listChannels(),
@@ -1249,6 +1269,50 @@ export function createApp(deps: AppDeps): AdminApp {
           throw err;
         }
       };
+      if (parts[2] === 'mcp-servers') {
+        const requireEnabled = async () => {
+          if (!(await store.mcp.enabled())) throw new HttpError(404, 'not found');
+        };
+        if (req.method === 'POST' && !session.admin)
+          throw new HttpError(401, 'sign in to manage MCP servers');
+        await requireEnabled();
+        const base = `/workspaces/${teamId}/mcp-servers`,
+          id = parts[3],
+          url = id ? `${base}/${id}` : base;
+        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers', true);
+        if (req.method === 'GET' && parts.length <= 4) {
+          const context = await pageContext(session);
+          htmlPage(
+            res,
+            id
+              ? mcpDetailPage(
+                  context,
+                  await store.mcp.detail(teamId, id),
+                  await store.listChannels(teamId),
+                  options,
+                )
+              : mcpList(context, installation, await store.mcp.listDetails(teamId), options),
+          );
+          return;
+        }
+        if (
+          req.method === 'POST' &&
+          (parts.length === 3 ||
+            (parts.length === 5 && ['permissions', 'connection', 'delete'].includes(parts[4]!)))
+        ) {
+          const action = parts[4];
+          try {
+            const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
+            back(action === 'delete' ? base : url, 'ok', message);
+          } catch (error) {
+            if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
+            if (error instanceof StoreError && error.status >= 500) throw error;
+            back(url, 'err', error.message);
+          }
+          return;
+        }
+        throw new HttpError(404, 'not found');
+      }
       if (parts[2] === 'tools') {
         if (req.method === 'GET' && parts.length === 3) {
           htmlPage(
@@ -1354,30 +1418,53 @@ export function createApp(deps: AppDeps): AdminApp {
               installation,
               (await store.channel(teamId, channelId))!,
               await store.listToolInstances(teamId),
-              await channelToolsView(teamId, channelId),
+              {
+                ...(await channelToolsView(teamId, channelId)),
+                ...((await store.mcp.enabled()) && {
+                  mcp: {
+                    ...(await store.mcp.assignmentView(teamId, channelId)),
+                    servers: await store.mcp.list(teamId),
+                  },
+                }),
+              },
             ),
           );
           return;
         }
         if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const current = new Map(
-              (await store.listChannelTools(teamId, channelId)).map((row) => [
-                row.kind,
-                row.instanceId,
-              ]),
-            );
-            const change: Partial<Record<ToolKind, string | null>> = {};
-            for (const kind of TOOL_KINDS) {
-              const value = req.body[`kind_${kind}`];
-              if (value === undefined) continue;
-              const wanted = value === 'none' || value === '' ? null : String(value);
-              if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
-            }
-            if (Object.keys(change).length === 0) return 'No change.';
-            const document = await store.setChannelTools(actor, teamId, channelId, change);
-            return `Tools saved (config v${document.version}).`;
-          });
+          await toolForm(channelToolsPath, () =>
+            store.transaction(async () => {
+              const current = new Map(
+                (await store.listChannelTools(teamId, channelId)).map((row) => [
+                  row.kind,
+                  row.instanceId,
+                ]),
+              );
+              const change: Partial<Record<ToolKind, string | null>> = {};
+              for (const kind of TOOL_KINDS) {
+                const value = req.body[`kind_${kind}`];
+                if (value === undefined) continue;
+                const wanted = value === 'none' || value === '' ? null : String(value);
+                if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
+              }
+              const mcpKeys = Object.keys(req.body).filter((key) => key.startsWith('mcp_'));
+              if (req.body.mcpFingerprint !== undefined || mcpKeys.length) {
+                if (!(await store.mcp.enabled()))
+                  throw new StoreError(
+                    'Remote MCP servers are switched off. Reload the channel Tools page.',
+                    409,
+                  );
+                const document = await store.setChannelTools(actor, teamId, channelId, change, {
+                  ids: mcpKeys.map((key) => key.slice(4)),
+                  fingerprint: req.body.mcpFingerprint,
+                });
+                return `Tools saved (config v${document.version}).`;
+              }
+              if (Object.keys(change).length === 0) return 'No change.';
+              const document = await store.setChannelTools(actor, teamId, channelId, change);
+              return `Tools saved (config v${document.version}).`;
+            }),
+          );
           return;
         }
         if (req.method === 'POST' && parts[4] === 'model' && parts.length === 5) {
@@ -1534,6 +1621,12 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && req.path === '/audit') {
       const live = liveRegion(['audit']);
       htmlPage(res, auditPage(await pageContext(session), await store.listAudit(200), live));
+      return;
+    }
+    if (req.method === 'POST' && req.path === '/config/mcp-servers') {
+      if (!session.admin) throw new HttpError(401, 'sign in to manage MCP servers');
+      await store.mcp.switch(actor, req.body.enabled === 'on');
+      back('/config', 'ok', 'MCP setting saved.');
       return;
     }
     if (req.method === 'GET' && req.path === '/config') {
@@ -1695,12 +1788,17 @@ export function createApp(deps: AppDeps): AdminApp {
               ? MAX_COST_BODY_BYTES
               : /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/.test(url.pathname)
                 ? MCP_STATUS_BYTES
-                : incoming.method === 'PATCH' &&
-                    /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
+                : incoming.method === 'POST' &&
+                    /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/.test(
                       url.pathname,
                     )
-                  ? 512 * 1024
-                  : MAX_BODY_BYTES,
+                  ? 2 * 1024 * 1024 // Two permission panels and URL-encoded displayed names.
+                  : incoming.method === 'PATCH' &&
+                      /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
+                        url.pathname,
+                      )
+                    ? 512 * 1024
+                    : MAX_BODY_BYTES,
           ),
         };
         await handle(request, res);

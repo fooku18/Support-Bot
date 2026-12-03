@@ -52,10 +52,12 @@ export function bearerValue(value: unknown): string {
   return value;
 }
 
+export const MCP_SELECTION_LIMIT = 1000;
+
 export function exactNames(value: unknown): string[] {
   if (
     !Array.isArray(value) ||
-    value.length > 1000 ||
+    value.length > MCP_SELECTION_LIMIT ||
     !value.every((n): n is string => typeof n === 'string' && MCP_TOOL_NAME.test(n)) ||
     new Set(value).size !== value.length
   )
@@ -71,7 +73,8 @@ function object(value: unknown): Record<string, unknown> {
 
 /** Bind each approval to the definition the administrator actually reviewed. */
 export function approvedTools(value: unknown, inventory: McpInventoryTool[]) {
-  if (!Array.isArray(value) || value.length > 1000) throw new StoreError('invalid tool selection');
+  if (!Array.isArray(value) || value.length > MCP_SELECTION_LIMIT)
+    throw new StoreError('invalid tool selection');
   const current = new Map(inventory.map((tool) => [tool.name, tool]));
   const pins = value.map((raw) => {
     const { name, schemaHash } = object(raw);

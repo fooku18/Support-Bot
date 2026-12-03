@@ -103,10 +103,11 @@ function teamName(row: Installation): string {
 }
 
 /** The workspace pages share a header: name and the two tabs. */
-function workspaceOptions(
+export function workspaceOptions(
   installation: Installation,
-  current: 'channels' | 'tools',
+  current: 'channels' | 'tools' | 'mcp-servers',
   windowTitle: string,
+  mcpEnabled = false,
 ): PageOptions {
   const base = `/workspaces/${installation.teamId}`;
   return {
@@ -118,6 +119,15 @@ function workspaceOptions(
     tabs: [
       ['Channels', `${base}/channels`, current === 'channels'],
       ['Tools, model and prompt', `${base}/tools`, current === 'tools'],
+      ...(mcpEnabled
+        ? [
+            ['MCP servers', `${base}/mcp-servers`, current === 'mcp-servers'] as [
+              string,
+              string,
+              boolean,
+            ],
+          ]
+        : []),
     ],
   };
 }
@@ -370,7 +380,12 @@ export function channelsPage(
               </p>`
         }
       </div>`,
-    workspaceOptions(installation, 'channels', `Channels of ${teamName(installation)}`),
+    workspaceOptions(
+      installation,
+      'channels',
+      `Channels of ${teamName(installation)}`,
+      context.mcpEnabled,
+    ),
   );
 }
 
@@ -666,7 +681,12 @@ export function toolsPage(
         <div>${modelPanel(context, `${base}/model`, model, 'workspace')}</div>
         <div>${promptPanel(context, `${base}/prompt`, prompt, 'workspace')}</div>
       </div>`,
-    workspaceOptions(installation, 'tools', `Tools of ${teamName(installation)}`),
+    workspaceOptions(
+      installation,
+      'tools',
+      `Tools of ${teamName(installation)}`,
+      context.mcpEnabled,
+    ),
   );
 }
 
@@ -866,6 +886,11 @@ ${stored ?? ''}</textarea>
 }
 
 export interface ChannelToolsView {
+  mcp?: {
+    fingerprint: string;
+    serverIds: string[];
+    servers: { id: string; label: string; slug: string }[];
+  };
   fingerprint: string;
   model: ModelView;
   prompt: PromptView;
@@ -950,6 +975,16 @@ export function channelToolsPage(
             </tbody>
           </table>
         </div>
+        ${
+          view.mcp &&
+          html`<section class="card">
+            <div class="card-h"><h2>${icon('tools')}Remote MCP servers</h2></div>
+            <div class="card-b stack">
+              <input type="hidden" name="mcpFingerprint" value="${view.mcp.fingerprint}" />
+              ${view.mcp.servers.length ? view.mcp.servers.map((server) => html`<label><input type="checkbox" name="mcp_${server.id}" value="on" ${view.mcp!.serverIds.includes(server.id) ? 'checked' : ''} /> ${server.label} <span class="id">(${server.slug})</span></label>`) : html`<p>No MCP servers configured.</p>`}
+            </div>
+          </section>`
+        }
         <div class="card-f"><button type="submit">${icon('save')}Save tools</button></div>
       </form>
       <div class="split even">
@@ -1189,27 +1224,47 @@ export function configPage(
   return page(
     'Application settings',
     context,
-    html`<section class="card">
-      <div class="card-h">
-        <h2>${icon('shield')}Configuration in force</h2>
-        <p>
-          What the agent and the adapter enforce right now. They fetch it again at most 2 seconds
-          after a change here.
-        </p>
-      </div>
-      <div class="card-b">
-        <dl class="kv facts">
-          <dt>Version</dt>
-          <dd>${document.version}</dd>
-          <dt>Hash</dt>
-          <dd><span class="id">${document.hash}</span></dd>
-        </dl>
-        <details class="disclose">
-          <summary>${icon('chevron')}Compiled configuration</summary>
-          <pre>${JSON.stringify(document, null, 2)}</pre>
-        </details>
-      </div>
-    </section>`,
+    html`${
+        context.visitor
+          ? null
+          : html`<form class="card" method="post" action="/config/mcp-servers">
+              <div class="card-h">
+                <h2>${icon('tools')}Remote MCP servers</h2>
+                <p>
+                  Connect workspace servers and assign their read tools to channels. Switching off
+                  keeps saved servers and tokens.
+                </p>
+              </div>
+              <div class="card-b">
+                ${csrfField(context.csrf)}<label
+                  ><input name="enabled" type="checkbox" ${context.mcpEnabled ? 'checked' : ''} />
+                  Enable remote MCP servers</label
+                >
+              </div>
+              <div class="card-f"><button>${icon('save')}Save</button></div>
+            </form>`
+      }
+      <section class="card">
+        <div class="card-h">
+          <h2>${icon('shield')}Configuration in force</h2>
+          <p>
+            What the agent and the adapter enforce right now. They fetch it again at most 2 seconds
+            after a change here.
+          </p>
+        </div>
+        <div class="card-b">
+          <dl class="kv facts">
+            <dt>Version</dt>
+            <dd>${document.version}</dd>
+            <dt>Hash</dt>
+            <dd><span class="id">${document.hash}</span></dd>
+          </dl>
+          <details class="disclose">
+            <summary>${icon('chevron')}Compiled configuration</summary>
+            <pre>${JSON.stringify(document, null, 2)}</pre>
+          </details>
+        </div>
+      </section>`,
     {
       section: 'config',
       ...(live === undefined
@@ -1581,6 +1636,7 @@ export function costsPage(
 // -- Overview ---------------------------------------------------------------------
 
 export interface OverviewView {
+  mcpAttention?: Attention[];
   /** The last 7 days, grouped by day. */
   costs: CostsView;
   installations: Installation[];
@@ -1603,7 +1659,7 @@ interface Attention {
 /** What blocks the bot somewhere, worst first. */
 export function attentionItems(view: OverviewView): Attention[] {
   const names = new Map(view.installations.map((row) => [row.teamId, teamName(row)]));
-  const items: Attention[] = [];
+  const items: Attention[] = [...(view.mcpAttention ?? [])];
   for (const instance of view.instances) {
     if (instance.status !== 'enabled' || !kindNeedsProbe(instance.kind)) continue;
     const where = `${names.get(instance.teamId) ?? instance.teamId} · ${TOOL_KIND_TITLES[instance.kind]}`;

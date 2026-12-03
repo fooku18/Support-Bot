@@ -1,3 +1,5 @@
+import { verifyReviewedInventoryUpgrade } from './helpers/mcp-upgrade.js';
+import { SettingsDatabase } from '../src/database.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +70,17 @@ describe('settings migrations', () => {
     expect(first.map((row) => row.id)).toEqual(SETTINGS_MIGRATIONS.map((m) => m.name));
     await (await AdminStore.open({ path: target }, KEY)).close();
     expect(applied(target)).toEqual(first);
+  });
+
+  it('backfills reviewed names from the previous SQLite schema', async () => {
+    const target = file();
+    await (await AdminStore.open({ path: target }, KEY)).close();
+    const db = new SettingsDatabase({ path: target });
+    try {
+      await verifyReviewedInventoryUpgrade(db);
+    } finally {
+      await db.close();
+    }
   });
 
   it('upgrades a store created before migrations to the schema of a new store', async () => {

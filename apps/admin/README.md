@@ -10,7 +10,7 @@ Login is required by default. To allow anyone who can reach the HTTPS admin
 ingress to view and edit operational settings, set `ADMIN_UI_LOGIN_REQUIRED=false`
 on the admin service and redeploy. This includes changing Slack installations,
 trusted senders, channel tool assignments and channel settings. Guest edits are attributed to
-`ui:anonymous`, not to an individual. Accounts, API tokens and tool connections still require a
+`ui:anonymous`, not to an individual. Accounts, API tokens, tool connections, MCP server edits and the deployment-wide MCP switch require a
 local admin login at `/login`; API and internal service credentials are unchanged.
 Remove the override and redeploy to reject guest browser sessions immediately.
 

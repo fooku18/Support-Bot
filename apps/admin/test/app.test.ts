@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseAuthorizationPolicy } from '../../agent/src/domain/authorization/policy.js';
 import { createApp } from '../src/app.js';
 import { hashPassword, newApiToken, tokenHash } from '../src/auth.js';
@@ -220,6 +220,314 @@ describe('admin app', () => {
     expect(proxied.status).toBe(404);
   });
 
+  it('saves reviewed MCP permissions, escapes server text and hides workspace forms while off', async () => {
+    await pair();
+    await store.createAdmin('cli', 'alice', await hashPassword('fixture password for alice'));
+    const login = await form(
+      '/login',
+      { name: 'alice', password: 'fixture password for alice' },
+      '',
+    );
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const get = async (path: string) => call(path, { headers: { cookie } });
+    const config = '/config/mcp-servers',
+      root = '/workspaces/T0TEAM1/mcp-servers';
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await (await get('/config')).text())![1]!;
+    expect((await get(root)).status).toBe(404);
+    expect((await form(config, { enabled: 'on' }, cookie)).status).toBe(403);
+    await form(config, { csrf, enabled: 'on' }, cookie);
+    const label = '<img src=x onerror=alert(1)>',
+      token = 'synthetic-private-token';
+    await form(
+      root,
+      { csrf, label, slug: 'example', endpoint: 'https://example.invalid/mcp', token },
+      cookie,
+    );
+    const [server] = await store.mcp.list('T0TEAM1');
+    const url = root + '/' + server!.id;
+    const inventory = ['get_alpha', 'get_beta', 'get_more'].map((name, i) => ({
+      name,
+      classification: i === 2 ? 'unannotated' : 'read_only',
+      schemaHash: 'a'.repeat(64),
+      inputSchemaBytes: 20,
+    }));
+    const report = (revision: number, tools: typeof inventory) =>
+      store.mcp.report(server!.id, {
+        configRevision: revision,
+        ready: true,
+        detail: null,
+        checks: { auth: 'passed' },
+        inventory: tools,
+      });
+    await report(1, inventory);
+    const detail = await (await get(url)).text();
+    expect(detail).not.toContain(label);
+    expect(detail).toContain('&lt;img');
+    expect(detail).not.toContain(token);
+    const hidden = (html: string, name: string) =>
+      new RegExp('name="' + name + '"\\s+value="([^"]+)"').exec(html)![1]!;
+    const data = {
+      csrf,
+      inventory: hidden(detail, 'inventory'),
+      displayed: hidden(detail, 'displayed').replaceAll('&quot;', '"'),
+      expectedConfigRevision: '1',
+      expectedEndpointRevision: '1',
+      mode: 'custom',
+      custom_get_alpha: 'a'.repeat(64),
+      custom_get_beta: 'a'.repeat(64),
+    };
+    expect((await form(url + '/permissions', { ...data, csrf: 'no' }, cookie)).status).toBe(403);
+    expect((await store.mcp.list())[0]?.allowed).toEqual([]);
+    const extra = { ...inventory[0]!, name: 'new_read' };
+    await report(1, [...inventory, extra]);
+    expect(await (await get(url)).text()).toContain('new_read is new');
+    expect((await form(url + '/permissions', { ...data, csrf: '' }, cookie)).status).toBe(403);
+    await form(url + '/permissions', data, cookie);
+    expect(await (await get(url)).text()).toContain('new_read is new');
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toEqual(
+      inventory.map((t) => t.name),
+    );
+    expect((await store.mcp.list())[0]?.allowed.map((t) => t.name)).toEqual([
+      'get_alpha',
+      'get_beta',
+    ]);
+    const changed = [{ ...inventory[0]!, schemaHash: 'b'.repeat(64) }, inventory[2]!];
+    await report(2, changed);
+    for (const path of [url, '/']) {
+      const html = await (await get(path)).text();
+      expect(html).toContain('get_alpha changed');
+      expect(html).toContain('get_beta disappeared');
+    }
+    await form(url + '/permissions', { ...data, expectedConfigRevision: '2' }, cookie);
+    expect((await store.mcp.list())[0]?.configRevision).toBe(2);
+    const now = await (await get(url)).text();
+    await report(2, [...changed, extra]);
+    await form(
+      url + '/permissions',
+      {
+        csrf,
+        inventory: hidden(now, 'inventory'),
+        displayed: hidden(now, 'displayed').replaceAll('&quot;', '"'),
+        mode: 'auto',
+        expectedConfigRevision: '2',
+        expectedEndpointRevision: '1',
+      },
+      cookie,
+    );
+    expect((await store.mcp.list())[0]).toMatchObject({
+      mode: 'auto',
+      denied: ['get_alpha'],
+      allowed: [],
+    });
+    await report(3, [...changed, extra]);
+    for (const path of [url, '/'])
+      expect(await (await get(path)).text()).toContain('new_read is new');
+    const refreshed = await (await get(url)).text();
+    await form(
+      url + '/permissions',
+      {
+        csrf,
+        expectedConfigRevision: '3',
+        expectedEndpointRevision: '1',
+        mode: 'auto',
+        inventory: hidden(refreshed, 'inventory'),
+        displayed: hidden(refreshed, 'displayed').replaceAll('&quot;', '"'),
+        auto_new_read: extra.schemaHash,
+      },
+      cookie,
+    );
+    await report(4, [...changed, extra]);
+    expect(await (await get('/')).text()).not.toContain('new_read is new');
+    expect(JSON.stringify(await store.mcp.list())).not.toContain('reviewedNames');
+    await store.mcp.update('test', 'T0TEAM1', server!.id, {
+      expectedConfigRevision: 4,
+      expectedEndpointRevision: 1,
+      endpoint: 'https://replacement.invalid/mcp',
+      token: 'new-fixture-credential',
+    });
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toBeNull();
+    await store.mcp.report(server!.id, {
+      ready: false,
+      configRevision: 5,
+      checks: { dns: 'failed' },
+      detail: null,
+      inventory: [],
+    });
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toBeNull();
+    await report(5, [extra]);
+    expect(await (await get(url)).text()).not.toContain('new_read is new');
+    const stale = Array.from({ length: 1000 }, (_, i) => 'old_' + i);
+    await store.mcp.update('test', 'T0TEAM1', server!.id, {
+      expectedConfigRevision: 5,
+      expectedEndpointRevision: 2,
+      mode: 'auto',
+      denied: stale,
+    });
+    await report(6, [extra]);
+    const full = await (await get(url)).text();
+    const permissions = {
+      csrf,
+      expectedConfigRevision: '6',
+      expectedEndpointRevision: '2',
+      inventory: hidden(full, 'inventory'),
+      displayed: hidden(full, 'displayed').replaceAll('&quot;', '"'),
+    };
+    await form(url + '/permissions', { ...permissions, mode: 'auto' }, cookie);
+    expect(await (await get(url)).text()).toContain(
+      'Auto supports at most 1000 denied tools. Denials of disappeared tools count toward this limit.',
+    );
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).server.denied).toEqual(stale.sort());
+    await form(
+      url + '/permissions',
+      { ...permissions, mode: 'custom', custom_new_read: extra.schemaHash },
+      cookie,
+    );
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).server).toMatchObject({
+      mode: 'custom',
+      denied: [],
+      allowed: [{ name: extra.name, schemaHash: extra.schemaHash }],
+    });
+    await form(config, { csrf }, cookie);
+    expect((await get(url)).status).toBe(404);
+    expect((await get('/workspaces/T0TEAM1/channels')).status).toBe(200);
+  });
+
+  it('submits the rendered maximum permission form and excludes disabled and untrusted fields', async () => {
+    await pair();
+    await store.createAdmin('cli', 'tester', await hashPassword('fixture password for tester'));
+    const login = await form(
+      '/login',
+      { name: 'tester', password: 'fixture password for tester' },
+      '',
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    await store.mcp.switch('fixture', true);
+    const server = await store.mcp.create('fixture', 'T0TEAM1', {
+      slug: 'sample',
+      label: 'Sample',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const url = '/workspaces/T0TEAM1/mcp-servers/' + server.id;
+    const tools = Array.from({ length: 1000 }, (_, i) => ({
+      name: ('get_' + i + '_').padEnd(128, 'x'),
+      schemaHash: 'a'.repeat(64),
+      classification: 'read_only',
+      inputSchemaBytes: 2,
+    }));
+    const report = (rev: number, inventory: unknown[], detail: string | null = null) =>
+      store.mcp.report(server.id, {
+        configRevision: rev,
+        ready: detail === null,
+        checks: { toolsList: 'passed' },
+        detail,
+        inventory,
+      });
+    await report(1, tools);
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 1,
+      expectedEndpointRevision: 1,
+      mode: 'custom',
+      allowed: tools.map(({ name, schemaHash }) => ({ name, schemaHash })),
+    });
+    await report(2, tools);
+    const renderedForm = async () => {
+      const page = await (await call(url, { headers: { cookie } })).text();
+      return page.match(/<form class="card mcp-permissions"[\s\S]*?<\/form>/)![0];
+    };
+    const inputs = (html: string) => Array.from(html.matchAll(/<input\b[^>]*>/g), (m) => m[0]);
+    const submitted: Record<string, string> = {};
+    for (const input of inputs(await renderedForm())) {
+      if (
+        /\bdisabled\b/.test(input) ||
+        (/type="(?:checkbox|radio)"/.test(input) && !/\bchecked\b/.test(input))
+      )
+        continue;
+      const name = /name="([^"]+)"/.exec(input)![1]!;
+      submitted[name] = /value="([^"]*)"/
+        .exec(input)![1]!
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&');
+    }
+    expect(new URLSearchParams(submitted).toString().length).toBeGreaterThan(512 * 1024);
+    expect((await form(url + '/permissions', submitted, cookie)).status).toBe(303);
+    expect((await store.mcp.detail('T0TEAM1', server.id)).server.configRevision).toBe(3);
+    const markup = '<b>untrusted</b>';
+    await report(
+      3,
+      [
+        {
+          ...tools[0],
+          name: 'plain_read',
+          classification: 'unannotated',
+          description: markup + 'description',
+        },
+        {
+          ...tools[0],
+          name: '!<blocked>',
+          classification: 'blocked',
+          reason: 'invalid_name',
+          schemaHash: null,
+        },
+        {
+          ...tools[0],
+          name: '!large',
+          classification: 'blocked',
+          reason: 'schema_too_large',
+          schemaHash: null,
+        },
+      ],
+      markup + 'detail',
+    );
+    const page = await (await call(url, { headers: { cookie } })).text();
+    expect(page).not.toContain(markup);
+    expect(page).not.toContain('!<blocked>');
+    const customRow = page.split('name="custom_plain_read"')[1]!.split('</label')[0];
+    expect(customRow).toContain('Unannotated · make sure the token is read-only');
+    expect(page).not.toContain('untrusted&lt;/b&gt;description');
+    expect(page).not.toContain('untrusted&lt;/b&gt;detail');
+    expect(page).toContain('schema_too_large');
+    const controls = inputs(page);
+    for (const mode of ['auto', 'custom']) {
+      for (const name of ['!&lt;blocked&gt;', '!large'])
+        expect(controls.find((i) => i.includes('name="' + mode + '_' + name + '"'))).toMatch(
+          /\bdisabled\b/,
+        );
+    }
+    expect(controls.find((i) => i.includes('name="auto_plain_read"'))).toMatch(/\bdisabled\b/);
+    expect(controls.find((i) => i.includes('name="custom_plain_read"'))).not.toMatch(
+      /\bdisabled\b/,
+    );
+    const hiddenValue = (name: string) =>
+      controls
+        .find((input) => input.includes('name="' + name + '"'))!
+        .match(/value="([^"]*)"/)![1]!
+        .replaceAll('&quot;', '"')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&');
+    for (const [mode, name] of [
+      ['custom', '!<blocked>'],
+      ['custom', '!large'],
+      ['auto', 'plain_read'],
+    ] as const) {
+      await form(
+        url + '/permissions',
+        {
+          csrf: submitted.csrf!,
+          expectedConfigRevision: '3',
+          expectedEndpointRevision: '1',
+          inventory: hiddenValue('inventory'),
+          displayed: hiddenValue('displayed'),
+          mode,
+          [mode + '_' + name]: 'a'.repeat(64),
+        },
+        cookie,
+      );
+      expect((await store.mcp.detail('T0TEAM1', server.id)).server.configRevision).toBe(3);
+    }
+  });
+
   it('gates MCP credential release on direct service auth, the runtime identity and the secret token', async () => {
     await pair();
     const basePath = '/installations/T0TEAM1/mcp-servers';
@@ -422,6 +730,82 @@ describe('admin app', () => {
     expect(
       (await call('/workspaces/T0TEAM1/tools', { method: 'POST', headers, body: { csrf } })).status,
     ).toBe(401);
+    const switchPath = '/config/mcp-servers';
+    const guestPost = (url: string) => form(url, { csrf, enabled: 'on' }, cookie);
+    expect((await guestPost(switchPath)).status).toBe(401);
+    expect(await store.mcp.enabled()).toBe(false);
+    expect(await (await call('/config', { headers })).text()).not.toContain(
+      'action="/config/mcp-servers"',
+    );
+    await store.mcp.switch('fixture', true);
+    const server = await store.mcp.create('fixture', 'T0TEAM1', {
+      slug: 'sample',
+      label: 'Sample',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const root = '/workspaces/T0TEAM1/mcp-servers',
+      detail = root + '/' + server.id;
+    for (const url of [
+      root,
+      detail + '/connection',
+      detail + '/permissions',
+      detail + '/delete',
+      switchPath,
+    ])
+      expect((await guestPost(url)).status).toBe(401);
+    expect(await (await call(root, { headers })).text()).not.toContain('Add MCP server');
+    const readOnly = await (await call(detail, { headers })).text();
+    expect(readOnly).toContain('Tool permissions');
+    for (const control of ['Save permissions', 'Edit connection', 'Delete server'])
+      expect(readOnly).not.toContain(control);
+    const tool = {
+      name: 'get_fixture',
+      classification: 'read_only',
+      inputSchemaBytes: 2,
+      schemaHash: 'a'.repeat(64),
+    };
+    const report = (configRevision: number) =>
+      store.mcp.report(server.id, {
+        configRevision,
+        ready: true,
+        detail: null,
+        checks: { toolsList: 'passed' },
+        inventory: [tool],
+      });
+    const guestView = async () => (await call(detail, { headers })).text();
+    await report(1);
+    expect(await guestView()).toContain('Not selected');
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 1,
+      expectedEndpointRevision: 1,
+      mode: 'custom',
+      allowed: [{ name: tool.name, schemaHash: tool.schemaHash }],
+    });
+    tool.classification = 'unannotated';
+    await report(2);
+    const granted = await guestView();
+    expect(granted).toContain('Unannotated · make sure the token is read-only');
+    expect(granted).toContain('Allowed');
+    tool.classification = 'read_only';
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 2,
+      expectedEndpointRevision: 1,
+      mode: 'auto',
+      denied: [tool.name],
+    });
+    await report(3);
+    expect(await guestView()).toContain('Denied');
+    await store.mcp.report(server.id, {
+      configRevision: 3,
+      ready: true,
+      detail: null,
+      checks: {},
+      inventory: [
+        { ...tool, classification: 'blocked', reason: 'invalid_schema', schemaHash: null },
+      ],
+    });
+    expect(await guestView()).toContain('Blocked · invalid_schema');
     const path = '/workspaces/T0TEAM1/channels/C0CHAN1';
     const other = (await call('/')).headers.get('set-cookie')!.split(';')[0]!;
     const post = (cookie: string) =>
@@ -435,6 +819,38 @@ describe('admin app', () => {
     expect((await call('/', { headers })).headers.get('location')).toBe('/login');
     expect((await post(cookie)).status).toBe(401);
     expect(await app.resolveSession(cookie)).toBeNull();
+  });
+
+  it('keeps both list pages available when a listed MCP server disappears', async () => {
+    await pair();
+    config.uiLoginRequired = false;
+    await store.mcp.switch('fixture', true);
+    const create = (slug: string) =>
+      store.mcp.create('fixture', 'T0TEAM1', {
+        slug,
+        label: slug,
+        endpoint: 'https://example.invalid/mcp',
+        token: 'synthetic-fixture-token',
+      });
+    await create('surviving-server');
+    const list = store.mcp.list.bind(store.mcp);
+    for (const path of ['/', '/workspaces/T0TEAM1/mcp-servers']) {
+      const removed = await create('deleted-server');
+      const spy = vi.spyOn(store.mcp, 'list').mockImplementationOnce(async (team) => {
+        const rows = await list(team);
+        await store.mcp.remove('fixture', 'T0TEAM1', removed.id, 1);
+        return rows;
+      });
+      try {
+        const page = await call(path);
+        expect(page.status).toBe(200);
+        const html = await page.text();
+        expect(html).toContain('surviving-server');
+        expect(html).not.toContain('href="/workspaces/T0TEAM1/mcp-servers/' + removed.id + '"');
+      } finally {
+        spy.mockRestore();
+      }
+    }
   });
 
   it('serves a paired workspace and hands its token to the adapter', async () => {
@@ -1229,6 +1645,163 @@ describe('admin app', () => {
           })
         ).status,
       ).toBe(400);
+    });
+
+    it('checks combined channel edits at the final 64-role boundary and rolls back an excess', async () => {
+      const { gitlab } = await setup();
+      const team = 'T0TEAM1',
+        channel = 'C0GENERAL',
+        actor = 'fixture';
+      await store.mcp.switch(actor, true);
+      const ids: string[] = [];
+      for (let i = 0; i < 64; i++)
+        ids.push(
+          (
+            await store.mcp.create(actor, team, {
+              slug: 'server-' + i,
+              label: 'Server',
+              endpoint: 'https://example.invalid/mcp',
+              token: 'synthetic-fixture-token',
+            })
+          ).id,
+        );
+      for (let i = 0; i < 3; i++) {
+        const peer = 'CPEER' + i;
+        await store.setChannel(actor, {
+          teamId: team,
+          channelId: peer,
+          name: peer,
+          enabled: true,
+          isPrivate: false,
+          botMember: true,
+        });
+        await store.mcp.assign(
+          actor,
+          team,
+          peer,
+          ids.slice(i * 16, i * 16 + 16),
+          (await store.mcp.assignmentView(team, peer)).fingerprint,
+        );
+      }
+      const initial = ids.slice(48, 62);
+      await store.setChannelTools(
+        actor,
+        team,
+        channel,
+        { gitlab: gitlab.id },
+        { ids: initial, fingerprint: (await store.mcp.assignmentView(team, channel)).fingerprint },
+      );
+      config.uiLoginRequired = false;
+      const path = '/workspaces/' + team + '/channels/' + channel + '/tools';
+      const page = await call(path),
+        cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
+      const fingerprint = (await store.mcp.assignmentView(team, channel)).fingerprint;
+      const save = (selected: string[]) =>
+        form(
+          path,
+          {
+            csrf,
+            mcpFingerprint: fingerprint,
+            kind_gitlab: 'none',
+            ...Object.fromEntries(selected.map((id) => ['mcp_' + id, 'on'])),
+          },
+          cookie,
+        );
+      const audits = () => store.get('SELECT count(*) AS n FROM audit');
+      const count = Number((await audits())!.n);
+      const before = (await store.currentDocument())!;
+      expect(
+        Object.keys(parseAuthorizationPolicy(JSON.stringify(before.authorizationPolicy)).roles),
+      ).toHaveLength(64);
+      await save(ids.slice(48));
+      expect(await store.currentDocument()).toEqual(before);
+      expect(await store.mcp.assignments(team, channel)).toEqual([...initial].sort());
+      expect(await store.listChannelTools(team, channel)).toHaveLength(1);
+      expect((await audits())!.n).toBe(count);
+      await save(ids.slice(48, 63));
+      expect(await store.listChannelTools(team, channel)).toHaveLength(0);
+      expect(await store.mcp.assignments(team, channel)).toEqual(ids.slice(48, 63).sort());
+      const after = (await store.currentDocument())!;
+      expect(after.version).toBe(before.version + 1);
+      expect(
+        Object.keys(parseAuthorizationPolicy(JSON.stringify(after.authorizationPolicy)).roles),
+      ).toHaveLength(64);
+      expect((await audits())!.n).toBe(count + 1);
+    });
+
+    it('checks the MCP assignment fingerprint and CSRF before changing either tool selection', async () => {
+      const { gitlab } = await setup();
+      const ids: string[] = [];
+      for (const slug of ['first', 'second']) {
+        const s = await store.mcp.create('fixture', 'T0TEAM1', {
+          slug,
+          label: 'Same & label',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'synthetic-token-for-test',
+        });
+        ids.push(s.id);
+      }
+      const path = '/installations/T0TEAM1/channels/C0GENERAL/mcp-servers';
+      const view = async () =>
+        (await (await api(path)).json()) as { serverIds: string[]; fingerprint: string };
+      const first = await view();
+      expect((await api(path, 'PUT', { serverIds: ids })).status).toBe(409);
+      expect(await view()).toEqual(first);
+      expect(
+        (await api(path, 'PUT', { serverIds: ids, fingerprint: first.fingerprint })).status,
+      ).toBe(200);
+      const both = await view();
+      expect(both.serverIds).toEqual([...ids].sort());
+      expect(
+        (await api(path, 'PUT', { serverIds: [], fingerprint: first.fingerprint })).status,
+      ).toBe(409);
+      expect(await view()).toEqual(both);
+
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+      const page = async () => (await call(ui, { headers: { cookie } })).text();
+      expect(await page()).not.toContain('name="mcpFingerprint"');
+      await store.mcp.switch('fixture', true);
+      const rendered = await page();
+      for (const slug of ['first', 'second'])
+        expect(rendered).toContain('Same &amp; label <span class="id">(' + slug + ')</span>');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(rendered)![1]!;
+      expect(rendered).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
+      expect((await form(ui, { mcpFingerprint: both.fingerprint }, cookie)).status).toBe(403);
+      await form(ui, { csrf, mcpFingerprint: first.fingerprint, kind_gitlab: gitlab.id }, cookie);
+      expect(await page()).toContain('Reload the channel Tools page');
+      expect(await view()).toEqual(both);
+      expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
+      await form(ui, { csrf, mcpFingerprint: both.fingerprint }, cookie);
+      const empty = await view();
+      expect(empty.serverIds).toEqual([]);
+      await form(
+        ui,
+        {
+          csrf,
+          mcpFingerprint: empty.fingerprint,
+          ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
+        },
+        cookie,
+      );
+      expect((await view()).serverIds).toEqual(both.serverIds);
+      const unchanged = {
+        csrf,
+        mcpFingerprint: both.fingerprint,
+        ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
+      };
+      const countAssigns = async () =>
+        (await store.get("SELECT count(*) AS n FROM audit WHERE action='mcp.assign'"))?.n;
+      const count = await countAssigns(),
+        version = (await store.currentDocument())!.version;
+      await form(ui, unchanged, cookie);
+      expect((await store.currentDocument())?.version).toBe(version);
+      expect(await countAssigns()).toBe(count);
+      await form(ui, { ...unchanged, kind_gitlab: gitlab.id }, cookie);
+      expect(await countAssigns()).toBe(count);
     });
 
     it('manages instances and channel tools through the UI without ever showing a credential', async () => {

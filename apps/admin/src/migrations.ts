@@ -1,3 +1,5 @@
+import type { McpServerStatus } from './generated/mcp-servers.js';
+import { hasInventory, inventoryNames } from './mcp-reviewed.js';
 import { createMcpTables } from './mcp-migration.js';
 import { ConfigError } from './config.js';
 import type { SettingsDatabase } from './database.js';
@@ -44,7 +46,39 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     model TEXT NOT NULL, connection TEXT NOT NULL, estimate_usd DOUBLE PRECISION
   ); CREATE INDEX agent_step_estimates_by_day ON agent_step_estimates(day, team_id, channel_id)`),
   },
+  { name: '0012-mcp-reviewed-inventory', up: addReviewedInventory },
 ];
+
+async function addReviewedInventory(db: SettingsDatabase) {
+  await db.exec(`CREATE TABLE mcp_reviewed_inventory (
+    server_id TEXT PRIMARY KEY NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    endpoint_revision INTEGER NOT NULL, names_json TEXT NOT NULL
+  )`);
+  const rows = (
+    await db.query(`SELECT s.id,s.endpoint_revision,t.report_json FROM mcp_servers s
+    JOIN mcp_server_status t ON t.server_id=s.id`)
+  ).rows;
+  let backfilled = 0;
+  for (const row of rows) {
+    const report: McpServerStatus = JSON.parse(String(row.report_json));
+    if (!hasInventory(report)) continue;
+    await db.query(
+      'INSERT INTO mcp_reviewed_inventory(server_id,endpoint_revision,names_json) VALUES (?,?,?)',
+      String(row.id),
+      Number(row.endpoint_revision),
+      JSON.stringify(inventoryNames(report.inventory)),
+    );
+    backfilled++;
+  }
+  if (backfilled)
+    await auditMigration(
+      db,
+      '0012-mcp-reviewed-inventory',
+      'mcp.inventory.baseline',
+      { servers: backfilled },
+      'mcp',
+    );
+}
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
   const postgres = backend === 'postgres';
