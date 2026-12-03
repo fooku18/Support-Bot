@@ -904,15 +904,16 @@ it("a fix run waits while the current owner's answer awaits its presentation, an
   await s.service.close();
 });
 
-it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01)", async () => {
+it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01, H-R2-01)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   let hold: Promise<void> | null = null;
-  let startDuringRead = false;
+  let startDuringRead: string | null = null;
+  let endDuringRead: (() => void) | null = null;
   const sends: Promise<unknown>[] = [];
   const send: NativeAgentSender = async () => ({ ts: '1794740099.000001' });
-  const deliver = () => {
-    const sent = s.service.deliver(s.row.run_id, request.userId, s.row.owner, send).catch(() => {});
+  const deliver = (runId = s.row.run_id) => {
+    const sent = s.service.deliver(runId, request.userId, s.row.owner, send).catch(() => {});
     sends.push(sent);
     return sent;
   };
@@ -931,10 +932,18 @@ it("a fix run waits while a send of the owner's answer is under way: `uncertain`
         return { rows: [s.row], rowCount: 1 };
       if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
         const uncertain = { rows: [{ outcome: 'uncertain' }], rowCount: 1 };
+        if (endDuringRead) {
+          // Under way when the admission began, it ends while the row is read.
+          const release = endDuringRead;
+          endDuringRead = null;
+          release();
+          return Promise.all(sends).then(() => uncertain) as never;
+        }
         if (startDuringRead) {
-          // It starts and ends while the row is read: only the count shows it.
-          startDuringRead = false;
-          return deliver().then(() => uncertain) as never;
+          // It starts and ends while the row is read.
+          const runId = startDuringRead;
+          startDuringRead = null;
+          return deliver(runId).then(() => uncertain) as never;
         }
         return uncertain;
       }
@@ -952,9 +961,18 @@ it("a fix run waits while a send of the owner's answer is under way: `uncertain`
   expect(await admit()).toEqual(busy);
   release();
   await Promise.all(sends);
-  // A send that starts while the admission reads the row.
-  startDuringRead = true;
+  // A send under way at the start of the admission that ends during its read.
+  hold = new Promise<void>((resolve) => (endDuringRead = resolve));
+  deliver();
   expect(await admit()).toEqual(busy);
+  await Promise.all(sends);
+  // A send that starts while the admission reads the row.
+  startDuringRead = s.row.run_id;
+  expect(await admit()).toEqual(busy);
+  await Promise.all(sends);
+  // Another run's send meanwhile doesn't present this answer (H-R2-01).
+  startDuringRead = '00000000-0000-4000-8000-0000000000b2';
+  expect(await admit()).toEqual({ outcome: 'delivery_unknown' });
   await Promise.all(sends);
   // With no send under way, an `uncertain` answer ended unconfirmed.
   expect(await admit()).toEqual({ outcome: 'delivery_unknown' });

@@ -950,21 +950,26 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // thread now would make its recipient check fail as `stale_owner`
         // (C-R8-02). One whose send may or may not have reached Slack is
         // never sent again: no fix run follows it, the watch ends (option B).
-        const sendsBefore = delivery.sendState(current.run_id);
-        const answer = (
-          await tx.query<{ outcome: string }>(
-            'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1',
-            [current.run_id],
-          )
-        ).rows[0];
-        const sendsAfter = delivery.sendState(current.run_id);
+        const sends = delivery.observeSends(current.run_id);
+        let sent = true;
+        let answer;
+        try {
+          answer = (
+            await tx.query<{ outcome: string }>(
+              'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1',
+              [current.run_id],
+            )
+          ).rows[0];
+        } finally {
+          sent = sends.end();
+        }
         if (answer?.outcome === 'retained') fail('answer_presentation_pending');
         if (answer?.outcome === 'uncertain') {
-          // A send marks it `uncertain` before it calls Slack: one under way,
-          // or one that started while the row was read, is still presenting
-          // it (H-R1-01). Only one this process isn't sending is unknown.
-          if (sendsBefore.active || sendsAfter.active || sendsBefore.started !== sendsAfter.started)
-            fail('answer_presentation_pending');
+          // A send marks it `uncertain` before it calls Slack: a send of this
+          // answer under way, or one that started while the row was read, is
+          // still presenting it (H-R1-01); another run's send is not
+          // (H-R2-01). Only one this process isn't sending is unknown.
+          if (sent) fail('answer_presentation_pending');
           fail('answer_delivery_unknown');
         }
       }

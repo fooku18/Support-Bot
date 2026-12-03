@@ -133,17 +133,31 @@ export function createNativeAgentDelivery(
     }
   }
   /**
-   * This process's answer sends: those under way per run, and how many
-   * started in all. A send marks its delivery `uncertain` before it calls
-   * Slack, so fix admission tells a send under way from one that ended
-   * unconfirmed by these (C-R8-02 option B, H-R1-01).
+   * This process's answer sends under way, per run, and who watches a run
+   * for a send that starts. A send marks its delivery `uncertain` before it
+   * calls Slack, so fix admission tells a send under way from one that
+   * ended unconfirmed by these (C-R8-02 option B, H-R1-01, H-R2-01).
    */
   const sending = new Map<string, number>();
-  let sendsStarted = 0;
+  const observers = new Map<string, Set<{ sent: boolean }>>();
   return {
-    /** Whether a send of `runId` is under way, and the count of all sends started. */
-    sendState(runId: string) {
-      return { active: sending.has(runId), started: sendsStarted };
+    /**
+     * Watches `runId` for a send until `end()`, which says whether one was
+     * under way at the start or started since (one under way at the end is
+     * one of these).
+     */
+    observeSends(runId: string) {
+      const seen = { sent: sending.has(runId) };
+      const watching = observers.get(runId) ?? new Set();
+      watching.add(seen);
+      observers.set(runId, watching);
+      return {
+        end() {
+          watching.delete(seen);
+          if (!watching.size && observers.get(runId) === watching) observers.delete(runId);
+          return seen.sent;
+        },
+      };
     },
     /** One-shot presentation. Questions/failures are transport notices, not a
      * second execution snapshot. Receipt BEFORE sending means unknown never replays. */
@@ -296,8 +310,8 @@ export function createNativeAgentDelivery(
       send: NativeAgentSender,
     ): Promise<Record<string, unknown>> {
       // Counted before the first await, until the delivery's last write.
-      sendsStarted += 1;
       sending.set(runId, (sending.get(runId) ?? 0) + 1);
+      for (const seen of observers.get(runId) ?? []) seen.sent = true;
       return track(
         (async () => {
           const r = await row(runId, actor, owner);

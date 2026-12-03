@@ -855,9 +855,10 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
     pass tries again.
   - `uncertain` while a send of the answer is under way in the agent:
     busy as well. A send marks the delivery `uncertain` before it calls
-    Slack; the delivery counts this process's sends (under way per run,
-    started in all), and the admission takes that count before and after
-    it reads the row (H-R1-01). One agent process holds the store (the
+    Slack; the delivery tracks this process's sends per run, and the
+    admission watches the owner's run while it reads the row: a send of
+    it under way then, or one that starts meanwhile, keeps it busy
+    (H-R1-01); another run's send does not (H-R2-01). One agent process holds the store (the
     bootstrap lease), so after a restart no send is under way.
   - `uncertain` otherwise (the send ended unconfirmed, or the agent
     stopped mid-send): refused as `answer_delivery_unknown`; `startFix` answers
@@ -872,7 +873,7 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
     design on `wip/c-r8-02-design` is not restored.
 - **Files.** `apps/agent/src/application/agent-service.ts` (the
   admission's delivery check and `startFix`),
-  `apps/agent/src/application/agent-delivery.ts` (the count of sends),
+  `apps/agent/src/application/agent-delivery.ts` (the sends under way),
   `apps/agent/src/application/bindings/ci-watch.ts` (`FixAdmission`
   `delivery_unknown`, the end), `docs/sandbox.md` (fix admission).
 - **Tests.** `ci-watch.test.ts`: an unknown delivery ends the watch with
@@ -880,12 +881,13 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
   nothing on a later pass; a `retained` answer keeps it waiting (a guard:
   unchanged behaviour). `sandbox-service.test.ts`: the admission reads the
   current owner's delivery; `retained` is busy, `uncertain` answers
-  `delivery_unknown`, and neither admits a request; a send under way, and
-  one that starts and ends while the row is read, keep it busy (each
-  condition fails the test without it); an end report admitted before a
+  `delivery_unknown`, and neither admits a request; a send under way, one
+  under way at the start that ends during the read, and one that starts
+  and ends during the read keep it busy, while another run's send does
+  not (each check fails the test without it); an end report admitted before a
   stop is not sent again (a guard of the at-most-once contract). The
   behaviour tests fail on `main` (`06fdb68`), the send-window test on
-  `d377a56`.
+  `d377a56` and `d088cf5`.
 - **Reviews** (at most 3 rounds):
   - Round 1 (`d377a56`, changes requested), two majors:
     - H-R1-01 (normal operation): a send marks the answer `uncertain`
@@ -895,6 +897,12 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
       before a stop is lost, also for this end. The existing contract of
       every end (C-R6-03), fixed as the reviewer offered: documented (one
       end, at most one send) and tested; a durable resend is an open item.
+  - Round 2 (`d088cf5`, changes requested; H-R1-01 resolved, H-R1-02's
+    resolution accepted), one major:
+    - H-R2-01 (normal operation): the count of started sends was the
+      process's, so another thread's send during the read kept an unknown
+      answer's watch alive. Fixed: the admission watches only the owner's
+      run.
 - **Verification.** Pending: T0–T2, T3 `sandbox` (the watch run as GitLab
   19.6), T5 `coding-babysit` next to a `main` baseline.
 
