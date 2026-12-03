@@ -1423,6 +1423,39 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   major and three minor, round 5 two minor, all fixed. Round 6 approved
   `da9e4fd` with one nit (docs, fixed in `34fe892`). The deployment's
   GitLab 19.6.2 has no `lock_version`; B3 supports it from `f4ed0f1`.
+- **PR C, deterministic (head `98a321c`, synced with `main` at
+  `c69a044`):** T0–T2 pass before each commit. T3 with images built from
+  `e760314` (tag `c-e760314`): `sandbox` 31 records (four babysit checks
+  against the fake GitLab as 19.6: a passed pipeline, a failed one with a
+  fix run that publishes to the same merge request, a person's push, an
+  unfixable job), `tools` 18, `application` 83, `backup` 18, `settings` 2,
+  `telemetry` 8. The `two-apps…` check passed in every run since its fix.
+- **PR C, live (Compose test instance, images `c-e760314`):**
+  - T5 `coding-babysit` passes (report `689c5754`, resumed from
+    `4edebefa`): the plan question, `Confirm plan` and `publish` open a
+    task merge request whose `lint` pipeline fails; the watch suspends the
+    sandbox, starts one fix run for the publishing run's request, the fix
+    run publishes a new commit to the same merge request, and the watch
+    reports `CI passed: … after 1 fix run` once. 12 model requests (budget
+    70).
+  - Three earlier attempts failed on the driver or the prompt, not on the
+    watch: `4b1bb6c7` (`delivery_bytes_mismatch`: the model quoted the
+    file's line in a code span, and Slack trimmed its trailing space; the
+    prompt now forbids the quote), `53ce3e7e`
+    (`ci_fix_run_identity_mismatch`: the driver compared the fix run with
+    the `Confirm plan` reply instead of the publishing run's request,
+    `5a04f3e`), `4edebefa` (`ci_watch_report_timeout`: the report carries
+    the delivery metadata of an answer, and the driver skipped answers;
+    it now skips only known answer operations, `98a321c`). Each fix has
+    tests that fail on the old code.
+  - The two watches those attempts left (merge requests whose fix runs the
+    driver stopped by removing the channel's tools) were kept while the
+    channel had no GitLab assignment, resumed after a restart of the
+    agent, and ended `unpublished` once their admitted fix had not
+    published: live evidence of the watch's restart recovery.
+  - The final T4 and T5 runs on the head's images: pending.
+- **PR C, branch images:** pending.
+- **PR C, review:** pending.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1470,6 +1503,14 @@ through T5 and after merge, by switching them on in a test channel.
       `process_logs` once after `wait_for_port`; the backend's `listening`
       line can lag. Poll the logs for a few seconds, or move the check to a
       later step.
+- [ ] **Later (C):** a watch whose channel lost its GitLab assignment is
+      kept and logs `ci watch kept` every minute until it expires 24 hours
+      after its last publication. Log the reason once per watch, or end
+      the watch after a few hours without a ready assignment, if operators
+      find it noisy.
+- [ ] **Later (C):** the watch's report reaches Slack with the delivery
+      metadata of an answer (`answer: true`), like every `/native-delivery`
+      notice. A notice flag would let tools tell the two apart.
 - [ ] **Later:** check which Node versions the target repos require.
 - [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations
