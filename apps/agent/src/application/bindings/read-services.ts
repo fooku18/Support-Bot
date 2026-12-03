@@ -152,6 +152,7 @@ export function nativeReadServices(options: {
       slack && sl && status(sl.instanceId)?.slack?.searchScope === true
         ? run?.actionToken
         : undefined;
+    const slackSearch = !!searchToken;
     const optimizely = await qualify(
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
@@ -217,7 +218,7 @@ export function nativeReadServices(options: {
         gitlab: !!gitlab,
         atlassianOperations: atlassian?.operations,
         datadogTools: datadog?.tools,
-        slackSearch: !!searchToken,
+        slackSearch,
         slackMessages: !!slack && !!options.messages,
         optimizelyProjects: optimizely?.projects,
       },
@@ -428,7 +429,7 @@ export function nativeReadServices(options: {
           if (!slack || !options.messages) return unavailable();
           return {
             ...(await readSlackMessage(options.messages, identity, args, signal, {
-              search: !!searchToken,
+              search: slackSearch,
             })),
             operationId: 'native-slack-read',
           };

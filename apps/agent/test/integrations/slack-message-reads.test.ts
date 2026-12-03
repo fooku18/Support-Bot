@@ -19,6 +19,9 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 
 const PERMALINK = 'https://example.slack.com/archives/C0ALERTS1/p1792930000100001';
 const LINK = { channelId: 'C0ALERTS1', messageTs: '1792930000.100001', threadTs: null };
+const refusing = (refused: string) =>
+  ({ linked: async () => ({ refused }) }) as unknown as NativeMessageClient;
+
 const identity = {
   installationId: 'UBOT',
   teamId: 'T1',
@@ -217,46 +220,32 @@ describe('adapter client', () => {
     });
   });
 
-  it('gives each refusal its own sentence', async () => {
+  it('gives each refusal its own sentence, with or without search', async () => {
     for (const [refused, sentence] of Object.entries(SLACK_READ_REFUSAL_TEXT)) {
-      const client = { linked: async () => ({ refused }) } as unknown as NativeMessageClient;
-      expect(await readSlackMessage(client, identity, { permalink: PERMALINK }, signal())).toEqual({
-        ok: false,
-        output: `${refused}: ${sentence}`,
-      });
+      for (const search of [false, true]) {
+        if (search && refused === 'bot_not_member') continue;
+        expect(
+          await readSlackMessage(refusing(refused), identity, { permalink: PERMALINK }, signal(), {
+            search,
+          }),
+        ).toEqual({ ok: false, output: `${refused}: ${sentence}` });
+      }
     }
   });
 
   it('points to message search for a public channel the bot is not in, when search is offered', async () => {
-    const client = {
-      linked: async () => ({ refused: 'bot_not_member' }),
-    } as unknown as NativeMessageClient;
-    const searched = await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
-      search: true,
-    });
+    const searched = await readSlackMessage(
+      refusing('bot_not_member'),
+      identity,
+      { permalink: PERMALINK },
+      signal(),
+      { search: true },
+    );
     expect(searched.ok).toBe(false);
     expect(searched.output).toMatch(/^bot_not_member: /);
     expect(searched.output).toContain('slack_search_messages');
     expect(searched.output).toContain('`in:<#C0ALERTS1> after:2026-10-24 before:2026-10-26`');
     expect(searched.output).toContain('`p1792930000100001`');
-    expect(
-      await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
-        search: false,
-      }),
-    ).toEqual({
-      ok: false,
-      output: `bot_not_member: ${SLACK_READ_REFUSAL_TEXT.bot_not_member}`,
-    });
-  });
-
-  it('keeps the other refusals when search is offered', async () => {
-    for (const refused of ['channel_unavailable', 'shared_channel', 'requester_not_member']) {
-      const client = { linked: async () => ({ refused }) } as unknown as NativeMessageClient;
-      const result = await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
-        search: true,
-      });
-      expect(result.output).not.toContain('slack_search_messages');
-    }
   });
 
   it('refuses a value that is no message link without calling the adapter', async () => {

@@ -8,6 +8,7 @@ import {
   SLACK_MESSAGE_REFUSALS,
   SLACK_READ_MESSAGES,
   SLACK_READ_TS,
+  slackPermalinkId,
   type SlackChannelThreads,
   type SlackChannelThreadsInput,
   type SlackMessageLink,
@@ -15,6 +16,7 @@ import {
   type SlackMessageRefusal,
   type SlackThreadContext,
 } from '../../contracts/slack-messages.js';
+import { SLACK_SEARCH_TOOL } from './slack-api-adapter.js';
 
 export const SLACK_READ_MESSAGE_TOOL = 'slack_read_message';
 export const SLACK_CHANNEL_THREADS_TOOL = 'slack_channel_threads';
@@ -179,8 +181,7 @@ const SEARCH_WINDOW_MS = 14 * 3_600_000;
 function searchHint(link: SlackMessageLink): string {
   const ms = Number(link.messageTs) * 1000;
   const day = (offset: number) => new Date(ms + offset).toISOString().slice(0, 10);
-  const id = `p${link.messageTs.replace('.', '')}`;
-  return `The bot is not a member of the linked channel, but it is a public channel of this workspace. Find the message with slack_search_messages, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding words from the conversation when a page has no match, and use the result whose permalink contains \`${id}\`. Search returns text without images or the whole thread: say so when it matters. If it is not found, someone there can invite the bot, or the user can paste the message.`;
+  return `The bot is not a member of the linked channel, but it is a public channel of this workspace. Find the message with ${SLACK_SEARCH_TOOL}, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding words from the conversation when a page has no match, and use the result whose permalink contains \`${slackPermalinkId(link.messageTs)}\`. Search returns text without images or the whole thread: say so when it matters. If it is not found, someone there can invite the bot, or the user can paste the message.`;
 }
 
 /** One model-requested read. Failures are fixed sentences, never upstream text. */
