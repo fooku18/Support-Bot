@@ -721,9 +721,12 @@ open items accepted under PR C's release gate, nothing else.
     handlers per operation ID, and holds an operation for
     `DELIVERY_SETTLE_MS` (10 minutes) after a post without receipt (a
     timeout or lost connection: Slack may still apply it; a long answer
-    also needs its file attached). For its first 10 minutes after a start
-    it reports every operation as under way: it can't vouch for an earlier
-    process's posts. It answers `/native-delivery-state`.
+    also needs its file attached; a post counts from the call that shares
+    the file or posts the message). For its first 10 minutes after a
+    start it reports every operation as under way: it can't vouch for an
+    earlier process's posts. Both windows use the process's monotonic
+    clock (`performance.now()`), so a wall-clock step never shortens
+    them. It answers `/native-delivery-state`.
   - Fix admission, under the owner row's lock, refuses while the owner's
     answer is `retained`, or `uncertain` and the Slack app reports its
     operation under way or can't be asked (`answer_presentation_pending`).
@@ -756,12 +759,20 @@ answer run_id=…`). The agent keeps no state for it.
     `finally`.
   - The agent-side send tracking of round 1 (F-R1-02, F-R1-03) is gone:
     the Slack app's report and the fence replace it.
+- **Review round 3** (`3c29afd`, changes requested; F-R2-02's fence
+  confirmed against Postgres row locks and the runtime role's grants):
+  - F-R3-01 (major): both windows used the wall clock, which a clock step
+    could shorten. They use `performance.now()` now.
+  - F-R3-02 (minor, fixed): a long answer counted as posted before its
+    first authority check, so a refusal held it 10 minutes. It counts from
+    the file's share (`completeUploadExternal`) now.
 - **Verification.**
   - T0–T2 pass at `d265299`.
   - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
     GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
     `telemetry` 8.
-  - T3 at `3c967f3` (images `c-3c967f3`): the same suites and counts.
+  - T3 at `3c967f3` (images `c-3c967f3`) and `3c29afd` (`c-3c29afd`, the
+    row locks under the runtime role): the same suites and counts.
   - T5 `coding-babysit`: pending.
 
 ### Sandbox provider and lifecycle

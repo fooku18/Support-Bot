@@ -752,7 +752,7 @@ only a post the Slack app already started can still show the answer. The
 Slack app reports an operation as under way (`/native-delivery-state`)
 while its delivery runs, for 10 minutes after a post of it that got no
 receipt, and for every operation during its own first 10 minutes (it
-can't vouch for an earlier process's posts). The admission asks under the
+can't vouch for an earlier process's posts), both on its monotonic clock. The admission asks under the
 owner row's lock: once the Slack app reports none, the answer no longer
 holds the thread, and the fix run follows it. If the Slack app can't be
 asked, the answer still holds the thread. Under the thread's

@@ -315,8 +315,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   // it. This process can't vouch for an earlier one's posts: it reports every
   // operation as under way for its first DELIVERY_SETTLE_MS. A post that
   // hasn't started checks the agent's delivery authority first, which
-  // refuses once a fix run took the thread.
-  const startedAtMs = Date.now();
+  // refuses once a fix run took the thread. The windows use the process's
+  // monotonic clock: a step of the wall clock never shortens them.
+  const elapsedMs = () => performance.now();
+  const startedAtMs = elapsedMs();
   const delivering = new Map<string, { running: number; until?: number }>();
   const pruneDeliveries = (now: number) => {
     for (const [id, entry] of delivering)
@@ -425,7 +427,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       } else if (req.url === '/native-delivery-state') {
         if (typeof body.operationId !== 'string' || body.operationId.length > 200)
           throw new Error('delivery state refused');
-        const now = Date.now();
+        const now = elapsedMs();
         pruneDeliveries(now);
         result = {
           inFlight: now - startedAtMs < DELIVERY_SETTLE_MS || delivering.has(body.operationId),
@@ -446,8 +448,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           result = sent;
         } finally {
           entry.running -= 1;
-          if (dispatched && !receipt) entry.until = Date.now() + DELIVERY_SETTLE_MS;
-          pruneDeliveries(Date.now());
+          if (dispatched && !receipt) entry.until = elapsedMs() + DELIVERY_SETTLE_MS;
+          pruneDeliveries(elapsedMs());
         }
       } else {
         res.writeHead(404).end();
@@ -498,7 +500,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       body.authority !== undefined;
     // A long answer: the full answer file first, then the preview message,
     // which says whether the file is attached. A failed upload still posts.
-    if (body.answerFile) dispatch();
     const answerFile = body.answerFile
       ? await sendAnswerFile(
           installation.slack,
@@ -509,6 +510,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             rootTs: body.rootTs,
           },
           check,
+          undefined,
+          dispatch,
         )
       : undefined;
     if (answer) await check();

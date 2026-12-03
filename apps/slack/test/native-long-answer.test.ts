@@ -169,24 +169,32 @@ describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)
     answerFile: undefined,
     feedbackRunId: '00000000-0000-4000-8000-0000000003ff',
   });
-  /** Starts the adapter on a fake clock and lets its first window pass. */
-  async function settled(options: Parameters<typeof setup>[0] = {}) {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  /** Fakes the wall clock and the monotonic one; only the monotonic one
+   * (`elapse`) bounds the windows. */
+  function clocks() {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
     vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+  }
+  const elapse = (ms: number) => vi.advanceTimersByTime(ms);
+  /** Starts the adapter on fake clocks and lets its first window pass. */
+  async function settled(options: Parameters<typeof setup>[0] = {}) {
+    clocks();
     const f = await setup(options);
-    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS);
+    elapse(DELIVERY_SETTLE_MS);
     return f;
   }
 
   it("can't vouch for an earlier process's posts: every operation is under way for its first window", async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+    clocks();
     const { state } = await setup();
     const operationId = '00000000-0000-4000-8000-000000000300';
     expect(await state(operationId)).toEqual({ inFlight: true });
-    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS - 1000);
+    // A wall-clock step forward doesn't end the window (F-R3-01).
+    vi.setSystemTime(Date.now() + 2 * DELIVERY_SETTLE_MS);
     expect(await state(operationId)).toEqual({ inFlight: true });
-    vi.setSystemTime(Date.now() + 1000);
+    elapse(DELIVERY_SETTLE_MS - 1000);
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    elapse(1000);
     expect(await state(operationId)).toEqual({ inFlight: false });
   });
 
@@ -233,9 +241,39 @@ describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)
     expect((await deliver(short(operationId))).status).toBe(503);
     expect(postMessage).toHaveBeenCalledOnce();
     expect(await state(operationId)).toEqual({ inFlight: true });
-    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS - 1000);
+    // A wall-clock step forward doesn't end the hold (F-R3-01).
+    vi.setSystemTime(Date.now() + 2 * DELIVERY_SETTLE_MS);
     expect(await state(operationId)).toEqual({ inFlight: true });
-    vi.setSystemTime(Date.now() + 1000);
+    elapse(DELIVERY_SETTLE_MS - 1000);
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    elapse(1000);
+    expect(await state(operationId)).toEqual({ inFlight: false });
+  });
+
+  it('holds nothing for a long answer refused before its file was shared (F-R3-02)', async () => {
+    const { deliver, postMessage, state, order } = await settled({
+      authority: () => Response.json({ error: 'stale_owner' }, { status: 409 }),
+    });
+    const operationId = '00000000-0000-4000-8000-000000000306';
+    expect((await deliver({ operationId })).status).toBe(503);
+    expect(order).toEqual([]);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(await state(operationId)).toEqual({ inFlight: false });
+  });
+
+  it('holds a long answer whose file share got no receipt (F-R3-02)', async () => {
+    const { deliver, state, order } = await settled({
+      complete: async () => {
+        order.push('complete');
+        throw Object.assign(new Error('socket hang up'), { code: 'slack_webapi_request_error' });
+      },
+    });
+    const operationId = '00000000-0000-4000-8000-000000000307';
+    // The preview still posts, saying the file is missing; the share may still show.
+    expect((await deliver({ operationId })).status).toBe(200);
+    expect(order).toEqual(['allocate', 'complete', 'post']);
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    elapse(DELIVERY_SETTLE_MS);
     expect(await state(operationId)).toEqual({ inFlight: false });
   });
 

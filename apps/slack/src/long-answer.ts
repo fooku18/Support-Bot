@@ -26,6 +26,8 @@ export async function sendAnswerFile(
   value: { file: NativeAnswerFile; preview: string; channel: string; rootTs: string },
   authorize: () => Promise<void>,
   transfer = transferSlackFile,
+  /** Called right before the call that shares the file into the thread. */
+  dispatch: () => void = () => {},
 ): Promise<AnswerFileReceipt> {
   const data = answerFileBytes(value.file, value.preview);
   const check = async () => {
@@ -49,6 +51,7 @@ export async function sendAnswerFile(
     await check();
     await transfer(slack, allocation.upload_url, data);
     await check();
+    dispatch();
     const completed = await slack.webClient.files.completeUploadExternal({
       files: [{ id: fileId, title: name }],
       channel_id: value.channel,
