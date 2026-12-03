@@ -745,13 +745,17 @@ yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
 watch. An answer left `uncertain` (the agent stopped while sending it) is
-never sent again. Once no send of it can still post it, it no longer holds
-the thread, and the fix run follows it: no send of it runs in the agent,
-10 minutes have passed since the agent's last send of it ended (or since
-the agent started), and the Slack app reports no delivery of it under way
-(`/native-delivery-state`; a delivery there can outlive the agent's wait).
-If the Slack app can't be asked, the answer still holds the thread. Under
-the thread's
+never sent again. Every post of an answer first checks the run's delivery
+authority with the agent, which refuses once another run took the thread;
+the check waits while a fix admission holds the thread's owner row. So
+only a post the Slack app already started can still show the answer. The
+Slack app reports an operation as under way (`/native-delivery-state`)
+while its delivery runs, for 10 minutes after a post of it that got no
+receipt, and for every operation during its own first 10 minutes (it
+can't vouch for an earlier process's posts). The admission asks under the
+owner row's lock: once the Slack app reports none, the answer no longer
+holds the thread, and the fix run follows it. If the Slack app can't be
+asked, the answer still holds the thread. Under the thread's
 task lock, the admission checks that the watch is still the one the pass
 read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that

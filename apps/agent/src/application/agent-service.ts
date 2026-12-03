@@ -915,9 +915,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('BEGIN');
       if (fix) {
         // A fix run continues an existing thread and never abandons a posted question.
+        // The owner row stays locked until the owner changes: a delivery's
+        // authority check waits for it (the C-R8-02 side effect, below).
         const current = (
           await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1 FOR UPDATE OF t',
             [r.task_key],
           )
         ).rows[0];
@@ -934,8 +936,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // is presented first: a fix run taking the thread now would make its
         // recipient check fail as `stale_owner` (C-R8-02).
         // An answer left `uncertain` (a crash mid-send) is never sent again:
-        // once no send of it can still post it, the fix run may follow it
-        // (the C-R8-02 side effect).
+        // once the Slack app has no post of it under way, the fix run may
+        // follow it; a later post of it fails its authority check, which
+        // waits for this transaction (the C-R8-02 side effect).
         const presenting = (
           await tx.query<{ outcome: string; operation_id: string }>(
             "SELECT outcome,operation_id FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
@@ -945,7 +948,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (presenting) {
           if (
             presenting.outcome !== 'uncertain' ||
-            !(await delivery.answerSettled(current.run_id, presenting.operation_id))
+            !(await delivery.answerSettled(presenting.operation_id))
           )
             fail('answer_presentation_pending');
           options.log.info(

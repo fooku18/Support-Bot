@@ -69,7 +69,7 @@ function fixture(text: string) {
 }
 
 describe('long answer delivery', () => {
-  it('sends an answer within the limit whole, without a file or export authority', async () => {
+  it('sends an answer within the limit whole, without a file, with its delivery authority', async () => {
     const f = fixture('Short answer.');
     const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000300' }));
     const result = await f.service.deliver(runId, 'UOWNER', owner, send);
@@ -78,7 +78,8 @@ describe('long answer delivery', () => {
     const value = send.mock.calls[0]![0];
     expect(value.text).toBe('Short answer.');
     expect(value).not.toHaveProperty('answerFile');
-    expect(value).not.toHaveProperty('authority');
+    // The Slack app checks it right before the post (C-R8-02 side effect).
+    expect(value.authority).toEqual({ runId, actor: 'UOWNER', owner });
     expect(f.actions).toEqual([]);
   });
 

@@ -86,15 +86,6 @@ export async function withdrawQuestion(
   });
 }
 
-/**
- * How long after a send of an answer ended (or, for a send of an earlier
- * process, after this one started) fix admission waits before it asks the
- * Slack app whether its delivery still runs: a request the Slack app reads
- * only after the agent's 180-second wait for `/native-delivery` ended is
- * under way there by then. The Slack app's report decides.
- */
-export const UNCERTAIN_SEND_SETTLE_MS = 10 * 60_000;
-
 export function createNativeAgentDelivery(
   options: NativeAgentOptions,
   receipts: ReturnType<typeof createNativeAgentStorage>,
@@ -114,17 +105,6 @@ export function createNativeAgentDelivery(
   const { row, admit, runModel } = receipts;
   const { authorize, recipient, policyCurrent } = authority;
   const { track, result, inspect, answerable = async () => true } = callbacks;
-  /** When this process started: a send of an earlier process began before it. */
-  const startedAtMs = Date.now();
-  /** This process's answer sends per run: in flight, and when the last send
-   * that left the answer `uncertain` ended. An entry lasts only while a send
-   * runs or for `UNCERTAIN_SEND_SETTLE_MS` after such an end. */
-  const sends = new Map<string, { inFlight: number; endedAtMs?: number }>();
-  const prune = (now: number) => {
-    for (const [id, entry] of sends)
-      if (!entry.inFlight && now - (entry.endedAtMs ?? 0) >= UNCERTAIN_SEND_SETTLE_MS)
-        sends.delete(id);
-  };
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -287,6 +267,13 @@ export function createNativeAgentDelivery(
     },
     async deliveryAuthority(runId: string, actor: string, owner: string, operationId: string) {
       const r = await row(runId, actor, owner);
+      // Waits for a fix admission that holds the thread's owner row (it asks
+      // the Slack app for this delivery under that lock): after it took the
+      // thread, the owner check below refuses (C-R8-02 side effect).
+      await options.pool.query(
+        'SELECT owner FROM native_agents.tasks WHERE task_key=$1 FOR SHARE',
+        [r.task_key],
+      );
       await recipient(r);
       const admitted = await options.pool.query(
         "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND operation_id=$2 AND outcome='uncertain'",
@@ -303,14 +290,6 @@ export function createNativeAgentDelivery(
       owner: string,
       send: NativeAgentSender,
     ): Promise<Record<string, unknown>> {
-      // Registered before the answer can turn `uncertain`, until its send ended.
-      const sending = sends.get(runId) ?? { inFlight: 0 };
-      sending.inFlight += 1;
-      sends.set(runId, sending);
-      // Set once this call turned the answer `uncertain` (only one does), and
-      // cleared when its send confirmed or withheld it. A presentation of an
-      // answer already sent, or already uncertain, leaves the record alone.
-      let left = false;
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
@@ -337,14 +316,11 @@ export function createNativeAgentDelivery(
             )
           ).rows[0];
           if (!d) return { duplicate: true, ...(await inspect(runId, actor, owner)).delivery };
-          left = true;
           // Recheck after admission. Revocation denies sending and cannot confirm a
           // stale owner even when an external ACK arrives after revocation/cancel.
           const admitted = await currentRecipient(r, 'uncertain');
-          if ('withheld' in admitted) {
-            left = false;
+          if ('withheld' in admitted)
             return { outcome: 'withheld', operationId: d.operation_id, reason: admitted.withheld };
-          }
           // Logged once: only one delivery passes admission. An unknown current
           // definition is no reason to log a change.
           if (!(await policyCurrent(r, admitted.cfg).catch(() => true)))
@@ -367,7 +343,9 @@ export function createNativeAgentDelivery(
               ),
               feedbackRunId: runId,
               requesterUserId: r.accepted.userId,
-              ...(long ? { answerFile: long.file, authority: { runId, actor, owner } } : {}),
+              // The Slack app checks this authority right before each post.
+              authority: { runId, actor, owner },
+              ...(long ? { answerFile: long.file } : {}),
             });
             await recipient(r);
             if (long) {
@@ -395,7 +373,6 @@ export function createNativeAgentDelivery(
               [runId, sent.ts, r.task_key, r.owner],
             );
             if (!confirmed.rowCount) fail('delivery_confirmation_refused');
-            left = false;
             return {
               outcome: 'delivered',
               operationId: d.operation_id,
@@ -409,31 +386,21 @@ export function createNativeAgentDelivery(
             );
             return { outcome: 'uncertain', operationId: d.operation_id };
           }
-        })().finally(() => {
-          sending.inFlight -= 1;
-          if (left) sending.endedAtMs = Date.now();
-          prune(Date.now());
-        }),
+        })(),
       );
     },
     /**
      * Phase C: whether the run's `uncertain` answer (its delivery
-     * `operationId`) can no longer reach Slack. An uncertain answer is never
-     * sent again (no replay), so only a send already under way can still
-     * post it: one of this agent process, or one the Slack app still runs
-     * for an earlier request. Settled once no send of the run runs here,
-     * `UNCERTAIN_SEND_SETTLE_MS` have passed since this process's last send
-     * of it ended (or since this process started, for an earlier process's
-     * send), and the Slack app reports no delivery of the operation under
-     * way (`sendInFlight`). Without that report, or when it fails, the
-     * answer is not settled. Fix admission waits for it (C-R8-02 side
-     * effect).
+     * `operationId`) can no longer reach Slack. It is never sent again (no
+     * replay), and every post of it first checks this run's delivery
+     * authority, which refuses once a fix run took the thread. So only a
+     * post the Slack app already dispatched can still show it: the Slack app
+     * reports one as under way while its delivery runs and for a while
+     * after a post without receipt (`sendInFlight`). Without that report, or
+     * when it fails, the answer is not settled. Fix admission asks for it
+     * while it holds the thread's owner row (C-R8-02 side effect).
      */
-    async answerSettled(runId: string, operationId: string, now = Date.now()) {
-      prune(now);
-      const sending = sends.get(runId);
-      if (sending?.inFlight) return false;
-      if (now - (sending?.endedAtMs ?? startedAtMs) < UNCERTAIN_SEND_SETTLE_MS) return false;
+    async answerSettled(operationId: string) {
       if (!options.sendInFlight) return false;
       return (await options.sendInFlight(operationId).catch(() => true)) === false;
     },

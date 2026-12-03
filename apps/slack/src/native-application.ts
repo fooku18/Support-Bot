@@ -90,6 +90,12 @@ class PlanReplyRefusal extends Error {
 }
 
 const RUN_ID = /^[a-f0-9-]{36}$/;
+/**
+ * How long a post to Slack without receipt (a timeout, a lost connection)
+ * may still show up in the thread: Slack applies a post it received within
+ * seconds, so well above that.
+ */
+export const DELIVERY_SETTLE_MS = 10 * 60_000;
 
 type AcceptedRequest = Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'];
 
@@ -302,10 +308,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     presentations.set(key, work);
     return work;
   }
-  // Answer deliveries under way here, by operation ID: the agent's wait for
-  // `/native-delivery` can end before the delivery does. Fix admission past
-  // an `uncertain` answer asks for its operation (phase C).
-  const delivering = new Map<string, number>();
+  // Deliveries that may still post, by operation ID (phase C: fix admission
+  // past an `uncertain` answer asks for its operation). One runs here (the
+  // agent's wait for `/native-delivery` can end first), or one of its posts
+  // got no receipt less than DELIVERY_SETTLE_MS ago, so Slack may still show
+  // it. This process can't vouch for an earlier one's posts: it reports every
+  // operation as under way for its first DELIVERY_SETTLE_MS. A post that
+  // hasn't started checks the agent's delivery authority first, which
+  // refuses once a fix run took the thread.
+  const startedAtMs = Date.now();
+  const delivering = new Map<string, { running: number; until?: number }>();
+  const pruneDeliveries = (now: number) => {
+    for (const [id, entry] of delivering)
+      if (!entry.running && (entry.until ?? 0) <= now) delivering.delete(id);
+  };
   const inputs = nativeInputHandler({ token, installations });
   const expected = Buffer.from(`Bearer ${token}`);
   const server = http.createServer((req, res) => {
@@ -409,16 +425,29 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       } else if (req.url === '/native-delivery-state') {
         if (typeof body.operationId !== 'string' || body.operationId.length > 200)
           throw new Error('delivery state refused');
-        result = { inFlight: delivering.has(body.operationId) };
+        const now = Date.now();
+        pruneDeliveries(now);
+        result = {
+          inFlight: now - startedAtMs < DELIVERY_SETTLE_MS || delivering.has(body.operationId),
+        };
       } else if (req.url === '/native-delivery') {
         const operationId = typeof body.operationId === 'string' ? body.operationId : '';
-        delivering.set(operationId, (delivering.get(operationId) ?? 0) + 1);
+        const entry = delivering.get(operationId) ?? { running: 0 };
+        entry.running += 1;
+        delivering.set(operationId, entry);
+        let dispatched = false;
+        let receipt = false;
         try {
-          result = await deliver(body);
+          const sent = await deliver(body, () => (dispatched = true));
+          // A long answer's receipt needs its file attached too.
+          receipt =
+            typeof sent.ts === 'string' &&
+            (body.answerFile === undefined || sent.answerFile?.attached === true);
+          result = sent;
         } finally {
-          const left = (delivering.get(operationId) ?? 1) - 1;
-          if (left) delivering.set(operationId, left);
-          else delivering.delete(operationId);
+          entry.running -= 1;
+          if (dispatched && !receipt) entry.until = Date.now() + DELIVERY_SETTLE_MS;
+          pruneDeliveries(Date.now());
         }
       } else {
         res.writeHead(404).end();
@@ -435,8 +464,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       else res.destroy();
     }
   }
-  /** One answer delivery: the long answer's file first, then the message. */
-  async function deliver(body: ReturnType<typeof JSON.parse>) {
+  /** One delivery: a long answer's file first, then the message. `dispatch`
+   * marks that a post to Slack starts. */
+  async function deliver(body: ReturnType<typeof JSON.parse>, dispatch: () => void) {
     const identity = parseTaskKey(body.taskKey);
     if (
       !identity ||
@@ -460,8 +490,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         operationId: body.operationId,
       });
     };
+    // An answer (its feedback, its file or its authority marks it, unlike a
+    // notice) checks its delivery authority right before each post.
+    const answer =
+      body.feedbackRunId !== undefined ||
+      body.answerFile !== undefined ||
+      body.authority !== undefined;
     // A long answer: the full answer file first, then the preview message,
     // which says whether the file is attached. A failed upload still posts.
+    if (body.answerFile) dispatch();
     const answerFile = body.answerFile
       ? await sendAnswerFile(
           installation.slack,
@@ -474,7 +511,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           check,
         )
       : undefined;
-    if (answerFile) await check();
+    if (answer) await check();
+    dispatch();
     return {
       ...(await nativeAgentSender(installation.slack)({
         ...body,

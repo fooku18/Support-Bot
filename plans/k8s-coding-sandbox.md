@@ -707,29 +707,31 @@ open items accepted under PR C's release gate, nothing else.
   before. The park TTL and the parked limit are unchanged: closing the
   sandbox doesn't touch the record.
 - **The C-R8-02 side effect, an uncertain answer.** An `uncertain` answer
-  is never sent again (no replay; an operator settles it), so it can still
-  appear in Slack only through a send already under way: one of this agent
-  process, or a delivery the Slack app still runs for an earlier request
-  (the agent's 180-second wait for `/native-delivery` ends, the Slack
-  app's handler doesn't). The agent's delivery tracks its sends per run
-  (one active agent process holds the bootstrap lease): an entry lives
-  while a send runs, and for `UNCERTAIN_SEND_SETTLE_MS` (10 minutes) after
-  a send that left the answer uncertain; a presentation that sends nothing
-  (an answer already uncertain, a `status` mention) leaves it alone. The
-  Slack app counts its `/native-delivery` handlers per operation ID and
-  answers `/native-delivery-state` (one Slack app process; a restart ends
-  its handlers). An uncertain answer counts as settled once no send of it
-  runs in the agent, 10 minutes passed since the agent's last send of it
-  ended (or since the agent started: a request the Slack app reads late is
-  under way there by then), and the Slack app reports no delivery of its
-  operation; without that report, or when it fails, it isn't. Fix
-  admission still refuses while the owner's answer is `retained`, or
-  `uncertain` and not settled (`answer_presentation_pending`), so a fix run
-  never overtakes an answer that may still be presented; after that it
-  follows it (`native fix admission past an uncertain answer run_id=…`).
-  No schema change: the deliveries table has no timestamp, and the rule
-  needs none.
-
+  is never sent again (no replay; an operator settles it). The Slack app
+  owns the posts, so it decides whether one can still show the answer:
+  - Fence: every answer delivery carries the run's delivery authority, and
+    the Slack app checks it with the agent (`/agents/delivery-authority`)
+    right before each post, short answers too (before, only a long
+    answer's). The check refuses once another run took the thread
+    (`stale_owner`), and it first reads the thread's owner row `FOR SHARE`,
+    so it waits while a fix admission holds that row (`FOR UPDATE OF t`)
+    and sees the new owner after it. A request the Slack app reads late
+    posts nothing.
+  - Posts already started: the Slack app counts its `/native-delivery`
+    handlers per operation ID, and holds an operation for
+    `DELIVERY_SETTLE_MS` (10 minutes) after a post without receipt (a
+    timeout or lost connection: Slack may still apply it; a long answer
+    also needs its file attached). For its first 10 minutes after a start
+    it reports every operation as under way: it can't vouch for an earlier
+    process's posts. It answers `/native-delivery-state`.
+  - Fix admission, under the owner row's lock, refuses while the owner's
+    answer is `retained`, or `uncertain` and the Slack app reports its
+    operation under way or can't be asked (`answer_presentation_pending`).
+    After that it follows it (`native fix admission past an uncertain
+answer run_id=…`). The agent keeps no state for it.
+  - No schema change.
+  - Premises: one Slack app process serves `/native-delivery`; Slack
+    applies a post it received within 10 minutes.
 - **Review round 1** (`d265299`, changes requested, three major findings,
   all fixed):
   - F-R1-01: a delivery the Slack app still ran after the agent's wait
@@ -741,11 +743,25 @@ open items accepted under PR C's release gate, nothing else.
     uncertain sets it now.
   - F-R1-03: the per-run record grew with every answered run. It now
     lasts only while a send runs or while an uncertain answer settles.
+- **Review round 2** (`3c967f3`, changes requested, two major findings and
+  one minor, all fixed):
+  - F-R2-01: a post that reached Slack but lost its reply was no longer
+    under way at once, and a restart lost the evidence. The Slack app
+    holds a post without receipt for 10 minutes, and every operation for
+    its first 10 minutes.
+  - F-R2-02: a request the Slack app read after the report could still
+    post a short answer. Every answer post checks its delivery authority
+    first, and that check waits for a fix admission holding the owner row.
+  - F-R2-03 (minor): the held-lookup test releases the lookup in
+    `finally`.
+  - The agent-side send tracking of round 1 (F-R1-02, F-R1-03) is gone:
+    the Slack app's report and the fence replace it.
 - **Verification.**
   - T0–T2 pass at `d265299`.
   - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
     GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
     `telemetry` 8.
+  - T3 at `3c967f3` (images `c-3c967f3`): the same suites and counts.
   - T5 `coding-babysit`: pending.
 
 ### Sandbox provider and lifecycle

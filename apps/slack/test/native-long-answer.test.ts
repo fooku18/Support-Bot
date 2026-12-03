@@ -31,7 +31,7 @@ vi.mock('../src/file-upload.js', async (original) => ({
     fixtures.transfers++;
   },
 }));
-import { startNativeAdapter } from '../src/native-application.js';
+import { DELIVERY_SETTLE_MS, startNativeAdapter } from '../src/native-application.js';
 
 const realFetch = globalThis.fetch;
 let adapter: Awaited<ReturnType<typeof startNativeAdapter>> | undefined;
@@ -39,6 +39,7 @@ afterEach(async () => {
   await adapter?.close();
   adapter = undefined;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const rootTs = '1792940000.100001';
@@ -53,6 +54,7 @@ async function setup(
     authority?: () => Response;
     thread?: Array<Record<string, unknown>>;
     members?: () => Promise<unknown>;
+    post?: () => Promise<unknown>;
   } = {},
 ) {
   fixtures.transfers = 0;
@@ -60,6 +62,7 @@ async function setup(
   const split = splitLongAnswer(long)!;
   const postMessage = vi.fn(async () => {
     order.push('post');
+    if (options.post) return options.post();
     return { ok: true, message: { ts: '1792940000.200001' } };
   });
   const installation = testInstallation(
@@ -160,34 +163,101 @@ async function setup(
 }
 
 describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)', () => {
+  const short = (operationId: string) => ({
+    operationId,
+    text: 'The short answer.',
+    answerFile: undefined,
+    feedbackRunId: '00000000-0000-4000-8000-0000000003ff',
+  });
+  /** Starts the adapter on a fake clock and lets its first window pass. */
+  async function settled(options: Parameters<typeof setup>[0] = {}) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+    const f = await setup(options);
+    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS);
+    return f;
+  }
+
+  it("can't vouch for an earlier process's posts: every operation is under way for its first window", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+    const { state } = await setup();
+    const operationId = '00000000-0000-4000-8000-000000000300';
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS - 1000);
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    vi.setSystemTime(Date.now() + 1000);
+    expect(await state(operationId)).toEqual({ inFlight: false });
+  });
+
   it('reports a delivery the agent stopped waiting for as under way until it ended (F-R1-01)', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let lookups = 0;
-    const { deliver, postMessage, state } = await setup({
+    const { deliver, postMessage, state } = await settled({
       // The first membership lookup (the delivery's authority) holds.
       members: async () => {
         if (lookups++ === 0) await held;
         return { ok: true, members: ['U1'], response_metadata: {} };
       },
     });
-    const operationId = '00000000-0000-4000-8000-000000000301';
-    expect(await state(operationId)).toEqual({ inFlight: false });
-    // A short answer; the agent's wait ends (it timed out or stopped) before the post.
-    const agent = new AbortController();
-    const request = deliver(
-      { operationId, text: 'The short answer.', answerFile: undefined, authority: undefined },
-      agent.signal,
-    ).catch(() => undefined);
-    await vi.waitFor(() => expect(lookups).toBe(1));
-    agent.abort();
-    await request;
-    // The delivery still runs here: it may still post the answer.
+    try {
+      const operationId = '00000000-0000-4000-8000-000000000301';
+      expect(await state(operationId)).toEqual({ inFlight: false });
+      // The agent's wait ends (it timed out or stopped) before the post.
+      const agent = new AbortController();
+      const request = deliver(short(operationId), agent.signal).catch(() => undefined);
+      await vi.waitFor(() => expect(lookups).toBe(1));
+      agent.abort();
+      await request;
+      // The delivery still runs here: it may still post the answer.
+      expect(await state(operationId)).toEqual({ inFlight: true });
+      expect(await state('00000000-0000-4000-8000-000000000302')).toEqual({ inFlight: false });
+      release();
+      await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
+      // Posted with its receipt: nothing more can show.
+      await vi.waitFor(async () => expect(await state(operationId)).toEqual({ inFlight: false }));
+    } finally {
+      release();
+    }
+  });
+
+  it('holds a post without receipt as under way for the window after it (F-R2-01)', async () => {
+    const { deliver, postMessage, state } = await settled({
+      // Slack may have received the post; the connection was lost before its reply.
+      post: async () => {
+        throw Object.assign(new Error('socket hang up'), { code: 'slack_webapi_request_error' });
+      },
+    });
+    const operationId = '00000000-0000-4000-8000-000000000303';
+    expect((await deliver(short(operationId))).status).toBe(503);
+    expect(postMessage).toHaveBeenCalledOnce();
     expect(await state(operationId)).toEqual({ inFlight: true });
-    expect(await state('00000000-0000-4000-8000-000000000302')).toEqual({ inFlight: false });
-    release();
-    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
-    await vi.waitFor(async () => expect(await state(operationId)).toEqual({ inFlight: false }));
+    vi.setSystemTime(Date.now() + DELIVERY_SETTLE_MS - 1000);
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    vi.setSystemTime(Date.now() + 1000);
+    expect(await state(operationId)).toEqual({ inFlight: false });
+  });
+
+  it('never posts an answer whose delivery authority a fix run ended, even a request read after the report (F-R2-02)', async () => {
+    const { deliver, postMessage, state, calls } = await settled({
+      // The fix run took the thread: the agent refuses the old run's authority.
+      authority: () => Response.json({ error: 'stale_owner' }, { status: 409 }),
+    });
+    const operationId = '00000000-0000-4000-8000-000000000304';
+    expect(await state(operationId)).toEqual({ inFlight: false });
+    // The old request reaches the Slack app only now.
+    expect((await deliver(short(operationId))).status).toBe(503);
+    expect(calls).toContain('/agents/delivery-authority');
+    expect(postMessage).not.toHaveBeenCalled();
+    // Nothing was posted, so nothing is held.
+    expect(await state(operationId)).toEqual({ inFlight: false });
+    // An answer without its authority isn't posted either.
+    expect(
+      (await deliver({ ...short('00000000-0000-4000-8000-000000000305'), authority: undefined }))
+        .status,
+    ).toBe(503);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 });
 

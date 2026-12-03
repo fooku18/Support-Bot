@@ -11,7 +11,6 @@ import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
-import { UNCERTAIN_SEND_SETTLE_MS } from '../../src/application/agent-delivery.js';
 import { digest } from '../../src/application/agent-support.js';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
@@ -886,16 +885,18 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
     s.client.query.mock.calls.some(([sql]) =>
       String(sql).includes('INSERT INTO native_agents.requests'),
     );
-  // A crash mid-send left the owner's answer uncertain; this process just
-  // started, so the earlier process's send may still post it.
+  // A crash mid-send left the owner's answer uncertain, and the Slack app
+  // may still post it (its delivery runs, or a post got no receipt).
   expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
   expect(inserted()).toBe(false);
-  await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS);
-  // The Slack app still runs the earlier request's delivery: it may still
-  // post the answer (F-R1-01).
-  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
-  expect(inserted()).toBe(false);
-  // Once no send can still post it (it is never sent again), the fix run follows.
+  // The owner row is locked while the admission asks: a post's authority
+  // check waits for the owner change (F-R2-02).
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      /^SELECT r\.\* FROM native_agents\.tasks t .* FOR UPDATE OF t$/.test(String(sql)),
+    ),
+  ).toBe(true);
+  // Once no post can still show it (it is never sent again), the fix run follows.
   slackSending = false;
   // A retained answer is still to be presented: it keeps the thread.
   outcome = 'retained';
