@@ -131,8 +131,23 @@ automatically, merging or suppressing runs, alert-specific code paths.
   investigation's conclusion; a query for the slow query's signature returned
   only that first thread, with excerpts around the match. Message content
   stays out of this record.
-- Live: pending.
-- Replay: pending.
+- T4 stub suite on the local test instance built from this branch: 7 of
+  8 passed. The failure is the known cancel-control flake, unrelated to this
+  change.
+- T5 gateway suite (`--tools none`) on the same instance: passed. The
+  tool's own live check runs on staging after the rollout.
+- Replay (Opus, high effort, the 2026-12-03 05:55 buy-box alert as of its
+  time, 4 runs, about $6 in total): every run listed the channel with a query
+  for the alert's subject. All 4 runs found and read the 2026-12-02 18:30
+  repeat of this alert, and 3 of 4 answers cited it with the earlier
+  2026-12-01 occurrence and called this the third time. In no run did the
+  answer link the unrelated search-indexer alert (the control). No run
+  reached the sibling database alert of 2026-12-02 14:23 and its slow-query
+  conclusion: that thread does not name the buy-box, and no run searched the
+  channel again for the database once the evidence pointed at it. A sentence
+  in the tool description telling the model to search for the shared
+  component's name changed nothing in 2 more runs, so the change was
+  reverted. Linking siblings stays with the model's own search.
 
 ## Rollout
 
@@ -145,5 +160,6 @@ deployment and not yet started is refused with the usual
 
 ## Open items
 
-- [ ] T5/live check in the test channel
-- [ ] Replay of the 2026-12-03 05:55 buy-box alert
+- [x] T5 gateway suite
+- [ ] Live check of the tool in the test channel after the rollout
+- [x] Replay of the 2026-12-03 05:55 buy-box alert
