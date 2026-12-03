@@ -21,6 +21,7 @@
  * which admits the same host lists for the tools network.
  */
 
+import { startMcpRuntime } from './mcp-service.js';
 import {
   admittedHostsFromEnv,
   cliRuntimeConfiguration,
@@ -1321,7 +1322,9 @@ export async function handleSlack(
 
 export async function startCliRuntimeServer(): Promise<void> {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port, proxyUrl, codingPublish } = cliRuntimeConfiguration();
+  const config = cliRuntimeConfiguration();
+  const { admitted, port, proxyUrl, codingPublish } = config;
+  const { mcp, stopMcp } = startMcpRuntime(config);
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1378,6 +1381,15 @@ export async function startCliRuntimeServer(): Promise<void> {
         json(res, 200, readinessReport());
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/mcp/catalog') {
+        const data = await mcp.catalog(
+          url.searchParams.get('teamId'),
+          url.searchParams.get('channelId'),
+          url.searchParams.get('serverId'),
+        );
+        json(res, data ? 200 : 404, data ?? { error: 'MCP binding unavailable' });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/datadog/catalog') {
         json(
           res,
@@ -1389,7 +1401,12 @@ export async function startCliRuntimeServer(): Promise<void> {
         );
         return;
       }
+      if (req.method === 'POST' && url.pathname === '/mcp' && !(await mcp.isEnabled())) {
+        json(res, 404, { error: 'not found' });
+        return;
+      }
       const handlers: Record<string, (body: unknown, signal: AbortSignal) => Promise<unknown>> = {
+        '/mcp': (body, signal) => mcp.call(body, signal),
         '/datadog': handleDatadog,
         '/cloudflare': handleCloudflare,
         '/slack': handleSlack,
@@ -1424,6 +1441,7 @@ export async function startCliRuntimeServer(): Promise<void> {
     );
   });
   const shutdown = (): void => {
+    stopMcp();
     sync.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();

@@ -173,7 +173,8 @@ async function client(): Promise<void> {
   const secretReads: string[] = [];
   let configVersion = 1;
 
-  // The synthetic settings service: the three internal routes the CLI runtime uses.
+  let mcpWrites = 0;
+  // Synthetic settings service for runtime sync and readiness.
   const settings = http.createServer(async (req, res) => {
     const parts: Buffer[] = [];
     for await (const part of req) parts.push(Buffer.from(part as Uint8Array));
@@ -182,6 +183,13 @@ async function client(): Promise<void> {
       return;
     }
     const url = new URL(req.url ?? '/', 'http://admin');
+    if (req.method === 'GET' && url.pathname === '/internal/mcp-servers') {
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end('{"enabled":false,"servers":[]}');
+      return;
+    }
+    if (url.pathname.startsWith('/internal/mcp-servers/')) mcpWrites++;
     if (req.method === 'GET' && url.pathname === '/internal/tool-instances') {
       const body = JSON.stringify({
         configVersion,
@@ -353,6 +361,18 @@ async function client(): Promise<void> {
   });
 
   const full = await bind(all);
+  await check('disabled-mcp-hides-catalog-and-dispatch', async () => {
+    const headers = { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' };
+    const catalog = await fetch(
+      `${runtimeUrl}/mcp/catalog?teamId=T1&channelId=C1&serverId=absent`,
+      { headers },
+    );
+    assert.equal(catalog.status, 404);
+    const call = await fetch(`${runtimeUrl}/mcp`, { method: 'POST', headers, body: '{}' });
+    assert.equal(call.status, 404);
+    assert.equal(mcpWrites, 0);
+    return { catalog: catalog.status, call: call.status, credentialOrStatusWrites: mcpWrites };
+  });
   await check('channel-assignment-builds-the-tool-list', async () => {
     const names = Object.keys(full.tools).sort();
     for (const name of [
