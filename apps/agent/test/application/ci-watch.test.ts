@@ -689,6 +689,34 @@ describe('the pipeline watch after a restart', () => {
     expect(reports).toHaveLength(1);
   });
 
+  it('keeps a workspace past 24 hours only for a record the poller reads (G-R2-02)', async () => {
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 10 * DAY);
+    const dir = path.join(paths.root, 'watch');
+    fs.mkdirSync(dir, { recursive: true });
+    const stray = path.join(dir, '.backup.json');
+    fs.writeFileSync(stray, '{}');
+    fs.utimesSync(stray, new Date(now), new Date(now));
+    const retain = (at: number) =>
+      sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now: at,
+        watchUntilRemoved: true,
+      });
+    // A name the poller never reads (nor removes) ages out after 24 hours.
+    expect(await retain(now + WATCH_MAX_AGE_MS - 60_000)).toEqual([]);
+    const valid = path.join(dir, `${SLUG}.pending`);
+    fs.writeFileSync(valid, '{}');
+    fs.utimesSync(valid, new Date(now), new Date(now));
+    // A valid sibling still keeps the workspace until the poller removed it.
+    expect(await retain(now + 10 * DAY)).toEqual([]);
+    fs.rmSync(valid);
+    expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
+  });
+
   it('keeps a watched workspace only 24 hours without the poller (C-R4-03)', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);

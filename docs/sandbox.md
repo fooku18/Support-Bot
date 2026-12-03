@@ -689,7 +689,12 @@ keeps the workspace while any watch or pending record exists, however old:
 only the poller removes a record, once it reported the watch's end or gave
 up (48 hours after the last publication). A watch that expired before a
 retention pass, also during a long stop of the agent, still gets its
-`expired` report. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
+chance to send the `expired` report. The poller also runs while the
+sandbox lifecycle can't start (it needs no sandbox to report; a fix
+admission then waits as busy), and a pending record whose run ID can't be
+one is removed. A file in `watch/` that isn't a checkout's record (the
+poller neither reads nor removes it) keeps the workspace for 24 hours
+only. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
 to 0, when no pass removes the record), one older than 24 hours has
 expired and keeps nothing. A pass changes
 or removes the record only while no run of the workspace is active and the

@@ -439,8 +439,12 @@ export function liveWatch(
   let unreadable = false;
   for (const name of names) {
     if (!name.endsWith('.json') && !name.endsWith('.pending')) continue;
+    // Only a record the poller reads (a valid checkout slug) is kept longer
+    // than 24 hours: the poller never removes another name (G-R2-02).
+    const slug = name.slice(0, name.lastIndexOf('.'));
+    const bound = validSlug(slug) ? maxAgeMs : WATCH_MAX_AGE_MS;
     try {
-      if (fs.statSync(path.join(dir, name)).mtimeMs + maxAgeMs > nowMs) return 'live';
+      if (fs.statSync(path.join(dir, name)).mtimeMs + bound > nowMs) return 'live';
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true;
     }

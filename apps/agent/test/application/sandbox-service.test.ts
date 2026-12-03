@@ -211,7 +211,7 @@ it('without publication, the pass gets no task-completion sweep', async () => {
   vi.useFakeTimers();
   const { service, sandbox } = setup();
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined);
+  expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
   await service.close();
 });
 
@@ -287,6 +287,42 @@ async function passOnce(setupResult: ReturnType<typeof setup>) {
   });
   await vi.advanceTimersByTimeAsync(60_000);
 }
+
+it('without a sandbox the watch still runs each pass, and admits no fix run (G-R2-01)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding, { send: async () => ({ ts: '1794740099.000001' }) });
+  // The sandbox lifecycle can't start (RBAC denied): its pass runs only the watch.
+  Object.assign(s.sandbox, { provider: null });
+  s.sandbox.pass.mockImplementation(async (_after?: unknown, unavailable?: () => Promise<void>) => {
+    await unavailable?.();
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(watch.order).toEqual(['watch', 'watch']);
+  // An expired watch's report needs no sandbox; a fix run does.
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
+    outcome: 'busy',
+    reason: 'sandbox_unavailable',
+  });
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    ),
+  ).toBe(false);
+  await s.service.close();
+});
+
+it('a damaged pending record names no publication: no query fails on it (G-R2-03)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding);
+  await passOnce(s);
+  const before = s.queries.length;
+  expect(await watch.hooks().receipt('broken', 'group/app')).toBeNull();
+  expect(s.queries).toHaveLength(before);
+  await s.service.close();
+});
 
 it('with a pipeline watch, each pass runs the watch first, then the task-completion sweep (C)', async () => {
   vi.useFakeTimers();
@@ -892,17 +928,19 @@ it('reads a publication receipt by run and project for the watch (C-R2-05)', asy
   const s = setup(watch.binding, {
     query: (sql, values) =>
       sql.startsWith('SELECT outcome,evidence FROM native_agents.publications')
-        ? values[0] === 'run-p' && values[1] === 'group/app'
+        ? values[0] === '00000000-0000-4000-8000-0000000000a1' && values[1] === 'group/app'
           ? { rows: [{ outcome: 'confirmed', evidence: { commit: 'b'.repeat(40) } }], rowCount: 1 }
           : { rows: [], rowCount: 0 }
         : null,
   });
   await passOnce(s);
-  expect(await watch.hooks().receipt('run-p', 'group/app')).toEqual({
+  expect(await watch.hooks().receipt('00000000-0000-4000-8000-0000000000a1', 'group/app')).toEqual({
     outcome: 'confirmed',
     commit: 'b'.repeat(40),
   });
-  expect(await watch.hooks().receipt('run-q', 'group/app')).toBeNull();
+  expect(
+    await watch.hooks().receipt('00000000-0000-4000-8000-0000000000a2', 'group/app'),
+  ).toBeNull();
   await s.service.close();
 });
 
