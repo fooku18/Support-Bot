@@ -181,7 +181,7 @@ running the test. Keep the IDs out of the discovery prompts.
 Answer scenarios need a channel without tools, so that a real model must
 answer from the conversation alone; tool scenarios need theirs.
 A scenario needs the kinds in its `requires`, and `webSearch` or `webFetch`
-when a step uses it. Only gateway scenarios
+when a step uses it. Within the default suites, only gateway scenarios
 need tools: the driver refuses a stub scenario that needs one
 (`stub_scenario_needs_no_tools`), so in the stub suite it only clears the
 channel's tools and restores them.
@@ -208,12 +208,7 @@ channel's tools and restores them.
 It only assigns and unassigns existing instances. It never creates, edits or
 deletes an instance and never reads or sends a credential.
 
-**Without `E2E_ADMIN_TOKEN`**, the driver checks the channel as it is. An
-answer scenario on a channel with tools is BLOCKED
-(`answer_fixture_requires_channel_without_tools`), a tool scenario without a
-ready assignment of its kind too (`ready_<kind>_assignment_required`). A
-device without the token runs the scenarios without tools on a channel
-without tools: `--tools none`.
+Every ordinary stub scenario checks the stored MCP assignments with `E2E_ADMIN_TOKEN`, including before reusing a cached pass. A missing token, an unreadable assignment or an assigned MCP server blocks the scenario.
 
 #### Tool scopes
 
@@ -385,6 +380,8 @@ bundles replace the image's own application files, so the image supplies the
 OS and the locked dependencies. PostgreSQL is reached through a Unix socket in
 the run folder. A separate container runs a Code Mode script with only the
 image's own install.
+
+For rollback qualification, add `--previous-image-tag <tag>` to the backup command. Build that local `support-agent/native-answer` image from the pre-migration revision on main. Its packaged agent reads a pinned request on the migrated store and creates an old-format request whose pins default to an empty list.
 
 `backup` follows the
 [restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore):
@@ -843,3 +840,24 @@ channel and approved test tool instances. The sender credential stays in
 the same app. Never substitute missing operator fixtures or print
 credentials. See [live-test-rules.md](live-test-rules.md) for the complete authorization
 boundaries.
+
+### Remote MCP instance checks
+
+L1 runs the standalone client once against the reference n8n server. On the dedicated instance run
+`npm run mcp:probe -- --instance-dir ~/support-agent-mcp-test --server n8n-org-chart`.
+It compares discovery with the recorded contract and reads the org chart at depth one.
+
+L2 uses the stub model and the real n8n server. After owner approval, the operator enables MCP,
+selects only `get_org_chart` in Custom mode and assigns only n8n to the designated test channel.
+Set `E2E_MCP_REFERENCE_ENDPOINT` in the instance’s private `.env.e2e` to the independently agreed reference URL.
+Run `npm run test:native:live -- --instance-dir ~/support-agent-mcp-test --scenario tests/live/scenarios/l2/mcp-org-chart.json --run --switch-mode`.
+The driver verifies the switch and assignment before posting. The model calls once and posts the
+validated tree depth and node count. If interrupted after posting, pass the saved report to
+`--resume-report` to continue the same Slack request. For `channel_tool_restore_unconfirmed`,
+the report identifies the channel and lists its original built-in tool kinds and instance IDs
+under `toolAssignment.original`. Ordinary T4 and CI exclude this scenario. Restore the exact prior
+assignment and selection and switch MCP off after the check, including on failure.
+
+L3 uses gateway mode with the same single assignment and requires separate owner approval.
+Ask the natural question from the plan once, verify the model chose the assigned server and
+`get_org_chart`, and retain structural evidence only. M5 adds live-driver assignment support.

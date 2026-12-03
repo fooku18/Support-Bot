@@ -70,7 +70,9 @@ class BoundedTransport extends IsolatedVmCodeModeTransport {
       dispatch: async (tool, args) => {
         reads += 1;
         if (reads > maxReads) throw new Error(`a script may make at most ${maxReads} read calls`);
-        return codeModeReadResult(await options.dispatch(tool, args));
+        const reply = await options.dispatch(tool, args);
+        if (tool === 'mcp_describe_tools') return { ok: true, data: reply };
+        return codeModeReadResult(reply);
       },
     });
     if (Buffer.byteLength(JSON.stringify(result) ?? '') <= maxOutputBytes) return result;

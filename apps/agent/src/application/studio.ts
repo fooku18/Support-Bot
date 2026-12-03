@@ -15,6 +15,7 @@ import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
 import {
   coordinatorAdminSnapshot,
+  type CoordinatorConfig,
   coordinatorRunConfiguration,
   resolveChannelModel,
 } from './configuration/config.js';
@@ -147,6 +148,38 @@ export function studioRequestAllowed(
   return true;
 }
 
+// A readiness report republishes with a new version, document hash and policy ID.
+function studioPolicyKey(config: CoordinatorConfig) {
+  const { document } = coordinatorAdminSnapshot(config);
+  if (!document.toolAssignments.some((channel) => channel.mcpServers?.length)) return config.hash;
+  return hash(
+    JSON.stringify({
+      ...config,
+      hash: undefined,
+      version: undefined,
+      sourceJson: {
+        ...document,
+        hash: undefined,
+        version: undefined,
+        authorizationPolicy: {
+          ...document.authorizationPolicy,
+          policyId:
+            document.authorizationPolicy.policyId === `admin-v${document.version}`
+              ? undefined
+              : document.authorizationPolicy.policyId,
+        },
+        toolAssignments: document.toolAssignments.map((channel) => ({
+          ...channel,
+          mcpServers: channel.mcpServers?.map((server) => ({
+            ...server,
+            ready: undefined,
+            detail: undefined,
+          })),
+        })),
+      },
+    }),
+  );
+}
 export async function createNativeStudio(options: {
   service: NativeAgentOptions;
   identity: IntakeRequest;
@@ -160,6 +193,7 @@ export async function createNativeStudio(options: {
   const { origins, ...address } = studioAddress(options.port, options.publicOrigin);
   const stop = new AbortController();
   const initial = await service.configuration();
+  const policyKey = studioPolicyKey(initial);
   const instructions = await service.channelInstructions(identity);
   const current = coordinatorRunConfiguration(initial, identity.teamId, identity.channelId);
   const model = resolveChannelModel(initial, identity.teamId, identity.channelId);
@@ -193,18 +227,25 @@ export async function createNativeStudio(options: {
         : {}),
     });
     if (!decision.allowed) throw new Error('studio authorization revoked');
-    if (cfg.hash !== initial.hash || (await service.channelInstructions(identity)) !== instructions)
+    if (
+      (cfg.hash !== initial.hash && studioPolicyKey(cfg) !== policyKey) ||
+      (await service.channelInstructions(identity)) !== instructions
+    )
       throw new Error('Studio test policy changed; restart Studio and start a fresh chat');
     await options.authority();
   };
   await guard();
   const binding = await service.services(identity, stop.signal);
   // Message reads act for a Slack thread's requester; Studio has no thread.
-  const reads = createReadServiceTools({
-    ...binding,
-    catalog: { ...binding.catalog, slackMessages: false },
-    authorize: guard,
-  });
+  const mcpPins = (await service.mcp?.accept(initial, identity, stop.signal)) ?? [];
+  const reads = {
+    ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard),
+    ...createReadServiceTools({
+      ...binding,
+      catalog: { ...binding.catalog, slackMessages: false },
+      authorize: guard,
+    }),
+  };
   const codeMode =
     Object.keys(reads).length > 0 && channelToolGranted(initial, identity, 'codeMode')
       ? nativeCodeModeTools(reads, () => guard('codeMode'))
@@ -229,7 +270,7 @@ export async function createNativeStudio(options: {
     ...service.limits,
     contextTokens: modelBinding.selection.contextTokens,
   });
-  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION]))}`;
+  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : [])]))}`;
   const middleware: Middleware = async (c, next) => {
     // Native request context ownership checks also fence cold resumes from an
     // older trusted definition. UI-selected resource IDs never confer authority.

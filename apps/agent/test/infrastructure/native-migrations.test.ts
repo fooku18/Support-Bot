@@ -27,20 +27,26 @@ function storeWith(...states: Array<string[] | { code: string }>) {
 
 describe('native migrations', () => {
   it('lists append-only IDs in order', () => {
-    expect(names).toEqual(['0001-baseline', '0002-drop-exports', '0003-publications']);
+    expect(names).toEqual([
+      '0001-baseline',
+      '0002-drop-exports',
+      '0003-publications',
+      '0004-mcp-run-pins',
+    ]);
     expect([...names].sort()).toEqual(names);
   });
 
   it('reports 0003-publications pending on a store migrated to 0002', async () => {
     expect(await pendingNativeMigrations(storeWith(names.slice(0, 2)).pool)).toEqual([
       '0003-publications',
+      '0004-mcp-run-pins',
     ]);
   });
 
   it('lets an image that predates 0003-publications run on a store that has it', () => {
     expect(migrationStatus('native', names.slice(0, 2), names)).toEqual({
       pending: [],
-      ahead: ['0003-publications'],
+      ahead: ['0003-publications', '0004-mcp-run-pins'],
     });
   });
 

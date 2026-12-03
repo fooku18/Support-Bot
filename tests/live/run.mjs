@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import os from 'node:os';
 /** Designated-instance scenario driver (T4 and T5).
  * The instance's model mode is the one `test:stack:up --model-mode` recorded.
  * On a stub instance the driver runs `"model": "stub"` scenarios against the
@@ -64,7 +65,53 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const fail = (code) => {
   throw new LiveError(code, true);
 };
-export function validateScenario(value) {
+const l2Path = 'tests/live/scenarios/l2/mcp-org-chart.json';
+const l2Prompt = 'STUB_MCP n8n-org-chart get_org_chart {"max_depth":1}';
+function requireMcpTestTarget(root, d) {
+  if (
+    d.project !== 'support-agent-mcp' ||
+    new URL(d.env.ADMIN_PUBLIC_URL).port !== '8444' ||
+    fs.realpathSync(root) !== fs.realpathSync(path.join(os.homedir(), 'support-agent-mcp-test'))
+  )
+    fail('mcp_test_instance_required');
+}
+function channelAdmin(d, env, deps) {
+  if (!env.E2E_ADMIN_TOKEN?.trim()) fail('missing_E2E_ADMIN_TOKEN');
+  return (deps.adminClient ?? adminClient)({
+    origin: d.env.ADMIN_PUBLIC_URL,
+    token: env.E2E_ADMIN_TOKEN,
+    teamId: env.E2E_SLACK_TEAM_ID,
+    channelId: env.E2E_SLACK_CHANNEL_ID,
+  });
+}
+async function checkL2Target(root, d, env, deps) {
+  requireMcpTestTarget(root, d);
+  await channelAdmin(d, env, deps).checkOrgChart(env.E2E_MCP_REFERENCE_ENDPOINT);
+}
+function ordinaryStub(scenario) {
+  return scenario.model === 'stub' && scenario.name !== 'mcp-org-chart';
+}
+async function requireNoMcpAssignments(admin, compiled = 0) {
+  if (compiled > 0) fail('ordinary_scenario_requires_no_mcp');
+  if (!admin) fail('missing_E2E_ADMIN_TOKEN');
+  const stored = await admin.mcpAssignmentCount();
+  if (!Number.isSafeInteger(stored) || stored < 0) fail('mcp_assignments_unreadable');
+  if (stored > 0) fail('ordinary_scenario_requires_no_mcp');
+}
+export function validateScenario(value, file) {
+  const l2 = file && path.resolve(file) === path.join(repoRoot, l2Path);
+  if (
+    l2 &&
+    (value?.name !== 'mcp-org-chart' ||
+      value.model !== 'stub' ||
+      value.mode !== 'tools' ||
+      value.steps?.length !== 1 ||
+      value.steps[0]?.prompt !== l2Prompt ||
+      value.isolation ||
+      Object.keys(value.steps[0]).some((k) => !['prompt', 'contains'].includes(k)))
+  )
+    fail('invalid_mcp_instance_check');
+  if (!l2 && /\bSTUB_MCP\b/.test(JSON.stringify(value))) fail('stub_scenario_needs_no_tools');
   const keys = (v, allowed) =>
     v &&
     typeof v === 'object' &&
@@ -364,6 +411,7 @@ export function validateScenario(value) {
     // search, fetch or question.
     if (
       value.mode === 'tools' &&
+      !l2 &&
       !(
         step.webSearch ||
         step.webFetch ||
@@ -782,6 +830,7 @@ export function slackClient(token, fetcher = fetch) {
     return body;
   };
 }
+const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
 /** Test settings service API for the test channel only: its tool assignments
  * (read, unassign, assign an existing instance) and, for the stub suite, its
  * enabled flag, model and prompt. Never creates an instance
@@ -813,8 +862,49 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     if (!response.ok) throw new LiveError(`admin_api_http_${response.status}`, true);
     return response.json();
   };
-  const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
   return {
+    async mcpAssignmentCount() {
+      const view = await call('GET', channel + '/mcp-servers');
+      if (!Array.isArray(view?.serverIds)) fail('mcp_assignments_unreadable');
+      return view.serverIds.length;
+    },
+    async checkOrgChart(referenceEndpoint) {
+      if ((await call('GET', new URL('/api/settings/mcp-servers', origin))).enabled !== true)
+        fail('mcp_switch_off');
+      const { servers } = await call('GET', installation + '/mcp-servers');
+      if (servers?.length !== 1 || servers[0].slug !== 'n8n-org-chart')
+        fail('mcp_reference_server_required');
+      const { server, status, channels } = await call(
+        'GET',
+        installation + '/mcp-servers/' + servers[0].id,
+      );
+      if (!referenceEndpoint || server.endpoint !== referenceEndpoint)
+        fail('mcp_reference_endpoint_required');
+      if (
+        server.mode !== 'custom' ||
+        server.allowed.length !== 1 ||
+        server.allowed[0].name !== 'get_org_chart' ||
+        channels.length !== 1 ||
+        channels[0] !== channelId ||
+        status?.ready !== true ||
+        status.configRevision !== server.configRevision
+      )
+        fail('mcp_reference_assignment_required');
+      const contract = JSON.parse(
+        fs.readFileSync(
+          path.join(repoRoot, 'tests/fixtures/mcp/n8n-org-chart/contract.json'),
+          'utf8',
+        ),
+      );
+      const expected = contract['tools/list'].result.tools.map((tool) => tool.name).sort();
+      if (
+        !Array.isArray(status.inventory) ||
+        !status.inventory.every((tool) => tool?.classification === 'unannotated') ||
+        JSON.stringify(status.inventory.map((tool) => tool.name).sort()) !==
+          JSON.stringify(expected)
+      )
+        fail('mcp_reference_inventory_mismatch');
+    },
     /** The channel's exact assignment: kind → instance, label and readiness. */
     async assignment() {
       const view = await call('GET', `${channel}/tools`);
@@ -1187,12 +1277,20 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
     Buffer.byteLength(text) !== Number(d.bytes)
   )
     throw new LiveError('delivery_bytes_mismatch');
+  let chart;
+  if (expected.prompt === l2Prompt) {
+    const marker = /^STUB_MCP_RESULT get_org_chart depth=1 nodes=([1-9]\d*)$/.exec(text);
+    const nodes = Number(marker?.[1]);
+    if (!Number.isSafeInteger(nodes)) throw new LiveError('invalid_mcp_structural_answer');
+    chart = { depth: 1, nodes };
+  }
   for (const s of expected.contains)
     if (!text.includes(s)) throw new LiveError('expected_answer_fact_missing');
   for (const s of expected.excludes ?? [])
     if (text.includes(s)) throw new LiveError('forbidden_answer_fact_present');
   if (citationIds !== undefined) assertVisibleCitations(text, citationIds);
   return {
+    ...(chart ? { chart } : {}),
     operationId: d.operation_id,
     ts: d.slack_ts,
     sha256: d.sha256,
@@ -1288,7 +1386,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         const i=c.installations.find(i=>i.teamId===body.teamId);
         if(!i)throw Error('missing installation');
         const assigned=c.toolAssignments.filter(a=>a.teamId===body.teamId&&a.channelId===body.channelId);
-        if(op==='identity') console.log(JSON.stringify({installation:i,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
+        if(op==='identity') console.log(JSON.stringify({installation:i,assignedMcpServers:assigned.flatMap(a=>a.mcpServers??[]).length,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
         else {
           // The channel's own GitLab instance, read operations only.
           const candidates=assigned.flatMap(a=>a.tools).filter(t=>t.kind==='gitlab'&&t.host===body.fixture.host);
@@ -1608,6 +1706,7 @@ export async function runScenario({
   admin,
   models = {},
   manageTools = false,
+  referenceEndpoint,
   gitlabHost = null,
   verifyPublication,
   signal,
@@ -1672,13 +1771,14 @@ export async function runScenario({
    * original is restored at the end of the scenario, also after a failure. */
   async function assignTools() {
     const needs = neededTools(scenario);
-    const original = await admin.assignment();
-    report.toolAssignment = { needs, original, state: 'read' };
+    const current = await admin.assignment();
+    const original = report.toolAssignment?.original ?? current;
+    report.toolAssignment = { needs, original, state: report.toolAssignment?.state ?? 'read' };
     save();
-    const target = toolTarget(needs, await admin.instances(), original, gitlabHost);
+    const target = toolTarget(needs, await admin.instances(), current, gitlabHost);
     Object.assign(report.toolAssignment, { target, state: 'changing' });
     save();
-    if (!sameAssignment(original, target)) await setAssignment(target);
+    if (!sameAssignment(current, target)) await setAssignment(target);
     const applied = await admin.assignment();
     report.toolAssignment.applied = applied;
     if (!sameAssignment(applied, target)) {
@@ -1723,6 +1823,12 @@ export async function runScenario({
     // The installed application checks current channel sharing, membership and
     // source authority before inference and delivery. The harness sender has only
     // its designated posting/history role; it does not need application scopes.
+    const l2 = scenario.name === 'mcp-org-chart';
+    if (ordinaryStub(scenario)) await requireNoMcpAssignments(admin, identity.assignedMcpServers);
+    if (l2) {
+      if (!admin) fail('missing_E2E_ADMIN_TOKEN');
+      await admin.checkOrgChart(referenceEndpoint);
+    }
     const tools = manageTools
       ? await assignTools()
       : { assignedTools: identity.assignedTools, readyKinds: identity.readyKinds };
@@ -1739,7 +1845,8 @@ export async function runScenario({
       if (!ready.has(kind)) fail(`ready_${kind}_assignment_required`);
     if (scenario.mode !== 'tools' && !searches && !fetches && tools.assignedTools !== 0)
       fail('answer_fixture_requires_channel_without_tools');
-    if (scenario.mode === 'tools' && !tools.assignedTools) fail('tools_fixture_requires_tools');
+    if (scenario.mode === 'tools' && !l2 && !tools.assignedTools)
+      fail('tools_fixture_requires_tools');
     report.identity = {
       teamId: auth.team_id,
       channelId: channel,
@@ -2510,6 +2617,91 @@ export function priorPass(root, sha256, images, model) {
  * BLOCKED with `native_test_work_not_idle`, and how often it checks. */
 export const IDLE_WAIT_MS = 120000;
 const IDLE_POLL_MS = 5000;
+function l2Original(tools) {
+  if (!tools || typeof tools !== 'object' || Array.isArray(tools)) fail('channel_tools_unreadable');
+  return Object.fromEntries(
+    Object.entries(tools).map(([kind, tool]) => {
+      if (!ASSIGNMENT_KINDS.includes(kind) || !instanceId(tool?.instanceId))
+        fail('channel_tools_unreadable');
+      return [kind, { instanceId: tool.instanceId }];
+    }),
+  );
+}
+function l2Model({ key, route, model, webSearch, contextTokens, connection }) {
+  return { key, route, model, webSearch, contextTokens, connection };
+}
+function l2Chart(chart) {
+  return chart?.depth === 1 && Number.isSafeInteger(chart.nodes) && chart.nodes > 0
+    ? { depth: 1, nodes: chart.nodes }
+    : undefined;
+}
+// Every L2 report write, including intermediate saves and mode restoration,
+// uses only host-defined fields. Tool output and Slack text stay in memory.
+function driverEvidence(report) {
+  if (report.file !== l2Path) return report;
+  const chart = l2Chart(report.attempts?.[0]?.answer?.chart);
+  const ta = report.toolAssignment;
+  return {
+    file: l2Path,
+    project: report.project,
+    channel: report.channel,
+    scenario: report.scenario && { name: 'mcp-org-chart', sha256: report.scenario.sha256 },
+    selectedModel: report.selectedModel && l2Model(report.selectedModel),
+    attempts: report.attempts.map(
+      ({ promptHash, mention, rootTs, messageTs, runId, state, answer }) => ({
+        promptHash,
+        mention,
+        rootTs,
+        messageTs,
+        runId,
+        state,
+        answer: answer && {
+          operationId: answer.operationId,
+          ts: answer.ts,
+          sha256: answer.sha256,
+          bytes: answer.bytes,
+          chart: l2Chart(answer.chart),
+        },
+      }),
+    ),
+    toolAssignment: ta && {
+      original: l2Original(ta.original),
+      state: ta.state,
+      restored: ta.restored,
+    },
+    outcome: ['passed', 'blocked', 'failed', 'configuration_valid_live_not_run'].includes(
+      report.outcome,
+    )
+      ? report.outcome
+      : 'failed',
+    ...(report.reason
+      ? {
+          reason: [
+            'mcp_switch_off',
+            'mcp_test_instance_required',
+            'mcp_reference_server_required',
+            'mcp_reference_inventory_mismatch',
+            'mcp_reference_assignment_required',
+            'mcp_reference_endpoint_required',
+            'missing_E2E_ADMIN_TOKEN',
+            'invalid_mcp_structural_answer',
+            'stub_mode_required',
+            'channel_tool_restore_unconfirmed',
+            'interrupted',
+          ].includes(report.reason)
+            ? report.reason
+            : 'mcp_instance_check_failed',
+        }
+      : {}),
+    ...(chart ? { tool: 'get_org_chart', ...chart } : {}),
+    ...(typeof report.modelModeSwitch?.restored === 'boolean'
+      ? {
+          gatewayRestored:
+            report.modelModeSwitch.restored && report.modelModeSwitch.from === 'gateway',
+        }
+      : {}),
+  };
+}
 export async function runOne({ root, file, values, skipPassed = false, deps = {} }) {
   const output = path.join(root, 'artifacts', 'native-live', randomUUID());
   fs.mkdirSync(output, { recursive: true, mode: 0o700 });
@@ -2520,16 +2712,25 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     attempts: [],
   };
   const save = () =>
-    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2), {
-      mode: 0o600,
-    });
+    fs.writeFileSync(
+      path.join(output, 'report.json'),
+      JSON.stringify(driverEvidence(report), null, 2),
+      {
+        mode: 0o600,
+      },
+    );
   let release;
   try {
     if (!file) fail('scenario_required');
     const { d, env } = loadLive(root);
     const scenario = validateScenario(
       resolveScenarioFixtures(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), env),
+      file,
     );
+    if (scenario.name === 'mcp-org-chart') {
+      if (report.file !== l2Path) fail('mcp_test_instance_required');
+      requireMcpTestTarget(root, d);
+    }
     assertPublicationProject(scenario, env);
     report.scenario = { name: scenario.name, sha256: hash(JSON.stringify(scenario)) };
     if (scenario.covers) report.covers = scenario.covers;
@@ -2554,6 +2755,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       composeProject: d.project,
       onHeld: () => fail('designated_environment_locked'),
     });
+    if (scenario.name === 'mcp-org-chart') await checkL2Target(root, d, env, deps);
     const services = (deps.services ?? requireNativeProject)(d);
     if (
       !['native-answer', 'native-postgres', 'adapter', ...(stub ? ['model-stub'] : [])].every((s) =>
@@ -2609,21 +2811,30 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (scenario.steps.some((step) => step.webSearch) && !selection.webSearch)
       fail('selected_model_hosted_search_unavailable');
     report.selectedModel = selection;
+    const identity = read(d, 'identity', { teamId, channelId });
+    const admin = env.E2E_ADMIN_TOKEN?.trim() ? channelAdmin(d, env, deps) : undefined;
+    if (ordinaryStub(scenario) && !admin) fail('missing_E2E_ADMIN_TOKEN');
     if (skipPassed && !values['resume-report']) {
       const prior = priorPass(root, report.scenario.sha256, report.images, report.selectedModel);
       if (prior) {
+        if (ordinaryStub(scenario))
+          await requireNoMcpAssignments(admin, identity.assignedMcpServers);
         report.outcome = 'skipped_unchanged';
         report.passedReport = prior.report;
         return { code: 0, report, output };
       }
     }
     report.project = d.project;
+    if (report.file === l2Path) report.channel = { teamId, channelId };
     if (values['resume-report']) {
       const prior = JSON.parse(fs.readFileSync(path.resolve(values['resume-report']), 'utf8'));
       if (
         prior.project !== d.project ||
+        (report.file === l2Path &&
+          (prior.channel?.teamId !== teamId || prior.channel?.channelId !== channelId)) ||
         prior.scenario?.sha256 !== report.scenario.sha256 ||
-        JSON.stringify(prior.selectedModel) !== JSON.stringify(selection) ||
+        JSON.stringify(prior.selectedModel) !==
+          JSON.stringify(report.file === l2Path ? l2Model(selection) : selection) ||
         !Array.isArray(prior.attempts) ||
         !prior.attempts.length ||
         prior.attempts.length > scenario.steps.length
@@ -2631,6 +2842,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
         fail('retained_report_scope_mismatch');
       report.resumedFrom = path.resolve(values['resume-report']);
       report.attempts = prior.attempts;
+      if (report.file === l2Path && prior.toolAssignment && !prior.toolAssignment.restored)
+        report.toolAssignment = {
+          original: l2Original(prior.toolAssignment.original),
+          state: 'changing',
+        };
     }
     // A sandbox or publish scenario starts on an empty static sandbox (handover:
     // reset between scenarios); a resumed report continues on the sandbox it left.
@@ -2640,9 +2856,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     }
     report.before = before;
     save();
-    const identity = read(d, 'identity', { teamId, channelId });
-    const manageTools = !!env.E2E_ADMIN_TOKEN?.trim();
-    report.toolsManaged = manageTools;
+    report.toolsManaged = Boolean(admin);
     if (
       !identity.installation.trustedBotSenders.some((sender) =>
         sender.channelIds.includes(channelId),
@@ -2658,19 +2872,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       report,
       save,
       models: Object.fromEntries(catalog.models.map(({ key, model }) => [key, model])),
-      // With the settings-service token the driver manages the channel's tool
-      // assignment; without it the channel is checked as it is.
-      ...(manageTools || scenario.steps.some((s) => s.channelSettings)
-        ? {
-            admin: (deps.adminClient ?? adminClient)({
-              origin: d.env.ADMIN_PUBLIC_URL,
-              token: env.E2E_ADMIN_TOKEN,
-              teamId,
-              channelId,
-            }),
-          }
-        : {}),
-      manageTools,
+      admin,
+      manageTools: Boolean(admin),
+      referenceEndpoint: env.E2E_MCP_REFERENCE_ENDPOINT,
       gitlabHost: GITLAB_FIXTURE.host[1].test(env.E2E_GITLAB_HOST?.trim() ?? '')
         ? env.E2E_GITLAB_HOST.trim()
         : null,
@@ -2732,6 +2936,10 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (scenario.budget && report.modelRequests > scenario.budget.modelRequests)
       throw new LiveError('model_request_budget_exceeded');
     report.outcome = 'passed';
+    if (report.file === l2Path) {
+      if (!driverEvidence(report).nodes) throw new LiveError('invalid_mcp_structural_answer');
+      return { code: 0, report, output };
+    }
     fs.mkdirSync(path.dirname(passedFile(root, report.scenario.sha256)), {
       recursive: true,
       mode: 0o700,
@@ -2769,8 +2977,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     } finally {
       release?.();
     }
+    const evidence = driverEvidence(report);
     console.log(
-      `Native live evidence: ${output} (${report.outcome}${report.reason ? `: ${report.reason}` : ''}${report.acceptance ? `; stub: ${report.acceptance}` : ''})`,
+      `Native live evidence: ${output} (${evidence.outcome}${evidence.reason ? `: ${evidence.reason}` : ''}${evidence.acceptance ? `; stub: ${evidence.acceptance}` : ''})`,
     );
     if (report.hint && !values.suite) console.log(report.hint);
   }
@@ -2892,6 +3101,10 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     },
   });
   try {
+    if (values.scenario && path.resolve(values.scenario) === path.join(repoRoot, l2Path)) {
+      const { d, env } = loadLive(root);
+      await checkL2Target(root, d, env, deps);
+    }
     const from = (deps.readModelMode ?? readModelMode)(root);
     state.from = from;
     // Without a recorded mode the driver blocks (model_mode_unknown_…).
@@ -3150,10 +3363,14 @@ async function runOneInMode({ root, values, deps }) {
   let codingState;
   try {
     const raw = JSON.parse(fs.readFileSync(path.resolve(values.scenario), 'utf8'));
+    if (raw.name === 'mcp-org-chart' || /\bSTUB_MCP\b/.test(JSON.stringify(raw))) {
+      if (path.resolve(values.scenario) !== path.join(repoRoot, l2Path)) return 2;
+      validateScenario(raw, values.scenario);
+    }
     if (raw.model === 'stub') needed = 'stub';
     if (typeof raw.coding === 'string') coding = raw.coding;
   } catch {
-    // An unreadable scenario is reported by runOne.
+    return 2;
   }
   let result, state;
   try {
@@ -3175,7 +3392,7 @@ async function runOneInMode({ root, values, deps }) {
     if (state) result.report.modelModeSwitch = state;
     fs.writeFileSync(
       path.join(result.output, 'report.json'),
-      JSON.stringify(result.report, null, 2),
+      JSON.stringify(driverEvidence(result.report), null, 2),
       { mode: 0o600 },
     );
   }

@@ -1,3 +1,5 @@
+import { createTool } from '@mastra/core/tools';
+import { z } from 'zod';
 import { testModel, testSelection } from '../model-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
@@ -316,4 +318,116 @@ describe('fixed test Studio ingress', () => {
     for (const approved of [undefined, 'true', 1, null])
       expect(studioRequestAllowed('POST', route, { ...body, approved }, defaults)).toBe(false);
   });
+});
+
+it('passes the Studio session guard to its MCP tools and keeps the accepted pin', async () => {
+  const identity = {
+    teamId: 'TTEAM',
+    channelId: 'CCHAN',
+    installationId: 'UBOT',
+    userId: 'UTEST',
+    authorBotId: null,
+  } as Parameters<typeof createNativeStudio>[0]['identity'];
+  const config = (ready: boolean) =>
+    deriveCoordinatorConfig(
+      compileDocument(ready ? 1 : 2, {
+        mcpAssignments: new Map([
+          [
+            'TTEAM/CCHAN',
+            [
+              {
+                id: 'a'.repeat(24),
+                slug: 'reference',
+                label: 'Reference',
+                endpointDigest: 'b'.repeat(64),
+                endpointRevision: 1,
+                grantGeneration: 1,
+                ready,
+                detail: ready ? null : 'Unavailable',
+              },
+            ],
+          ],
+        ]),
+        installations: [
+          {
+            teamId: 'TTEAM',
+            teamName: 'Synthetic',
+            botUserId: 'UBOT',
+            botId: 'BBOT',
+            trustedBotSenders: [],
+          },
+        ],
+        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
+      }),
+      {
+        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+        admission: { global: 1, perThread: 1 },
+        execution: { maxInferenceInvocations: 3 },
+      },
+    );
+  let cfg = config(true);
+  const pins = [
+    {
+      id: 'a'.repeat(24),
+      slug: 'reference',
+      endpointDigest: 'b'.repeat(64),
+      endpointRevision: 1,
+      grantGeneration: 1,
+      toolCatalogHash: 'c'.repeat(32),
+    },
+  ];
+  const mcp = {
+    accept: vi.fn(async () => pins),
+    tools: vi.fn(
+      (
+        _cfg: unknown,
+        _channel: unknown,
+        _pins: unknown,
+        _signal: AbortSignal,
+        guard: () => Promise<void>,
+      ) => ({
+        mcp_call: createTool({
+          id: 'mcp_call',
+          description: 'Synthetic bound MCP read',
+          inputSchema: z.object({}),
+          execute: () => guard(),
+        }),
+      }),
+    ),
+  };
+  const authority = vi.fn(async () => {});
+  const factory = vi.spyOn(runtime, 'createNativeAgent');
+  const require = createRequire(new URL('../../package.json', import.meta.url));
+  const { InMemoryStore } = require('@mastra/core/storage');
+  try {
+    const studio = await createNativeStudio({
+      identity,
+      authority,
+      port: 4111,
+      service: {
+        storage: new InMemoryStore(),
+        mcp,
+        configuration: async () => cfg,
+        channelInstructions: async () => '',
+        bindModel: (selection: ReturnType<typeof testSelection>) =>
+          testModel('http://127.0.0.1:1', 'synthetic', selection),
+        services: async () => ({ enabled: new Set(), catalog: {}, services: {} }),
+        limits: { outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
+      } as unknown as NativeAgentOptions,
+    });
+    try {
+      expect(mcp.tools.mock.calls[0]?.[2]).toBe(pins);
+      cfg = config(false);
+      await expect(factory.mock.calls[0]![0].beforeDispatch()).resolves.toBeUndefined();
+      authority.mockRejectedValueOnce(new Error('Studio membership revoked'));
+      const tool = factory.mock.calls[0]![0].tools.mcp_call as ReturnType<
+        typeof mcp.tools
+      >['mcp_call'];
+      await expect(tool.execute!({}, {} as never)).rejects.toThrow('Studio membership revoked');
+    } finally {
+      await studio.close();
+    }
+  } finally {
+    factory.mockRestore();
+  }
 });

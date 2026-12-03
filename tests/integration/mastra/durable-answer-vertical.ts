@@ -1,3 +1,5 @@
+import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
+import { mcpFixture, mcpPeer, mcpReply, mcpScenario } from './native-mcp-scenario.js';
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
 /** Application suite of tests/integration/run-native.mjs.
@@ -118,7 +120,25 @@ function configuration() {
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', text: channelPrompt }]
       : [],
     replySettings: [{ teamId: 'TDURABLE', channelId: 'CDURABLE', autoReplies }],
+    ...(phase.startsWith('mcp')
+      ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
+      : {}),
     toolInstances: [
+      ...(phase.startsWith('mcp')
+        ? [
+            {
+              id: 'ti_1150000000000009',
+              teamId: 'TDURABLE',
+              kind: 'codeMode',
+              label: 'Code Mode',
+              host: null,
+              settings: {},
+              hasCredential: false,
+              credentialVersion: 1,
+              status: 'enabled',
+            },
+          ]
+        : []),
       {
         id: 'ti_1150000000000001',
         teamId: 'TDURABLE',
@@ -142,16 +162,25 @@ function configuration() {
         reportedAt: Date.now(),
       },
     ],
-    channelTools: discoveryState.assigned
+    channelTools: phase.startsWith('mcp')
       ? [
           {
             teamId: 'TDURABLE',
             channelId: 'CDURABLE',
-            kind: 'gitlab',
-            instanceId: 'ti_1150000000000001',
+            kind: 'codeMode',
+            instanceId: 'ti_1150000000000009',
           },
         ]
-      : [],
+      : discoveryState.assigned
+        ? [
+            {
+              teamId: 'TDURABLE',
+              channelId: 'CDURABLE',
+              kind: 'gitlab',
+              instanceId: 'ti_1150000000000001',
+            },
+          ]
+        : [],
   } as never);
   return deriveCoordinatorConfig(document, {
     modelPolicy: {
@@ -207,6 +236,23 @@ const peer = http.createServer(async (req, res) => {
   const parts: Buffer[] = [];
   for await (const p of req) parts.push(Buffer.from(p));
   const bytes = Buffer.concat(parts).toString();
+  if (req.url?.startsWith('/mcp') && phase.startsWith('mcp')) {
+    assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
+    res.setHeader('content-type', 'application/json');
+    const reply = mcpPeer(req.url, bytes);
+    if (req.url === '/mcp') {
+      await fs.appendFile(
+        root + '/mcp-peer-posts.jsonl',
+        JSON.stringify({ name: JSON.parse(bytes).name }) + '\n',
+      );
+      if (mcpFixture.mode === 'lost') {
+        res.destroy();
+        return;
+      }
+    }
+    res.end(JSON.stringify(reply));
+    return;
+  }
   if (req.url === '/readyz') {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
     res.setHeader('content-type', 'application/json');
@@ -363,7 +409,10 @@ const peer = http.createServer(async (req, res) => {
   }
   let content: unknown[];
   let reason = 'end_turn';
-  if (phase.startsWith('discovery')) {
+  if (phase.startsWith('mcp')) {
+    content = mcpReply(body);
+    reason = content.some((part: any) => part.type === 'tool_use') ? 'tool_use' : 'end_turn';
+  } else if (phase.startsWith('discovery')) {
     content = discoveryReply(body);
     reason = content.some((part: any) => part.type === 'tool_use') ? 'tool_use' : 'end_turn';
     if (discoveryState.revoke === 'search' || discoveryState.revoke === 'execute') {
@@ -616,6 +665,14 @@ const service = createNativeAgentService({
     change?.();
     return policy;
   },
+  ...(phase.startsWith('mcp')
+    ? {
+        mcp: nativeMcpBinding(
+          { url: 'http://127.0.0.1:' + port, token: 'synthetic-runtime' },
+          async () => configuration(),
+        ),
+      }
+    : {}),
   services: phase.startsWith('discovery')
     ? nativeReadServices({
         configuration: async () => configuration(),
@@ -808,7 +865,19 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   return { result, delivered, receipt };
 }
 try {
-  if (phase.startsWith('discovery')) {
+  if (phase.startsWith('mcp')) {
+    await mcpScenario({
+      root,
+      phase,
+      check,
+      service,
+      pool,
+      makeInput,
+      startAndWait,
+      adapter,
+      slackBytes,
+    });
+  } else if (phase.startsWith('discovery')) {
     await discoveryScenario({
       root,
       phase,

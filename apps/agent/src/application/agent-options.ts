@@ -18,6 +18,7 @@ export interface SearchRun {
 }
 
 export interface NativeAgentOptions {
+  mcp?: ReturnType<typeof import('./bindings/mcp.js').nativeMcpBinding>;
   /** Credential-owning adapter closure. No model-driven fetch. */
   inputs?: NativeInputClient;
   /** Reads the request's own thread through the adapter. */
@@ -85,6 +86,7 @@ export interface IdentityRow {
   owner: string;
   accepted: NativeAgentInput;
   execution_policy_hash: string;
+  mcp_pins?: import('./bindings/mcp.js').McpRunPin[];
 }
 export type NativeAgentSender = (value: {
   operationId: string;

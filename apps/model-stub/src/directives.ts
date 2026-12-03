@@ -27,6 +27,7 @@
  * guessed tool call.
  */
 
+import { mcpResultMarker } from './mcp.js';
 import { createHash } from 'node:crypto';
 
 export const MAX_HOLD_SECONDS = 120;
@@ -68,7 +69,7 @@ export type Outcome = {
   directives: string[];
 };
 
-type Name = 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM';
+type Name = 'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM';
 interface Directive {
   name: Name;
   argument: string;
@@ -130,7 +131,7 @@ function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
   const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
   for (const line of (request ?? '').split(/\r?\n/)) {
-    const match = /\bSTUB_(REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM)\b[ \t]*(.*)$/.exec(line);
+    const match = /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM)\b[ \t]*(.*)$/.exec(line);
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
   }
   return found;
@@ -220,6 +221,30 @@ export function respond(request: MessagesRequest): Outcome {
     lines.push(`STUB_HELD ${Math.min(MAX_HOLD_SECONDS, seconds)}`);
   }
   for (const d of directives) {
+    if (d.name === 'MCP') {
+      const match = /^([a-z][a-z0-9-]{0,62}) ([A-Za-z0-9._-]{1,128}) (.+)$/.exec(d.argument);
+      if (!match) return text(['STUB_MCP_ERROR'], holdSeconds, names);
+      const result = resultOf('mcp_call');
+      if (result) return text([mcpResultMarker(blockText(result), match[3]!)], holdSeconds, names);
+      // Once the call was sent, a missing result is terminal.
+      if (calls.some((c) => c.name === 'mcp_call'))
+        return text(['STUB_MCP_ERROR'], holdSeconds, names);
+      if (!tools.some((t) => t.name === 'mcp_call')) {
+        if (
+          tools.some((t) => t.name === 'search_tools') &&
+          !calls.some((c) => c.name === 'search_tools')
+        )
+          return toolCall('search_tools', { query: 'mcp_call' });
+        return text(['STUB_MCP_ERROR'], holdSeconds, names);
+      }
+      try {
+        const args: unknown = JSON.parse(match[3]!);
+        if (!args || Array.isArray(args) || typeof args !== 'object') throw new Error();
+        return toolCall('mcp_call', { server: match[1], tool: match[2], arguments: args });
+      } catch {
+        return text(['STUB_MCP_ERROR'], holdSeconds, names);
+      }
+    }
     if (d.name === 'ASK') {
       if (!d.argument) return text(['STUB_ERROR STUB_ASK needs a question'], holdSeconds, names);
       const result = resultOf('ask_user');

@@ -104,6 +104,11 @@ same rules, except where a rule says "stub suite only".
   verifies the selection before posting and checks it against the recorded
   attempts. It never edits the channel's model assignment.
 
+The standalone [remote MCP L2 instance check](testing.md#remote-mcp-instance-checks)
+is the one exception to the stub suite's tool rule. It requires owner approval,
+the designated MCP test instance and one depth-one org-chart read. It records
+structural evidence only. The default stub suite continues to run without tool reads.
+
 ## Writing scenarios
 
 - Prove behaviour at the lowest tier that can prove it (see

@@ -1,3 +1,4 @@
+import { mcpResultMarker } from '../src/mcp.js';
 import { describe, expect, it } from 'vitest';
 import { digest, longText, respond, type Outcome } from '../src/directives.js';
 
@@ -181,4 +182,67 @@ describe('respond', () => {
       'STUB_ASK_ERROR no ask_user tool',
     );
   });
+});
+
+it('discovers and invokes MCP once and renders only a structural result', () => {
+  const request = user('STUB_MCP n8n-org-chart get_org_chart {"max_depth":1}');
+  const search = toolUse(respond({ messages: [request], tools }));
+  expect(search.name).toBe('search_tools');
+  const loaded = [...tools, { name: 'mcp_call' }];
+  const call = toolUse(respond({ messages: [request], tools: loaded }));
+  expect(call.input).toEqual({
+    server: 'n8n-org-chart',
+    tool: 'get_org_chart',
+    arguments: { max_depth: 1 },
+  });
+  const messages = [request, { role: 'assistant', content: [call] }];
+  expect(replyText(respond({ messages, tools: loaded }))).toBe('STUB_MCP_ERROR');
+  const good = JSON.stringify({
+    result: {
+      ok: true,
+      output: JSON.stringify([
+        { tree: '👤 leader@example.invalid\n👤 jane.example@example-team.invalid (Lead)' },
+      ]),
+    },
+  });
+  expect(
+    replyText(respond({ messages: [...messages, result(call.id, good)], tools: loaded })),
+  ).toBe('STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
+  expect(
+    replyText(respond({ messages: [...messages, result(call.id, 'tool refused')], tools: loaded })),
+  ).toBe('STUB_MCP_ERROR');
+});
+
+it.each([
+  'ordinary prose',
+  'Lookup failed. Contact support at support@example.invalid',
+  '👤 Lookup failed. Contact support at support@example.invalid',
+  'Contact me at person@example.invalid for details',
+  '👤 root@example.invalid\n└── 👤 child@example.invalid',
+])('rejects prose or a tree exceeding the requested depth', (tree) => {
+  expect(
+    mcpResultMarker(
+      JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } }),
+      '{"max_depth":1}',
+    ),
+  ).toBe('STUB_MCP_ERROR');
+});
+
+it('derives depth and node count from connected branches', () => {
+  const tree =
+    '👤 root@example.invalid\n├── 👤 lead@example.invalid\n│   └── 👤 team@example.invalid\n└── 👤 other@example.invalid';
+  const reply = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
+  expect(mcpResultMarker(reply, '{"max_depth":3}')).toBe(
+    'STUB_MCP_RESULT get_org_chart depth=3 nodes=4',
+  );
+  expect(mcpResultMarker(reply, '{"max_depth":2}')).toBe('STUB_MCP_ERROR');
+});
+
+it.each([
+  '└── Lookup failed. Contact support at support@example.invalid',
+  '├── 👤 child@example.invalid\n│   └── Lookup failed. Contact support at support@example.invalid',
+])('rejects a malformed descendant record', (children) => {
+  const tree = '👤 root@example.invalid\n' + children;
+  const response = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
+  expect(mcpResultMarker(response, '{"max_depth":3}')).toBe('STUB_MCP_ERROR');
 });

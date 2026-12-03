@@ -277,10 +277,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await checkInputs(r, signal.signal, inputSourceCheck);
     };
     const { model, instructions } = trusted;
-    const reads = createReadServiceTools({
-      ...binding,
-      authorize: guard,
-    });
+    const reads = {
+      ...createReadServiceTools({ ...binding, authorize: guard }),
+      ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
+    };
     const codeMode =
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
@@ -908,6 +908,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (old) return duplicate(old);
     // Hold the segment lock before changing ownership. A busy refusal must
     // leave the current request usable and the new event eligible for retry.
+    r.mcp_pins =
+      (await options.mcp?.accept(
+        admissionConfig,
+        safe,
+        AbortSignal.timeout(options.limits.timeoutMs),
+      )) ?? [];
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
@@ -960,9 +966,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
       }
       inserted = await tx.query(
-        `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash) VALUES($1,$2,$3,$4,$5,$6)
+        `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash,mcp_pins) VALUES($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT(task_key,event_id) DO NOTHING RETURNING run_id`,
-        [r.run_id, r.task_key, safe.eventId, r.owner, safe, r.execution_policy_hash],
+        [
+          r.run_id,
+          r.task_key,
+          safe.eventId,
+          r.owner,
+          safe,
+          r.execution_policy_hash,
+          JSON.stringify(r.mcp_pins),
+        ],
       );
       if (inserted.rowCount)
         await tx.query(
