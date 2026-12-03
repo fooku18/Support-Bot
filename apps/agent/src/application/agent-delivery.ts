@@ -132,7 +132,37 @@ export function createNativeAgentDelivery(
       throw error;
     }
   }
+  /**
+   * This process's answer sends, per run: those that took the `retained`
+   * answer and are under way, the claims of it still in flight, and who
+   * watches a run for them. A send marks its delivery `uncertain` when it
+   * takes it, before it calls Slack, so fix admission tells a send under
+   * way from one that ended unconfirmed by these. A claim that finds the
+   * answer taken already (a `status` mention's presentation) sends nothing
+   * and counts for nothing (C-R8-02 option B, H-R1-01, H-R2-01, H-R3-01).
+   */
+  const sending = new Map<string, number>();
+  const claims = new Map<string, Set<Promise<boolean>>>();
+  const observers = new Map<string, Set<{ sent: boolean; claims: Promise<boolean>[] }>>();
   return {
+    /**
+     * Watches `runId` for a send until `end()`, which says whether one was
+     * under way at the start or took the answer since: a claim in flight
+     * meanwhile is awaited (one under way at the end is one of these).
+     */
+    observeSends(runId: string) {
+      const seen = { sent: sending.has(runId), claims: [...(claims.get(runId) ?? [])] };
+      const watching = observers.get(runId) ?? new Set();
+      watching.add(seen);
+      observers.set(runId, watching);
+      return {
+        async end() {
+          watching.delete(seen);
+          if (!watching.size && observers.get(runId) === watching) observers.delete(runId);
+          return seen.sent || (await Promise.all(seen.claims)).some(Boolean);
+        },
+      };
+    },
     /** One-shot presentation. Questions/failures are transport notices, not a
      * second execution snapshot. Receipt BEFORE sending means unknown never replays. */
     present(
@@ -283,6 +313,8 @@ export function createNativeAgentDelivery(
       owner: string,
       send: NativeAgentSender,
     ): Promise<Record<string, unknown>> {
+      // Counted once it took the answer, until the delivery's last write.
+      let took = false;
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
@@ -301,13 +333,30 @@ export function createNativeAgentDelivery(
             ).rowCount
           )
             fail('run_model_unrecorded');
-          const d = (
-            await options.pool.query(
-              `UPDATE native_agents.deliveries SET outcome='uncertain'
+          const claim = options.pool.query(
+            `UPDATE native_agents.deliveries SET outcome='uncertain'
         WHERE run_id=$1 AND outcome='retained' RETURNING *`,
-              [runId],
-            )
-          ).rows[0];
+            [runId],
+          );
+          const won = claim.then(
+            (result) => result.rows.length > 0,
+            () => false,
+          );
+          const inFlight = claims.get(runId) ?? new Set();
+          inFlight.add(won);
+          claims.set(runId, inFlight);
+          for (const seen of observers.get(runId) ?? []) seen.claims.push(won);
+          let d;
+          try {
+            d = (await claim).rows[0];
+          } finally {
+            // In the same step: a claim that won is under way before it
+            // leaves the claims in flight.
+            took = d !== undefined;
+            if (took) sending.set(runId, (sending.get(runId) ?? 0) + 1);
+            inFlight.delete(won);
+            if (!inFlight.size && claims.get(runId) === inFlight) claims.delete(runId);
+          }
           if (!d) return { duplicate: true, ...(await inspect(runId, actor, owner)).delivery };
           // Recheck after admission. Revocation denies sending and cannot confirm a
           // stale owner even when an external ACK arrives after revocation/cancel.
@@ -377,7 +426,12 @@ export function createNativeAgentDelivery(
             );
             return { outcome: 'uncertain', operationId: d.operation_id };
           }
-        })(),
+        })().finally(() => {
+          if (!took) return;
+          const left = (sending.get(runId) ?? 1) - 1;
+          if (left > 0) sending.set(runId, left);
+          else sending.delete(runId);
+        }),
       );
     },
   };
