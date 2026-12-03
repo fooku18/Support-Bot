@@ -862,6 +862,44 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     if (!response.ok) throw new LiveError(`admin_api_http_${response.status}`, true);
     return response.json();
   };
+  async function referenceServer(referenceEndpoint) {
+    const { servers } = await call('GET', installation + '/mcp-servers');
+    if (servers?.length !== 1 || servers[0].slug !== 'n8n-org-chart')
+      fail('mcp_reference_server_required');
+    const detail = await call('GET', installation + '/mcp-servers/' + servers[0].id);
+    if (!referenceEndpoint || detail.server.endpoint !== referenceEndpoint)
+      fail('mcp_reference_endpoint_required');
+    return { ...detail, id: servers[0].id };
+  }
+  function checkReferenceTools({ server, status }) {
+    if (
+      server.mode !== 'custom' ||
+      server.allowed.length !== 1 ||
+      server.allowed[0].name !== 'get_org_chart' ||
+      status?.ready !== true ||
+      status.configRevision !== server.configRevision
+    )
+      fail('mcp_reference_assignment_required');
+    const contract = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, 'tests/fixtures/mcp/n8n-org-chart/contract.json'),
+        'utf8',
+      ),
+    );
+    const expected = contract['tools/list'].result.tools.map((tool) => tool.name).sort();
+    if (
+      !Array.isArray(status.inventory) ||
+      !status.inventory.every((tool) => tool?.classification === 'unannotated') ||
+      JSON.stringify(status.inventory.map((tool) => tool.name).sort()) !== JSON.stringify(expected)
+    )
+      fail('mcp_reference_inventory_mismatch');
+    const pin = server.allowed[0];
+    if (
+      !/^[a-f0-9]{64}$/.test(pin.schemaHash) ||
+      status.inventory.find((tool) => tool.name === pin.name)?.schemaHash !== pin.schemaHash
+    )
+      fail('mcp_reference_schema_mismatch');
+  }
   return {
     async mcpAssignmentCount() {
       const view = await call('GET', channel + '/mcp-servers');
@@ -871,39 +909,36 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     async checkOrgChart(referenceEndpoint) {
       if ((await call('GET', new URL('/api/settings/mcp-servers', origin))).enabled !== true)
         fail('mcp_switch_off');
-      const { servers } = await call('GET', installation + '/mcp-servers');
-      if (servers?.length !== 1 || servers[0].slug !== 'n8n-org-chart')
-        fail('mcp_reference_server_required');
-      const { server, status, channels } = await call(
-        'GET',
-        installation + '/mcp-servers/' + servers[0].id,
-      );
-      if (!referenceEndpoint || server.endpoint !== referenceEndpoint)
-        fail('mcp_reference_endpoint_required');
-      if (
-        server.mode !== 'custom' ||
-        server.allowed.length !== 1 ||
-        server.allowed[0].name !== 'get_org_chart' ||
-        channels.length !== 1 ||
-        channels[0] !== channelId ||
-        status?.ready !== true ||
-        status.configRevision !== server.configRevision
-      )
+      const detail = await referenceServer(referenceEndpoint);
+      if (detail.channels.length !== 1 || detail.channels[0] !== channelId)
         fail('mcp_reference_assignment_required');
-      const contract = JSON.parse(
-        fs.readFileSync(
-          path.join(repoRoot, 'tests/fixtures/mcp/n8n-org-chart/contract.json'),
-          'utf8',
-        ),
-      );
-      const expected = contract['tools/list'].result.tools.map((tool) => tool.name).sort();
+      checkReferenceTools(detail);
+    },
+    async changeOrgChartAssignment(referenceEndpoint, assign) {
       if (
-        !Array.isArray(status.inventory) ||
-        !status.inventory.every((tool) => tool?.classification === 'unannotated') ||
-        JSON.stringify(status.inventory.map((tool) => tool.name).sort()) !==
-          JSON.stringify(expected)
+        assign &&
+        (await call('GET', new URL('/api/settings/mcp-servers', origin))).enabled !== true
       )
-        fail('mcp_reference_inventory_mismatch');
+        fail('mcp_switch_off');
+      const detail = await referenceServer(referenceEndpoint);
+      if (assign) checkReferenceTools(detail);
+      const target = channel + '/mcp-servers',
+        view = await call('GET', target);
+      if (
+        !Array.isArray(view.serverIds) ||
+        typeof view.fingerprint !== 'string' ||
+        (assign
+          ? view.serverIds.length !== 0 || detail.channels.length !== 0
+          : view.serverIds.length !== 1 ||
+            view.serverIds[0] !== detail.id ||
+            detail.channels.length !== 1 ||
+            detail.channels[0] !== channelId)
+      )
+        fail('mcp_reference_assignment_mismatch');
+      await call('PUT', target, {
+        serverIds: assign ? [detail.id] : [],
+        fingerprint: view.fingerprint,
+      });
     },
     /** The channel's exact assignment: kind → instance, label and readiness. */
     async assignment() {
@@ -3404,6 +3439,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     args: argv,
     options: {
       'instance-dir': { type: 'string' },
+      'mcp-reference-assignment': { type: 'string' },
       scenario: { type: 'string' },
       suite: { type: 'string' },
       run: { type: 'boolean' },
@@ -3428,6 +3464,32 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const interrupt = deps.signal ? null : interruptSignal();
   deps = { ...deps, signal: deps.signal ?? interrupt.signal };
   try {
+    if (values['mcp-reference-assignment'] !== undefined) {
+      const action = values['mcp-reference-assignment'];
+      if (
+        !['assign', 'remove'].includes(action) ||
+        Object.keys(values).some(
+          (key) => !['instance-dir', 'mcp-reference-assignment'].includes(key),
+        )
+      )
+        fail('invalid_mcp_assignment_command');
+      const { d, env } = loadLive(root);
+      requireMcpTestTarget(root, d);
+      const release = holdEnvironment({
+        id: 'mcp-reference-assignment',
+        composeProject: d.project,
+        onHeld: () => fail('designated_environment_locked'),
+      });
+      try {
+        await channelAdmin(d, env, deps).changeOrgChartAssignment(
+          env.E2E_MCP_REFERENCE_ENDPOINT,
+          action === 'assign',
+        );
+        return 0;
+      } finally {
+        release();
+      }
+    }
     if (values.suite) return await runSuite({ root, suite: values.suite, values, deps });
     if (values['switch-mode'] && values.scenario) return await runOneInMode({ root, values, deps });
     return (await runOne({ root, file: values.scenario, values, deps })).code;

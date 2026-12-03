@@ -74,7 +74,7 @@ The reference mock is `plans/remote-mcp-servers-mock-a.html`, committed next to 
 
 ### Changes and lifecycle
 
-- Every server configuration PATCH and DELETE carries the `expectedConfigRevision` from the last GET. A successful PATCH increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. Channel assignment saves keep the existing Tools page semantics.
+- Every server configuration PATCH and DELETE carries the `expectedConfigRevision` from the last GET. A successful PATCH increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. The channel Tools page saves its selections together. Under the M5 owner decision, MCP assignment writes require the assignment fingerprint from the last read. A missing or stale fingerprint returns a conflict.
 - **Endpoint change:** requires re-entering the token, resets the tool selection to Custom with nothing selected, and resets the status.
 - **Tools changed:** a ticked tool's schema changed, a ticked tool disappeared, or new tools appeared.
   - Show it on the server page and in the Overview attention list. No notifications in phase 1.
@@ -482,3 +482,57 @@ Base `038cee3`. Native migration `0004-mcp-run-pins` gives existing requests an 
 - **L2 passed once.** The stub issued one `mcp_call` for `get_org_chart` with `max_depth: 1`. Its Slack answer carried the validated marker for depth 1 and two nodes. Dedicated instance evidence: `artifacts/native-live/4cd124ff-750b-41a7-8ef7-b3c9967488fc/report.json`.
 - **L3 passed once.** In response to the natural-language question, the gateway model chose `mcp_call` itself and invoked `get_org_chart` once with `max_depth: 2`. The returned tree had depth 2 and 14 nodes. An in-memory comparison matched identifiers from 10 nodes in the delivered Slack answer.
 - After switch-off, the internal server list was empty. Admin showed the original Custom selection with no tools selected, zero MCP assignments and the original built-in tool assignments. The legacy document was republished at version 139. Its version-independent content hash matched version 136, and its assignments omitted `mcpServers`. The instance was idle in gateway mode with zero uncertain deliveries.
+
+### M5 channel MCP assignment concurrency
+
+- Owner-approved addition. GET on the channel MCP assignment resource returns `serverIds` and a fingerprint of the workspace, channel and sorted assignment IDs. PUT requires that fingerprint. A missing or stale fingerprint returns HTTP 409 and asks the admin to reload the Tools page.
+- The combined Tools form checks CSRF and saves built-in and MCP selections in one transaction. A stale MCP selection rolls back the form. A built-in-only form retains its existing semantics. The tests exercise fresh and stale saves, a missing fingerprint, unchecked and multiple checked boxes, and a request without CSRF.
+- T0 passed. T1 passed 2,656 tests with two conditional PostgreSQL skips. All 230 T2 tests passed. T3 passed [90 application checks](../artifacts/native/application/1211f6ad/summary.json) and [both PostgreSQL settings checks](../artifacts/native/settings/cf07fc7b/summary.json).
+
+### M5 admin UI verification
+
+- The workspace tab lists servers and links to their connection checks, tool permissions and read-only list of assigned channels. Assignment is on the channel Tools page. The deployment switch controls access to the workspace UI. The detail page and Overview identify changed schemas and missing selected tools. The owner subsequently approved an admin-only reviewed inventory to identify new tools.
+- Admin HTTP tests cover CSRF, escaping server-controlled labels and inventory, write-only credentials, multiple selections, stale inventories and saving permission or assignment changes. The live test driver can prepare and remove the reference channel assignment using its current fingerprint.
+- Browser verification used synthetic server and channel data at 1440 × 900 and 390 × 844. The detail page used two columns on desktop and one on the phone without horizontal overflow. The dedicated instance retains the screenshots under `artifacts/m5-ui-browser/`.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,657 tests with two conditional PostgreSQL skips. All 234 T2 tests passed.
+- T3 passed [90 application](../artifacts/native/application/ea249f56/summary.json), [21 tools](../artifacts/native/tools/b8f9eb90/summary.json), 21 backup and [two PostgreSQL settings checks](../artifacts/native/settings/e7a77a65/summary.json). Live L3 awaits owner approval at the final reviewed head.
+- All eight T4 scenarios passed on the dedicated instance with image tag `mcp-m5-ui`. After gateway mode was restored, native was idle with zero uncertain deliveries. MCP was off with one stored server and zero assigned channels. Dedicated instance evidence: `artifacts/native-live/suite-65a64fc1-c4e3-40ea-9ef1-e923d497f217/summary.json`.
+
+### M5 reviewed inventory
+
+- The owner approved migration `0012-mcp-reviewed-inventory` beyond the original data section. It adds one admin-only table. Upgrade seeds each endpoint from its stored tool list. New and repointed endpoints wait for their first list, including a successful empty list. A failed discovery with no list keeps the baseline pending.
+- The permission form submits the displayed names and checks their inventory fingerprint within the write transaction. A newly discovered sibling stays marked new in both permission modes until a Save includes it. Changes to a displayed tool require a reload. The server page and Overview use the same notices.
+- SQLite and PostgreSQL upgrade tests cover populated, empty, failed and absent inventories and verify that the existing config versions are byte-identical across migration. On both backends the previous admin image seeded a synthetic store and then read and edited it after upgrade with MCP off.
+- Browser checks at 1440 × 900 and 390 × 844 showed the new-tool notice without horizontal overflow. Dedicated instance screenshots are `artifacts/m5-ui-browser/reviewed-desktop.png` and `artifacts/m5-ui-browser/reviewed-phone.png`.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,658 tests with two conditional PostgreSQL skips. T2 passed all 234 tests. T3 passed [90 application](../artifacts/native/application/c7a935be/summary.json), [21 tools](../artifacts/native/tools/5add444e/summary.json), [21 backup](../artifacts/native/backup/aa7a30fc/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/d8abd55b/summary.json).
+- T4 passed all eight scenarios on the dedicated instance with image tag `mcp-m5-reviewed`. The instance returned to gateway mode and was idle with zero uncertain deliveries. MCP stayed off with one server and zero assigned channels. Dedicated instance evidence: `artifacts/native-live/suite-17ec3673-3b76-4ad2-ad57-a49156533878/summary.json`. Live L3 awaits owner approval at the final reviewed head.
+
+### M5 review round 1
+
+- Guest sessions can view MCP servers and save channel assignments. The deployment switch and every server mutation require a signed-in admin. Guest HTTP tests submit each route with a valid CSRF token and check the read-only pages.
+- The permission form accepts up to 2 MiB. The boundary test parses the rendered controls and saves all 1,000 tools with 128-character names over HTTP. Rendering tests check that blocked and oversized tools are disabled, that unannotated tools can be selected only in Custom, and that untrusted descriptions, blocked names and status text are safe. Forged selections leave the configuration revision unchanged.
+- The channel Save checks the MCP assignment fingerprint before comparing the IDs. Identical assignments cause no MCP mutation, audit entry or recompile. The live reference assignment command checks the selected schema hash against the current inventory and makes no assignment request on drift.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,659 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/2e62cca6/summary.json), [21 tools](../artifacts/native/tools/1b0110ce/summary.json), [21 backup](../artifacts/native/backup/ab6da8e5/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/2fdf6d7d/summary.json).
+- T4 passed all eight scenarios on `mcp-m5-r1` (dedicated instance evidence `artifacts/native-live/suite-1f39585f-4fcb-443d-be7a-69a7f8d74d11/summary.json`). Gateway mode was restored, with MCP off, one server, zero assignments and zero uncertain deliveries.
+
+### M5 review round 2
+
+- The channel Tools form applies built-in and remote assignments in one audited write and checks the final policy. Coverage includes a swap at exactly 64 roles and rollback of a 65-role edit. Guest server details show effective access, and each server in the channel picker shows its slug. Overview and the workspace list keep surviving servers when a listed server is deleted during rendering.
+- L1 and L3 are pending at the final reviewed head. After the orchestrator gives the go, run the standalone L1 probe once immediately before the approved L3. M5 repeats only L3, which exercises the M5 assignment path end to end. The M4 L2 result stands.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,661 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/03825124/summary.json), [21 tools](../artifacts/native/tools/d559020e/summary.json), [21 backup](../artifacts/native/backup/cf37b2fa/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/fa8b5e48/summary.json).
+- The dedicated instance records the per-scenario T4 results for image tag `mcp-m5-r2` in `artifacts/native-live/suite-8cce27f7-f0af-4383-9e7b-c876a78b8ad5/summary.json`.
+
+### M5 review round 3
+
+- Guests see classification alongside effective access. The guest render test grants an unannotated tool in Custom and checks both its classification warning and its Allowed badge.
+- A permission Save over the Auto denial limit explains that the 1,000 entries include denials for disappeared tools. The HTTP regression fills the limit with absent names, attempts one additional denial, verifies that the saved list survives, then switches to Custom and verifies that the denial list clears and the selected tool is pinned.
+- The five existing M5 commits rebased onto main without patch changes. L1 and L3 remain pending at the final reviewed head.
+- T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,665 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/fad82349/summary.json), [21 tools](../artifacts/native/tools/c0c4dc50/summary.json), [21 backup](../artifacts/native/backup/d1ffb811/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/d84c4a7a/summary.json).
+- The dedicated instance records per-scenario T4 results for image tag `mcp-m5-r3` in `artifacts/native-live/suite-54d476a3-f5d8-4848-b561-3e7cc0dcb83e/summary.json`.
+
+### M5 live verification after narrow review round 4
+
+- The dedicated MCP test instance ran images built from reviewed commit `d253942a43c7e802e4de3f3c90fab6ab89045bc9`. Before L1 it was idle in gateway mode with zero uncertain deliveries, MCP off, one reference server and zero MCP assignments.
+- **L1 passed once.** The standalone probe matched the recorded three-tool catalog, completed one `get_org_chart` call at depth 1 and closed cleanly.
+- **L3 passed once.** The M5 assignment command assigned only the reference server to the test channel, in Custom mode with only `get_org_chart` selected. In response to “Show me the top two levels of the org chart,” the gateway model chose `mcp_call` and called `get_org_chart` once with `max_depth: 2`. The result contained nine distinct nodes across two levels. In-memory comparison matched six nodes in the delivered Slack answer.
+- After switch-off and removal through the M5 assignment path, the channel had zero MCP assignments. Readback confirmed the original server permissions and built-in tools, the pre-run legacy document content hash, and an idle gateway with zero uncertain deliveries. L2 was last run at M4.

@@ -860,4 +860,9 @@ assignment and selection and switch MCP off after the check, including on failur
 
 L3 uses gateway mode with the same single assignment and requires separate owner approval.
 Ask the natural question from the plan once, verify the model chose the assigned server and
-`get_org_chart`, and retain structural evidence only. M5 adds live-driver assignment support.
+`get_org_chart`, and retain structural evidence only. With owner approval and the server already configured, use
+`npm run test:native:live -- --instance-dir ~/support-agent-mcp-test --mcp-reference-assignment assign`.
+It verifies the reference endpoint, inventory and selection, requires the switch already on,
+and uses the assignment fingerprint to assign only that server to the designated test channel.
+Use the same command with `remove` during cleanup. Removal also works after switch-off.
+Neither command posts to Slack or changes the deployment switch.

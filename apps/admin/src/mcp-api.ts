@@ -63,10 +63,15 @@ export async function mcpApi(req: McpRequest, db: AdminStore, actor: string, rep
   if (channel) {
     const teamId = channel[1]!,
       channelId = channel[2]!;
-    if (req.method === 'GET')
-      reply(200, { serverIds: await db.mcp.assignments(teamId, channelId) });
+    if (req.method === 'GET') reply(200, await db.mcp.assignmentView(teamId, channelId));
     else if (req.method === 'PUT') {
-      const doc = await db.mcp.assign(actor, teamId, channelId, req.body.serverIds);
+      const doc = await db.mcp.assign(
+        actor,
+        teamId,
+        channelId,
+        req.body.serverIds,
+        req.body.fingerprint,
+      );
       reply(200, { configVersion: doc.version });
     } else throw new StoreError('method not allowed', 405);
     return true;

@@ -1,0 +1,46 @@
+import { expect } from 'vitest';
+import { SettingsDatabase } from '../../src/database.js';
+import { migrateSettings } from '../../src/migrations.js';
+
+// The caller provides a disposable, fully migrated settings fixture. Rewind just
+// the additive migration so the old format supplies both the servers and reports.
+export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
+  const name = '0012-mcp-reviewed-inventory';
+  await db.transaction(async () => {
+    await db.exec('DROP TABLE mcp_reviewed_inventory');
+    await db.query('DELETE FROM schema_migrations WHERE id=?', name);
+    await db.query("INSERT INTO installations(team_id,updated_at) VALUES ('TUPGRADE',1)");
+    for (const id of ['populated', 'empty', 'failed', 'pending']) {
+      await db.query(
+        `INSERT INTO mcp_servers(id,team_id,slug,label,endpoint,mode,allowed_json,
+        denied_json,endpoint_revision,grant_generation,config_revision,created_at,updated_at,created_by,updated_by)
+        VALUES (?,'TUPGRADE',?,'Example','https://example.invalid','custom','[]','[]',1,1,1,1,1,'test','test')`,
+        id,
+        id,
+      );
+      if (id !== 'pending')
+        await db.query(
+          'INSERT INTO mcp_server_status VALUES (?,?,1)',
+          id,
+          JSON.stringify({
+            ready: id !== 'failed',
+            checks: {},
+            inventory: id === 'populated' ? [{ name: 'read_example' }] : [],
+          }),
+        );
+    }
+  });
+  const docs = () => db.query('SELECT * FROM config_versions ORDER BY version');
+  const before = await docs();
+  expect(await migrateSettings(db)).toEqual([name]);
+  expect(
+    (await db.query('SELECT server_id,names_json FROM mcp_reviewed_inventory ORDER BY server_id'))
+      .rows,
+  ).toEqual([
+    { server_id: 'empty', names_json: '[]' },
+    { server_id: 'populated', names_json: '["read_example"]' },
+  ]);
+  expect(await docs()).toEqual(before);
+  await db.query("DELETE FROM installations WHERE team_id='TUPGRADE'");
+  expect((await db.query('SELECT * FROM mcp_reviewed_inventory')).rows).toEqual([]);
+}

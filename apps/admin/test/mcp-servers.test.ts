@@ -27,6 +27,14 @@ beforeEach(async () => {
     botMember: true,
   });
 });
+const assign = async (channelId: string, ids: string[]) =>
+  db.mcp.assign(
+    actor,
+    team,
+    channelId,
+    ids,
+    (await db.mcp.assignmentView(team, channelId)).fingerprint,
+  );
 afterEach(async () => db.close());
 const create = (slug = 'example') =>
   db.mcp.create(actor, team, {
@@ -56,7 +64,7 @@ it('preserves the published legacy bytes and adds one role per server only while
   await db.mcp.switch(actor, true);
   expect(JSON.stringify(await db.currentDocument())).toBe(legacy);
   await db.mcp.switch(actor, false);
-  await db.mcp.assign(actor, team, channel, [s.id]);
+  await assign(channel, [s.id]);
   expect(JSON.stringify(await db.currentDocument())).toBe(legacy);
   const doc = await db.mcp.switch(actor, true);
   expect(parseCoordinatorAdminDocument(doc).document).toEqual(doc);
@@ -201,11 +209,11 @@ it('enforces count, input schema byte and policy role limits before committing a
     mode: 'custom',
     allowed: tools.map(({ name, schemaHash }) => ({ name, schemaHash })),
   });
-  await expect(db.mcp.assign(actor, team, channel, [s.id])).rejects.toThrow('131072');
+  await expect(assign(channel, [s.id])).rejects.toThrow('131072');
   expect(await db.mcp.assignments(team, channel)).toEqual([]);
   const ids: string[] = [];
   for (let i = 0; i < 64; i++) ids.push((await create('server-' + i)).id);
-  await expect(db.mcp.assign(actor, team, channel, ids.slice(0, 17))).rejects.toThrow('16');
+  await expect(assign(channel, ids.slice(0, 17))).rejects.toThrow('16');
   for (let i = 0; i < 4; i++) {
     const channelId = 'C' + (i + 1);
     await db.setChannel(actor, {
@@ -216,7 +224,7 @@ it('enforces count, input schema byte and policy role limits before committing a
       isPrivate: false,
       botMember: true,
     });
-    const save = db.mcp.assign(actor, team, channelId, ids.slice(i * 16, (i + 1) * 16));
+    const save = assign(channelId, ids.slice(i * 16, (i + 1) * 16));
     if (i === 3) {
       await expect(save).rejects.toThrow('64');
       expect(await db.mcp.assignments(team, channelId)).toEqual([]);
@@ -240,7 +248,7 @@ it('rolls back the assignment that would take a many-channel policy over 65536 b
       botMember: true,
     });
     try {
-      await db.mcp.assign(actor, team, channelId, ids);
+      await assign(channelId, ids);
     } catch (error) {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toContain('65536 bytes');
@@ -253,7 +261,7 @@ it('rolls back the assignment that would take a many-channel policy over 65536 b
 
 it('reserves policy ID digits before a readiness report rolls version 999 to 1000', async () => {
   const server = await create();
-  await db.mcp.assign(actor, team, channel, [server.id]);
+  await assign(channel, [server.id]);
   const initial = await db.mcp.switch(actor, true);
   await db.run(
     'UPDATE config_versions SET compiled_json=? WHERE version=?',
@@ -309,8 +317,8 @@ it.each(['unassign', 'permissions', 'endpoint', 'credential'])(
       ...inventory('read_' + i, 'a'.repeat(64), 15000),
       classification: 'read_only',
     }));
-    await db.mcp.assign(actor, team, channel, [growing.id, sibling.id]);
-    await db.mcp.assign(actor, team, 'C2', [growing.id]);
+    await assign(channel, [growing.id, sibling.id]);
+    await assign('C2', [growing.id]);
     await db.mcp.switch(actor, true);
     await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
     tools[8]!.inputSchemaBytes = 8000;
@@ -357,9 +365,9 @@ it.each(['unassign', 'permissions', 'endpoint', 'credential'])(
       ).toBe(true);
       return;
     }
-    await db.mcp.assign(actor, team, channel, [sibling.id]);
+    await assign(channel, [sibling.id]);
     expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
-    await db.mcp.assign(actor, team, channel, [growing.id]);
+    await assign(channel, [growing.id]);
     expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
     await db.mcp.update(actor, team, growing.id, {
       expectedConfigRevision: 2,
@@ -376,7 +384,7 @@ it.each(['unassign', 'permissions', 'endpoint', 'credential'])(
 
 it('scrubs reported text and publishes only admin-authored reasons', async () => {
   const s = await create();
-  await db.mcp.assign(actor, team, channel, [s.id]);
+  await assign(channel, [s.id]);
   await db.mcp.switch(actor, true);
   const secret = 'synthetic-echo-credential';
   const base = {
@@ -437,7 +445,7 @@ it.each([false, true])(
     await db.setWorkspacePrompt(actor, team, prompt);
     const previous = await db.currentDocument();
     expect(parseCoordinatorAdminDocument(previous).document).toEqual(previous);
-    await expect(db.mcp.assign(actor, team, channel, [s.id])).rejects.toThrow('1048576');
+    await expect(assign(channel, [s.id])).rejects.toThrow('1048576');
     expect(await db.currentDocument()).toEqual(previous);
     expect(await db.mcp.assignments(team, channel)).toEqual([]);
   },

@@ -1,3 +1,4 @@
+import { hasInventory, inventoryNames } from './mcp-reviewed.js';
 import { MCP_CAPACITY_DETAIL, readinessMessage } from './mcp-readiness.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Row } from './database.js';
@@ -89,6 +90,17 @@ export class McpServerStore {
   async detail(teamId: string, id: string) {
     return this.db.transaction(async () => ({
       server: await this.server(teamId, id),
+      reviewedNames: JSON.parse(
+        String(
+          (
+            await this.db.get(
+              `SELECT r.names_json FROM mcp_reviewed_inventory r JOIN mcp_servers s ON s.id=r.server_id
+          WHERE s.id=? AND s.endpoint_revision=r.endpoint_revision`,
+              id,
+            )
+          )?.names_json ?? 'null',
+        ),
+      ) as string[] | null,
       status: status(
         (await this.db.get('SELECT report_json FROM mcp_server_status WHERE server_id = ?', id)) ??
           {},
@@ -153,7 +165,31 @@ export class McpServerStore {
     ).result;
   }
 
-  async update(actor: string, teamId: string, id: string, body: Record<string, unknown>) {
+  private async setReviewedNames(
+    id: string,
+    endpointRevision: number,
+    names: string[],
+    permissionSave: boolean,
+  ) {
+    // Discovery seeds each endpoint once. Only an explicit permission Save advances that baseline.
+    await this.db.run(
+      `INSERT INTO mcp_reviewed_inventory(server_id,endpoint_revision,names_json) VALUES (?,?,?)
+       ON CONFLICT(server_id) DO UPDATE SET endpoint_revision=excluded.endpoint_revision,names_json=excluded.names_json
+       WHERE mcp_reviewed_inventory.endpoint_revision <> excluded.endpoint_revision OR ?=1`,
+      id,
+      endpointRevision,
+      JSON.stringify(names),
+      Number(permissionSave),
+    );
+  }
+
+  async update(
+    actor: string,
+    teamId: string,
+    id: string,
+    body: Record<string, unknown>,
+    displayedNames?: string[],
+  ) {
     fields(body, [
       'label',
       'endpoint',
@@ -227,6 +263,9 @@ export class McpServerStore {
           // Its revision fences readiness until discovery confirms the new configuration.
           if (moved || body.token !== undefined)
             await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
+          if (moved) await this.db.run('DELETE FROM mcp_reviewed_inventory WHERE server_id=?', id);
+          else if (permissions && displayedNames)
+            await this.setReviewedNames(id, current.endpointRevision, displayedNames, true);
           if (changedGrant) await this.refreshBlockedOnServerChannels(id);
           await this.checkPolicy();
           return this.server(teamId, id);
@@ -260,43 +299,87 @@ export class McpServerStore {
     ).map((r) => String(r.server_id));
   }
 
-  async assign(actor: string, teamId: string, channelId: string, ids: unknown) {
-    return (
-      await this.db.mutate(actor, 'mcp.assign', `${teamId}/${channelId}`, {}, async () => {
-        if (
-          !Array.isArray(ids) ||
-          !ids.every((id): id is string => typeof id === 'string' && MCP_SERVER_ID.test(id)) ||
-          new Set(ids).size !== ids.length
-        )
-          throw new StoreError('invalid server selection');
-        if (ids.length > MCP_CHANNEL_LIMIT)
-          throw new StoreError('channel exceeds 16 MCP servers', 409);
-        const previous = await this.assignments(teamId, channelId);
-        await this.db.run(
-          'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
-          teamId,
-          channelId,
-        );
-        for (const id of ids) {
-          await this.server(teamId, id);
-          await this.db.run(
-            'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
-            teamId,
-            channelId,
-            id,
-          );
-        }
-        await this.refreshBlocked(previous, new Set([`${teamId}/${channelId}`]));
-        await this.checkPolicy();
-      })
-    ).document;
+  async assignmentView(teamId: string, channelId: string) {
+    const serverIds = await this.assignments(teamId, channelId);
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([teamId, channelId, serverIds]))
+      .digest('hex');
+    return { serverIds, fingerprint };
+  }
+
+  async assign(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    ids: unknown,
+    fingerprint: unknown,
+  ) {
+    return this.db.setChannelTools(actor, teamId, channelId, {}, { ids, fingerprint });
+  }
+
+  /** Called inside the channel Save transaction, before either selection is written. */
+  async assignmentChange(teamId: string, channelId: string, ids: unknown, fingerprint: unknown) {
+    if (
+      !Array.isArray(ids) ||
+      !ids.every((id): id is string => typeof id === 'string' && MCP_SERVER_ID.test(id)) ||
+      new Set(ids).size !== ids.length
+    )
+      throw new StoreError('invalid server selection');
+    if (ids.length > MCP_CHANNEL_LIMIT) throw new StoreError('channel exceeds 16 MCP servers', 409);
+    const current = await this.assignmentView(teamId, channelId);
+    if (fingerprint !== current.fingerprint)
+      throw new StoreError(
+        'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
+        409,
+      );
+    if (
+      ids.length === current.serverIds.length &&
+      ids.every((id) => current.serverIds.includes(id))
+    )
+      return null;
+    return { previous: current.serverIds, ids };
+  }
+
+  async replaceAssignments(
+    teamId: string,
+    channelId: string,
+    change: { previous: string[]; ids: string[] },
+  ) {
+    await this.db.run(
+      'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
+      teamId,
+      channelId,
+    );
+    for (const id of change.ids) {
+      await this.server(teamId, id);
+      await this.db.run(
+        'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
+        teamId,
+        channelId,
+        id,
+      );
+    }
+    await this.refreshBlocked(change.previous, new Set([`${teamId}/${channelId}`]));
+    await this.checkPolicy();
+  }
+
+  async listDetails(teamId?: string) {
+    const details = [];
+    for (const server of await this.list(teamId)) {
+      try {
+        details.push(await this.detail(server.teamId, server.id));
+      } catch (error) {
+        if (!(error instanceof StoreError && error.status === 404)) throw error;
+      }
+    }
+    return details;
   }
 
   async report(id: string, body: Record<string, unknown>) {
     await this.db.mutate('cli-runtime', 'mcp.status', id, {}, async () => {
       if (!(await this.enabled())) throw new StoreError('MCP is switched off', 403);
       const row = await this.db.get(
-        `SELECT s.team_id,s.config_revision,c.bearer_enc FROM mcp_servers s
+        `SELECT s.team_id,s.config_revision,s.endpoint_revision,c.bearer_enc FROM mcp_servers s
         JOIN mcp_server_credentials c ON c.server_id=s.id WHERE s.id=?`,
         id,
       );
@@ -315,6 +398,13 @@ export class McpServerStore {
         JSON.stringify(report),
         Date.now(),
       );
+      if (hasInventory(report))
+        await this.setReviewedNames(
+          id,
+          Number(row.endpoint_revision),
+          inventoryNames(report.inventory),
+          false,
+        );
       await this.refreshCapacity(id, report);
       await this.refreshBlockedOnServerChannels(id);
       await this.checkPolicy();

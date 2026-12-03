@@ -1,8 +1,9 @@
+import { verifyReviewedInventoryUpgrade } from './helpers/mcp-upgrade.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 import pg from 'pg';
 import { expect, it } from 'vitest';
 import { ChannelCommands } from '../src/channel-commands.js';
-import { provisionSettingsDatabase } from '../src/database.js';
+import { provisionSettingsDatabase, SettingsDatabase } from '../src/database.js';
 import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
 import { AdminStore } from '../src/store.js';
 
@@ -329,6 +330,12 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect([(await owner.query(shapeQuery)).rows, (await owner.query(indexQuery)).rows]).toEqual(
         freshShape,
       );
+      const migrationDb = new SettingsDatabase({ connectionString: fixtureUrl(ownerUrl) });
+      try {
+        await verifyReviewedInventoryUpgrade(migrationDb);
+      } finally {
+        await migrationDb.close();
+      }
     } finally {
       await store?.close();
       await owner.end();

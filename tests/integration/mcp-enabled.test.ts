@@ -251,7 +251,13 @@ it.each(discoveryModes)(
             token: siblingBearer,
           })
         : undefined;
-      await db.mcp.assign(actor, teamId, channelId, [config.id]);
+      await db.mcp.assign(
+        actor,
+        teamId,
+        channelId,
+        [config.id],
+        (await db.mcp.assignmentView(teamId, channelId)).fingerprint,
+      );
       vi.stubEnv('ADMIN_URL', adminUrl);
       vi.stubEnv('ADMIN_INTERNAL_TOKEN', internalToken);
       vi.stubEnv('ADMIN_SECRET_TOKEN', secretToken);
