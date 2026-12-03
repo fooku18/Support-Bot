@@ -426,3 +426,9 @@ Capacity blocks remain persisted per channel. Usage-changing permission edits, e
 - Owner decision: generic tool names containing any listed mutating verb segment are blocked in Auto and Custom, even if a read-only hint is present. This also excludes legitimate reads such as `get_user_by_email`. The three n8n tools retain their classifications. Datadog uses its existing classifier.
 - T0 passed. T1 passed 2,616 checks with two PostgreSQL cases covered by T3 settings. T2 passed 211 checks. The focused agent and egress suites passed 126 and 38 checks respectively. T3 passed all [83 application checks](../artifacts/native/application/b2987e07/summary.json), [21 tools checks](../artifacts/native/tools/e73a699f/summary.json) and [2 settings checks](../artifacts/native/settings/f3388874/summary.json).
 - T4 on the dedicated instance (tag `mcp-m3-r4-final`) matched the 7/8 baseline. Only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. Gateway mode was restored and admin confirmed MCP off. Instance evidence is in `artifacts/native-live/suite-d727b274-cdf7-4de8-8c5e-bccb145c1644/summary.json`. No live discovery ran this round.
+
+### M3 merge-gate verification
+
+- The GitHub CI tools job now builds `native-answer`, `cli-runtime` and `egress` with the same `ci-${{ github.sha }}` tag used by the tools suite. A local build with one fresh tag passed all [21 tools checks](../artifacts/native/tools/2d53e457/summary.json), including the native-answer network isolation check.
+- The binding regression starts with an empty response guard, discovers the server and acquires its credential, then retires the entry. A fresh guard accepts the synthetic collision after retirement. The original guard withholds it while allowing a clean response.
+- T0 passed, T1 passed 2,617 tests, and T2 passed 211 tests. This change only updates CI preparation, its verification record and a test. The previous final-image T4 qualification applies.

@@ -93,6 +93,22 @@ function fixture(onReport?: () => void) {
     releases: () => releases,
   };
 }
+it('retains the credential acquired for a binding after its entry is retired', async () => {
+  const f = fixture();
+  const retained = new Set<string>();
+  const guard = f.runtime.responseGuard(retained);
+  const collision = { output: 'fixture-token-for-1' };
+  expect(guard(collision)).toBe(true);
+  f.setEnabled(true);
+  expect(await f.runtime.catalog('T1', 'C1', base.id, retained)).toMatchObject({ ready: true });
+  expect(f.releases()).toBe(1);
+
+  f.setEnabled(false);
+  await f.runtime.tick();
+  expect(f.runtime.responseGuard()(collision)).toBe(true);
+  expect(guard(collision)).toBe(false);
+  expect(guard({ output: '42' })).toBe(true);
+});
 it('gates discovery, pins calls and discards the old endpoint credential', async () => {
   const f = fixture();
   const catalog = () => f.runtime.catalog('T1', 'C1', base.id);
