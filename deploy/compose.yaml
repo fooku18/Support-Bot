@@ -147,11 +147,15 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    networks: [frontend, tools]
+    networks: [frontend, tools, mcp]
     depends_on:
       admin: { condition: service_healthy }
       egress: { condition: service_healthy }
+      mcp-egress: { condition: service_started }
     environment:
+      MCP_EGRESS_PROXY_URL: http://mcp-egress:3128
+      MCP_DENY_CIDRS: ${MCP_DENY_CIDRS:-}
+      MCP_MESH_ROUTED_HOSTS: ${MCP_MESH_ROUTED_HOSTS:-}
       CLI_RUNTIME_PORT: '9877'
       CLI_RUNTIME_TOKEN: ${CLI_RUNTIME_TOKEN:?tool runtime transport token required}
       ADMIN_URL: http://admin:9883
@@ -194,6 +198,7 @@ services:
     networks:
       frontend: {}
       ingress: {}
+      mcp-admin: {}
     ports:
       - 127.0.0.1:${ADMIN_HOST_PORT:?loopback port for the settings reverse proxy required}:9883
     depends_on:
@@ -274,6 +279,28 @@ services:
       timeout: 5s
       retries: 12
 
+  mcp-egress:
+    image: support-agent/egress:${NATIVE_IMAGE_TAG:?explicit image tag required}
+    entrypoint: [node, apps/egress/dist/mcp-egress.js]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      mcp: {}
+      mcp-admin: {}
+      outbound: { gw_priority: 1 }
+    depends_on:
+      admin: { condition: service_healthy }
+    environment:
+      ADMIN_URL: http://admin:9883
+      ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
+      SUPPORT_AGENT_MCP_SUBNET: ${NATIVE_MCP_SUBNET:?private MCP client subnet required}
+      MCP_DENY_CIDRS: ${MCP_DENY_CIDRS:-}
+      MCP_MESH_ROUTED_HOSTS: ${MCP_MESH_ROUTED_HOSTS:-}
+    mem_limit: 128m
+    pids_limit: 64
+
   # Scripted Messages API selected by `test:stack:up --model-mode stub`.
   # The agent reaches it on the tools network. The stub has no external
   # route, published ports or mounted credentials.
@@ -319,7 +346,17 @@ networks:
     ipam:
       config:
         - subnet: ${NATIVE_TOOLS_SUBNET:?private tools subnet required}
-  # Egress proxy only: its route to the internet.
+  mcp:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${NATIVE_MCP_SUBNET:?private MCP client subnet required}
+  mcp-admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${NATIVE_MCP_ADMIN_SUBNET:?private MCP admin subnet required}
+  # Both egress services use this bridge to reach the internet.
   outbound: {}
   # Admin only: the published settings UI port.
   ingress: {}

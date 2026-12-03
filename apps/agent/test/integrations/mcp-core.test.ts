@@ -271,11 +271,13 @@ it('validates successful structured output from each discovery page and after re
     requestUrl: url,
     endpoint: url.href,
     profile: MCP_PROFILE,
-    token: 'synthetic-fixture-token',
+    token: 'outputSchema',
     fetchImpl: peer.fetchImpl,
   });
   try {
-    await session.listTools(1000, names);
+    await session.listCatalog(1000, (tools, redact) =>
+      partitionMcpCatalog(tools, { mode: 'custom', allowed: names, denied: [] }, redact),
+    );
     for (const phase of ['initial', 'reconnected']) {
       if (phase === 'reconnected') await session.reset();
       for (const name of names) {
@@ -569,4 +571,65 @@ it.each([
   };
   await discover('first_server', true);
   await discover('second_server', false);
+});
+
+it.each(['auto', 'custom'] as const)('blocks listed verbs in every segment in %s', (mode) => {
+  const reads = [
+    'find_record',
+    'get_org_chart',
+    'get_user',
+    'list_unit_members',
+    'lookup_person',
+    'read_status',
+  ];
+  const controls = [
+    'shut_down_instance',
+    'unpause_service',
+    'power_off_system',
+    'fetch_and_run_script',
+    'fetch_report_but_email_owner',
+    'fetch_report_as_well_as_run_script',
+    'get_job_run_status',
+    'get_run_status',
+    'get_schedule',
+    'get_user_by_email',
+    'list_email_templates',
+    'get_then_call_webhook',
+    'list_and_email_report',
+    'read_to_block_user',
+  ];
+  const allowed = [...reads, ...controls];
+  const catalog = partitionMcpCatalog(
+    allowed.map((name) => ({
+      name,
+      inputSchema: { type: 'object' },
+      annotations: { readOnlyHint: true },
+    })),
+    { mode, allowed, denied: [] },
+  );
+  expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
+  expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(controls.map(() => 'mutating'));
+});
+it('removes a credential that is contained in the default replacement marker', async () => {
+  const token = 'redacted';
+  const peer = fakeDatadog({
+    tools: [{ name: 'read', inputSchema: { type: 'object' } }],
+    call: () => ({ content: [{ type: 'text', text: token }] }),
+  });
+  const url = new URL('https://fixture.example/mcp');
+  const session = new McpSession({
+    requestUrl: url,
+    endpoint: url.href,
+    profile: MCP_PROFILE,
+    token,
+    fetchImpl: peer.fetchImpl,
+  });
+  try {
+    await session.listTools(1000, ['read']);
+    const result = await session.callTool('read', {}, bounds);
+    expect(result.status).toBe('completed');
+    expect(result.output).not.toContain(token);
+  } finally {
+    await session.close();
+  }
 });

@@ -270,9 +270,11 @@ function classifyTool(
     return 'invalid_schema';
   if (record(tool?.execution)?.taskSupport === 'required') return 'requires_task_execution';
   if (hints?.destructiveHint === true) return 'destructive';
+  // A listed verb anywhere blocks selection, including real reads such as get_run_status.
+  // Trusting a server's readOnlyHint for those names would require a separate policy change.
   if (
     hints?.readOnlyHint === false ||
-    /(?:^|[._-])(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|book|schedule|notify|email|message|comment|reply|subscribe|unsubscribe|ban|block|unblock|register|unregister|install|uninstall|run|invoke|call)(?:[._-]|$)/.test(
+    /(?:^|[._-])(?:un)?(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|notify|subscribe|unsubscribe|ban|unblock|register|unregister|install|uninstall|invoke|run|email|schedule|call|message|block|book|comment|reply|unpause|unsuspend|unassign|unpublish|shut[._-]?down|power[._-]?(?:off|on))(?:[._-]|$)/.test(
       normalizedName,
     )
   )
@@ -435,9 +437,14 @@ export class McpSession {
 
   private outputPins = new Map<string, ReturnType<typeof mcpOutputValidator.getValidator> | null>();
 
+  private readonly marker: string;
   private readonly numericToken: number | null;
 
   constructor(private readonly options: McpSessionOptions) {
+    this.marker =
+      options.token && ('[redacted]'.includes(options.token) || /[[\]]/.test(options.token))
+        ? '\u25a0'
+        : '[redacted]';
     // JSON numbers may already have lost precision or leading zeroes on the wire.
     this.numericToken = /^\d+$/.test(options.token) ? Number(options.token) : null;
   }
@@ -448,7 +455,7 @@ export class McpSession {
   redact(value: unknown, echo?: () => void): unknown {
     if (typeof value === 'number' && value === this.numericToken) {
       echo?.();
-      return '[redacted]';
+      return this.marker;
     }
     if (
       value === null ||
@@ -459,7 +466,7 @@ export class McpSession {
       const rendered = typeof value === 'string' ? value : JSON.stringify(value);
       if (!this.options.token || !rendered.includes(this.options.token)) return value;
       echo?.();
-      return rendered.replaceAll(this.options.token, '[redacted]');
+      return rendered.replaceAll(this.options.token, this.marker);
     }
     if (Array.isArray(value)) return value.map((item) => this.redact(item, echo));
     if (value && typeof value === 'object')
@@ -484,8 +491,30 @@ export class McpSession {
     const input = this.redact(inputSchema, mark);
     const output = this.redact(outputSchema, mark);
     if (blocked) return { name: cleanName, [credentialEcho]: true };
+    const clean = record(this.redact(metadata));
+    // Keep protocol keys used for authorization even when their spelling equals a secret.
+    // Malformed values must still reach per-tool validation.
+    const annotations = record(tool.annotations);
+    if (annotations && clean) {
+      clean.annotations = {
+        ...record(clean.annotations),
+        ...('readOnlyHint' in annotations
+          ? { readOnlyHint: this.redact(annotations.readOnlyHint) }
+          : {}),
+        ...('destructiveHint' in annotations
+          ? { destructiveHint: this.redact(annotations.destructiveHint) }
+          : {}),
+      };
+    }
+    const execution = record(tool.execution);
+    if (execution && clean && 'taskSupport' in execution)
+      clean.execution = {
+        ...record(clean.execution),
+        taskSupport:
+          execution.taskSupport === 'required' ? 'required' : this.redact(execution.taskSupport),
+      };
     return {
-      ...record(this.redact(metadata)),
+      ...clean,
       name: cleanName,
       inputSchema: input,
       ...(output === undefined ? {} : { outputSchema: output }),
@@ -506,9 +535,7 @@ export class McpSession {
     timeoutMs: number,
     partition: (tools: readonly unknown[], redact: (text: string) => string) => McpCatalog,
   ): Promise<McpCatalog> {
-    const catalog = this.redact(
-      partition(await this.discover(timeoutMs), (text) => this.redact(text)),
-    ) as McpCatalog;
+    const catalog = partition(await this.discover(timeoutMs), (text) => this.redact(text));
     this.pin(catalog);
     return catalog;
   }

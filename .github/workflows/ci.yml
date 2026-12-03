@@ -54,10 +54,11 @@ jobs:
           node-version: 26.13.1
           cache: npm
       - run: npm ci --no-audit --no-fund
-      # T3 `tools` runs the local cli-runtime and egress images; `application`
+      # T3 `tools` runs the local native-answer, cli-runtime and egress images; `application`
       # and `tools` both start the pinned PostgreSQL image.
-      - name: Build the cli-runtime and egress images
+      - name: Build the T3 tools images
         run: |
+          docker build -f deploy/Dockerfile --target native-answer -t "support-agent/native-answer:$IMAGE_TAG" .
           docker build -f deploy/Dockerfile --target cli-runtime -t "support-agent/cli-runtime:$IMAGE_TAG" .
           docker build -f deploy/Dockerfile --target egress -t "support-agent/egress:$IMAGE_TAG" .
       - name: Pull the pinned PostgreSQL image

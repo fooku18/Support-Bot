@@ -8,6 +8,7 @@ import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor } from '../runtime/context-budget.js';
 import { createAnswerModel } from '../runtime/model.js';
+import { stepEstimates } from '../step-estimates.js';
 
 export interface NativeAgentConfiguration {
   /** Exact inline input documents for either native template. */
@@ -171,7 +172,8 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       lastStepProcessor,
       new ContextBudgetProcessor(options.contextTokens),
     ],
-    outputProcessors: [],
+    outputProcessors:
+      options.model.rates || options.model.accounting ? [stepEstimates(options.model, forRun)] : [],
     errorProcessors: [],
     defaultOptions: {
       maxSteps: options.maxSteps,

@@ -35,6 +35,22 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
     reason:
       'CLI runtime must not receive controller credentials (SLACK_BOT_TOKEN,ANTHROPIC_API_KEY)',
   },
+  {
+    env: { ...base, MCP_DENY_CIDRS: '8.8.8.8,' },
+    reason: 'MCP_DENY_CIDRS: invalid entry at position 2',
+  },
+  {
+    env: { ...base, MCP_DENY_CIDRS: 'synthetic-pasted-secret' },
+    reason: 'MCP_DENY_CIDRS: invalid entry at position 1',
+  },
+  {
+    env: { ...base, MCP_MESH_ROUTED_HOSTS: '*.good.example,synthetic-pasted-secret' },
+    reason: 'MCP_MESH_ROUTED_HOSTS: invalid entry at position 2',
+  },
+  {
+    env: { ...base, MCP_EGRESS_PROXY_URL: 'file:///tmp/foo' },
+    reason: 'Invalid MCP_EGRESS_PROXY_URL',
+  },
   ...['0', '65536', '99999', 'http', '9877x'].map((port) => ({
     env: { ...base, CLI_RUNTIME_PORT: port },
     reason: 'CLI_RUNTIME_PORT must be a TCP port from 1 to 65535',
@@ -55,12 +71,16 @@ it.each(refused)('config-check and startup refuse alike: $reason', async ({ env,
     ),
   ).toBe(1);
   expect(lines).toHaveLength(1);
+  expect(lines[0]).not.toContain('synthetic-pasted-secret');
   expect(lines[0]).toContain(`config-check: cli-runtime configuration refused: ${reason}`);
   // Startup reads process.env: replace every variable the rules look at.
   for (const name of [
     'CLI_RUNTIME_TOKEN',
     'CLI_RUNTIME_PORT',
     'EGRESS_PROXY_URL',
+    'MCP_DENY_CIDRS',
+    'MCP_MESH_ROUTED_HOSTS',
+    'MCP_EGRESS_PROXY_URL',
     'CODING_PUBLISH',
     ...FORBIDDEN_CLI_RUNTIME_ENV,
   ])

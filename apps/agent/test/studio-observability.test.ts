@@ -42,11 +42,33 @@ it('persists native traces, metrics and logs without conversation or arbitrary m
         model: 'test-model',
         provider: marker,
         usage: { inputTokens: 10, outputTokens: 5 },
+        costContext: {
+          estimatedCost: 0.00042,
+          costUnit: 'USD',
+          costMetadata: { source: 'support-agent-estimate', secret: marker },
+        },
       },
       metadata: { secret: marker },
     });
     instance.getLoggerContext!(child).error(marker, { privateData: marker });
     child.end({ output: { text: marker } });
+    for (const costMetadata of [
+      { source: 'registry' },
+      { source: 'support-agent-estimate', error: 'partial_cost' },
+    ]) {
+      span
+        .createChildSpan({
+          type: SpanType.MODEL_GENERATION,
+          name: marker,
+          attributes: {
+            model: 'test-model',
+            provider: marker,
+            usage: { inputTokens: 1 },
+            costContext: { estimatedCost: 9.876, costUnit: 'USD', costMetadata },
+          },
+        })
+        .end();
+    }
     span.update({ output: { text: marker } });
     await diagnostics.observability.flush();
     span.end();
@@ -62,9 +84,12 @@ it('persists native traces, metrics and logs without conversation or arbitrary m
     expect(metricWrites).toContain('mastra_model_total_input_tokens');
     expect(metricWrites).toContain('test-model');
     expect(metricWrites).toContain('"status":"ok"');
+    expect(metricWrites.match(/"estimatedCost":0\.00042/g)).toHaveLength(1);
+    expect(metricWrites).toContain('"costUnit":"USD"');
+    expect(metricWrites).not.toContain('9.876');
     expect(JSON.stringify(logs.mock.calls)).toContain('studio.request.completed');
     const trace = await domain.getTrace({ traceId: span.traceId });
-    expect(trace?.spans).toHaveLength(2);
+    expect(trace?.spans).toHaveLength(4);
     expect(JSON.stringify(trace)).toContain('answer');
     expect(JSON.stringify(trace)).toContain('00000000-0000-4000-8000-000000000115');
     expect(JSON.stringify(trace)).toContain('studio:' + 'a'.repeat(64));

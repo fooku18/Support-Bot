@@ -23,7 +23,8 @@ case "$role" in
         case "$check_role" in
           agent) script=/app/apps/agent/dist/native/config-check.mjs ;;
           cli-runtime) script=/app/apps/tool-runtime/dist/config-check.js ;;
-          *) echo 'config-check: unknown role. Expected agent or cli-runtime.' >&2; exit 64 ;;
+          mcp-egress) script=/app/apps/egress/dist/mcp-egress.js ;;
+          *) echo 'config-check: unknown role. Expected agent, cli-runtime or mcp-egress.' >&2; exit 64 ;;
         esac
         consumed=2
         ;;
@@ -36,6 +37,7 @@ case "$role" in
     ;;
   adapter) script=/app/apps/slack/dist/index.js ;;
   cli-runtime) script=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
+  mcp-egress) script=/app/apps/egress/dist/mcp-egress.js ;;
   egress) script=/app/apps/egress/dist/index.js ;;
   *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter, cli-runtime or egress.' >&2; exit 64 ;;
 esac
