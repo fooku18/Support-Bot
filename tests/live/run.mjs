@@ -2008,12 +2008,21 @@ export async function runScenario({
             throw new LiveError('ci_fix_run_not_successful');
         }
       }
-      // The watch's report: a plain message of the app after the step's answer.
+      // The watch's report: a message of the app after the step's answer that
+      // is no run's answer. The agent delivers it like an answer (the same
+      // delivery metadata), so the runs' own answers are excluded by operation.
+      const answers = new Set(
+        [
+          entry.answer.operationId,
+          current?.delivery?.operation_id,
+          ...entry.watch.fixRuns.map((f) => f.answer?.operationId),
+        ].filter(Boolean),
+      );
       const reports = (await threadMessages(slack, channel, rootTs)).filter(
         (m) =>
           m.user === bot &&
           Number(m.ts) > Number(entry.answer.ts) &&
-          m.metadata?.event_payload?.answer !== true &&
+          !answers.has(m.metadata?.event_payload?.operation_id) &&
           typeof m.text === 'string' &&
           m.text.includes(WATCH_END),
       );

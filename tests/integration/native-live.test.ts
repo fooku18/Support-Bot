@@ -4699,8 +4699,19 @@ describe('babysit scenarios', () => {
           ? { ...result, messages: [...result.messages, ...extra] }
           : result;
       };
+      // The agent delivers its report like an answer, with the same metadata.
       const reported = () =>
-        reports.forEach((text, i) => extra.push({ ts: `7.${i + 1}`, user: 'UAPP', text }));
+        reports.forEach((text, i) =>
+          extra.push({
+            ts: `7.${i + 1}`,
+            user: 'UAPP',
+            text,
+            metadata: {
+              event_type: 'support_agent_delivery',
+              event_payload: { operation_id: `report-op-${i + 1}`, answer: true },
+            },
+          }),
+        );
       const inspect = async (root: string) => {
         const state = (await app.inspect(root)) as Loose | null;
         if (!state) return null;
@@ -4875,11 +4886,7 @@ describe('babysit scenarios', () => {
             };
           polls++;
           if (polls === 1) {
-            messages.push(answer('5.1', 'fix-op-1', 'fixed'), {
-              ts: '7.1',
-              user: 'UAPP',
-              text: passing,
-            });
+            messages.push(answer('5.1', 'fix-op-1', 'fixed'), answer('7.1', 'report-op', passing));
           }
           return {
             runId: 'fix-1',
