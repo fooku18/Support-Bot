@@ -1,3 +1,5 @@
+import type { AssignedMcpServer } from './mcp-servers.js';
+
 /**
  * Tool instance kinds: the one definition of what an admin-managed tool
  * instance is, shared by the admin service (validation before storing,
@@ -492,6 +494,7 @@ export interface ChannelToolAssignment {
   autoReplies: boolean;
   newThreads: boolean;
   tools: AssignedTool[];
+  mcpServers?: AssignedMcpServer[];
 }
 
 /**
