@@ -1350,6 +1350,17 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toEqual([]);
   });
 
+  it("logs a workspace whose watch directory can't be listed instead of leaving it out quietly (C-R8-03)", async () => {
+    // A file where the directory belongs: readdir fails with ENOTDIR.
+    fs.mkdirSync(path.join(storageDir, 'workspaces', WS), { recursive: true });
+    fs.writeFileSync(path.join(storageDir, 'workspaces', WS, 'watch'), 'x');
+    await poller().pass(hooks);
+    expect(
+      lines.some((line) => line.includes(`ci watch skipped workspace=${WS.slice(0, 16)}`)),
+    ).toBe(true);
+    expect(reports).toEqual([]);
+  });
+
   it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {
     // A cut slug with its project ID, then the collision suffix, and room to spare.
     const long = 'g'.repeat(178) + '--' + '9'.repeat(16) + '--' + '9'.repeat(16) + 'x'.repeat(10);

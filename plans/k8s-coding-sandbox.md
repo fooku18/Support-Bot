@@ -588,7 +588,9 @@ poller reads, no fix runs, and runs behave as in B3.
   (C-R6-03), a follow-up that took the thread meanwhile doesn't (C-R7-03).
   A saved end is reported before anything else of its checkout, and a
   publication waits for it (C-R7-02). Lookups read only their checkout's
-  records (C-R7-01). A read error of a watch, pending record or
+  records (C-R7-01). A fix run suspended on a question waits also
+  before its notice is posted (C-R8-01), and no fix run is admitted while
+  the current owner's answer awaits presentation (C-R8-02). A read error of a watch, pending record or
   the journal keeps them for the next pass; only content that fails
   validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
@@ -1476,7 +1478,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
   After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
   `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
-  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same.
+  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same. After round 7, at `2f19e4e` (images `c-2f19e4e`): the same.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1544,7 +1546,12 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   major findings, fixed in the next commit: lookups by checkout only
   (C-R7-01), a saved end reported before a new publication of its
   checkout (C-R7-02), a report retried after a change of the thread's
-  owner (C-R7-03).
+  owner (C-R7-03). Round 8 (`2f19e4e`, the last): changes, two major
+  and one minor finding, all fixed in the next commit: a question awaiting
+  presentation counts as waiting (C-R8-01), fix admission waits for the
+  owner's answer to be presented (C-R8-02), a watch directory that can't
+  be listed is logged (C-R8-03, the reviewer agreed to defer it; fixed
+  instead). Per the orchestrator, no round 9: early stop with the fixes.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.

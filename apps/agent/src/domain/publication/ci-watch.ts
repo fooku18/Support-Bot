@@ -461,8 +461,10 @@ export function watchedWorkspaces(storageDir: string): string[] {
         return fs
           .readdirSync(watchDir(storageDir, id))
           .some((name) => name.endsWith('.json') || name.endsWith('.pending'));
-      } catch {
-        return false;
+      } catch (error) {
+        // A directory that can't be listed stays in the pass, which logs why
+        // its watches wait (C-R8-03); only absence leaves it out.
+        return (error as NodeJS.ErrnoException).code !== 'ENOENT';
       }
     })
     .sort();

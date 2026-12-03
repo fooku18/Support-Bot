@@ -68,6 +68,8 @@ const FIX_BUSY = new Set([
   'thread_requires_explicit_control',
   // A publication since the pass read the watch: the next pass judges the new one.
   'ci_watch_superseded',
+  // The current owner's answer awaits its presentation (C-R8-02).
+  'answer_presentation_pending',
 ]);
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
@@ -737,6 +739,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(posted?.tool ? { questionTool: posted.tool } : {}),
     };
   }
+  /**
+   * Phase C: a suspended question that wasn't cancelled, posted or not (its
+   * notice may still await presentation).
+   */
+  async function openQuestion(runId: string) {
+    const { suspended } = await readNativeRun(options.storage, runId);
+    if (!suspended) return undefined;
+    const { rows } = await options.pool.query(
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+      [runId],
+    );
+    return rows.length ? undefined : suspended;
+  }
   /** A suspended question whose notice was posted and not cancelled. */
   async function postedQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
@@ -841,6 +856,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
         // A publication since the watch's pass read it decides in a later pass.
         if (!fix()) fail('ci_watch_superseded');
+        // The current owner's answer (the publishing run's, with the MR link)
+        // is presented first: a fix run taking the thread now would make its
+        // recipient check fail as `stale_owner` (C-R8-02).
+        const presenting = await tx.query(
+          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
+          [current.run_id],
+        );
+        if (presenting.rowCount) fail('answer_presentation_pending');
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
@@ -1010,9 +1033,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           )
         ).rows[0];
         if (!found) return { state: 'none' };
-        // Active, or suspended on a question its requester can still answer.
+        // Active, or suspended on a question that wasn't cancelled: also
+        // while its notice awaits presentation, after the run left `active`
+        // (C-R8-01).
         const waiting =
-          active.has(found.run_id) || (await postedQuestion(found.run_id)) !== undefined;
+          active.has(found.run_id) || (await openQuestion(found.run_id)) !== undefined;
         return { state: waiting ? 'waiting' : 'ended', runId: found.run_id };
       },
       admitFix: startFix,

@@ -495,6 +495,96 @@ it("a watch reads its fix run's state from the durable request: none, or ended w
   await s.service.close();
 });
 
+it("a fix run suspended on a question waits while the question's notice awaits presentation (C-R8-01)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  // The run left `active`; its question is stored, but no notice:question action exists yet.
+  const snapshot = {
+    status: 'suspended',
+    context: {
+      'durable-agentic-execution': {
+        status: 'suspended',
+        suspendPayload: {
+          type: 'suspension',
+          toolName: 'ask_user',
+          toolCallId: 'tool-1',
+          toolCallSuspended: { question: 'Which file?' },
+        },
+      },
+    },
+  };
+  const actions = new Set<string>();
+  const s = setup(watch.binding, {
+    query: (sql, values) => {
+      if (
+        sql.startsWith(
+          'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+        )
+      )
+        return { rows: [{ run_id: 'run-fix' }], rowCount: 1 };
+      if (
+        sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'")
+      ) {
+        const found = actions.has(`${String(values[0])}:cancel`);
+        return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
+      }
+      return null;
+    },
+    storage: { getStore: async () => ({ getWorkflowRunById: async () => ({ snapshot }) }) },
+  });
+  await passOnce(s);
+  const hooks = watch.hooks();
+  expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
+    state: 'waiting',
+    runId: 'run-fix',
+  });
+  // A cancelled question no longer holds the watch.
+  actions.add('run-fix:cancel');
+  expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
+    state: 'ended',
+    runId: 'run-fix',
+  });
+  await s.service.close();
+});
+
+it("a fix run waits while the current owner's answer awaits its presentation (C-R8-02)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  let outcome: string | null = 'retained';
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+        ? { rows: [], rowCount: 0 }
+        : null,
+    clientQuery: (sql) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN'))
+        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  for (const pending of ['retained', 'uncertain']) {
+    outcome = pending;
+    s.client.query.mockClear();
+    expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
+      outcome: 'busy',
+      reason: 'answer_presentation_pending',
+    });
+    // Nothing was admitted: the owner keeps the thread for its answer.
+    expect(s.client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(
+      s.client.query.mock.calls.some(([sql]) =>
+        String(sql).includes('INSERT INTO native_agents.requests'),
+      ),
+    ).toBe(false);
+  }
+  await s.service.close();
+});
+
 it('a fix run whose watch a publication superseded is refused as busy under the task lock (C-R2-02)', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
