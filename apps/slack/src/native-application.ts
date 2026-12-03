@@ -425,12 +425,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         });
         result = { ok: true };
       } else if (req.url === '/native-delivery-state') {
-        if (typeof body.operationId !== 'string' || body.operationId.length > 200)
+        const ids: unknown = body.operationIds;
+        if (
+          !Array.isArray(ids) ||
+          !ids.length ||
+          ids.length > 1000 ||
+          !ids.every((id) => typeof id === 'string' && id.length <= 200)
+        )
           throw new Error('delivery state refused');
         const now = elapsedMs();
         pruneDeliveries(now);
         result = {
-          inFlight: now - startedAtMs < DELIVERY_SETTLE_MS || delivering.has(body.operationId),
+          inFlight:
+            now - startedAtMs < DELIVERY_SETTLE_MS ||
+            ids.some((id) => delivering.has(id as string)),
         };
       } else if (req.url === '/native-delivery') {
         const operationId = typeof body.operationId === 'string' ? body.operationId : '';

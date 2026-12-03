@@ -940,21 +940,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // follow it; a later post of it fails its authority check, which
         // waits for this transaction (the C-R8-02 side effect). So does a
         // delivered long answer whose file wasn't attached: its file share
-        // may still show (F-R4-01).
+        // may still show (F-R4-01). Both for every run of the thread, not
+        // only the owner's: an earlier owner's post may still show after a
+        // follow-up took the thread (F-R5-01).
         const presenting = (
-          await tx.query<{ outcome: string; operation_id: string }>(
-            "SELECT outcome,operation_id FROM native_agents.deliveries WHERE run_id=$1 AND (outcome IN ('retained','uncertain') OR (outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='answer-file:unattached')))",
-            [current.run_id],
+          await tx.query<{ run_id: string; outcome: string; operation_id: string }>(
+            `SELECT d.run_id,d.outcome,d.operation_id FROM native_agents.deliveries d JOIN native_agents.requests q ON q.run_id=d.run_id
+            WHERE q.task_key=$1 AND ((d.run_id=$2 AND d.outcome='retained') OR d.outcome='uncertain'
+              OR (d.outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions a WHERE a.run_id=d.run_id AND a.action='answer-file:unattached')))`,
+            [r.task_key, current.run_id],
           )
-        ).rows[0];
-        if (presenting) {
-          if (
-            presenting.outcome === 'retained' ||
-            !(await delivery.answerSettled(presenting.operation_id))
-          )
+        ).rows;
+        if (presenting.some(({ outcome }) => outcome === 'retained'))
+          fail('answer_presentation_pending');
+        if (presenting.length) {
+          if (!(await delivery.answerSettled(presenting.map((p) => p.operation_id))))
             fail('answer_presentation_pending');
           options.log.info(
-            `native fix admission past an unsettled answer run_id=${current.run_id} outcome=${presenting.outcome}`,
+            `native fix admission past unsettled answers run_id=${current.run_id} runs=${presenting.map((p) => `${p.run_id}:${p.outcome}`).join(',')}`,
           );
         }
       }

@@ -330,7 +330,7 @@ describe("a fix run's question and its withdrawal (C-R12-01)", () => {
 
 describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)", () => {
   /** One `retained` answer; the Slack app reports `slackSending` for its operation. */
-  function settleFixture(sendInFlight?: (operationId: string) => Promise<boolean>) {
+  function settleFixture(sendInFlight?: (operationIds: string[]) => Promise<boolean>) {
     const order: string[] = [];
     const query = vi.fn(async (sql: string) => {
       if (sql.startsWith("UPDATE native_agents.deliveries SET outcome='uncertain'"))
@@ -386,19 +386,19 @@ describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)
 
   it("settles only on the Slack app's report that no post of it may still show (F-R1-01)", async () => {
     let slackSending = true;
-    const sendInFlight = vi.fn(async (operationId: string) => {
-      expect(operationId).toBe('op-1');
+    const sendInFlight = vi.fn(async (operationIds: string[]) => {
+      expect(operationIds).toEqual(['op-1']);
       return slackSending;
     });
     const { service } = settleFixture(sendInFlight);
-    expect(await service.answerSettled('op-1')).toBe(false);
+    expect(await service.answerSettled(['op-1'])).toBe(false);
     // A failed report decides nothing.
     sendInFlight.mockRejectedValueOnce(new Error('adapter unavailable'));
     slackSending = false;
-    expect(await service.answerSettled('op-1')).toBe(false);
-    expect(await service.answerSettled('op-1')).toBe(true);
+    expect(await service.answerSettled(['op-1'])).toBe(false);
+    expect(await service.answerSettled(['op-1'])).toBe(true);
     // Without the Slack app's report, never.
-    expect(await settleFixture().service.answerSettled('op-1')).toBe(false);
+    expect(await settleFixture().service.answerSettled(['op-1'])).toBe(false);
   });
 
   it('sends every answer with its delivery authority, for the check before each post (F-R2-02)', async () => {

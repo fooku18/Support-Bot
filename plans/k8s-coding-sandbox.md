@@ -731,9 +731,12 @@ open items accepted under PR C's release gate, nothing else.
     answer is `retained`, or `uncertain` and the Slack app reports its
     operation under way or can't be asked (`answer_presentation_pending`).
     A `delivered` long answer with an `answer-file:unattached` action
-    waits the same way: its file share may still show. After that it
-    follows it (logged `native fix admission past an unsettled answer`,
-    with the run ID and outcome). The agent keeps no state for it.
+    waits the same way: its file share may still show. Admission asks
+    about every such answer of the thread, also an earlier owner's (a
+    follow-up may have taken the thread), in one `/native-delivery-state`
+    report (up to 1000 operations; more fails closed). After that it
+    follows it (logged `native fix admission past unsettled answers`, with
+    the runs and outcomes). The agent keeps no state for it.
   - No schema change.
   - Premises: one Slack app process serves `/native-delivery`; Slack
     applies a post it received within 10 minutes.
@@ -774,16 +777,22 @@ open items accepted under PR C's release gate, nothing else.
     posts its preview and is recorded `delivered`, so admission didn't
     wait for the Slack app's hold. Admission now also asks the Slack app
     for a delivered answer with `answer-file:unattached`.
-  - Round 4 was the last agreed round; a round on this fix needs the
-    orchestrator's OK.
+- **Review round 5** (`205be2f`, the one extra round the orchestrator
+  approved; changes requested; F-R4-01 confirmed for the current owner):
+  - F-R5-01 (major): admission checked only the current owner's answer.
+    A follow-up that took the thread left an earlier owner's file share
+    (held by the Slack app) unchecked. Admission now checks the thread's
+    unsettled answers of every run in one report.
+  - No round 6 (the orchestrator's decision): the fix goes back to the
+    orchestrator and Jakob unreviewed.
 - **Verification.**
   - T0–T2 pass at `d265299`.
   - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
     GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
     `telemetry` 8.
   - T3 at `3c967f3` (images `c-3c967f3`) and `3c29afd` (`c-3c29afd`, the
-    row locks under the runtime role) and `0dc90aa` (`c-0dc90aa`): the
-    same suites and counts.
+    row locks under the runtime role), `0dc90aa` (`c-0dc90aa`) and
+    `205be2f` (`c-205be2f`): the same suites and counts.
   - T5 `coding-babysit`: pending.
 
 ### Sandbox provider and lifecycle

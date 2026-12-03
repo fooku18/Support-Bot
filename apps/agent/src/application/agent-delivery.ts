@@ -390,8 +390,9 @@ export function createNativeAgentDelivery(
       );
     },
     /**
-     * Phase C: whether the run's `uncertain` answer (its delivery
-     * `operationId`) can no longer reach Slack. It is never sent again (no
+     * Phase C: whether these answers (their delivery operation IDs: an
+     * `uncertain` one, or a delivered one whose file wasn't attached) can
+     * no longer reach Slack. It is never sent again (no
      * replay), and every post of it first checks this run's delivery
      * authority, which refuses once a fix run took the thread. So only a
      * post the Slack app already dispatched can still show it: the Slack app
@@ -400,9 +401,9 @@ export function createNativeAgentDelivery(
      * when it fails, the answer is not settled. Fix admission asks for it
      * while it holds the thread's owner row (C-R8-02 side effect).
      */
-    async answerSettled(operationId: string) {
+    async answerSettled(operationIds: string[]) {
       if (!options.sendInFlight) return false;
-      return (await options.sendInFlight(operationId).catch(() => true)) === false;
+      return (await options.sendInFlight(operationIds).catch(() => true)) === false;
     },
   };
 }

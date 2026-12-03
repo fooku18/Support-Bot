@@ -269,8 +269,8 @@ export async function startNativeAnswerProcess(
         messages,
         status: (value) => adapter('/native-status', value),
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
-        sendInFlight: async (operationId) =>
-          ((await adapter('/native-delivery-state', { operationId })) as { inFlight?: unknown })
+        sendInFlight: async (operationIds) =>
+          ((await adapter('/native-delivery-state', { operationIds })) as { inFlight?: unknown })
             .inFlight !== false,
         services: nativeReadServices({
           configuration,

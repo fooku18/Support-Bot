@@ -151,15 +151,16 @@ async function setup(
       headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
       body: JSON.stringify({ ...identity, userId: 'U1', messageTs, authorBotId: null }),
     });
-  const state = async (operationId: string) =>
+  const states = async (operationIds: string[]) =>
     (await (
       await realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery-state`, {
         method: 'POST',
         headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
-        body: JSON.stringify({ operationId }),
+        body: JSON.stringify({ operationIds }),
       })
     ).json()) as { inFlight: boolean };
-  return { deliver, postMessage, order, calls, split, check, state };
+  const state = (operationId: string) => states([operationId]);
+  return { deliver, postMessage, order, calls, split, check, state, states };
 }
 
 describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)', () => {
@@ -202,7 +203,7 @@ describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let lookups = 0;
-    const { deliver, postMessage, state } = await settled({
+    const { deliver, postMessage, state, states } = await settled({
       // The first membership lookup (the delivery's authority) holds.
       members: async () => {
         if (lookups++ === 0) await held;
@@ -221,6 +222,10 @@ describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)
       // The delivery still runs here: it may still post the answer.
       expect(await state(operationId)).toEqual({ inFlight: true });
       expect(await state('00000000-0000-4000-8000-000000000302')).toEqual({ inFlight: false });
+      // One under way among several operations of the thread (F-R5-01).
+      expect(await states(['00000000-0000-4000-8000-000000000302', operationId])).toEqual({
+        inFlight: true,
+      });
       release();
       await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
       // Posted with its receipt: nothing more can show.

@@ -74,11 +74,11 @@ export interface NativeAgentOptions {
    */
   send?: NativeAgentSender;
   /**
-   * Whether the Slack app may still post this delivery operation: its
-   * delivery runs, or a post of it got no receipt a short while ago. Fix
-   * admission past an `uncertain` answer needs `false` (phase C).
+   * Whether the Slack app may still post any of these delivery
+   * operations: a delivery runs, or a post got no receipt a short while
+   * ago. Fix admission past an unsettled answer needs `false` (phase C).
    */
-  sendInFlight?: (operationId: string) => Promise<boolean>;
+  sendInFlight?: (operationIds: string[]) => Promise<boolean>;
   /** The sandbox lifecycle's pass interval (default one minute); shorter only in tests. */
   sandboxSweepMs?: number;
 }

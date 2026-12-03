@@ -756,7 +756,8 @@ can't vouch for an earlier process's posts), both on its monotonic clock. The ad
 owner row's lock: once the Slack app reports none, the answer no longer
 holds the thread, and the fix run follows it. A delivered long answer
 whose file wasn't attached waits the same way: its file share may still
-show. If the Slack app can't be
+show. The admission asks about every such answer of the thread, also an
+earlier owner's, in one report. If the Slack app can't be
 asked, the answer still holds the thread. Under the thread's
 task lock, the admission checks that the watch is still the one the pass
 read and that the channel still has the GitLab
