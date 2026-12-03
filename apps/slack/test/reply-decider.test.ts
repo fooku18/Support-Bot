@@ -203,6 +203,42 @@ describe('new thread decider', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('skips an app note on an alert without a model call', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply', 0.52));
+    await expect(
+      createNewThreadDecider(env)!(
+        'System added note "## Description\n\nMore than 10% of `/v1/example` requests failed" to alert <https://alerts.example/a|#1>',
+        true,
+      ),
+    ).resolves.toEqual({ reply: false, reason: 'lifecycle_note' });
+    await expect(
+      createNewThreadDecider(env)!('  System added\nnote "The test recovered"', true),
+    ).resolves.toEqual({ reply: false, reason: 'lifecycle_note' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'a person quoting a note',
+      'System added note "checkout is down" - why did nobody look?',
+      false,
+    ],
+    [
+      'an app trigger naming a note',
+      '#2: [P2] [Triggered] Notes broken\nSystem added note "x" fails',
+      true,
+    ],
+    ['an app message without the quote', 'System added note to the runbook', true],
+    ['an app message in other case', 'system added note "checkout is down"', true],
+  ])('asks the model about %s', async (_, text, fromApp) => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply', 0.9));
+    await expect(createNewThreadDecider(env)!(text, fromApp)).resolves.toMatchObject({
+      reply: true,
+      reason: 'decider',
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['http_503', () => Promise.resolve(new Response('busy', { status: 503 }))],
     ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],

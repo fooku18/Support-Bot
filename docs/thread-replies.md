@@ -89,8 +89,13 @@ kind of message; a longer excerpt let a note that repeats an alert's
 description pass as a new alert, and an alert's link in its title line
 used most of the 120 characters). A message without text, a model failure or a timeout (2 seconds,
 so that Slack does not redeliver the event first) starts the run anyway,
-so the decider only ever removes answers. The adapter logs
-`new thread accepted|skipped reason=… p=…`.
+so the decider only ever removes answers. One message skips the model:
+with a decider configured, a message from an app that starts with
+`System added note "` (an Opsgenie note, which often repeats the alert's
+description and otherwise passes as a new alert) starts nothing, whichever
+trusted app posts it. The adapter logs
+`new thread accepted|skipped reason=… p=…`, with `reason=lifecycle_note`
+for such a note.
 
 The URL must use `https`. For a follow-up the adapter sends the message text (up to 2,000
 characters) and the three thread messages before it (up to 500 characters

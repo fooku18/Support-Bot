@@ -85,6 +85,7 @@ const QUESTION = {
 };
 
 const NEW_THREAD_START = 120;
+const LIFECYCLE_NOTE = 'System added note "';
 
 const NEW_THREAD_QUESTION = {
   reply: {
@@ -101,6 +102,7 @@ const NEW_THREAD_QUESTION = {
 type NewThreadDecision =
   | { reply: boolean; reason: 'decider'; probability?: number; failure?: undefined }
   | { reply: true; reason: 'empty'; probability?: undefined; failure?: undefined }
+  | { reply: false; reason: 'lifecycle_note'; probability?: undefined; failure?: undefined }
   | { reply: true; reason: 'decider_unavailable'; failure: string; probability?: undefined };
 
 type NewThreadDecider = (text: string, fromApp: boolean) => Promise<NewThreadDecision>;
@@ -172,7 +174,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
   };
 }
 
-/** Fails open: a new thread starts unless the model answers `silent`. */
+/** Fails open: a new thread starts unless the model answers `silent` or an app posts an alert note. */
 export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider | null {
   const ask = createSystemOne(env);
   if (!ask) return null;
@@ -182,6 +184,8 @@ export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider
       NEW_THREAD_START,
     );
     if (!start) return { reply: true, reason: 'empty' };
+    if (fromApp && start.startsWith(LIFECYCLE_NOTE))
+      return { reply: false, reason: 'lifecycle_note' };
     const answer = await ask(
       `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`,
       NEW_THREAD_QUESTION,
