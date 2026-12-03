@@ -337,6 +337,63 @@ it("a watch's report goes to the thread once, as a notice of its current request
   await s.service.close();
 });
 
+it("a watch report's lookup that fails is thrown before anything is admitted; the retry sends it once (C-R6-03)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const sent: string[] = [];
+  const send: NativeAgentSender = async (value) => {
+    sent.push(value.text);
+    return { ts: '1794740099.000001' };
+  };
+  const actions = new Set<string>();
+  let lookupFails = 1;
+  const s = setup(watch.binding, {
+    send,
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [setupRow], rowCount: 1 };
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q')) {
+        if (lookupFails-- > 0) throw new Error('Connection terminated unexpectedly');
+        const found = actions.has(`${RUN}:${values[1]}`);
+        return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
+      }
+      if (sql.startsWith('INSERT INTO native_agents.actions')) {
+        const key = `${values[0]}:${values[1]}`;
+        if (actions.has(key)) return { rows: [], rowCount: 0 };
+        actions.add(key);
+        return { rows: [{ action: values[1] }], rowCount: 1 };
+      }
+      return null;
+    },
+  });
+  const setupRow = s.row;
+  await passOnce(s);
+  const hooks = watch.hooks();
+  const key = 'group__app:1:aaaaaaaaaaaa:passed';
+  await expect(hooks.report(s.workspaceId, watchOf(), key, 'CI passed.')).rejects.toThrow(
+    /Connection terminated/,
+  );
+  expect(actions.size).toBe(0);
+  expect(sent).toEqual([]);
+  await hooks.report(s.workspaceId, watchOf(), key, 'CI passed.');
+  await hooks.report(s.workspaceId, watchOf(), key, 'CI passed.');
+  expect(sent).toEqual(['CI passed.']);
+  await s.service.close();
+});
+
+it('a pass that rejects still lets the task-completion sweep run (C-R5-02)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  watch.poller.pass.mockImplementation(async () => {
+    watch.order.push('watch');
+    throw new Error('unexpected');
+  });
+  const s = setup(watch.binding);
+  await passOnce(s);
+  expect(watch.order).toEqual(['watch', 'tasks']);
+  await s.service.close();
+});
+
 it('a fix run is refused for a watch of another thread and waits while the thread is busy (C)', async () => {
   vi.useFakeTimers();
   const watch = withWatch();

@@ -698,9 +698,11 @@ A workspace with an active run is skipped, also when a run starts during
 the pass's reads. A read that fails, also while
 the channel no longer has the recorded GitLab assignment, keeps the watch
 for the next pass (logged `ci watch kept … reason=…`) until it expires.
-So does a record that can't be written; the other watches and the
-task-completion sweep still run. In
-order:
+So does a record that can't be read or written. Each checkout is handled
+on its own, with its records read right before they are acted on: one
+checkout's failure leaves the other checkouts, the other workspaces and
+the task-completion sweep running, and a checkout whose pending record
+can't be resolved isn't judged. In order:
 
 1. 24 hours after the last publication the watch ends.
 2. A merged or closed merge request ends it. A head commit the agent didn't
@@ -748,8 +750,11 @@ run.
 once per watch (its start and commit) and reason as an action of the
 thread's current request (never twice in a thread; a later watch of the
 same commit reports its own end); the end is saved in the record before the
-report, so a restart sends that report, not a new one. Then the record
-goes, and the task-completion check runs for the workspace.
+report, so a restart sends that report, not a new one. A failure before
+the report was admitted (a database error) keeps the saved end for the
+next pass, for up to 48 hours after the last publication; a refusal of
+the recipient's authority drops it. Then the record goes, and the
+task-completion check runs for the workspace.
 
 **The sandbox meanwhile.** When a run of a watched workspace ends, and on
 every pass while its pipeline runs, the sandbox is suspended unless a run

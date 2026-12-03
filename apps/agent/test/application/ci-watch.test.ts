@@ -82,6 +82,8 @@ let jobsTruncated: boolean;
 /** Reports with the watch's start taken out of the key (`rawKeys` keeps it). */
 let reports: Array<{ key: string; text: string }>;
 let rawKeys: string[];
+/** Report calls that fail before anything was admitted (C-R6-03). */
+let reportFailures: number;
 let suspends: number;
 let ended: number;
 let busy: boolean;
@@ -104,6 +106,7 @@ beforeEach(() => {
   jobsTruncated = false;
   reports = [];
   rawKeys = [];
+  reportFailures = 0;
   suspends = 0;
   ended = 0;
   busy = false;
@@ -232,6 +235,10 @@ const hooks: CiWatchHooks = {
   },
   report: async (workspaceId, watch, key, text) => {
     expect(workspaceId).toBe(WS);
+    if (reportFailures > 0) {
+      reportFailures -= 1;
+      throw new Error('Connection terminated unexpectedly');
+    }
     // The key names the watch by its start (C-R3-02).
     const start = `${watch.slug}:${watch.startedAtMs}:`;
     expect(key.startsWith(start)).toBe(true);
@@ -1152,7 +1159,11 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
       expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
       expect(watchNow()).toBeNull();
     }
-    expect(lines.filter((line) => line.includes('ci watch skipped'))).toHaveLength(2);
+    expect(
+      lines.filter((line) =>
+        line.includes(`ci watch kept workspace=${WS.slice(0, 16)} slug=${SLUG}`),
+      ),
+    ).toHaveLength(2);
     await poller().pass(hooks);
     expect(watchNow()).toMatchObject({ sha: A });
     // The watch itself can't be read once: kept, and judged on the next pass.
@@ -1164,6 +1175,95 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     pipelines[0]!.status = 'success';
     await poller().pass(hooks);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it("a pending record that can't be promoted keeps its checkout; another checkout's watch still ends (C-R6-01)", async () => {
+    const p = poller();
+    // Checkout 2 has a watch whose pipeline passed.
+    const second = `${SLUG}-2`;
+    publish(p, A);
+    const dir = path.join(storageDir, 'workspaces', WS, 'watch');
+    writeWatch(storageDir, WS, { ...watchNow()!, slug: second });
+    fs.rmSync(path.join(dir, `${SLUG}.json`));
+    // Checkout 1: a confirmed publication left pending, whose watch can't be written.
+    publish(p, A, false, { runId: 'run-2', watched: false });
+    receipts.set('run-2', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'success');
+    const open = fs.openSync.bind(fs);
+    const spy = vi.spyOn(fs, 'openSync').mockImplementation(((
+      file: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (String(file) === path.join(dir, `${SLUG}.json.writing`))
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      return (open as (...args: unknown[]) => number)(file, ...rest);
+    }) as typeof fs.openSync);
+    try {
+      await p.pass(hooks);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(reports.map((r) => r.key)).toEqual([`${second}:${A.slice(0, 12)}:passed`]);
+    expect(ended).toBe(1);
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-2']);
+    expect(
+      lines.some((line) =>
+        line.includes(`ci watch kept workspace=${WS.slice(0, 16)} slug=${SLUG}`),
+      ),
+    ).toBe(true);
+    // Once the write works, the next pass recovers checkout 1's watch.
+    await p.pass(hooks);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(reports.map((r) => r.key)).toEqual([
+      `${second}:${A.slice(0, 12)}:passed`,
+      `${SLUG}:${A.slice(0, 12)}:passed`,
+    ]);
+  });
+
+  it('removes a damaged record only as it reads it: a publication that replaced it meanwhile stays (C-R6-02)', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'running');
+    // A second checkout's record is damaged when the pass starts…
+    const second = `${SLUG}-2`;
+    const file = path.join(storageDir, 'workspaces', WS, 'watch', `${second}.json`);
+    fs.writeFileSync(file, '{"damaged');
+    // …and a publication replaces it while the first watch's GitLab reads run.
+    const valid = { ...watchNow()!, slug: second };
+    onRead = () => {
+      onRead = () => {};
+      writeWatch(storageDir, WS, valid);
+    };
+    await p.pass(hooks);
+    expect(lines.some((line) => line.includes('the record is unreadable'))).toBe(false);
+    expect(listWatches(storageDir, WS).map((entry) => entry.watch?.slug)).toEqual([SLUG, second]);
+  });
+
+  it('keeps a saved end whose report failed before it was admitted, and reports it on the next pass (C-R6-03)', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    reportFailures = 1;
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()?.ended).toMatchObject({ text: expect.stringContaining('CI passed') });
+    expect(ended).toBe(0);
+    expect(lines.some((line) => line.includes('ci watch report deferred'))).toBe(true);
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+    expect(watchNow()).toBeNull();
+    expect(ended).toBe(1);
+    // 48 hours after the last publication a report that keeps failing is dropped.
+    publish(p, B, false, { runId: 'run-3' });
+    pipelines.length = 0;
+    pipeline(101, B, 'success');
+    reportFailures = 100;
+    await p.pass(hooks);
+    expect(watchNow()?.ended).not.toBeNull();
+    now += 48 * 60 * 60 * 1000;
+    await p.pass(hooks);
+    expect(watchNow()).toBeNull();
+    expect(lines.some((line) => line.includes('ci watch report failed'))).toBe(true);
   });
 
   it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {

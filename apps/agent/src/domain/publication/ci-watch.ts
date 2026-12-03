@@ -275,6 +275,54 @@ export function listWatches(
 }
 
 /**
+ * The checkouts of the workspace with a watch or pending record, sorted.
+ * A directory that can't be listed (other than absent) throws.
+ */
+export function watchSlugs(storageDir: string, workspaceId: string): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(watchDir(storageDir, workspaceId));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const slugs = names.flatMap((name) =>
+    name.endsWith('.json')
+      ? [name.slice(0, -'.json'.length)]
+      : name.endsWith('.pending')
+        ? [name.slice(0, -'.pending'.length)]
+        : [],
+  );
+  return [...new Set(slugs)].filter(validSlug).sort();
+}
+
+/**
+ * One checkout's watch: undefined when there is none, null when its bytes
+ * aren't one. A read error other than absence throws.
+ */
+export function readWatch(
+  storageDir: string,
+  workspaceId: string,
+  slug: string,
+): CiWatch | null | undefined {
+  const raw = readRecord(watchFile(storageDir, workspaceId, slug));
+  return raw === null ? undefined : parseWatch(slug, raw);
+}
+
+/**
+ * One checkout's pending record: undefined when there is none, null when
+ * its bytes aren't one. A read error other than absence throws.
+ */
+export function readPending(
+  storageDir: string,
+  workspaceId: string,
+  slug: string,
+): PendingWatch | null | undefined {
+  const raw = readRecord(pendingFile(storageDir, workspaceId, slug));
+  return raw === null ? undefined : parsePending(slug, raw);
+}
+
+/**
  * A record file's bytes, or null when it is gone. Any other read error
  * throws (C-R4-02): only bytes that were read and fail validation make a
  * record damaged, so an I/O error never removes a watch.

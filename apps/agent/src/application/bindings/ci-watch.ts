@@ -36,6 +36,9 @@ import {
 import {
   fixEventId,
   listWatches,
+  readPending,
+  readWatch,
+  watchSlugs,
   removeWatch,
   replaceWatch,
   sameGeneration,
@@ -105,7 +108,13 @@ export interface CiWatchHooks {
     prompt: string,
     current: () => boolean,
   ): Promise<FixAdmission>;
-  /** Posts the watch's end in the thread, once (`key`); never retried. */
+  /**
+   * Posts the watch's end in the thread, once (`key`). It resolves once the
+   * report was sent, was already there, or is refused for good (the send
+   * itself is never retried); it throws only for a transient failure before
+   * the notice was admitted, and the saved end is reported on a later pass
+   * (C-R6-03).
+   */
   report(workspaceId: string, watch: CiWatch, key: string, text: string): Promise<void>;
   /** The pipeline wait: suspends the workspace's hot sandbox unless it is busy. */
   suspend(workspaceId: string): Promise<void>;
@@ -280,37 +289,43 @@ export class CiWatchPoller {
   }
 
   /**
-   * Pending records a restart left (their run is no longer active): a
-   * receipt confirmed for the commit the journal completed starts or
-   * continues the watch; any other goes.
+   * A pending record a restart or a failed promotion left (its run is no
+   * longer active): a receipt confirmed for the commit the journal
+   * completed starts or continues the watch; any other goes. False when a
+   * run started meanwhile, so the pass leaves the workspace.
    */
-  private async recover(workspaceId: string, hooks: CiWatchHooks): Promise<void> {
-    for (const { slug, pending } of listPending(this.options.storageDir, workspaceId)) {
-      if (pending === null) {
-        removePending(this.options.storageDir, workspaceId, slug);
-        continue;
-      }
-      const receipt = await hooks.receipt(pending.runId, pending.project);
-      // A run started meanwhile: it may be publishing this checkout again.
-      if (hooks.busy(workspaceId)) return;
-      const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
-      const confirmed =
-        receipt?.outcome === 'confirmed' &&
-        intent?.state === 'completed' &&
-        intent.runId === pending.runId &&
-        intent.commit !== null &&
-        receipt.commit === intent.commit;
-      if (confirmed && this.published(workspaceId, slug, pending.runId) !== null)
-        this.options.log.info(
-          `ci watch recovered workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}`,
-        );
-      else {
-        removePending(this.options.storageDir, workspaceId, slug, pending.runId);
-        this.options.log.info(
-          `ci watch not started workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}: the publication was not confirmed`,
-        );
-      }
+  private async recover(workspaceId: string, slug: string, hooks: CiWatchHooks): Promise<boolean> {
+    const pending = readPending(this.options.storageDir, workspaceId, slug);
+    if (pending === undefined) return true;
+    if (pending === null) {
+      // Read and removed without an await in between.
+      removePending(this.options.storageDir, workspaceId, slug);
+      return true;
     }
+    const receipt = await hooks.receipt(pending.runId, pending.project);
+    // A run started meanwhile: it may be publishing this checkout again.
+    if (hooks.busy(workspaceId)) return false;
+    const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
+    const confirmed =
+      receipt?.outcome === 'confirmed' &&
+      intent?.state === 'completed' &&
+      intent.runId === pending.runId &&
+      intent.commit !== null &&
+      receipt.commit === intent.commit;
+    if (confirmed) {
+      // A write that fails throws: the record stays for the next pass.
+      if (this.published(workspaceId, slug, pending.runId) === null)
+        throw new Error('the confirmed publication could not be turned into its watch');
+      this.options.log.info(
+        `ci watch recovered workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}`,
+      );
+    } else {
+      removePending(this.options.storageDir, workspaceId, slug, pending.runId);
+      this.options.log.info(
+        `ci watch not started workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}: the publication was not confirmed`,
+      );
+    }
+    return true;
   }
 
   /** Whether the workspace has a watch or pending record: the sweeps treat it as busy. */
@@ -336,11 +351,9 @@ export class CiWatchPoller {
     }
     for (const workspaceId of workspaces) {
       if (hooks.busy(workspaceId)) continue;
-      let watches: ReturnType<typeof listWatches>;
+      let slugs: string[];
       try {
-        await this.recover(workspaceId, hooks);
-        if (hooks.busy(workspaceId)) continue;
-        watches = listWatches(this.options.storageDir, workspaceId);
+        slugs = watchSlugs(this.options.storageDir, workspaceId);
       } catch (error) {
         this.options.log.warn(
           `ci watch skipped workspace=${workspaceId.slice(0, 16)} reason=${message(error)}`,
@@ -348,13 +361,19 @@ export class CiWatchPoller {
         continue;
       }
       let ended = false;
-      for (const { slug, watch } of watches) {
+      for (const slug of slugs) {
         if (hooks.busy(workspaceId)) break;
-        // A failure of one watch (a record that can't be written, say) is
-        // logged and kept; the other watches and the task-completion sweep
-        // after the pass still run (C-R5-02).
+        // Each checkout on its own: a failure (a record that can't be read
+        // or written, say) is logged and kept, and the other checkouts, the
+        // other workspaces and the task-completion sweep after the pass
+        // still run (C-R5-02, C-R6-01). A checkout whose pending record
+        // can't be resolved isn't judged: its older watch must not advance.
         try {
-          if (await this.handle(workspaceId, slug, watch, hooks)) ended = true;
+          if (!(await this.recover(workspaceId, slug, hooks))) break;
+          // Read right before it is acted on, never from an earlier snapshot (C-R6-02).
+          const watch = readWatch(this.options.storageDir, workspaceId, slug);
+          if (watch !== undefined && (await this.handle(workspaceId, slug, watch, hooks)))
+            ended = true;
         } catch (error) {
           this.options.log.warn(
             `ci watch kept workspace=${workspaceId.slice(0, 16)} slug=${slug} reason=${message(error)}`,
@@ -387,10 +406,7 @@ export class CiWatchPoller {
       return true;
     }
     // An end decided before a restart: its report, not a new decision.
-    if (watch.ended !== null) {
-      await this.finish(workspaceId, watch, hooks);
-      return true;
-    }
+    if (watch.ended !== null) return this.finish(workspaceId, watch, hooks);
     try {
       await this.step(workspaceId, watch, hooks);
       return false;
@@ -427,21 +443,32 @@ export class CiWatchPoller {
     this.options.log.info(
       `ci watch ended workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} mr=${watch.mrIid} reason=${end.key} attempts=${watch.attempts}`,
     );
-    await this.finish(workspaceId, final, hooks);
-    return true;
+    return this.finish(workspaceId, final, hooks);
   }
 
-  /** The saved end's report (once per key, also across a restart), then the record goes. */
-  private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<void> {
+  /**
+   * The saved end's report (once per key, also across a restart), then the
+   * record goes; true then. A transient failure before the report was
+   * admitted keeps the record for the next pass (C-R6-03), until 48 hours
+   * after the last publication.
+   */
+  private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<boolean> {
     const ended = watch.ended!;
     try {
       await hooks.report(workspaceId, watch, ended.key, ended.text);
     } catch (error) {
+      if (this.now() - watch.publishedAtMs < 2 * WATCH_MAX_AGE_MS) {
+        this.options.log.warn(
+          `ci watch report deferred workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
+        );
+        return false;
+      }
       this.options.log.warn(
-        `ci watch report failed workspace=${workspaceId.slice(0, 16)} reason=${message(error)}`,
+        `ci watch report failed workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
       );
     }
     replaceWatch(this.options.storageDir, workspaceId, watch, null);
+    return true;
   }
 
   /** Whether the file still holds this generation of the watch. */

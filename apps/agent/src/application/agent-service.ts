@@ -935,8 +935,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   /**
    * Phase C: a pipeline watch's end in its thread, once per `key` (an action
-   * on the thread's current request, as the other notices) and never
-   * retried; current recipient authority is checked first.
+   * on the thread's current request, as the other notices); current
+   * recipient authority is checked first, and a refusal drops the report.
+   * A failure before the action is admitted (a database error, say) throws,
+   * so the poller reports the saved end on a later pass; once admitted, the
+   * send is never retried (C-R6-03).
    */
   async function watchReport(watch: CiWatch, key: string, text: string) {
     const send = options.send;
@@ -949,7 +952,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       )
     ).rows[0];
     if (!r) return;
-    await authorize(r, 'task.read');
+    try {
+      await authorize(r, 'task.read');
+    } catch (error) {
+      // A refusal (409) is final; anything else may pass.
+      if (!(error instanceof CoordinatorError) || error.status !== 409) throw error;
+      options.log.warn(
+        `native notice refused run_id=${r.run_id} notice=ci-watch reason=${reason(error)}`,
+      );
+      return;
+    }
     const action = `notice:ci-watch:${digest(key)}`;
     // Once per thread: also when another request took the thread meanwhile.
     const reported = await options.pool.query(
