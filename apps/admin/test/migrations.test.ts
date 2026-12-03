@@ -282,3 +282,29 @@ describe('settings migrations', () => {
     );
   });
 });
+
+it('opens and edits a legacy workspace whose repeated prompt exceeds one MiB', async () => {
+  const target = file();
+  preRunnerStore(
+    target,
+    `INSERT INTO installations(team_id,status,updated_at) VALUES ('T1','whitelisted',1);
+    INSERT INTO prompt_assignments VALUES ('T1','','${'界'.repeat(4000)}',1);` +
+      Array.from(
+        { length: 100 },
+        (_, i) =>
+          `INSERT INTO channels(team_id,channel_id,enabled,updated_at) VALUES ('T1','C${i}',1,1);`,
+      ).join('\n'),
+  );
+  const store = await AdminStore.open({ path: target }, KEY);
+  try {
+    expect(await store.mcp.enabled()).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify(await store.currentDocument()))).toBeGreaterThan(
+      2 ** 20,
+    );
+    const doc = await store.setWorkspacePrompt('test', 'T1', '文'.repeat(4000));
+    expect(doc.toolAssignments).toHaveLength(100);
+    expect(doc.toolAssignments.every((c) => !Object.hasOwn(c, 'mcpServers'))).toBe(true);
+  } finally {
+    await store.close();
+  }
+});

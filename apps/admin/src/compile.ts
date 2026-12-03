@@ -7,6 +7,7 @@
  * prompt. Bot tokens and tool credentials never enter the document.
  */
 
+import { longestMcpDetail } from './mcp-readiness.js';
 import { createHash } from 'node:crypto';
 import {
   AuthorizationPolicyError,
@@ -122,6 +123,7 @@ export interface PromptAssignmentRow {
 }
 
 export interface CompileRows {
+  mcpAssignments?: Map<string, NonNullable<ChannelToolAssignment['mcpServers']>> | undefined;
   installations: InstallationRow[];
   channels: ChannelRow[];
   toolInstances?: ToolInstanceRow[];
@@ -152,6 +154,10 @@ export class CompileError extends Error {
 
 // Limits of parseAuthorizationPolicy in the agent: exceeding them would produce
 // a document the agent refuses, so the mutation is rejected here instead.
+export const MAX_STATUS_DETAIL_CHARS = 200;
+// After control stripping and Unicode normalization, a BMP scalar costs at most
+// three UTF-8 bytes per code unit. Escaped quotes and backslashes cost two.
+const maxProbeDetail = '\ufffd'.repeat(MAX_STATUS_DETAIL_CHARS);
 const MAX_POLICY_BYTES = 65_536;
 const MAX_BINDINGS = 256;
 
@@ -346,6 +352,9 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
       tools,
+      ...(rows.mcpAssignments?.get(key)?.length
+        ? { mcpServers: rows.mcpAssignments.get(key)! }
+        : {}),
     };
   });
   const channelKinds = new Map(
@@ -365,7 +374,15 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   };
   for (const key of [...enabled].sort()) {
     const [workspace, channel] = key.split('/') as [string, string];
-    bindings.push({ workspace, channels: [channel], roles: [bindRole(key)] });
+    const bound = [bindRole(key)];
+    for (const server of rows.mcpAssignments?.get(key) ?? []) {
+      const role = `mcp-${server.id}`;
+      roles[role] ??= {
+        grants: [{ actions: ['mcp.use'], resourceType: 'mcp', resources: [server.id] }],
+      };
+      bound.push(role);
+    }
+    bindings.push({ workspace, channels: [channel], roles: bound });
   }
   if (bindings.length > MAX_BINDINGS) {
     throw new CompileError(
@@ -390,7 +407,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     roles: sortedRoles,
     bindings: bindings.length > 0 ? bindings : [DENY_ALL_BINDING],
   };
-  if (Buffer.byteLength(JSON.stringify(authorizationPolicy)) > MAX_POLICY_BYTES) {
+  const hasMcp = toolAssignments.some((channel) => channel.mcpServers?.length);
+  const maxVersion = Number.MAX_SAFE_INTEGER;
+  const admissionPolicy = hasMcp
+    ? { ...authorizationPolicy, policyId: `admin-v${maxVersion}` }
+    : authorizationPolicy;
+  if (Buffer.byteLength(JSON.stringify(admissionPolicy)) > MAX_POLICY_BYTES) {
     throw new CompileError(`the compiled policy exceeds ${MAX_POLICY_BYTES} bytes`);
   }
   // The agent's own parser (a generated verbatim copy): a document the agent would
@@ -417,7 +439,28 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     authorizationPolicy,
     toolAssignments,
   };
-  return { ...body, hash: documentHash(body) };
+  const candidate = { ...body, hash: documentHash(body) };
+  if (hasMcp) {
+    const largest = {
+      ...candidate,
+      version: maxVersion,
+      authorizationPolicy: admissionPolicy,
+      toolAssignments: toolAssignments.map((channel) => ({
+        ...channel,
+        tools: channel.tools.map((tool) =>
+          kindNeedsProbe(tool.kind) ? { ...tool, ready: false, detail: maxProbeDetail } : tool,
+        ),
+        mcpServers: channel.mcpServers?.map((server) => ({
+          ...server,
+          ready: false,
+          detail: longestMcpDetail,
+        })),
+      })),
+    };
+    if (Buffer.byteLength(JSON.stringify(largest)) > 1024 * 1024)
+      throw new CompileError('the complete compiled document exceeds 1048576 bytes');
+  }
+  return candidate;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { verifyMcpRelations } from './helpers/mcp-relations.js';
 import pg from 'pg';
 import { expect, it } from 'vitest';
 import { ChannelCommands } from '../src/channel-commands.js';
@@ -277,6 +278,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         { key: { route: 'anthropic', connection: 'anthropic' }, requests: 1, runs: 0 },
       ]);
 
+      await verifyMcpRelations(store);
       const finalDocument = await store.currentDocument();
       expect(JSON.stringify(finalDocument)).not.toContain('glpat-fixture');
       const reopened = await open();
