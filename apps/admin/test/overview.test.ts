@@ -62,6 +62,7 @@ const costs: CostsView = {
     failedRequests: 0,
     interruptedRequests: 0,
     billedUsd: null,
+    pricedRequests: 0,
     runs: 0,
     estimateUsd: null,
     inputTokens: 0,

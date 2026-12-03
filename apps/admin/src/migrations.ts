@@ -31,6 +31,10 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   { name: '0007-drop-retired-access-columns', up: dropRetiredAccessColumns },
   { name: '0008-trusted-bot-senders', up: listTrustedBotSenders },
   { name: '0009-mcp-servers', up: createMcpTables },
+  {
+    name: '0010-provider-request-spend',
+    up: (db) => db.exec('ALTER TABLE provider_requests ADD COLUMN billed_usd DOUBLE PRECISION'),
+  },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {

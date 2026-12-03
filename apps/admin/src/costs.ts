@@ -47,6 +47,7 @@ export interface CostRequestRow {
   status: number;
   durationMs: number;
   outcome: 'completed' | 'failed' | 'interrupted';
+  billedUsd: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
 }
@@ -144,6 +145,7 @@ function requestFields(now: number): Record<keyof CostRequestRow, Field> {
     status: (value, where) => (value === 0 ? 0 : integer(100, 599, false)(value, where)),
     durationMs: integer(0, 7 * DAY_MS, false),
     outcome: oneOf(['completed', 'failed', 'interrupted']),
+    billedUsd: money,
     inputTokens: integer(0, MAX_TOKENS, true),
     outputTokens: integer(0, MAX_TOKENS, true),
   };
@@ -188,6 +190,10 @@ function parseRows<T>(value: unknown, name: string, fields: Record<string, Field
     }
     const out: Record<string, unknown> = {};
     for (const [key, check] of Object.entries(fields)) {
+      if (key === 'billedUsd' && !Object.hasOwn(row, key)) {
+        out[key] = null;
+        continue;
+      }
       if (!Object.hasOwn(row, key)) throw new CostInputError(`${where}.${key} is missing`);
       out[key] = check(row[key], `${where}.${key}`);
     }
@@ -272,6 +278,8 @@ export function costPresets(now = Date.now()): Array<{ label: string; range: Cos
 
 /** Raw sums of one group key, as the store computes them. */
 export interface CostSums {
+  pricedRequests: number;
+  billedUsd: number;
   key: Record<string, string | number | null>;
   requests: number;
   completedRequests: number;
@@ -299,7 +307,8 @@ export interface CostAggregate {
   completedRequests: number;
   failedRequests: number;
   interruptedRequests: number;
-  billedUsd: null;
+  billedUsd: number | null;
+  pricedRequests: number;
   runs: number;
   estimateUsd: number | null;
   inputTokens: number;
@@ -359,7 +368,8 @@ export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
     completedRequests: sums.completedRequests,
     failedRequests: sums.failedRequests,
     interruptedRequests: sums.interruptedRequests,
-    billedUsd: null,
+    billedUsd: sums.pricedRequests > 0 ? usd(sums.billedUsd) : null,
+    pricedRequests: sums.pricedRequests,
     runs: sums.runs,
     estimateUsd: sums.runsWithEstimate > 0 ? usd(sums.estimateUsd) : null,
     inputTokens: sums.inputTokens,
@@ -369,20 +379,24 @@ export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
   };
 }
 
+export const EMPTY_COST_SUMS: Omit<CostSums, 'key'> = {
+  pricedRequests: 0,
+  billedUsd: 0,
+  requests: 0,
+  completedRequests: 0,
+  failedRequests: 0,
+  interruptedRequests: 0,
+  runs: 0,
+  runsWithEstimate: 0,
+  estimateUsd: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
+};
+
 function totalOf(rows: CostSums[]): Omit<CostSums, 'key'> {
-  const total: Omit<CostSums, 'key'> = {
-    requests: 0,
-    completedRequests: 0,
-    failedRequests: 0,
-    interruptedRequests: 0,
-    runs: 0,
-    runsWithEstimate: 0,
-    estimateUsd: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheCreationTokens: 0,
-  };
+  const total = { ...EMPTY_COST_SUMS };
   for (const row of rows) {
     for (const field of Object.keys(total) as Array<keyof typeof total>) {
       total[field] += row[field];
@@ -495,6 +509,7 @@ export function costsCsv(view: CostsView): string {
     'output_tokens',
     'cache_read_tokens',
     'cache_creation_tokens',
+    'priced_requests',
   ];
   const lines = view.rows.map((row) =>
     [
@@ -511,6 +526,7 @@ export function costsCsv(view: CostsView): string {
       row.outputTokens,
       row.cacheReadTokens,
       row.cacheCreationTokens,
+      row.pricedRequests,
     ]
       .map(csvField)
       .join(','),

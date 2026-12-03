@@ -242,6 +242,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
             status: 200,
             durationMs: 300,
             outcome: 'completed' as const,
+            billedUsd: 0.00042,
             inputTokens: 10,
             outputTokens: 5,
           },
@@ -272,7 +273,14 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(await peer.recordCostRows(batch)).toEqual({ requests: 0, runs: 0 });
       const range = { from: '2026-10-15', to: '2026-10-15' };
       expect(await peer.costSums(range, 'day')).toMatchObject([
-        { requests: 1, completedRequests: 1, runs: 1, estimateUsd: 0.012 },
+        {
+          requests: 1,
+          completedRequests: 1,
+          runs: 1,
+          estimateUsd: 0.012,
+          pricedRequests: 1,
+          billedUsd: 0.00042,
+        },
       ]);
       expect(await peer.costSums(range, 'route')).toMatchObject([
         { key: { route: 'anthropic', connection: 'anthropic' }, requests: 1, runs: 0 },

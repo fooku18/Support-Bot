@@ -74,6 +74,7 @@ const RUN: RunAttribution = {
 };
 
 const OBSERVATION: RequestObservation = {
+  billedUsd: 0.00042,
   completedAt: Date.UTC(2026, 9, 15, 12),
   status: 200,
   durationMs: 120,
@@ -154,6 +155,7 @@ describe('cost ledger client', () => {
     expect(post?.authorization).toBe(`Bearer ${ADMIN_TOKEN}`);
     expect(post?.requests).toHaveLength(2);
     expect(post?.requests[0]).toMatchObject({
+      billedUsd: OBSERVATION.billedUsd,
       instance: 'test',
       teamId: 'T0123456789',
       channelId: 'C0TEST0001',

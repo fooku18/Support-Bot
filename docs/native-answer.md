@@ -47,7 +47,7 @@ admitted segment. All model SDKs share a guarded in-process HTTP transport.
 It checks the exact inference endpoint, request and attachments, current
 authority and cancellation at dispatch. The credential files are mounted
 in the execution process only. The ledger reports attempts and available
-token usage to admin, with billed USD marked unavailable.
+token usage and any per-request USD amount in the response usage to admin.
 
 Startup uses validated admin synchronization/ETag transport directly,
 refusing unavailable, regressing or conflicting config. The existing authenticated
