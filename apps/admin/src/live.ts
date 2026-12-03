@@ -70,7 +70,7 @@ export class LiveFeed {
 
 export interface LiveSession {
   id: string;
-  adminId: number;
+  adminId: number | null;
 }
 
 export interface LiveOptions {
