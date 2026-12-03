@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { parseCoordinatorAdminDocument } from '../../agent/src/application/configuration/admin-document.js';
-import { AdminStore } from '../src/store.js';
+import { AdminStore, sanitizeDetail } from '../src/store.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 
 const team = 'T1',
@@ -286,69 +286,93 @@ it('reserves policy ID digits before a readiness report rolls version 999 to 100
   expect(doc?.toolAssignments[0]?.mcpServers?.[0]?.ready).toBe(false);
 });
 
-it('retains the ninth discovered schema and disables only its over-budget channel binding', async () => {
-  const growing = await create(),
-    sibling = await create('sibling');
-  await db.setChannel(actor, {
-    teamId: team,
-    channelId: 'C2',
-    name: 'other',
-    enabled: true,
-    isPrivate: false,
-    botMember: true,
-  });
-  for (const s of [growing, sibling])
-    await db.mcp.update(actor, team, s.id, {
-      expectedConfigRevision: 1,
+it.each(['unassign', 'permissions', 'endpoint', 'credential'])(
+  'retains inventory and restores sibling capacity on %s',
+  async (change) => {
+    const growing = await create(),
+      sibling = await create('sibling');
+    await db.setChannel(actor, {
+      teamId: team,
+      channelId: 'C2',
+      name: 'other',
+      enabled: true,
+      isPrivate: false,
+      botMember: true,
+    });
+    for (const s of [growing, sibling])
+      await db.mcp.update(actor, team, s.id, {
+        expectedConfigRevision: 1,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+    const tools = Array.from({ length: 9 }, (_, i) => ({
+      ...inventory('read_' + i, 'a'.repeat(64), 15000),
+      classification: 'read_only',
+    }));
+    await db.mcp.assign(actor, team, channel, [growing.id, sibling.id]);
+    await db.mcp.assign(actor, team, 'C2', [growing.id]);
+    await db.mcp.switch(actor, true);
+    await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
+    tools[8]!.inputSchemaBytes = 8000;
+    await db.mcp.report(growing.id, report(2, tools.slice(0, 8)));
+    await db.mcp.switch(actor, true);
+    await db.mcp.report(growing.id, report(2, tools));
+    expect((await db.mcp.detail(team, growing.id)).status?.inventory).toHaveLength(9);
+    const bindings = (await db.currentDocument())!.toolAssignments;
+    expect(bindings[0]!.mcpServers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: growing.id,
+          ready: false,
+          detail: expect.stringContaining('131072'),
+        }),
+        expect.objectContaining({ id: sibling.id, ready: true }),
+      ]),
+    );
+    expect(bindings[1]!.mcpServers![0]!.ready).toBe(true);
+    await db.mcp.report(sibling.id, report(2, []));
+    expect(
+      (await db.currentDocument())!.toolAssignments[0]!.mcpServers!.every((b) => b.ready),
+    ).toBe(true);
+    await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
+    if (change !== 'unassign') {
+      const patch =
+        change === 'permissions'
+          ? { mode: 'custom', allowed: [] }
+          : change === 'endpoint'
+            ? {
+                endpoint: 'https://replacement.example.org/mcp',
+                token: 'synthetic-next-credential',
+              }
+            : { token: 'synthetic-next-credential' };
+      await db.mcp.update(actor, team, growing.id, {
+        expectedConfigRevision: 2,
+        expectedEndpointRevision: 1,
+        ...patch,
+      });
+      expect(
+        (await db.currentDocument())!.toolAssignments[0]!.mcpServers!.find(
+          (b) => b.id === sibling.id,
+        )?.ready,
+      ).toBe(true);
+      return;
+    }
+    await db.mcp.assign(actor, team, channel, [sibling.id]);
+    expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
+    await db.mcp.assign(actor, team, channel, [growing.id]);
+    expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
+    await db.mcp.update(actor, team, growing.id, {
+      expectedConfigRevision: 2,
       expectedEndpointRevision: 1,
       mode: 'auto',
+      denied: ['read_8'],
     });
-  const tools = Array.from({ length: 9 }, (_, i) => ({
-    ...inventory('read_' + i, 'a'.repeat(64), 15000),
-    classification: 'read_only',
-  }));
-  await db.mcp.assign(actor, team, channel, [growing.id, sibling.id]);
-  await db.mcp.assign(actor, team, 'C2', [growing.id]);
-  await db.mcp.switch(actor, true);
-  await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
-  tools[8]!.inputSchemaBytes = 8000;
-  await db.mcp.report(growing.id, report(2, tools.slice(0, 8)));
-  await db.mcp.switch(actor, true);
-  await db.mcp.report(growing.id, report(2, tools));
-  expect((await db.mcp.detail(team, growing.id)).status?.inventory).toHaveLength(9);
-  const bindings = (await db.currentDocument())!.toolAssignments;
-  expect(bindings[0]!.mcpServers).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        id: growing.id,
-        ready: false,
-        detail: expect.stringContaining('131072'),
-      }),
-      expect.objectContaining({ id: sibling.id, ready: true }),
-    ]),
-  );
-  expect(bindings[1]!.mcpServers![0]!.ready).toBe(true);
-  await db.mcp.report(sibling.id, report(2, []));
-  expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers!.every((b) => b.ready)).toBe(
-    true,
-  );
-  await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
-  // The reporting sibling becomes blocked. Removing the healthy assignment frees its budget.
-  await db.mcp.assign(actor, team, channel, [sibling.id]);
-  expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
-  await db.mcp.assign(actor, team, channel, [growing.id]);
-  expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
-  await db.mcp.update(actor, team, growing.id, {
-    expectedConfigRevision: 2,
-    expectedEndpointRevision: 1,
-    mode: 'auto',
-    denied: ['read_8'],
-  });
-  await db.mcp.report(growing.id, report(3, tools));
-  expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers!.every((b) => b.ready)).toBe(
-    true,
-  );
-});
+    await db.mcp.report(growing.id, report(3, tools));
+    expect(
+      (await db.currentDocument())!.toolAssignments[0]!.mcpServers!.every((b) => b.ready),
+    ).toBe(true);
+  },
+);
 
 it('scrubs reported text and publishes only admin-authored reasons', async () => {
   const s = await create();
@@ -463,17 +487,22 @@ it.each([false, true])(
     // One byte short of the actual ready document limit gives no room for failure details.
     await expect(db.setWorkspacePrompt(actor, team, prompt(byteBudget))).rejects.toThrow('1048576');
     if (dd)
-      await expect(db.setWorkspacePrompt(actor, team, prompt(byteBudget - 100))).rejects.toThrow(
+      await expect(db.setWorkspacePrompt(actor, team, prompt(byteBudget - 600))).rejects.toThrow(
         '1048576',
       );
-    await db.setWorkspacePrompt(actor, team, prompt(byteBudget - (dd ? 1260 : 50)));
+    await db.setWorkspacePrompt(actor, team, prompt(byteBudget - (dd ? 650 : 50)));
     if (dd) {
-      const detail = '界'.repeat(120);
+      const detail = '界'.repeat(199) + '😀';
+      const normalized = '界'.repeat(199) + '\ufffd';
+      expect(sanitizeDetail(detail)).toBe(normalized);
       await db.recordToolStatus(actor, [
         { instanceId: dd.id, credentialVersion: 1, state: 'error', detail },
       ]);
+      expect((await db.toolStatus(dd.id))?.detail).toBe(normalized);
       expect(
-        (await db.currentDocument())?.toolAssignments.every((c) => c.tools[0]?.detail === detail),
+        (await db.currentDocument())?.toolAssignments.every(
+          (c) => c.tools[0]?.detail === normalized,
+        ),
       ).toBe(true);
     }
     await db.mcp.report(server.id, { ...report(1, []), ready: false, detail: 'invalid_auth' });

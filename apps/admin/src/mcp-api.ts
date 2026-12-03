@@ -83,7 +83,7 @@ export async function mcpApi(req: McpRequest, db: AdminStore, actor: string, rep
   else if (id && req.method === 'PATCH')
     reply(200, { server: await db.mcp.update(actor, teamId, id, req.body) });
   else if (id && req.method === 'DELETE') {
-    await db.mcp.remove(actor, teamId, id);
+    await db.mcp.remove(actor, teamId, id, req.body.expectedConfigRevision);
     reply(200, { ok: true });
   } else throw new StoreError('method not allowed', 405);
   return true;

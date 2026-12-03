@@ -155,8 +155,9 @@ export class CompileError extends Error {
 // Limits of parseAuthorizationPolicy in the agent: exceeding them would produce
 // a document the agent refuses, so the mutation is rejected here instead.
 export const MAX_STATUS_DETAIL_CHARS = 200;
-// An unpaired UTF-16 surrogate occupies six bytes when JSON-escaped.
-const maxProbeDetail = '\ud800'.repeat(MAX_STATUS_DETAIL_CHARS);
+// After control stripping and Unicode normalization, a BMP scalar costs at most
+// three UTF-8 bytes per code unit. Escaped quotes and backslashes cost two.
+const maxProbeDetail = '\ufffd'.repeat(MAX_STATUS_DETAIL_CHARS);
 const MAX_POLICY_BYTES = 65_536;
 const MAX_BINDINGS = 256;
 

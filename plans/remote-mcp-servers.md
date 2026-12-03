@@ -74,7 +74,7 @@ The reference mock is `plans/remote-mcp-servers-mock-a.html`, committed next to 
 
 ### Changes and lifecycle
 
-- Every server configuration PATCH carries the `expectedConfigRevision` from the last GET. A successful save increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. Channel assignment saves keep the existing Tools page semantics.
+- Every server configuration PATCH and DELETE carries the `expectedConfigRevision` from the last GET. A successful PATCH increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. Channel assignment saves keep the existing Tools page semantics.
 - **Endpoint change:** requires re-entering the token, resets the tool selection to Custom with nothing selected, and resets the status.
 - **Tools changed:** a ticked tool's schema changed, a ticked tool disappeared, or new tools appeared.
   - Show it on the server page and in the Overview attention list. No notifications in phase 1.
@@ -357,3 +357,16 @@ Every server PATCH now checks the configuration revision in the write transactio
 - T3 passed all [83 application checks](../artifacts/native/application/759e709c/summary.json), [19 tools checks](../artifacts/native/tools/d5b676df/summary.json), [18 backup checks](../artifacts/native/backup/bbd8a087/summary.json) and [2 settings checks](../artifacts/native/settings/4fde52db/summary.json). The settings suite covered the two PostgreSQL cases skipped by the host-only run.
 - The previous compiler matched both legacy documents byte for byte and the previous agent read them. Upgrade preserved the oversized legacy document produced by the previous admin image.
 - T4 on the dedicated instance with image tag `mcp-m2-review3-final` matched the main baseline. Seven of eight scenarios passed. Only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. The driver restored gateway mode, and the admin API confirmed MCP off. Instance evidence is in `artifacts/native-live/suite-ad5ba737-c137-4512-b56f-38cadad56b78/summary.json`.
+
+### M2 review round 4
+
+DELETE checks the caller's expected configuration revision in the deletion transaction before checking assignments. The HTTP regression rotates the credential, refuses missing and stale revisions, reads the surviving server after each refusal, and deletes with the current revision. Label, endpoint, credential, mode, allowed-tool and denied-tool writes all use the revision-checked PATCH path.
+
+Built-in probe details are normalized to well-formed Unicode after truncation to 200 UTF-16 code units. Control characters are stripped before truncation. JSON quotes and backslashes cost two bytes per code unit, BMP scalars up to three, and supplementary scalars four per pair. The compiler measures the serialized worst-case string, giving 600 payload bytes, or 602 with JSON delimiters. The previous PR image refused a synthetic 200-channel configuration sharing four probes with one MCP binding. The updated image admitted it with all 800 built-in details at maximum width (667,446 serialized document bytes in that fixture).
+
+Capacity blocks remain persisted per channel. Usage-changing permission edits, endpoint changes and credential resets recheck affected bindings in the same transaction, as do reports and assignment changes. Deletion requires zero assignments, so a successful delete has no channel usage to release. Store regressions check the published sibling binding immediately after each capacity-releasing write.
+
+- Type checking, lint, knip and formatting passed. T1 passed 2,437 package tests. T2 passed 191 tests, and the focused MCP and Datadog suites passed all 88 tests. All 16 MCP store cases passed on SQLite and PostgreSQL, including persisted and published Unicode readback.
+- T3 passed all [83 application checks](../artifacts/native/application/e7ac1ca8/summary.json), [19 tools checks](../artifacts/native/tools/b8e96d3c/summary.json), [18 backup checks](../artifacts/native/backup/63200afa/summary.json) and [2 settings checks](../artifacts/native/settings/e9251cb1/summary.json). The settings suite covered the two PostgreSQL cases skipped by the host-only run.
+- The previous compiler matched both legacy documents byte for byte and the previous agent read them. Upgrade preserved the oversized legacy document produced by the previous admin image.
+- T4 on the dedicated instance, tag `mcp-m2-review4`, matched the main baseline. Seven of eight scenarios passed. Only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. Gateway mode was restored and the admin API confirmed MCP off. Instance evidence is in `artifacts/native-live/suite-e91314c5-97a4-4935-864d-4a59789adce1/summary.json`.

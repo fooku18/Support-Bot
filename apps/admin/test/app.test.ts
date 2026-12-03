@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { hashPassword, newApiToken, tokenHash } from '../src/auth.js';
 import type { CompiledDocument } from '../src/compile.js';
 import type { AdminConfig } from '../src/config.js';
+import type { McpServerConfig } from '../src/generated/mcp-servers.js';
 import { ATLASSIAN_READ_OPERATIONS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
@@ -276,6 +277,34 @@ describe('admin app', () => {
       expect(response.status).toBe(200);
       expect(await response.text()).not.toContain('synthetic-bearer');
     }
+  });
+
+  it('requires the current server revision for deletion over HTTP', async () => {
+    await pair();
+    const path = '/installations/T0TEAM1/mcp-servers';
+    const { server } = (await (
+      await api(path, 'POST', {
+        slug: 'delete-test',
+        label: 'Delete test',
+        endpoint: 'https://mcp.example.org/path',
+        token: 'synthetic-bearer',
+      })
+    ).json()) as { server: McpServerConfig };
+    const url = path + '/' + server.id;
+    const updated = await api(url, 'PATCH', {
+      expectedConfigRevision: server.configRevision,
+      expectedEndpointRevision: server.endpointRevision,
+      token: 'synthetic-new-token',
+    });
+    expect(updated.status).toBe(200);
+    const revision = server.configRevision + 1;
+    expect(await updated.json()).toMatchObject({ server: { configRevision: revision } });
+    for (const body of [undefined, { expectedConfigRevision: server.configRevision }]) {
+      expect((await api(url, 'DELETE', body)).status).toBe(409);
+      expect(await (await api(url)).json()).toMatchObject({ server: { configRevision: revision } });
+    }
+    expect((await api(url, 'DELETE', { expectedConfigRevision: revision })).status).toBe(200);
+    expect((await api(url)).status).toBe(404);
   });
 
   it('enforces Bearer length and whitespace rules on creation, rotation and endpoint changes', async () => {

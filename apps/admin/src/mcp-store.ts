@@ -227,6 +227,7 @@ export class McpServerStore {
           // Its revision fences readiness until discovery confirms the new configuration.
           if (moved || body.token !== undefined)
             await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
+          if (changedGrant) await this.refreshBlockedOnServerChannels(id);
           await this.checkPolicy();
           return this.server(teamId, id);
         },
@@ -234,9 +235,11 @@ export class McpServerStore {
     ).result;
   }
 
-  async remove(actor: string, teamId: string, id: string) {
+  async remove(actor: string, teamId: string, id: string, expectedConfigRevision: unknown) {
     await this.db.mutate(actor, 'mcp.delete', id, { teamId }, async () => {
-      const { channels } = await this.detail(teamId, id);
+      const { server, channels } = await this.detail(teamId, id);
+      if (expectedConfigRevision !== server.configRevision)
+        throw new StoreError('stale or missing expected configuration revision', 409);
       if (channels.length)
         throw new StoreError(
           `switch the server off in these channels first: ${channels.join(', ')}`,
@@ -313,19 +316,22 @@ export class McpServerStore {
         Date.now(),
       );
       await this.refreshCapacity(id, report);
-      const peers = await this.db.all(
-        `SELECT p.server_id,p.team_id,p.channel_id FROM channel_mcp_servers r
-         JOIN channel_mcp_servers p ON p.team_id=r.team_id AND p.channel_id=r.channel_id
-         WHERE r.server_id=? AND p.server_id<>? ORDER BY p.server_id`,
-        id,
-        id,
-      );
-      await this.refreshBlocked(
-        new Set(peers.map((r) => String(r.server_id))),
-        new Set(peers.map((r) => `${String(r.team_id)}/${String(r.channel_id)}`)),
-      );
+      await this.refreshBlockedOnServerChannels(id);
       await this.checkPolicy();
     });
+  }
+
+  private async refreshBlockedOnServerChannels(id: string) {
+    const peers = await this.db.all(
+      `SELECT p.server_id,p.team_id,p.channel_id FROM channel_mcp_servers r
+         JOIN channel_mcp_servers p ON p.team_id=r.team_id AND p.channel_id=r.channel_id
+         WHERE r.server_id=? ORDER BY p.server_id`,
+      id,
+    );
+    await this.refreshBlocked(
+      new Set(peers.map((r) => String(r.server_id))),
+      new Set(peers.map((r) => `${String(r.team_id)}/${String(r.channel_id)}`)),
+    );
   }
 
   private async refreshBlocked(ids: Iterable<string>, affected: Set<string>) {

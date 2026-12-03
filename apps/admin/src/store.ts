@@ -1,3 +1,4 @@
+import { toUSVString } from 'node:util';
 import { McpServerStore } from './mcp-store.js';
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
@@ -1943,12 +1944,12 @@ function toolStatusFromRow(row: Row): ToolStatus {
 
 /** Readiness details come from runtimes: printable text, bounded. */
 export function sanitizeDetail(value: string): string {
-  return (
+  return toUSVString(
     value
       // eslint-disable-next-line no-control-regex -- control characters are what is stripped
       .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
       .trim()
-      .slice(0, MAX_STATUS_DETAIL_CHARS)
+      .slice(0, MAX_STATUS_DETAIL_CHARS),
   );
 }
 

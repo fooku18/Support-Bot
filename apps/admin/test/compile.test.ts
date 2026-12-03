@@ -210,6 +210,40 @@ describe('compileDocument tool assignments', () => {
   const tool = (resourceId: string) => ({ resourceType: 'tool' as const, resourceId });
   const mcp = (resourceId: string) => ({ resourceType: 'mcp' as const, resourceId });
 
+  it('admits four shared probe tools in 200 channels with a single MCP binding', () => {
+    const probes = [
+      gitlab,
+      atlassian,
+      datadog,
+      instance('ti_00000000000000ff', 'slack', { hasCredential: true }),
+    ];
+    const channels = Array.from({ length: 200 }, (_, i) => ({
+      teamId: installation.teamId,
+      channelId: 'C' + i,
+      enabled: true,
+    }));
+    const server = {
+      id: 'a'.repeat(24),
+      slug: 'directory',
+      label: 'Directory',
+      endpointDigest: 'a'.repeat(64),
+      endpointRevision: 1,
+      grantGeneration: 1,
+      ready: true,
+      detail: null,
+    };
+    const document = compileDocument(10, {
+      installations: [installation],
+      channels,
+      toolInstances: probes,
+      channelTools: channels.flatMap((c) => probes.map((p) => assign(c.channelId, p))),
+      toolStatuses: probes.map((p) => ({ ...ready(p), state: 'error', detail: '界'.repeat(200) })),
+      mcpAssignments: new Map([[installation.teamId + '/C0', [server]]]),
+    });
+    expect(document.toolAssignments).toHaveLength(200);
+    expect(Buffer.byteLength(JSON.stringify(document))).toBeLessThan(1048576);
+  });
+
   it('names roles per distinct kind set and grants exactly the assigned kinds', () => {
     const document = compileDocument(10, {
       ...base,
