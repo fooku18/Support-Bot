@@ -1,6 +1,6 @@
 # Linked messages in channels the bot is not in
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -61,15 +61,18 @@ model finds the message through search in the same run.
   answered `in:<#C…> after:… before:…` without words with the linked message
   and its thread replies, 2026-12-03. The shipped path,
   `assistant.search.context`, is not proven by that.
-- Live: **Blocked** until deployment. Scenario: a mention in the test
-  channel linking a message in a public channel the bot is not in; the
-  answer must quote the linked message from search.
+- Live: passed on 2026-12-03 16:38 UTC after deployment of `2cffe78f`. A
+  mention in the test channel linked a message in a public channel the bot is
+  not in; the answer came in 27 s from search (five model requests, all
+  successful), named the author and every reply, and said the thread may be
+  incomplete. So Real-time Search accepts `in:<#C…>` with dates and no words.
 
 ## Rollout
 
-Ships with the next image pin of the deployment repository.
+Merged as `2cffe78f` (#139) and deployed to the productive installation on
+2026-12-03 through the deployment repository's image pin. Rollback: pin the
+previous image; no data or configuration changed.
 
 ## Open items
 
-- [ ] Live check after deployment; if Real-time Search ignores
-      `in:<#C…>`, switch the hint to the channel name.
+None.
