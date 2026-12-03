@@ -44,6 +44,8 @@ function setup(
     query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** The task lock's advisory lock answer. */
     held?: boolean;
+    /** The framework's run store (inspection of suspended runs). */
+    storage?: unknown;
   } = {},
 ) {
   const taskKey = buildTaskKey(request);
@@ -97,7 +99,7 @@ function setup(
     ...(more.send ? { send: more.send } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
     log: { info() {}, warn() {}, error() {} },
-    storage: {} as PostgresStore,
+    storage: (more.storage ?? {}) as PostgresStore,
     configuration: async () =>
       deriveCoordinatorConfig(
         compileDocument(1, {
@@ -344,6 +346,30 @@ it('a fix run is refused for a watch of another thread and waits while the threa
     reason: 'task_busy',
   });
   expect(s.client.release).toHaveBeenCalled();
+  await s.service.close();
+});
+
+it("a watch reads its fix run's state from the durable request: none, or ended without a question (C)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const requests = new Map<string, string>([['ci-fix:group__app:100', 'run-fix']]);
+  const s = setup(watch.binding, {
+    query: (sql, values) =>
+      sql.startsWith('SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+        ? requests.has(String(values[1]))
+          ? { rows: [{ run_id: requests.get(String(values[1])) }], rowCount: 1 }
+          : { rows: [], rowCount: 0 }
+        : null,
+    // No suspended snapshot: the fix run asked nothing.
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  const hooks = watch.hooks();
+  expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:101')).toEqual({ state: 'none' });
+  expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
+    state: 'ended',
+    runId: 'run-fix',
+  });
   await s.service.close();
 });
 

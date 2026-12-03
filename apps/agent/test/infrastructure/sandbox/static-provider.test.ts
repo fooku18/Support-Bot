@@ -112,6 +112,28 @@ describe('static provider lifecycle', () => {
     expect((await f.provider.acquire(WS1)).resumed).toBe(true);
   });
 
+  it('an acquisition waits for a pipeline wait suspend in progress, so the suspend stops none of its work', async () => {
+    const f = await fixture();
+    await f.provider.acquire(WS1);
+    let suspended = false;
+    const suspending = f.provider
+      .suspendUnlessBusy(WS1, () => false)
+      .then((done) => {
+        suspended = true;
+        return done;
+      });
+    // WS2 asks for the sandbox while WS1's suspend runs.
+    const acquired = f.provider.acquire(WS2).then(async () => {
+      expect(suspended).toBe(true);
+      return f.client.startProcess({ command: 'sleep 30' });
+    });
+    expect(await suspending).toBe(true);
+    const started = await acquired;
+    expect((await f.client.processStatus(started)).running).toBe(true);
+    // WS2 holds it now: WS1's next pipeline wait leaves it alone.
+    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(false);
+  });
+
   it('reset (and close) empties the sandbox: processes, containers, volumes, networks, checkouts', async () => {
     const f = await fixture();
     await f.provider.acquire(WS1);

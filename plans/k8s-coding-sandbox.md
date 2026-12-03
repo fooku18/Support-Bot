@@ -564,25 +564,31 @@ poller reads, no fix runs, and runs behave as in B3.
   identity (team, installation, channel, root, the requester and the
   requester's message of the run that published; never a token), the fix
   attempts so far, the pipeline a fix was started for, and timestamps. A
-  confirmed `publish` writes it: a run a person started begins a new watch
-  (attempts 0), a fix run's publication keeps the count. An unconfirmed
-  publication writes none.
+  confirmed `publish` writes it, right after the receipt's confirmation: a
+  run a person started begins a new watch (attempts 0), a fix run's
+  publication keeps the count. An unconfirmed publication writes none.
+  A pass changes or removes the file only while no run of the workspace
+  is active and the file still holds the generation (commit, publication
+  time, attempts, fix) the pass read (review C-R1-01).
 - **The poller** runs in the sandbox lifecycle's minute pass, before the
   task-completion sweep. It skips a workspace with an active run. Per
   watch it reads, through the GitLab assignment the publication recorded,
   checked as the task-completion sweep checks it:
   1. `get_merge_request`: merged or closed ends the watch. A head other
      than `sha` that the agent published in this watch waits (GitLab is
-     catching up); any other is a person's push and ends it.
+     catching up). A head the checkout's publication journal names as
+     completed continues the watch (a restart between the confirmation and
+     the file's update; as the fix run's when it published it, C-R1-04);
+     any other is a person's push and ends it.
   2. `get_merge_request_pipelines`: the newest pipeline for `sha`, or a
      merged-results or merge-train pipeline (ref `/merge` or `/train`)
-     created after the publication. None yet waits; none 30 minutes after
-     the publication ends the watch.
+     created since the publication began, before its push (C-R1-05). None
+     yet waits; none 30 minutes after the publication ends the watch.
      `created`, `waiting_for_resource`, `preparing`, `pending`, `running`
      and `scheduled` wait; `success` ends it; `canceled`, `skipped` and
      `manual` end it (a person's or a manual job's turn); `failed` goes on.
-  3. `get_pipeline_jobs` and `get_job` for each failed job that may not
-     fail: a `failure_reason` other than `script_failure`, or a job in a
+  3. `get_pipeline_jobs` (pages of 100, at most 500 jobs, C-R1-06) and
+     `get_job` for each failed job that may not fail: a `failure_reason` other than `script_failure`, or a job in a
      stage or with a name that deploys or releases, is unfixable and ends
      the watch. Otherwise, with attempts left, `get_job_trace` (tail) of at
      most three failed jobs feeds the fix run.
@@ -595,22 +601,29 @@ poller reads, no fix runs, and runs behave as in B3.
   gets at most one fix run, also across a restart, because the attempt and
   the pipeline are saved before the admission. A thread that is busy (a run
   holds the task, a question is posted, the agent is full or closing) waits
-  for the next pass; any other refusal ends the watch. The
+  for the next pass, which judges the pipelines again (C-R1-08); any other
+  refusal ends the watch. A run is a fix run by its event ID (durable,
+  also after a question or a restart), and its `publish` takes only the
+  watched checkout (C-R1-02, C-R1-03). The
   prompt names the merge request, the pipeline and the failed jobs, with
   the log tails as untrusted data. The run uses the thread's confirmed plan
   and the normal sandbox tools; `publish` updates the same task MR through
   B3's checked update. The agent presents the run's answer in the thread
-  itself. A fix run that ends without a new publication ends the watch
-  ("nothing was published").
+  itself. While the fix run waits on a question, the watch waits; a fix run
+  that ended without a new publication ends the watch ("nothing was
+  published").
 - **Suspended while the pipeline runs (section 8b):** when a run of a
   watched workspace ends and the watch is waiting, the sandbox is suspended
   at once (try-lock; a busy workspace or a full parked limit leaves it to
-  the idle sweep). The next fix run resumes it, or recreates it from the
+  the idle sweep). The shared static sandbox is suspended only while no
+  other workspace used it since its last suspend; acquisitions wait for a
+  suspend in progress (C-R1-07). The next fix run resumes it, or recreates it from the
   mirror after a close.
 - **The end of a watch:** the file is removed and the thread gets one
   report (passed, max attempts, unfixable job, a person's push, merged or
   closed, no pipeline, expired, nothing published), sent once as a notice of
-  the last run and never retried. Then the task-completion check of section
+  the last run and never retried. Every report says "The CI watch ends"
+  (C-R1-09). Then the task-completion check of section
   8b runs for that workspace at once.
 - **Restart and expiry:** watch files survive a restart, and the first pass
   continues them. A watch whose last publication is older than 24 hours

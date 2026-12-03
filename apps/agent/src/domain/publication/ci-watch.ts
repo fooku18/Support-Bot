@@ -48,6 +48,11 @@ export interface CiWatch {
   sha: string;
   /** Every commit the agent published in this watch (GitLab may still show an older one). */
   published: string[];
+  /**
+   * When the last publication began, before its push: a merged results
+   * pipeline created since runs on that push. Also the start of the expiry
+   * and of the no-pipeline wait.
+   */
   publishedAtMs: number;
   startedAtMs: number;
   /** Fix runs admitted in this watch. */
@@ -65,6 +70,22 @@ const MAX_PUBLISHED = 12;
 
 const SLUG = /^[A-Za-z0-9._-]{1,128}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const FIX_EVENT = /^ci-fix:([A-Za-z0-9._-]{1,128}):(\d{1,20})$/;
+
+/** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
+export function fixEventId(slug: string, pipelineId: number): string {
+  return `ci-fix:${slug}:${pipelineId}`;
+}
+
+/**
+ * The checkout a fix run was admitted for, from its request's event ID
+ * (durable: also after the run waited on a question or the agent restarted);
+ * null for any other run.
+ */
+export function fixRunSlug(eventId: string): string | null {
+  const match = FIX_EVENT.exec(eventId);
+  return match && !match[1]!.startsWith('.') ? match[1]! : null;
+}
 
 export function watchDir(storageDir: string, workspaceId: string): string {
   return path.join(storageDir, 'workspaces', workspaceId, 'watch');
@@ -251,6 +272,42 @@ export function removeWatch(storageDir: string, workspaceId: string, slug: strin
   fs.rmSync(watchFile(storageDir, workspaceId, slug), { force: true });
 }
 
+/** What changes with every publication and every fix: the record's generation. */
+function generation(watch: CiWatch): string {
+  return [watch.sha, watch.publishedAtMs, watch.attempts, watch.fix?.eventId ?? ''].join('|');
+}
+
+/** Whether two records are the same generation of a watch. */
+export function sameGeneration(a: CiWatch, b: CiWatch): boolean {
+  return a.slug === b.slug && generation(a) === generation(b);
+}
+
+/**
+ * Replaces the watch `expected` with `next` (null removes it) only while
+ * the file still holds `expected`: a publication since the caller read it
+ * (a newer generation) stays. Synchronous, so nothing of this process
+ * interleaves between the check and the write. Returns whether it replaced.
+ */
+export function replaceWatch(
+  storageDir: string,
+  workspaceId: string,
+  expected: CiWatch,
+  next: CiWatch | null,
+): boolean {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(watchFile(storageDir, workspaceId, expected.slug), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  const current = parseWatch(expected.slug, raw);
+  if (current === null || !sameGeneration(current, expected)) return false;
+  if (next === null) removeWatch(storageDir, workspaceId, expected.slug);
+  else writeWatch(storageDir, workspaceId, next);
+  return true;
+}
+
 /**
  * The watch after a confirmed publication of `slug`. A fix run's
  * publication (`fixRun`) continues the watch: the attempts and the fix
@@ -272,6 +329,8 @@ export function watchPublication(
     sha: string;
     thread: WatchThread;
     fixRun: boolean;
+    /** When the publication began, before its push. */
+    pushedAtMs: number;
     now: number;
   },
 ): CiWatch {
@@ -298,7 +357,7 @@ export function watchPublication(
     published: [...(same ? previous.published : []), sha]
       .filter((value, index, all) => all.lastIndexOf(value) === index)
       .slice(-MAX_PUBLISHED),
-    publishedAtMs: publication.now,
+    publishedAtMs: publication.pushedAtMs,
     startedAtMs: continued ? previous.startedAtMs : publication.now,
     attempts: continued ? previous.attempts : 0,
     fix: continued ? previous.fix : null,

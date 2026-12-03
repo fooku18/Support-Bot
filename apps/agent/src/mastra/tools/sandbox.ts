@@ -218,9 +218,15 @@ export interface SandboxToolsContext extends CodingContext {
   /**
    * `CI_FIX_MAX_ATTEMPTS` above 0: called after a confirmed publication of
    * the checkout `slug`; starts or continues its pipeline watch and returns
-   * a line for the tool result (null: no watch).
+   * a line for the tool result (null: no watch). `pushedAtMs`: when the
+   * publication began, before its push.
    */
-  published?(slug: string): string | null;
+  published?(slug: string, pushedAtMs: number): string | null;
+  /**
+   * A CI fix run (phase C): the checkout of the watched task merge request,
+   * the only one `publish` takes in this run.
+   */
+  fixOf?: string;
 }
 
 export interface SandboxBinding {
@@ -855,6 +861,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw new SandboxRefusal('Refused: a media file is named twice; nothing was published.');
         await precheck({ authorize: false });
         const record = mirror.resolve(args.project);
+        if (context.fixOf !== undefined && record.slug !== context.fixOf)
+          throw new SandboxRefusal(
+            `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
+          );
+        const pushedAtMs = Date.now();
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
@@ -900,16 +911,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
           throw errorWithNotices(notices, error);
         }
-        await context.authorize();
+        // Right after the receipt's confirmation, with nothing awaited in
+        // between (the poller reconciles a fix's publication whose write a
+        // crash still lost).
         let watching: string | null = null;
         try {
-          watching = context.published?.(record.slug) ?? null;
+          watching = context.published?.(record.slug, pushedAtMs) ?? null;
         } catch (error) {
           // The publication stands; only its pipeline goes unwatched.
           context.log.warn(
             `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
           );
         }
+        await context.authorize();
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
           [publishedText(published), watching].filter(Boolean).join(' '),

@@ -43,7 +43,7 @@ import { atMostEvery, fail, digest, reason } from './agent-support.js';
 import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
 import { createNativeAgentDelivery, noticeOperationId } from './agent-delivery.js';
-import type { CiWatch } from '../domain/publication/ci-watch.js';
+import { fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
@@ -109,8 +109,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const sandboxRuntime = options.coding?.sandbox;
   const completeTasks = options.coding?.completeTasks?.bind(options.coding);
   const ciWatch = options.coding?.watch;
-  /** Runs this process admitted as fix runs: their publication continues the watch. */
-  const fixRuns = new Set<string>();
   const afterSweep =
     ciWatch || completeTasks
       ? async (provider: SandboxProvider) => {
@@ -309,7 +307,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             // CI_FIX_MAX_ATTEMPTS above 0: a confirmed publication starts the pipeline watch.
             ...(ciWatch
               ? {
-                  published: (slug: string) =>
+                  // A fix run (its event ID, durable) publishes only its checkout.
+                  ...(fixRunSlug(r.accepted.eventId) !== null
+                    ? { fixOf: fixRunSlug(r.accepted.eventId)! }
+                    : {}),
+                  published: (slug: string, pushedAtMs: number) =>
                     ciWatch.poller.published(
                       digest(r.task_key),
                       slug,
@@ -322,7 +324,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                         userId: r.accepted.userId,
                         authorBotId: r.accepted.authorBotId ?? null,
                       },
-                      fixRuns.has(r.run_id),
+                      fixRunSlug(r.accepted.eventId) === slug,
+                      pushedAtMs,
                     ),
                 }
               : {}),
@@ -649,7 +652,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const completion = track(
         execute(r, input, handle, done).finally(async () => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
-          fixRuns.delete(r.run_id);
           const left = (running.get(workspaceId) ?? 1) - 1;
           if (left > 0) running.set(workspaceId, left);
           else running.delete(workspaceId);
@@ -853,7 +855,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('COMMIT');
       if (!inserted.rowCount) return duplicate((await previous())!);
       handedOff = true;
-      if (fix) fixRuns.add(r.run_id);
       if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
       return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
@@ -955,13 +956,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   function watchHooks(): CiWatchHooks {
     return {
       busy: (workspaceId) => running.has(workspaceId),
-      admitted: async (watch, eventId) =>
-        !!(
-          await options.pool.query(
-            'SELECT 1 FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+      fixRun: async (watch, eventId) => {
+        const found = (
+          await options.pool.query<{ run_id: string }>(
+            'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
             [buildTaskKey(watch.thread), eventId],
           )
-        ).rowCount,
+        ).rows[0];
+        if (!found) return { state: 'none' };
+        // Active, or suspended on a question its requester can still answer.
+        const waiting =
+          active.has(found.run_id) || (await postedQuestion(found.run_id)) !== undefined;
+        return { state: waiting ? 'waiting' : 'ended', runId: found.run_id };
+      },
       admitFix: startFix,
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
       suspend: async (workspaceId) => {

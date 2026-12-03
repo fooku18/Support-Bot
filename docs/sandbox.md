@@ -666,13 +666,17 @@ GitLab assignment of the publication, the thread with the requester of the
 run that published, and the fix runs so far. A person's publication (any
 run but a fix run) starts the watch again with no fix runs used. The file
 survives a restart. While it exists, workspace retention keeps the
-workspace and the task-completion sweep keeps the sandbox.
+workspace and the task-completion sweep keeps the sandbox. A pass changes
+or removes the record only while no run of the workspace is active and the
+file still holds the generation the pass read, so a publication during the
+pass's reads stays.
 
 **The pass.** Every minute, before the task-completion sweep, the agent
 reads each watched task merge request through the publication's GitLab
 assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
 `get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6 and later).
-A workspace with an active run is skipped. A read that fails, also while
+A workspace with an active run is skipped, also when a run starts during
+the pass's reads. A read that fails, also while
 the channel no longer has the recorded GitLab assignment, keeps the watch
 for the next pass (logged `ci watch kept … reason=…`) until it expires. In
 order:
@@ -680,18 +684,23 @@ order:
 1. 24 hours after the last publication the watch ends.
 2. A merged or closed merge request ends it. A head commit the agent didn't
    publish (a person pushed) ends it; one the agent published waits for
-   GitLab to catch up.
+   GitLab to catch up. A head the checkout's publication journal names as
+   completed (the agent stopped between the confirmation and the record's
+   update) continues the watch, as the fix run's publication when the fix
+   run published it.
 3. The pipeline is the merge request's pipeline for the published commit,
-   or a merged-results or merge-train pipeline created after the
-   publication. None after 30 minutes ends the watch. A running or pending
-   pipeline waits, and the sandbox is suspended meanwhile.
+   or a merged-results or merge-train pipeline created since the
+   publication began (before its push). None after 30 minutes ends the
+   watch. A running or pending pipeline waits, and the sandbox is suspended
+   meanwhile.
 4. `success` ends the watch. `canceled`, `skipped` and `manual` end it.
 5. `failed`: once the watch's fix runs reach `CI_FIX_MAX_ATTEMPTS`, it
    ends. A failure outside jobs (a downstream pipeline or a configuration
    error), more than 10 failed jobs, or a failed job whose reason is not
    `script_failure` or that deploys or releases (by name or stage) ends it:
    a code change in the sandbox can't fix them. Jobs allowed to fail don't
-   count.
+   count. The jobs are read in pages of 100; a pipeline with more than 500
+   ends the watch.
 6. Otherwise a fix run starts: the record is written first, then the
    failed jobs' logs are read (at most 3 jobs, the last 6000 characters of
    each, redacted like every GitLab answer).
@@ -703,11 +712,16 @@ pipeline gets one fix run, also across a restart. Its prompt names the
 merge request, the pipeline and the jobs, and gives the logs fenced as
 untrusted data. The run fixes the cause, verifies again (every check of the
 checkout, at the new tree) and publishes to the same merge request, which
-starts the next round. A busy thread (an active run, a question waiting, a
-full agent) is tried again on the next pass; any other refusal ends the
-watch. A fix run that publishes nothing ends it too. Its answer goes to
-the thread as any run's; a Slack follow-up meanwhile is busy, as with any
-active run.
+starts the next round. `publish` in a fix run takes only the watched
+checkout. A run is a fix run by its event ID, so it stays one after it
+waited on a question or the agent restarted. A busy thread (an active run,
+a question waiting, a full agent) is tried again on the next pass, after
+the pipelines are judged again (a pipeline that passed meanwhile ends the
+watch, and a new one gives the attempt back); any other refusal ends the
+watch. While the fix run waits on a question, the watch waits too; a fix
+run that ended without publishing ends it. Its answer goes to the thread
+as any run's; a Slack follow-up meanwhile is busy, as with any active
+run.
 
 **The end.** The thread gets one report (for example `CI passed: pipeline
 … of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
@@ -719,7 +733,9 @@ workspace.
 every pass while its pipeline runs, the sandbox is suspended unless a run
 holds it (logged `sandbox suspended workspace=<16 characters>
 reason=pipeline-wait`). It is not held hot for the pipeline. The fix run
-resumes it like any step.
+resumes it like any step. The static sandbox (Compose) is shared: it is
+suspended only while no other workspace has used it since its last
+suspend, and an acquisition waits for a suspend in progress.
 
 ## `admin-cli sandbox-check`
 
