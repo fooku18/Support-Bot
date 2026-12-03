@@ -814,8 +814,20 @@ moved to its own follow-up.
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later
     head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),
     `application` 83, `tools` 19, `backup` 18, `settings` 2, `telemetry` 8.
-  - The reduced head `1c10192`: T0–T2 pass.
-  - The final head: pending (T0–T3, T5 `coding-babysit`).
+  - The reduced head `1c10192`: T0–T2 pass. Every later head: T0–T2 and
+    T3 pass (`tools` 21 since the merge of `main`'s #134).
+  - The final head `c65f38e` (`4046bd3`, the round 5 fixes, merged with
+    `main` `a9536bf`): T0–T2 pass; T3 passes on images `c-c65f38e`:
+    `sandbox` 31 (the watch run as GitLab 19.6), `application` 83,
+    `tools` 21, `backup` 18, `settings` 2, `telemetry` 8.
+  - **T5 `coding-babysit`: BLOCKED**, on the head and on the `main`
+    baseline (`main-2cffe78ffaac`) alike. Since `main`'s #134
+    (`038cee3`), the stack needs `NATIVE_MCP_SUBNET` and
+    `NATIVE_MCP_ADMIN_SUBNET` (`docs/live-test-setup.md`), which the test
+    instance's settings lack, so `test:stack:up` fails validation. The
+    operator adds them; the scenario then runs on both images. The
+    instance was left as it rested (stopped, `main-cfb0e7da6c97`, coding
+    off, gateway mode).
 
 ### Sandbox provider and lifecycle
 
