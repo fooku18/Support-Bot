@@ -46,6 +46,8 @@ function setup(
     held?: boolean;
     /** The framework's run store (inspection of suspended runs). */
     storage?: unknown;
+    /** Answers the task lock's connection doesn't know (null: the default). */
+    clientQuery?: (sql: string) => { rows: unknown[]; rowCount: number } | null;
   } = {},
 ) {
   const taskKey = buildTaskKey(request);
@@ -87,6 +89,8 @@ function setup(
     release: vi.fn(),
     query: vi.fn(async (sql: string) => {
       queries.push(sql);
+      const answered = more.clientQuery?.(sql);
+      if (answered) return answered;
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ held: more.held ?? true }] };
       // The admission of a new request (and its task) succeeds.
       if (sql.trimStart().startsWith('INSERT INTO native_agents.'))
@@ -223,6 +227,7 @@ function watchOf(workspaceThread = request): CiWatch {
       userId: workspaceThread.userId,
       authorBotId: null,
     },
+    ended: null,
   };
 }
 
@@ -289,11 +294,17 @@ it("a watch's report goes to the thread once, as a notice of its current request
     return { ts: '1794740099.000001' };
   };
   const actions = new Set<string>();
+  // The thread's requests: the current one and an earlier one.
+  const runsOfTask = new Set([RUN, 'run-earlier']);
   const s = setup(watch.binding, {
     send,
     query: (sql, values) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [setupRow], rowCount: 1 };
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q')) {
+        const found = [...runsOfTask].some((run) => actions.has(`${run}:${values[1]}`));
+        return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
+      }
       if (sql.startsWith('INSERT INTO native_agents.actions')) {
         const key = `${values[0]}:${values[1]}`;
         if (actions.has(key)) return { rows: [], rowCount: 0 };
@@ -317,6 +328,12 @@ it("a watch's report goes to the thread once, as a notice of its current request
   });
   expect([...actions].filter((a) => a.startsWith(`${RUN}:notice:ci-watch:`))).toHaveLength(1);
   expect([...actions].filter((a) => a.startsWith(`${RUN}:ack:notice:ci-watch:`))).toHaveLength(1);
+  // A report an earlier request of the thread holds is not sent again (C-R2-06).
+  const earlier = [...actions].find((a) => a.startsWith(`${RUN}:notice:ci-watch:`))!;
+  actions.clear();
+  actions.add(earlier.replace(RUN, 'run-earlier'));
+  await hooks.report(s.workspaceId, watchOf(), 'group__app:aaaaaaaaaaaa:passed', 'CI passed.');
+  expect(sent).toHaveLength(1);
   await s.service.close();
 });
 
@@ -338,10 +355,11 @@ it('a fix run is refused for a watch of another thread and waits while the threa
       s.workspaceId,
       watchOf({ ...request, rootTs: '1794740012.999999' }),
       'fix',
+      () => true,
     ),
   ).toEqual({ outcome: 'refused', reason: 'the watch names another thread' });
   // Another run holds the thread's task lock: the next pass tries again.
-  expect(await hooks.admitFix(s.workspaceId, watchOf(), 'fix')).toEqual({
+  expect(await hooks.admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
     outcome: 'busy',
     reason: 'task_busy',
   });
@@ -373,12 +391,66 @@ it("a watch reads its fix run's state from the durable request: none, or ended w
   await s.service.close();
 });
 
+it('a fix run whose watch a publication superseded is refused as busy under the task lock (C-R2-02)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+        ? { rows: [], rowCount: 0 }
+        : null,
+    clientQuery: (sql) =>
+      sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
+        ? { rows: [s.row], rowCount: 1 }
+        : null,
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  let checks = 0;
+  expect(
+    await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => {
+      checks += 1;
+      return false;
+    }),
+  ).toEqual({ outcome: 'busy', reason: 'ci_watch_superseded' });
+  expect(checks).toBe(1);
+  // Nothing was admitted: the transaction rolled back before the request's insert.
+  expect(s.client.query).toHaveBeenCalledWith('ROLLBACK');
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    ),
+  ).toBe(false);
+  await s.service.close();
+});
+
+it('reads a publication receipt by run and project for the watch (C-R2-05)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding, {
+    query: (sql, values) =>
+      sql.startsWith('SELECT outcome,evidence FROM native_agents.publications')
+        ? values[0] === 'run-p' && values[1] === 'group/app'
+          ? { rows: [{ outcome: 'confirmed', evidence: { commit: 'b'.repeat(40) } }], rowCount: 1 }
+          : { rows: [], rowCount: 0 }
+        : null,
+  });
+  await passOnce(s);
+  expect(await watch.hooks().receipt('run-p', 'group/app')).toEqual({
+    outcome: 'confirmed',
+    commit: 'b'.repeat(40),
+  });
+  expect(await watch.hooks().receipt('run-q', 'group/app')).toBeNull();
+  await s.service.close();
+});
+
 it("a fix run needs the agent's own delivery to the thread (C)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const s = setup(watch.binding);
   await passOnce(s);
-  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix')).toEqual({
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
     outcome: 'refused',
     reason: 'the agent has no delivery to the thread',
   });

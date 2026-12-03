@@ -66,6 +66,8 @@ const FIX_BUSY = new Set([
   'native_capacity',
   'native_agent_closing',
   'thread_requires_explicit_control',
+  // A publication since the pass read the watch: the next pass judges the new one.
+  'ci_watch_superseded',
 ]);
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
@@ -311,22 +313,30 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   ...(fixRunSlug(r.accepted.eventId) !== null
                     ? { fixOf: fixRunSlug(r.accepted.eventId)! }
                     : {}),
-                  published: (slug: string, pushedAtMs: number) =>
-                    ciWatch.poller.published(
-                      digest(r.task_key),
-                      slug,
-                      {
-                        installationId: r.accepted.installationId,
-                        teamId: r.accepted.teamId,
-                        channelId: r.accepted.channelId,
-                        rootTs: r.accepted.rootTs,
-                        messageTs: r.accepted.messageTs,
-                        userId: r.accepted.userId,
-                        authorBotId: r.accepted.authorBotId ?? null,
-                      },
-                      fixRunSlug(r.accepted.eventId) === slug,
-                      pushedAtMs,
-                    ),
+                  watch: {
+                    begin: (slug: string, project: string, pushedAtMs: number) =>
+                      ciWatch.poller.begin(digest(r.task_key), {
+                        version: 1,
+                        slug,
+                        runId: r.run_id,
+                        project,
+                        thread: {
+                          installationId: r.accepted.installationId,
+                          teamId: r.accepted.teamId,
+                          channelId: r.accepted.channelId,
+                          rootTs: r.accepted.rootTs,
+                          messageTs: r.accepted.messageTs,
+                          userId: r.accepted.userId,
+                          authorBotId: r.accepted.authorBotId ?? null,
+                        },
+                        fixRun: fixRunSlug(r.accepted.eventId) === slug,
+                        pushedAtMs,
+                      }),
+                    confirmed: (slug: string) =>
+                      ciWatch.poller.published(digest(r.task_key), slug, r.run_id),
+                    abandon: (slug: string) =>
+                      ciWatch.poller.abandon(digest(r.task_key), slug, r.run_id),
+                  },
                 }
               : {}),
           });
@@ -738,8 +748,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     expectedOwner?: string,
     anyParticipant = false,
     newThread = false,
-    /** Phase C: a fix run the pipeline watch admits in an existing thread. */
-    fix = false,
+    /**
+     * Phase C: a fix run the pipeline watch admits in an existing thread;
+     * whether its watch is still the one it was decided for (checked under
+     * the task lock).
+     */
+    fix: false | (() => boolean) = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -821,6 +835,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).rows[0];
         if (!current) fail('thread_owner_required');
         if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
+        // A publication since the watch's pass read it decides in a later pass.
+        if (!fix()) fail('ci_watch_superseded');
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
@@ -875,6 +891,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     workspaceId: string,
     watch: CiWatch,
     prompt: string,
+    current: () => boolean,
   ): Promise<FixAdmission> {
     const send = options.send;
     if (!watch.fix) return { outcome: 'refused', reason: 'no fix is recorded' };
@@ -895,7 +912,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { outcome: 'refused', reason: 'the watch names another thread' };
     let started: { runId: string; owner: string };
     try {
-      started = await accept(() => start(accepted, undefined, false, false, true));
+      started = await accept(() => start(accepted, undefined, false, false, current));
     } catch (error) {
       if (error instanceof CoordinatorError)
         return FIX_BUSY.has(error.code)
@@ -930,6 +947,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!r) return;
     await authorize(r, 'task.read');
     const action = `notice:ci-watch:${digest(key)}`;
+    // Once per thread: also when another request took the thread meanwhile.
+    const reported = await options.pool.query(
+      'SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q ON q.run_id=a.run_id WHERE q.task_key=$1 AND a.action=$2',
+      [taskKey, action],
+    );
+    if (reported.rowCount) return;
     const admitted = await options.pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
       [r.run_id, action, r.accepted.userId, digest(text)],
@@ -970,6 +993,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return { state: waiting ? 'waiting' : 'ended', runId: found.run_id };
       },
       admitFix: startFix,
+      receipt: async (runId, project) => {
+        const found = (
+          await options.pool.query<{ outcome: string; evidence: { commit?: unknown } | null }>(
+            'SELECT outcome,evidence FROM native_agents.publications WHERE run_id=$1 AND project=$2',
+            [runId, project],
+          )
+        ).rows[0];
+        if (!found) return null;
+        const commit = found.evidence?.commit;
+        return { outcome: found.outcome, commit: typeof commit === 'string' ? commit : null };
+      },
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
       suspend: async (workspaceId) => {
         await sandboxRuntime?.suspendForPipeline(workspaceId, () => running.has(workspaceId));

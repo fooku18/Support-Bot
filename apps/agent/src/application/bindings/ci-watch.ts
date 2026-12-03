@@ -29,7 +29,10 @@
  */
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { validateGitlabOperation } from '../../integrations/gitlab/gitlab-operations.js';
-import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  MAX_TRACE_RAW_BYTES,
+  type GitlabNormalizedResult,
+} from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import {
   fixEventId,
   listWatches,
@@ -42,7 +45,10 @@ import {
   WATCH_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
   type CiWatch,
-  type WatchThread,
+  listPending,
+  removePending,
+  writePending,
+  type PendingWatch,
 } from '../../domain/publication/ci-watch.js';
 import { readIntent } from '../../domain/publication/publisher.js';
 import type { AssignedGitlab } from './task-completion.js';
@@ -58,9 +64,12 @@ const MAX_FIX_JOBS = 3;
 const MAX_LOG_CHARS = 6_000;
 /** Failed jobs read one by one (`get_job`) before the watch calls it unfixable. */
 const MAX_FAILED_JOBS = 10;
-/** A pipeline's jobs are read in pages of 100, at most this many. */
-const JOBS_PER_PAGE = 100;
-const MAX_JOB_PAGES = 5;
+/**
+ * A pipeline's jobs are read in pages of 50 (a page of the job's fields
+ * stays far below the runtime's output bound), at most 500 jobs.
+ */
+const JOBS_PER_PAGE = 50;
+const MAX_JOBS = 500;
 /** Every report holds this sentence (the live driver finds the report by it). */
 const WATCH_ENDS = 'The CI watch ends';
 
@@ -80,8 +89,22 @@ export interface CiWatchHooks {
   busy(workspaceId: string): boolean;
   /** The run admitted with this event ID in the watch's thread, if any. */
   fixRun(watch: CiWatch, eventId: string): Promise<FixRunState>;
-  /** Admits the fix run in the watch's thread, as its requester, with `prompt`. */
-  admitFix(workspaceId: string, watch: CiWatch, prompt: string): Promise<FixAdmission>;
+  /** The publication receipt of `runId` for `project`: its outcome and commit, if any. */
+  receipt(
+    runId: string,
+    project: string,
+  ): Promise<{ outcome: string; commit: string | null } | null>;
+  /**
+   * Admits the fix run in the watch's thread, as its requester, with
+   * `prompt`; `current` is checked again under the thread's task lock (a
+   * publication since the pass read the watch refuses it as busy).
+   */
+  admitFix(
+    workspaceId: string,
+    watch: CiWatch,
+    prompt: string,
+    current: () => boolean,
+  ): Promise<FixAdmission>;
   /** Posts the watch's end in the thread, once (`key`); never retried. */
   report(workspaceId: string, watch: CiWatch, key: string, text: string): Promise<void>;
   /** The pipeline wait: suspends the workspace's hot sandbox unless it is busy. */
@@ -178,27 +201,43 @@ export class CiWatchPoller {
   }
 
   /**
-   * After a confirmed publication of `slug`: starts its watch, or continues
-   * it for a fix run (`fixRun`), from the publication's intent (project,
-   * host, assignment, task branch, commit, MR). Returns the tool result's
-   * line, or null when the intent has no completed MR to watch.
+   * Before a publication's push: records who publishes `pending.slug`, for
+   * which receipt and since when. A restart after the push finds it.
    */
-  published(
-    workspaceId: string,
-    slug: string,
-    thread: WatchThread,
-    fixRun: boolean,
-    pushedAtMs: number,
-  ): string | null {
+  begin(workspaceId: string, pending: PendingWatch): void {
+    writePending(this.options.storageDir, workspaceId, pending);
+  }
+
+  /** The publication of `slug` by `runId` failed or was not confirmed: no watch. */
+  abandon(workspaceId: string, slug: string, runId: string): void {
+    removePending(this.options.storageDir, workspaceId, slug, runId);
+  }
+
+  /**
+   * After a confirmed publication of `slug` by `runId`: starts its watch,
+   * or continues it for the checkout's fix run, from the pending record
+   * (requester, fix run, push time) and the publication's intent (project,
+   * host, assignment, task branch, commit, MR). Returns the tool result's
+   * line, or null when there is nothing to watch.
+   */
+  published(workspaceId: string, slug: string, runId: string): string | null {
+    const pending = listPending(this.options.storageDir, workspaceId).find(
+      (entry) => entry.slug === slug,
+    )?.pending;
     const intent = readIntent(this.options.storageDir, workspaceId, slug);
     if (
+      !pending ||
+      pending.runId !== runId ||
       intent === null ||
       intent.state !== 'completed' ||
+      intent.runId !== runId ||
       intent.commit === null ||
       intent.mrIid === null ||
       intent.mrUrl === null
-    )
+    ) {
+      removePending(this.options.storageDir, workspaceId, slug, runId);
       return null;
+    }
     const previous = listWatches(this.options.storageDir, workspaceId).find(
       (entry) => entry.slug === slug,
     )?.watch;
@@ -212,14 +251,15 @@ export class CiWatchPoller {
       taskBranch: intent.taskBranch,
       assignment: intent.assignment,
       sha: intent.commit,
-      thread,
-      fixRun,
-      pushedAtMs,
+      thread: pending.thread,
+      fixRun: pending.fixRun,
+      pushedAtMs: pending.pushedAtMs,
       now: this.now(),
     });
     writeWatch(this.options.storageDir, workspaceId, watch);
+    removePending(this.options.storageDir, workspaceId, slug, runId);
     this.options.log.info(
-      `ci watch ${fixRun && watch.attempts > 0 ? 'continued' : 'started'} workspace=${workspaceId.slice(0, 16)} slug=${slug} mr=${watch.mrIid} sha=${short(watch.sha)} attempts=${watch.attempts}`,
+      `ci watch ${pending.fixRun && watch.attempts > 0 ? 'continued' : 'started'} workspace=${workspaceId.slice(0, 16)} slug=${slug} mr=${watch.mrIid} sha=${short(watch.sha)} attempts=${watch.attempts}`,
     );
     const left = this.options.maxAttempts - watch.attempts;
     return left > 0
@@ -227,10 +267,47 @@ export class CiWatchPoller {
       : "The agent now watches this merge request's pipeline and reports its result in this thread; no fix run is left. Say so in your answer; don't wait for the pipeline.";
   }
 
-  /** Whether the workspace has a watch file: the sweeps treat it as busy. */
+  /**
+   * Pending records a restart left (their run is no longer active): a
+   * receipt confirmed for the commit the journal completed starts or
+   * continues the watch; any other goes.
+   */
+  private async recover(workspaceId: string, hooks: CiWatchHooks): Promise<void> {
+    for (const { slug, pending } of listPending(this.options.storageDir, workspaceId)) {
+      if (pending === null) {
+        removePending(this.options.storageDir, workspaceId, slug);
+        continue;
+      }
+      const receipt = await hooks.receipt(pending.runId, pending.project);
+      // A run started meanwhile: it may be publishing this checkout again.
+      if (hooks.busy(workspaceId)) return;
+      const intent = readIntent(this.options.storageDir, workspaceId, slug);
+      const confirmed =
+        receipt?.outcome === 'confirmed' &&
+        intent?.state === 'completed' &&
+        intent.runId === pending.runId &&
+        intent.commit !== null &&
+        receipt.commit === intent.commit;
+      if (confirmed && this.published(workspaceId, slug, pending.runId) !== null)
+        this.options.log.info(
+          `ci watch recovered workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}`,
+        );
+      else {
+        removePending(this.options.storageDir, workspaceId, slug, pending.runId);
+        this.options.log.info(
+          `ci watch not started workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}: the publication was not confirmed`,
+        );
+      }
+    }
+  }
+
+  /** Whether the workspace has a watch or pending record: the sweeps treat it as busy. */
   watched(workspaceId: string): boolean {
     try {
-      return listWatches(this.options.storageDir, workspaceId).length > 0;
+      return (
+        listWatches(this.options.storageDir, workspaceId).length > 0 ||
+        listPending(this.options.storageDir, workspaceId).length > 0
+      );
     } catch {
       return true;
     }
@@ -249,6 +326,8 @@ export class CiWatchPoller {
       if (hooks.busy(workspaceId)) continue;
       let watches: ReturnType<typeof listWatches>;
       try {
+        await this.recover(workspaceId, hooks);
+        if (hooks.busy(workspaceId)) continue;
         watches = listWatches(this.options.storageDir, workspaceId);
       } catch (error) {
         this.options.log.warn(
@@ -268,6 +347,12 @@ export class CiWatchPoller {
           ended = true;
           continue;
         }
+        // An end decided before a restart: its report, not a new decision.
+        if (watch.ended !== null) {
+          await this.finish(workspaceId, watch, hooks);
+          ended = true;
+          continue;
+        }
         try {
           await this.step(workspaceId, watch, hooks);
         } catch (error) {
@@ -284,34 +369,43 @@ export class CiWatchPoller {
     }
   }
 
-  /** Reports the end and removes the record; false when the watch moved on meanwhile. */
+  /**
+   * Saves the end, then reports it and removes the record; false when the
+   * watch moved on meanwhile.
+   */
   private async end(
     workspaceId: string,
     watch: CiWatch,
     end: WatchEnd,
     hooks: CiWatchHooks,
   ): Promise<boolean> {
-    const ws16 = workspaceId.slice(0, 16);
     // A run started during the reads, or a publication replaced the record:
     // that run's watch decides, in a later pass.
-    if (hooks.busy(workspaceId) || !this.current(workspaceId, watch)) return false;
+    if (hooks.busy(workspaceId)) return false;
+    const final: CiWatch = {
+      ...watch,
+      // One report per end: the key holds the commit, so a later watch's end is its own.
+      ended: { key: `${watch.slug}:${short(watch.sha)}:${end.key}`, text: end.text },
+    };
+    if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return false;
     this.options.log.info(
-      `ci watch ended workspace=${ws16} slug=${watch.slug} mr=${watch.mrIid} reason=${end.key} attempts=${watch.attempts}`,
+      `ci watch ended workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} mr=${watch.mrIid} reason=${end.key} attempts=${watch.attempts}`,
     );
+    await this.finish(workspaceId, final, hooks);
+    return true;
+  }
+
+  /** The saved end's report (once per key, also across a restart), then the record goes. */
+  private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<void> {
+    const ended = watch.ended!;
     try {
-      // One report per end: the key holds the commit, so a restart before the
-      // removal can't post it twice, and a later watch's end is its own.
-      await hooks.report(
-        workspaceId,
-        watch,
-        `${watch.slug}:${short(watch.sha)}:${end.key}`,
-        end.text,
-      );
+      await hooks.report(workspaceId, watch, ended.key, ended.text);
     } catch (error) {
-      this.options.log.warn(`ci watch report failed workspace=${ws16} reason=${message(error)}`);
+      this.options.log.warn(
+        `ci watch report failed workspace=${workspaceId.slice(0, 16)} reason=${message(error)}`,
+      );
     }
     replaceWatch(this.options.storageDir, workspaceId, watch, null);
-    return true;
   }
 
   /** Whether the file still holds this generation of the watch. */
@@ -365,7 +459,6 @@ export class CiWatchPoller {
     if (head !== watch.sha) {
       // GitLab updates a merge request's head after a push, not with it.
       if (head !== null && watch.published.includes(head)) return;
-      if (head !== null && (await this.reconcile(workspaceId, watch, head, hooks))) return;
       throw new WatchEnd(
         'pushed',
         `Someone else pushed to ${watch.taskBranch}${head ? ` (${short(head)})` : ''}. ${WATCH_ENDS}, so no fix overwrites that push.`,
@@ -468,78 +561,28 @@ export class CiWatchPoller {
     await hooks.suspend(workspaceId);
   }
 
-  /**
-   * The task MR's head is a commit the agent published from this checkout
-   * whose watch update was lost (a restart between the confirmation and the
-   * write): the watch continues with it, as the fix run's publication when
-   * the saved fix run published it. True when it did.
-   */
-  private async reconcile(
-    workspaceId: string,
-    watch: CiWatch,
-    head: string,
-    hooks: CiWatchHooks,
-  ): Promise<boolean> {
-    const intent = readIntent(this.options.storageDir, workspaceId, watch.slug);
-    if (
-      intent === null ||
-      intent.state !== 'completed' ||
-      intent.commit !== head ||
-      intent.mrIid !== watch.mrIid ||
-      intent.mrUrl === null ||
-      intent.projectId !== watch.projectId ||
-      intent.host !== watch.host
-    )
-      return false;
-    const fix =
-      watch.fix !== null && watch.fix.sha === watch.sha
-        ? await hooks.fixRun(watch, watch.fix.eventId)
-        : ({ state: 'none' } as const);
-    const next = watchPublication(watch, {
-      slug: watch.slug,
-      host: intent.host,
-      projectId: intent.projectId,
-      canonicalPath: intent.canonicalPath,
-      mrIid: intent.mrIid,
-      mrUrl: intent.mrUrl,
-      taskBranch: intent.taskBranch,
-      assignment: intent.assignment,
-      sha: head,
-      thread: watch.thread,
-      fixRun: fix.state !== 'none' && fix.runId === intent.runId,
-      // The push began before the intent's last update; merged results
-      // pipelines created during the confirmation are not taken (no-pipeline).
-      pushedAtMs: intent.updatedAtMs,
-      now: this.now(),
-    });
-    if (!this.replace(workspaceId, watch, next, hooks)) return true;
-    this.options.log.info(
-      `ci watch reconciled workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} mr=${watch.mrIid} sha=${short(head)} attempts=${next.attempts}`,
-    );
-    return true;
-  }
-
   /** The pipeline's failed jobs that may not fail; ends the watch when one can't be fixed. */
   private async failedJobs(watch: CiWatch, pipeline: Pipeline): Promise<Job[]> {
     const where = pipeline.web_url || `pipeline ${pipeline.id}`;
     const jobs: unknown[] = [];
     for (let page = 1; ; page++) {
-      const found = dataOf<unknown[]>(
-        await this.read(watch, 'get_pipeline_jobs', {
-          pipeline_id: pipeline.id,
-          page,
-          per_page: JOBS_PER_PAGE,
-        }),
-        `the jobs of pipeline ${pipeline.id}`,
-      );
+      const result = await this.read(watch, 'get_pipeline_jobs', {
+        pipeline_id: pipeline.id,
+        page,
+        per_page: JOBS_PER_PAGE,
+      });
+      const found = dataOf<unknown[]>(result, `the jobs of pipeline ${pipeline.id}`);
+      // Rows left out of a page: the failed ones may be among them.
+      if (result.truncated)
+        throw new Error(`the jobs of pipeline ${pipeline.id} could not be read completely`);
       const list = Array.isArray(found) ? found : [];
-      jobs.push(...list);
-      if (list.length < JOBS_PER_PAGE) break;
-      if (page === MAX_JOB_PAGES)
+      if (jobs.length >= MAX_JOBS && list.length > 0)
         throw new WatchEnd(
           'unfixable',
-          `Pipeline ${where} of !${watch.mrIid} has more than ${MAX_JOB_PAGES * JOBS_PER_PAGE} jobs, more than the watch reads. ${WATCH_ENDS}.`,
+          `Pipeline ${where} of !${watch.mrIid} has more than ${MAX_JOBS} jobs, more than the watch reads. ${WATCH_ENDS}.`,
         );
+      jobs.push(...list);
+      if (list.length < JOBS_PER_PAGE) break;
     }
     const failed = jobs
       .filter(isJob)
@@ -580,11 +623,17 @@ export class CiWatchPoller {
   ): Promise<void> {
     const logs: string[] = [];
     for (const job of failed.slice(0, MAX_FIX_JOBS)) {
-      const trace = dataOf<{ text?: unknown }>(
+      const trace = dataOf<{ text?: unknown; total_bytes?: unknown }>(
         await this.read(watch, 'get_job_trace', { job_id: job.id }),
         `the log of job ${job.id}`,
       );
-      const text = typeof trace.text === 'string' ? trace.text.slice(-MAX_LOG_CHARS) : '';
+      // Past the runtime's hard cut the retained text is not the log's end.
+      const text =
+        typeof trace.total_bytes === 'number' && trace.total_bytes > MAX_TRACE_RAW_BYTES
+          ? `(the log is longer than ${MAX_TRACE_RAW_BYTES} bytes; its end could not be read: open the job)`
+          : typeof trace.text === 'string'
+            ? trace.text.slice(-MAX_LOG_CHARS)
+            : '';
       logs.push(`<job-log job="${fenced(job.name)}">\n${fenced(text)}\n</job-log>`);
     }
     const prompt = [
@@ -597,7 +646,10 @@ export class CiWatchPoller {
       "Find the cause in the checkout and fix it with the sandbox tools. Run verify with the failed check where the sandbox can run it, and again with every check this checkout ran before (publish needs them all at the fixed tree; replace one that no longer applies with verify's replaces), then call publish for the same project, which updates the same merge request. Change nothing unrelated.",
       "If the failure needs something the sandbox can't provide (secrets, a deployment, other infrastructure), publish nothing and say why in one sentence.",
     ].join('\n');
-    const admission = await hooks.admitFix(workspaceId, watch, prompt);
+    // The trace reads took a while: the admission checks the watch again under the task lock.
+    const admission = await hooks.admitFix(workspaceId, watch, prompt, () =>
+      this.current(workspaceId, watch),
+    );
     if (admission.outcome === 'refused')
       throw new WatchEnd(
         'refused',

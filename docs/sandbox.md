@@ -659,8 +659,13 @@ watches each task merge request's pipeline after the agent publishes to it
 and lets the agent fix a failed one. The publish tool's result then says so,
 and the answer tells the thread.
 
-**The record.** A confirmed publication writes
-`workspaces/<id>/watch/<slug>.json` (one per checkout, fsynced): the task
+**The record.** Before its push, a publication writes a pending record
+`workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
+time). Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
+(one per checkout, fsynced); a failed or unconfirmed publication removes
+it. A pending record a restart left becomes the watch on the next pass
+only if its receipt was confirmed for the commit the publication journal
+completed; otherwise it goes. The watch holds the task
 merge request, the published commit and the earlier ones of this watch, the
 GitLab assignment of the publication, the thread with the requester of the
 run that published, and the fix runs so far. A person's publication (any
@@ -684,10 +689,7 @@ order:
 1. 24 hours after the last publication the watch ends.
 2. A merged or closed merge request ends it. A head commit the agent didn't
    publish (a person pushed) ends it; one the agent published waits for
-   GitLab to catch up. A head the checkout's publication journal names as
-   completed (the agent stopped between the confirmation and the record's
-   update) continues the watch, as the fix run's publication when the fix
-   run published it.
+   GitLab to catch up.
 3. The pipeline is the merge request's pipeline for the published commit,
    or a merged-results or merge-train pipeline created since the
    publication began (before its push). None after 30 minutes ends the
@@ -699,8 +701,9 @@ order:
    error), more than 10 failed jobs, or a failed job whose reason is not
    `script_failure` or that deploys or releases (by name or stage) ends it:
    a code change in the sandbox can't fix them. Jobs allowed to fail don't
-   count. The jobs are read in pages of 100; a pipeline with more than 500
-   ends the watch.
+   count. The jobs are read in pages of 50; a pipeline with more than 500
+   ends the watch, and a page with rows left out keeps it for the next
+   pass. A job log longer than the CLI runtime keeps gives its last part.
 6. Otherwise a fix run starts: the record is written first, then the
    failed jobs' logs are read (at most 3 jobs, the last 6000 characters of
    each, redacted like every GitLab answer).
@@ -718,16 +721,18 @@ waited on a question or the agent restarted. A busy thread (an active run,
 a question waiting, a full agent) is tried again on the next pass, after
 the pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
-watch. While the fix run waits on a question, the watch waits too; a fix
+watch. Under the thread's task lock, the admission checks that the watch
+is still the one the pass read. While the fix run waits on a question, the watch waits too; a fix
 run that ended without publishing ends it. Its answer goes to the thread
 as any run's; a Slack follow-up meanwhile is busy, as with any active
 run.
 
 **The end.** The thread gets one report (for example `CI passed: pipeline
 … of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
-once per watch and reason as an action of the thread's current request;
-then the record goes, and the task-completion check runs for the
-workspace.
+once per watch and reason as an action of the thread's current request
+(never twice in a thread); the end is saved in the record before the
+report, so a restart sends that report, not a new one. Then the record
+goes, and the task-completion check runs for the workspace.
 
 **The sandbox meanwhile.** When a run of a watched workspace ends, and on
 every pass while its pipeline runs, the sandbox is suspended unless a run

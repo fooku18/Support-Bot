@@ -216,12 +216,17 @@ export interface SandboxToolsContext extends CodingContext {
    */
   publication?: PublicationGate;
   /**
-   * `CI_FIX_MAX_ATTEMPTS` above 0: called after a confirmed publication of
-   * the checkout `slug`; starts or continues its pipeline watch and returns
-   * a line for the tool result (null: no watch). `pushedAtMs`: when the
-   * publication began, before its push.
+   * `CI_FIX_MAX_ATTEMPTS` above 0: the pipeline watch of this run's
+   * publications. `begin` before a publication's push (the receipt's
+   * project key and the time), `confirmed` after its confirmation (starts
+   * or continues the watch; the tool result's line, null: no watch),
+   * `abandon` after a publication that failed or stays unconfirmed.
    */
-  published?(slug: string, pushedAtMs: number): string | null;
+  watch?: {
+    begin(slug: string, project: string, pushedAtMs: number): void;
+    confirmed(slug: string): string | null;
+    abandon(slug: string): void;
+  };
   /**
    * A CI fix run (phase C): the checkout of the watched task merge request,
    * the only one `publish` takes in this run.
@@ -865,7 +870,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw new SandboxRefusal(
             `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
           );
-        const pushedAtMs = Date.now();
+        const ciWatch = context.watch;
+        const watchFailed = (error: unknown) =>
+          context.log.warn(
+            `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+          );
+        try {
+          // Before the push: a restart after it finds who published and since when.
+          ciWatch?.begin(record.slug, record.project, Date.now());
+        } catch (error) {
+          watchFailed(error);
+        }
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
@@ -906,22 +921,24 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           });
         } catch (error) {
+          try {
+            ciWatch?.abandon(record.slug);
+          } catch (cleanup) {
+            watchFailed(cleanup);
+          }
           const notices = (session as SandboxSession | null)?.takeNotices() ?? [];
           if (isUncertainPublication(error) && error instanceof Error)
             error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
           throw errorWithNotices(notices, error);
         }
-        // Right after the receipt's confirmation, with nothing awaited in
-        // between (the poller reconciles a fix's publication whose write a
-        // crash still lost).
+        // Right after the receipt's confirmation; a restart before it leaves
+        // the pending record, which the poller checks against the receipt.
         let watching: string | null = null;
         try {
-          watching = context.published?.(record.slug, pushedAtMs) ?? null;
+          watching = ciWatch?.confirmed(record.slug) ?? null;
         } catch (error) {
           // The publication stands; only its pipeline goes unwatched.
-          context.log.warn(
-            `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
-          );
+          watchFailed(error);
         }
         await context.authorize();
         return withNotices(

@@ -142,7 +142,13 @@ async function gitlabCall(
         ? response.refused.slice(0, 300)
         : 'GitLab operation refused',
     );
-  if (response.truncated) throw new Error('GitLab evidence incomplete');
+  // A job trace keeps its first or last part by design; its retention
+  // report says how much (the normalized trace carries it, as for the model).
+  const retainedTrace =
+    operation.kind === 'get_job_trace' &&
+    response.status === 'completed' &&
+    response.textMeta !== undefined;
+  if (response.truncated && !retainedTrace) throw new Error('GitLab evidence incomplete');
   return normalizeGitlabOutput({
     operation: operation.kind,
     project: operationScopeLabel(operation),

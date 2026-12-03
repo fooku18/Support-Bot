@@ -460,27 +460,47 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
   });
 
-  it('a CI fix run publishes only the checkout of its watched merge request; the watch gets the time before the push (C)', async () => {
+  it('a CI fix run publishes only the checkout of its watched merge request; the watch starts before the push and is confirmed after (C)', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();
-    const published = vi.fn((_slug: string, _pushedAtMs: number) => 'The agent now watches.');
-    await t.nextRun({ fixOf: 'group__other', published });
+    const calls: string[] = [];
+    const watch = {
+      begin: vi.fn((slug: string, project: string, pushedAtMs: number) => {
+        // Before anything reached GitLab.
+        calls.push(`begin ${slug} ${project} writes=${t.gl.writes().length} head=${t.head()}`);
+        expect(pushedAtMs).toBeLessThanOrEqual(Date.now());
+      }),
+      confirmed: vi.fn((slug: string) => {
+        calls.push(`confirmed ${slug} receipt=${t.gate.receipts.at(-1)?.outcome}`);
+        return 'The agent now watches.';
+      }),
+      abandon: vi.fn((slug: string) => calls.push(`abandon ${slug}`)),
+    };
+    await t.nextRun({ fixOf: 'group__other', watch });
     await expect(t.call('publish', publish)).rejects.toThrow(
       /this CI fix run publishes only the checkout group__other/,
     );
     expect(t.gl.writes()).toEqual([]);
     expect(t.gate.calls()).toBe(0);
     expect(t.head()).toBeNull();
-    expect(published).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
 
-    await t.nextRun({ fixOf: SLUG, published });
-    const before = Date.now();
+    await t.nextRun({ fixOf: SLUG, watch });
     expect(await t.text('publish', publish)).toContain('The agent now watches.');
-    expect(published).toHaveBeenCalledExactlyOnceWith(SLUG, expect.any(Number));
-    const pushedAtMs = published.mock.calls[0]![1];
-    expect(pushedAtMs).toBeGreaterThanOrEqual(before);
-    expect(pushedAtMs).toBeLessThanOrEqual(Date.now());
+    expect(calls).toEqual([
+      `begin ${SLUG} ${PROJECT} writes=0 head=null`,
+      `confirmed ${SLUG} receipt=confirmed`,
+    ]);
     expect(t.head()).not.toBeNull();
+
+    // A refused publication abandons its pending record.
+    calls.length = 0;
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'q\n' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication refused/);
+    expect(calls).toEqual([
+      `begin ${SLUG} ${PROJECT} writes=${t.gl.writes().length} head=${t.head()}`,
+      `abandon ${SLUG}`,
+    ]);
   });
 
   it('after a sandbox loss: publishes the same tree from the mirror without an acquire, reusing the pushed commit, and never duplicates the MR', async () => {

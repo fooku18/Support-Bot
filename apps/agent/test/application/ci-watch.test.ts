@@ -19,6 +19,7 @@ import type { AssignedGitlab } from '../../src/application/bindings/task-complet
 import {
   fixEventId,
   fixRunSlug,
+  listPending,
   listWatches,
   WATCH_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
@@ -72,6 +73,12 @@ let waiting: Set<string>;
 /** Called before each GitLab read answers: a run or a publication during the pass. */
 let onRead: (kind: string) => void;
 let admitAnswer: FixAdmission;
+/** Publication receipts by run ID: outcome and commit. */
+let receipts: Map<string, { outcome: string; commit: string | null }>;
+/** What `current` answered under the admission's task lock, per admission. */
+let currentAtAdmission: boolean[];
+/** The jobs read answers with rows left out (the normalizer's bound). */
+let jobsTruncated: boolean;
 let reports: Array<{ key: string; text: string }>;
 let suspends: number;
 let ended: number;
@@ -90,6 +97,9 @@ beforeEach(() => {
   waiting = new Set();
   onRead = () => {};
   admitAnswer = { outcome: 'started' };
+  receipts = new Map();
+  currentAtAdmission = [];
+  jobsTruncated = false;
   reports = [];
   suspends = 0;
   ended = 0;
@@ -138,6 +148,12 @@ const gitlab: AssignedGitlab = async (assignment, host, operation) => {
       });
     }
     case 'get_pipeline_jobs':
+      if (jobsTruncated)
+        return {
+          ...result(operation.kind, []),
+          truncated: true,
+          warnings: ['only rows 1-30 of this page fit the model bound'],
+        } as GitlabNormalizedResult;
       return result(
         operation.kind,
         (jobs.get(Number(op.pipeline_id)) ?? [])
@@ -197,8 +213,16 @@ const hooks: CiWatchHooks = {
     if (!admitted.has(eventId)) return { state: 'none' };
     return { state: waiting.has(eventId) ? 'waiting' : 'ended', runId: `run-${eventId}` };
   },
-  admitFix: async (workspaceId, watch, prompt) => {
+  receipt: async (runId, project) => {
+    expect(project).toBe('group/app');
+    return receipts.get(runId) ?? null;
+  },
+  admitFix: async (workspaceId, watch, prompt, current) => {
     expect(workspaceId).toBe(WS);
+    // The service checks it under the thread's task lock; a superseded watch is busy.
+    const still = current();
+    currentAtAdmission.push(still);
+    if (!still) return { outcome: 'busy', reason: 'ci_watch_superseded' };
     if (admitAnswer.outcome === 'started') admitted.add(watch.fix!.eventId);
     admissions.push({ eventId: watch.fix!.eventId, prompt, attempts: watch.attempts });
     return admitAnswer;
@@ -224,6 +248,15 @@ function publish(
   fixRun = false,
   { pushedAtMs = now, runId = 'run-1', watched = true } = {},
 ): string | null {
+  p.begin(WS, {
+    version: 1,
+    slug: SLUG,
+    runId,
+    project: 'group/app',
+    thread: THREAD,
+    fixRun,
+    pushedAtMs,
+  });
   writeIntent(storageDir, WS, SLUG, {
     version: 1,
     assignment: ASSIGNMENT,
@@ -247,8 +280,8 @@ function publish(
     lastError: null,
     updatedAtMs: now,
   });
-  // `watched: false`: the agent stopped between the confirmation and the watch's update.
-  return watched ? p.published(WS, SLUG, THREAD, fixRun, pushedAtMs) : null;
+  // `watched: false`: the agent stopped after the push, before the watch's update.
+  return watched ? p.published(WS, SLUG, runId) : null;
 }
 
 const watchNow = (): CiWatch | null =>
@@ -601,7 +634,7 @@ describe('the pipeline watch after a restart', () => {
   });
 });
 
-describe('the pipeline watch and the runs around it (review round 1)', () => {
+describe('the pipeline watch and the runs around it', () => {
   it("keeps a publication made during a pass's reads: the old generation neither reports nor removes it", async () => {
     const p = poller();
     publish(p, A);
@@ -674,37 +707,6 @@ describe('the pipeline watch and the runs around it (review round 1)', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${B.slice(0, 12)}:max-attempts`]);
   });
 
-  it("continues the watch with a fix run's publication whose watch update a restart lost", async () => {
-    const p = poller(2);
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    await p.pass(hooks);
-    const eventId = fixEventId(SLUG, 100);
-    // The fix run published B; the agent stopped before the watch file changed.
-    publish(p, B, true, { runId: `run-${eventId}`, watched: false });
-    mr.sha = B;
-    const after = poller(2);
-    await after.pass(hooks);
-    expect(reports).toEqual([]);
-    expect(watchNow()).toMatchObject({ sha: B, published: [A, B], attempts: 1 });
-    expect(lines.some((line) => line.includes('ci watch reconciled'))).toBe(true);
-    pipeline(101, B, 'success');
-    await after.pass(hooks);
-    expect(reports.map((r) => r.text)).toEqual([
-      expect.stringContaining('succeeded on bbbbbbbbbbbb after 1 fix run.'),
-    ]);
-  });
-
-  it("still ends at a head the agent's intent doesn't name", async () => {
-    const p = poller();
-    publish(p, A);
-    // The intent names A; GitLab's head is C.
-    mr.sha = C;
-    await p.pass(hooks);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pushed`]);
-  });
-
   it('takes a merged results pipeline GitLab created before the publication was confirmed', async () => {
     const p = poller();
     const pushedAtMs = now;
@@ -759,7 +761,8 @@ describe('the pipeline watch and the runs around it (review round 1)', () => {
     await p.pass(hooks);
     expect(admissions).toHaveLength(1);
     expect(admissions[0]!.prompt).toContain('- lint (stage test)');
-    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(2);
+    // Pages of 50: 50, 50, 50, 1.
+    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(4);
   });
 
   it('a deploy failure on a later page stops the watch', async () => {
@@ -782,13 +785,31 @@ describe('the pipeline watch and the runs around it (review round 1)', () => {
     expect(reports[0]!.text).toContain('a deploy or release job');
   });
 
+  it('reads exactly 500 jobs, and stops at a pipeline with more', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    const many = (length: number) =>
+      Array.from({ length }, (_, i) => ({
+        id: 2000 + i,
+        name: `unit-${i}`,
+        stage: 'test',
+        status: i === length - 1 ? 'failed' : 'success',
+        failure_reason: 'script_failure',
+      }));
+    jobs.set(100, many(500));
+    await p.pass(hooks);
+    expect(admissions).toHaveLength(1);
+    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(11);
+  });
+
   it('stops at a pipeline with more jobs than it reads', async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'failed');
     jobs.set(
       100,
-      Array.from({ length: 500 }, (_, i) => ({
+      Array.from({ length: 501 }, (_, i) => ({
         id: 2000 + i,
         name: `unit-${i}`,
         stage: 'test',
@@ -798,7 +819,7 @@ describe('the pipeline watch and the runs around it (review round 1)', () => {
     await p.pass(hooks);
     expect(admissions).toEqual([]);
     expect(reports[0]!.text).toContain('more than 500 jobs');
-    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(5);
+    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(11);
   });
 
   it('judges the pipelines again before a deferred fix: a retried pipeline that passed ends the watch without a fix', async () => {
@@ -846,6 +867,177 @@ describe('the pipeline watch and the runs around it (review round 1)', () => {
   });
 });
 
+describe('the pipeline watch: restarts, admission and bounds', () => {
+  it('starts the watch of a confirmed publication whose run stopped before the watch was written', async () => {
+    const p = poller();
+    publish(p, A, false, { pushedAtMs: now - 5_000, watched: false });
+    expect(watchNow()).toBeNull();
+    // The receipt was confirmed for the commit the journal completed.
+    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'running');
+    await poller().pass(hooks);
+    expect(watchNow()).toMatchObject({
+      sha: A,
+      attempts: 0,
+      thread: THREAD,
+      publishedAtMs: now - 5_000,
+    });
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(lines.some((line) => line.includes('ci watch recovered'))).toBe(true);
+    expect(suspends).toBe(1);
+  });
+
+  it("continues the watch with a fix run's publication whose watch update a restart lost", async () => {
+    const p = poller(2);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    const eventId = fixEventId(SLUG, 100);
+    publish(p, B, true, { runId: `run-${eventId}`, watched: false });
+    receipts.set(`run-${eventId}`, { outcome: 'confirmed', commit: B });
+    mr.sha = B;
+    const after = poller(2);
+    await after.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toMatchObject({ sha: B, published: [A, B], attempts: 1 });
+    pipeline(101, B, 'success');
+    await after.pass(hooks);
+    expect(reports.map((r) => r.text)).toEqual([
+      expect.stringContaining('succeeded on bbbbbbbbbbbb after 1 fix run.'),
+    ]);
+  });
+
+  it.each([
+    ['uncertain', { outcome: 'uncertain', commit: null }],
+    ['confirmed for another commit', { outcome: 'confirmed', commit: C }],
+    ['missing', null],
+  ])('starts no watch from a pending record whose receipt is %s', async (_name, receipt) => {
+    const p = poller();
+    publish(p, A, false, { watched: false });
+    if (receipt) receipts.set('run-1', receipt);
+    await poller().pass(hooks);
+    expect(watchNow()).toBeNull();
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(reads).toEqual([]);
+    expect(lines.some((line) => line.includes('the publication was not confirmed'))).toBe(true);
+  });
+
+  it("leaves an active run's pending record alone", async () => {
+    const p = poller();
+    publish(p, A, false, { watched: false });
+    busy = true;
+    await p.pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(p.watched(WS)).toBe(true);
+  });
+
+  it('a failed publication leaves no pending record', () => {
+    const p = poller();
+    publish(p, A, false, { watched: false });
+    p.abandon(WS, SLUG, 'run-1');
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(p.watched(WS)).toBe(false);
+  });
+
+  it('admits no fix for a watch a publication superseded during the trace reads', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    onRead = (kind) => {
+      if (kind === 'get_job_trace') {
+        onRead = () => {};
+        publish(p, B, false);
+      }
+    };
+    await p.pass(hooks);
+    expect(currentAtAdmission).toEqual([false]);
+    expect(admitted.size).toBe(0);
+    expect(watchNow()).toMatchObject({ sha: B, attempts: 0, fix: null });
+  });
+
+  it('keeps the watch when a jobs page comes back with rows left out', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobsTruncated = true;
+    await p.pass(hooks);
+    expect(admissions).toEqual([]);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toMatchObject({ attempts: 0, fix: null });
+    expect(lines.some((line) => line.includes('could not be read completely'))).toBe(true);
+  });
+
+  it('reports the end it saved before a restart, not a new one', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    // The agent decided "passed" and stopped before the report went out.
+    writeWatch(storageDir, WS, {
+      ...watchNow()!,
+      ended: { key: `${SLUG}:${A.slice(0, 12)}:passed`, text: 'CI passed. The CI watch ends.' },
+    });
+    mr.state = 'merged';
+    await poller().pass(hooks);
+    expect(reports).toEqual([
+      { key: `${SLUG}:${A.slice(0, 12)}:passed`, text: 'CI passed. The CI watch ends.' },
+    ]);
+    expect(reads).toEqual([]);
+    expect(watchNow()).toBeNull();
+    expect(ended).toBe(1);
+  });
+
+  it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {
+    // A cut slug with its project ID, then the collision suffix, and room to spare.
+    const long = 'g'.repeat(178) + '--' + '9'.repeat(16) + '--' + '9'.repeat(16) + 'x'.repeat(10);
+    expect(long).toHaveLength(224);
+    const eventId = fixEventId(long, Number.MAX_SAFE_INTEGER);
+    expect(eventId.length).toBeLessThanOrEqual(256);
+    expect(fixRunSlug(eventId)).toBe(long);
+    const p = poller();
+    p.begin(WS, {
+      version: 1,
+      slug: long,
+      runId: 'run-1',
+      project: 'group/app',
+      thread: THREAD,
+      fixRun: false,
+      pushedAtMs: now,
+    });
+    expect(listPending(storageDir, WS).map((entry) => entry.slug)).toEqual([long]);
+    writeWatch(storageDir, WS, { ...watchOf(long), slug: long });
+    expect(listWatches(storageDir, WS).find((entry) => entry.slug === long)?.watch).not.toBeNull();
+    expect(() => writeWatch(storageDir, WS, watchOf('x'.repeat(225)))).toThrow(
+      'invalid watch slug',
+    );
+    expect(fixRunSlug(fixEventId('x'.repeat(225), 1))).toBeNull();
+  });
+});
+
+/** A watch record of `slug` (no fix, not ended). */
+function watchOf(slug: string): CiWatch {
+  return {
+    version: 1,
+    slug,
+    host: 'gitlab.example.com',
+    projectId: PROJECT,
+    canonicalPath: 'group/app',
+    mrIid: IID,
+    mrUrl: `https://gitlab.example.com/group/app/-/merge_requests/${IID}`,
+    taskBranch: 'support-agent/x',
+    assignment: ASSIGNMENT,
+    sha: A,
+    published: [A],
+    publishedAtMs: now,
+    startedAtMs: now,
+    attempts: 0,
+    fix: null,
+    thread: THREAD,
+    ended: null,
+  };
+}
+
 describe('the watch record', () => {
   it('is written only for a completed publication with a commit and an MR', () => {
     const p = poller();
@@ -872,7 +1064,16 @@ describe('the watch record', () => {
       lastError: null,
       updatedAtMs: now,
     });
-    expect(p.published(WS, SLUG, THREAD, false, now)).toBeNull();
+    p.begin(WS, {
+      version: 1,
+      slug: SLUG,
+      runId: 'run-1',
+      project: 'group/app',
+      thread: THREAD,
+      fixRun: false,
+      pushedAtMs: now,
+    });
+    expect(p.published(WS, SLUG, 'run-1')).toBeNull();
     expect(watchNow()).toBeNull();
     expect(p.watched(WS)).toBe(false);
   });

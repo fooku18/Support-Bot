@@ -567,6 +567,12 @@ poller reads, no fix runs, and runs behave as in B3.
   confirmed `publish` writes it, right after the receipt's confirmation: a
   run a person started begins a new watch (attempts 0), a fix run's
   publication keeps the count. An unconfirmed publication writes none.
+  Before the push, a pending record (`watch/<slug>.pending`: run, receipt
+  key, requester, fix run, push time) is written; the confirmation turns it
+  into the watch. After a restart, a pending record becomes the watch only
+  when its receipt is confirmed for the commit the journal completed
+  (C-R1-04, C-R2-05). The end is saved in the file before its report
+  (C-R2-06). Checkout names up to 224 characters (C-R2-04).
   A pass changes or removes the file only while no run of the workspace
   is active and the file still holds the generation (commit, publication
   time, attempts, fix) the pass read (review C-R1-01).
@@ -576,10 +582,7 @@ poller reads, no fix runs, and runs behave as in B3.
   checked as the task-completion sweep checks it:
   1. `get_merge_request`: merged or closed ends the watch. A head other
      than `sha` that the agent published in this watch waits (GitLab is
-     catching up). A head the checkout's publication journal names as
-     completed continues the watch (a restart between the confirmation and
-     the file's update; as the fix run's when it published it, C-R1-04);
-     any other is a person's push and ends it.
+     catching up); any other is a person's push and ends it.
   2. `get_merge_request_pipelines`: the newest pipeline for `sha`, or a
      merged-results or merge-train pipeline (ref `/merge` or `/train`)
      created since the publication began, before its push (C-R1-05). None
@@ -587,8 +590,9 @@ poller reads, no fix runs, and runs behave as in B3.
      `created`, `waiting_for_resource`, `preparing`, `pending`, `running`
      and `scheduled` wait; `success` ends it; `canceled`, `skipped` and
      `manual` end it (a person's or a manual job's turn); `failed` goes on.
-  3. `get_pipeline_jobs` (pages of 100, at most 500 jobs, C-R1-06) and
-     `get_job` for each failed job that may not fail: a `failure_reason` other than `script_failure`, or a job in a
+  3. `get_pipeline_jobs` (pages of 50, at most 500 jobs, a page with rows
+     left out waits; C-R1-06, C-R2-03) and `get_job` for each failed job
+     that may not fail: a `failure_reason` other than `script_failure`, or a job in a
      stage or with a name that deploys or releases, is unfixable and ends
      the watch. Otherwise, with attempts left, `get_job_trace` (tail) of at
      most three failed jobs feeds the fix run.
@@ -602,7 +606,8 @@ poller reads, no fix runs, and runs behave as in B3.
   the pipeline are saved before the admission. A thread that is busy (a run
   holds the task, a question is posted, the agent is full or closing) waits
   for the next pass, which judges the pipelines again (C-R1-08); any other
-  refusal ends the watch. A run is a fix run by its event ID (durable,
+  refusal ends the watch. The admission checks the watch's generation
+  again under the task lock (C-R2-02). A run is a fix run by its event ID (durable,
   also after a question or a restart), and its `publish` takes only the
   watched checkout (C-R1-02, C-R1-03). The
   prompt names the merge request, the pipeline and the failed jobs, with
@@ -1474,10 +1479,17 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   (C-R1-01), the fix run's publish scope (C-R1-02), durable fix identity
   and a fix run waiting on a question (C-R1-03), reconciliation of a lost
   fix publication from the journal and the watch write right after the
-  confirmation (C-R1-04, the rest an open item), merged results pipelines
+  confirmation (C-R1-04, the rest closed in round 2), merged results pipelines
   from the push (C-R1-05), paged jobs (C-R1-06), the static sandbox's
   serialized suspend (C-R1-07), a deferred fix judged again (C-R1-08), one
-  report sentence (C-R1-09).
+  report sentence (C-R1-09). Round 2 (`211f06f`): five major and one
+  minor finding, and the C-R1-04 objection maintained. Fixed in the next
+  commit: job logs longer than the runtime keeps (C-R2-01), the
+  admission's check under the task lock (C-R2-02), incomplete job pages
+  and the 500 boundary (C-R2-03), checkout names up to 224 characters
+  (C-R2-04), the pending record promoted only against a confirmed receipt,
+  which replaces the journal reconciliation and closes C-R1-04 (C-R2-05),
+  the end saved before its report and one report per thread (C-R2-06).
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1530,13 +1542,6 @@ through T5 and after merge, by switching them on in a test channel.
       after its last publication. Log the reason once per watch, or end
       the watch after a few hours without a ready assignment, if operators
       find it noisy.
-- [ ] **Later (C, from C-R1-04):** an agent crash between the publication
-      receipt's confirmation and the watch file's write (one database
-      answer, then a synchronous write) leaves a first publication
-      unwatched; the run's answer is lost in the same crash. A fix run's
-      publication is reconciled from the journal. Closing it fully needs a
-      durable marker that a watch ended, so the journal can start missed
-      watches.
 - [ ] **Later (C):** the watch's report reaches Slack with the delivery
       metadata of an answer (`answer: true`), like every `/native-delivery`
       notice. A notice flag would let tools tell the two apart.

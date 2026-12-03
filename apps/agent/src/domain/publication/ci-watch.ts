@@ -7,6 +7,12 @@
  * (`application/bindings/ci-watch.ts`) reads, updates and removes it. The
  * file survives a restart, and workspace retention keeps a workspace that
  * has one.
+ *
+ * Before its push, a publication writes a pending record
+ * (`watch/<slug>.pending`): who published, for which receipt, and when. The
+ * confirmation turns it into the watch. A pending record a restart left is
+ * turned into the watch only when its receipt was confirmed for the commit
+ * the publication journal completed; otherwise it goes.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,6 +65,29 @@ export interface CiWatch {
   attempts: number;
   fix: WatchFix | null;
   thread: WatchThread;
+  /** The end, decided and saved before its report: a restart reports this one, not another. */
+  ended: WatchEnded | null;
+}
+
+export interface WatchEnded {
+  /** The report's key: once per watch generation and reason. */
+  key: string;
+  text: string;
+}
+
+/** A publication in progress (before its push), until its confirmation or failure. */
+export interface PendingWatch {
+  version: 1;
+  slug: string;
+  /** The publishing run and the receipt's project key (`native_agents.publications`). */
+  runId: string;
+  project: string;
+  /** The requester of the publishing run. */
+  thread: WatchThread;
+  /** The publishing run is this checkout's fix run. */
+  fixRun: boolean;
+  /** When the publication began, before its push. */
+  pushedAtMs: number;
 }
 
 /** The longest a watch waits after the agent's last publication (handover C1). */
@@ -68,9 +97,15 @@ export const WATCH_NO_PIPELINE_MS = 30 * 60 * 1000;
 /** The commits kept in `published`. */
 const MAX_PUBLISHED = 12;
 
-const SLUG = /^[A-Za-z0-9._-]{1,128}$/;
+/**
+ * A checkout name (`checkouts.ts` keeps them to 200 characters, 218 with
+ * the collision suffix): a file name with `.pending.writing`, and a fix
+ * run's event ID within the 256 characters of an admission.
+ */
+const SLUG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,223}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-const FIX_EVENT = /^ci-fix:([A-Za-z0-9._-]{1,128}):(\d{1,20})$/;
+const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})$/;
+const validSlug = (slug: string) => SLUG.test(slug) && !slug.includes('..');
 
 /** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
 export function fixEventId(slug: string, pipelineId: number): string {
@@ -84,7 +119,7 @@ export function fixEventId(slug: string, pipelineId: number): string {
  */
 export function fixRunSlug(eventId: string): string | null {
   const match = FIX_EVENT.exec(eventId);
-  return match && !match[1]!.startsWith('.') ? match[1]! : null;
+  return match && validSlug(match[1]!) ? match[1]! : null;
 }
 
 export function watchDir(storageDir: string, workspaceId: string): string {
@@ -92,8 +127,13 @@ export function watchDir(storageDir: string, workspaceId: string): string {
 }
 
 function watchFile(storageDir: string, workspaceId: string, slug: string): string {
-  if (!SLUG.test(slug) || slug.startsWith('.')) throw new Error('invalid watch slug');
+  if (!validSlug(slug)) throw new Error('invalid watch slug');
   return path.join(watchDir(storageDir, workspaceId), `${slug}.json`);
+}
+
+function pendingFile(storageDir: string, workspaceId: string, slug: string): string {
+  if (!validSlug(slug)) throw new Error('invalid watch slug');
+  return path.join(watchDir(storageDir, workspaceId), `${slug}.pending`);
 }
 
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -119,6 +159,13 @@ function asThread(value: unknown): WatchThread | null {
     userId: t.userId as string,
     authorBotId: t.authorBotId as string | null,
   };
+}
+
+function asEnded(value: unknown): WatchEnded | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'object') return undefined;
+  const e = value as Record<string, unknown>;
+  return nonEmpty(e.key) && nonEmpty(e.text) ? { key: e.key, text: e.text } : undefined;
 }
 
 function asFix(value: unknown): WatchFix | null | undefined {
@@ -151,6 +198,7 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   const assignment = value.assignment as Record<string, unknown> | null | undefined;
   const thread = asThread(value.thread);
   const fix = asFix(value.fix);
+  const ended = asEnded(value.ended);
   if (
     value.version !== 1 ||
     value.slug !== slug ||
@@ -171,7 +219,8 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
     !count(value.startedAtMs) ||
     !count(value.attempts) ||
     thread === null ||
-    fix === undefined
+    fix === undefined ||
+    ended === undefined
   )
     return null;
   return {
@@ -195,6 +244,7 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
     attempts: value.attempts as number,
     fix,
     thread,
+    ended,
   };
 }
 
@@ -213,7 +263,7 @@ export function listWatches(
   return names
     .filter((name) => name.endsWith('.json'))
     .map((name) => name.slice(0, -'.json'.length))
-    .filter((slug) => SLUG.test(slug) && !slug.startsWith('.'))
+    .filter(validSlug)
     .sort()
     .map((slug) => {
       let raw: string;
@@ -226,7 +276,85 @@ export function listWatches(
     });
 }
 
-/** The workspaces (IDs) that hold at least one watch file. */
+/** A parsed pending record, or null when the file isn't one. */
+function parsePending(slug: string, raw: string): PendingWatch | null {
+  let value: Record<string, unknown>;
+  try {
+    value = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== 'object') return null;
+  const thread = asThread(value.thread);
+  if (
+    value.version !== 1 ||
+    value.slug !== slug ||
+    !nonEmpty(value.runId) ||
+    !nonEmpty(value.project) ||
+    thread === null ||
+    typeof value.fixRun !== 'boolean' ||
+    !count(value.pushedAtMs)
+  )
+    return null;
+  return {
+    version: 1,
+    slug,
+    runId: value.runId,
+    project: value.project,
+    thread,
+    fixRun: value.fixRun,
+    pushedAtMs: value.pushedAtMs,
+  };
+}
+
+/** The workspace's pending records by slug; `pending` is null for a file that isn't one. */
+export function listPending(
+  storageDir: string,
+  workspaceId: string,
+): Array<{ slug: string; pending: PendingWatch | null }> {
+  let names: string[];
+  try {
+    names = fs.readdirSync(watchDir(storageDir, workspaceId));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
+    .filter((name) => name.endsWith('.pending'))
+    .map((name) => name.slice(0, -'.pending'.length))
+    .filter(validSlug)
+    .sort()
+    .map((slug) => {
+      let raw: string;
+      try {
+        raw = fs.readFileSync(pendingFile(storageDir, workspaceId, slug), 'utf8');
+      } catch {
+        return { slug, pending: null };
+      }
+      return { slug, pending: parsePending(slug, raw) };
+    });
+}
+
+/** Writes a pending record atomically, over an older one of the checkout. */
+export function writePending(storageDir: string, workspaceId: string, pending: PendingWatch): void {
+  atomicWrite(pendingFile(storageDir, workspaceId, pending.slug), JSON.stringify(pending));
+}
+
+/** Removes the checkout's pending record of `runId` (any, without one). */
+export function removePending(
+  storageDir: string,
+  workspaceId: string,
+  slug: string,
+  runId?: string,
+): void {
+  if (runId !== undefined) {
+    const found = listPending(storageDir, workspaceId).find((entry) => entry.slug === slug);
+    if (found?.pending && found.pending.runId !== runId) return;
+  }
+  fs.rmSync(pendingFile(storageDir, workspaceId, slug), { force: true });
+}
+
+/** The workspaces (IDs) that hold at least one watch or pending record. */
 export function watchedWorkspaces(storageDir: string): string[] {
   let ids: string[];
   try {
@@ -239,7 +367,9 @@ export function watchedWorkspaces(storageDir: string): string[] {
     .filter((id) => /^[a-f0-9]{32,64}$/.test(id))
     .filter((id) => {
       try {
-        return fs.readdirSync(watchDir(storageDir, id)).some((name) => name.endsWith('.json'));
+        return fs
+          .readdirSync(watchDir(storageDir, id))
+          .some((name) => name.endsWith('.json') || name.endsWith('.pending'));
       } catch {
         return false;
       }
@@ -247,14 +377,18 @@ export function watchedWorkspaces(storageDir: string): string[] {
     .sort();
 }
 
-/** Writes the watch atomically (temporary file, fsync, rename, directory fsync). */
+/** Writes the watch atomically. */
 export function writeWatch(storageDir: string, workspaceId: string, watch: CiWatch): void {
-  const file = watchFile(storageDir, workspaceId, watch.slug);
+  atomicWrite(watchFile(storageDir, workspaceId, watch.slug), JSON.stringify(watch));
+}
+
+/** Temporary file, fsync, rename, directory fsync. */
+function atomicWrite(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.writing`;
   const fd = fs.openSync(tmp, 'w', 0o600);
   try {
-    fs.writeFileSync(fd, JSON.stringify(watch));
+    fs.writeFileSync(fd, content);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -274,7 +408,13 @@ export function removeWatch(storageDir: string, workspaceId: string, slug: strin
 
 /** What changes with every publication and every fix: the record's generation. */
 function generation(watch: CiWatch): string {
-  return [watch.sha, watch.publishedAtMs, watch.attempts, watch.fix?.eventId ?? ''].join('|');
+  return [
+    watch.sha,
+    watch.publishedAtMs,
+    watch.attempts,
+    watch.fix?.eventId ?? '',
+    watch.ended?.key ?? '',
+  ].join('|');
 }
 
 /** Whether two records are the same generation of a watch. */
@@ -363,5 +503,6 @@ export function watchPublication(
     fix: continued ? previous.fix : null,
     // A fix run is admitted for the requester who asked for the change.
     thread: continued ? previous.thread : publication.thread,
+    ended: null,
   };
 }
