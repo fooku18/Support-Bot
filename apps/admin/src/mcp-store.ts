@@ -260,7 +260,21 @@ export class McpServerStore {
     ).map((r) => String(r.server_id));
   }
 
-  async assign(actor: string, teamId: string, channelId: string, ids: unknown) {
+  async assignmentView(teamId: string, channelId: string) {
+    const serverIds = await this.assignments(teamId, channelId);
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([teamId, channelId, serverIds]))
+      .digest('hex');
+    return { serverIds, fingerprint };
+  }
+
+  async assign(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    ids: unknown,
+    fingerprint: unknown,
+  ) {
     return (
       await this.db.mutate(actor, 'mcp.assign', `${teamId}/${channelId}`, {}, async () => {
         if (
@@ -271,7 +285,13 @@ export class McpServerStore {
           throw new StoreError('invalid server selection');
         if (ids.length > MCP_CHANNEL_LIMIT)
           throw new StoreError('channel exceeds 16 MCP servers', 409);
-        const previous = await this.assignments(teamId, channelId);
+        const current = await this.assignmentView(teamId, channelId);
+        if (fingerprint !== current.fingerprint)
+          throw new StoreError(
+            'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
+            409,
+          );
+        const previous = current.serverIds;
         await this.db.run(
           'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
           teamId,

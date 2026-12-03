@@ -74,7 +74,7 @@ The reference mock is `plans/remote-mcp-servers-mock-a.html`, committed next to 
 
 ### Changes and lifecycle
 
-- Every server configuration PATCH and DELETE carries the `expectedConfigRevision` from the last GET. A successful PATCH increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. Channel assignment saves keep the existing Tools page semantics.
+- Every server configuration PATCH and DELETE carries the `expectedConfigRevision` from the last GET. A successful PATCH increments `configRevision`, including a save of unchanged values. A stale or missing revision returns 409. Credential and permission writes also carry `expectedEndpointRevision`. The channel Tools page saves its selections together. Under the M5 owner decision, MCP assignment writes require the assignment fingerprint from the last read. A missing or stale fingerprint returns a conflict.
 - **Endpoint change:** requires re-entering the token, resets the tool selection to Custom with nothing selected, and resets the status.
 - **Tools changed:** a ticked tool's schema changed, a ticked tool disappeared, or new tools appeared.
   - Show it on the server page and in the Overview attention list. No notifications in phase 1.
@@ -482,3 +482,9 @@ Base `038cee3`. Native migration `0004-mcp-run-pins` gives existing requests an 
 - **L2 passed once.** The stub issued one `mcp_call` for `get_org_chart` with `max_depth: 1`. Its Slack answer carried the validated marker for depth 1 and two nodes. Dedicated instance evidence: `artifacts/native-live/4cd124ff-750b-41a7-8ef7-b3c9967488fc/report.json`.
 - **L3 passed once.** In response to the natural-language question, the gateway model chose `mcp_call` itself and invoked `get_org_chart` once with `max_depth: 2`. The returned tree had depth 2 and 14 nodes. An in-memory comparison matched identifiers from 10 nodes in the delivered Slack answer.
 - After switch-off, the internal server list was empty. Admin showed the original Custom selection with no tools selected, zero MCP assignments and the original built-in tool assignments. The legacy document was republished at version 139. Its version-independent content hash matched version 136, and its assignments omitted `mcpServers`. The instance was idle in gateway mode with zero uncertain deliveries.
+
+### M5 channel MCP assignment concurrency
+
+- Owner-approved addition. GET on the channel MCP assignment resource returns `serverIds` and a fingerprint of the workspace, channel and sorted assignment IDs. PUT requires that fingerprint. A missing or stale fingerprint returns HTTP 409 and asks the admin to reload the Tools page.
+- The combined Tools form checks CSRF and saves built-in and MCP selections in one transaction. A stale MCP selection rolls back the form. A built-in-only form retains its existing semantics. The tests exercise fresh and stale saves, a missing fingerprint, unchecked and multiple checked boxes, and a request without CSRF.
+- T0 passed. T1 passed 2,656 tests with two conditional PostgreSQL skips. All 230 T2 tests passed. T3 passed [90 application checks](../artifacts/native/application/1211f6ad/summary.json) and [both PostgreSQL settings checks](../artifacts/native/settings/cf07fc7b/summary.json).

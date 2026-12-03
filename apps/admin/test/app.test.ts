@@ -1231,6 +1231,64 @@ describe('admin app', () => {
       ).toBe(400);
     });
 
+    it('checks the MCP assignment fingerprint and CSRF before changing either tool selection', async () => {
+      const { gitlab } = await setup();
+      const ids: string[] = [];
+      for (const slug of ['first', 'second']) {
+        const s = await store.mcp.create('fixture', 'T0TEAM1', {
+          slug,
+          label: 'Example',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'synthetic-token-for-test',
+        });
+        ids.push(s.id);
+      }
+      const path = '/installations/T0TEAM1/channels/C0GENERAL/mcp-servers';
+      const view = async () =>
+        (await (await api(path)).json()) as { serverIds: string[]; fingerprint: string };
+      const first = await view();
+      expect((await api(path, 'PUT', { serverIds: ids })).status).toBe(409);
+      expect(await view()).toEqual(first);
+      expect(
+        (await api(path, 'PUT', { serverIds: ids, fingerprint: first.fingerprint })).status,
+      ).toBe(200);
+      const both = await view();
+      expect(both.serverIds).toEqual([...ids].sort());
+      expect(
+        (await api(path, 'PUT', { serverIds: [], fingerprint: first.fingerprint })).status,
+      ).toBe(409);
+      expect(await view()).toEqual(both);
+
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+      const page = async () => (await call(ui, { headers: { cookie } })).text();
+      expect(await page()).not.toContain('name="mcpFingerprint"');
+      await store.mcp.switch('fixture', true);
+      const rendered = await page();
+      const csrf = /name="csrf" value="([^"]+)"/.exec(rendered)![1]!;
+      expect(rendered).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
+      expect((await form(ui, { mcpFingerprint: both.fingerprint }, cookie)).status).toBe(403);
+      await form(ui, { csrf, mcpFingerprint: first.fingerprint, kind_gitlab: gitlab.id }, cookie);
+      expect(await page()).toContain('Reload the channel Tools page');
+      expect(await view()).toEqual(both);
+      expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
+      await form(ui, { csrf, mcpFingerprint: both.fingerprint }, cookie);
+      const empty = await view();
+      expect(empty.serverIds).toEqual([]);
+      await form(
+        ui,
+        {
+          csrf,
+          mcpFingerprint: empty.fingerprint,
+          ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
+        },
+        cookie,
+      );
+      expect((await view()).serverIds).toEqual(both.serverIds);
+    });
+
     it('manages instances and channel tools through the UI without ever showing a credential', async () => {
       const { gitlab, atlassian } = await setup();
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));

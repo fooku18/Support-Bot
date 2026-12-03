@@ -1354,30 +1354,57 @@ export function createApp(deps: AppDeps): AdminApp {
               installation,
               (await store.channel(teamId, channelId))!,
               await store.listToolInstances(teamId),
-              await channelToolsView(teamId, channelId),
+              {
+                ...(await channelToolsView(teamId, channelId)),
+                ...((await store.mcp.enabled()) && {
+                  mcp: {
+                    ...(await store.mcp.assignmentView(teamId, channelId)),
+                    servers: await store.mcp.list(teamId),
+                  },
+                }),
+              },
             ),
           );
           return;
         }
         if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const current = new Map(
-              (await store.listChannelTools(teamId, channelId)).map((row) => [
-                row.kind,
-                row.instanceId,
-              ]),
-            );
-            const change: Partial<Record<ToolKind, string | null>> = {};
-            for (const kind of TOOL_KINDS) {
-              const value = req.body[`kind_${kind}`];
-              if (value === undefined) continue;
-              const wanted = value === 'none' || value === '' ? null : String(value);
-              if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
-            }
-            if (Object.keys(change).length === 0) return 'No change.';
-            const document = await store.setChannelTools(actor, teamId, channelId, change);
-            return `Tools saved (config v${document.version}).`;
-          });
+          await toolForm(channelToolsPath, () =>
+            store.transaction(async () => {
+              const current = new Map(
+                (await store.listChannelTools(teamId, channelId)).map((row) => [
+                  row.kind,
+                  row.instanceId,
+                ]),
+              );
+              const change: Partial<Record<ToolKind, string | null>> = {};
+              for (const kind of TOOL_KINDS) {
+                const value = req.body[`kind_${kind}`];
+                if (value === undefined) continue;
+                const wanted = value === 'none' || value === '' ? null : String(value);
+                if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
+              }
+              const mcpKeys = Object.keys(req.body).filter((key) => key.startsWith('mcp_'));
+              if (req.body.mcpFingerprint !== undefined || mcpKeys.length) {
+                if (!(await store.mcp.enabled()))
+                  throw new StoreError(
+                    'Remote MCP servers are switched off. Reload the channel Tools page.',
+                    409,
+                  );
+                const document = await store.mcp.assign(
+                  actor,
+                  teamId,
+                  channelId,
+                  mcpKeys.map((key) => key.slice(4)),
+                  req.body.mcpFingerprint,
+                );
+                if (!Object.keys(change).length)
+                  return `Tools saved (config v${document.version}).`;
+              }
+              if (Object.keys(change).length === 0) return 'No change.';
+              const document = await store.setChannelTools(actor, teamId, channelId, change);
+              return `Tools saved (config v${document.version}).`;
+            }),
+          );
           return;
         }
         if (req.method === 'POST' && parts[4] === 'model' && parts.length === 5) {

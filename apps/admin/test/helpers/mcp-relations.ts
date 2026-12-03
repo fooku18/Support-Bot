@@ -47,7 +47,15 @@ export async function verifyMcpRelations(db: AdminStore) {
   expect((await db.mcp.accessToken(s.id, 2)).accessToken).toBe('replacement-fixture-token');
   await db.mcp.switch('fixture', false);
   await expect(db.mcp.accessToken(s.id, 2)).rejects.toMatchObject({ status: 403 });
-  await expect(db.mcp.assign('fixture', other, 'C1', [s.id])).rejects.toThrow('not found');
+  await expect(
+    db.mcp.assign(
+      'fixture',
+      other,
+      'C1',
+      [s.id],
+      (await db.mcp.assignmentView(other, 'C1')).fingerprint,
+    ),
+  ).rejects.toThrow('not found');
   await expect(
     db.run(
       'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
@@ -56,7 +64,12 @@ export async function verifyMcpRelations(db: AdminStore) {
       s.id,
     ),
   ).rejects.toThrow();
-  await db.mcp.assign('fixture', team, 'C1', [s.id]);
+  const firstView = await db.mcp.assignmentView(team, 'C1');
+  await db.mcp.assign('fixture', team, 'C1', [s.id], firstView.fingerprint);
+  await expect(
+    db.mcp.assign('fixture', team, 'C1', [], firstView.fingerprint),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await db.mcp.assignments(team, 'C1')).toEqual([s.id]);
   await expect(db.mcp.remove('fixture', team, s.id, 2)).rejects.toThrow('C1');
   await expect(db.run('DELETE FROM mcp_servers WHERE id=?', s.id)).rejects.toThrow();
   await db.mcp.switch('fixture', true);
