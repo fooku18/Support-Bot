@@ -268,15 +268,19 @@ only) or **closed** (neither):
   until the pod is Ready, the daemon healthy with the same protocol, and its
   start work settled.
 - **Suspend** deletes the pod and keeps the claim: after
-  `SANDBOX_IDLE_TTL_SECONDS` without a step, or when a user cancels. At
+  `SANDBOX_IDLE_TTL_SECONDS` without a step, when a user cancels, or while
+  a [watched](#the-pipeline-watch) task merge request's pipeline runs. At
   `SANDBOX_MAX_PARKED` it first closes the least recently used parked
-  sandbox; when every parked one is busy it waits up to
+  sandbox that no pipeline watch holds; when every parked one is busy or
+  watched it waits up to
   `SANDBOX_READY_TIMEOUT_SECONDS`, then the sandbox stays hot until the idle
   sweep can suspend it.
 - **Close** deletes the pod, then the claim, and waits until both are gone:
   when the task is complete (with `CODING_PUBLISH=on`, see "Task
   completion" below), after `SANDBOX_PARK_TTL_DAYS`, by the parked limit, or
-  before workspace retention deletes the workspace.
+  before workspace retention deletes the workspace. The park TTL and the
+  parked limit skip a sandbox whose workspace a live pipeline watch holds,
+  checked again under the workspace's lock.
 
 The `static` provider (one fixed daemon for the Compose test instance and
 T3) has no pod or claim, and every thread shares its one sandbox:
@@ -546,7 +550,8 @@ the call's acquire, which may find a replaced claim; no claim loss removes it.
 tool runtime) adds the tool `publish` to every sandbox run, whatever the
 plan's state, and a publication section to the instructions, which pins its
 own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
-exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 is still refused.
+exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-1`).
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In
@@ -620,9 +625,10 @@ The GitLab credential stays in the agent's Git process environment and the
 tool runtime; it never reaches the sandbox, a tool result or a log line.
 
 **Task completion.** A sandbox is closed (pod, then claim) once **all** of
-its workspace's task merge requests are merged or closed and no run of the
-thread is active. The sandbox lifecycle's pass (every minute) runs this
-sweep after its own, and only while the lifecycle is ready:
+its workspace's task merge requests are merged or closed, no run of the
+thread is active and no [pipeline watch](#the-pipeline-watch) is left. The
+sandbox lifecycle's pass (every minute) runs this sweep after its own (and
+after the pipeline watch's pass), and only while the lifecycle is ready:
 
 - It checks the workspaces whose sandbox is hot or suspended and that have
   a publication intent (`publication/<slug>.json`, one task merge request
@@ -641,12 +647,142 @@ sweep after its own, and only while the lifecycle is ready:
 - A workspace is read at most once every 10 minutes and at most 3
   workspaces per pass. A done verdict is kept until then (or until a
   publication changes), so a busy workspace is closed by a later pass
-  without another read.
+  without another read. When a pipeline watch ends, its workspace's verdict
+  is dropped, so the same pass reads it first.
 - The close only try-locks the workspace and checks again under the lock
   that no run is registered and that the publication intents are the ones
   it read (a run that published again, or published another project, while
   GitLab was read keeps the sandbox); it logs `sandbox close workspace=<16
 characters> reason=task-complete`. The sweep never acquires a sandbox.
+
+### The pipeline watch
+
+`CI_FIX_MAX_ATTEMPTS` (1–10, default 0: off; needs `CODING_PUBLISH=on`)
+watches each task merge request's pipeline after the agent publishes to it
+and lets the agent fix a failed one. The publish tool's result then says so,
+and the answer tells the thread.
+
+**The record.** Before its push, inside the publication gate, a
+publication writes a pending record
+`workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
+time); if it can't, the publication is refused before anything reaches
+GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
+(one per checkout, fsynced); a publication that failed for sure removes
+it. An uncertain outcome (also a confirmation whose database answer was
+lost) keeps it. A pending record left behind becomes the watch on the next
+pass only if its receipt was confirmed for the commit the publication
+journal completed; otherwise it goes. A pending record still there (also
+one of the same run) is never overwritten: a publication of the same
+checkout is refused until an idle pass has resolved it. So is one whose
+watch saved its end but hasn't reported it yet. A record or journal that can't be read (an I/O
+error) is kept for the next pass; only a record whose content is damaged
+goes. The watch holds the task
+merge request, the published commit and the earlier ones of this watch, the
+GitLab assignment of the publication, the thread with the requester of the
+run that published, and the fix runs so far. A person's publication (any
+run but a fix run) starts the watch again with no fix runs used. The file
+survives a restart. While a watch or pending record younger than 24 hours
+exists, workspace retention keeps the workspace without closing its
+sandbox, the task-completion sweep keeps the sandbox, and the park TTL and
+parked limit don't close it. An older one has expired (also one left after
+`CI_FIX_MAX_ATTEMPTS` went back to 0, when no pass removes it) and keeps
+nothing. A pass changes
+or removes the record only while no run of the workspace is active and the
+file still holds the generation the pass read, so a publication during the
+pass's reads stays.
+
+**The pass.** Every minute, before the task-completion sweep, the agent
+reads each watched task merge request through the publication's GitLab
+assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
+`get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6 and later).
+A workspace with an active run is skipped, also when a run starts during
+the pass's reads. A read that fails, also while
+the channel no longer has the recorded GitLab assignment, keeps the watch
+for the next pass (logged `ci watch kept … reason=…`) until it expires.
+So does a record that can't be read or written. Each checkout is handled
+on its own, with its records read right before they are acted on: one
+checkout's failure leaves the other checkouts, the other workspaces and
+the task-completion sweep running, and a checkout whose pending record
+can't be resolved isn't judged. In order:
+
+1. 24 hours after the last publication the watch ends.
+2. A merged or closed merge request ends it. A head commit the agent didn't
+   publish (a person pushed) ends it; one the agent published waits for
+   GitLab to catch up.
+3. The pipeline is the merge request's pipeline for the published commit,
+   or a merged-results or merge-train pipeline created since the
+   publication began (before its push). None after 30 minutes ends the
+   watch. A running or pending pipeline waits, and the sandbox is suspended
+   meanwhile.
+4. `success` ends the watch. `canceled`, `skipped` and `manual` end it.
+5. `failed`: once the watch's fix runs reach `CI_FIX_MAX_ATTEMPTS`, it
+   ends. A failure outside jobs (a downstream pipeline or a configuration
+   error), more than 10 failed jobs, or a failed job whose reason is not
+   `script_failure` or that deploys or releases (by name or stage) ends it:
+   a code change in the sandbox can't fix them. Jobs allowed to fail don't
+   count. The jobs are read in pages of 50; a pipeline with more than 500
+   ends the watch, and a page with rows left out keeps it for the next
+   pass. A job log longer than the CLI runtime keeps gives its last part.
+6. Otherwise a fix run starts: the record is written first, then the
+   failed jobs' logs are read (at most 3 jobs, the last 6000 characters of
+   each, redacted like every GitLab answer).
+
+**The fix run.** An agent-started run in the thread, admitted like a
+follow-up of the requester of the publishing run and checked against their
+current authority. Its event ID is `ci-fix:<slug>:<pipeline>`, so a
+pipeline gets one fix run, also across a restart. Its prompt names the
+merge request, the pipeline and the jobs, and gives the logs fenced as
+untrusted data. The run fixes the cause, verifies again (every check of the
+checkout, at the new tree) and publishes to the same merge request, which
+starts the next round. `publish` in a fix run takes only the watched
+checkout. A run is a fix run by its event ID, so it stays one after it
+waited on a question or the agent restarted. A busy thread (an active run,
+a question waiting, also one whose notice isn't posted yet, an answer not
+yet presented, a full agent) is tried again on the next pass, after the
+pipelines are judged again (a pipeline that passed meanwhile ends the
+watch, and a new one gives the attempt back); any other refusal ends the
+watch. Under the thread's task lock, the admission checks that the watch
+is still the one the pass read and that the channel still has the GitLab
+assignment the watch read the logs through. The run checks that
+assignment again before anything runs and with every authority check,
+also the one before each model request, in the settings that authority
+check read; without it the run stops (`ci_fix_assignment_revoked`), so
+job logs never reach a run of a channel that lost them. While the fix run
+waits on a question (also before its notice is posted), the watch waits
+too; a question that was cancelled or withdrawn with the failure notice
+(changed settings) no longer counts. A fix run that ended without
+publishing ends the watch. When the watch ends while its fix run still
+holds a question (for example at its expiry), the question is withdrawn:
+it could not be answered without the watch. The report says so, and the
+next message in the thread starts a new request. Only that watch's fix run
+is affected; another checkout's fix run in the thread keeps its question.
+A watch whose end is saved no longer serves its fix run, and a fix run's
+question that its watch or assignment can no longer serve, or that was
+withdrawn, is never posted; the failure notice goes instead. Posting a fix
+run's question and withdrawing it take the same lock of the run, so the
+question goes out before the report that withdraws it, or not at all. Its answer goes to the thread
+as any run's; a Slack follow-up meanwhile is busy, as with any active
+run.
+
+**The end.** The thread gets one report (for example `CI passed: pipeline
+… of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
+once per watch (its start and commit) and reason as an action of the
+thread's current request (never twice in a thread; a later watch of the
+same commit reports its own end); the end is saved in the record before the
+report, so a restart sends that report, not a new one. A failure before
+the report was admitted (a database error) keeps the saved end for the
+next pass, for up to 48 hours after the last publication, also when a
+follow-up took the thread meanwhile; a refusal of the recipient's
+authority drops it. Then the record goes, and the
+task-completion check runs for the workspace.
+
+**The sandbox meanwhile.** When a run of a watched workspace ends, and on
+every pass while its pipeline runs, the sandbox is suspended unless a run
+holds it (logged `sandbox suspended workspace=<16 characters>
+reason=pipeline-wait`). It is not held hot for the pipeline. The fix run
+resumes it like any step. The static sandbox (Compose) is shared: it is
+suspended only while no other workspace has used it since its last
+suspend, and an acquisition waits for a suspend in progress.
 
 ## `admin-cli sandbox-check`
 

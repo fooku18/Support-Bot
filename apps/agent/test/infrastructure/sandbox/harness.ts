@@ -59,6 +59,8 @@ export interface Harness {
   daemon: FakeDaemon;
   store: SandboxRecordStore;
   logs: string[];
+  /** Workspaces a pipeline watch holds (phase C); the provider asks this set. */
+  watched: Set<string>;
   provider(overrides?: Partial<SandboxLimits>, owner?: string): KubernetesPodsProvider;
   record(n: number): SandboxRecord | null;
   write(record: SandboxRecord): void;
@@ -89,12 +91,14 @@ export async function harness(): Promise<Harness> {
     error: (m: string) => logs.push(`error ${m}`),
   };
   const clients: KubeClient[] = [];
+  const watched = new Set<string>();
   return {
     clock,
     kube,
     daemon,
     store,
     logs,
+    watched,
     provider(overrides = {}, owner = OWNER) {
       const client = new KubeClient({ baseUrl: kube.url, token: () => SA_TOKEN }, NAMESPACE);
       clients.push(client);
@@ -111,6 +115,7 @@ export async function harness(): Promise<Harness> {
         daemonEndpoint: (pod) => daemon.url(pod.uid),
         pollMs: 1000,
         forceWaitMs: 10_000,
+        watched: (workspaceId) => watched.has(workspaceId),
       });
     },
     record: (n) => store.read(ws(n)),

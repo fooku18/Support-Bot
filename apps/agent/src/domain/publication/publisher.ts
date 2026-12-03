@@ -788,9 +788,18 @@ export function readIntent(
   storageDir: string,
   workspaceId: string,
   slug: string,
+  options: { strict?: boolean } = {},
 ): PublicationIntent | null {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(intentFileFor(storageDir, workspaceId, slug), 'utf8');
+    raw = fs.readFileSync(intentFileFor(storageDir, workspaceId, slug), 'utf8');
+  } catch (error) {
+    // `strict` (the pipeline watch, C-R4-02): only absence is null; an I/O
+    // error throws, so it never passes for a journal without the publication.
+    if (options.strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return null;
+  }
+  try {
     const parsed = JSON.parse(raw) as Partial<PublicationIntent>;
     if (
       parsed.version !== 1 ||

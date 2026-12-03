@@ -246,10 +246,15 @@ export function createNativeAgentStorage(pool: Pool) {
       await guard().catch((error: unknown) => {
         throw Object.assign(error as object, { uncertain: true });
       });
-      const confirmed = await pool.query(
-        "UPDATE native_agents.publications SET outcome='confirmed',evidence=$3 WHERE run_id=$1 AND project=$2 AND outcome='uncertain' AND EXISTS(SELECT 1 FROM native_agents.tasks WHERE task_key=$4 AND owner=$5) AND NOT EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel') RETURNING run_id",
-        [r.run_id, project, JSON.stringify(evidence), r.task_key, r.owner],
-      );
+      const confirmed = await pool
+        .query(
+          "UPDATE native_agents.publications SET outcome='confirmed',evidence=$3 WHERE run_id=$1 AND project=$2 AND outcome='uncertain' AND EXISTS(SELECT 1 FROM native_agents.tasks WHERE task_key=$4 AND owner=$5) AND NOT EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel') RETURNING run_id",
+          [r.run_id, project, JSON.stringify(evidence), r.task_key, r.owner],
+        )
+        // The database may have committed it before the answer was lost.
+        .catch((error: unknown) => {
+          throw Object.assign(error as object, { uncertain: true });
+        });
       if (!confirmed.rowCount)
         throw Object.assign(
           new PublicationRefusal(

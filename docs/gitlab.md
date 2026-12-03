@@ -47,7 +47,12 @@ step calls them. They are never model tools and never appear in the read
 catalog above, so no answer, Code Mode script or exploration can reach them.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
 B3 supports, a chosen floor) and of 19.7, which adds the version check of an
-update (below).
+update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
+(`CI_FIX_MAX_ATTEMPTS`) uses only reads of the catalog above
+(`get_merge_request`, `get_merge_request_pipelines`, `get_pipeline_jobs`,
+`get_job` and `get_job_trace`), through the GitLab assignment the
+publication recorded and never as a model tool; its fix runs publish
+through the same update. It also needs GitLab 19.6 or later.
 
 | Write                  | Request                                             | Accepts                                                                                                                                                                                     |
 | ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

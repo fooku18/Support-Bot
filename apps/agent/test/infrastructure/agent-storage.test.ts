@@ -21,7 +21,7 @@ it('keeps a held task lock connection error from crashing the process', async ()
  * answering exactly the statements `publicationGate` and
  * `publicationReceipts` send.
  */
-function publicationsPool(options: { cancelled?: boolean } = {}) {
+function publicationsPool(options: { cancelled?: boolean; confirmAnswerLost?: boolean } = {}) {
   const rows = new Map<
     string,
     { task_key: string; run_id: string; project: string; outcome: string; evidence: unknown }
@@ -56,6 +56,9 @@ function publicationsPool(options: { cancelled?: boolean } = {}) {
         return { rowCount: 0, rows: [] };
       row.outcome = sql.includes("outcome='confirmed'") ? 'confirmed' : 'failed';
       row.evidence = JSON.parse(String(params[2]));
+      // Committed, but the connection broke before its answer arrived.
+      if (row.outcome === 'confirmed' && options.confirmAnswerLost)
+        throw new Error('Connection terminated unexpectedly');
       return { rowCount: 1, rows: [{ run_id: row.run_id }] };
     }
     if (sql.startsWith('SELECT run_id,project,outcome,evidence FROM native_agents.publications')) {
@@ -172,4 +175,22 @@ it('publication receipts: GitLab took it but the run was cancelled meanwhile: un
   expect(failure).toMatchObject({ uncertain: true });
   expect(String((failure as Error).message)).toMatch(/publication_confirmation_uncertain/);
   expect(rows.get('run-1\0group/project')?.outcome).toBe('uncertain');
+});
+
+it('publication receipts: a confirmation whose answer is lost is uncertain, never a sure failure (C-R3-01)', async () => {
+  const { rows, pool } = publicationsPool({ confirmAnswerLost: true });
+  const storage = createNativeAgentStorage(pool);
+  const failure = await storage
+    .publicationGate(identity('run-1'), async () => {})('group/project', async (beforeRemote) => {
+      await beforeRemote();
+      return record('group/project');
+    })
+    .catch((error: unknown) => error);
+  // The caller keeps its pending watch: the poller's recovery finds the receipt confirmed.
+  expect(failure).toMatchObject({ uncertain: true });
+  expect(String((failure as Error).message)).toMatch(/Connection terminated/);
+  expect(rows.get('run-1\0group/project')).toMatchObject({
+    outcome: 'confirmed',
+    evidence: record('group/project'),
+  });
 });

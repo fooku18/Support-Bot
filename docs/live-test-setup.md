@@ -46,7 +46,9 @@ store on the `native-coding` volume; `--coding-mode sandbox` also starts
 [the coding sandbox](#the-coding-sandbox) and gives the agent
 `CODING_MODE=sandbox`. `--coding-mode publish` is sandbox mode with
 `CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
-its GitLab writes, for `coding-publish.json`). Without the flag every `up`
+its GitLab writes, for `coding-publish.json`). `--coding-mode babysit` is
+publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the agent (the pipeline watch
+with one fix run, for `coding-babysit.json`). Without the flag every `up`
 starts it with coding `off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
 record. Only the coding scenarios need it, and the driver's `--switch-mode`
 switches it for each of them and back.
@@ -539,8 +541,9 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json` and `coding-publish.json` (T5) and only on
-a test instance. `test:stack:up --coding-mode sandbox` (or `publish`) adds
+Opt-in, for `coding-sandbox.json`, `coding-publish.json` and
+`coding-babysit.json` (T5) and only on a test instance.
+`test:stack:up --coding-mode sandbox` (or `publish` or `babysit`) adds
 `deploy/compose.sandbox.yaml`:
 
 - **`sandbox`**: `support-agent/sandbox:$NATIVE_IMAGE_TAG` under runc with
@@ -587,8 +590,9 @@ and records the counts as `sandboxReset`. A failed reset is BLOCKED
 
 ## Coding publish
 
-`coding-publish.json` (T5) is the one scenario that writes to GitLab, under
-the [GitLab write exception](live-test-rules.md#what-tests-may-do). In one
+`coding-publish.json` and `coding-babysit.json` (T5) are the scenarios that
+write to GitLab, under the [GitLab write
+exception](live-test-rules.md#what-tests-may-do). In one
 thread the agent clones the live-test project, proposes a plan, and after a
 plain `Confirm plan` reply writes `SUPPORT_AGENT_PUBLISH.md`, verifies it,
 screenshots a small page it serves in the sandbox and publishes the change
@@ -632,6 +636,33 @@ What stays on GitLab as evidence: each run's task branch
 screenshot), and the uploaded screenshot. Every run starts a new thread, so
 it adds a new branch and merge request. Tests never merge, close or delete
 them; keep them with the run's report.
+
+## Coding babysit
+
+`coding-babysit.json` (T5) tests [the pipeline
+watch](sandbox.md#the-pipeline-watch) on the same project, with the same
+prerequisites as `coding-publish.json` and the fixture's `lint` job. In one
+thread the agent clones the project, proposes a plan, and after a plain
+`Confirm plan` reply publishes `SUPPORT_AGENT_BABYSIT.md` with a trailing
+blank to a new task merge request. Its merge request pipeline fails in
+`lint`; the agent's fix run, started from the job's log, removes the blank,
+verifies and publishes a second commit to the same merge request; that
+pipeline passes, and the watch reports `CI passed: … after 1 fix run` once
+in the thread.
+
+- **The mode.** `test:stack:up --coding-mode babysit` (or `--switch-mode`)
+  starts publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the agent.
+- **A runner.** The project's merge request pipelines need a runner that
+  takes the `lint` job (the image `alpine:3.20`). The scenario waits up to
+  40 minutes for the watch's report (`ci_watch_report_timeout`).
+
+The driver posts nothing after the confirmation. It waits for the watch's
+report and checks the fix run the agent started for the publishing request
+(delivered, with one confirmed receipt of its own) and what GitLab holds
+after it: the same merge request at a new commit with the fixed file, read
+back as for `coding-publish.json`. The fix run's model requests count toward
+the scenario's budget. Besides `coding-publish.json`'s evidence, each run
+leaves a failed and a passed merge request pipeline on GitLab.
 
 ## Troubleshooting
 
@@ -689,3 +720,6 @@ them; keep them with the run's report.
 | `publication_not_confirmed` / `publication_receipt_identity_mismatch`            | The step's run has no single `confirmed` receipt of its own for the fixture's project, or an uncertain one of the task: check the run's reply and the task MR on GitLab; never rerun an uncertain publication before an operator settles it |
 | `published_*` / `publication_followup_*`                                         | GitLab does not hold what the receipt says (MR, description, uploads, file content), or the follow-up is not a new commit on the same MR                                                                                                    |
 | `step_produced_unexpected_publication`                                           | A step without a `publication` fixture published something                                                                                                                                                                                  |
+| `ci_watch_report_timeout`                                                        | No pipeline watch report reached the thread in time: check the task MR's pipelines (a runner for `lint`?) and the agent's `ci watch` log lines                                                                                              |
+| `ci_watch_report_mismatch` / `ci_watch_reported_twice`                           | The watch ended for another reason than the fixture expects (its report says which), or reported twice                                                                                                                                      |
+| `ci_fix_run_*` / `ci_fix_runs_exceeded`                                          | The watch's fix runs differ from the fixture: another number, a run that failed or published nothing, or one admitted for another message                                                                                                   |

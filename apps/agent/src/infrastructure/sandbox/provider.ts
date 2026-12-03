@@ -89,6 +89,15 @@ export interface SandboxProvider {
     busy: () => boolean,
   ): Promise<boolean>;
   /**
+   * Phase C: suspends a hot sandbox while its merge request's pipeline runs
+   * (section 8b, "a phase C pipeline wait"). A sweeper's suspend: try-lock,
+   * `busy` checked again under the lock, and the parked limit's room made
+   * as the idle sweep makes it. True when the sandbox is suspended (or
+   * wasn't hot); false when busy or deferred, which leaves it to the idle
+   * sweep.
+   */
+  suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean>;
+  /**
    * The workspaces whose sandbox is hot or suspended (the provider's
    * records), for the sweeps outside the provider. Throws when the records
    * can't be listed.

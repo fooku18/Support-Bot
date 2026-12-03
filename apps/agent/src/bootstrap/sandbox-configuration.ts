@@ -21,7 +21,9 @@ import {
   KubeClient,
   type KubeConnection,
 } from '../infrastructure/sandbox/kube-client.js';
+import { hasLiveWatch } from '../domain/publication/ci-watch.js';
 import { KubernetesPodsProvider } from '../infrastructure/sandbox/kubernetes-pods.js';
+import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { SandboxRecordStore } from '../infrastructure/sandbox/records.js';
 import { StaticSandboxProvider } from '../infrastructure/sandbox/static-provider.js';
 import {
@@ -195,5 +197,17 @@ export function createSandboxProvider(
     records: new SandboxRecordStore(deps.storageDir),
     log: deps.log,
     agentRevision: deps.agentRevision ?? null,
+    // Phase C: the park TTL and the parked limit keep a watched sandbox.
+    watched: pipelineWatched(deps.storageDir),
   });
 }
+
+/**
+ * Phase C: whether a live pipeline watch (or a publication's pending watch)
+ * holds the workspace; the Kubernetes provider's park TTL and parked limit
+ * never close its sandbox.
+ */
+export const pipelineWatched =
+  (storageDir: string) =>
+  (workspaceId: string): boolean =>
+    hasLiveWatch(workspacePaths(storageDir, workspaceId).root, Date.now());

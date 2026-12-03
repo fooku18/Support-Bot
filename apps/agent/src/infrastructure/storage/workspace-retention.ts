@@ -8,6 +8,7 @@
  * (`publication/*.json`) or a pipeline watch (`watch/*.json`). Those records
  * come with later coding steps; explore writes none of them, but retention
  * must never delete one. The markers are files, so they hold across restarts.
+ * A watched workspace's sandbox isn't closed either: the next fix run needs it.
  * In sandbox mode retention closes a workspace's sandbox through the provider
  * first (handover section 7, A4 row): the workspace is deleted only after the
  * pod and the claim are gone; without a provider it is kept.
@@ -18,6 +19,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { liveWatch } from '../../domain/publication/ci-watch.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from './workspace-paths.js';
 
@@ -56,9 +58,13 @@ function jsonFiles(dir: string): string[] | null {
 }
 
 /** Why a workspace must stay, or null. Synchronous: it runs right before removal. */
-function keepReason(dir: string): string | null {
+function keepReason(dir: string, now: number): string | null {
   // Only a record known to be absent lets a workspace go: any other read
   // error keeps it (an I/O error must never pass for an empty directory).
+  // A pipeline watch or a publication's pending watch first: its sandbox is
+  // not closed either (phase C). One older than 24 hours has expired.
+  const watch = liveWatch(dir, now);
+  if (watch !== 'none') return watch === 'live' ? 'watch' : 'unreadable';
   const sandbox = path.join(dir, 'sandbox.json');
   try {
     const record = JSON.parse(fs.readFileSync(sandbox, 'utf8')) as {
@@ -84,9 +90,6 @@ function keepReason(dir: string): string | null {
       return 'publication';
     }
   }
-  const watches = jsonFiles(path.join(dir, 'watch'));
-  if (watches === null) return 'unreadable';
-  if (watches.length > 0) return 'watch';
   return null;
 }
 
@@ -134,11 +137,11 @@ export async function sweepWorkspaces(options: {
     if (idleDays < options.ttlDays) continue;
     // The final checks and the rename run without an await in between.
     if (options.active(id)) continue;
-    let reason = keepReason(dir);
+    let reason = keepReason(dir, now);
     if (reason === 'sandbox' && options.closeSandbox) {
       const closed = await options.closeSandbox(id).catch(() => false);
       // A run may have started during the close: check everything again.
-      if (closed) reason = options.active(id) ? 'active' : keepReason(dir);
+      if (closed) reason = options.active(id) ? 'active' : keepReason(dir, now);
     }
     if (reason === 'active') continue;
     if (reason !== null) {

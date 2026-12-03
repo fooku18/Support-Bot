@@ -22,7 +22,9 @@ import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retentio
 import type { EffectiveGitlab } from '../../integrations/tools/tool-profile.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
-import { TaskCompletionSweep } from './task-completion.js';
+import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
+import { CiWatchPoller } from './ci-watch.js';
+import { readWatch } from '../../domain/publication/ci-watch.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -63,6 +65,25 @@ export interface CodingBinding {
     provider: SandboxProvider,
     active: (workspaceId: string) => boolean,
   ): Promise<void>;
+  /**
+   * `CI_FIX_MAX_ATTEMPTS` above 0 (phase C): the pipeline watch. The agent
+   * service runs its pass before the task-completion sweep and gives it the
+   * admission, the report and the suspend; `recheck` is the
+   * task-completion check at a watch's end.
+   */
+  watch?: {
+    poller: CiWatchPoller;
+    maxAttempts: number;
+    recheck(workspaceId: string): void;
+    /**
+     * Whether the channel still holds the GitLab assignment the checkout's
+     * watch read its job logs through: a fix run's prompt carries them, so
+     * its admission and every authority check of its run require it
+     * (C-R9-01). `cfg` is the configuration an authority check just read:
+     * the assignment is judged in that same configuration (C-R10-01).
+     */
+    assigned(workspaceId: string, slug: string, cfg?: CoordinatorConfig): Promise<boolean>;
+  };
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
     identity: IntakeRequest;
@@ -130,7 +151,13 @@ async function gitlabCall(
         ? response.refused.slice(0, 300)
         : 'GitLab operation refused',
     );
-  if (response.truncated) throw new Error('GitLab evidence incomplete');
+  // A job trace keeps its first or last part by design; its retention
+  // report says how much (the normalized trace carries it, as for the model).
+  const retainedTrace =
+    operation.kind === 'get_job_trace' &&
+    response.status === 'completed' &&
+    response.textMeta !== undefined;
+  if (response.truncated && !retainedTrace) throw new Error('GitLab evidence incomplete');
   return normalizeGitlabOutput({
     operation: operation.kind,
     project: operationScopeLabel(operation),
@@ -169,6 +196,8 @@ export function nativeCoding(options: {
   sandbox?: SandboxRuntime;
   /** `CODING_PUBLISH=on`; only with `sandbox`. */
   publish?: boolean;
+  /** `CI_FIX_MAX_ATTEMPTS`; above 0 only with `publish`. */
+  ciFixMaxAttempts?: number;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -179,37 +208,67 @@ export function nativeCoding(options: {
   // publication recorded, while the channel still has it. The read goes
   // through the CLI runtime, which holds the credential: the agent fetches
   // no secret for it (its copy only serves Git and redaction in a run).
+  /** A trusted read through the GitLab assignment a publication recorded (read only). */
+  const assignedGitlab: AssignedGitlab = async (assignment, host, operation) => {
+    if (isGitlabWriteOperation(operation.kind)) throw new Error('the sweeps only read');
+    const pinned = channelGitlab(
+      await options.configuration(),
+      assignment.teamId,
+      assignment.channelId,
+    );
+    if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
+    if (pinned.instanceId !== assignment.instanceId || pinned.host.trim().toLowerCase() !== host)
+      throw new Error("the channel's GitLab assignment changed since the publication");
+    const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
+    await check();
+    // The CLI runtime redacts every credential it holds from what it answers.
+    return gitlabCall(options, pinned, assignment.teamId, operation, {
+      check,
+      redact: (text) => text,
+    });
+  };
   const tasks = publish
     ? new TaskCompletionSweep({
         storageDir: options.storageDir,
         log: createStageLogger('task-completion'),
-        async gitlab(assignment, host, operation) {
-          if (isGitlabWriteOperation(operation.kind))
-            throw new Error('the task-completion sweep only reads');
-          const pinned = channelGitlab(
-            await options.configuration(),
-            assignment.teamId,
-            assignment.channelId,
-          );
-          if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
-          if (
-            pinned.instanceId !== assignment.instanceId ||
-            pinned.host.trim().toLowerCase() !== host
-          )
-            throw new Error("the channel's GitLab assignment changed since the publication");
-          const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
-          await check();
-          return gitlabCall(options, pinned, assignment.teamId, operation, {
-            check,
-            redact: (text) => text,
-          });
-        },
+        gitlab: assignedGitlab,
       })
     : null;
+  const ciFix = publish ? (options.ciFixMaxAttempts ?? 0) : 0;
+  const watch =
+    tasks && ciFix > 0
+      ? {
+          poller: new CiWatchPoller({
+            storageDir: options.storageDir,
+            maxAttempts: ciFix,
+            gitlab: assignedGitlab,
+            log: createStageLogger('ci-watch'),
+          }),
+          maxAttempts: ciFix,
+          recheck: (workspaceId: string) => tasks.recheck(workspaceId),
+          assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
+            const watched = readWatch(options.storageDir, workspaceId, slug);
+            // A watch whose end is saved serves no fix run any more (C-R11-02).
+            if (!watched || watched.ended) return false;
+            const { teamId, channelId, instanceId } = watched.assignment;
+            const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
+            return (
+              pinned !== null &&
+              pinned.instanceId === instanceId &&
+              pinned.host.trim().toLowerCase() === watched.host
+            );
+          },
+        }
+      : undefined;
   return {
     // Publication changes the tool list and the instructions: its own version.
     ...(sandbox
-      ? { mode: 'sandbox' as const, version: publish ? 'sandbox-publish-1' : 'sandbox-1', sandbox }
+      ? {
+          mode: 'sandbox' as const,
+          // The pipeline watch changes what publish answers and starts fix runs.
+          version: watch ? 'sandbox-publish-ci-1' : publish ? 'sandbox-publish-1' : 'sandbox-1',
+          sandbox,
+        }
       : { mode: 'explore' as const, version: 'explore-1' }),
     publish,
     sweep: (active) =>
@@ -222,7 +281,13 @@ export function nativeCoding(options: {
           : {}),
         log: retentionLog,
       }),
-    ...(tasks ? { completeTasks: (provider, active) => tasks.pass(provider, active) } : {}),
+    ...(tasks
+      ? {
+          completeTasks: (provider, active) =>
+            tasks.pass(provider, active, watch ? (id) => watch.poller.watched(id) : undefined),
+        }
+      : {}),
+    ...(watch ? { watch } : {}),
     async prepare({ identity, signal, authorize }) {
       const assigned = async () =>
         channelGitlab(await options.configuration(), identity.teamId, identity.channelId);

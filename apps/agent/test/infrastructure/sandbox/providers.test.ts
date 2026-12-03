@@ -3,8 +3,13 @@
  * kubernetes-pods), the static provider's own behaviour, and the factory
  * that builds a provider from validated settings.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSandboxProvider } from '../../../src/bootstrap/sandbox-configuration.js';
+import {
+  createSandboxProvider,
+  pipelineWatched,
+} from '../../../src/bootstrap/sandbox-configuration.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import { KubernetesPodsProvider } from '../../../src/infrastructure/sandbox/kubernetes-pods.js';
 import type { SandboxProvider } from '../../../src/infrastructure/sandbox/provider.js';
@@ -152,5 +157,20 @@ describe('provider factory', () => {
     });
     expect(provider).toBeInstanceOf(KubernetesPodsProvider);
     expect(await (provider as KubernetesPodsProvider).deniedAccess()).toEqual([]);
+  });
+
+  it('tells the Kubernetes provider which workspaces a live pipeline watch holds (C-R3-03)', () => {
+    const watched = pipelineWatched(h.store.root);
+    const dir = (n: number) => path.join(h.store.root, 'workspaces', ws(n), 'watch');
+    fs.mkdirSync(dir(1), { recursive: true });
+    fs.writeFileSync(path.join(dir(1), 'group__app.json'), '{}');
+    fs.mkdirSync(dir(2), { recursive: true });
+    fs.writeFileSync(path.join(dir(2), 'group__app.pending'), '{}');
+    fs.mkdirSync(dir(3), { recursive: true });
+    const stale = path.join(dir(3), 'group__app.json');
+    fs.writeFileSync(stale, '{}');
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    fs.utimesSync(stale, old, old);
+    expect([1, 2, 3, 4].map((n) => watched(ws(n)))).toEqual([true, true, false, false]);
   });
 });

@@ -81,6 +81,12 @@ export interface KubernetesPodsOptions {
   pollMs?: number;
   /** How long a pod may take to go after its grace-period-0 delete. */
   forceWaitMs?: number;
+  /**
+   * Phase C: whether a pipeline watch holds the workspace. The park TTL and
+   * the parked limit never close such a sandbox (section 8b), checked again
+   * under the workspace's lock.
+   */
+  watched?: (workspaceId: string) => boolean;
 }
 
 /** What `sandbox-check` inspects between steps. */
@@ -136,6 +142,15 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * a promise that settles when its suspend ended and the slot was released.
    */
   private readonly parking = new Map<string, Promise<void>>();
+
+  /** A watched workspace's sandbox is never closed by a sweeper (an unreadable record counts). */
+  private watched(workspaceId: string): boolean {
+    try {
+      return this.options.watched?.(workspaceId) ?? false;
+    } catch {
+      return true;
+    }
+  }
 
   constructor(private readonly options: KubernetesPodsOptions) {
     this.clock = options.clock ?? systemClock;
@@ -264,6 +279,38 @@ export class KubernetesPodsProvider implements SandboxProvider {
       return false;
     } finally {
       release();
+    }
+  }
+
+  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
+    const release = this.locks.tryLock(workspaceId);
+    if (!release) return false;
+    let releaseSlot: (() => void) | null = null;
+    try {
+      if (busy()) return false;
+      const record = this.options.records.read(workspaceId);
+      if (record === null || record.owner !== this.options.owner) return true;
+      if (record.state !== 'hot' || record.intent !== null) return record.state !== 'hot';
+      releaseSlot = await this.makeParkedRoom(workspaceId, 0);
+      if (!releaseSlot) {
+        this.options.log.info(
+          `sandbox pipeline-wait suspend deferred workspace=${workspace16(workspaceId)}: the parked limit is reached`,
+        );
+        return false;
+      }
+      await this.suspendLocked(workspaceId);
+      this.options.log.info(
+        `sandbox suspended workspace=${workspace16(workspaceId)} reason=pipeline-wait`,
+      );
+      return true;
+    } catch (error) {
+      this.options.log.warn(
+        `sandbox pipeline-wait suspend failed workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
+      );
+      return false;
+    } finally {
+      release();
+      releaseSlot?.();
     }
   }
 
@@ -522,7 +569,8 @@ export class KubernetesPodsProvider implements SandboxProvider {
         r.state === 'suspended' &&
         r.intent === null &&
         r.suspendedAt !== null &&
-        r.suspendedAt + this.options.limits.parkTtlDays * DAY_MS <= this.clock.now(),
+        r.suspendedAt + this.options.limits.parkTtlDays * DAY_MS <= this.clock.now() &&
+        !this.watched(r.workspaceId),
       async (r) => {
         await this.closeLocked(r, null);
       },
@@ -611,14 +659,18 @@ export class KubernetesPodsProvider implements SandboxProvider {
                 r.intent === null &&
                 !this.parking.has(r.workspaceId) &&
                 !this.locks.held(r.workspaceId) &&
-                !tried.has(r.workspaceId),
+                !tried.has(r.workspaceId) &&
+                !this.watched(r.workspaceId),
             )
             .sort((a, b) => lastUse(a) - lastUse(b))[0];
       if (victim) {
         tried.add(victim.workspaceId);
         await this.forEachDue(
           (r) =>
-            r.workspaceId === victim.workspaceId && r.state === 'suspended' && r.intent === null,
+            r.workspaceId === victim.workspaceId &&
+            r.state === 'suspended' &&
+            r.intent === null &&
+            !this.watched(r.workspaceId),
           async (r) => {
             this.options.log.info(
               `sandbox parked limit closes workspace=${workspace16(r.workspaceId)}`,

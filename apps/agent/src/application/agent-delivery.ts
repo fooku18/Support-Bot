@@ -4,6 +4,9 @@ import { CoordinatorError } from './errors.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
 import type { IdentityRow } from './agent-options.js';
+import type { CoordinatorConfig } from './configuration/config.js';
+import type { Pool } from 'pg';
+import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter } from '../domain/delivery/replies.js';
 import { answerPreview, splitLongAnswer } from '../domain/delivery/long-answer.js';
@@ -29,6 +32,60 @@ function buttonChoices(question: NonNullable<Inspection['suspended']>) {
 /** Owns current recipient checks and transport receipts. Unknown effects are never retried.
  * Settings changes apply to new requests: a finished run is presented under the
  * settings it was accepted with. Authorization changes apply immediately. */
+/**
+ * Phase C: runs `work` under a fix run's notice lock (a session advisory
+ * lock on its own connection). The presentation of the run's question and
+ * the question's withdrawal at the end of its watch take it (C-R12-01). A
+ * lock that can't be released goes with its connection.
+ */
+export async function withQuestionLock<T>(
+  pool: Pool,
+  runId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  let broken = false;
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1,1153))', [runId]);
+    try {
+      return await work();
+    } finally {
+      await client
+        .query('SELECT pg_advisory_unlock(hashtextextended($1,1153))', [runId])
+        .catch(() => {
+          broken = true;
+        });
+    }
+  } catch (error) {
+    broken = true;
+    throw error;
+  } finally {
+    client.release(broken);
+  }
+}
+
+/**
+ * Phase C: withdraws a fix run's question `toolCallId` under its notice
+ * lock: the question's notice is claimed (a later presentation posts
+ * nothing) and `notice:failure` recorded in one statement, so no reader
+ * sees the claim alone (C-R12-02). True when this call recorded it.
+ */
+export async function withdrawQuestion(
+  pool: Pool,
+  runId: string,
+  toolCallId: string,
+  actor: string,
+  text: string,
+) {
+  return withQuestionLock(pool, runId, async () => {
+    const { rows } = await pool.query<{ action: string }>(
+      "INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4),($1,'notice:failure',$3,$4) ON CONFLICT DO NOTHING RETURNING action",
+      [runId, `notice:question:${toolCallId}`, actor, digest(text)],
+    );
+    return rows.some((a) => a.action === 'notice:failure');
+  });
+}
+
 export function createNativeAgentDelivery(
   options: NativeAgentOptions,
   receipts: ReturnType<typeof createNativeAgentStorage>,
@@ -37,11 +94,17 @@ export function createNativeAgentDelivery(
     track<T>(work: Promise<T>): Promise<T>;
     result(runId: string, actor: string, owner: string): Promise<unknown>;
     inspect(runId: string, actor: string, owner: string): Promise<Inspection>;
+    /**
+     * Phase C: whether the run could go on in `cfg` (a fix run needs its
+     * watch and the watch's GitLab assignment); a question it couldn't
+     * answer is withdrawn like one after a settings change (C-R10-02).
+     */
+    answerable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
   },
 ) {
   const { row, admit, runModel } = receipts;
   const { authorize, recipient, policyCurrent } = authority;
-  const { track, result, inspect } = callbacks;
+  const { track, result, inspect, answerable = async () => true } = callbacks;
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -129,8 +192,12 @@ export function createNativeAgentDelivery(
           // A question needs an answer, and an answer runs only under the
           // run's accepted settings. After a settings change it could never be
           // answered, so the run ends with the failure notice instead.
-          const asked = cancelled ? undefined : inspected.suspended;
-          const question = asked && (await policyCurrent(r, cfg)) ? asked : undefined;
+          // A question already withdrawn (the end of a fix run's watch) is
+          // never posted after it (C-R11-02).
+          const withdrawn = inspected.actions.some((a) => a.action === 'notice:failure');
+          const asked = cancelled || withdrawn ? undefined : inspected.suspended;
+          const current = asked ? await policyCurrent(r, cfg) : true;
+          const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);
           const text = cancelled
             ? 'Stopped. Unconfirmed work will not restart or deliver.'
@@ -147,38 +214,54 @@ export function createNativeAgentDelivery(
             : question
               ? `notice:question:${question.toolCallId}`
               : 'notice:failure';
-          const admitted = await options.pool.query(
-            'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-            [runId, action, actor, digest(text)],
-          );
-          if (!admitted.rowCount) return { duplicate: true, notice: action };
-          if (action === 'notice:failure')
-            options.log.warn(
-              asked
-                ? `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`
-                : `native failure notice run_id=${runId}; no retained answer`,
+          const post = async () => {
+            const admitted = await options.pool.query(
+              'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+              [runId, action, actor, digest(text)],
             );
-          await authorize(r, 'task.read');
-          try {
-            const sent = await send({
-              operationId: noticeOperationId(runId, action),
-              taskKey: r.task_key,
-              channel: r.accepted.channelId,
-              rootTs: r.accepted.rootTs,
-              requesterUserId: r.accepted.userId,
-              text,
-              choices,
-            });
+            if (!admitted.rowCount) return { duplicate: true, notice: action };
+            if (action === 'notice:failure')
+              options.log.warn(
+                asked
+                  ? `native failure notice run_id=${runId}; question withdrawn reason=${current ? 'ci_fix_assignment_revoked' : 'execution_policy_changed_start_fresh'}`
+                  : `native failure notice run_id=${runId}; no retained answer`,
+              );
             await authorize(r, 'task.read');
-            if (sent.ts) await admit(r, `ack:${action}`);
-            else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
-            return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
-          } catch (error) {
-            options.log.warn(
-              `native notice unconfirmed run_id=${runId} notice=${action} reason=${reason(error)}`,
-            );
-            return { notice: action, outcome: 'uncertain' };
-          }
+            try {
+              const sent = await send({
+                operationId: noticeOperationId(runId, action),
+                taskKey: r.task_key,
+                channel: r.accepted.channelId,
+                rootTs: r.accepted.rootTs,
+                requesterUserId: r.accepted.userId,
+                text,
+                choices,
+              });
+              await authorize(r, 'task.read');
+              if (sent.ts) await admit(r, `ack:${action}`);
+              else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
+              return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
+            } catch (error) {
+              options.log.warn(
+                `native notice unconfirmed run_id=${runId} notice=${action} reason=${reason(error)}`,
+              );
+              return { notice: action, outcome: 'uncertain' };
+            }
+          };
+          // A fix run's question is posted (from its notice to the send) only
+          // under the run's notice lock, which its withdrawal takes too: the
+          // question goes before the withdrawal, or not at all (C-R12-01).
+          if (!question || fixRunSlug(r.accepted.eventId) === null) return post();
+          return withQuestionLock(options.pool, runId, async () =>
+            (
+              await options.pool.query(
+                "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='notice:failure'",
+                [runId],
+              )
+            ).rowCount
+              ? { duplicate: true, notice: 'notice:failure' }
+              : post(),
+          );
         })(),
       );
     },
@@ -300,7 +383,8 @@ export function createNativeAgentDelivery(
   };
 }
 
-function noticeOperationId(runId: string, action: string) {
+/** A notice's one-shot delivery identity (UUID-shaped). */
+export function noticeOperationId(runId: string, action: string) {
   const h = digest(`${runId}:${action}`);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }

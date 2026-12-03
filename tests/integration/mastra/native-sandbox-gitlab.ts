@@ -21,6 +21,12 @@
  * call of one operation time out (GitLab applies it, the answer never comes)
  * or be refused with 403 (nothing applied), and marks a merge request merged,
  * closed or retargeted.
+ *
+ * Phase C's pipeline watch: a merge request's pipelines, a pipeline, its
+ * jobs, a job and its log (`get_merge_request_pipelines`, `get_pipeline`,
+ * `get_pipeline_jobs`, `get_job`, `get_job_trace`), the reads GitLab 19.6
+ * already has. The control route adds or changes a merge request's pipeline
+ * (for its current head unless it names a commit), as CI would.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -240,12 +246,44 @@ export interface FakeControl {
     state?: 'opened' | 'merged' | 'closed';
     target_branch?: string;
   };
+  /** Adds or changes a merge request's pipeline (CI); `sha` defaults to its current head. */
+  pipeline?: {
+    projectId: number;
+    iid: number;
+    id: number;
+    status: string;
+    sha?: string;
+    jobs?: FakeJob[];
+  };
+}
+
+/** A pipeline's job, with the log its trace answers. */
+export interface FakeJob {
+  id: number;
+  name: string;
+  stage: string;
+  status: string;
+  failure_reason?: string;
+  allow_failure?: boolean;
+  trace?: string;
+}
+
+/** A merge request pipeline of the fake. */
+export interface FakePipeline {
+  projectId: number;
+  iid: number;
+  id: number;
+  sha: string;
+  status: string;
+  jobs: FakeJob[];
+  created_at: string;
 }
 
 /** What `GET /-/t3-state` answers. */
 export interface FakeState {
   mrs: Array<FakeMr & { sha: string | null }>;
   uploads: FakeUpload[];
+  pipelines: FakePipeline[];
 }
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
@@ -279,6 +317,7 @@ export function serveGitlab(options: {
   const repos = path.join(options.dir, 'repos');
   const mrs: FakeMr[] = [];
   const uploads: FakeUpload[] = [];
+  const pipelines: FakePipeline[] = [];
   const control: { hang?: string; refuse?: string; release: '19.6' | '19.7' } = {
     release: '19.7',
   };
@@ -449,6 +488,59 @@ export function serveGitlab(options: {
         return json(res, 200, mrJson(project, mr));
       }
     }
+    // Phase C's reads: pipelines, jobs and logs (all in GitLab 19.6).
+    const pipelinesOf = /^\/merge_requests\/(\d+)\/pipelines$/.exec(rest);
+    const pipelineJson = (p: FakePipeline) => ({
+      id: p.id,
+      sha: p.sha,
+      ref: `refs/merge-requests/${p.iid}/head`,
+      status: p.status,
+      source: 'merge_request_event',
+      web_url: `https://gitlab.example.com/${project.path}/-/pipelines/${p.id}`,
+      created_at: p.created_at,
+      updated_at: p.created_at,
+    });
+    const jobJson = (job: FakeJob) => ({
+      id: job.id,
+      name: job.name,
+      stage: job.stage,
+      status: job.status,
+      allow_failure: job.allow_failure ?? false,
+      ...(job.failure_reason ? { failure_reason: job.failure_reason } : {}),
+      web_url: `https://gitlab.example.com/${project.path}/-/jobs/${job.id}`,
+      created_at: now,
+    });
+    const ofProject = pipelines.filter((p) => p.projectId === project.id);
+    if (method === 'GET' && pipelinesOf) {
+      entry.operation = 'get_merge_request_pipelines';
+      entry.iid = Number(pipelinesOf[1]);
+      return json(
+        res,
+        200,
+        ofProject
+          .filter((p) => p.iid === Number(pipelinesOf[1]))
+          .sort((a, b) => b.id - a.id)
+          .map(pipelineJson),
+      );
+    }
+    const onePipeline = /^\/pipelines\/(\d+)(\/jobs)?$/.exec(rest);
+    if (method === 'GET' && onePipeline) {
+      const p = ofProject.find((candidate) => candidate.id === Number(onePipeline[1]));
+      entry.operation = onePipeline[2] ? 'get_pipeline_jobs' : 'get_pipeline';
+      if (!p) return json(res, 404, { message: '404 Not found' });
+      return json(res, 200, onePipeline[2] ? p.jobs.map(jobJson) : pipelineJson(p));
+    }
+    const oneJob = /^\/jobs\/(\d+)(\/trace)?$/.exec(rest);
+    if (method === 'GET' && oneJob) {
+      const job = ofProject.flatMap((p) => p.jobs).find((j) => j.id === Number(oneJob[1]));
+      entry.operation = oneJob[2] ? 'get_job_trace' : 'get_job';
+      if (!job) return json(res, 404, { message: '404 Not found' });
+      if (oneJob[2]) {
+        res.writeHead(200, { 'content-type': 'text/plain' }).end(job.trace ?? '');
+        return;
+      }
+      return json(res, 200, jobJson(job));
+    }
     if (method === 'POST' && rest === '/uploads') {
       entry.operation = 'upload_project_file';
       const form = await new Response(await readBody(req), {
@@ -574,6 +666,7 @@ export function serveGitlab(options: {
             ),
           })),
           uploads,
+          pipelines,
         };
         json(res, 200, state);
         return;
@@ -592,6 +685,28 @@ export function serveGitlab(options: {
           if (change.mr.state) mr.state = change.mr.state;
           if (change.mr.target_branch) mr.target_branch = change.mr.target_branch;
           mr.updated_at = new Date().toISOString();
+        }
+        if (change.pipeline) {
+          const { projectId, iid, id, status } = change.pipeline;
+          const mr = mrs.find((m) => m.projectId === projectId && m.iid === iid);
+          const project = PROJECTS.find((p) => p.id === projectId);
+          const sha =
+            change.pipeline.sha ?? (mr && project ? head(project, mr.source_branch) : null);
+          if (!mr || !sha) return json(res, 404, { message: 'no such merge request' });
+          const existing = pipelines.find((p) => p.projectId === projectId && p.id === id);
+          if (existing) {
+            existing.status = status;
+            if (change.pipeline.jobs) existing.jobs = change.pipeline.jobs;
+          } else
+            pipelines.push({
+              projectId,
+              iid,
+              id,
+              sha,
+              status,
+              jobs: change.pipeline.jobs ?? [],
+              created_at: new Date().toISOString(),
+            });
         }
         json(res, 200, { ok: true });
       });
