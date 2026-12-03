@@ -153,6 +153,15 @@ accepted reason=decider p=0.963`). The test sender is a person; the
   app label only changes the decider's first words.
 - T5 (`8f21706`): gateway suite `--tools none` passes on the test
   instance (suite `511193ee`).
+- Unlabelled links (`6c131b98`, 2026-12-03): T0 to T2 pass (Slack 287
+  tests), T3 `application` passes (83 records), PR CI green. T5: gateway
+  suite `--tools none --rerun` passes (suite `1cf361f2`,
+  `answer-continuity`, 4 model requests). Live on the test instance, on a
+  build of this change plus a dropped follow-up commit that does not touch
+  alerts (`b2d48611`): the test sender bot posted an unmentioned
+  `#900002: [P3] [Triggered] Homepage works - DE (https://opsg.in/…)` root
+  with "The test failed …" below it, and the adapter logged `new thread
+accepted reason=decider p=0.766` and answered.
 
 ## Rollout
 
