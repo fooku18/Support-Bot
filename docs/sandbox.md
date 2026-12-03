@@ -745,12 +745,18 @@ watch. Under the thread's task lock, the admission checks that the watch
 is still the one the pass read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that
 assignment again before anything runs and with every authority check,
-also the one before the model's first request; without it the run stops
-(`ci_fix_assignment_revoked`), so job logs never reach a run of a channel
-that lost them. While the fix run waits on a question (also before its
-notice is posted), the watch waits too; a question that was cancelled or
-withdrawn with the failure notice (changed settings) no longer counts. A
-fix run that ended without publishing ends the watch. Its answer goes to the thread
+also the one before each model request, in the settings that authority
+check read; without it the run stops (`ci_fix_assignment_revoked`), so
+job logs never reach a run of a channel that lost them. While the fix run
+waits on a question (also before its notice is posted), the watch waits
+too; a question that was cancelled or withdrawn with the failure notice
+(changed settings) no longer counts. A fix run that ended without
+publishing ends the watch. When the watch ends while its fix run still
+holds a question (for example at its expiry), the question is withdrawn:
+it could not be answered without the watch. The report says so, and the
+next message in the thread starts a new request. A fix run's question
+that its watch or assignment can no longer serve is never posted; the
+failure notice goes instead. Its answer goes to the thread
 as any run's; a Slack follow-up meanwhile is busy, as with any active
 run.
 

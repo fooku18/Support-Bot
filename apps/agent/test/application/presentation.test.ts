@@ -10,6 +10,7 @@ const owner = '00000000-0000-4000-8000-000000000302';
 function fixture(
   inspection: { active: boolean; suspended?: { question: string; toolCallId: string } },
   policyCurrent: () => Promise<boolean> = async () => true,
+  answerable?: () => Promise<boolean>,
 ) {
   const actions: unknown[][] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
@@ -48,6 +49,7 @@ function fixture(
         throw new CoordinatorError(409, 'input_provenance_changed_start_fresh_thread');
       },
       inspect: async () => ({ delivery: null, actions: [], ...inspection }) as never,
+      ...(answerable ? { answerable } : {}),
     },
   );
   return { service, actions, log };
@@ -129,6 +131,22 @@ describe('native presentation', () => {
     expect(changed.actions.map((a) => a[1])).toEqual(['notice:failure']);
     expect(changed.log.warn.mock.calls.map(([m]) => m)).toContain(
       `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`,
+    );
+  });
+
+  it("withdraws a fix run's question once its watch or the watch's GitLab assignment is gone (C-R10-02)", async () => {
+    const question = { question: 'Which?', toolCallId: 'call-1' };
+    const f = fixture({ active: false, suspended: question }, undefined, async () => false);
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toEqual({
+      notice: 'notice:failure',
+      outcome: 'delivered',
+    });
+    expect(send.mock.calls[0]![0].text).toMatch(/^No confirmed answer\./);
+    expect(send.mock.calls[0]![0].text).not.toContain('Which?');
+    expect(f.actions.map((a) => a[1])).toEqual(['notice:failure']);
+    expect(f.log.warn.mock.calls.map(([m]) => m)).toContain(
+      `native failure notice run_id=${runId}; question withdrawn reason=ci_fix_assignment_revoked`,
     );
   });
 

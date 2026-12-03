@@ -598,8 +598,14 @@ poller reads, no fix runs, and runs behave as in B3.
   (C-R9-03); a question withdrawn with the failure notice no longer holds
   the watch (C-R9-02). A fix run needs the channel's current GitLab
   assignment to be the watch's, at admission under the task lock, before
-  it runs and with every authority check of the run, so job logs never
-  reach a run under settings that lost them (C-R9-01). A read error of a watch, pending record or
+  it runs and with every authority check of the run, in the settings that
+  check read, so job logs never reach a run under settings that lost them
+  (C-R9-01, C-R10-01). A watch that ends while its fix run holds a
+  question withdraws the question (`notice:failure`, said in the report),
+  and a withdrawn question no longer holds the thread: the next message
+  starts a new request, also after a settings change withdrew a posted
+  question. A fix-run question its watch can't serve is never posted
+  (C-R10-02). A read error of a watch, pending record or
   the journal keeps them for the next pass; only content that fails
   validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
@@ -1491,7 +1497,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   check read the publishing run's result but never presented its answer,
   as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
   check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
-  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts.
+  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10: pending.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1572,8 +1578,14 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   failure notice ends a fix run's wait (C-R9-02, normal flow), and fix
   admission refuses while the owner's question awaits its notice (C-R9-03,
   takes a person's thread). No deferred-class findings; C-R4-03 stays
-  deferred (Open items). Per the release gate: early stop with the fixes,
-  no round 10.
+  deferred (Open items). Per the release gate: early stop with the fixes.
+  Jakob then set a delta round 10 on the round-9 fixes (`8d1353f..9600430`):
+  changes; C-R9-02 and C-R9-03 accepted, C-R9-01 maintained, and two major
+  must-fix findings, fixed in the next commit with tests that fail on
+  `9600430`: the fix run's assignment judged in the configuration of the
+  authority check it accompanies (C-R10-01, authority), and a fix run's
+  question withdrawn when its watch ends, with thread control honouring
+  the withdrawal (C-R10-02, normal flow). Early stop, no round 11.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.

@@ -79,9 +79,10 @@ export interface CodingBinding {
      * Whether the channel still holds the GitLab assignment the checkout's
      * watch read its job logs through: a fix run's prompt carries them, so
      * its admission and every authority check of its run require it
-     * (C-R9-01).
+     * (C-R9-01). `cfg` is the configuration an authority check just read:
+     * the assignment is judged in that same configuration (C-R10-01).
      */
-    assigned(workspaceId: string, slug: string): Promise<boolean>;
+    assigned(workspaceId: string, slug: string, cfg?: CoordinatorConfig): Promise<boolean>;
   };
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
@@ -245,11 +246,11 @@ export function nativeCoding(options: {
           }),
           maxAttempts: ciFix,
           recheck: (workspaceId: string) => tasks.recheck(workspaceId),
-          assigned: async (workspaceId: string, slug: string) => {
+          assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
             const watched = readWatch(options.storageDir, workspaceId, slug);
             if (!watched) return false;
             const { teamId, channelId, instanceId } = watched.assignment;
-            const pinned = channelGitlab(await options.configuration(), teamId, channelId);
+            const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
             return (
               pinned !== null &&
               pinned.instanceId === instanceId &&

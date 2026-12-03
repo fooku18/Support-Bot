@@ -426,6 +426,10 @@ describe('the task-completion sweep of the binding', () => {
     expect(watch.poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
     expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
+    // Judged in the configuration an authority check read, not in a read of
+    // its own (C-R10-01).
+    expect(await watch.assigned(WORKSPACE, 'group__app', config(false))).toBe(false);
+    expect(await watch.assigned(WORKSPACE, 'group__app', config(true))).toBe(true);
     // The channel lost its GitLab assignment: the watch's authority is gone.
     channelAssigned = false;
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);

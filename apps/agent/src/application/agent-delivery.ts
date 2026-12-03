@@ -4,6 +4,7 @@ import { CoordinatorError } from './errors.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
 import type { IdentityRow } from './agent-options.js';
+import type { CoordinatorConfig } from './configuration/config.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter } from '../domain/delivery/replies.js';
 import { answerPreview, splitLongAnswer } from '../domain/delivery/long-answer.js';
@@ -37,11 +38,17 @@ export function createNativeAgentDelivery(
     track<T>(work: Promise<T>): Promise<T>;
     result(runId: string, actor: string, owner: string): Promise<unknown>;
     inspect(runId: string, actor: string, owner: string): Promise<Inspection>;
+    /**
+     * Phase C: whether the run could go on in `cfg` (a fix run needs its
+     * watch and the watch's GitLab assignment); a question it couldn't
+     * answer is withdrawn like one after a settings change (C-R10-02).
+     */
+    answerable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
   },
 ) {
   const { row, admit, runModel } = receipts;
   const { authorize, recipient, policyCurrent } = authority;
-  const { track, result, inspect } = callbacks;
+  const { track, result, inspect, answerable = async () => true } = callbacks;
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -130,7 +137,8 @@ export function createNativeAgentDelivery(
           // run's accepted settings. After a settings change it could never be
           // answered, so the run ends with the failure notice instead.
           const asked = cancelled ? undefined : inspected.suspended;
-          const question = asked && (await policyCurrent(r, cfg)) ? asked : undefined;
+          const current = asked ? await policyCurrent(r, cfg) : true;
+          const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);
           const text = cancelled
             ? 'Stopped. Unconfirmed work will not restart or deliver.'
@@ -155,7 +163,7 @@ export function createNativeAgentDelivery(
           if (action === 'notice:failure')
             options.log.warn(
               asked
-                ? `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`
+                ? `native failure notice run_id=${runId}; question withdrawn reason=${current ? 'ci_fix_assignment_revoked' : 'execution_policy_changed_start_fresh'}`
                 : `native failure notice run_id=${runId}; no retained answer`,
             );
           await authorize(r, 'task.read');
