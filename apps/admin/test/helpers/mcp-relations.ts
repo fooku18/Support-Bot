@@ -1,0 +1,59 @@
+import { expect } from 'vitest';
+import type { AdminStore } from '../../src/store.js';
+
+/** Exercise the actual constraints, including the DELETE order used by pre-MCP admins. */
+export async function verifyMcpRelations(db: AdminStore) {
+  for (const teamId of ['TMCPOWNER', 'TMCPOTHER']) {
+    await db.saveInstallation('fixture', {
+      teamId,
+      teamName: teamId,
+      botId: 'B1',
+      botUserId: 'U1',
+      scopes: '',
+      botToken: 'synthetic',
+    });
+    await db.setChannel('fixture', {
+      teamId,
+      channelId: 'C1',
+      name: 'test',
+      enabled: true,
+      isPrivate: false,
+      botMember: true,
+    });
+  }
+  const team = 'TMCPOWNER',
+    other = 'TMCPOTHER';
+  const s = await db.mcp.create('fixture', team, {
+    slug: 'test',
+    label: 'Test',
+    endpoint: 'https://mcp.example.org/test',
+    token: 'synthetic-bearer',
+  });
+  await expect(db.mcp.assign('fixture', other, 'C1', [s.id])).rejects.toThrow('not found');
+  await expect(
+    db.run(
+      'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
+      other,
+      'C1',
+      s.id,
+    ),
+  ).rejects.toThrow();
+  await db.mcp.assign('fixture', team, 'C1', [s.id]);
+  await expect(db.mcp.remove('fixture', team, s.id)).rejects.toThrow('C1');
+  await expect(db.run('DELETE FROM mcp_servers WHERE id=?', s.id)).rejects.toThrow();
+  await db.mcp.report(s.id, {
+    configRevision: 1,
+    ready: true,
+    detail: null,
+    checks: { auth: 'passed' },
+    inventory: [],
+  });
+  await db.transaction(async () => {
+    await db.run('DELETE FROM channels WHERE team_id=?', team);
+    await db.run('DELETE FROM installations WHERE team_id=?', team);
+  });
+  for (const table of ['channel_mcp_servers', 'mcp_server_credentials', 'mcp_server_status'])
+    expect(await db.all(`SELECT server_id FROM ${table} WHERE server_id=?`, s.id)).toEqual([]);
+  expect(await db.all('SELECT id FROM mcp_servers WHERE id=?', s.id)).toEqual([]);
+  await db.deleteInstallation('fixture', other);
+}

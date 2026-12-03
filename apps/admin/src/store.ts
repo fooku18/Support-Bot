@@ -1,3 +1,4 @@
+import { McpServerStore } from './mcp-store.js';
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
@@ -153,10 +154,23 @@ export class AdminStore {
     if (listener) this.database.afterCommit(() => listener(scope));
   }
 
+  readonly mcp: McpServerStore;
+
   private constructor(
     private readonly database: SettingsDatabase,
     private readonly storeKey: Buffer,
-  ) {}
+  ) {
+    this.mcp = new McpServerStore(
+      this,
+      (aad, token) => this.encryptToken(aad, token),
+      (aad, value) => this.decryptToken(aad, value),
+      async () => {
+        // With emission off, validate the prospective policy before committing the write.
+        // When on, mutate() compiles it in the same transaction.
+        if (!(await this.mcp.enabled())) await this.compileCandidate(true);
+      },
+    );
+  }
 
   static async open(
     config: SettingsDatabaseConfig,
@@ -258,7 +272,7 @@ export class AdminStore {
   }
 
   /** The document the current tables compile to, and whether it differs from the stored one. */
-  private async compileCandidate(): Promise<{
+  private async compileCandidate(includeMcp?: boolean): Promise<{
     current: CompiledDocument | null;
     candidate: CompiledDocument;
     hash: string;
@@ -266,6 +280,10 @@ export class AdminStore {
   }> {
     const current = await this.currentDocument();
     const rows = {
+      mcpAssignments:
+        (includeMcp ?? (await this.mcp.enabled()))
+          ? await this.mcp.compiledAssignments()
+          : undefined,
       installations: await this.listInstallations(),
       channels: await this.listChannels(),
       toolInstances: await this.listToolInstances(),

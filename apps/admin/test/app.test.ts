@@ -212,6 +212,46 @@ describe('admin app', () => {
     expect(proxied.status).toBe(404);
   });
 
+  it('gates MCP credential release on direct service auth, the runtime identity and the secret token', async () => {
+    await pair();
+    const basePath = '/installations/T0TEAM1/mcp-servers';
+    const result = await api(basePath, 'POST', {
+      slug: 'org',
+      label: 'Org',
+      endpoint: 'https://mcp.example.org/path',
+      token: 'synthetic-bearer',
+    });
+    expect(result.status).toBe(201);
+    const {
+      server: { id },
+    } = (await result.json()) as { server: { id: string } };
+    const read = (caller: string, secret: string, auth = INTERNAL) =>
+      fetch(`${base}/internal/mcp-servers/${id}/access-token`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${auth}`,
+          'x-support-agent-caller': caller,
+          'x-support-agent-secret-token': secret,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ configRevision: 1 }),
+      });
+    expect((await read('cli-runtime', 'synthetic-secret')).status).toBe(403);
+    config.secretToken = 'synthetic-secret';
+    expect((await read('runner', config.secretToken)).status).toBe(403);
+    expect((await read('cli-runtime', '')).status).toBe(403);
+    expect((await read('cli-runtime', config.secretToken, 'wrong')).status).toBe(401);
+    expect(await (await read('cli-runtime', config.secretToken)).json()).toMatchObject({
+      id,
+      accessToken: 'synthetic-bearer',
+    });
+    for (const path of [basePath, basePath + '/' + id, '/config', '/audit']) {
+      const response = await api(path);
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain('synthetic-bearer');
+    }
+  });
+
   it('requires HTTPS through the proxy for everything but health and internal routes', async () => {
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
     expect((await fetch(`${base}/login`)).status).toBe(403);

@@ -7,6 +7,7 @@
  * heartbeats.
  */
 
+import { MCP_CHANNEL_LIMIT, validAssignedMcpServer } from '../../contracts/mcp-servers.js';
 import type { ChannelToolDto } from '../../contracts/dto.js';
 import { MAX_CHANNEL_PROMPT_CHARS, MODEL_KEY_PATTERN } from '../../contracts/protocol.js';
 import { isModelEffort } from '../../contracts/model-catalog.js';
@@ -188,6 +189,16 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       (typeof channelName !== 'string' || !CHANNEL_NAME.test(channelName))
     )
       fail(`${where}.channelName must be null or a Slack channel name`);
+    const servers = entry.mcpServers;
+    if (
+      servers !== undefined &&
+      (!Array.isArray(servers) ||
+        servers.length === 0 ||
+        servers.length > MCP_CHANNEL_LIMIT ||
+        !servers.every(validAssignedMcpServer) ||
+        new Set(servers.map((server) => server.id)).size !== servers.length)
+    )
+      fail(`${where}.mcpServers is invalid`);
     return {
       teamId: entry.teamId,
       channelId: entry.channelId,
@@ -198,6 +209,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       autoReplies,
       newThreads,
       tools,
+      ...(servers ? { mcpServers: servers } : {}),
     };
   });
 }

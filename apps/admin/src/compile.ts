@@ -122,6 +122,7 @@ export interface PromptAssignmentRow {
 }
 
 export interface CompileRows {
+  mcpAssignments?: Map<string, NonNullable<ChannelToolAssignment['mcpServers']>> | undefined;
   installations: InstallationRow[];
   channels: ChannelRow[];
   toolInstances?: ToolInstanceRow[];
@@ -346,6 +347,9 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
       tools,
+      ...(rows.mcpAssignments?.get(key)?.length
+        ? { mcpServers: rows.mcpAssignments.get(key)! }
+        : {}),
     };
   });
   const channelKinds = new Map(
@@ -365,7 +369,15 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   };
   for (const key of [...enabled].sort()) {
     const [workspace, channel] = key.split('/') as [string, string];
-    bindings.push({ workspace, channels: [channel], roles: [bindRole(key)] });
+    const bound = [bindRole(key)];
+    for (const server of rows.mcpAssignments?.get(key) ?? []) {
+      const role = `mcp-${server.id}`;
+      roles[role] ??= {
+        grants: [{ actions: ['mcp.use'], resourceType: 'mcp', resources: [server.id] }],
+      };
+      bound.push(role);
+    }
+    bindings.push({ workspace, channels: [channel], roles: bound });
   }
   if (bindings.length > MAX_BINDINGS) {
     throw new CompileError(

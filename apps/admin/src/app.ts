@@ -1,3 +1,5 @@
+import { internalMcp, mcpApi } from './mcp-api.js';
+import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { ChannelCommands, type CommandSource } from './channel-commands.js';
 /**
  * HTTP surface of the admin service (plain `node:http`, D4):
@@ -562,6 +564,9 @@ export function createApp(deps: AppDeps): AdminApp {
     if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), config.internalToken)) {
       throw new HttpError(401, 'unauthorized');
     }
+    if (req.path === '/internal/mcp-servers' || req.path.startsWith('/internal/mcp-servers/')) {
+      return internalMcp(req, store, config, (code, body) => json(res, code, body));
+    }
     if (req.method === 'POST' && req.path.startsWith('/internal/channel-commands/')) {
       const b = req.body;
       const route = req.path.slice('/internal/channel-commands/'.length);
@@ -968,6 +973,7 @@ export function createApp(deps: AppDeps): AdminApp {
       json(res, 200, { receipts });
       return;
     }
+    if (await mcpApi(req, store, actor, (code, body) => json(res, code, body))) return;
     if (await toolApi(req, res, actor)) return;
     const parts = req.path.split('/').slice(2);
     const route = `${req.method} /${parts
@@ -1680,7 +1686,11 @@ export function createApp(deps: AppDeps): AdminApp {
           headers: incoming.headers,
           body: await readBody(
             incoming,
-            url.pathname === '/internal/costs' ? MAX_COST_BODY_BYTES : MAX_BODY_BYTES,
+            url.pathname === '/internal/costs'
+              ? MAX_COST_BODY_BYTES
+              : /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/.test(url.pathname)
+                ? MCP_STATUS_BYTES
+                : MAX_BODY_BYTES,
           ),
         };
         await handle(request, res);

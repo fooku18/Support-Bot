@@ -301,3 +301,19 @@ All proposed round 4 verbs were added to the generic classifier. None matched a 
 - T3 passed all [83 application checks](../artifacts/native/application/90bd8a9e/summary.json), [19 tools checks](../artifacts/native/tools/61b064d4/summary.json) and [2 settings checks](../artifacts/native/settings/85003421/summary.json).
 - T1 passed 2,415 package tests. The two PostgreSQL tests omitted by the host-only run passed in T3 settings.
 - One L1 probe ran after the final offline suites. All three live definitions matched the recording. Authentication, initialization, listing, one depth-1 call and cleanup passed.
+
+## M2 verification record
+
+M2 is based on M1 (`0386687`, PR #126). Migration `0009-mcp-servers` adds the deployment switch, workspace-owned servers, encrypted credentials, discovery status and channel assignments. Both databases use the existing settings write transaction. Channel deletion cascades to assignments, direct server deletion is restricted, and the previous admin's channel-first workspace deletion also removes the new rows.
+
+Custom approvals carry the reviewed schema digest. Saving a stale digest is refused. Endpoint changes require a fresh token and reset status and permissions. The credential broker checks the runtime caller and both tokens before decrypting, and requires the config revision so an old endpoint binding cannot fetch a replacement credential.
+
+- SQLite and PostgreSQL upgrade tests passed. Both backends exercised direct SQL cross-workspace refusal, assigned-server deletion refusal and the pre-MCP admin's workspace deletion order. HTTP tests covered the runner's 403 even with both tokens, and disabled release without the secret token.
+- The previous `main-e2b7aef28bc9` admin image produced byte-identical JSON for both synthetic compatibility cases (switch off with an assignment, switch on without assignments). The corresponding agent image's bundled reader accepted both. Switch-off republication, per-server role binding and transaction rollback at the server-count, input-schema, role-count and policy-byte limits passed.
+- L1 passed once. All three live tool definitions matched the recording. The probe completed one depth-1 call and cleanup.
+- L2 admin/store passed on `support-agent-mcp` at port 8444. The admin API returned 201, and readback showed Custom with no selections or assigned channels. The switch stayed off. The compiled document's byte digest matched the pre-upgrade instance before and after creating the server.
+- T0 passed (`typecheck:all`, lint, knip and format). T1 passed 2,421 package tests. The two PostgreSQL cases omitted from the host-only run passed in T3 settings. T2 passed all 191 root tests. The focused Datadog and MCP suites passed all 88 tests.
+- T3 passed all [83 application checks](../artifacts/native/application/8b69e274/summary.json), [19 tools checks](../artifacts/native/tools/df4b7c6a/summary.json), [18 backup checks](../artifacts/native/backup/601e0577/summary.json) and [2 settings checks](../artifacts/native/settings/1054f2cf/summary.json). The backup runner used a short local path pointing at this checkout because its PostgreSQL socket exceeded the operating system's path limit at the full worktree path.
+- T4 on `support-agent-mcp`, tag `mcp-m2-data-final`, matched the main baseline. Seven of eight scenarios passed. Only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. The driver restored gateway mode, and API readback confirmed MCP off and the persisted n8n server unassigned. Instance evidence is in `artifacts/native-live/suite-eed82eec-f697-466d-b1d8-2819d45218fb/summary.json` under the designated instance directory.
+
+Status: Human review. M2 is ready for its stacked PR review.

@@ -1,0 +1,370 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { Row } from './database.js';
+import {
+  approvedTools,
+  bearerValue,
+  endpointUrl,
+  exactNames,
+  mcpText,
+  parseMcpStatus,
+} from './mcp-data.js';
+import {
+  MCP_CHANNEL_LIMIT,
+  MCP_CHANNEL_SCHEMA_BYTES,
+  MCP_SERVER_ID,
+  MCP_SLUG,
+  type AssignedMcpServer,
+  type McpServerConfig,
+  type McpServerStatus,
+} from './generated/mcp-servers.js';
+import { StoreError, type AdminStore } from './store.js';
+
+function config(row: Row): McpServerConfig {
+  return {
+    id: String(row.id),
+    teamId: String(row.team_id),
+    slug: String(row.slug),
+    label: String(row.label),
+    endpoint: String(row.endpoint),
+    mode: row.mode as McpServerConfig['mode'],
+    allowed: JSON.parse(String(row.allowed_json)),
+    denied: JSON.parse(String(row.denied_json)),
+    endpointRevision: Number(row.endpoint_revision),
+    grantGeneration: Number(row.grant_generation),
+    configRevision: Number(row.config_revision),
+  };
+}
+
+function status(row: Row): McpServerStatus | null {
+  return row.report_json ? (JSON.parse(String(row.report_json)) as McpServerStatus) : null;
+}
+
+function fields(body: Record<string, unknown>, allowed: string[]) {
+  if (Object.keys(body).some((k) => !allowed.includes(k)))
+    throw new StoreError('unsupported MCP server field');
+}
+
+export class McpServerStore {
+  constructor(
+    private readonly db: AdminStore,
+    private readonly encrypt: (aad: string, token: string) => string,
+    private readonly decrypt: (aad: string, value: string) => string,
+    private readonly checkPolicy: () => Promise<void>,
+  ) {}
+
+  async enabled(): Promise<boolean> {
+    return (await this.db.get('SELECT enabled FROM mcp_settings WHERE id = 1'))?.enabled === 1;
+  }
+
+  async switch(actor: string, enabled: unknown) {
+    if (typeof enabled !== 'boolean') throw new StoreError('enabled must be a boolean');
+    return (
+      await this.db.mutate(actor, 'mcp.switch', 'deployment', { enabled }, () =>
+        this.db.run('UPDATE mcp_settings SET enabled = ? WHERE id = 1', Number(enabled)),
+      )
+    ).document;
+  }
+
+  async list(teamId?: string) {
+    const rows =
+      teamId === undefined
+        ? await this.db.all('SELECT * FROM mcp_servers ORDER BY id')
+        : await this.db.all('SELECT * FROM mcp_servers WHERE team_id = ? ORDER BY slug', teamId);
+    return rows.map(config);
+  }
+
+  private async server(teamId: string, id: string) {
+    const row = await this.db.get(
+      'SELECT * FROM mcp_servers WHERE id = ? AND team_id = ?',
+      id,
+      teamId,
+    );
+    if (!row) throw new StoreError('MCP server not found', 404);
+    return config(row);
+  }
+
+  async detail(teamId: string, id: string) {
+    return this.db.transaction(async () => ({
+      server: await this.server(teamId, id),
+      status: status(
+        (await this.db.get('SELECT report_json FROM mcp_server_status WHERE server_id = ?', id)) ??
+          {},
+      ),
+      channels: (
+        await this.db.all(
+          'SELECT channel_id FROM channel_mcp_servers WHERE server_id = ? ORDER BY channel_id',
+          id,
+        )
+      ).map((r) => String(r.channel_id)),
+    }));
+  }
+
+  private async saveToken(server: Pick<McpServerConfig, 'id' | 'teamId'>, token: string) {
+    const sealed = this.encrypt(`mcp:bearer:${server.teamId}:${server.id}`, token);
+    await this.db.run(
+      'INSERT INTO mcp_server_credentials (server_id,bearer_enc) VALUES (?,?) ON CONFLICT(server_id) DO UPDATE SET bearer_enc = excluded.bearer_enc',
+      server.id,
+      sealed,
+    );
+  }
+
+  async create(actor: string, teamId: string, body: Record<string, unknown>) {
+    fields(body, ['slug', 'label', 'endpoint', 'token']);
+    if (typeof body.slug !== 'string' || !MCP_SLUG.test(body.slug))
+      throw new StoreError('invalid server slug');
+    const slug = body.slug,
+      label = mcpText(body.label, 'label', 80),
+      endpoint = endpointUrl(body.endpoint),
+      token = bearerValue(body.token);
+    const id = randomBytes(12).toString('hex');
+    return (
+      await this.db.mutate(actor, 'mcp.create', id, { teamId, slug }, async () => {
+        if (!(await this.db.get('SELECT team_id FROM installations WHERE team_id = ?', teamId)))
+          throw new StoreError('workspace not found', 404);
+        if (
+          await this.db.get(
+            'SELECT id FROM mcp_servers WHERE team_id = ? AND slug = ?',
+            teamId,
+            slug,
+          )
+        )
+          throw new StoreError('server slug already exists', 409);
+        const now = Date.now();
+        await this.db.run(
+          `INSERT INTO mcp_servers (id,team_id,slug,label,endpoint,mode,allowed_json,denied_json,
+        endpoint_revision,grant_generation,config_revision,created_at,updated_at,created_by,updated_by)
+        VALUES (?,?,?,?,?,'custom','[]','[]',1,1,1,?,?,?,?)`,
+          id,
+          teamId,
+          slug,
+          label,
+          endpoint,
+          now,
+          now,
+          actor,
+          actor,
+        );
+        await this.saveToken({ id, teamId }, token);
+        return this.server(teamId, id);
+      })
+    ).result;
+  }
+
+  async update(actor: string, teamId: string, id: string, body: Record<string, unknown>) {
+    fields(body, ['label', 'endpoint', 'token', 'mode', 'allowed', 'denied']);
+    return (
+      await this.db.mutate(
+        actor,
+        'mcp.update',
+        id,
+        { teamId, fields: Object.keys(body) },
+        async () => {
+          const current = await this.server(teamId, id);
+          const endpoint =
+            body.endpoint === undefined ? current.endpoint : endpointUrl(body.endpoint);
+          const moved = endpoint !== current.endpoint;
+          const label = body.label === undefined ? current.label : mcpText(body.label, 'label', 80);
+          if (moved && body.token === undefined)
+            throw new StoreError('re-enter the Bearer token for the new endpoint');
+          let { mode, allowed, denied } = current;
+          const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
+          if (moved) {
+            mode = 'custom';
+            allowed = [];
+            denied = [];
+          } else if (permissions) {
+            if (body.mode !== 'auto' && body.mode !== 'custom')
+              throw new StoreError('permissions require a mode');
+            mode = body.mode;
+            const inventory = (await this.detail(teamId, id)).status?.inventory ?? [];
+            allowed = approvedTools(body.allowed ?? [], inventory);
+            denied = exactNames(body.denied ?? []);
+            if ((mode === 'auto' && allowed.length) || (mode === 'custom' && denied.length))
+              throw new StoreError('tool selection does not match mode');
+          }
+          const changedGrant =
+            moved ||
+            body.token !== undefined ||
+            current.mode !== mode ||
+            JSON.stringify(current.allowed) !== JSON.stringify(allowed) ||
+            JSON.stringify(current.denied) !== JSON.stringify(denied);
+          if (!changedGrant && label === current.label) return current;
+          if (body.token !== undefined) await this.saveToken(current, bearerValue(body.token));
+          await this.db.run(
+            `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,
+        endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+1,updated_at=?,updated_by=? WHERE id=?`,
+            label,
+            endpoint,
+            mode,
+            JSON.stringify(allowed),
+            JSON.stringify(denied),
+            Number(moved),
+            Number(changedGrant),
+            Date.now(),
+            actor,
+            id,
+          );
+          // The old inventory is still useful for reviewing permissions at the same endpoint.
+          // Its revision fences readiness until discovery confirms the new configuration.
+          if (moved || body.token !== undefined)
+            await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
+          await this.checkPolicy();
+          return this.server(teamId, id);
+        },
+      )
+    ).result;
+  }
+
+  async remove(actor: string, teamId: string, id: string) {
+    await this.db.mutate(actor, 'mcp.delete', id, { teamId }, async () => {
+      const { channels } = await this.detail(teamId, id);
+      if (channels.length)
+        throw new StoreError(
+          `switch the server off in these channels first: ${channels.join(', ')}`,
+          409,
+        );
+      await this.db.run('DELETE FROM mcp_servers WHERE id = ?', id);
+    });
+  }
+
+  async assignments(teamId: string, channelId: string) {
+    if (!(await this.db.channel(teamId, channelId))) throw new StoreError('channel not found', 404);
+    return (
+      await this.db.all(
+        'SELECT server_id FROM channel_mcp_servers WHERE team_id=? AND channel_id=? ORDER BY server_id',
+        teamId,
+        channelId,
+      )
+    ).map((r) => String(r.server_id));
+  }
+
+  async assign(actor: string, teamId: string, channelId: string, ids: unknown) {
+    return (
+      await this.db.mutate(actor, 'mcp.assign', `${teamId}/${channelId}`, {}, async () => {
+        if (
+          !Array.isArray(ids) ||
+          !ids.every((id): id is string => typeof id === 'string' && MCP_SERVER_ID.test(id)) ||
+          new Set(ids).size !== ids.length
+        )
+          throw new StoreError('invalid server selection');
+        if (ids.length > MCP_CHANNEL_LIMIT)
+          throw new StoreError('channel exceeds 16 MCP servers', 409);
+        await this.assignments(teamId, channelId);
+        await this.db.run(
+          'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
+          teamId,
+          channelId,
+        );
+        for (const id of ids) {
+          await this.server(teamId, id);
+          await this.db.run(
+            'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) VALUES (?,?,?)',
+            teamId,
+            channelId,
+            id,
+          );
+        }
+        await this.checkPolicy();
+      })
+    ).document;
+  }
+
+  async report(id: string, body: Record<string, unknown>) {
+    const report = parseMcpStatus(body);
+    await this.db.mutate('cli-runtime', 'mcp.status', id, {}, async () => {
+      const row = await this.db.get('SELECT config_revision FROM mcp_servers WHERE id=?', id);
+      if (!row) throw new StoreError('MCP server not found', 404);
+      if (row.config_revision !== report.configRevision)
+        throw new StoreError('stale MCP configuration revision', 409);
+      await this.db.run(
+        `INSERT INTO mcp_server_status(server_id,report_json,reported_at) VALUES (?,?,?)
+        ON CONFLICT(server_id) DO UPDATE SET report_json=excluded.report_json,reported_at=excluded.reported_at`,
+        id,
+        JSON.stringify(report),
+        Date.now(),
+      );
+      await this.checkPolicy();
+    });
+  }
+
+  async accessToken(id: string, configRevision: unknown) {
+    return this.db.transaction(async () => {
+      const row = await this.db.get(
+        `SELECT s.team_id,s.endpoint,s.config_revision,c.bearer_enc FROM mcp_servers s
+        JOIN mcp_server_credentials c ON c.server_id=s.id WHERE s.id=?`,
+        id,
+      );
+      if (!row) throw new StoreError('MCP server not found', 404);
+      if (row.config_revision !== configRevision)
+        throw new StoreError('stale MCP configuration revision', 409);
+      await this.db.audit('cli-runtime', 'mcp.token.read', id);
+      return {
+        id,
+        endpoint: String(row.endpoint),
+        configRevision,
+        accessToken: this.decrypt(
+          `mcp:bearer:${String(row.team_id)}:${id}`,
+          String(row.bearer_enc),
+        ),
+      };
+    });
+  }
+
+  async compiledAssignments() {
+    // An inventory can be 512 KB and a server can be shared by every channel.
+    // Read each inventory once and retain only the small compiled binding.
+    const channels = new Map<string, string[]>();
+    for (const row of await this.db.all(
+      'SELECT team_id,channel_id,server_id FROM channel_mcp_servers ORDER BY server_id,channel_id',
+    )) {
+      const id = String(row.server_id);
+      const keys = channels.get(id) ?? [];
+      keys.push(`${String(row.team_id)}/${String(row.channel_id)}`);
+      channels.set(id, keys);
+    }
+    const assigned = new Map<string, AssignedMcpServer[]>();
+    const sizes = new Map<string, number>();
+    for (const [id, keys] of channels) {
+      const row = await this.db.get(
+        `SELECT s.*, t.report_json FROM mcp_servers s
+        LEFT JOIN mcp_server_status t ON t.server_id=s.id WHERE s.id=?`,
+        id,
+      );
+      if (!row) throw new StoreError('missing assigned MCP server', 500);
+      const s = config(row),
+        report = status(row);
+      const pins = new Map(s.allowed.map((t) => [t.name, t.schemaHash]));
+      const denied = new Set(s.denied);
+      const schemaBytes = (report?.inventory ?? []).reduce((total, tool) => {
+        const selected =
+          s.mode === 'auto'
+            ? tool.classification === 'read_only' && !denied.has(tool.name)
+            : tool.schemaHash !== null && pins.get(tool.name) === tool.schemaHash;
+        return total + (selected ? tool.inputSchemaBytes : 0);
+      }, 0);
+      const current = report?.configRevision === s.configRevision ? report : null;
+      const binding: AssignedMcpServer = {
+        id,
+        slug: s.slug,
+        label: s.label,
+        endpointDigest: createHash('sha256').update(s.endpoint).digest('hex'),
+        endpointRevision: s.endpointRevision,
+        grantGeneration: s.grantGeneration,
+        ready: current?.ready ?? false,
+        detail: current?.ready ? null : (current?.detail ?? 'waiting for discovery'),
+      };
+      for (const key of keys) {
+        const bytes = (sizes.get(key) ?? 0) + schemaBytes;
+        if (bytes > MCP_CHANNEL_SCHEMA_BYTES)
+          throw new StoreError('channel exceeds 131072 bytes of MCP input schemas', 409);
+        sizes.set(key, bytes);
+        const servers = assigned.get(key) ?? [];
+        servers.push(binding);
+        if (servers.length > MCP_CHANNEL_LIMIT)
+          throw new StoreError('channel exceeds 16 MCP servers', 409);
+        assigned.set(key, servers);
+      }
+    }
+    return assigned;
+  }
+}

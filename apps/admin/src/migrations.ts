@@ -1,3 +1,4 @@
+import { createMcpTables } from './mcp-migration.js';
 import { ConfigError } from './config.js';
 import type { SettingsDatabase } from './database.js';
 import { appliedOrNone, awaitMigrations, migrationStatus } from './generated/migration-status.js';
@@ -29,6 +30,7 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   },
   { name: '0007-drop-retired-access-columns', up: dropRetiredAccessColumns },
   { name: '0008-trusted-bot-senders', up: listTrustedBotSenders },
+  { name: '0009-mcp-servers', up: createMcpTables },
 ];
 
 export function baselineSchema(backend: 'sqlite' | 'postgres'): string {
