@@ -33,6 +33,9 @@
       ],
       "ignoreDependencies": ["@hono/node-server", "@slack/web-api", "mastra"]
     },
+    "apps/egress": {
+      "entry": ["src/index.ts", "src/mcp-egress.ts"]
+    },
     "apps/sandbox": {
       "entry": ["src/main.ts", "src/protocol.ts", "test/fakes/*.mjs"]
     },
@@ -40,7 +43,7 @@
       "entry": ["test/fixtures/native-command-boundary.ts"]
     },
     "apps/tool-runtime": {
-      "ignoreDependencies": ["@modelcontextprotocol/sdk", "ajv", "undici"],
+      "ignoreDependencies": ["@modelcontextprotocol/sdk", "ajv"],
       "entry": ["src/main.ts", "src/config-check.ts"]
     }
   }
