@@ -859,26 +859,38 @@ export class AdminStore {
     teamId: string,
     channelId: string,
     change: Partial<Record<ToolKind, string | null>>,
+    mcp?: { ids: unknown; fingerprint: unknown },
   ): Promise<CompiledDocument> {
     for (const kind of Object.keys(change))
       if (!isToolKind(kind)) throw new StoreError('unknown tool kind');
-    return (
-      await this.mutate(
-        actor,
-        'tool.assignments',
-        `${teamId}/${channelId}`,
-        { change },
-        async () => {
-          await this.requireInstallation(teamId);
-          for (const [kind, instanceId] of Object.entries(change) as Array<
-            [ToolKind, string | null]
-          >) {
-            if (instanceId === null) await this.unassignInTransaction(teamId, channelId, kind);
-            else await this.assignInTransaction(teamId, channelId, kind, instanceId);
-          }
-        },
-      )
-    ).document;
+    return this.transaction(async () => {
+      const remote = mcp
+        ? await this.mcp.assignmentChange(teamId, channelId, mcp.ids, mcp.fingerprint)
+        : null;
+      const builtins = Object.keys(change).length > 0;
+      if (mcp && !remote && !builtins) return (await this.currentDocument())!;
+      return (
+        await this.mutate(
+          actor,
+          remote && !builtins ? 'mcp.assign' : 'tool.assignments',
+          `${teamId}/${channelId}`,
+          {
+            ...(builtins || !remote ? { change } : {}),
+            ...(remote ? { serverIds: remote.ids } : {}),
+          },
+          async () => {
+            await this.requireInstallation(teamId);
+            for (const [kind, instanceId] of Object.entries(change) as Array<
+              [ToolKind, string | null]
+            >) {
+              if (instanceId === null) await this.unassignInTransaction(teamId, channelId, kind);
+              else await this.assignInTransaction(teamId, channelId, kind, instanceId);
+            }
+            if (remote) await this.mcp.replaceAssignments(teamId, channelId, remote);
+          },
+        )
+      ).document;
+    });
   }
 
   private async assignInTransaction(

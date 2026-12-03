@@ -1,5 +1,9 @@
 import { inventoryFingerprint, inventoryNames, hasInventory } from '../mcp-reviewed.js';
-import { MCP_CHECKS } from '../generated/mcp-servers.js';
+import {
+  MCP_CHECKS,
+  type McpInventoryTool,
+  type McpServerConfig,
+} from '../generated/mcp-servers.js';
 import { readinessMessage } from '../mcp-readiness.js';
 import type { McpServerStore } from '../mcp-store.js';
 import type { Channel, Installation } from '../store.js';
@@ -103,6 +107,17 @@ export function mcpList(
     options,
   );
 }
+function accessLabel(server: McpServerConfig, tool: McpInventoryTool) {
+  if (tool.classification === 'blocked') return `Blocked · ${tool.reason ?? 'unavailable'}`;
+  if (server.mode === 'auto') {
+    if (server.denied.includes(tool.name)) return 'Denied';
+    return tool.classification === 'read_only' ? 'Allowed' : 'Not selected';
+  }
+  const pin = server.allowed.find((t) => t.name === tool.name);
+  if (!pin) return 'Not selected';
+  return pin.schemaHash === tool.schemaHash ? 'Allowed' : 'Blocked · schema changed';
+}
+
 export function mcpDetailPage(
   context: PageContext,
   d: McpDetail,
@@ -133,7 +148,7 @@ export function mcpDetailPage(
                 <div class="card-b stack">
                   <p>${s.mode === 'auto' ? 'Auto' : 'Custom'}</p>
                   ${changes.map((change) => html`<p class="notice wait">${change}</p>`)}
-                  ${status?.inventory.map((t) => html`<div class="row"><span class="id">${t.name}</span><span class="badge">${t.classification}</span></div>`)}
+                  ${status?.inventory.map((t) => html`<div class="row"><span class="id">${t.name}</span><span class="badge">${accessLabel(s, t)}</span></div>`)}
                 </div>
               </section>`
             : html`<form class="card mcp-permissions" action="${url}/permissions" method="post">

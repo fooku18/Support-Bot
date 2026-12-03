@@ -886,7 +886,11 @@ ${stored ?? ''}</textarea>
 }
 
 export interface ChannelToolsView {
-  mcp?: { fingerprint: string; serverIds: string[]; servers: { id: string; label: string }[] };
+  mcp?: {
+    fingerprint: string;
+    serverIds: string[];
+    servers: { id: string; label: string; slug: string }[];
+  };
   fingerprint: string;
   model: ModelView;
   prompt: PromptView;
@@ -977,7 +981,7 @@ export function channelToolsPage(
             <div class="card-h"><h2>${icon('tools')}Remote MCP servers</h2></div>
             <div class="card-b stack">
               <input type="hidden" name="mcpFingerprint" value="${view.mcp.fingerprint}" />
-              ${view.mcp.servers.length ? view.mcp.servers.map((server) => html`<label><input type="checkbox" name="mcp_${server.id}" value="on" ${view.mcp!.serverIds.includes(server.id) ? 'checked' : ''} /> ${server.label}</label>`) : html`<p>No MCP servers configured.</p>`}
+              ${view.mcp.servers.length ? view.mcp.servers.map((server) => html`<label><input type="checkbox" name="mcp_${server.id}" value="on" ${view.mcp!.serverIds.includes(server.id) ? 'checked' : ''} /> ${server.label} <span class="id">(${server.slug})</span></label>`) : html`<p>No MCP servers configured.</p>`}
             </div>
           </section>`
         }

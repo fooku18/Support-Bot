@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseAuthorizationPolicy } from '../../agent/src/domain/authorization/policy.js';
 import { createApp } from '../src/app.js';
 import { hashPassword, newApiToken, tokenHash } from '../src/auth.js';
@@ -728,6 +728,49 @@ describe('admin app', () => {
     expect(readOnly).toContain('Tool permissions');
     for (const control of ['Save permissions', 'Edit connection', 'Delete server'])
       expect(readOnly).not.toContain(control);
+    const tool = {
+      name: 'get_fixture',
+      classification: 'read_only',
+      inputSchemaBytes: 2,
+      schemaHash: 'a'.repeat(64),
+    };
+    const report = (configRevision: number) =>
+      store.mcp.report(server.id, {
+        configRevision,
+        ready: true,
+        detail: null,
+        checks: { toolsList: 'passed' },
+        inventory: [tool],
+      });
+    const guestView = async () => (await call(detail, { headers })).text();
+    await report(1);
+    expect(await guestView()).toContain('Not selected');
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 1,
+      expectedEndpointRevision: 1,
+      mode: 'custom',
+      allowed: [{ name: tool.name, schemaHash: tool.schemaHash }],
+    });
+    await report(2);
+    expect(await guestView()).toContain('Allowed');
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 2,
+      expectedEndpointRevision: 1,
+      mode: 'auto',
+      denied: [tool.name],
+    });
+    await report(3);
+    expect(await guestView()).toContain('Denied');
+    await store.mcp.report(server.id, {
+      configRevision: 3,
+      ready: true,
+      detail: null,
+      checks: {},
+      inventory: [
+        { ...tool, classification: 'blocked', reason: 'invalid_schema', schemaHash: null },
+      ],
+    });
+    expect(await guestView()).toContain('Blocked · invalid_schema');
     const path = '/workspaces/T0TEAM1/channels/C0CHAN1';
     const other = (await call('/')).headers.get('set-cookie')!.split(';')[0]!;
     const post = (cookie: string) =>
@@ -741,6 +784,38 @@ describe('admin app', () => {
     expect((await call('/', { headers })).headers.get('location')).toBe('/login');
     expect((await post(cookie)).status).toBe(401);
     expect(await app.resolveSession(cookie)).toBeNull();
+  });
+
+  it('keeps both list pages available when a listed MCP server disappears', async () => {
+    await pair();
+    config.uiLoginRequired = false;
+    await store.mcp.switch('fixture', true);
+    const create = (slug: string) =>
+      store.mcp.create('fixture', 'T0TEAM1', {
+        slug,
+        label: slug,
+        endpoint: 'https://example.invalid/mcp',
+        token: 'synthetic-fixture-token',
+      });
+    await create('surviving-server');
+    const list = store.mcp.list.bind(store.mcp);
+    for (const path of ['/', '/workspaces/T0TEAM1/mcp-servers']) {
+      const removed = await create('deleted-server');
+      const spy = vi.spyOn(store.mcp, 'list').mockImplementationOnce(async (team) => {
+        const rows = await list(team);
+        await store.mcp.remove('fixture', 'T0TEAM1', removed.id, 1);
+        return rows;
+      });
+      try {
+        const page = await call(path);
+        expect(page.status).toBe(200);
+        const html = await page.text();
+        expect(html).toContain('surviving-server');
+        expect(html).not.toContain('href="/workspaces/T0TEAM1/mcp-servers/' + removed.id + '"');
+      } finally {
+        spy.mockRestore();
+      }
+    }
   });
 
   it('serves a paired workspace and hands its token to the adapter', async () => {
@@ -1537,13 +1612,96 @@ describe('admin app', () => {
       ).toBe(400);
     });
 
+    it('checks combined channel edits at the final 64-role boundary and rolls back an excess', async () => {
+      const { gitlab } = await setup();
+      const team = 'T0TEAM1',
+        channel = 'C0GENERAL',
+        actor = 'fixture';
+      await store.mcp.switch(actor, true);
+      const ids: string[] = [];
+      for (let i = 0; i < 64; i++)
+        ids.push(
+          (
+            await store.mcp.create(actor, team, {
+              slug: 'server-' + i,
+              label: 'Server',
+              endpoint: 'https://example.invalid/mcp',
+              token: 'synthetic-fixture-token',
+            })
+          ).id,
+        );
+      for (let i = 0; i < 3; i++) {
+        const peer = 'CPEER' + i;
+        await store.setChannel(actor, {
+          teamId: team,
+          channelId: peer,
+          name: peer,
+          enabled: true,
+          isPrivate: false,
+          botMember: true,
+        });
+        await store.mcp.assign(
+          actor,
+          team,
+          peer,
+          ids.slice(i * 16, i * 16 + 16),
+          (await store.mcp.assignmentView(team, peer)).fingerprint,
+        );
+      }
+      const initial = ids.slice(48, 62);
+      await store.setChannelTools(
+        actor,
+        team,
+        channel,
+        { gitlab: gitlab.id },
+        { ids: initial, fingerprint: (await store.mcp.assignmentView(team, channel)).fingerprint },
+      );
+      config.uiLoginRequired = false;
+      const path = '/workspaces/' + team + '/channels/' + channel + '/tools';
+      const page = await call(path),
+        cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
+      const fingerprint = (await store.mcp.assignmentView(team, channel)).fingerprint;
+      const save = (selected: string[]) =>
+        form(
+          path,
+          {
+            csrf,
+            mcpFingerprint: fingerprint,
+            kind_gitlab: 'none',
+            ...Object.fromEntries(selected.map((id) => ['mcp_' + id, 'on'])),
+          },
+          cookie,
+        );
+      const audits = () => store.get('SELECT count(*) AS n FROM audit');
+      const count = Number((await audits())!.n);
+      const before = (await store.currentDocument())!;
+      expect(
+        Object.keys(parseAuthorizationPolicy(JSON.stringify(before.authorizationPolicy)).roles),
+      ).toHaveLength(64);
+      await save(ids.slice(48));
+      expect(await store.currentDocument()).toEqual(before);
+      expect(await store.mcp.assignments(team, channel)).toEqual([...initial].sort());
+      expect(await store.listChannelTools(team, channel)).toHaveLength(1);
+      expect((await audits())!.n).toBe(count);
+      await save(ids.slice(48, 63));
+      expect(await store.listChannelTools(team, channel)).toHaveLength(0);
+      expect(await store.mcp.assignments(team, channel)).toEqual(ids.slice(48, 63).sort());
+      const after = (await store.currentDocument())!;
+      expect(after.version).toBe(before.version + 1);
+      expect(
+        Object.keys(parseAuthorizationPolicy(JSON.stringify(after.authorizationPolicy)).roles),
+      ).toHaveLength(64);
+      expect((await audits())!.n).toBe(count + 1);
+    });
+
     it('checks the MCP assignment fingerprint and CSRF before changing either tool selection', async () => {
       const { gitlab } = await setup();
       const ids: string[] = [];
       for (const slug of ['first', 'second']) {
         const s = await store.mcp.create('fixture', 'T0TEAM1', {
           slug,
-          label: 'Example',
+          label: 'Same & label',
           endpoint: 'https://example.invalid/mcp',
           token: 'synthetic-token-for-test',
         });
@@ -1573,6 +1731,8 @@ describe('admin app', () => {
       expect(await page()).not.toContain('name="mcpFingerprint"');
       await store.mcp.switch('fixture', true);
       const rendered = await page();
+      for (const slug of ['first', 'second'])
+        expect(rendered).toContain('Same &amp; label <span class="id">(' + slug + ')</span>');
       const csrf = /name="csrf" value="([^"]+)"/.exec(rendered)![1]!;
       expect(rendered).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
       expect((await form(ui, { mcpFingerprint: both.fingerprint }, cookie)).status).toBe(403);

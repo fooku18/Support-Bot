@@ -1106,23 +1106,19 @@ export function createApp(deps: AppDeps): AdminApp {
     const range = { from: utcDay(now - 6 * DAY_MS), to: utcDay(now) };
     return {
       mcpAttention: (await store.mcp.enabled())
-        ? (
-            await Promise.all(
-              (await store.mcp.list()).map(async (s) => {
-                const detail = await store.mcp.detail(s.teamId, s.id),
-                  status = currentStatus(detail);
-                const reason = readinessMessage(status);
-                return [...(reason ? [reason] : []), ...toolChanges(detail)].map((message) => ({
-                  icon: 'alert' as const,
-                  tone: 'off' as const,
-                  title: s.label,
-                  detail: message,
-                  href: `/workspaces/${s.teamId}/mcp-servers/${s.id}`,
-                  action: 'Review',
-                }));
-              }),
-            )
-          ).flat()
+        ? (await store.mcp.listDetails()).flatMap((detail) => {
+            const s = detail.server,
+              status = currentStatus(detail);
+            const reason = readinessMessage(status);
+            return [...(reason ? [reason] : []), ...toolChanges(detail)].map((message) => ({
+              icon: 'alert' as const,
+              tone: 'off' as const,
+              title: s.label,
+              detail: message,
+              href: `/workspaces/${s.teamId}/mcp-servers/${s.id}`,
+              action: 'Review',
+            }));
+          })
         : [],
       costs: await buildCostsView(store, range, 'day', config.costRetentionDays, now),
       installations: await store.listInstallations(),
@@ -1295,14 +1291,7 @@ export function createApp(deps: AppDeps): AdminApp {
                   await store.listChannels(teamId),
                   options,
                 )
-              : mcpList(
-                  context,
-                  installation,
-                  await Promise.all(
-                    (await store.mcp.list(teamId)).map((s) => store.mcp.detail(teamId, s.id)),
-                  ),
-                  options,
-                ),
+              : mcpList(context, installation, await store.mcp.listDetails(teamId), options),
           );
           return;
         }
@@ -1465,15 +1454,11 @@ export function createApp(deps: AppDeps): AdminApp {
                     'Remote MCP servers are switched off. Reload the channel Tools page.',
                     409,
                   );
-                const document = await store.mcp.assign(
-                  actor,
-                  teamId,
-                  channelId,
-                  mcpKeys.map((key) => key.slice(4)),
-                  req.body.mcpFingerprint,
-                );
-                if (!Object.keys(change).length)
-                  return `Tools saved (config v${document.version}).`;
+                const document = await store.setChannelTools(actor, teamId, channelId, change, {
+                  ids: mcpKeys.map((key) => key.slice(4)),
+                  fingerprint: req.body.mcpFingerprint,
+                });
+                return `Tools saved (config v${document.version}).`;
               }
               if (Object.keys(change).length === 0) return 'No change.';
               const document = await store.setChannelTools(actor, teamId, channelId, change);
