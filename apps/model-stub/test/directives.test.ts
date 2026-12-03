@@ -218,7 +218,7 @@ it.each([
   'Lookup failed. Contact support at support@example.invalid',
   '👤 Lookup failed. Contact support at support@example.invalid',
   'Contact me at person@example.invalid for details',
-  '👤 root@example.invalid\n└── Child',
+  '👤 root@example.invalid\n└── 👤 child@example.invalid',
 ])('rejects prose or a tree exceeding the requested depth', (tree) => {
   expect(
     mcpResultMarker(
@@ -229,10 +229,20 @@ it.each([
 });
 
 it('derives depth and node count from connected branches', () => {
-  const tree = '👤 root@example.invalid\n├── Lead\n│   └── Team\n└── Other';
+  const tree =
+    '👤 root@example.invalid\n├── 👤 lead@example.invalid\n│   └── 👤 team@example.invalid\n└── 👤 other@example.invalid';
   const reply = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
   expect(mcpResultMarker(reply, '{"max_depth":3}')).toBe(
     'STUB_MCP_RESULT get_org_chart depth=3 nodes=4',
   );
   expect(mcpResultMarker(reply, '{"max_depth":2}')).toBe('STUB_MCP_ERROR');
+});
+
+it.each([
+  '└── Lookup failed. Contact support at support@example.invalid',
+  '├── 👤 child@example.invalid\n│   └── Lookup failed. Contact support at support@example.invalid',
+])('rejects a malformed descendant record', (children) => {
+  const tree = '👤 root@example.invalid\n' + children;
+  const response = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
+  expect(mcpResultMarker(response, '{"max_depth":3}')).toBe('STUB_MCP_ERROR');
 });

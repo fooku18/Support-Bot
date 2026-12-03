@@ -5483,20 +5483,42 @@ it.each(['match', 'missing', 'classification', 'duplicate'])(
   },
 );
 
+async function l2EvidenceFixture() {
+  const f = fixture();
+  f.setMode('stub');
+  const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-evidence-'));
+  fs.symlinkSync(f.root, path.join(home, 'support-agent-mcp-test'));
+  const os = await import('node:os');
+  const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
+  f.write('.env.testing', {
+    ...f.env,
+    COMPOSE_PROJECT_NAME: 'support-agent-mcp',
+    ADMIN_PUBLIC_URL: 'https://admin.test.invalid:8444',
+  });
+  const deps = {
+    services: () =>
+      ['native-answer', 'native-postgres', 'adapter', 'model-stub'].map((service) => ({
+        service,
+        running: true,
+        image: 'fixture',
+      })),
+    status: () => ({ idle: true, waits: [] }),
+    nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+      mockModelRead(d, op, body, 1),
+  };
+  return {
+    f,
+    deps,
+    cleanup: () => {
+      homedir.mockRestore();
+      fs.rmSync(home, { recursive: true });
+    },
+  };
+}
 it.each(['passed', 'failed'])(
   'keeps raw L2 results out of every evidence file and driver log when %s',
   async (outcome) => {
-    const f = fixture();
-    f.setMode('stub');
-    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-evidence-'));
-    fs.symlinkSync(f.root, path.join(home, 'support-agent-mcp-test'));
-    const os = await import('node:os');
-    const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
-    f.write('.env.testing', {
-      ...f.env,
-      COMPOSE_PROJECT_NAME: 'support-agent-mcp',
-      ADMIN_PUBLIC_URL: 'https://admin.test.invalid:8444',
-    });
+    const { f, deps, cleanup } = await l2EvidenceFixture();
     const sensitive = 'Synthetic Person <evidence-sentinel@example.invalid>';
     const logs = [
       vi.spyOn(console, 'log').mockImplementation(() => {}),
@@ -5522,15 +5544,7 @@ it.each(['passed', 'failed'])(
         ],
         {
           adminClient: () => ({ checkOrgChart: async () => {} }),
-          services: () =>
-            ['native-answer', 'native-postgres', 'adapter', 'model-stub'].map((service) => ({
-              service,
-              running: true,
-              image: 'fixture',
-            })),
-          status: () => ({ idle: true, waits: [] }),
-          nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
-            mockModelRead(d, op, body, 1),
+          ...deps,
           runScenario: async ({
             report,
             save,
@@ -5562,8 +5576,94 @@ it.each(['passed', 'failed'])(
       ).not.toContain('evidence-sentinel');
     } finally {
       logs.forEach((log) => log.mockRestore());
-      homedir.mockRestore();
-      fs.rmSync(home, { recursive: true });
+      cleanup();
     }
   },
 );
+
+it('saves the original tool IDs before unassigning and resumes a posted L2 request from disk', async () => {
+  const { f, deps, cleanup } = await l2EvidenceFixture();
+  const sensitive = 'evidence-sentinel@example.invalid';
+  const app = answeringApp(() => 'STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
+  const tools = fakeTools({ gitlab: 'ti_gitlab' }, [
+    { id: 'ti_gitlab', kind: 'gitlab', ready: true },
+  ]);
+  let interrupt = true;
+  const dir = path.join(f.root, 'artifacts/native-live');
+  const reportFiles = () =>
+    fs
+      .readdirSync(dir)
+      .map((entry) => path.join(dir, entry, 'report.json'))
+      .filter((file) => fs.existsSync(file));
+  const options = {
+    ...deps,
+    delay: async () => {},
+    adminClient: () => ({
+      ...tools.admin,
+      checkOrgChart: async () => {},
+      assignment: async () =>
+        Object.fromEntries(
+          Object.entries(await tools.admin.assignment()).map(([k, v]) => [
+            k,
+            { ...v, label: sensitive },
+          ]),
+        ),
+      unassign: async (kind: string) => {
+        expect(JSON.parse(fs.readFileSync(reportFiles()[0]!, 'utf8')).toolAssignment).toEqual({
+          original: { gitlab: { instanceId: 'ti_gitlab' } },
+          state: 'changing',
+        });
+        await tools.admin.unassign(kind);
+      },
+    }),
+    runScenario: (args: Parameters<typeof liveRunScenario>[0]) =>
+      liveRunScenario({
+        ...args,
+        slack: app.slack,
+        inspect: async (root: string) => {
+          if (interrupt) {
+            tools.admin.failAssign = true;
+            throw new LiveError(sensitive);
+          }
+          return app.inspect(root);
+        },
+      }),
+  };
+  const args = [
+    '--instance-dir',
+    f.root,
+    '--run',
+    '--scenario',
+    'tests/live/scenarios/l2/mcp-org-chart.json',
+  ];
+  try {
+    expect(await main(args, options)).toBe(1);
+    const retained = reportFiles()[0]!;
+    expect(JSON.parse(fs.readFileSync(retained, 'utf8'))).toMatchObject({
+      reason: 'channel_tool_restore_unconfirmed',
+      project: 'support-agent-mcp',
+      channel: { teamId: 'TTEST', channelId: 'CTEST' },
+      scenario: { sha256: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      selectedModel: { key: 'fixture' },
+      toolAssignment: { restored: false, original: { gitlab: { instanceId: 'ti_gitlab' } } },
+      attempts: [{ state: 'waiting', rootTs: '1.1', messageTs: '1.1' }],
+    });
+    interrupt = false;
+    tools.admin.failAssign = false;
+    expect(await main([...args, '--resume-report', retained], options)).toBe(0);
+    expect(app.posted).toHaveLength(1);
+    expect(tools.assignment).toEqual({ gitlab: 'ti_gitlab' });
+    const resumed = reportFiles().find((file) => file !== retained)!;
+    expect(JSON.parse(fs.readFileSync(resumed, 'utf8'))).toMatchObject({
+      outcome: 'passed',
+      depth: 1,
+      nodes: 2,
+      toolAssignment: { restored: true },
+      attempts: [{ runId: 'run-1', state: 'passed', answer: { operationId: 'op-1' } }],
+    });
+    for (const file of reportFiles())
+      expect(fs.readFileSync(file, 'utf8')).not.toContain(sensitive);
+  } finally {
+    cleanup();
+  }
+});

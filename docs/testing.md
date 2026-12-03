@@ -852,7 +852,10 @@ selects only `get_org_chart` in Custom mode and assigns only n8n to the designat
 Set `E2E_MCP_REFERENCE_ENDPOINT` in the instance’s private `.env.e2e` to the independently agreed reference URL.
 Run `npm run test:native:live -- --instance-dir ~/support-agent-mcp-test --scenario tests/live/scenarios/l2/mcp-org-chart.json --run --switch-mode`.
 The driver verifies the switch and assignment before posting. The model calls once and posts the
-validated tree depth and node count. Ordinary T4 and CI exclude this scenario. Restore the exact prior
+validated tree depth and node count. If interrupted after posting, pass the saved report to
+`--resume-report` to continue the same Slack request. For `channel_tool_restore_unconfirmed`,
+the report identifies the channel and lists its original built-in tool kinds and instance IDs
+under `toolAssignment.original`. Ordinary T4 and CI exclude this scenario. Restore the exact prior
 assignment and selection and switch MCP off after the check, including on failure.
 
 L3 uses gateway mode with the same single assignment and requires separate owner approval.

@@ -830,6 +830,7 @@ export function slackClient(token, fetcher = fetch) {
     return body;
   };
 }
+const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
 /** Test settings service API for the test channel only: its tool assignments
  * (read, unassign, assign an existing instance) and, for the stub suite, its
  * enabled flag, model and prompt. Never creates an instance
@@ -861,7 +862,6 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     if (!response.ok) throw new LiveError(`admin_api_http_${response.status}`, true);
     return response.json();
   };
-  const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
   return {
     async mcpAssignmentCount() {
       const view = await call('GET', channel + '/mcp-servers');
@@ -1771,13 +1771,14 @@ export async function runScenario({
    * original is restored at the end of the scenario, also after a failure. */
   async function assignTools() {
     const needs = neededTools(scenario);
-    const original = await admin.assignment();
-    report.toolAssignment = { needs, original, state: 'read' };
+    const current = await admin.assignment();
+    const original = report.toolAssignment?.original ?? current;
+    report.toolAssignment = { needs, original, state: report.toolAssignment?.state ?? 'read' };
     save();
-    const target = toolTarget(needs, await admin.instances(), original, gitlabHost);
+    const target = toolTarget(needs, await admin.instances(), current, gitlabHost);
     Object.assign(report.toolAssignment, { target, state: 'changing' });
     save();
-    if (!sameAssignment(original, target)) await setAssignment(target);
+    if (!sameAssignment(current, target)) await setAssignment(target);
     const applied = await admin.assignment();
     report.toolAssignment.applied = applied;
     if (!sameAssignment(applied, target)) {
@@ -2616,13 +2617,58 @@ export function priorPass(root, sha256, images, model) {
  * BLOCKED with `native_test_work_not_idle`, and how often it checks. */
 export const IDLE_WAIT_MS = 120000;
 const IDLE_POLL_MS = 5000;
+function l2Original(tools) {
+  if (!tools || typeof tools !== 'object' || Array.isArray(tools)) fail('channel_tools_unreadable');
+  return Object.fromEntries(
+    Object.entries(tools).map(([kind, tool]) => {
+      if (!ASSIGNMENT_KINDS.includes(kind) || !instanceId(tool?.instanceId))
+        fail('channel_tools_unreadable');
+      return [kind, { instanceId: tool.instanceId }];
+    }),
+  );
+}
+function l2Model({ key, route, model, webSearch, contextTokens, connection }) {
+  return { key, route, model, webSearch, contextTokens, connection };
+}
+function l2Chart(chart) {
+  return chart?.depth === 1 && Number.isSafeInteger(chart.nodes) && chart.nodes > 0
+    ? { depth: 1, nodes: chart.nodes }
+    : undefined;
+}
 // Every L2 report write, including intermediate saves and mode restoration,
 // uses only host-defined fields. Tool output and Slack text stay in memory.
 function driverEvidence(report) {
   if (report.file !== l2Path) return report;
-  const chart = report.attempts?.[0]?.answer?.chart;
+  const chart = l2Chart(report.attempts?.[0]?.answer?.chart);
+  const ta = report.toolAssignment;
   return {
     file: l2Path,
+    project: report.project,
+    channel: report.channel,
+    scenario: report.scenario && { name: 'mcp-org-chart', sha256: report.scenario.sha256 },
+    selectedModel: report.selectedModel && l2Model(report.selectedModel),
+    attempts: report.attempts.map(
+      ({ promptHash, mention, rootTs, messageTs, runId, state, answer }) => ({
+        promptHash,
+        mention,
+        rootTs,
+        messageTs,
+        runId,
+        state,
+        answer: answer && {
+          operationId: answer.operationId,
+          ts: answer.ts,
+          sha256: answer.sha256,
+          bytes: answer.bytes,
+          chart: l2Chart(answer.chart),
+        },
+      }),
+    ),
+    toolAssignment: ta && {
+      original: l2Original(ta.original),
+      state: ta.state,
+      restored: ta.restored,
+    },
     outcome: ['passed', 'blocked', 'failed', 'configuration_valid_live_not_run'].includes(
       report.outcome,
     )
@@ -2640,14 +2686,14 @@ function driverEvidence(report) {
             'missing_E2E_ADMIN_TOKEN',
             'invalid_mcp_structural_answer',
             'stub_mode_required',
+            'channel_tool_restore_unconfirmed',
+            'interrupted',
           ].includes(report.reason)
             ? report.reason
             : 'mcp_instance_check_failed',
         }
       : {}),
-    ...(chart?.depth === 1 && Number.isSafeInteger(chart.nodes) && chart.nodes > 0
-      ? { tool: 'get_org_chart', depth: 1, nodes: chart.nodes }
-      : {}),
+    ...(chart ? { tool: 'get_org_chart', ...chart } : {}),
     ...(typeof report.modelModeSwitch?.restored === 'boolean'
       ? {
           gatewayRestored:
@@ -2779,12 +2825,16 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       }
     }
     report.project = d.project;
+    if (report.file === l2Path) report.channel = { teamId, channelId };
     if (values['resume-report']) {
       const prior = JSON.parse(fs.readFileSync(path.resolve(values['resume-report']), 'utf8'));
       if (
         prior.project !== d.project ||
+        (report.file === l2Path &&
+          (prior.channel?.teamId !== teamId || prior.channel?.channelId !== channelId)) ||
         prior.scenario?.sha256 !== report.scenario.sha256 ||
-        JSON.stringify(prior.selectedModel) !== JSON.stringify(selection) ||
+        JSON.stringify(prior.selectedModel) !==
+          JSON.stringify(report.file === l2Path ? l2Model(selection) : selection) ||
         !Array.isArray(prior.attempts) ||
         !prior.attempts.length ||
         prior.attempts.length > scenario.steps.length
@@ -2792,6 +2842,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
         fail('retained_report_scope_mismatch');
       report.resumedFrom = path.resolve(values['resume-report']);
       report.attempts = prior.attempts;
+      if (report.file === l2Path && prior.toolAssignment && !prior.toolAssignment.restored)
+        report.toolAssignment = {
+          original: l2Original(prior.toolAssignment.original),
+          state: 'changing',
+        };
     }
     // A sandbox or publish scenario starts on an empty static sandbox (handover:
     // reset between scenarios); a resumed report continues on the sandbox it left.

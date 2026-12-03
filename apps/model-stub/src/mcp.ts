@@ -12,15 +12,15 @@ export function mcpResultMarker(text: string, requested: string): string {
       return invalid;
     const lines: string[] = chart[0].tree.trimEnd().split(/\r?\n/);
     const branch = /^((?:│ {3}| {4}|\| {3})*)(?:[├└]── |[+\x60]-- )([^\s].*)$/u;
-    // Root records have a person glyph, one email field and an optional label.
-    const rootRecord =
+    // Person records have a person glyph, one email field and an optional label.
+    const personRecord =
       /^👤 [\w%+-]+(?:\.[\w%+-]+)*@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}(?: \([^()\r\n]+\))?$/u;
     let depth = 0,
       previous = 0;
     for (const line of lines) {
       const child = branch.exec(line);
       const level = child ? 2 + child[1]!.length / 4 : 1;
-      if (!child && !rootRecord.test(line)) return invalid;
+      if (!personRecord.test(child?.[2] ?? line)) return invalid;
       if (level > previous + 1 || level > maxDepth) return invalid;
       depth = Math.max(depth, level);
       previous = level;
