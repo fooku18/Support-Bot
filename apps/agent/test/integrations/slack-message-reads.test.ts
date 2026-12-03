@@ -227,6 +227,38 @@ describe('adapter client', () => {
     }
   });
 
+  it('points to message search for a public channel the bot is not in, when search is offered', async () => {
+    const client = {
+      linked: async () => ({ refused: 'bot_not_member' }),
+    } as unknown as NativeMessageClient;
+    const searched = await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
+      search: true,
+    });
+    expect(searched.ok).toBe(false);
+    expect(searched.output).toMatch(/^bot_not_member: /);
+    expect(searched.output).toContain('slack_search_messages');
+    expect(searched.output).toContain('`in:<#C0ALERTS1> after:2026-10-24 before:2026-10-26`');
+    expect(searched.output).toContain('`p1792930000100001`');
+    expect(
+      await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
+        search: false,
+      }),
+    ).toEqual({
+      ok: false,
+      output: `bot_not_member: ${SLACK_READ_REFUSAL_TEXT.bot_not_member}`,
+    });
+  });
+
+  it('keeps the other refusals when search is offered', async () => {
+    for (const refused of ['channel_unavailable', 'shared_channel', 'requester_not_member']) {
+      const client = { linked: async () => ({ refused }) } as unknown as NativeMessageClient;
+      const result = await readSlackMessage(client, identity, { permalink: PERMALINK }, signal(), {
+        search: true,
+      });
+      expect(result.output).not.toContain('slack_search_messages');
+    }
+  });
+
   it('refuses a value that is no message link without calling the adapter', async () => {
     const linked = vi.fn();
     const client = { linked } as unknown as NativeMessageClient;

@@ -174,12 +174,22 @@ export interface SlackReadOutput {
   data?: unknown;
 }
 
+const SEARCH_WINDOW_MS = 14 * 3_600_000;
+
+function searchHint(link: SlackMessageLink): string {
+  const ms = Number(link.messageTs) * 1000;
+  const day = (offset: number) => new Date(ms + offset).toISOString().slice(0, 10);
+  const id = `p${link.messageTs.replace('.', '')}`;
+  return `The bot is not a member of the linked channel, but it is a public channel of this workspace. Find the message with slack_search_messages, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding words from the conversation when a page has no match, and use the result whose permalink contains \`${id}\`. Search returns text without images or the whole thread: say so when it matters. If it is not found, someone there can invite the bot, or the user can paste the message.`;
+}
+
 /** One model-requested read. Failures are fixed sentences, never upstream text. */
 export async function readSlackMessage(
   client: NativeMessageClient,
   identity: SlackReadIdentity,
   args: { permalink?: unknown },
   signal: AbortSignal,
+  options: { search?: boolean } = {},
 ): Promise<SlackReadOutput> {
   const link = parseSlackMessageLink(args.permalink);
   if (!link)
@@ -195,8 +205,13 @@ export async function readSlackMessage(
     signal.throwIfAborted();
     return { ok: false, output: 'Slack could not be read right now; do not retry in this turn.' };
   }
-  if ('refused' in read)
-    return { ok: false, output: `${read.refused}: ${SLACK_READ_REFUSAL_TEXT[read.refused]}` };
+  if ('refused' in read) {
+    const text =
+      read.refused === 'bot_not_member' && options.search
+        ? searchHint(link)
+        : SLACK_READ_REFUSAL_TEXT[read.refused];
+    return { ok: false, output: `${read.refused}: ${text}` };
+  }
   return { ok: true, output: JSON.stringify(read), data: read };
 }
 

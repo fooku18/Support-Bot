@@ -6,6 +6,7 @@ import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import type { SearchRun } from '../../src/application/agent-options.js';
+import type { NativeMessageClient } from '../../src/integrations/slack/message-client.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import {
   SLACK_ADAPTER,
@@ -112,11 +113,17 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
   });
 }
 
-async function bind(kinds: Array<'gitlab' | 'slack'>, url: string, run?: SearchRun) {
+async function bind(
+  kinds: Array<'gitlab' | 'slack'>,
+  url: string,
+  run?: SearchRun,
+  messages?: NativeMessageClient,
+) {
   const cfg = config(kinds);
   return nativeReadServices({
     configuration: async () => cfg,
     cli: { url, token: 'synthetic-cli', readinessRetryMs: 0 },
+    ...(messages ? { messages } : {}),
   })({ teamId: TEAM, channelId: 'CCHAN' } as never, new AbortController().signal, run);
 }
 
@@ -253,6 +260,27 @@ describe('Slack message search binding', () => {
     ).services.slackSearchMessages({ query: 'x' });
     expect(result.ok).toBe(false);
     expect(outcomes).toEqual(['completed', 'action_token_invalid']);
+  });
+
+  it('points a link into a channel the bot is not in to search only while search is offered', async () => {
+    const notMember = {
+      linked: async () => ({ refused: 'bot_not_member' }),
+    } as unknown as NativeMessageClient;
+    const permalink = 'https://example.slack.com/archives/C0OTHER1/p1792930000100001';
+    const runtime = await slackRuntime(true);
+    const searching = await bind(
+      ['slack'],
+      runtime.url,
+      { actionToken: ACTION_TOKEN, searched() {} },
+      notMember,
+    );
+    expect((await searching.services.slackReadMessage!({ permalink })).output).toContain(
+      'slack_search_messages',
+    );
+    const without = await bind(['slack'], runtime.url, undefined, notMember);
+    expect((await without.services.slackReadMessage!({ permalink })).output).not.toContain(
+      'slack_search_messages',
+    );
   });
 
   it('leaves search off without an action token', async () => {

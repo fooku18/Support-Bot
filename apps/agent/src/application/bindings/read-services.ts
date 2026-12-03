@@ -427,7 +427,9 @@ export function nativeReadServices(options: {
         async slackReadMessage(args) {
           if (!slack || !options.messages) return unavailable();
           return {
-            ...(await readSlackMessage(options.messages, identity, args, signal)),
+            ...(await readSlackMessage(options.messages, identity, args, signal, {
+              search: !!searchToken,
+            })),
             operationId: 'native-slack-read',
           };
         },

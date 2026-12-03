@@ -31,7 +31,12 @@ and after the read:
   and group messages are never readable.
 
 An unknown status counts as a refusal. The model gets the reason and tells the
-user what to change. For a private channel elsewhere it learns only that the
+user what to change. When only the bot's membership is missing, the channel
+is a public one of this workspace: if [message search](#message-search) is
+offered in that run, the refusal names a search for the linked channel and
+day instead, and the model reports the message's text from the search
+result, without its images or full thread. Search runs with the asking
+user's permissions, so it shows nothing that user could not open. For a private channel elsewhere it learns only that the
 channel cannot be read. One read returns at most 50 messages and about 24 kB;
 the linked message always comes first in that budget.
 
