@@ -47,7 +47,6 @@ export interface CostRequestRow {
   status: number;
   durationMs: number;
   outcome: 'completed' | 'failed' | 'interrupted';
-  billedUsd: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
 }
@@ -160,7 +159,6 @@ function requestFields(now: number): Record<keyof CostRequestRow, Field> {
     status: (value, where) => (value === 0 ? 0 : integer(100, 599, false)(value, where)),
     durationMs: integer(0, 7 * DAY_MS, false),
     outcome: oneOf(['completed', 'failed', 'interrupted']),
-    billedUsd: money,
     inputTokens: integer(0, MAX_TOKENS, true),
     outputTokens: integer(0, MAX_TOKENS, true),
   };
@@ -205,10 +203,6 @@ function parseRows<T>(value: unknown, name: string, fields: Record<string, Field
     }
     const out: Record<string, unknown> = {};
     for (const [key, check] of Object.entries(fields)) {
-      if (key === 'billedUsd' && !Object.hasOwn(row, key)) {
-        out[key] = null;
-        continue;
-      }
       if (!Object.hasOwn(row, key)) throw new CostInputError(`${where}.${key} is missing`);
       out[key] = check(row[key], `${where}.${key}`);
     }
@@ -323,8 +317,6 @@ export interface CostSums {
   steps: number;
   pricedSteps: number;
   stepUsd: number;
-  pricedRequests: number;
-  billedUsd: number;
   key: Record<string, string | number | null>;
   requests: number;
   completedRequests: number;
@@ -355,8 +347,7 @@ export interface CostAggregate {
   completedRequests: number;
   failedRequests: number;
   interruptedRequests: number;
-  billedUsd: number | null;
-  pricedRequests: number;
+  billedUsd: null;
   runs: number;
   estimateUsd: number | null;
   inputTokens: number;
@@ -419,8 +410,7 @@ export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
     completedRequests: sums.completedRequests,
     failedRequests: sums.failedRequests,
     interruptedRequests: sums.interruptedRequests,
-    billedUsd: sums.pricedRequests > 0 ? usd(sums.billedUsd) : null,
-    pricedRequests: sums.pricedRequests,
+    billedUsd: null,
     runs: sums.runs,
     estimateUsd: sums.runsWithEstimate > 0 ? usd(sums.estimateUsd) : null,
     inputTokens: sums.inputTokens,
@@ -434,8 +424,6 @@ export const EMPTY_COST_SUMS: Omit<CostSums, 'key'> = {
   steps: 0,
   pricedSteps: 0,
   stepUsd: 0,
-  pricedRequests: 0,
-  billedUsd: 0,
   requests: 0,
   completedRequests: 0,
   failedRequests: 0,
@@ -563,7 +551,6 @@ export function costsCsv(view: CostsView): string {
     'output_tokens',
     'cache_read_tokens',
     'cache_creation_tokens',
-    'priced_requests',
     'agent_model_estimate_usd',
     'priced_steps',
     'steps',
@@ -583,7 +570,6 @@ export function costsCsv(view: CostsView): string {
       row.outputTokens,
       row.cacheReadTokens,
       row.cacheCreationTokens,
-      row.pricedRequests,
       row.stepUsd,
       row.pricedSteps,
       row.steps,

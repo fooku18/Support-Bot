@@ -51,7 +51,6 @@ export interface CostRequestRow {
   status: number;
   durationMs: number;
   outcome: 'completed' | 'failed' | 'interrupted';
-  billedUsd: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
 }
@@ -81,7 +80,7 @@ export interface CostRunRow {
 
 export type RequestObservation = Pick<
   CostRequestRow,
-  'completedAt' | 'status' | 'durationMs' | 'outcome' | 'inputTokens' | 'outputTokens' | 'billedUsd'
+  'completedAt' | 'status' | 'durationMs' | 'outcome' | 'inputTokens' | 'outputTokens'
 >;
 
 export interface CostSink {
@@ -172,7 +171,6 @@ export class CostLedger implements CostSink {
         status: observation.status,
         durationMs: observation.durationMs,
         outcome: observation.outcome,
-        billedUsd: observation.billedUsd,
         inputTokens: observation.inputTokens,
         outputTokens: observation.outputTokens,
       },

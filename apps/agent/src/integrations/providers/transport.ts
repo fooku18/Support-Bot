@@ -6,7 +6,7 @@ import { ExecutorError } from './error.js';
 import { answerFailure, providerHttpFailure } from '../../mastra/runtime/failure.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 
-type Usage = Pick<RequestObservation, 'inputTokens' | 'outputTokens' | 'billedUsd'>;
+type Usage = Pick<RequestObservation, 'inputTokens' | 'outputTokens'>;
 const MAX_ACCOUNTING_LINE = 256 * 1024;
 const defaultLog = createStageLogger('model-transport');
 
@@ -68,8 +68,6 @@ function readEvent(line: string, usage: Usage, stream: { terminal: boolean; erro
     const output = data?.output_tokens ?? data?.candidatesTokenCount;
     if (Number.isSafeInteger(input) && input >= 0) usage.inputTokens = input;
     if (Number.isSafeInteger(output) && output >= 0) usage.outputTokens = output;
-    if (Number.isFinite(data?.cost) && data.cost >= 0 && data.cost < 1_000_000)
-      usage.billedUsd = data.cost;
     if (
       event.type === 'message_stop' ||
       event.type === 'response.completed' ||
@@ -81,7 +79,7 @@ function readEvent(line: string, usage: Usage, stream: { terminal: boolean; erro
     if (event.type === 'error' || event.type === 'response.failed' || event.error)
       stream.error = true;
   } catch {
-    // The SDK interprets the provider payload.
+    // The SDK interprets the provider payload. Accounting accepts counts only.
   }
 }
 
@@ -98,12 +96,7 @@ function observeResponse(
   const decoder = new TextDecoder();
   const sse = response.headers.get('content-type')?.includes('text/event-stream') ?? false;
   const state = { terminal: false, error: false };
-  const usage: Usage = { inputTokens: null, outputTokens: null, billedUsd: null };
-  const costHeader = !sse && response.headers.get('x-litellm-response-cost');
-  if (costHeader && /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(costHeader)) {
-    const cost = Number(costHeader);
-    if (cost < 1_000_000) usage.billedUsd = cost;
-  }
+  const usage: Usage = { inputTokens: null, outputTokens: null };
   const onAbort = () => finish('interrupted', usage);
   let line = '';
   let discarded = false;
@@ -217,11 +210,6 @@ export function guardedModelFetch(options: {
       throw answerFailure('authorization_denied');
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    let headers = init.headers;
-    if (binding.accounting && body.stream === true) {
-      headers = new Headers(headers);
-      headers.set('x-litellm-include-cost-in-streaming-usage', 'true');
-    }
     for (let attempt = 1; ; attempt++) {
       // A reconnect is a new dispatch: current authority and the search grant
       // are checked again, and the ledger records each attempt on its own.
@@ -235,7 +223,7 @@ export function guardedModelFetch(options: {
       const elapsed = () => Math.round(performance.now() - started);
       const finish = (
         outcome: RequestObservation['outcome'],
-        usage: Usage = { inputTokens: null, outputTokens: null, billedUsd: null },
+        usage: Usage = { inputTokens: null, outputTokens: null },
       ) => {
         if (recorded) return;
         recorded = true;
@@ -250,7 +238,6 @@ export function guardedModelFetch(options: {
       try {
         const response = await (binding.fetchImpl ?? fetch)(url, {
           ...init,
-          headers,
           signal,
           redirect: 'error',
         });

@@ -1988,7 +1988,7 @@ describe('admin app', () => {
 
     it('serves /api/costs to an API token or a session, never anonymously', async () => {
       await postCosts({
-        requests: [requestRow({ outcome: 'interrupted' }), requestRow({ billedUsd: 0.003 })],
+        requests: [requestRow({ outcome: 'interrupted' }), requestRow()],
         runs: [runRow],
       });
       expect((await call('/api/costs')).status).toBe(401);
@@ -2015,8 +2015,7 @@ describe('admin app', () => {
         runs: 1,
         completedRequests: 1,
         interruptedRequests: 1,
-        billedUsd: 0.003,
-        pricedRequests: 1,
+        billedUsd: null,
         estimateUsd: 0.0042,
       });
       expect(view.ledger).toMatchObject({

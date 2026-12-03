@@ -418,7 +418,6 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
   });
   const body = JSON.stringify({
     model: selection.model,
-    stream: true,
     tools: [{ type: 'web_search_20250305', max_uses: 1 }],
   });
   await expect(
@@ -427,21 +426,7 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
   authorizeSearch.mockRejectedValueOnce(new Error('revoked'));
   await expect(dispatch(endpoint, { method: 'POST', body })).rejects.toThrow('revoked');
   expect(fetchImpl).not.toHaveBeenCalled();
-  fetchImpl.mockResolvedValueOnce(
-    new Response(
-      'data: {"message":{"usage":{"input_tokens":7}}}\n\ndata: {"type":"message_delta","usage":{"output_tokens":3,"cost":0.00042}}\n\ndata: {"type":"message_stop"}\n\n',
-      { headers: { 'content-type': 'text/event-stream', 'x-litellm-key-spend': '50' } },
-    ),
-  );
-  await (await dispatch(endpoint, { method: 'POST', body })).text();
-  expect(
-    new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get(
-      'x-litellm-include-cost-in-streaming-usage',
-    ),
-  ).toBe('true');
-  fetchImpl.mockResolvedValueOnce(
-    Response.json({ usage: {} }, { headers: { 'x-litellm-response-cost': '0' } }),
-  );
+  fetchImpl.mockResolvedValueOnce(Response.json({ usage: { input_tokens: 7, output_tokens: 3 } }));
   await (await dispatch(endpoint, { method: 'POST', body })).json();
   fetchImpl.mockResolvedValueOnce(new Response('private provider detail', { status: 429 }));
   await expect(dispatch(endpoint, { method: 'POST', body })).rejects.toThrow(
@@ -458,13 +443,11 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
     'error',
     'error',
     'error',
-    'error',
   ]);
   expect(recordRequest.mock.calls.map(([, observation]) => observation)).toMatchObject([
-    { status: 200, outcome: 'completed', inputTokens: 7, outputTokens: 3, billedUsd: 0.00042 },
-    { status: 200, outcome: 'completed', billedUsd: 0 },
-    { status: 429, outcome: 'failed', billedUsd: null },
-    { status: 200, outcome: 'interrupted', billedUsd: null },
+    { status: 200, outcome: 'completed', inputTokens: 7, outputTokens: 3 },
+    { status: 429, outcome: 'failed' },
+    { status: 200, outcome: 'interrupted' },
   ]);
 });
 

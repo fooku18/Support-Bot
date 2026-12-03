@@ -1385,8 +1385,8 @@ export class AdminStore {
     const now = Date.now();
     const insertRequest = `INSERT INTO provider_requests (id, instance, day, completed_at, received_at, team_id,
          channel_id, root_ts, run_id, run_seq, attempt, mode, requester_user_id, model, route,
-         connection, status, duration_ms, outcome, input_tokens, output_tokens, billed_usd)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         connection, status, duration_ms, outcome, input_tokens, output_tokens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`;
     const insertRun = `INSERT INTO cost_runs (run_id, attempt, instance, day, completed_at, received_at,
          team_id, channel_id, root_ts, mode, model, requester_user_id, input_tokens, output_tokens,
@@ -1420,7 +1420,6 @@ export class AdminStore {
           row.outcome,
           row.inputTokens,
           row.outputTokens,
-          row.billedUsd,
         );
       }
       for (const row of batch.runs) {
@@ -1497,7 +1496,6 @@ export class AdminStore {
     };
     for (const row of await this.all(
       `SELECT ${select}, COUNT(*) AS requests,
-         COUNT(billed_usd) AS priced_requests, COALESCE(SUM(billed_usd), 0) AS billed_usd,
          SUM(CASE WHEN outcome = 'completed' THEN 1 ELSE 0 END) AS completed,
          SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed,
          SUM(CASE WHEN outcome = 'interrupted' THEN 1 ELSE 0 END) AS interrupted,
@@ -1509,8 +1507,6 @@ export class AdminStore {
     )) {
       const sums = entry(row);
       sums.requests = Number(row.requests);
-      sums.pricedRequests = Number(row.priced_requests);
-      sums.billedUsd = Number(row.billed_usd);
       sums.completedRequests = Number(row.completed);
       sums.failedRequests = Number(row.failed);
       sums.interruptedRequests = Number(row.interrupted);

@@ -13,7 +13,6 @@ import { AdminStore } from '../src/store.js';
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const costRequest = (): CostRequestRow => ({
-  billedUsd: null,
   id: randomUUID(),
   instance: 'test',
   completedAt: Date.now(),
