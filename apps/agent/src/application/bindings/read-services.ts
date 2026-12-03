@@ -47,6 +47,7 @@ import {
   type SlackOperation,
 } from '../../integrations/slack/slack-api-adapter.js';
 import {
+  listChannelThreads,
   readSlackMessage,
   type NativeMessageClient,
 } from '../../integrations/slack/message-client.js';
@@ -427,6 +428,13 @@ export function nativeReadServices(options: {
           if (!slack || !options.messages) return unavailable();
           return {
             ...(await readSlackMessage(options.messages, identity, args, signal)),
+            operationId: 'native-slack-read',
+          };
+        },
+        async slackChannelThreads(args) {
+          if (!slack || !options.messages) return unavailable();
+          return {
+            ...(await listChannelThreads(options.messages, identity, args, signal)),
             operationId: 'native-slack-read',
           };
         },

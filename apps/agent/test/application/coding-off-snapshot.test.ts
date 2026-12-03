@@ -99,8 +99,8 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
 
 // The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '01f6b5a4365838e685950b7370844a5546acbe9673545993a511cca26896a062',
-  hash: '082a287231ce6f258ba13956e7fe0b593474e6aa1200f7e1ed46fbb4961dbf54',
+  instructions: '6ba09d5e02c50e1a411f404568dbfd34ba317ad8d206e308d2fd429680dd9f1e',
+  hash: 'cd7906ffb1ee0c09c91a1e42ebefcdd50d72d451543a18e3bd9329d5d55790ce',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
@@ -159,8 +159,8 @@ describe('the coding deployments pin their own instructions, limits and executio
     expect(
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
-      instructions: 'bf3beff5991b0e89952757d948062296ee16859723c5b06ecb834cde034a55dd',
-      hash: '860cd0b2f2ea7554bf594c48c2e4dd7681caf8dc9d3d6c8091a6e29a82c95906',
+      instructions: 'a4ad112247b7281e78afb6fe041c20539651f9394471e353b1c15c5f9716cb57',
+      hash: 'b95d9f7f1619079d62c65f439cff275a646de0ed83a37fc28132e06243fd7a7f',
     });
   });
 
@@ -173,8 +173,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '33d6e79f2d28439cfdb0715e4c8a2e2854e41d34ce45a0d82dbf399fd70d223c',
-      hash: '03f1393448363bafa2ac5721f7874ab07c311553384bc70217bf9daf2d0d0d31',
+      instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
+      hash: 'b981ced8944f0cf8e1c4bd32a9c443719aa7392d4b22832881335e53806aa860',
     });
   });
 
@@ -188,8 +188,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         true,
       ),
     ).toEqual({
-      instructions: '6f588effeb3d15ef10064036d0870ebd52a754d72e85fa5a5f05a8a50a8f3003',
-      hash: 'e66f57f2dba4cece24d79fc98916429c578000b57ef80221746d48c47ec8f8ac',
+      instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
+      hash: '87ea6a8e4d2055d1c0f4c6ee993ab395676b61431406e1923b09a7df6d729d38',
     });
   });
 });

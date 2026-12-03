@@ -363,6 +363,8 @@ export interface ReplyPage {
     /** This app's delivery metadata, when the message carries it. */
     delivery?: DeliveryMetadata;
     commandReceiptId?: string;
+    thread_ts?: string;
+    reply_count?: number;
   }>;
   nextCursor?: string;
   isLimited?: boolean;
@@ -398,26 +400,53 @@ export async function fetchRepliesPage(
     const metadata = wide.response_metadata ?? {};
     const messages = Array.isArray(wide.messages) ? wide.messages : [];
     return {
-      messages: messages.map((message) => ({
-        ts: String(message.ts ?? ''),
-        user: typeof message.user === 'string' ? message.user : undefined,
-        bot_id: typeof message.bot_id === 'string' ? message.bot_id : undefined,
-        subtype: typeof message.subtype === 'string' ? message.subtype : undefined,
-        text: typeof message.text === 'string' ? message.text : undefined,
-        attachments: Array.isArray(message.attachments) ? message.attachments : undefined,
-        files: Array.isArray(message.files) ? message.files : undefined,
-        blocks: Array.isArray(message.blocks) ? message.blocks : undefined,
-        username: typeof message.username === 'string' ? message.username : undefined,
-        botProfileName: botProfileName(message.bot_profile),
-        edited: isEdited(message.edited),
-        delivery: parseDeliveryMetadata(message.metadata) ?? undefined,
-        commandReceiptId: commandReceiptId(message.metadata),
-      })),
+      messages: messages.map(pageMessage),
       nextCursor:
         typeof metadata.next_cursor === 'string' && metadata.next_cursor.length > 0
           ? metadata.next_cursor
           : undefined,
       isLimited: wide.is_limited === true,
+    };
+  } catch (err) {
+    throw asSlackPostError(err);
+  }
+}
+
+function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][number] {
+  return {
+    ts: String(message.ts ?? ''),
+    user: typeof message.user === 'string' ? message.user : undefined,
+    bot_id: typeof message.bot_id === 'string' ? message.bot_id : undefined,
+    subtype: typeof message.subtype === 'string' ? message.subtype : undefined,
+    text: typeof message.text === 'string' ? message.text : undefined,
+    attachments: Array.isArray(message.attachments) ? message.attachments : undefined,
+    files: Array.isArray(message.files) ? message.files : undefined,
+    blocks: Array.isArray(message.blocks) ? message.blocks : undefined,
+    username: typeof message.username === 'string' ? message.username : undefined,
+    botProfileName: botProfileName(message.bot_profile),
+    edited: isEdited(message.edited),
+    delivery: parseDeliveryMetadata(message.metadata) ?? undefined,
+    commandReceiptId: commandReceiptId(message.metadata),
+    thread_ts: typeof message.thread_ts === 'string' ? message.thread_ts : undefined,
+    reply_count: typeof message.reply_count === 'number' ? message.reply_count : undefined,
+  };
+}
+
+export async function fetchHistoryPage(
+  deps: SlackDeps,
+  args: { channel: string; oldest: string; latest?: string; limit: number },
+): Promise<{ messages: ReplyPage['messages']; hasMore: boolean }> {
+  try {
+    const result = (await deps.webClient.conversations.history({
+      channel: args.channel,
+      oldest: args.oldest,
+      ...(args.latest ? { latest: args.latest, inclusive: true } : {}),
+      limit: args.limit,
+      include_all_metadata: true,
+    })) as unknown as { messages?: Array<Record<string, unknown>>; has_more?: boolean };
+    return {
+      messages: (Array.isArray(result.messages) ? result.messages : []).map(pageMessage),
+      hasMore: result.has_more === true,
     };
   } catch (err) {
     throw asSlackPostError(err);

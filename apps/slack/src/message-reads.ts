@@ -1,15 +1,27 @@
 import type { Installation } from './installations.js';
 import { fileDescriptors } from './file-descriptors.js';
 import { isChannelMember } from './membership.js';
-import { fetchRepliesPage, SlackPostError, type ReplyPage } from './slackclient.js';
+import {
+  fetchHistoryPage,
+  fetchRepliesPage,
+  SlackPostError,
+  type ReplyPage,
+} from './slackclient.js';
 import { flattenMessageContent, flattenOwnAnswer } from './generated/slack-message-content.js';
 import {
+  SLACK_CHANNEL_HOURS,
+  SLACK_CHANNEL_MAX_HOURS,
+  SLACK_CHANNEL_QUERY_CHARS,
   SLACK_READ_BYTES,
   SLACK_READ_CHANNEL,
   SLACK_READ_MESSAGE_BYTES,
   SLACK_READ_MESSAGES,
   SLACK_READ_PAGES,
   SLACK_READ_TS,
+  formatSlackMessageLink,
+  type SlackChannelThread,
+  type SlackChannelThreads,
+  type SlackListedMessage,
   type SlackMessageLink,
   type SlackMessageRead,
   type SlackMessageRefusal,
@@ -108,12 +120,7 @@ export async function readLinkedMessage(
       rootTs: threadTs,
     }));
   } catch (error) {
-    if (
-      error instanceof SlackPostError &&
-      error.failure.kind === 'definite' &&
-      /\b(thread_not_found|message_not_found)\b/.test(error.failure.summary)
-    )
-      return { refused: 'message_not_found' };
+    if (missing(error)) return { refused: 'message_not_found' };
     throw error;
   }
   const readable = thread.filter((message) => message.subtype !== 'tombstone');
@@ -196,6 +203,191 @@ export async function readThreadContext(
   };
 }
 
+const CHANNEL_HISTORY = 200;
+const CHANNEL_THREAD_READS = 15;
+const CHANNEL_READS_PER_MINUTE = 30;
+const CHANNEL_BYTES = SLACK_READ_BYTES - 1_000;
+const LISTED_BYTES = 300;
+const ROOT_SUBTYPES = new Set([undefined, 'bot_message', 'file_share']);
+const scanReads = new Map<string, number[]>();
+
+function takeScanRead(teamId: string, now: number) {
+  const recent = (scanReads.get(teamId) ?? []).filter((at) => at > now - 60_000);
+  scanReads.set(teamId, recent);
+  if (recent.length >= CHANNEL_READS_PER_MINUTE) return false;
+  recent.push(now);
+  return true;
+}
+
+export async function readChannelThreads(
+  installation: Installation,
+  origin: { channelId: string; rootTs: string },
+  input: { hours?: unknown; query?: unknown; before?: unknown },
+  now = Date.now(),
+): Promise<SlackChannelThreads> {
+  const hours = input.hours ?? SLACK_CHANNEL_HOURS;
+  if (
+    typeof hours !== 'number' ||
+    !Number.isInteger(hours) ||
+    hours < 1 ||
+    hours > SLACK_CHANNEL_MAX_HOURS
+  )
+    throw new Error('invalid channel read window');
+  const query = input.query ?? '';
+  if (typeof query !== 'string' || query.length > SLACK_CHANNEL_QUERY_CHARS)
+    throw new Error('invalid channel read query');
+  const before = input.before ?? null;
+  if (before !== null && (typeof before !== 'string' || !SLACK_READ_TS.test(before)))
+    throw new Error('invalid channel read cursor');
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const channel = origin.channelId;
+  const history = await fetchHistoryPage(installation.slack, {
+    channel,
+    oldest: (now / 1000 - hours * 3600).toFixed(6),
+    ...(before ? { latest: before } : {}),
+    limit: CHANNEL_HISTORY,
+  });
+  let next: string | null = null;
+  const roots: Reply[] = [];
+  let reads = 0;
+  for (const root of history.messages) {
+    if (
+      root.ts === origin.rootTs ||
+      (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
+      !ROOT_SUBTYPES.has(root.subtype)
+    )
+      continue;
+    if (root.reply_count) {
+      if (reads === CHANNEL_THREAD_READS || !takeScanRead(installation.identity.teamId, now)) {
+        if (reads === 0) throw new Error('channel listing budget spent');
+        next = root.ts;
+        break;
+      }
+      reads++;
+    }
+    roots.push(root);
+  }
+  if (!next && history.hasMore && history.messages.length)
+    next = justBefore(history.messages.at(-1)!.ts);
+  if (!roots.length) return { threads: [], omitted: 0, next };
+  const [host, read] = await Promise.all([
+    workspaceHost(installation, channel, roots[0]!.ts),
+    Promise.all(
+      roots.map(async (root) => ({
+        root,
+        replies: root.reply_count ? await listedReplies(installation, channel, root.ts) : [],
+      })),
+    ),
+  ]);
+  const own = (message: Reply) => message.bot_id === installation.identity.botId;
+  const texts = new Map<Reply, string>();
+  const flat = (message: Reply) => {
+    let text = texts.get(message);
+    if (text === undefined) {
+      text = own(message) ? flattenOwnAnswer(message) : flattenMessageContent(message);
+      texts.set(message, text);
+    }
+    return text;
+  };
+  const matches = (message: Reply) => {
+    const text = flat(message).toLowerCase();
+    return terms.every((term) => text.includes(term));
+  };
+  const entry = (message: Reply, thread?: string): SlackListedMessage => {
+    const { message: listed } = threadMessage(message, LISTED_BYTES, own(message), flat(message));
+    if (terms.length && matches(message))
+      listed.text = excerpt(flat(message), terms[0]!, LISTED_BYTES);
+    return {
+      ...listed,
+      link: formatSlackMessageLink(host, {
+        channelId: channel,
+        messageTs: message.ts,
+        threadTs: thread ?? null,
+      }),
+    };
+  };
+  const threads = read.flatMap(({ root, replies }) => {
+    if (!replies || (terms.length && !matches(root) && !replies.some(matches))) return [];
+    const answers = replies.filter((m) => own(m) && m.delivery?.answer === true);
+    const people = replies.filter((m) => !!m.user && !m.bot_id);
+    const chosen = new Set(
+      terms.length
+        ? [...replies.filter(matches).slice(-3), ...answers.slice(-1)]
+        : [...answers.slice(-1), ...people.slice(-2)],
+    );
+    const thread: SlackChannelThread = {
+      root: entry(root),
+      replyCount: root.reply_count ?? 0,
+      replies: replies.filter((m) => chosen.has(m)).map((m) => entry(m, root.ts)),
+    };
+    return [{ thread, size: Buffer.byteLength(JSON.stringify(thread)) }];
+  });
+  let bytes = 0;
+  const kept = new Set<SlackChannelThread>();
+  let cutoff: string | null = null;
+  for (const { thread, size } of threads.filter(({ thread }) => thread.replyCount > 0)) {
+    if (bytes + size > CHANNEL_BYTES) {
+      cutoff = thread.root.ts;
+      break;
+    }
+    bytes += size;
+    kept.add(thread);
+  }
+  let omitted = 0;
+  for (const { thread, size } of threads.filter(({ thread }) => thread.replyCount === 0)) {
+    if (cutoff && thread.root.ts <= cutoff) continue;
+    if (bytes + size > CHANNEL_BYTES || kept.size >= SLACK_READ_MESSAGES) {
+      omitted++;
+      continue;
+    }
+    bytes += size;
+    kept.add(thread);
+  }
+  return {
+    threads: threads.filter(({ thread }) => kept.has(thread)).map(({ thread }) => thread),
+    omitted,
+    next: cutoff ?? next,
+  };
+}
+
+async function listedReplies(installation: Installation, channel: string, rootTs: string) {
+  try {
+    const { thread } = await readPages(installation, { channel, rootTs }, 1);
+    return thread.filter((m) => m.ts !== rootTs && m.subtype !== 'tombstone');
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+}
+
+function missing(error: unknown) {
+  return (
+    error instanceof SlackPostError &&
+    error.failure.kind === 'definite' &&
+    /\b(thread_not_found|message_not_found)\b/.test(error.failure.summary)
+  );
+}
+
+function justBefore(ts: string) {
+  const micros = (BigInt(ts.replace('.', '')) - 1n).toString().padStart(16, '0');
+  return `${micros.slice(0, 10)}.${micros.slice(10)}`;
+}
+
+function excerpt(text: string, term: string, maxBytes: number) {
+  const head = clip(text, maxBytes);
+  if (!head.cut || head.text.toLowerCase().includes(term)) return head.text;
+  const at = Math.max(0, text.search(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')));
+  const half = Math.floor(maxBytes / 2);
+  return `${clip(text, half).text} …${clip(text.slice(Math.max(0, at - 40)), half).text}`;
+}
+
+async function workspaceHost(installation: Installation, channel: string, ts: string) {
+  const result = await installation.slack.webClient.chat.getPermalink({ channel, message_ts: ts });
+  const host = result.ok && result.permalink ? new URL(result.permalink).hostname : '';
+  if (!host.endsWith('.slack.com')) throw new Error('Slack permalink unavailable');
+  return host;
+}
+
 /** The linked message and the root come first in the budget, then the thread in order. */
 function bound(thread: Reply[], linkedTs: string, more: boolean) {
   const priority = [
@@ -220,11 +412,13 @@ function bound(thread: Reply[], linkedTs: string, more: boolean) {
   return { messages, omitted: thread.length - messages.length, truncated };
 }
 
-function threadMessage(reply: Reply, maxBytes: number, own = false) {
-  const { text, cut } = clip(
-    own ? flattenOwnAnswer(reply) : flattenMessageContent(reply),
-    maxBytes,
-  );
+function threadMessage(
+  reply: Reply,
+  maxBytes: number,
+  own = false,
+  flat = own ? flattenOwnAnswer(reply) : flattenMessageContent(reply),
+) {
+  const { text, cut } = clip(flat, maxBytes);
   const message: SlackThreadMessage = {
     ts: reply.ts,
     date: new Date(Number(reply.ts) * 1000).toISOString(),

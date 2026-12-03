@@ -36,6 +36,30 @@ export interface SlackThreadMessage {
   text: string;
 }
 
+export type SlackListedMessage = SlackThreadMessage & { link: string };
+
+export interface SlackChannelThread {
+  root: SlackListedMessage;
+  replyCount: number;
+  replies: SlackListedMessage[];
+}
+
+export interface SlackChannelThreads {
+  threads: SlackChannelThread[];
+  omitted: number;
+  next: string | null;
+}
+
+export interface SlackChannelThreadsInput {
+  hours?: number;
+  query?: string;
+  before?: string;
+}
+
+export const SLACK_CHANNEL_HOURS = 48;
+export const SLACK_CHANNEL_MAX_HOURS = 168;
+export const SLACK_CHANNEL_QUERY_CHARS = 100;
+
 export type SlackMessageRead =
   | { refused: SlackMessageRefusal }
   | {
@@ -110,4 +134,10 @@ export function parseSlackMessageLink(value: unknown): SlackMessageLink | null {
   const cid = url.searchParams.get('cid');
   if (cid !== null && cid !== path[1]) return null;
   return { channelId: path[1]!, messageTs: `${path[2]}.${path[3]}`, threadTs: thread };
+}
+
+/** @public */
+export function formatSlackMessageLink(host: string, link: SlackMessageLink): string {
+  const path = `https://${host}/archives/${link.channelId}/p${link.messageTs.replace('.', '')}`;
+  return link.threadTs ? `${path}?thread_ts=${link.threadTs}&cid=${link.channelId}` : path;
 }

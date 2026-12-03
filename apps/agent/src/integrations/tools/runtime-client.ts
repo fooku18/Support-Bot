@@ -201,6 +201,7 @@ export interface ServiceToolHandlers {
   slackSearchMessages(input: unknown): Promise<BrokerToolResult>;
   /** Reads one linked message and its thread through the Slack adapter. */
   slackReadMessage(input: { permalink?: unknown }): Promise<BrokerToolResult>;
+  slackChannelThreads(input: Record<string, unknown>): Promise<BrokerToolResult>;
 }
 /** One deadline covers headers and body, including the single admitted read retry. */
 function runtimeExchange(timeoutMs: number, attemptSignal?: AbortSignal, gitlab = false) {
