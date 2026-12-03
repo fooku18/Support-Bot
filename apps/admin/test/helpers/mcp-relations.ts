@@ -29,6 +29,22 @@ export async function verifyMcpRelations(db: AdminStore) {
     endpoint: 'https://mcp.example.org/test',
     token: 'synthetic-bearer',
   });
+  await expect(db.mcp.accessToken(s.id, 1)).rejects.toMatchObject({ status: 403 });
+  await db.mcp.switch('fixture', true);
+  await db.mcp.update('fixture', team, s.id, {
+    expectedEndpointRevision: 1,
+    endpoint: 'https://replacement.example.org/mcp',
+    token: 'replacement-fixture-token',
+  });
+  await expect(
+    db.mcp.update('fixture', team, s.id, {
+      expectedEndpointRevision: 1,
+      token: 'stale-fixture-token',
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect((await db.mcp.accessToken(s.id, 2)).accessToken).toBe('replacement-fixture-token');
+  await db.mcp.switch('fixture', false);
+  await expect(db.mcp.accessToken(s.id, 2)).rejects.toMatchObject({ status: 403 });
   await expect(db.mcp.assign('fixture', other, 'C1', [s.id])).rejects.toThrow('not found');
   await expect(
     db.run(
@@ -42,7 +58,7 @@ export async function verifyMcpRelations(db: AdminStore) {
   await expect(db.mcp.remove('fixture', team, s.id)).rejects.toThrow('C1');
   await expect(db.run('DELETE FROM mcp_servers WHERE id=?', s.id)).rejects.toThrow();
   await db.mcp.report(s.id, {
-    configRevision: 1,
+    configRevision: 2,
     ready: true,
     detail: null,
     checks: { auth: 'passed' },

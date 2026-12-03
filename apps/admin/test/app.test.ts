@@ -236,6 +236,10 @@ describe('admin app', () => {
         },
         body: JSON.stringify({ configRevision: 1 }),
       });
+    config.secretToken = 'synthetic-secret';
+    expect((await read('cli-runtime', config.secretToken)).status).toBe(403);
+    await store.mcp.switch('test', true);
+    config.secretToken = null;
     expect((await read('cli-runtime', 'synthetic-secret')).status).toBe(403);
     config.secretToken = 'synthetic-secret';
     expect((await read('runner', config.secretToken)).status).toBe(403);
@@ -245,11 +249,78 @@ describe('admin app', () => {
       id,
       accessToken: 'synthetic-bearer',
     });
+    await store.mcp.switch('test', false);
+    expect((await read('cli-runtime', config.secretToken)).status).toBe(403);
     for (const path of [basePath, basePath + '/' + id, '/config', '/audit']) {
       const response = await api(path);
       expect(response.status).toBe(200);
       expect(await response.text()).not.toContain('synthetic-bearer');
     }
+  });
+
+  it('enforces Bearer length and whitespace rules on creation, rotation and endpoint changes', async () => {
+    await pair();
+    const path = '/installations/T0TEAM1/mcp-servers';
+    const input = {
+      slug: 'token-rule',
+      label: 'Token rule',
+      endpoint: 'https://mcp.example.org/mcp',
+    };
+    const refused = async (response: Response, value: string) => {
+      expect(response.status).toBe(400);
+      const text = await response.text();
+      expect(text).toContain('16 characters and no whitespace');
+      expect(text).not.toContain(value);
+    };
+    const short = '0123456789abcde',
+      spaced = '0123456789 abcdef';
+    for (const token of [short, spaced])
+      await refused(await api(path, 'POST', { ...input, token }), token);
+    const result = await api(path, 'POST', { ...input, token: '0123456789abcdef' });
+    expect(result.status).toBe(201);
+    const {
+      server: { id },
+    } = (await result.json()) as { server: { id: string } };
+    for (const edit of [{}, { endpoint: 'https://other.example.org/mcp' }])
+      for (const token of [short, spaced])
+        await refused(
+          await api(path + '/' + id, 'PATCH', { ...edit, token, expectedEndpointRevision: 1 }),
+          token,
+        );
+    expect(
+      (
+        await api(path + '/' + id, 'PATCH', {
+          token: 'abcdefghijklmnop',
+          expectedEndpointRevision: 1,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it('accepts a full thousand-tool Custom selection over HTTP', async () => {
+    await pair();
+    const basePath = '/installations/T0TEAM1/mcp-servers';
+    const { id } = await store.mcp.create('test', 'T0TEAM1', {
+      slug: 'large',
+      label: 'Large',
+      endpoint: 'https://mcp.example.org/path',
+      token: 'synthetic-bearer',
+    });
+    const tools = Array.from({ length: 1000 }, (_, i) => ({
+      name: 'lookup_' + i,
+      schemaHash: 'a'.repeat(64),
+    }));
+    await store.mcp.report(id, {
+      configRevision: 1,
+      ready: true,
+      detail: null,
+      checks: {},
+      inventory: tools.map((t) => ({ ...t, classification: 'read_only', inputSchemaBytes: 32 })),
+    });
+    expect(
+      (await api(basePath + '/' + id, 'PATCH', { mode: 'custom', allowed: tools })).status,
+    ).toBe(200);
+    expect((await store.mcp.detail('T0TEAM1', id)).server.allowed).toHaveLength(1000);
   });
 
   it('requires HTTPS through the proxy for everything but health and internal routes', async () => {

@@ -89,6 +89,7 @@ The reference mock is `plans/remote-mcp-servers-mock-a.html`, committed next to 
 
 | Limit | Value | Why |
 |---|---|---|
+| Bearer token | 16 or more characters, no whitespace | Redaction must not collide with ordinary text |
 | Servers per channel | 16 | 1 built-in role + 16 server roles fit the parser's 32 roles per binding |
 | Policy | unchanged `MAX_ROLES` 64, `MAX_POLICY_BYTES` 65,536 | Check the compiled policy in the write transaction and report which limit was hit |
 | Input schema per tool | 16 KB | Larger schemas are marked "Schema too large" and can't be selected |
@@ -317,3 +318,15 @@ Custom approvals carry the reviewed schema digest. Saving a stale digest is refu
 - T4 on `support-agent-mcp`, tag `mcp-m2-data-final`, matched the main baseline. Seven of eight scenarios passed. Only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. The driver restored gateway mode, and API readback confirmed MCP off and the persisted n8n server unassigned. Instance evidence is in `artifacts/native-live/suite-eed82eec-f697-466d-b1d8-2819d45218fb/summary.json` under the designated instance directory.
 
 Status: Human review. M2 is ready for its stacked PR review.
+
+### M2 review round 1
+
+The credential broker checks the deployment switch inside its read transaction. A credential PATCH requires the endpoint revision the administrator saw. Migration and deletion tests exercise these boundaries on SQLite and PostgreSQL.
+
+Every compiled candidate, including the prospective document while off, must fit in 1 MiB. Discovery retains the latest inventory when a channel would exceed its schema budget. That channel keeps the assignment with a capacity failure, and healthy siblings retain their capacity. A subsequent report re-evaluates the binding. Compilation uses admin-authored failure messages. Status ingestion scrubs credential-shaped text and checks enum values without coercion. The workspace server PATCH accepts up to 512 KiB, covering a full 1,000-tool selection.
+
+- All nine MCP store tests passed on SQLite and on a disposable PostgreSQL instance. The HTTP regression saved and read back 1,000 Custom pins. The previous image's compiler matched both legacy documents byte for byte and its reader accepted them.
+- T0 passed. T2 passed 191 tests. The seven focused MCP and Datadog suites passed 88 tests. T3 passed all [83 application checks](../artifacts/native/application/715efe4b/summary.json), [19 tools checks](../artifacts/native/tools/478a7827/summary.json), [18 backup checks](../artifacts/native/backup/9f6c4c08/summary.json) and [2 settings checks](../artifacts/native/settings/4d3fc042/summary.json).
+
+- Owner decision, 2026-12-03: token creation and replacement require at least 16 characters and prohibit whitespace. The dedicated instance’s n8n token passed a length-only check.
+- T1 passed before rebasing. T4 on `support-agent-mcp` exercised the new full-document size check on ordinary settings writes and matched main at 7/8. Only `stub-cancel-control-stops-a-held-run` failed (`expected_answer_fact_missing`). Gateway mode was restored. Instance evidence: `artifacts/native-live/suite-4aeb5baa-e2fa-4f8d-88ac-df44ee682fa5/summary.json`.

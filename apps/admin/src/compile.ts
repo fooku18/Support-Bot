@@ -429,7 +429,10 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     authorizationPolicy,
     toolAssignments,
   };
-  return { ...body, hash: documentHash(body) };
+  const candidate = { ...body, hash: documentHash(body) };
+  if (Buffer.byteLength(JSON.stringify(candidate)) > 1024 * 1024)
+    throw new CompileError('the complete compiled document exceeds 1048576 bytes');
+  return candidate;
 }
 
 /**

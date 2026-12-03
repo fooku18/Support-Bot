@@ -1690,7 +1690,12 @@ export function createApp(deps: AppDeps): AdminApp {
               ? MAX_COST_BODY_BYTES
               : /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/.test(url.pathname)
                 ? MCP_STATUS_BYTES
-                : MAX_BODY_BYTES,
+                : incoming.method === 'PATCH' &&
+                    /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
+                      url.pathname,
+                    )
+                  ? 512 * 1024
+                  : MAX_BODY_BYTES,
           ),
         };
         await handle(request, res);

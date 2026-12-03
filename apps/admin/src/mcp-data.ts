@@ -5,7 +5,6 @@ import {
   MCP_SCHEMA_BYTES,
   MCP_STATUS_BYTES,
   MCP_TOOL_NAME,
-  type McpCheckState,
   type McpInventoryTool,
   type McpServerStatus,
 } from './generated/mcp-servers.js';
@@ -46,7 +45,9 @@ export function endpointUrl(value: unknown): string {
 }
 
 export function bearerValue(value: unknown): string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(value) || value.length > 8192)
+  if (typeof value !== 'string' || value.length < 16 || /\s/.test(value))
+    throw new StoreError('Bearer token must contain at least 16 characters and no whitespace');
+  if (!/^[A-Za-z0-9._~+/-]+=*$/.test(value) || value.length > 8192)
     throw new StoreError('a Bearer token is required');
   return value;
 }
@@ -85,22 +86,47 @@ export function approvedTools(value: unknown, inventory: McpInventoryTool[]) {
   return pins.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
+const FAILURE_MESSAGES = new Map([
+  ['invalid_auth', 'Authentication failed'],
+  ['dns', 'DNS lookup failed'],
+  ['publicAddress', 'Destination refused'],
+  ['tls', 'TLS verification failed'],
+  ['initialize', 'Initialization failed'],
+  ['toolsList', 'Tool discovery failed'],
+]);
+
+export function readinessMessage(report: McpServerStatus | null) {
+  if (!report) return 'waiting for discovery';
+  if (report.ready) return null;
+  return FAILURE_MESSAGES.get(report.detail ?? '') ?? 'MCP server unavailable';
+}
+
+function scrub(value: unknown): unknown {
+  return typeof value === 'string'
+    ? value
+        .replace(/authorization\s*:[^\r\n]*/gi, '[redacted]')
+        .replace(/\bbearer\s+[^\s,;]+/gi, '[redacted]')
+    : value;
+}
+
 function inventoryTool(raw: unknown): McpInventoryTool {
   const t = object(raw);
-  const name = mcpText(t.name, 'inventory name', 128);
+  const name = mcpText(scrub(t.name), 'inventory name', 128);
   const size = t.inputSchemaBytes;
   if (
     typeof size !== 'number' ||
     !Number.isSafeInteger(size) ||
     size < 0 ||
-    !['read_only', 'unannotated', 'blocked'].includes(String(t.classification))
+    (t.classification !== 'read_only' &&
+      t.classification !== 'unannotated' &&
+      t.classification !== 'blocked')
   )
     throw new StoreError('invalid tool inventory');
   if (t.classification === 'blocked')
     return {
       name,
       classification: 'blocked',
-      reason: mcpText(t.reason, 'blocking reason', 64),
+      reason: mcpText(scrub(t.reason), 'blocking reason', 64),
       schemaHash: null,
       inputSchemaBytes: size,
     };
@@ -137,10 +163,10 @@ export function parseMcpStatus(raw: Record<string, unknown>): McpServerStatus {
   for (const [key, state] of Object.entries(object(raw.checks))) {
     if (
       !MCP_CHECKS.some((k) => k === key) ||
-      !['passed', 'failed', 'pending'].includes(String(state))
+      (state !== 'passed' && state !== 'failed' && state !== 'pending')
     )
       throw new StoreError('invalid discovery check');
-    checks[key as keyof typeof checks] = state as McpCheckState;
+    checks[key as keyof typeof checks] = state;
   }
   const inventory = raw.inventory.map(inventoryTool);
   const seen = new Map<string, boolean>();
@@ -153,7 +179,7 @@ export function parseMcpStatus(raw: Record<string, unknown>): McpServerStatus {
   return {
     configRevision: Number(raw.configRevision),
     ready: raw.ready,
-    detail: raw.detail === null ? null : mcpText(raw.detail, 'readiness detail', 500),
+    detail: raw.detail === null ? null : mcpText(scrub(raw.detail), 'readiness detail', 500),
     checks,
     inventory,
   };
