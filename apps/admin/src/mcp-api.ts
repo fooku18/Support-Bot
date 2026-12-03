@@ -17,10 +17,10 @@ export async function internalMcp(req: McpRequest, db: AdminStore, cfg: AdminCon
   if (req.method === 'GET' && req.path === '/internal/mcp-servers') {
     reply(
       200,
-      await db.transaction(async () => ({
-        enabled: await db.mcp.enabled(),
-        servers: await db.mcp.list(),
-      })),
+      await db.transaction(async () => {
+        const enabled = await db.mcp.enabled();
+        return { enabled, servers: enabled ? await db.mcp.list() : [] };
+      }),
     );
     return;
   }

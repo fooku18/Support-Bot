@@ -95,11 +95,13 @@ it('binds ciphertext to its owner and fences tokens, selection and readiness on 
   await db.mcp.report(s.id, report(1, [inventory('get_org_chart')]));
   await expect(
     db.mcp.update(actor, team, s.id, {
+      expectedEndpointRevision: 1,
       mode: 'custom',
       allowed: [{ name: 'get_org_chart', schemaHash: 'b'.repeat(64) }],
     }),
   ).rejects.toThrow('review permissions again');
   const saved = await db.mcp.update(actor, team, s.id, {
+    expectedEndpointRevision: 1,
     mode: 'custom',
     allowed: [{ name: 'get_org_chart', schemaHash: 'a'.repeat(64) }],
   });
@@ -120,6 +122,10 @@ it('binds ciphertext to its owner and fences tokens, selection and readiness on 
   ]) {
     await expect(db.mcp.update(actor, team, s.id, patch)).rejects.toMatchObject({ status: 409 });
   }
+  await expect(
+    db.mcp.update(actor, team, s.id, { mode: 'auto', expectedEndpointRevision: 1 }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect((await db.mcp.detail(team, s.id)).server.mode).toBe('custom');
   expect(moved).toMatchObject({
     mode: 'custom',
     allowed: [],
@@ -144,8 +150,11 @@ it('binds ciphertext to its owner and fences tokens, selection and readiness on 
 it('enforces count, input schema byte and policy role limits before committing assignments while off', async () => {
   const s = await create();
   const tools = Array.from({ length: 9 }, (_, i) => inventory('read_' + i, 'a'.repeat(64), 16384));
+  await db.mcp.switch(actor, true);
   await db.mcp.report(s.id, report(1, tools));
+  await db.mcp.switch(actor, false);
   await db.mcp.update(actor, team, s.id, {
+    expectedEndpointRevision: 1,
     mode: 'custom',
     allowed: tools.map(({ name, schemaHash }) => ({ name, schemaHash })),
   });
@@ -210,13 +219,15 @@ it('retains the ninth discovered schema and disables only its over-budget channe
     isPrivate: false,
     botMember: true,
   });
-  for (const s of [growing, sibling]) await db.mcp.update(actor, team, s.id, { mode: 'auto' });
+  for (const s of [growing, sibling])
+    await db.mcp.update(actor, team, s.id, { expectedEndpointRevision: 1, mode: 'auto' });
   const tools = Array.from({ length: 9 }, (_, i) => ({
     ...inventory('read_' + i, 'a'.repeat(64), 15000),
     classification: 'read_only',
   }));
   await db.mcp.assign(actor, team, channel, [growing.id, sibling.id]);
   await db.mcp.assign(actor, team, 'C2', [growing.id]);
+  await db.mcp.switch(actor, true);
   await db.mcp.report(sibling.id, report(2, [{ ...tools[0]!, inputSchemaBytes: 8000 }]));
   tools[8]!.inputSchemaBytes = 8000;
   await db.mcp.report(growing.id, report(2, tools.slice(0, 8)));
@@ -235,7 +246,13 @@ it('retains the ninth discovered schema and disables only its over-budget channe
     ]),
   );
   expect(bindings[1]!.mcpServers![0]!.ready).toBe(true);
-  await db.mcp.update(actor, team, growing.id, { mode: 'auto', denied: ['read_8'] });
+  await db.mcp.assign(actor, team, channel, [growing.id]);
+  expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers![0]!.ready).toBe(true);
+  await db.mcp.update(actor, team, growing.id, {
+    expectedEndpointRevision: 1,
+    mode: 'auto',
+    denied: ['read_8'],
+  });
   await db.mcp.report(growing.id, report(3, tools));
   expect((await db.currentDocument())!.toolAssignments[0]!.mcpServers!.every((b) => b.ready)).toBe(
     true,
@@ -252,6 +269,19 @@ it('scrubs reported text and publishes only admin-authored reasons', async () =>
     ready: false,
     detail: 'upstream Authorization: Bearer ' + secret,
   };
+  await db.mcp.report(s.id, {
+    ...base,
+    detail: 'echo ' + token,
+    inventory: [
+      { ...inventory(token), reason: token, classification: 'blocked' },
+      inventory('read', token.padEnd(64, 'a')),
+    ],
+  });
+  expect(JSON.stringify(await db.mcp.detail(team, s.id))).not.toContain(token);
+  expect(
+    (await db.get('SELECT report_json FROM mcp_server_status WHERE server_id=?', s.id))
+      ?.report_json,
+  ).not.toContain(token);
   await db.mcp.report(s.id, base);
   expect(JSON.stringify(await db.mcp.detail(team, s.id))).not.toContain(secret);
   expect(
@@ -297,3 +327,32 @@ it.each([false, true])(
     expect(await db.mcp.assignments(team, channel)).toEqual([]);
   },
 );
+
+it('reserves space during configuration admission for all healthy bindings to fail', async () => {
+  const server = await create();
+  await db.mcp.switch(actor, true);
+  await db.mcp.report(server.id, report(1, []));
+  for (let i = 1; i < 100; i++)
+    await db.run(
+      'INSERT INTO channels(team_id,channel_id,enabled,updated_at) VALUES (?,?,1,0)',
+      team,
+      'CX' + i,
+    );
+  await db.run(
+    'INSERT INTO channel_mcp_servers(team_id,channel_id,server_id) SELECT team_id,channel_id,? FROM channels WHERE team_id=?',
+    server.id,
+    team,
+  );
+  const base = await db.setWorkspacePrompt(actor, team, 'a');
+  const byteBudget = Math.floor((2 ** 20 - Buffer.byteLength(JSON.stringify(base))) / 100);
+  const prompt = (bytes: number) => '界'.repeat(Math.floor(bytes / 3)) + 'x'.repeat(bytes % 3);
+  // One byte short of the actual ready document limit gives no room for failure details.
+  await expect(db.setWorkspacePrompt(actor, team, prompt(byteBudget))).rejects.toThrow('1048576');
+  await db.setWorkspacePrompt(actor, team, prompt(byteBudget - 50));
+  await db.mcp.report(server.id, { ...report(1, []), ready: false, detail: 'invalid_auth' });
+  const failed = (await db.currentDocument())!;
+  expect(
+    failed.toolAssignments.every((c) => c.mcpServers?.[0]?.detail === 'Authentication failed'),
+  ).toBe(true);
+  expect(parseCoordinatorAdminDocument(failed).document).toEqual(failed);
+});

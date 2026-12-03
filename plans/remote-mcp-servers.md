@@ -330,3 +330,13 @@ Every compiled candidate, including the prospective document while off, must fit
 
 - Owner decision, 2026-12-03: token creation and replacement require at least 16 characters and prohibit whitespace. The dedicated instance’s n8n token passed a length-only check.
 - T1 passed before rebasing. T4 on `support-agent-mcp` exercised the new full-document size check on ordinary settings writes and matched main at 7/8. Only `stub-cancel-control-stops-a-held-run` failed (`expected_answer_fact_missing`). Gateway mode was restored. Instance evidence: `artifacts/native-live/suite-4aeb5baa-e2fa-4f8d-88ac-df44ee682fa5/summary.json`.
+
+### M2 review round 2
+
+Discovery status writes scrub the server's stored Bearer before persisting inventory or diagnostics. Permission saves require the endpoint revision from the form. With MCP off, runtime listing returns an empty inventory and status writes return 403. Removing an assignment rechecks capacity-blocked siblings in the same transaction.
+
+The 1 MiB admission check applies to published and prospective documents that carry MCP bindings. It reserves enough bytes for every binding to report the longest admin-authored failure at once. The previous admin image created a legacy workspace with a document over 1 MiB. The upgraded admin opened it and preserved the exact bytes. The previous compiler and reader also passed both compatibility cases for switch-off and empty assignments.
+
+- T0 passed. T1 passed 2,429 package tests. T2 passed 191 tests. The focused MCP and Datadog suites passed all 88 tests. All 10 MCP store tests passed on SQLite and PostgreSQL.
+- T3 passed all [83 application checks](../artifacts/native/application/418e0802/summary.json), [19 tools checks](../artifacts/native/tools/7b518afb/summary.json), [18 backup checks](../artifacts/native/backup/bcd195c9/summary.json) and [2 settings checks](../artifacts/native/settings/aedcd230/summary.json). The settings suite covered the two PostgreSQL cases skipped in the host-only package run.
+- T4 on the dedicated instance, image tag `mcp-m2-review2`, matched the main baseline. Seven scenarios passed and only `stub-cancel-control-stops-a-held-run` failed with `expected_answer_fact_missing`. The driver restored gateway mode and the admin API confirmed MCP off. Instance evidence is in `artifacts/native-live/suite-34b68f4f-3b19-4886-b815-709a590aca71/summary.json`.

@@ -57,6 +57,7 @@ export async function verifyMcpRelations(db: AdminStore) {
   await db.mcp.assign('fixture', team, 'C1', [s.id]);
   await expect(db.mcp.remove('fixture', team, s.id)).rejects.toThrow('C1');
   await expect(db.run('DELETE FROM mcp_servers WHERE id=?', s.id)).rejects.toThrow();
+  await db.mcp.switch('fixture', true);
   await db.mcp.report(s.id, {
     configRevision: 2,
     ready: true,
@@ -64,6 +65,7 @@ export async function verifyMcpRelations(db: AdminStore) {
     checks: { auth: 'passed' },
     inventory: [],
   });
+  await db.mcp.switch('fixture', false);
   await db.transaction(async () => {
     await db.run('DELETE FROM channels WHERE team_id=?', team);
     await db.run('DELETE FROM installations WHERE team_id=?', team);

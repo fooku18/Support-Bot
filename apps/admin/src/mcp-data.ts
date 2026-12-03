@@ -86,22 +86,8 @@ export function approvedTools(value: unknown, inventory: McpInventoryTool[]) {
   return pins.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-const FAILURE_MESSAGES = new Map([
-  ['invalid_auth', 'Authentication failed'],
-  ['dns', 'DNS lookup failed'],
-  ['publicAddress', 'Destination refused'],
-  ['tls', 'TLS verification failed'],
-  ['initialize', 'Initialization failed'],
-  ['toolsList', 'Tool discovery failed'],
-]);
-
-export function readinessMessage(report: McpServerStatus | null) {
-  if (!report) return 'waiting for discovery';
-  if (report.ready) return null;
-  return FAILURE_MESSAGES.get(report.detail ?? '') ?? 'MCP server unavailable';
-}
-
-function scrub(value: unknown): unknown {
+function scrub(value: unknown, credential?: string): unknown {
+  if (typeof value === 'string' && credential) value = value.replaceAll(credential, '[redacted]');
   return typeof value === 'string'
     ? value
         .replace(/authorization\s*:[^\r\n]*/gi, '[redacted]')
@@ -109,9 +95,20 @@ function scrub(value: unknown): unknown {
     : value;
 }
 
-function inventoryTool(raw: unknown): McpInventoryTool {
+const BLOCKED_REASONS = new Set([
+  'credential_echo',
+  'invalid_name',
+  'duplicate',
+  'invalid_schema',
+  'schema_too_large',
+  'requires_task_execution',
+  'destructive',
+  'mutating',
+  'not_allowed',
+]);
+function inventoryTool(raw: unknown, credential?: string): McpInventoryTool {
   const t = object(raw);
-  const name = mcpText(scrub(t.name), 'inventory name', 128);
+  const name = mcpText(scrub(t.name, credential), 'inventory name', 128);
   const size = t.inputSchemaBytes;
   if (
     typeof size !== 'number' ||
@@ -122,11 +119,18 @@ function inventoryTool(raw: unknown): McpInventoryTool {
       t.classification !== 'blocked')
   )
     throw new StoreError('invalid tool inventory');
-  if (t.classification === 'blocked')
+  const echo =
+    credential &&
+    [t.name, t.reason, t.schemaHash].some((v) => typeof v === 'string' && v.includes(credential));
+  if (echo || t.classification === 'blocked')
     return {
       name,
       classification: 'blocked',
-      reason: mcpText(scrub(t.reason), 'blocking reason', 64),
+      reason: echo
+        ? 'credential_echo'
+        : typeof t.reason === 'string' && BLOCKED_REASONS.has(t.reason)
+          ? t.reason
+          : 'blocked',
       schemaHash: null,
       inputSchemaBytes: size,
     };
@@ -148,7 +152,7 @@ function inventoryTool(raw: unknown): McpInventoryTool {
 }
 
 /** Persist only the bounded summary fields. Upstream schemas and call content stay in the runtime. */
-export function parseMcpStatus(raw: Record<string, unknown>): McpServerStatus {
+export function parseMcpStatus(raw: Record<string, unknown>, credential?: string): McpServerStatus {
   if (Buffer.byteLength(JSON.stringify(raw)) > MCP_STATUS_BYTES)
     throw new StoreError('MCP status exceeds 512 KB', 413);
   if (
@@ -168,7 +172,7 @@ export function parseMcpStatus(raw: Record<string, unknown>): McpServerStatus {
       throw new StoreError('invalid discovery check');
     checks[key as keyof typeof checks] = state;
   }
-  const inventory = raw.inventory.map(inventoryTool);
+  const inventory = raw.inventory.map((t) => inventoryTool(t, credential));
   const seen = new Map<string, boolean>();
   for (const tool of inventory) {
     const selectable = tool.classification !== 'blocked';
@@ -179,7 +183,8 @@ export function parseMcpStatus(raw: Record<string, unknown>): McpServerStatus {
   return {
     configRevision: Number(raw.configRevision),
     ready: raw.ready,
-    detail: raw.detail === null ? null : mcpText(scrub(raw.detail), 'readiness detail', 500),
+    detail:
+      raw.detail === null ? null : mcpText(scrub(raw.detail, credential), 'readiness detail', 500),
     checks,
     inventory,
   };

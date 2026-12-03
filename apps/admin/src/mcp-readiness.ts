@@ -1,0 +1,27 @@
+import type { McpServerStatus } from './generated/mcp-servers.js';
+
+const FAILURE_MESSAGES = new Map([
+  ['invalid_auth', 'Authentication failed'],
+  ['dns', 'DNS lookup failed'],
+  ['publicAddress', 'Destination refused'],
+  ['tls', 'TLS verification failed'],
+  ['initialize', 'Initialization failed'],
+  ['toolsList', 'Tool discovery failed'],
+]);
+
+export const MCP_CAPACITY_DETAIL = 'Channel MCP input schemas exceed 131072 bytes';
+const pending = 'waiting for discovery',
+  unavailable = 'MCP server unavailable';
+export const longestMcpDetail = [
+  MCP_CAPACITY_DETAIL,
+  pending,
+  unavailable,
+  ...FAILURE_MESSAGES.values(),
+].reduce((a, b) =>
+  Buffer.byteLength(JSON.stringify(a)) >= Buffer.byteLength(JSON.stringify(b)) ? a : b,
+);
+export function readinessMessage(report: McpServerStatus | null) {
+  if (!report) return pending;
+  if (report.ready) return null;
+  return FAILURE_MESSAGES.get(report.detail ?? '') ?? unavailable;
+}

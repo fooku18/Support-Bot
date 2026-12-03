@@ -1,3 +1,4 @@
+import { MCP_CAPACITY_DETAIL, readinessMessage } from './mcp-readiness.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Row } from './database.js';
 import {
@@ -7,7 +8,6 @@ import {
   exactNames,
   mcpText,
   parseMcpStatus,
-  readinessMessage,
 } from './mcp-data.js';
 import {
   MCP_CHANNEL_LIMIT,
@@ -172,8 +172,9 @@ export class McpServerStore {
         async () => {
           const token = body.token === undefined ? undefined : bearerValue(body.token);
           const current = await this.server(teamId, id);
+          const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
           if (
-            body.token !== undefined &&
+            (token !== undefined || permissions) &&
             body.expectedEndpointRevision !== current.endpointRevision
           )
             throw new StoreError('stale or missing expected endpoint revision', 409);
@@ -184,7 +185,6 @@ export class McpServerStore {
           if (moved && body.token === undefined)
             throw new StoreError('re-enter the Bearer token for the new endpoint');
           let { mode, allowed, denied } = current;
-          const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
           if (moved) {
             mode = 'custom';
             allowed = [];
@@ -266,7 +266,7 @@ export class McpServerStore {
           throw new StoreError('invalid server selection');
         if (ids.length > MCP_CHANNEL_LIMIT)
           throw new StoreError('channel exceeds 16 MCP servers', 409);
-        await this.assignments(teamId, channelId);
+        const previous = await this.assignments(teamId, channelId);
         await this.db.run(
           'DELETE FROM channel_mcp_servers WHERE team_id=? AND channel_id=?',
           teamId,
@@ -281,16 +281,35 @@ export class McpServerStore {
             id,
           );
         }
+        for (const id of previous) {
+          const row = await this.db.get(
+            'SELECT report_json FROM mcp_server_status WHERE server_id=?',
+            id,
+          );
+          if (!row) continue;
+          const stored = JSON.parse(String(row.report_json));
+          if (stored.capacityChannels?.includes(`${teamId}/${channelId}`))
+            await this.refreshCapacity(id, stored);
+        }
         await this.checkPolicy();
       })
     ).document;
   }
 
   async report(id: string, body: Record<string, unknown>) {
-    const report = parseMcpStatus(body);
     await this.db.mutate('cli-runtime', 'mcp.status', id, {}, async () => {
-      const row = await this.db.get('SELECT config_revision FROM mcp_servers WHERE id=?', id);
+      if (!(await this.enabled())) throw new StoreError('MCP is switched off', 403);
+      const row = await this.db.get(
+        `SELECT s.team_id,s.config_revision,c.bearer_enc FROM mcp_servers s
+        JOIN mcp_server_credentials c ON c.server_id=s.id WHERE s.id=?`,
+        id,
+      );
       if (!row) throw new StoreError('MCP server not found', 404);
+      const credential = this.decrypt(
+        `mcp:bearer:${String(row.team_id)}:${id}`,
+        String(row.bearer_enc),
+      );
+      const report = parseMcpStatus(body, credential);
       if (row.config_revision !== report.configRevision)
         throw new StoreError('stale MCP configuration revision', 409);
       await this.db.run(
@@ -300,16 +319,23 @@ export class McpServerStore {
         JSON.stringify(report),
         Date.now(),
       );
-      const blocked = new Set<string>();
-      await this.compiledAssignments({ id, blocked });
-      if (blocked.size)
-        await this.db.run(
-          'UPDATE mcp_server_status SET report_json=? WHERE server_id=?',
-          JSON.stringify({ ...report, capacityChannels: [...blocked] }),
-          id,
-        );
+      await this.refreshCapacity(id, report);
       await this.checkPolicy();
     });
+  }
+
+  private async refreshCapacity(
+    id: string,
+    report: McpServerStatus & { capacityChannels?: string[] },
+  ) {
+    const blocked = new Set<string>();
+    await this.compiledAssignments({ id, blocked });
+    if (blocked.size || report.capacityChannels?.length)
+      await this.db.run(
+        'UPDATE mcp_server_status SET report_json=? WHERE server_id=?',
+        JSON.stringify({ ...report, capacityChannels: [...blocked] }),
+        id,
+      );
   }
 
   async accessToken(id: string, configRevision: unknown) {
@@ -397,9 +423,7 @@ export class McpServerStore {
         if (!overCapacity) sizes.set(key, bytes);
         const servers = assigned.get(key) ?? [];
         servers.push(
-          overCapacity
-            ? { ...binding, ready: false, detail: 'Channel MCP input schemas exceed 131072 bytes' }
-            : binding,
+          overCapacity ? { ...binding, ready: false, detail: MCP_CAPACITY_DETAIL } : binding,
         );
         if (servers.length > MCP_CHANNEL_LIMIT)
           throw new StoreError('channel exceeds 16 MCP servers', 409);

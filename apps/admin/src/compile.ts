@@ -7,6 +7,7 @@
  * prompt. Bot tokens and tool credentials never enter the document.
  */
 
+import { longestMcpDetail } from './mcp-readiness.js';
 import { createHash } from 'node:crypto';
 import {
   AuthorizationPolicyError,
@@ -430,8 +431,29 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     toolAssignments,
   };
   const candidate = { ...body, hash: documentHash(body) };
-  if (Buffer.byteLength(JSON.stringify(candidate)) > 1024 * 1024)
-    throw new CompileError('the complete compiled document exceeds 1048576 bytes');
+  if (toolAssignments.some((channel) => channel.mcpServers?.length)) {
+    // Reserve room for every binding to fail simultaneously and for later version digits.
+    const maxVersion = Number.MAX_SAFE_INTEGER;
+    const largest = {
+      ...candidate,
+      version: maxVersion,
+      authorizationPolicy: { ...authorizationPolicy, policyId: `admin-v${maxVersion}` },
+      toolAssignments: toolAssignments.map((channel) =>
+        channel.mcpServers
+          ? {
+              ...channel,
+              mcpServers: channel.mcpServers.map((server) => ({
+                ...server,
+                ready: false,
+                detail: longestMcpDetail,
+              })),
+            }
+          : channel,
+      ),
+    };
+    if (Buffer.byteLength(JSON.stringify(largest)) > 1024 * 1024)
+      throw new CompileError('the complete compiled document exceeds 1048576 bytes');
+  }
   return candidate;
 }
 

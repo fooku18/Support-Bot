@@ -236,6 +236,22 @@ describe('admin app', () => {
         },
         body: JSON.stringify({ configRevision: 1 }),
       });
+    const listing = async () =>
+      (
+        await fetch(base + '/internal/mcp-servers', {
+          headers: { authorization: 'Bearer ' + INTERNAL },
+        })
+      ).json();
+    const status = () =>
+      store.mcp.report(id, {
+        configRevision: 1,
+        ready: true,
+        detail: null,
+        inventory: [],
+        checks: {},
+      });
+    expect(await listing()).toEqual({ enabled: false, servers: [] });
+    await expect(status()).rejects.toMatchObject({ status: 403 });
     config.secretToken = 'synthetic-secret';
     expect((await read('cli-runtime', config.secretToken)).status).toBe(403);
     await store.mcp.switch('test', true);
@@ -249,7 +265,11 @@ describe('admin app', () => {
       id,
       accessToken: 'synthetic-bearer',
     });
+    expect(await listing()).toMatchObject({ enabled: true, servers: [{ id }] });
     await store.mcp.switch('test', false);
+    expect(await listing()).toEqual({ enabled: false, servers: [] });
+    await expect(status()).rejects.toMatchObject({ status: 403 });
+    expect((await store.mcp.detail('T0TEAM1', id)).status).toBeNull();
     expect((await read('cli-runtime', config.secretToken)).status).toBe(403);
     for (const path of [basePath, basePath + '/' + id, '/config', '/audit']) {
       const response = await api(path);
@@ -310,6 +330,7 @@ describe('admin app', () => {
       name: 'lookup_' + i,
       schemaHash: 'a'.repeat(64),
     }));
+    await store.mcp.switch('test', true);
     await store.mcp.report(id, {
       configRevision: 1,
       ready: true,
@@ -318,7 +339,13 @@ describe('admin app', () => {
       inventory: tools.map((t) => ({ ...t, classification: 'read_only', inputSchemaBytes: 32 })),
     });
     expect(
-      (await api(basePath + '/' + id, 'PATCH', { mode: 'custom', allowed: tools })).status,
+      (
+        await api(basePath + '/' + id, 'PATCH', {
+          expectedEndpointRevision: 1,
+          mode: 'custom',
+          allowed: tools,
+        })
+      ).status,
     ).toBe(200);
     expect((await store.mcp.detail('T0TEAM1', id)).server.allowed).toHaveLength(1000);
   });
