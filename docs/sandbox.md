@@ -758,10 +758,12 @@ yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
 watch. An answer left `uncertain` (the agent stopped while sending it)
-counts as not yet presented: it is never sent again, so it keeps fix runs
-out of the thread for as long as the watch lasts. The watch still ends
-as usual (a pipeline that passes, a merged MR), else it expires after 24
-hours and reports `expired`. Under
+may or may not have reached Slack and is never sent again, so no fix run
+may follow it: when the admission finds the thread owner's answer
+`uncertain`, the watch ends at once (`delivery_unknown`) and reports "The
+delivery of the answer for task merge request !<iid> is unknown, so CI
+fixes have stopped. The CI watch ends." An answer still `retained` can be
+presented later and keeps the admission waiting as busy. Under
 the thread's task lock, the admission checks that the watch is still the
 one the pass read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that

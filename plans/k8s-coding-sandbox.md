@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for C-R4-03 in progress as #136; the C-R8-02 side effect's follow-up to come)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for C-R4-03 merged as `06fdb68` (#136); the C-R8-02 follow-up (option B) in progress)
 
 ## Summary
 
@@ -591,9 +591,10 @@ poller reads, no fix runs, and runs behave as in B3.
   records (C-R7-01). A fix run suspended on a question waits also
   before its notice is posted (C-R8-01), and no fix run is admitted while
   the current owner's answer awaits presentation (C-R8-02). An answer stuck
-  half-sent (`uncertain` after a crash mid-send) therefore keeps fix runs
-  out of that thread until the watch expires after 24 hours with its
-  `expired` report (accepted by Jakob, Open items). Fix admission also
+  half-sent (`uncertain` after a crash mid-send) kept fix runs out of that
+  thread until the watch expired after 24 hours; since the C-R8-02
+  follow-up it ends the watch at once (`delivery_unknown`, see "C-R8-02
+  follow-up: an unknown answer delivery ends the watch"). Fix admission also
   refuses while the owner holds a suspended question, posted or not
   (C-R9-03); a question withdrawn with the failure notice no longer holds
   the watch (C-R9-02). A fix run needs the channel's current GitLab
@@ -692,7 +693,7 @@ poller reads, no fix runs, and runs behave as in B3.
 
 ### PR C follow-up: the watch's open items
 
-Status: In progress (branch `fix/ci-watch-open-items`, draft PR
+Status: Done (merged as `06fdb68`,
 [#136](https://github.com/fooku18/Support-Bot/pull/136)). Scope: C-R4-03
 only (Jakob's decision after review round 5); the C-R8-02 side effect
 moved to its own follow-up.
@@ -750,7 +751,8 @@ moved to its own follow-up.
     it expires after 24 hours and reports `expired`.
   - The follow-up (option B, Jakob's choice): on an `uncertain` answer
     the watch ends at once and reports that the answer's delivery is
-    unknown and CI fixes have stopped. No Slack app change.
+    unknown and CI fixes have stopped. No Slack app change. See "C-R8-02
+    follow-up: an unknown answer delivery ends the watch".
 - **Reviews.** Rounds 1 to 5 on the two-item PR: C-R4-03 was found
   correct in round 1; all findings concerned C-R8-02 (F-R1-01 to
   F-R5-01, all fixed on `wip/c-r8-02-design`). The reduced diff gets its
@@ -834,6 +836,42 @@ moved to its own follow-up.
     `172.30.13.0/24` and `172.30.14.0/24` (checked against the Docker
     networks and host routes). The instance rests stopped on
     `main-cfb0e7da6c97`, coding off, gateway mode.
+
+### C-R8-02 follow-up: an unknown answer delivery ends the watch
+
+Status: In progress (branch `fix/ci-watch-delivery-unknown`, draft PR).
+Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
+
+- **Departure from the original goal (Jakob's decision).** The PR C
+  follow-up first meant to admit fix runs again after a crash mid-send.
+  Option B instead stops CI fixes for that watch: an `uncertain` answer
+  may or may not have reached Slack and is never sent again, so no fix run
+  may follow it, and the requester learns at once instead of after a
+  24-hour `expired`.
+- **Change.** Under the thread's task lock, fix admission reads the
+  current owner's delivery (one per run: its answer).
+  - `retained`: busy (`answer_presentation_pending`), as before; the next
+    pass tries again.
+  - `uncertain`: refused as `answer_delivery_unknown`; `startFix` answers
+    `delivery_unknown`, and the watch ends at once with the reason
+    `delivery_unknown`: one end report, "The delivery of the answer for
+    task merge request !<iid> is unknown, so CI fixes have stopped. The CI
+    watch ends.", no fix run, the record removed.
+  - No Slack app change, no schema change, no new route. The reference
+    design on `wip/c-r8-02-design` is not restored.
+- **Files.** `apps/agent/src/application/agent-service.ts` (the
+  admission's delivery check and `startFix`),
+  `apps/agent/src/application/bindings/ci-watch.ts` (`FixAdmission`
+  `delivery_unknown`, the end), `docs/sandbox.md` (fix admission).
+- **Tests.** `ci-watch.test.ts`: an unknown delivery ends the watch with
+  exactly one `delivery_unknown` report, no fix run, the record removed,
+  nothing on a later pass; a `retained` answer keeps it waiting (a guard:
+  unchanged behaviour). `sandbox-service.test.ts`: the admission reads the
+  current owner's delivery; `retained` is busy, `uncertain` answers
+  `delivery_unknown`, and neither admits a request. Both behaviour tests
+  fail on `main` (`06fdb68`).
+- **Verification.** Pending: T0–T2, T3 `sandbox` (the watch run as GitLab
+  19.6), T5 `coding-babysit` next to a `main` baseline.
 
 ### Sandbox provider and lifecycle
 
@@ -1813,10 +1851,10 @@ is deferred to a follow-up PR. Round 9 left none of this class.
       Fix: while the poller is on, retention keeps the record until the
       poller processed its end, keeping the age-based expiry only for a
       rollback.
-- [ ] **C-R8-02 side effect (accepted by Jakob).** Out of #136; its own
-      follow-up ends the watch at once with a report (option B, see "PR C
-      follow-up: the watch's open items"). A `retained` answer is the open
-      item below. Trigger: a crash while
+- [ ] **C-R8-02 side effect (accepted by Jakob).** Fixed by option B in
+      the C-R8-02 follow-up (see "C-R8-02 follow-up: an unknown answer
+      delivery ends the watch"); checked once that PR merges. A `retained`
+      answer is the open item below. Trigger: a crash while
       an answer is being sent leaves its delivery `uncertain` (or it stays
       `retained`). Effect: fix admission refuses as busy
       (`answer_presentation_pending`), so no fix run starts in that thread;

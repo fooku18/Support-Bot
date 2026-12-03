@@ -945,14 +945,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // The prompt carries job logs read through the watch's GitLab
         // assignment: only while the channel still holds it (C-R9-01).
         if (!(await fix.assigned())) fail('ci_fix_assignment_revoked');
-        // The current owner's answer (the publishing run's, with the MR link)
-        // is presented first: a fix run taking the thread now would make its
-        // recipient check fail as `stale_owner` (C-R8-02).
-        const presenting = await tx.query(
-          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
-          [current.run_id],
-        );
-        if (presenting.rowCount) fail('answer_presentation_pending');
+        // The current owner's answer (the publishing run's, with the MR link;
+        // one delivery per run) is presented first: a fix run taking the
+        // thread now would make its recipient check fail as `stale_owner`
+        // (C-R8-02). One whose send may or may not have reached Slack is
+        // never sent again: no fix run follows it, the watch ends (option B).
+        const answer = (
+          await tx.query<{ outcome: string }>(
+            'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1',
+            [current.run_id],
+          )
+        ).rows[0];
+        if (answer?.outcome === 'retained') fail('answer_presentation_pending');
+        if (answer?.outcome === 'uncertain') fail('answer_delivery_unknown');
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
@@ -1047,6 +1052,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }),
       );
     } catch (error) {
+      if (error instanceof CoordinatorError && error.code === 'answer_delivery_unknown')
+        return { outcome: 'delivery_unknown' };
       if (error instanceof CoordinatorError)
         return FIX_BUSY.has(error.code)
           ? { outcome: 'busy', reason: error.code }

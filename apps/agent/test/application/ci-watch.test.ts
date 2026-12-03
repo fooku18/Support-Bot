@@ -574,6 +574,42 @@ describe('the pipeline watch', () => {
     ]);
   });
 
+  it("ends the watch at once when the owner's answer delivery is unknown: one report, no fix run (C-R8-02, option B)", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'delivery_unknown' };
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:delivery_unknown`,
+        text: 'The delivery of the answer for task merge request !7 is unknown, so CI fixes have stopped. The CI watch ends.',
+      },
+    ]);
+    expect(admitted.size).toBe(0);
+    expect(watchNow()).toBeNull();
+    expect(ended).toBe(1);
+    // Nothing is left to admit or report on a later pass.
+    await p.pass(hooks);
+    expect(admissions).toHaveLength(1);
+    expect(reports).toHaveLength(1);
+  });
+
+  it("keeps waiting while the owner's answer awaits its presentation (C-R8-02)", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'busy', reason: 'answer_presentation_pending' };
+    await p.pass(hooks);
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(admitted.size).toBe(0);
+    expect(watchNow()).toMatchObject({ attempts: 1, fix: { pipelineId: 100 } });
+    expect(admissions.map((a) => a.eventId)).toEqual([`ci-fix:${SLUG}:100`, `ci-fix:${SLUG}:100`]);
+  });
+
   it("starts a new watch at a person's publication: the attempts start again", async () => {
     const p = poller(1);
     publish(p, A);

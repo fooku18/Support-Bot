@@ -47,7 +47,7 @@ function setup(
     /** The framework's run store (inspection of suspended runs). */
     storage?: unknown;
     /** Answers the task lock's connection doesn't know (null: the default). */
-    clientQuery?: (sql: string) => { rows: unknown[]; rowCount: number } | null;
+    clientQuery?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** Sees each configuration the service reads. */
     configured?: (cfg: object) => void;
   } = {},
@@ -89,9 +89,9 @@ function setup(
     on: vi.fn(),
     off: vi.fn(),
     release: vi.fn(),
-    query: vi.fn(async (sql: string) => {
+    query: vi.fn(async (sql: string, values: unknown[] = []) => {
       queries.push(sql);
-      const answered = more.clientQuery?.(sql);
+      const answered = more.clientQuery?.(sql, values);
       if (answered) return answered;
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ held: more.held ?? true }] };
       // The admission of a new request (and its task) succeeds.
@@ -856,33 +856,43 @@ it("a watch that ends withdraws its fix run's question, and the thread takes a n
   await s.service.close();
 });
 
-it("a fix run waits while the current owner's answer awaits its presentation (C-R8-02)", async () => {
+it("a fix run waits while the current owner's answer awaits its presentation, and its unknown delivery ends the watch (C-R8-02)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   let outcome: string | null = 'retained';
+  const read: unknown[] = [];
   const s = setup(watch.binding, {
     send: async () => ({ ts: '1794740099.000001' }),
     query: (sql) =>
       sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
         ? { rows: [], rowCount: 0 }
         : null,
-    clientQuery: (sql) => {
+    clientQuery: (sql, values) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN'))
-        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
+      // The owner's run has one delivery: its answer.
+      if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
+        read.push(values[0]);
+        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{ outcome }], rowCount: 1 };
+      }
       return null;
     },
     storage: { getStore: async () => undefined },
   });
   await passOnce(s);
-  for (const pending of ['retained', 'uncertain']) {
+  for (const [pending, admission] of [
+    ['retained', { outcome: 'busy', reason: 'answer_presentation_pending' }],
+    // Never sent again: no fix run may follow it (option B).
+    ['uncertain', { outcome: 'delivery_unknown' }],
+  ] as const) {
     outcome = pending;
+    read.length = 0;
     s.client.query.mockClear();
-    expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
-      outcome: 'busy',
-      reason: 'answer_presentation_pending',
-    });
+    expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual(
+      admission,
+    );
+    // The current owner's delivery was read.
+    expect(read).toEqual([s.row.run_id]);
     // Nothing was admitted: the owner keeps the thread for its answer.
     expect(s.client.query).toHaveBeenCalledWith('ROLLBACK');
     expect(
