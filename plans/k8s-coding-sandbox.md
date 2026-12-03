@@ -1478,7 +1478,10 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
   After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
   `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
-  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same. After round 7, at `2f19e4e` (images `c-2f19e4e`): the same.
+  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same. After round 7, at `2f19e4e` (images `c-2f19e4e`): the same. At `60717f3` the T3 `sandbox` babysit fix-run check timed out: the
+  check read the publishing run's result but never presented its answer,
+  as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
+  check now presents the answer first.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a

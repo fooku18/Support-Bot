@@ -1457,6 +1457,15 @@ async function client() {
     );
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
     assert.match(done.text, /^SANDBOX_T3_BPLAN_DONE/, JSON.stringify(done));
+    // The adapter presents the run's answer (with the MR link). Until then a
+    // fix run can't take the thread (C-R8-02).
+    const presented: string[] = [];
+    await service.present(started.runId, 'UOWNER', asked.owner, async (value) => {
+      presented.push(value.text);
+      return { ts: `${baseTs}.${String(290000 + presented.length)}` };
+    });
+    assert.equal(presented.length, 1, JSON.stringify(presented));
+    assert.match(presented[0]!, /^SANDBOX_T3_BPLAN_DONE/);
     const published = resultOf('BPLAN', 4);
     assert.equal(published.error, false, published.text);
     assert.match(
