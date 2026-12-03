@@ -203,8 +203,20 @@ export class CiWatchPoller {
   /**
    * Before a publication's push: records who publishes `pending.slug`, for
    * which receipt and since when. A restart after the push finds it.
+   * Another run's pending record of the checkout may be a confirmed
+   * publication whose watch a restart left to the recovery: it is never
+   * overwritten, so this publication is refused until the next idle pass
+   * resolved it (C-R4-01). This run's own record (its earlier publication)
+   * is replaced.
    */
   begin(workspaceId: string, pending: PendingWatch): void {
+    const earlier = listPending(this.options.storageDir, workspaceId).find(
+      (entry) => entry.slug === pending.slug,
+    );
+    if (earlier && earlier.pending?.runId !== pending.runId)
+      throw new Error(
+        `an earlier publication of ${pending.slug} awaits its watch recovery (run ${earlier.pending?.runId ?? 'unknown'})`,
+      );
     writePending(this.options.storageDir, workspaceId, pending);
   }
 
@@ -224,7 +236,7 @@ export class CiWatchPoller {
     const pending = listPending(this.options.storageDir, workspaceId).find(
       (entry) => entry.slug === slug,
     )?.pending;
-    const intent = readIntent(this.options.storageDir, workspaceId, slug);
+    const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
     if (
       !pending ||
       pending.runId !== runId ||
@@ -281,7 +293,7 @@ export class CiWatchPoller {
       const receipt = await hooks.receipt(pending.runId, pending.project);
       // A run started meanwhile: it may be publishing this checkout again.
       if (hooks.busy(workspaceId)) return;
-      const intent = readIntent(this.options.storageDir, workspaceId, slug);
+      const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
       const confirmed =
         receipt?.outcome === 'confirmed' &&
         intent?.state === 'completed' &&

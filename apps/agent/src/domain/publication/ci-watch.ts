@@ -248,7 +248,10 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   };
 }
 
-/** The workspace's watches by slug; `watch` is null for a file that isn't one. */
+/**
+ * The workspace's watches by slug; `watch` is null for a file whose bytes
+ * aren't one. A read error other than absence throws.
+ */
 export function listWatches(
   storageDir: string,
   workspaceId: string,
@@ -265,15 +268,24 @@ export function listWatches(
     .map((name) => name.slice(0, -'.json'.length))
     .filter(validSlug)
     .sort()
-    .map((slug) => {
-      let raw: string;
-      try {
-        raw = fs.readFileSync(watchFile(storageDir, workspaceId, slug), 'utf8');
-      } catch {
-        return { slug, watch: null };
-      }
-      return { slug, watch: parseWatch(slug, raw) };
+    .flatMap((slug) => {
+      const raw = readRecord(watchFile(storageDir, workspaceId, slug));
+      return raw === null ? [] : [{ slug, watch: parseWatch(slug, raw) }];
     });
+}
+
+/**
+ * A record file's bytes, or null when it is gone. Any other read error
+ * throws (C-R4-02): only bytes that were read and fail validation make a
+ * record damaged, so an I/O error never removes a watch.
+ */
+function readRecord(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 /** A parsed pending record, or null when the file isn't one. */
@@ -307,7 +319,10 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   };
 }
 
-/** The workspace's pending records by slug; `pending` is null for a file that isn't one. */
+/**
+ * The workspace's pending records by slug; `pending` is null for a file
+ * whose bytes aren't one. A read error other than absence throws.
+ */
 export function listPending(
   storageDir: string,
   workspaceId: string,
@@ -324,14 +339,9 @@ export function listPending(
     .map((name) => name.slice(0, -'.pending'.length))
     .filter(validSlug)
     .sort()
-    .map((slug) => {
-      let raw: string;
-      try {
-        raw = fs.readFileSync(pendingFile(storageDir, workspaceId, slug), 'utf8');
-      } catch {
-        return { slug, pending: null };
-      }
-      return { slug, pending: parsePending(slug, raw) };
+    .flatMap((slug) => {
+      const raw = readRecord(pendingFile(storageDir, workspaceId, slug));
+      return raw === null ? [] : [{ slug, pending: parsePending(slug, raw) }];
     });
 }
 

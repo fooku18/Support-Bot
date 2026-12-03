@@ -575,7 +575,11 @@ poller reads, no fix runs, and runs behave as in B3.
   publication gate; if it can't be, the publication is refused before any
   GitLab write. Only a sure failure removes it; an uncertain outcome (also
   a confirmation whose database answer was lost, which the gate now marks
-  uncertain) keeps it for the recovery (C-R3-01). The end is saved in the
+  uncertain) keeps it for the recovery (C-R3-01). Another run's pending
+  record is never overwritten; such a publication is refused until an idle
+  pass resolved it (C-R4-01). A read error of a watch, pending record or
+  the journal keeps them for the next pass; only content that fails
+  validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
   and commit, so a later watch of the same commit reports its own end
   (C-R3-02). Checkout names up to 224 characters (C-R2-04).
@@ -1461,7 +1465,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
   After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
   `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
-  pass with the same counts.
+  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1510,7 +1514,13 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   (C-R3-02); watched sandboxes skipped by the park TTL and the parked limit
   (C-R3-03); retention protecting a pending record (C-R3-04); watch and
   pending records expiring after 24 hours for retention and the provider
-  (C-R3-05).
+  (C-R3-05). Round 4 (`fa4310f`, the last under the cap): changes, two
+  major and two minor findings. Fixed in the next commit: a publication
+  refused while another run's pending record awaits recovery (C-R4-01),
+  read errors kept apart from damaged records (C-R4-02), the live driver's
+  fix-run ceiling taken from the babysit stack (C-R4-04). C-R4-03 deferred
+  with the reviewer's agreement (Open items). A fifth round needs the
+  orchestrator's OK.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1566,6 +1576,12 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **Later (C):** the watch's report reaches Slack with the delivery
       metadata of an answer (`answer: true`), like every `/native-delivery`
       notice. A notice flag would let tools tell the two apart.
+- [ ] **Later (C, C-R4-03, deferred with the reviewer's agreement):** with
+      a one-day workspace TTL, retention that runs right after a watch's
+      24-hour expiry and before the poller's next pass can remove the
+      workspace, and the expiry report is not sent. While the poller is on,
+      retention could keep the record until the poller processed its end,
+      keeping the age-based expiry only for a rollback.
 - [ ] **`apps/sandbox` (seen by the round-2 reviewer, not in this PR's
       diff):** the T1 shutdown test (`apps/sandbox/test/server.test.ts`)
       once found the child process still present right after the shutdown

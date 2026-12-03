@@ -4577,6 +4577,8 @@ describe('babysit scenarios', () => {
       // A watch only in a babysit scenario, and a babysit scenario watches.
       (v: Loose) => (v.coding = 'publish'),
       (v: Loose) => delete v.steps[1].publication.watch,
+      // More fix runs than the babysit stack allows (C-R4-04).
+      (_v: Loose, w: Loose) => (w.fixRuns = 2),
       (_v: Loose, w: Loose) => (w.fixRuns = 4),
       (_v: Loose, w: Loose) => (w.fixRuns = -1),
       (_v: Loose, w: Loose) => (w.fixRuns = 1.5),

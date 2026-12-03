@@ -671,7 +671,11 @@ GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
 it. An uncertain outcome (also a confirmation whose database answer was
 lost) keeps it. A pending record left behind becomes the watch on the next
 pass only if its receipt was confirmed for the commit the publication
-journal completed; otherwise it goes. The watch holds the task
+journal completed; otherwise it goes. Another run's pending record is never
+overwritten: a publication of the same checkout is refused until an idle
+pass has resolved it. A record or journal that can't be read (an I/O
+error) is kept for the next pass; only a record whose content is damaged
+goes. The watch holds the task
 merge request, the published commit and the earlier ones of this watch, the
 GitLab assignment of the publication, the thread with the requester of the
 run that published, and the fix runs so far. A person's publication (any

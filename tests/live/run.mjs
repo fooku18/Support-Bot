@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { stubModelCatalog } from '../../deploy/lib/model-catalog.mjs';
 import { readEnvFile } from '../../deploy/lib/env-contract.mjs';
 import {
+  BABYSIT_FIX_ATTEMPTS,
   deployment,
   compose,
   requireNativeProject,
@@ -441,7 +442,8 @@ function validatePublications(steps, coding) {
         !w.report.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 300) ||
         !Number.isSafeInteger(w.fixRuns) ||
         w.fixRuns < 0 ||
-        w.fixRuns > 3 ||
+        // The babysit stack allows this many fix runs per watch (C-R4-04).
+        w.fixRuns > BABYSIT_FIX_ATTEMPTS ||
         // The files the last fix run publishes; none without a fix run.
         (w.fixRuns > 0 ? !validFiles(w.files) : w.files !== undefined) ||
         !Number.isSafeInteger(w.timeoutSeconds) ||

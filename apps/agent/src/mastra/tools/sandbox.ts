@@ -889,7 +889,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               } catch (error) {
                 watchFailed(error);
                 throw new SandboxRefusal(
-                  'Refused: the pipeline watch could not record this publication, so its pipeline would go unwatched; nothing was published. Try again later.',
+                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
                 );
               }
             }
@@ -949,7 +949,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         try {
           watching = ciWatch?.confirmed(record.slug) ?? null;
         } catch (error) {
-          // The publication stands; only its pipeline goes unwatched.
+          // The publication stands; its pending record stays, and the
+          // poller's recovery starts the watch from the confirmed receipt.
           watchFailed(error);
         }
         await context.authorize();

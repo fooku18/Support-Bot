@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CiWatchPoller,
   type CiWatchHooks,
@@ -1018,6 +1018,78 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     ]);
     expect(new Set(rawKeys).size).toBe(2);
     expect(ended).toBe(2);
+  });
+
+  it("never overwrites another run's pending record: a publication before its recovery is refused (C-R4-01)", async () => {
+    const p = poller();
+    // Run 1's publication was confirmed; the agent restarted before the watch was written.
+    publish(p, A, false, { watched: false });
+    const restarted = poller();
+    const pending = (runId: string) => ({
+      version: 1 as const,
+      slug: SLUG,
+      runId,
+      project: 'group/app',
+      thread: THREAD,
+      fixRun: false,
+      pushedAtMs: now,
+    });
+    // Run 2 publishes the same checkout before the first idle pass.
+    expect(() => restarted.begin(WS, pending('run-2'))).toThrow(/awaits its watch recovery/);
+    // Its cleanup (a sure failure) leaves run 1's record alone.
+    restarted.abandon(WS, SLUG, 'run-2');
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
+    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'running');
+    await restarted.pass(hooks);
+    expect(watchNow()).toMatchObject({ sha: A, attempts: 0 });
+    // Resolved: run 2 may publish now, and a run replaces its own record.
+    restarted.begin(WS, pending('run-2'));
+    expect(() => restarted.begin(WS, pending('run-2'))).not.toThrow();
+  });
+
+  it('keeps watch, pending and journal records through a read error; only bytes that fail validation are damage (C-R4-02)', async () => {
+    const p = poller();
+    publish(p, A, false, { watched: false });
+    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'running');
+    const read = fs.readFileSync.bind(fs);
+    const failOnce = (part: string) => {
+      let failed = false;
+      return vi.spyOn(fs, 'readFileSync').mockImplementation(((
+        file: fs.PathOrFileDescriptor,
+        ...rest: unknown[]
+      ) => {
+        if (!failed && String(file).includes(part)) {
+          failed = true;
+          throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+        }
+        return (read as (...args: unknown[]) => unknown)(file, ...rest);
+      }) as typeof fs.readFileSync);
+    };
+    // The pending record, then the publication journal, can't be read once each.
+    for (const part of [
+      `${path.sep}watch${path.sep}${SLUG}.pending`,
+      `${path.sep}publication${path.sep}`,
+    ]) {
+      const spy = failOnce(part);
+      await poller().pass(hooks);
+      spy.mockRestore();
+      expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
+      expect(watchNow()).toBeNull();
+    }
+    expect(lines.filter((line) => line.includes('ci watch skipped'))).toHaveLength(2);
+    await poller().pass(hooks);
+    expect(watchNow()).toMatchObject({ sha: A });
+    // The watch itself can't be read once: kept, and judged on the next pass.
+    const spy = failOnce(`${path.sep}watch${path.sep}${SLUG}.json`);
+    await poller().pass(hooks);
+    spy.mockRestore();
+    expect(watchNow()).toMatchObject({ sha: A });
+    expect(lines.some((line) => line.includes('the record is unreadable'))).toBe(false);
+    pipelines[0]!.status = 'success';
+    await poller().pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
   });
 
   it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {
