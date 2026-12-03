@@ -820,14 +820,20 @@ moved to its own follow-up.
     `main` `a9536bf`): T0–T2 pass; T3 passes on images `c-c65f38e`:
     `sandbox` 31 (the watch run as GitLab 19.6), `application` 83,
     `tools` 21, `backup` 18, `settings` 2, `telemetry` 8.
-  - **T5 `coding-babysit`: BLOCKED**, on the head and on the `main`
-    baseline (`main-2cffe78ffaac`) alike. Since `main`'s #134
-    (`038cee3`), the stack needs `NATIVE_MCP_SUBNET` and
-    `NATIVE_MCP_ADMIN_SUBNET` (`docs/live-test-setup.md`), which the test
-    instance's settings lack, so `test:stack:up` fails validation. The
-    operator adds them; the scenario then runs on both images. The
-    instance was left as it rested (stopped, `main-cfb0e7da6c97`, coding
-    off, gateway mode).
+  - T5 `coding-babysit` passes on the head (images `c-c65f38e`, 274 s,
+    evidence `native-live/4402a7c9-f48c-4806-bd93-e8bfe4f95ddd`) and on
+    the `main` baseline (`main-2cffe78ffaac`, `main` `2cffe78`, which
+    differs from `a9536bf` only in a plan; 276 s, evidence
+    `native-live/68c7f237-71b2-4f2f-b317-251c05035ed3`): the same
+    attempts, fix run and watch report. The only other difference is
+    timing: the baseline's driver once saw an inspection refused
+    (`stale_owner`) while a run took the thread. No Slack 429.
+  - Before that, T5 was blocked: since `main`'s #134 (`038cee3`) the
+    stack needs `NATIVE_MCP_SUBNET` and `NATIVE_MCP_ADMIN_SUBNET`. With
+    Jakob's one-off OK they were added to the test instance's settings as
+    `172.30.13.0/24` and `172.30.14.0/24` (checked against the Docker
+    networks and host routes). The instance rests stopped on
+    `main-cfb0e7da6c97`, coding off, gateway mode.
 
 ### Sandbox provider and lifecycle
 
