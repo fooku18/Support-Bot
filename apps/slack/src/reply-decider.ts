@@ -47,7 +47,7 @@ function readable(text: string) {
 
 function withoutUnlabelledLinks(text: string) {
   return text.replace(
-    /\(\s*<?https?:\/\/[^\s>)|]*>?\s*\)|<https?:\/\/[^\s>)|]*>|(?<![<\w])https?:\/\/[^\s>)|]*/g,
+    /\(\s*<?https?:\/\/[^\s<>)|]*>?\s*\)|<https?:\/\/[^\s<>)|]*>|(?<![<\w])https?:\/\/[^\s<>)|]*/g,
     '',
   );
 }
