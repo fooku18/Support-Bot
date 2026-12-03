@@ -223,7 +223,7 @@ describe('adapter client', () => {
   it('gives each refusal its own sentence, with or without search', async () => {
     for (const [refused, sentence] of Object.entries(SLACK_READ_REFUSAL_TEXT)) {
       for (const search of [false, true]) {
-        if (search && refused === 'bot_not_member') continue;
+        if (search && ['bot_not_member', 'requester_not_member'].includes(refused)) continue;
         expect(
           await readSlackMessage(refusing(refused), identity, { permalink: PERMALINK }, signal(), {
             search,
@@ -233,20 +233,24 @@ describe('adapter client', () => {
     }
   });
 
-  it('points to message search for a public channel the bot is not in, when search is offered', async () => {
-    const searched = await readSlackMessage(
-      refusing('bot_not_member'),
-      identity,
-      { permalink: PERMALINK },
-      signal(),
-      { search: true },
-    );
-    expect(searched.ok).toBe(false);
-    expect(searched.output).toMatch(/^bot_not_member: /);
-    expect(searched.output).toContain('slack_search_messages');
-    expect(searched.output).toContain('`in:<#C0ALERTS1> after:2026-10-24 before:2026-10-26`');
-    expect(searched.output).toContain('`p1792930000100001`');
-  });
+  it.each(['bot_not_member', 'requester_not_member'])(
+    'points %s to message search when search is offered',
+    async (refused) => {
+      const searched = await readSlackMessage(
+        refusing(refused),
+        identity,
+        { permalink: PERMALINK },
+        signal(),
+        { search: true },
+      );
+      expect(searched.ok).toBe(false);
+      expect(searched.output).toMatch(new RegExp(`^${refused}: `));
+      expect(searched.output).toContain('slack_search_messages');
+      expect(searched.output).toContain('`in:<#C0ALERTS1> after:2026-10-25 before:2026-10-26`');
+      expect(searched.output).toContain('`p1792930000100001`');
+      expect(searched.output).toContain('channel C0ALERTS1 dated 2026-10-25T12:06:40.100Z');
+    },
+  );
 
   it('refuses a value that is no message link without calling the adapter', async () => {
     const linked = vi.fn();

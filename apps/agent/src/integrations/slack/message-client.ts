@@ -176,12 +176,16 @@ export interface SlackReadOutput {
   data?: unknown;
 }
 
-const SEARCH_WINDOW_MS = 14 * 3_600_000;
+const SEARCH_WINDOW_MS = 12 * 3_600_000;
+const SEARCHABLE: ReadonlySet<SlackMessageRefusal> = new Set([
+  'bot_not_member',
+  'requester_not_member',
+]);
 
 function searchHint(link: SlackMessageLink): string {
-  const ms = Number(link.messageTs) * 1000;
+  const ms = Math.floor(Number(link.messageTs) * 1000);
   const day = (offset: number) => new Date(ms + offset).toISOString().slice(0, 10);
-  return `The bot is not a member of the linked channel, but it is a public channel of this workspace. Find the message with ${SLACK_SEARCH_TOOL}, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding words from the conversation when a page has no match, and use the result whose permalink contains \`${slackPermalinkId(link.messageTs)}\`. Search returns text without images or the whole thread: say so when it matters. If it is not found, someone there can invite the bot, or the user can paste the message.`;
+  return `The linked channel is a public channel of this workspace that this read may not open, but search, with the asking user's permissions, can. Find the message with ${SLACK_SEARCH_TOOL}, query \`in:<#${link.channelId}> after:${day(-SEARCH_WINDOW_MS)} before:${day(SEARCH_WINDOW_MS)}\`, adding distinctive words from the conversation when a page has no match. The linked message is the result whose permalink contains \`${slackPermalinkId(link.messageTs)}\`, or, without a permalink, the one in channel ${link.channelId} dated ${new Date(ms).toISOString()}; never present another message as it. Search returns text without images or the whole thread: say so when it matters. If it is not found, the bot and the user need to be members of that channel, or the user can paste the message.`;
 }
 
 /** One model-requested read. Failures are fixed sentences, never upstream text. */
@@ -208,7 +212,7 @@ export async function readSlackMessage(
   }
   if ('refused' in read) {
     const text =
-      read.refused === 'bot_not_member' && options.search
+      options.search && SEARCHABLE.has(read.refused)
         ? searchHint(link)
         : SLACK_READ_REFUSAL_TEXT[read.refused];
     return { ok: false, output: `${read.refused}: ${text}` };
