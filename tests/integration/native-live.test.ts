@@ -820,10 +820,12 @@ describe('native live driver', () => {
         return { messages: messages.get(String(body.ts)), response_metadata: { next_cursor: '' } };
       throw Error('unexpected method');
     };
-    await runScenario({
+    // A preconfigured gateway channel can already have a stored MCP assignment.
+    await liveRunScenario({
       scenario,
       slack,
-      identity,
+      identity: { ...identity, assignedMcpServers: 1 },
+      admin: { mcpAssignmentCount: async () => 1 },
       report,
       save: () => saves++,
       inspect: async (root: string) => current.get(root) ?? null,
@@ -1350,23 +1352,16 @@ describe('native live driver', () => {
     expect(await main(args, deps)).toBe(0);
     expect(runs).toBe(7);
     const newlyAssigned = { ...deps, adminClient: () => ({ mcpAssignmentCount: async () => 1 }) };
-    expect(await main(args, newlyAssigned)).toBe(2);
-    expect(summaries().at(-1).scenarios[0]).toMatchObject({
-      outcome: 'blocked',
-      reason: 'ordinary_scenario_requires_no_mcp',
-    });
+    expect(await main(args, newlyAssigned)).toBe(0);
+    expect(summaries().at(-1).counts.skipped_unchanged).toBe(2);
     expect(runs).toBe(7);
-    // Even an otherwise matching cached pass requires an authoritative stored count.
     const e2ePath = path.join(root, '.env.e2e');
     fs.writeFileSync(
       e2ePath,
       fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
     );
-    expect(await main(args, deps)).toBe(2);
-    expect(summaries().at(-1).scenarios[0]).toMatchObject({
-      outcome: 'blocked',
-      reason: 'missing_E2E_ADMIN_TOKEN',
-    });
+    expect(await main(args, deps)).toBe(0);
+    expect(summaries().at(-1).counts.skipped_unchanged).toBe(2);
     // Two gateway scenarios may not claim the same behaviour.
     fs.writeFileSync(folder + '/c.json', JSON.stringify({ ...scenario, name: 'copy' }));
     expect(await main(args, deps)).toBe(2);
@@ -2597,7 +2592,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(pending.posted).toHaveLength(1);
   });
 
-  it('requires E2E_ADMIN_TOKEN before starting a scenario and managing its assignments', async () => {
+  it('runs a preconfigured gateway channel without a token and manages its tools with a token', async () => {
     const { root, env, write } = fixture();
     write('.env.testing', {
       ...env,
@@ -2636,8 +2631,8 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       e2ePath,
       fs.readFileSync(e2ePath, 'utf8').replace(/^E2E_ADMIN_TOKEN=.*$/m, ''),
     );
-    expect(await main(args, deps)).toBe(2);
-    expect(seen).toHaveLength(0);
+    expect(await main(args, deps)).toBe(0);
+    expect(seen[0]).toMatchObject({ manageTools: false });
     write('.env.e2e', {
       E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
       E2E_SLACK_TEAM_ID: 'TTEST',
@@ -2646,7 +2641,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       E2E_GITLAB_HOST: 'gitlab.test.invalid',
     });
     expect(await main(args, deps)).toBe(0);
-    expect(seen[0]).toMatchObject({
+    expect(seen[1]).toMatchObject({
       manageTools: true,
       gitlabHost: 'gitlab.test.invalid',
       admin: { options: { teamId: 'TTEST', channelId: 'CTEST' } },
@@ -2942,6 +2937,21 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     };
     return { ...f, deps, modes, calls, steps, downs, summary, withDocker };
   }
+
+  it('rechecks stored MCP assignments before reusing a default stub pass', async () => {
+    const s = stackFixture();
+    s.setMode('stub');
+    const args = ['--instance-dir', s.root, '--suite', 'stub', '--run'];
+    let assigned = 0;
+    const deps = { ...s.deps, adminClient: () => ({ mcpAssignmentCount: async () => assigned }) };
+    expect(await main(args, deps)).toBe(0);
+    assigned = 1;
+    expect(await main(args, deps)).toBe(2);
+    expect(s.summary().scenarios.map((v: { reason: string }) => v.reason)).toEqual(
+      Array(2).fill('ordinary_scenario_requires_no_mcp'),
+    );
+    expect(s.modes).toHaveLength(2);
+  });
 
   it('blocks a mode mismatch without --switch-mode and names the flag', async () => {
     const s = stackFixture();
@@ -5470,5 +5480,90 @@ it.each(['match', 'missing', 'classification', 'duplicate'])(
         message: 'mcp_reference_inventory_mismatch',
         blocked: true,
       });
+  },
+);
+
+it.each(['passed', 'failed'])(
+  'keeps raw L2 results out of every evidence file and driver log when %s',
+  async (outcome) => {
+    const f = fixture();
+    f.setMode('stub');
+    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-evidence-'));
+    fs.symlinkSync(f.root, path.join(home, 'support-agent-mcp-test'));
+    const os = await import('node:os');
+    const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
+    f.write('.env.testing', {
+      ...f.env,
+      COMPOSE_PROJECT_NAME: 'support-agent-mcp',
+      ADMIN_PUBLIC_URL: 'https://admin.test.invalid:8444',
+    });
+    const sensitive = 'Synthetic Person <evidence-sentinel@example.invalid>';
+    const logs = [
+      vi.spyOn(console, 'log').mockImplementation(() => {}),
+      vi.spyOn(console, 'error').mockImplementation(() => {}),
+    ];
+    const artifactDir = path.join(f.root, 'artifacts/native-live');
+    function reports() {
+      return fs
+        .readdirSync(artifactDir, { recursive: true, encoding: 'utf8' })
+        .map((file) => path.join(artifactDir, file))
+        .filter((file) => fs.statSync(file).isFile())
+        .map((file) => fs.readFileSync(file, 'utf8'));
+    }
+    try {
+      const code = await main(
+        [
+          '--instance-dir',
+          f.root,
+          '--scenario',
+          'tests/live/scenarios/l2/mcp-org-chart.json',
+          '--run',
+          '--switch-mode',
+        ],
+        {
+          adminClient: () => ({ checkOrgChart: async () => {} }),
+          services: () =>
+            ['native-answer', 'native-postgres', 'adapter', 'model-stub'].map((service) => ({
+              service,
+              running: true,
+              image: 'fixture',
+            })),
+          status: () => ({ idle: true, waits: [] }),
+          nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+            mockModelRead(d, op, body, 1),
+          runScenario: async ({
+            report,
+            save,
+          }: {
+            report: { attempts: unknown[] };
+            save: () => void;
+          }) => {
+            report.attempts.push({
+              runId: 'fixture',
+              rawResult: sensitive,
+              answer: { footer: sensitive, chart: { depth: 1, nodes: 1 } },
+            });
+            save();
+            expect(reports().join('')).not.toContain('evidence-sentinel');
+            if (outcome === 'failed') throw new LiveError(sensitive);
+          },
+        },
+      );
+      expect(code).toBe(outcome === 'passed' ? 0 : 1);
+      expect(reports()).toHaveLength(1);
+      expect(JSON.parse(reports()[0]!)).toMatchObject({
+        outcome,
+        depth: 1,
+        nodes: 1,
+        tool: 'get_org_chart',
+      });
+      expect(
+        [...reports(), ...logs.flatMap((log) => log.mock.calls.flat())].join(' '),
+      ).not.toContain('evidence-sentinel');
+    } finally {
+      logs.forEach((log) => log.mockRestore());
+      homedir.mockRestore();
+      fs.rmSync(home, { recursive: true });
+    }
   },
 );

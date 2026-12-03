@@ -201,7 +201,7 @@ it('discovers and invokes MCP once and renders only a structural result', () => 
     result: {
       ok: true,
       output: JSON.stringify([
-        { tree: 'Synthetic One <one@example.invalid>\nSynthetic Two <two@example.invalid>' },
+        { tree: '👤 leader@example.invalid\n👤 jane.example@example-team.invalid (Lead)' },
       ]),
     },
   });
@@ -215,8 +215,10 @@ it('discovers and invokes MCP once and renders only a structural result', () => 
 
 it.each([
   'ordinary prose',
+  'Lookup failed. Contact support at support@example.invalid',
+  '👤 Lookup failed. Contact support at support@example.invalid',
   'Contact me at person@example.invalid for details',
-  'Root <root@example.invalid>\n└── Child',
+  '👤 root@example.invalid\n└── Child',
 ])('rejects prose or a tree exceeding the requested depth', (tree) => {
   expect(
     mcpResultMarker(
@@ -227,7 +229,7 @@ it.each([
 });
 
 it('derives depth and node count from connected branches', () => {
-  const tree = 'Unit\n├── Lead\n│   └── Team\n└── Other';
+  const tree = '👤 root@example.invalid\n├── Lead\n│   └── Team\n└── Other';
   const reply = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
   expect(mcpResultMarker(reply, '{"max_depth":3}')).toBe(
     'STUB_MCP_RESULT get_org_chart depth=3 nodes=4',

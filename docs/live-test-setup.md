@@ -465,7 +465,7 @@ the registered bot and user IDs, then posts as the sender. With
 instances the scenario needs (none for a stub scenario) and restores the
 original assignment at the end,
 also after a failure or Ctrl-C (see
-[tools per scenario](testing.md#tools-per-scenario)). A missing token blocks the stored MCP assignment check, including for cached passes.
+[tools per scenario](testing.md#tools-per-scenario)). A missing token blocks the stored MCP assignment check for ordinary stub scenarios, including cached passes. Gateway runs can use a preconfigured channel without a token.
 
 Which scenarios need which tools, tokens and fixtures, and what each shows,
 is listed under [scenario prerequisites](testing.md#scenario-prerequisites).
@@ -483,7 +483,7 @@ the run fails with `channel_settings_restore_unconfirmed`, and the report's
 
 The answer scenarios (every stub scenario) need a channel without tools, the
 gateway tool scenarios a channel with them. With `E2E_ADMIN_TOKEN` the driver
-sets this per scenario. Every ordinary scenario requires a verified empty stored MCP assignment.
+sets this per scenario. Every ordinary stub scenario requires a verified empty stored MCP assignment.
 Never delete messages other than the stub suite's own-message steps (see
 [live-test-rules.md](live-test-rules.md)).
 
@@ -692,7 +692,7 @@ leaves a failed and a passed merge request pipeline on GitLab.
 | `channel_tools_unreadable` / `tool_instances_unreadable`                         | The settings service API returned an unexpected view; check the driver and admin API versions together. Use the current driver and rebuild the test images from the same revision                                                           |
 | `no_scenario_in_tool_scope`                                                      | `--tools` selects no scenario of the suite                                                                                                                                                                                                  |
 | `ready_<kind>_assignment_required`                                               | Assign a ready instance of that tool kind to the test channel, or use `--tools`                                                                                                                                                             |
-| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (ordinary scenarios need the stored MCP assignment count)                                                                                                         |
+| `missing_E2E_ADMIN_TOKEN` / `admin_api_http_<status>`                            | Create an API token in the test settings service and put it in `.env.e2e` (ordinary stub scenarios need the stored MCP assignment count)                                                                                                    |
 | `channel_tool_restore_unconfirmed`                                               | The driver could not confirm the original tool assignment; set the report's `toolAssignment.restoreByHand` in the settings service                                                                                                          |
 | `channel_settings_restore_unconfirmed`                                           | Set the values in the report's `channelSettings.restoreByHand` in the settings service by hand                                                                                                                                              |
 | `alternate_model_required`                                                       | `MODEL_CATALOG` needs a second key with a different model ID                                                                                                                                                                                |

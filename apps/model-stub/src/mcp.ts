@@ -12,21 +12,15 @@ export function mcpResultMarker(text: string, requested: string): string {
       return invalid;
     const lines: string[] = chart[0].tree.trimEnd().split(/\r?\n/);
     const branch = /^((?:│ {3}| {4}|\| {3})*)(?:[├└]── |[+\x60]-- )([^\s].*)$/u;
-    // At depth one there are no connectors. Require a directory record
-    // ending in an email field, optionally followed by parenthesized metadata.
+    // Root records have a person glyph, one email field and an optional label.
     const rootRecord =
-      /^[^\s│├└|+*\x60-].*?[ <(][\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}[>)]?(?: \([^()\r\n]+\))*$/u;
+      /^👤 [\w%+-]+(?:\.[\w%+-]+)*@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}(?: \([^()\r\n]+\))?$/u;
     let depth = 0,
       previous = 0;
-    for (const [index, line] of lines.entries()) {
+    for (const line of lines) {
       const child = branch.exec(line);
       const level = child ? 2 + child[1]!.length / 4 : 1;
-      if (!child && !rootRecord.test(line)) {
-        // A unit label without a person field is identifiable as a root
-        // only if its immediate child has an actual tree connector.
-        if (!/^[\p{L}\p{N}][^\r\n]*$/u.test(line) || !branch.test(lines[index + 1] ?? ''))
-          return invalid;
-      }
+      if (!child && !rootRecord.test(line)) return invalid;
       if (level > previous + 1 || level > maxDepth) return invalid;
       depth = Math.max(depth, level);
       previous = level;

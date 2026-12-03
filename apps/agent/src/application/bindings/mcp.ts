@@ -301,7 +301,8 @@ export function nativeMcpBinding(
             arguments: validated,
           });
           checked(pin, await current());
-          if (!object(value) || typeof value.output !== 'string') return unavailable();
+          if (!object(value) || value.status === 'not_run' || typeof value.output !== 'string')
+            return unavailable();
           return { result: { ok: value.status === 'completed', output: value.output } };
         },
       }),

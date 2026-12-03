@@ -88,6 +88,9 @@ async function checkL2Target(root, d, env, deps) {
   requireMcpTestTarget(root, d);
   await channelAdmin(d, env, deps).checkOrgChart(env.E2E_MCP_REFERENCE_ENDPOINT);
 }
+function ordinaryStub(scenario) {
+  return scenario.model === 'stub' && scenario.name !== 'mcp-org-chart';
+}
 async function requireNoMcpAssignments(admin, compiled = 0) {
   if (compiled > 0) fail('ordinary_scenario_requires_no_mcp');
   if (!admin) fail('missing_E2E_ADMIN_TOKEN');
@@ -1274,17 +1277,20 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
     Buffer.byteLength(text) !== Number(d.bytes)
   )
     throw new LiveError('delivery_bytes_mismatch');
-  if (
-    expected.prompt === l2Prompt &&
-    !/^STUB_MCP_RESULT get_org_chart depth=1 nodes=[1-9]\d*$/.test(text)
-  )
-    throw new LiveError('invalid_mcp_structural_answer');
+  let chart;
+  if (expected.prompt === l2Prompt) {
+    const marker = /^STUB_MCP_RESULT get_org_chart depth=1 nodes=([1-9]\d*)$/.exec(text);
+    const nodes = Number(marker?.[1]);
+    if (!Number.isSafeInteger(nodes)) throw new LiveError('invalid_mcp_structural_answer');
+    chart = { depth: 1, nodes };
+  }
   for (const s of expected.contains)
     if (!text.includes(s)) throw new LiveError('expected_answer_fact_missing');
   for (const s of expected.excludes ?? [])
     if (text.includes(s)) throw new LiveError('forbidden_answer_fact_present');
   if (citationIds !== undefined) assertVisibleCitations(text, citationIds);
   return {
+    ...(chart ? { chart } : {}),
     operationId: d.operation_id,
     ts: d.slack_ts,
     sha256: d.sha256,
@@ -1817,7 +1823,7 @@ export async function runScenario({
     // source authority before inference and delivery. The harness sender has only
     // its designated posting/history role; it does not need application scopes.
     const l2 = scenario.name === 'mcp-org-chart';
-    if (!l2) await requireNoMcpAssignments(admin, identity.assignedMcpServers);
+    if (ordinaryStub(scenario)) await requireNoMcpAssignments(admin, identity.assignedMcpServers);
     if (l2) {
       if (!admin) fail('missing_E2E_ADMIN_TOKEN');
       await admin.checkOrgChart(referenceEndpoint);
@@ -2610,6 +2616,46 @@ export function priorPass(root, sha256, images, model) {
  * BLOCKED with `native_test_work_not_idle`, and how often it checks. */
 export const IDLE_WAIT_MS = 120000;
 const IDLE_POLL_MS = 5000;
+// Every L2 report write, including intermediate saves and mode restoration,
+// uses only host-defined fields. Tool output and Slack text stay in memory.
+function driverEvidence(report) {
+  if (report.file !== l2Path) return report;
+  const chart = report.attempts?.[0]?.answer?.chart;
+  return {
+    file: l2Path,
+    outcome: ['passed', 'blocked', 'failed', 'configuration_valid_live_not_run'].includes(
+      report.outcome,
+    )
+      ? report.outcome
+      : 'failed',
+    ...(report.reason
+      ? {
+          reason: [
+            'mcp_switch_off',
+            'mcp_test_instance_required',
+            'mcp_reference_server_required',
+            'mcp_reference_inventory_mismatch',
+            'mcp_reference_assignment_required',
+            'mcp_reference_endpoint_required',
+            'missing_E2E_ADMIN_TOKEN',
+            'invalid_mcp_structural_answer',
+            'stub_mode_required',
+          ].includes(report.reason)
+            ? report.reason
+            : 'mcp_instance_check_failed',
+        }
+      : {}),
+    ...(chart?.depth === 1 && Number.isSafeInteger(chart.nodes) && chart.nodes > 0
+      ? { tool: 'get_org_chart', depth: 1, nodes: chart.nodes }
+      : {}),
+    ...(typeof report.modelModeSwitch?.restored === 'boolean'
+      ? {
+          gatewayRestored:
+            report.modelModeSwitch.restored && report.modelModeSwitch.from === 'gateway',
+        }
+      : {}),
+  };
+}
 export async function runOne({ root, file, values, skipPassed = false, deps = {} }) {
   const output = path.join(root, 'artifacts', 'native-live', randomUUID());
   fs.mkdirSync(output, { recursive: true, mode: 0o700 });
@@ -2620,9 +2666,13 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     attempts: [],
   };
   const save = () =>
-    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2), {
-      mode: 0o600,
-    });
+    fs.writeFileSync(
+      path.join(output, 'report.json'),
+      JSON.stringify(driverEvidence(report), null, 2),
+      {
+        mode: 0o600,
+      },
+    );
   let release;
   try {
     if (!file) fail('scenario_required');
@@ -2716,11 +2766,13 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       fail('selected_model_hosted_search_unavailable');
     report.selectedModel = selection;
     const identity = read(d, 'identity', { teamId, channelId });
-    const admin = channelAdmin(d, env, deps);
+    const admin = env.E2E_ADMIN_TOKEN?.trim() ? channelAdmin(d, env, deps) : undefined;
+    if (ordinaryStub(scenario) && !admin) fail('missing_E2E_ADMIN_TOKEN');
     if (skipPassed && !values['resume-report']) {
       const prior = priorPass(root, report.scenario.sha256, report.images, report.selectedModel);
       if (prior) {
-        await requireNoMcpAssignments(admin, identity.assignedMcpServers);
+        if (ordinaryStub(scenario))
+          await requireNoMcpAssignments(admin, identity.assignedMcpServers);
         report.outcome = 'skipped_unchanged';
         report.passedReport = prior.report;
         return { code: 0, report, output };
@@ -2749,7 +2801,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     }
     report.before = before;
     save();
-    report.toolsManaged = true;
+    report.toolsManaged = Boolean(admin);
     if (
       !identity.installation.trustedBotSenders.some((sender) =>
         sender.channelIds.includes(channelId),
@@ -2766,7 +2818,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       save,
       models: Object.fromEntries(catalog.models.map(({ key, model }) => [key, model])),
       admin,
-      manageTools: true,
+      manageTools: Boolean(admin),
       referenceEndpoint: env.E2E_MCP_REFERENCE_ENDPOINT,
       gitlabHost: GITLAB_FIXTURE.host[1].test(env.E2E_GITLAB_HOST?.trim() ?? '')
         ? env.E2E_GITLAB_HOST.trim()
@@ -2829,6 +2881,10 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (scenario.budget && report.modelRequests > scenario.budget.modelRequests)
       throw new LiveError('model_request_budget_exceeded');
     report.outcome = 'passed';
+    if (report.file === l2Path) {
+      if (!driverEvidence(report).nodes) throw new LiveError('invalid_mcp_structural_answer');
+      return { code: 0, report, output };
+    }
     fs.mkdirSync(path.dirname(passedFile(root, report.scenario.sha256)), {
       recursive: true,
       mode: 0o700,
@@ -2866,8 +2922,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     } finally {
       release?.();
     }
+    const evidence = driverEvidence(report);
     console.log(
-      `Native live evidence: ${output} (${report.outcome}${report.reason ? `: ${report.reason}` : ''}${report.acceptance ? `; stub: ${report.acceptance}` : ''})`,
+      `Native live evidence: ${output} (${evidence.outcome}${evidence.reason ? `: ${evidence.reason}` : ''}${evidence.acceptance ? `; stub: ${evidence.acceptance}` : ''})`,
     );
     if (report.hint && !values.suite) console.log(report.hint);
   }
@@ -3280,7 +3337,7 @@ async function runOneInMode({ root, values, deps }) {
     if (state) result.report.modelModeSwitch = state;
     fs.writeFileSync(
       path.join(result.output, 'report.json'),
-      JSON.stringify(result.report, null, 2),
+      JSON.stringify(driverEvidence(result.report), null, 2),
       { mode: 0o600 },
     );
   }

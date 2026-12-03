@@ -67,6 +67,7 @@ export function mcpPeer(url: string, bytes: string) {
     return { status: 'completed', output: contract['tools/call'].result.content[0]!.text };
   }
   assert.equal(b.name, 'get_fact');
+  if (b.arguments.limit === 42) return { status: 'not_run', output: 'MCP binding unavailable' };
   mcpFixture.calls.push(server.slug);
   return { status: 'completed', output: 'FACT_' + server.slug };
 }
@@ -94,7 +95,8 @@ export function mcpReply(body: any) {
       const b = await external_mcp_call({server:"bravo",tool:"get_fact",arguments:{}});
       let denied = false;
       try { await external_mcp_describe_tools({server:"charlie"}); } catch { denied = true; }
-      return { names, a, b, denied };
+      const [refusal] = await Promise.allSettled([external_mcp_call({server:"alpha",tool:"get_fact",arguments:{limit:42}})]);
+      return { names, a, b, denied, refusal: refusal.status };
     `,
         })
       : tool(name, { server: 'alpha', tool: 'get_fact', arguments: {} });
@@ -112,6 +114,7 @@ export function mcpReply(body: any) {
       a: { ok: true, output: 'FACT_alpha' },
       b: { ok: true, output: 'FACT_bravo' },
       denied: true,
+      refusal: 'rejected',
     });
   }
   const ok = code || JSON.stringify(last).includes('FACT_alpha');
@@ -147,7 +150,7 @@ export async function mcpScenario(c: any) {
       await c.adapter.deliver({ runId: result.runId, owner: result.owner, actor: 'UOWNER' });
       const posted = new URLSearchParams(c.slackBytes.at(-1)).get('text');
       assert(posted && posted.includes(result.text));
-      assert(!posted.includes('Example Person'));
+      assert(!posted.includes('@example'));
       assert.equal(mcpFixture.calls.length, before + 1);
     });
     await check('mcp-failing-sibling-and-mid-run-revocation', async () => {

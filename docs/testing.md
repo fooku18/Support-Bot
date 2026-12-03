@@ -208,7 +208,7 @@ channel's tools and restores them.
 It only assigns and unassigns existing instances. It never creates, edits or
 deletes an instance and never reads or sends a credential.
 
-Every ordinary scenario checks the stored MCP assignments with `E2E_ADMIN_TOKEN`, including before reusing a cached pass. A missing token, an unreadable assignment or an assigned MCP server blocks the scenario.
+Every ordinary stub scenario checks the stored MCP assignments with `E2E_ADMIN_TOKEN`, including before reusing a cached pass. A missing token, an unreadable assignment or an assigned MCP server blocks the scenario.
 
 #### Tool scopes
 
