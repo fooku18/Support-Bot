@@ -71,14 +71,20 @@ export class SandboxRuntime {
   /**
    * The periodic pass: a failed start is tried again; else the provider's
    * sweep, then `after` with the ready provider (the task-completion sweep).
-   * `after` never runs in a pass that retried a start. One pass at a time;
-   * a call while one runs joins it.
+   * `after` never runs in a pass that retried a start; `unavailable` runs
+   * instead when the retried start failed again (the pipeline watch's pass,
+   * which needs no provider). One pass at a time; a call while one runs
+   * joins it.
    */
-  pass(after?: (provider: SandboxProvider) => Promise<void>): Promise<void> {
+  pass(
+    after?: (provider: SandboxProvider) => Promise<void>,
+    unavailable?: () => Promise<void>,
+  ): Promise<void> {
     this.passing ??= (async () => {
       try {
         if (this.problem !== null) {
           await this.start();
+          if (this.problem !== null) await unavailable?.();
           return;
         }
         const provider = this.current;

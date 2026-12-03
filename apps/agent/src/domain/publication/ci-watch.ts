@@ -92,6 +92,14 @@ export interface PendingWatch {
 
 /** The longest a watch waits after the agent's last publication (handover C1). */
 export const WATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/**
+ * While the poller is on, workspace retention keeps a watched workspace
+ * until the poller removed its record, but never past this long after the
+ * record's last write (Jakob's decision on #136): a stop of the agent or a
+ * stuck poller longer than that loses the watch's `expired` report, and
+ * workspaces never stay forever.
+ */
+export const WATCH_RETENTION_BACKSTOP_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long a published commit may go without a pipeline before the watch ends. */
 export const WATCH_NO_PIPELINE_MS = 30 * 60 * 1000;
 /** The commits kept in `published`. */
@@ -106,6 +114,10 @@ const SLUG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,223}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})$/;
 const validSlug = (slug: string) => SLUG.test(slug) && !slug.includes('..');
+/** A run's ID, as the agent's requests table holds it. */
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// eslint-disable-next-line no-control-regex -- matches control characters on purpose
+const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
 export function fixEventId(slug: string, pipelineId: number): string {
@@ -349,8 +361,14 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   if (
     value.version !== 1 ||
     value.slug !== slug ||
-    !nonEmpty(value.runId) ||
+    // A run ID is a UUID: another one can't name a publication, and the
+    // record goes as damaged before anything reads or logs it (G-R4-01).
+    typeof value.runId !== 'string' ||
+    !RUN_ID.test(value.runId) ||
     !nonEmpty(value.project) ||
+    // Nor does a project path with a control character: Postgres rejects a
+    // NUL in the receipt's query on every pass (G-R5-02).
+    CONTROL.test(value.project) ||
     thread === null ||
     typeof value.fixRun !== 'boolean' ||
     !count(value.pushedAtMs)
@@ -415,13 +433,20 @@ export function removePending(
 
 /**
  * Whether the workspace directory holds a watch or pending record written
- * within the last 24 hours: an older one has expired (a watch ends 24 hours
- * after its last publication, which wrote it), also when the poller is off
- * after a rollback to `CI_FIX_MAX_ATTEMPTS=0`. Any read error other than
+ * within `maxAgeMs` (by default the last 24 hours): an older one has expired
+ * (a watch ends 24 hours after its last publication, which wrote it), also
+ * when the poller is off after a rollback to `CI_FIX_MAX_ATTEMPTS=0`. With
+ * the poller on, retention passes `WATCH_RETENTION_BACKSTOP_MS`: the poller
+ * removes a record once it reported the watch's end or gave up (C-R4-03). Any
+ * read error other than
  * absence is `unreadable`. Workspace retention and the sweepers' closes keep
  * a workspace in either case.
  */
-export function liveWatch(workspaceDir: string, nowMs: number): 'live' | 'none' | 'unreadable' {
+export function liveWatch(
+  workspaceDir: string,
+  nowMs: number,
+  maxAgeMs = WATCH_MAX_AGE_MS,
+): 'live' | 'none' | 'unreadable' {
   const dir = path.join(workspaceDir, 'watch');
   let names: string[];
   try {
@@ -431,9 +456,19 @@ export function liveWatch(workspaceDir: string, nowMs: number): 'live' | 'none' 
   }
   let unreadable = false;
   for (const name of names) {
-    if (!name.endsWith('.json') && !name.endsWith('.pending')) continue;
+    // Only a record the poller reads (a valid checkout's `.json` or
+    // `.pending`) is kept longer than 24 hours: the poller never removes
+    // another name (G-R2-02). Any other file (an interrupted write's, say)
+    // keeps the workspace for 24 hours (G-R4-03).
+    const record = name.endsWith('.json') || name.endsWith('.pending');
+    const polled =
+      record && validSlug(name.slice(0, name.lastIndexOf('.'))) && maxAgeMs > WATCH_MAX_AGE_MS;
     try {
-      if (fs.statSync(path.join(dir, name)).mtimeMs + WATCH_MAX_AGE_MS > nowMs) return 'live';
+      // The entry's own age: a symbolic link's target doesn't age it (G-R5-01).
+      const age = nowMs - fs.lstatSync(path.join(dir, name)).mtimeMs;
+      // The backstop takes a record only once it is more than its bound old
+      // (G-R3-02); the 24-hour expiry as before.
+      if (polled ? age <= maxAgeMs : age < WATCH_MAX_AGE_MS) return 'live';
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true;
     }

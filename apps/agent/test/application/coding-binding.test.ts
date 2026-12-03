@@ -18,6 +18,8 @@ import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { writeIntent } from '../../src/domain/publication/publisher.js';
 import { readWatch } from '../../src/domain/publication/ci-watch.js';
+import { markWorkspaceUsed } from '../../src/infrastructure/storage/workspace-retention.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const TOKEN = 'glpat-fixture-credential-4567';
@@ -342,7 +344,7 @@ describe('the task-completion sweep of the binding', () => {
       commit: 'a'.repeat(40),
       tree: null,
       operationId: 'op',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       runSeq: 1,
       state: 'completed',
       mrIid: 3,
@@ -371,6 +373,23 @@ describe('the task-completion sweep of the binding', () => {
     });
     return { provider, coding };
   };
+
+  it("keeps a watched workspace past the watch's expiry only while the poller runs (C-R4-03)", async () => {
+    for (const ciFix of [1, 0]) {
+      const { coding } = fixture({ publish: true, ciFix });
+      // Idle past the 7-day TTL; its watch was last written 3 days ago (a
+      // long stop: past the poller's 48-hour report bound, G-R1-01).
+      markWorkspaceUsed(workspacePaths(storageDir, WORKSPACE), Date.now() - 8 * 24 * 3600_000);
+      const record = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
+      fs.mkdirSync(path.dirname(record), { recursive: true });
+      fs.writeFileSync(record, '{}');
+      const written = new Date(Date.now() - 72 * 3600_000);
+      fs.utimesSync(record, written, written);
+      // Only the poller removes the record, after reporting the watch's end;
+      // without the poller (a rollback) the record has expired.
+      expect(await coding.sweep!(() => false)).toEqual(ciFix ? [] : [WORKSPACE]);
+    }
+  });
 
   it('is absent without CODING_PUBLISH=on', () => {
     expect(fixture({ publish: false }).coding.completeTasks).toBeUndefined();
@@ -410,7 +429,7 @@ describe('the task-completion sweep of the binding', () => {
     watch.poller.begin(WORKSPACE, {
       version: 1,
       slug: 'group__app',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: {
         installationId: 'TTEAM',
@@ -424,7 +443,9 @@ describe('the task-completion sweep of the binding', () => {
       fixRun: false,
       pushedAtMs: Date.now(),
     });
-    expect(watch.poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(
+      watch.poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001'),
+    ).toContain('watches');
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
     expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
     // Judged in the configuration an authority check read, not in a read of
@@ -455,7 +476,7 @@ describe('the task-completion sweep of the binding', () => {
     poller.begin(WORKSPACE, {
       version: 1,
       slug: 'group__app',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: {
         installationId: 'TTEAM',
@@ -469,7 +490,9 @@ describe('the task-completion sweep of the binding', () => {
       fixRun: false,
       pushedAtMs: Date.now(),
     });
-    expect(poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(
+      poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001'),
+    ).toContain('watches');
     const answer = (output: unknown) => ({
       status: 'completed',
       httpStatus: 200,

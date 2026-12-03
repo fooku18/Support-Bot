@@ -102,6 +102,31 @@ describe('the sandbox lifecycle of the agent process', () => {
     expect(provider.calls).toEqual(['reconcile']);
   });
 
+  it('runs the watch-only callback in a pass whose retried start fails again (G-R2-01)', async () => {
+    const { provider, runtime } = fixture();
+    let denied = true;
+    Object.assign(provider, {
+      deniedAccess: async () => (denied ? [{ verb: 'create', resource: 'pods' }] : []),
+    });
+    const calls: string[] = [];
+    const after = async () => {
+      calls.push('after');
+    };
+    const unavailable = async () => {
+      calls.push('unavailable');
+    };
+    await runtime.start();
+    await runtime.pass(after, unavailable);
+    await runtime.pass(after, unavailable);
+    expect(calls).toEqual(['unavailable', 'unavailable']);
+    // The start that succeeds runs neither in its pass; the next one sweeps.
+    denied = false;
+    await runtime.pass(after, unavailable);
+    expect(calls).toEqual(['unavailable', 'unavailable']);
+    await runtime.pass(after, unavailable);
+    expect(calls).toEqual(['unavailable', 'unavailable', 'after']);
+  });
+
   it('refuses a service account without the sandbox RBAC', async () => {
     const { provider, runtime } = fixture();
     Object.assign(provider, {

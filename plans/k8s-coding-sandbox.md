@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C ready for review as #127)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for C-R4-03 in progress as #136; the C-R8-02 side effect's follow-up to come)
 
 ## Summary
 
@@ -689,6 +689,151 @@ poller reads, no fix runs, and runs behave as in B3.
 - **The sweeps:** retention already skips a workspace with a watch file
   (A4). The task-completion sweep treats a workspace with a watch as busy,
   also under the close lock.
+
+### PR C follow-up: the watch's open items
+
+Status: In progress (branch `fix/ci-watch-open-items`, draft PR
+[#136](https://github.com/fooku18/Support-Bot/pull/136)). Scope: C-R4-03
+only (Jakob's decision after review round 5); the C-R8-02 side effect
+moved to its own follow-up.
+
+- **C-R4-03, the expiry report and retention.** While the poller is on
+  (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
+  or pending record (`watchPolled`): only the poller
+  removes a record, once it reported the watch's end or gave up (a report
+  that failed before admission is retried until 48 hours after the last
+  publication; an unreadable record is removed; a pending one is resolved).
+  So a watch that expired before a retention pass, also during a stop
+  longer than 48 hours, keeps its chance to send its one `expired` report
+  (the poller's 48-hour retry policy for a failing report is unchanged).
+  For that, the poller runs on every pass, also while the sandbox
+  lifecycle can't start (a fix admission then answers busy,
+  `sandbox_unavailable`); a pending record whose run ID isn't a UUID, or
+  whose project path holds a control character, is damaged (parsing
+  rejects it) and removed before the receipt, the publication journal or a
+  log line sees it; only a valid checkout's record is kept past 24 hours,
+  and any other file in `watch/` (the poller never removes it; an
+  interrupted write's, say) keeps the workspace for 24 hours. Retention
+  ages each entry by its own last write (`lstat`), not a symbolic link's
+  target.
+  - **Who writes `watch/`.** Only the agent service. It lives in the
+    agent's store (`workspaces/<id>/watch/`, next to `checkouts/`); a
+    coding run's sandbox gets only its own volume (`/workspace`, Compose
+    `native-sandbox`, Kubernetes the workspace's claim) and receives
+    checkouts through the daemon, so it can't write there. An operator
+    whose pod template mounts the agent store into the sandbox would
+    change that; the reference templates don't (round 5's answer).
+  - **Backstop (Jakob's decision after reduced round 2).** Retention
+    removes a watched workspace once its watch or pending record was last
+    written more than `WATCH_RETENTION_BACKSTOP_MS` (7 days) ago, whatever
+    its state. Accepted gap: no `expired` report after a stop of the agent
+    or a stuck poller longer than 7 days. It bounds workspaces a record
+    the poller can't remove would keep (a case no review found), as long
+    as retention itself can read the record's last-write time: when
+    retention can't list `watch/` or stat a record, it keeps the workspace
+    (`unreadable`), as before. A record exactly 7 days old still keeps
+    it.
+  - With the poller off (a rollback), 24 hours as before. The park TTL
+    and the parked limit are unchanged.
+- **The C-R8-02 side effect: out of #136.** #136 first also let a fix run
+  follow an `uncertain` answer once no post of it could still show (an
+  authority check before every answer post, a Slack app report of
+  deliveries under way, row locks in fix admission). Five review rounds
+  each found a further way a post could still show after admission; all
+  were fixed, the last one (`e77392b`) unreviewed. Jakob decided to split:
+  - #136 keeps C-R4-03 only. The C-R8-02 work was removed with new
+    commits (the review history stays in the branch); it is kept for
+    reference on `wip/c-r8-02-design` (`e77392b`, no PR).
+  - Until its follow-up, a crash mid-send keeps the behaviour accepted
+    under PR C: the `uncertain` answer keeps fix runs out of the thread
+    for as long as the watch lasts; the watch still ends as usual, else
+    it expires after 24 hours and reports `expired`.
+  - The follow-up (option B, Jakob's choice): on an `uncertain` answer
+    the watch ends at once and reports that the answer's delivery is
+    unknown and CI fixes have stopped. No Slack app change.
+- **Reviews.** Rounds 1 to 5 on the two-item PR: C-R4-03 was found
+  correct in round 1; all findings concerned C-R8-02 (F-R1-01 to
+  F-R5-01, all fixed on `wip/c-r8-02-design`). The reduced diff gets its
+  own rounds (at most 2):
+  - Round 1 (`1c10192`, changes requested): G-R1-01 (major): the 48-hour
+    bound let retention remove an unreported watch after a stop longer
+    than 48 hours, when retention ran before the poller. Retention now
+    keeps any record while the poller is on. G-R1-02 (minor, fixed): the
+    docs' `uncertain` sentence now says the watch still ends as usual.
+  - Round 2 (`37b9950`, changes requested; G-R1-01 and G-R1-02 confirmed
+    fixed), three majors on records kept forever, all fixed:
+    - G-R2-01: with the sandbox lifecycle unable to start (RBAC denied),
+      the poller never ran. Its pass now runs then too (watch only); fix
+      admission answers busy.
+    - G-R2-02: a stray `watch/.backup.json` kept its workspace forever.
+      Only a valid checkout's record is kept past 24 hours.
+    - G-R2-03: a damaged pending record with a non-UUID run ID failed the
+      receipt query on every pass. The receipt hook answers none, so the
+      record goes.
+  - Then Jakob decided the 7-day backstop above, and one more round
+    (reduced round 3) on that head.
+  - Round 3 (`255d8da`, changes requested; G-R2-01, G-R2-02 and the
+    backstop confirmed), all fixed:
+    - G-R3-01 (major): the receipt guard's `/^[a-f0-9-]{36}$/` accepted
+      `a…a`, which Postgres rejects as a UUID. It checks the canonical
+      8-4-4-4-12 form now.
+    - G-R3-02 (major): at exactly 7 days retention could take a record
+      before the poller's pass. The backstop takes a record only once it
+      is more than 7 days old.
+    - G-R3-03 (minor, fixed): the backstop's wording above, for records
+      retention can't read.
+  - Round 4 (`88098ad`, the one more round the orchestrator approved;
+    changes requested; G-R3-02, G-R3-03 and the inclusive 7-day bound
+    confirmed), three narrow majors, all fixed:
+    - G-R4-01: after the receipt guard, `recover()` still read the
+      publication journal for a malformed run ID; an unreadable journal
+      kept the record and blocked the checkout's older watch. Parsing now
+      rejects a non-UUID run ID, so the damaged-record branch removes it
+      first. The test fixtures use UUID run IDs.
+    - G-R4-02: the same path logged the malformed run ID verbatim (a
+      newline could forge a log line). It never reaches a log now.
+    - G-R4-03: a file in `watch/` with another suffix (`app.json.writing`)
+      counted for nothing. Every file there keeps the workspace 24 hours.
+  - Round 5 (`6f04fdd`, the last round Jakob allowed, whatever it found;
+    changes requested; G-R4-01 to G-R4-03 confirmed fixed; no path in
+    normal operation or after a restart where retention removes a
+    workspace with an agent-written watch within the 7-day bound). Two
+    majors, both reachable only with a damaged or crafted entry in
+    `watch/` (which only the agent service writes), both small and fixed
+    after round 5, **unreviewed**:
+    - G-R5-01: retention aged an entry with `stat`, which follows a
+      symbolic link: a new link to an old valid watch, or a new dangling
+      link, kept nothing. It uses `lstat` now.
+    - G-R5-02: a pending record with a UUID run ID and a NUL in its
+      project passed parsing; Postgres rejected the receipt query on every
+      pass, so the checkout's older watch never reported. Parsing rejects
+      a project path with a control character now.
+  - No further review round (Jakob's decision); no known gap is left
+    open from round 5.
+- **Verification.**
+  - T0–T2 pass at every head. T3 passed at `d265299` and on every later
+    head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),
+    `application` 83, `tools` 19, `backup` 18, `settings` 2, `telemetry` 8.
+  - The reduced head `1c10192`: T0–T2 pass. Every later head: T0–T2 and
+    T3 pass (`tools` 21 since the merge of `main`'s #134).
+  - The final head `c65f38e` (`4046bd3`, the round 5 fixes, merged with
+    `main` `a9536bf`): T0–T2 pass; T3 passes on images `c-c65f38e`:
+    `sandbox` 31 (the watch run as GitLab 19.6), `application` 83,
+    `tools` 21, `backup` 18, `settings` 2, `telemetry` 8.
+  - T5 `coding-babysit` passes on the head (images `c-c65f38e`, 274 s,
+    evidence `native-live/4402a7c9-f48c-4806-bd93-e8bfe4f95ddd`) and on
+    the `main` baseline (`main-2cffe78ffaac`, `main` `2cffe78`, which
+    differs from `a9536bf` only in a plan; 276 s, evidence
+    `native-live/68c7f237-71b2-4f2f-b317-251c05035ed3`): the same
+    attempts, fix run and watch report. The only other difference is
+    timing: the baseline's driver once saw an inspection refused
+    (`stale_owner`) while a run took the thread. No Slack 429.
+  - Before that, T5 was blocked: since `main`'s #134 (`038cee3`) the
+    stack needs `NATIVE_MCP_SUBNET` and `NATIVE_MCP_ADMIN_SUBNET`. With
+    Jakob's one-off OK they were added to the test instance's settings as
+    `172.30.13.0/24` and `172.30.14.0/24` (checked against the Docker
+    networks and host routes). The instance rests stopped on
+    `main-cfb0e7da6c97`, coding off, gateway mode.
 
 ### Sandbox provider and lifecycle
 
@@ -1660,14 +1805,18 @@ a crash or restart, or a narrow race, and whose only effect is a delayed,
 missed or duplicate watch, report or fix run (no security or data impact),
 is deferred to a follow-up PR. Round 9 left none of this class.
 
-- [ ] **C-R4-03 (minor, deferred with the reviewer's agreement).**
+- [x] **C-R4-03 (minor, deferred with the reviewer's agreement).** Fixed
+      in the PR C follow-up (see "PR C follow-up: the watch's open items").
       Trigger: a one-day workspace TTL, and retention running right after
       a watch's 24-hour expiry and before the poller's next pass. Effect:
       retention removes the workspace and the expiry report is not sent.
       Fix: while the poller is on, retention keeps the record until the
       poller processed its end, keeping the age-based expiry only for a
       rollback.
-- [ ] **C-R8-02 side effect (accepted by Jakob).** Trigger: a crash while
+- [ ] **C-R8-02 side effect (accepted by Jakob).** Out of #136; its own
+      follow-up ends the watch at once with a report (option B, see "PR C
+      follow-up: the watch's open items"). A `retained` answer is the open
+      item below. Trigger: a crash while
       an answer is being sent leaves its delivery `uncertain` (or it stays
       `retained`). Effect: fix admission refuses as busy
       (`answer_presentation_pending`), so no fix run starts in that thread;
@@ -1675,6 +1824,13 @@ is deferred to a follow-up PR. Round 9 left none of this class.
 
 ## Open items
 
+- [ ] **Later (C follow-up, out of its scope):** an answer that stays
+      `retained` (never presented: the Slack app stopped before presenting
+      it, or a transient error before its send) still keeps fix runs out of
+      the thread until it is presented (a `status` mention presents it) or
+      the watch expires and reports `expired`. It can still be presented,
+      so a fix run must not overtake it; the watch could present it itself
+      first.
 - [x] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
       load (`-ss <loadMs>`); on a slow machine the recording's own
       timeline can be shorter and the cut empty (`video-failed`). Take the
