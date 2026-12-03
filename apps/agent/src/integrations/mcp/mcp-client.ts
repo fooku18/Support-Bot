@@ -270,24 +270,12 @@ function classifyTool(
     return 'invalid_schema';
   if (record(tool?.execution)?.taskSupport === 'required') return 'requires_task_execution';
   if (hints?.destructiveHint === true) return 'destructive';
-  const words = normalizedName.split(/[._-]+/);
-  const clauseBoundary =
-    /^(?:and|then|or|to|with|after|before|while|also|plus|next|followed|by|via|using|otherwise)$/;
-  const readVerb = /^(?:get|list|read|lookup|search|describe|find|fetch|count|show|check)$/;
-  // Only the first read clause can treat an ambiguous verb as its object.
-  const boundary = words.findIndex(
-    (word, i) => i > 0 && (clauseBoundary.test(word) || readVerb.test(word)),
-  );
-  const actions = readVerb.test(words[0] ?? '')
-    ? words.slice(boundary < 0 ? words.length : boundary + 1)
-    : words;
+  // A listed verb anywhere blocks selection, including real reads such as get_run_status.
+  // Trusting a server's readOnlyHint for those names would require a separate policy change.
   if (
     hints?.readOnlyHint === false ||
-    /(?:^|[._-])(?:un)?(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|notify|subscribe|unsubscribe|ban|unblock|register|unregister|install|uninstall|invoke|unpause|unsuspend|unassign|unpublish|shut[._-]?down|power[._-]?(?:off|on))(?:[._-]|$)/.test(
+    /(?:^|[._-])(?:un)?(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|notify|subscribe|unsubscribe|ban|unblock|register|unregister|install|uninstall|invoke|run|email|schedule|call|message|block|book|comment|reply|unpause|unsuspend|unassign|unpublish|shut[._-]?down|power[._-]?(?:off|on))(?:[._-]|$)/.test(
       normalizedName,
-    ) ||
-    actions.some((word) =>
-      /^(?:run|email|schedule|call|message|block|book|comment|reply)$/.test(word),
     )
   )
     return 'mutating';

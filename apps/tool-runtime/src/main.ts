@@ -1362,6 +1362,7 @@ export async function startCliRuntimeServer() {
   }, TRANSIENT_RETRY_MS);
   retryTimer.unref();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    let retained: Set<string> | undefined;
     let guard: ReturnType<typeof mcp.responseGuard> | undefined;
     const reply = (status: number, body: unknown) => {
       if (guard && !guard(body)) {
@@ -1373,7 +1374,8 @@ export async function startCliRuntimeServer() {
     try {
       const url = new URL(req.url ?? '/', 'http://cli-runtime');
       if (url.pathname === '/mcp' || url.pathname === '/mcp/catalog') {
-        guard = mcp.responseGuard();
+        retained = new Set();
+        guard = mcp.responseGuard(retained);
       }
       if (req.method === 'GET' && url.pathname === '/healthz') {
         // Open liveness; never a readiness claim.
@@ -1397,6 +1399,7 @@ export async function startCliRuntimeServer() {
           url.searchParams.get('teamId'),
           url.searchParams.get('channelId'),
           url.searchParams.get('serverId'),
+          retained,
         );
         reply(data ? 200 : 404, data ?? { error: 'MCP binding unavailable' });
         return;
@@ -1417,7 +1420,7 @@ export async function startCliRuntimeServer() {
         return;
       }
       const handlers: Record<string, (body: unknown, signal: AbortSignal) => Promise<unknown>> = {
-        '/mcp': (body, signal) => mcp.call(body, signal),
+        '/mcp': (body, signal) => mcp.call(body, signal, retained),
         '/datadog': handleDatadog,
         '/cloudflare': handleCloudflare,
         '/slack': handleSlack,

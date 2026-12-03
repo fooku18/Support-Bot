@@ -573,34 +573,43 @@ it.each([
   await discover('second_server', false);
 });
 
-it.each(['auto', 'custom'] as const)(
-  'distinguishes service controls and read objects in %s',
-  (mode) => {
-    const reads = ['get_job_run_status', 'get_run_status', 'get_schedule', 'list_email_templates'];
-    const controls = [
-      'shut_down_instance',
-      'unpause_service',
-      'power_off_system',
-      'fetch_and_run_script',
-      'get_then_call_webhook',
-      'list_and_email_report',
-      'read_to_block_user',
-    ];
-    const allowed = [...reads, ...controls];
-    const catalog = partitionMcpCatalog(
-      allowed.map((name) => ({
-        name,
-        inputSchema: { type: 'object' },
-        annotations: { readOnlyHint: true },
-      })),
-      { mode, allowed, denied: [] },
-    );
-    expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
-    expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(
-      controls.map(() => 'mutating'),
-    );
-  },
-);
+it.each(['auto', 'custom'] as const)('blocks listed verbs in every segment in %s', (mode) => {
+  const reads = [
+    'find_record',
+    'get_org_chart',
+    'get_user',
+    'list_unit_members',
+    'lookup_person',
+    'read_status',
+  ];
+  const controls = [
+    'shut_down_instance',
+    'unpause_service',
+    'power_off_system',
+    'fetch_and_run_script',
+    'fetch_report_but_email_owner',
+    'fetch_report_as_well_as_run_script',
+    'get_job_run_status',
+    'get_run_status',
+    'get_schedule',
+    'get_user_by_email',
+    'list_email_templates',
+    'get_then_call_webhook',
+    'list_and_email_report',
+    'read_to_block_user',
+  ];
+  const allowed = [...reads, ...controls];
+  const catalog = partitionMcpCatalog(
+    allowed.map((name) => ({
+      name,
+      inputSchema: { type: 'object' },
+      annotations: { readOnlyHint: true },
+    })),
+    { mode, allowed, denied: [] },
+  );
+  expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
+  expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(controls.map(() => 'mutating'));
+});
 it('removes a credential that is contained in the default replacement marker', async () => {
   const token = 'redacted';
   const peer = fakeDatadog({

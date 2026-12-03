@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -39,6 +39,8 @@ const discoveryModes = [
   'connect-dns-failure',
   'connect-denied',
   'connect-incomplete-chain',
+  'direct-retire-sibling',
+  'direct-retire-collision',
   'direct-forbidden',
   'connect-forbidden',
   'credential-collision',
@@ -126,7 +128,23 @@ it.each(discoveryModes)(
     }
     const tool = { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
     const taskTool = { ...tool, name: 'read_job', execution: { taskSupport: 'required' } };
+    const duringCall = mode.startsWith('direct-retire-');
+    const siblingBearer = 'second-synthetic-credential';
+    const callEvents = new EventEmitter();
     const fake = fakeDatadog({
+      ...(duringCall
+        ? {
+            call: async () => {
+              callEvents.emit('started');
+              await once(callEvents, 'finish');
+              return {
+                content: [
+                  { type: 'text', text: mode === 'direct-retire-collision' ? siblingBearer : '42' },
+                ],
+              };
+            },
+          }
+        : {}),
       tools: [
         ...(collision ? [taskTool] : []),
         { ...tool, name: name + 'x' },
@@ -137,7 +155,10 @@ it.each(discoveryModes)(
     const peer = https.createServer(
       { key: readFileSync(peerKey), cert: readFileSync(peerCert) },
       async (req, res) => {
-        if (req.headers.authorization !== 'Bearer ' + bearer) {
+        if (
+          req.headers.authorization !==
+          'Bearer ' + (req.url === '/sibling' ? siblingBearer : bearer)
+        ) {
           res.writeHead(401).end();
           return;
         }
@@ -222,6 +243,14 @@ it.each(discoveryModes)(
         expectedEndpointRevision: config.endpointRevision,
         mode: 'auto',
       });
+      const sibling = duringCall
+        ? await db.mcp.create(actor, teamId, {
+            slug: 'sibling',
+            label: 'Sibling',
+            endpoint: 'https://fixture.example/sibling',
+            token: siblingBearer,
+          })
+        : undefined;
       await db.mcp.assign(actor, teamId, channelId, [config.id]);
       vi.stubEnv('ADMIN_URL', adminUrl);
       vi.stubEnv('ADMIN_INTERNAL_TOKEN', internalToken);
@@ -301,6 +330,14 @@ it.each(discoveryModes)(
       expect((await catalog()).status).toBe(404);
       await db.mcp.switch(actor, true);
       await hosts.refresh();
+      if (sibling) {
+        // An unassigned server is still discovered when its catalog is requested.
+        await fetch(
+          base + '/mcp/catalog?' + new URLSearchParams({ ...binding, serverId: sibling.id }),
+          { headers },
+        );
+        expect((await db.mcp.detail(teamId, sibling.id)).status?.ready).toBe(true);
+      }
       const response = await catalog();
       if (collision) {
         expect(outboundStatuses).toHaveLength(1);
@@ -359,8 +396,28 @@ it.each(discoveryModes)(
             expect.objectContaining({ name, classification: 'read_only' }),
           ]),
         );
-        const result = await call(pin);
-        expect(await result.json()).toMatchObject({ status: 'completed' });
+        const started = sibling && once(callEvents, 'started');
+        const pending = call(pin);
+        if (sibling) {
+          try {
+            await started;
+            await db.mcp.remove(actor, teamId, sibling.id, sibling.configRevision);
+            expect((await catalog()).status).toBe(200); // reconcile while tools/call is held
+          } finally {
+            callEvents.emit('finish');
+          }
+        }
+        const result = await pending;
+        if (mode === 'direct-retire-collision') {
+          expect(result.status).toBe(503);
+          expect(await result.text()).not.toContain(siblingBearer);
+        } else {
+          expect(result.status).toBe(200);
+          expect(await result.json()).toMatchObject({
+            status: 'completed',
+            ...(sibling ? { output: '42' } : {}),
+          });
+        }
         expect(
           fake.seen.filter((r) => (r.body as { method: string }).method === 'tools/call'),
         ).toHaveLength(1);

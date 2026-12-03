@@ -132,21 +132,17 @@ export class McpRuntime {
     private readonly transport: Transport,
     private readonly refreshMs = 60_000,
   ) {}
-  private credentialGeneration = 0;
-  private safeBody(body: unknown) {
+  private safeBody(body: unknown, retained?: ReadonlySet<string>) {
     const json = JSON.stringify(body);
+    if (retained) for (const credential of retained) if (json.includes(credential)) return false;
     for (const entry of this.entries.values())
       if (entry.credential && json.includes(entry.credential)) return false;
     return true;
   }
-  responseGuard() {
-    // An in-flight response cannot be checked against a credential we have since discarded.
-    const generation = this.credentialGeneration;
-    return (body: unknown) => generation === this.credentialGeneration && this.safeBody(body);
-  }
-  private retire(entry: Entry) {
-    if (entry.credential) this.credentialGeneration++;
-    void entry.dispose?.().catch(() => {});
+  responseGuard(credentials = new Set<string>()) {
+    for (const entry of this.entries.values())
+      if (entry.credential) credentials.add(entry.credential);
+    return (body: unknown) => this.safeBody(body, credentials);
   }
   private enabled = false;
   async isEnabled() {
@@ -156,7 +152,7 @@ export class McpRuntime {
   private stopped = false;
   stop() {
     this.stopped = true;
-    for (const entry of this.entries.values()) this.retire(entry);
+    for (const entry of this.entries.values()) void entry.dispose?.().catch(() => {});
     this.entries.clear();
   }
   private async reconcile() {
@@ -174,7 +170,7 @@ export class McpRuntime {
     const active = new Map((list.enabled ? list.servers : []).map((c) => [c.id, c]));
     for (const [id, e] of this.entries)
       if (active.get(id)?.configRevision !== e.config.configRevision) {
-        this.retire(e);
+        void e.dispose?.().catch(() => {});
         this.entries.delete(id);
       }
     for (const [id, config] of active)
@@ -328,11 +324,12 @@ export class McpRuntime {
       }
     }
   }
-  private async binding(teamId: unknown, channelId: unknown, id: unknown) {
+  private async binding(teamId: unknown, channelId: unknown, id: unknown, retained?: Set<string>) {
     await this.reconcile();
     const e = typeof id === 'string' ? this.entries.get(id) : undefined;
     if (!e || e.config.teamId !== teamId) return;
     await this.refresh(e);
+    if (e.credential) retained?.add(e.credential);
     const doc = await this.admin<{
       toolAssignments: { teamId: string; channelId: string; mcpServers?: AssignedMcpServer[] }[];
     }>('/internal/config');
@@ -349,8 +346,8 @@ export class McpRuntime {
       return;
     return { binding: b, live: b.ready ? e.live : undefined };
   }
-  async catalog(teamId: unknown, channelId: unknown, id: unknown) {
-    const value = await this.binding(teamId, channelId, id);
+  async catalog(teamId: unknown, channelId: unknown, id: unknown, retained?: Set<string>) {
+    const value = await this.binding(teamId, channelId, id, retained);
     if (!value) return null;
     if (!value.live)
       return {
@@ -362,11 +359,11 @@ export class McpRuntime {
       };
     return { ...value.binding, toolCatalogHash: value.live.hash, tools: value.live.catalog.tools };
   }
-  async call(raw: unknown, signal: AbortSignal) {
+  async call(raw: unknown, signal: AbortSignal, retained?: Set<string>) {
     const refused = { status: 'not_run', refused: 'binding', output: 'MCP binding unavailable' };
     if (!raw || typeof raw !== 'object') return refused;
     const b = raw as Record<string, unknown>;
-    const value = await this.binding(b.teamId, b.channelId, b.serverId);
+    const value = await this.binding(b.teamId, b.channelId, b.serverId, retained);
     if (
       !value?.live ||
       b.endpointRevision !== value.binding.endpointRevision ||
