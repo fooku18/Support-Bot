@@ -132,7 +132,19 @@ export function createNativeAgentDelivery(
       throw error;
     }
   }
+  /**
+   * This process's answer sends: those under way per run, and how many
+   * started in all. A send marks its delivery `uncertain` before it calls
+   * Slack, so fix admission tells a send under way from one that ended
+   * unconfirmed by these (C-R8-02 option B, H-R1-01).
+   */
+  const sending = new Map<string, number>();
+  let sendsStarted = 0;
   return {
+    /** Whether a send of `runId` is under way, and the count of all sends started. */
+    sendState(runId: string) {
+      return { active: sending.has(runId), started: sendsStarted };
+    },
     /** One-shot presentation. Questions/failures are transport notices, not a
      * second execution snapshot. Receipt BEFORE sending means unknown never replays. */
     present(
@@ -283,6 +295,9 @@ export function createNativeAgentDelivery(
       owner: string,
       send: NativeAgentSender,
     ): Promise<Record<string, unknown>> {
+      // Counted before the first await, until the delivery's last write.
+      sendsStarted += 1;
+      sending.set(runId, (sending.get(runId) ?? 0) + 1);
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
@@ -377,7 +392,11 @@ export function createNativeAgentDelivery(
             );
             return { outcome: 'uncertain', operationId: d.operation_id };
           }
-        })(),
+        })().finally(() => {
+          const left = (sending.get(runId) ?? 1) - 1;
+          if (left > 0) sending.set(runId, left);
+          else sending.delete(runId);
+        }),
       );
     },
   };

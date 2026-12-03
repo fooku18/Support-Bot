@@ -760,7 +760,9 @@ watch, and a new one gives the attempt back); any other refusal ends the
 watch. An answer left `uncertain` (the agent stopped while sending it)
 may or may not have reached Slack and is never sent again, so no fix run
 may follow it: when the admission finds the thread owner's answer
-`uncertain`, the watch ends at once (`delivery_unknown`) and reports "The
+`uncertain` and no send of it is under way in the agent (a send marks it
+`uncertain` before it calls Slack, and the admission then waits as busy),
+the watch ends at once (`delivery_unknown`) and reports "The
 delivery of the answer for task merge request !<iid> is unknown, so CI
 fixes have stopped. The CI watch ends." An answer still `retained` can be
 presented later and keeps the admission waiting as busy. Under
@@ -796,7 +798,10 @@ report, so a restart sends that report, not a new one. A failure before
 the report was admitted (a database error) keeps the saved end for the
 next pass, for up to 48 hours after the last publication, also when a
 follow-up took the thread meanwhile; a refusal of the recipient's
-authority drops it. Then the record goes, and the
+authority drops it. Once admitted, the report is sent at most once and
+never retried: a stop of the agent between its admission and the send,
+or a send that fails, leaves the thread without it (one end, at most one
+send). Then the record goes, and the
 task-completion check runs for the workspace.
 
 **The sandbox meanwhile.** When a run of a watched workspace ends, and on

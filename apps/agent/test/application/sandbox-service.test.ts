@@ -904,6 +904,94 @@ it("a fix run waits while the current owner's answer awaits its presentation, an
   await s.service.close();
 });
 
+it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  let hold: Promise<void> | null = null;
+  let startDuringRead = false;
+  const sends: Promise<unknown>[] = [];
+  const send: NativeAgentSender = async () => ({ ts: '1794740099.000001' });
+  const deliver = () => {
+    const sent = s.service.deliver(s.row.run_id, request.userId, s.row.owner, send).catch(() => {});
+    sends.push(sent);
+    return sent;
+  };
+  const s = setup(watch.binding, {
+    send,
+    query: (sql) => {
+      if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2'))
+        return { rows: [], rowCount: 0 };
+      // The send waits here until released; it then finds no request and ends.
+      if (hold && sql.startsWith('SELECT * FROM native_agents.requests WHERE run_id'))
+        return hold.then(() => ({ rows: [], rowCount: 0 })) as never;
+      return null;
+    },
+    clientQuery: (sql) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
+        const uncertain = { rows: [{ outcome: 'uncertain' }], rowCount: 1 };
+        if (startDuringRead) {
+          // It starts and ends while the row is read: only the count shows it.
+          startDuringRead = false;
+          return deliver().then(() => uncertain) as never;
+        }
+        return uncertain;
+      }
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
+  const busy = { outcome: 'busy', reason: 'answer_presentation_pending' };
+  // A send under way: the delivery is `uncertain` before Slack is called.
+  let release!: () => void;
+  hold = new Promise<void>((resolve) => (release = resolve));
+  deliver();
+  expect(await admit()).toEqual(busy);
+  release();
+  await Promise.all(sends);
+  // A send that starts while the admission reads the row.
+  startDuringRead = true;
+  expect(await admit()).toEqual(busy);
+  await Promise.all(sends);
+  // With no send under way, an `uncertain` answer ended unconfirmed.
+  expect(await admit()).toEqual({ outcome: 'delivery_unknown' });
+  await s.service.close();
+});
+
+it('an end report admitted before a stop is not sent again: one end, at most one send (H-R1-02)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const sent: string[] = [];
+  const key = 'group__app:1:aaaaaaaaaaaa:delivery_unknown';
+  const action = `notice:ci-watch:${digest(key)}`;
+  const s = setup(watch.binding, {
+    send: async (value) => {
+      sent.push(value.text);
+      return { ts: '1794740099.000001' };
+    },
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      // Admitted before the agent stopped; its send never happened.
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q'))
+        return values[1] === action ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
+      if (sql.startsWith('INSERT INTO native_agents.actions')) throw new Error('admitted again');
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  // The poller's next pass reports the saved end: it resolves, and nothing is sent.
+  await expect(
+    watch.hooks().report(s.workspaceId, watchOf(), key, 'The CI watch ends.'),
+  ).resolves.toBeUndefined();
+  expect(sent).toEqual([]);
+  await s.service.close();
+});
+
 it('a fix run whose watch a publication superseded is refused as busy under the task lock (C-R2-02)', async () => {
   vi.useFakeTimers();
   const watch = withWatch();

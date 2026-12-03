@@ -839,7 +839,8 @@ moved to its own follow-up.
 
 ### C-R8-02 follow-up: an unknown answer delivery ends the watch
 
-Status: In progress (branch `fix/ci-watch-delivery-unknown`, draft PR).
+Status: In progress (branch `fix/ci-watch-delivery-unknown`, draft PR
+[#141](https://github.com/fooku18/Support-Bot/pull/141)).
 Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
 
 - **Departure from the original goal (Jakob's decision).** The PR C
@@ -852,15 +853,26 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
   current owner's delivery (one per run: its answer).
   - `retained`: busy (`answer_presentation_pending`), as before; the next
     pass tries again.
-  - `uncertain`: refused as `answer_delivery_unknown`; `startFix` answers
+  - `uncertain` while a send of the answer is under way in the agent:
+    busy as well. A send marks the delivery `uncertain` before it calls
+    Slack; the delivery counts this process's sends (under way per run,
+    started in all), and the admission takes that count before and after
+    it reads the row (H-R1-01). One agent process holds the store (the
+    bootstrap lease), so after a restart no send is under way.
+  - `uncertain` otherwise (the send ended unconfirmed, or the agent
+    stopped mid-send): refused as `answer_delivery_unknown`; `startFix` answers
     `delivery_unknown`, and the watch ends at once with the reason
     `delivery_unknown`: one end report, "The delivery of the answer for
     task merge request !<iid> is unknown, so CI fixes have stopped. The CI
-    watch ends.", no fix run, the record removed.
+    watch ends.", no fix run, the record removed. Like every end, the
+    report is one logical end with at most one send: once admitted it is
+    never sent again, so a stop between its admission and the send loses
+    it (C-R6-03; open item below).
   - No Slack app change, no schema change, no new route. The reference
     design on `wip/c-r8-02-design` is not restored.
 - **Files.** `apps/agent/src/application/agent-service.ts` (the
   admission's delivery check and `startFix`),
+  `apps/agent/src/application/agent-delivery.ts` (the count of sends),
   `apps/agent/src/application/bindings/ci-watch.ts` (`FixAdmission`
   `delivery_unknown`, the end), `docs/sandbox.md` (fix admission).
 - **Tests.** `ci-watch.test.ts`: an unknown delivery ends the watch with
@@ -868,8 +880,21 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
   nothing on a later pass; a `retained` answer keeps it waiting (a guard:
   unchanged behaviour). `sandbox-service.test.ts`: the admission reads the
   current owner's delivery; `retained` is busy, `uncertain` answers
-  `delivery_unknown`, and neither admits a request. Both behaviour tests
-  fail on `main` (`06fdb68`).
+  `delivery_unknown`, and neither admits a request; a send under way, and
+  one that starts and ends while the row is read, keep it busy (each
+  condition fails the test without it); an end report admitted before a
+  stop is not sent again (a guard of the at-most-once contract). The
+  behaviour tests fail on `main` (`06fdb68`), the send-window test on
+  `d377a56`.
+- **Reviews** (at most 3 rounds):
+  - Round 1 (`d377a56`, changes requested), two majors:
+    - H-R1-01 (normal operation): a send marks the answer `uncertain`
+      before it calls Slack, so admission during a healthy send ended the
+      watch. Fixed: a send under way keeps the admission busy.
+    - H-R1-02 (crash or restart): an end report admitted but not sent
+      before a stop is lost, also for this end. The existing contract of
+      every end (C-R6-03), fixed as the reviewer offered: documented (one
+      end, at most one send) and tested; a durable resend is an open item.
 - **Verification.** Pending: T0–T2, T3 `sandbox` (the watch run as GitLab
   19.6), T5 `coding-babysit` next to a `main` baseline.
 
@@ -1862,6 +1887,11 @@ is deferred to a follow-up PR. Round 9 left none of this class.
 
 ## Open items
 
+- [ ] **Later (from the C-R8-02 follow-up, H-R1-02):** a watch's end
+      report is sent at most once. A stop of the agent between the report's
+      admission and its send, or a send that fails, leaves the thread
+      without it, and the record goes. A durable resend needs a notice
+      identity the Slack app can deduplicate.
 - [ ] **Later (C follow-up, out of its scope):** an answer that stays
       `retained` (never presented: the Slack app stopped before presenting
       it, or a transient error before its send) still keeps fix runs out of
