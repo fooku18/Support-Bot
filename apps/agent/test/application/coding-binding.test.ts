@@ -374,17 +374,18 @@ describe('the task-completion sweep of the binding', () => {
     return { provider, coding };
   };
 
-  it("keeps a watched workspace past the watch's 24-hour expiry only while the poller runs (C-R4-03)", async () => {
+  it("keeps a watched workspace past the watch's expiry only while the poller runs (C-R4-03)", async () => {
     for (const ciFix of [1, 0]) {
       const { coding } = fixture({ publish: true, ciFix });
-      // Idle past the 7-day TTL; its watch was last written 25 hours ago.
+      // Idle past the 7-day TTL; its watch was last written 3 days ago (a
+      // long stop: past the poller's 48-hour report bound, G-R1-01).
       markWorkspaceUsed(workspacePaths(storageDir, WORKSPACE), Date.now() - 8 * 24 * 3600_000);
       const record = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
       fs.mkdirSync(path.dirname(record), { recursive: true });
       fs.writeFileSync(record, '{}');
-      const written = new Date(Date.now() - 25 * 3600_000);
+      const written = new Date(Date.now() - 72 * 3600_000);
       fs.utimesSync(record, written, written);
-      // The poller reports the expired watch's end, so its record must stay;
+      // Only the poller removes the record, after reporting the watch's end;
       // without the poller (a rollback) the record has expired.
       expect(await coding.sweep!(() => false)).toEqual(ciFix ? [] : [WORKSPACE]);
     }

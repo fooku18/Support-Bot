@@ -699,14 +699,16 @@ moved to its own follow-up.
 
 - **C-R4-03, the expiry report and retention.** While the poller is on
   (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
-  or pending record for `WATCH_REPORT_MAX_AGE_MS` (48 hours) after the
-  record's last write, the bound the poller already uses to report a
-  watch's end (a report that failed before admission is retried until 48
-  hours after the last publication). The record is written at or after the
-  publication, so retention never removes it before the poller reported
-  its end or gave up. With the poller off (a rollback), 24 hours as
-  before. The park TTL and the parked limit are unchanged: closing the
-  sandbox doesn't touch the record.
+  or pending record however old (`watchUntilRemoved`): only the poller
+  removes a record, once it reported the watch's end or gave up (a report
+  that failed before admission is retried until 48 hours after the last
+  publication; an unreadable record is removed; a pending one is resolved).
+  So a watch that expired before a retention pass, also during a stop
+  longer than 48 hours, still gets its one `expired` report. A record the
+  poller can't remove (a persistent I/O error, logged on every pass) keeps
+  its workspace directory; its sandbox still closes by the park TTL. With
+  the poller off (a rollback), 24 hours as before. The park TTL and the
+  parked limit are unchanged.
 - **The C-R8-02 side effect: out of #136.** #136 first also let a fix run
   follow an `uncertain` answer once no post of it could still show (an
   authority check before every answer post, a Slack app report of
@@ -718,19 +720,26 @@ moved to its own follow-up.
     reference on `wip/c-r8-02-design` (`e77392b`, no PR).
   - Until its follow-up, a crash mid-send keeps the behaviour accepted
     under PR C: the `uncertain` answer keeps fix runs out of the thread
-    until the watch expires after 24 hours and reports `expired`.
+    for as long as the watch lasts; the watch still ends as usual, else
+    it expires after 24 hours and reports `expired`.
   - The follow-up (option B, Jakob's choice): on an `uncertain` answer
     the watch ends at once and reports that the answer's delivery is
     unknown and CI fixes have stopped. No Slack app change.
 - **Reviews.** Rounds 1 to 5 on the two-item PR: C-R4-03 was found
-  correct in round 1 and is unchanged since; all findings concerned
-  C-R8-02 (F-R1-01 to F-R5-01, all fixed on `wip/c-r8-02-design`). The
-  reduced diff gets its own rounds (at most 2).
+  correct in round 1; all findings concerned C-R8-02 (F-R1-01 to
+  F-R5-01, all fixed on `wip/c-r8-02-design`). The reduced diff gets its
+  own rounds (at most 2):
+  - Round 1 (`1c10192`, changes requested): G-R1-01 (major): the 48-hour
+    bound let retention remove an unreported watch after a stop longer
+    than 48 hours, when retention ran before the poller. Retention now
+    keeps any record while the poller is on. G-R1-02 (minor, fixed): the
+    docs' `uncertain` sentence now says the watch still ends as usual.
 - **Verification.**
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later
     head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),
     `application` 83, `tools` 19, `backup` 18, `settings` 2, `telemetry` 8.
-  - The reduced head: pending (T0–T3, T5 `coding-babysit`).
+  - The reduced head `1c10192`: T0–T2 pass.
+  - The final head: pending (T0–T3, T5 `coding-babysit`).
 
 ### Sandbox provider and lifecycle
 

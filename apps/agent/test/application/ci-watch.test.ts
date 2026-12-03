@@ -23,7 +23,6 @@ import {
   listWatches,
   WATCH_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
-  WATCH_REPORT_MAX_AGE_MS,
   writePending,
   writeWatch,
   type CiWatch,
@@ -642,48 +641,73 @@ describe('the pipeline watch after a restart', () => {
     markWorkspaceUsed(paths, now - 2 * DAY);
     const record = path.join(paths.root, 'watch', `${SLUG}.json`);
     fs.utimesSync(record, new Date(now), new Date(now));
-    const retain = (watchMaxAgeMs?: number) =>
+    const retain = () =>
       sweepWorkspaces({
         storageDir,
         ttlDays: 1,
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now,
-        ...(watchMaxAgeMs === undefined ? {} : { watchMaxAgeMs }),
+        watchUntilRemoved: true,
       });
     // Retention runs right after the 24-hour expiry, before the poller's pass.
     now += WATCH_MAX_AGE_MS + 60_000;
-    expect(await retain(WATCH_REPORT_MAX_AGE_MS)).toEqual([]);
+    expect(await retain()).toEqual([]);
     expect(fs.existsSync(record)).toBe(true);
     await poller().pass(hooks);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
     expect(watchNow()).toBeNull();
     // Reported and removed: the workspace goes on the next retention pass.
-    expect(await retain(WATCH_REPORT_MAX_AGE_MS)).toEqual([WS]);
+    expect(await retain()).toEqual([WS]);
     await poller().pass(hooks);
     expect(reports).toHaveLength(1);
   });
 
-  it('keeps a watched workspace only 24 hours without the poller, and never past the report bound (C-R4-03)', async () => {
+  it('keeps a watched workspace through a stop longer than the report bound, until the poller reported (G-R1-01)', async () => {
+    publish(poller(), A);
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 2 * DAY);
+    const record = path.join(paths.root, 'watch', `${SLUG}.json`);
+    fs.utimesSync(record, new Date(now), new Date(now));
+    const retain = (watchUntilRemoved: boolean) =>
+      sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now,
+        watchUntilRemoved,
+      });
+    // The service was stopped before the 24-hour expiry and resumes three
+    // days later; retention runs before the poller's first pass.
+    now += 3 * DAY;
+    expect(await retain(true)).toEqual([]);
+    await poller().pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
+    expect(watchNow()).toBeNull();
+    expect(await retain(true)).toEqual([WS]);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('keeps a watched workspace only 24 hours without the poller (C-R4-03)', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
     const record = path.join(paths.root, 'watch', `${SLUG}.json`);
     fs.utimesSync(record, new Date(now), new Date(now));
-    const retain = (at: number, watchMaxAgeMs?: number) =>
+    const retain = (at: number, watchUntilRemoved?: boolean) =>
       sweepWorkspaces({
         storageDir,
         ttlDays: 1,
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now: at,
-        ...(watchMaxAgeMs === undefined ? {} : { watchMaxAgeMs }),
+        ...(watchUntilRemoved === undefined ? {} : { watchUntilRemoved }),
       });
-    // With the poller on, the record holds the workspace until the poller's
-    // own report bound, 48 hours after the publication.
-    expect(await retain(now + WATCH_REPORT_MAX_AGE_MS - 60_000, WATCH_REPORT_MAX_AGE_MS)).toEqual(
-      [],
-    );
+    // Before the expiry, the record holds the workspace either way.
+    expect(await retain(now + WATCH_MAX_AGE_MS - 60_000)).toEqual([]);
+    // With the poller on, until the poller removed it, however old.
+    expect(await retain(now + 10 * DAY, true)).toEqual([]);
     // After a rollback to CI_FIX_MAX_ATTEMPTS=0 no poller ends it: 24 hours, as before.
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });

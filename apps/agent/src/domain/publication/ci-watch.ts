@@ -92,13 +92,6 @@ export interface PendingWatch {
 
 /** The longest a watch waits after the agent's last publication (handover C1). */
 export const WATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-/**
- * How long after its last publication a watch's end may still be reported
- * (a report that failed before its admission is retried until then). While
- * the poller is on, workspace retention keeps a watched workspace this long,
- * so the expiry report at 24 hours never loses its record (C-R4-03).
- */
-export const WATCH_REPORT_MAX_AGE_MS = 2 * WATCH_MAX_AGE_MS;
 /** How long a published commit may go without a pipeline before the watch ends. */
 export const WATCH_NO_PIPELINE_MS = 30 * 60 * 1000;
 /** The commits kept in `published`. */
@@ -425,8 +418,9 @@ export function removePending(
  * within `maxAgeMs` (by default the last 24 hours): an older one has expired
  * (a watch ends 24 hours after its last publication, which wrote it), also
  * when the poller is off after a rollback to `CI_FIX_MAX_ATTEMPTS=0`. With
- * the poller on, retention passes `WATCH_REPORT_MAX_AGE_MS`: the poller still
- * reports the end of an expired watch (C-R4-03). Any read error other than
+ * the poller on, retention passes no bound (`Infinity`): the poller removes
+ * a record only once it reported the watch's end or gave up (C-R4-03). Any
+ * read error other than
  * absence is `unreadable`. Workspace retention and the sweepers' closes keep
  * a workspace in either case.
  */

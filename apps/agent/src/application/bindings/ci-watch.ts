@@ -46,7 +46,6 @@ import {
   watchPublication,
   writeWatch,
   WATCH_MAX_AGE_MS,
-  WATCH_REPORT_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
   type CiWatch,
   listPending,
@@ -469,7 +468,7 @@ export class CiWatchPoller {
     try {
       await hooks.report(workspaceId, watch, ended.key, ended.text);
     } catch (error) {
-      if (this.now() - watch.publishedAtMs < WATCH_REPORT_MAX_AGE_MS) {
+      if (this.now() - watch.publishedAtMs < 2 * WATCH_MAX_AGE_MS) {
         this.options.log.warn(
           `ci watch report deferred workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
         );
