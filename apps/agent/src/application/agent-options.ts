@@ -67,6 +67,14 @@ export interface NativeAgentOptions {
   /** Existing channel-memory authority; returns trusted instructions only. */
   channelInstructions(identity: IntakeRequest): Promise<string>;
   limits: { outputTokens: number; maxSteps: number; timeoutMs: number };
+  /**
+   * The adapter's delivery, for messages the agent starts itself (phase C:
+   * a fix run's answer and a pipeline watch's report). Requests from Slack
+   * are presented through the transport's sender instead.
+   */
+  send?: NativeAgentSender;
+  /** The sandbox lifecycle's pass interval (default one minute); shorter only in tests. */
+  sandboxSweepMs?: number;
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];

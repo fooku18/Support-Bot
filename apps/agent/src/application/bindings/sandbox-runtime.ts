@@ -116,6 +116,23 @@ export class SandboxRuntime {
   }
 
   /**
+   * Phase C (section 8b): the sandbox is suspended while its merge request's
+   * pipeline runs. A sweeper's suspend: a busy workspace or a full parked
+   * limit leaves it hot for the idle sweep.
+   */
+  async suspendForPipeline(workspaceId: string, busy: () => boolean): Promise<void> {
+    const provider = this.provider;
+    if (provider === null) return;
+    try {
+      await provider.suspendUnlessBusy(workspaceId, busy);
+    } catch (error) {
+      this.options.log.warn(
+        `sandbox pipeline-wait suspend failed workspace=${workspaceId.slice(0, 16)} reason=${message(error)}`,
+      );
+    }
+  }
+
+  /**
    * Retention: the workspace's sandbox is closed before its directory goes
    * (`busy`: a run is registered for it, checked again under the lock).
    */

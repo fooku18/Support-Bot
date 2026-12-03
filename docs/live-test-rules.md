@@ -65,10 +65,13 @@ same rules, except where a rule says "stub suite only".
   channel. Its token is scoped to the test group. Assert only facts of the
   test projects named in the scenario fixtures.
 - **GitLab writes (the one exception, gateway suite only):** the coding
-  publication scenarios (`coding-publish`) may let the agent create and update
-  its task merge request, upload a screenshot or video to it and push its
-  task branch (`support-agent/<workspace>`), and the fixture setup may push
-  the test project's fixture files. Only in the one live-test project named
+  publication scenarios (`coding-publish`, `coding-babysit`) may let the
+  agent create and update its task merge request, upload a screenshot or
+  video to it and push its task branch (`support-agent/<workspace>`), also
+  from the fix run of its pipeline watch (`coding-babysit`: the same task
+  merge request, never a new one), and the fixture setup may push the test
+  project's fixture files. The merge request pipelines these pushes start
+  run the fixture's own jobs. Only in the one live-test project named
   by `.env.e2e`'s `E2E_GITLAB_PROJECT`, which the operator chose for these
   writes; it is not the deployment's test project. Never merge, close or
   delete anything, never write to the target branch outside the fixture

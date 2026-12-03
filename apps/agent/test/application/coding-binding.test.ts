@@ -17,6 +17,7 @@ import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.j
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { writeIntent } from '../../src/domain/publication/publisher.js';
+import { readWatch } from '../../src/domain/publication/ci-watch.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const TOKEN = 'glpat-fixture-credential-4567';
@@ -32,6 +33,8 @@ let codingTokens: Array<string | undefined> = [];
 let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
 /** The `/gitlab` answer's output; default a project that echoes the credential. */
 let gitlabOutput: unknown = null;
+/** Whole runtime answers by operation, over `gitlabOutput`. */
+let gitlabAnswers = new Map<string, Record<string, unknown>>();
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -90,6 +93,11 @@ beforeAll(async () => {
       req.on('end', () => {
         const request = JSON.parse(body) as { operation: string; instanceId: string };
         runtimeCalls.push({ operation: request.operation, instanceId: request.instanceId });
+        const answer = gitlabAnswers.get(request.operation);
+        if (answer) {
+          res.end(JSON.stringify(answer));
+          return;
+        }
         res.end(
           JSON.stringify({
             status: 'completed',
@@ -121,6 +129,7 @@ beforeEach(() => {
   codingTokens = [];
   runtimeCalls = [];
   gitlabOutput = null;
+  gitlabAnswers = new Map();
 });
 
 function config(assigned: boolean) {
@@ -299,12 +308,15 @@ it('requires an absolute store', () => {
 describe('the task-completion sweep of the binding', () => {
   const WORKSPACE = 'c'.repeat(64);
   let storageDir: string;
+  // Whether the channel still has its GitLab assignment in the settings.
+  let channelAssigned = true;
   beforeEach(() => {
     storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-binding-'));
+    channelAssigned = true;
   });
   afterEach(() => fs.rmSync(storageDir, { recursive: true, force: true }));
 
-  const fixture = (options: { publish: boolean; instanceId?: string }) => {
+  const fixture = (options: { publish: boolean; instanceId?: string; ciFix?: number }) => {
     const provider = new FakeSandboxProvider({
       endpoint: 'http://127.0.0.1:1/',
       token: 't',
@@ -327,7 +339,7 @@ describe('the task-completion sweep of the binding', () => {
       transportUrl: 'https://gitlab.example.com/group/app.git',
       expectedRemoteHead: null,
       testedTreeHash: 'f'.repeat(32),
-      commit: null,
+      commit: 'a'.repeat(40),
       tree: null,
       operationId: 'op',
       runId: 'run-1',
@@ -346,7 +358,7 @@ describe('the task-completion sweep of the binding', () => {
     });
     const coding = nativeCoding({
       codingToken: CODING_TOKEN,
-      configuration: async () => config(true),
+      configuration: async () => config(channelAssigned),
       storageDir,
       workspaceTtlDays: 7,
       adminUrl: base,
@@ -355,6 +367,7 @@ describe('the task-completion sweep of the binding', () => {
       token: 'fixture-cli-token',
       sandbox,
       publish: options.publish,
+      ...(options.ciFix ? { ciFixMaxAttempts: options.ciFix } : {}),
     });
     return { provider, coding };
   };
@@ -387,5 +400,124 @@ describe('the task-completion sweep of the binding', () => {
     await coding.completeTasks!(provider, () => false);
     expect(runtimeCalls).toEqual([]);
     expect(provider.states.get(WORKSPACE)).toBe('suspended');
+  });
+
+  it("holds a fix run to the watch's GitLab assignment in the channel's current settings (C-R9-01)", async () => {
+    const { coding } = fixture({ publish: true, ciFix: 1 });
+    const watch = coding.watch!;
+    // No watch for the checkout: no fix run.
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    watch.poller.begin(WORKSPACE, {
+      version: 1,
+      slug: 'group__app',
+      runId: 'run-1',
+      project: 'group/app',
+      thread: {
+        installationId: 'TTEAM',
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        rootTs: '1.1',
+        messageTs: '1.1',
+        userId: 'U1',
+        authorBotId: null,
+      },
+      fixRun: false,
+      pushedAtMs: Date.now(),
+    });
+    expect(watch.poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
+    expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
+    // Judged in the configuration an authority check read, not in a read of
+    // its own (C-R10-01).
+    expect(await watch.assigned(WORKSPACE, 'group__app', config(false))).toBe(false);
+    expect(await watch.assigned(WORKSPACE, 'group__app', config(true))).toBe(true);
+    // A watch whose end is saved (its report pending) serves no fix run (C-R11-02).
+    const file = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
+    const saved = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(saved), ended: { key: 'k', text: 'CI watch expired.' } }),
+    );
+    // A valid record with a saved end, not a damaged one.
+    expect(readWatch(storageDir, WORKSPACE, 'group__app')?.ended?.key).toBe('k');
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    fs.writeFileSync(file, saved);
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
+    // The channel lost its GitLab assignment: the watch's authority is gone.
+    channelAssigned = false;
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    expect(runtimeCalls).toEqual([]);
+  });
+
+  it("gives a fix run the end of a job log longer than the runtime's retained part (C-R2-01)", async () => {
+    const { coding } = fixture({ publish: true, ciFix: 1 });
+    const poller = coding.watch!.poller;
+    poller.begin(WORKSPACE, {
+      version: 1,
+      slug: 'group__app',
+      runId: 'run-1',
+      project: 'group/app',
+      thread: {
+        installationId: 'TTEAM',
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        rootTs: '1.1',
+        messageTs: '1.1',
+        userId: 'U1',
+        authorBotId: null,
+      },
+      fixRun: false,
+      pushedAtMs: Date.now(),
+    });
+    expect(poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    const answer = (output: unknown) => ({
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify(output),
+      truncated: false,
+    });
+    gitlabAnswers.set(
+      'get_merge_request',
+      answer({ iid: 3, project_id: 7, state: 'opened', sha: 'a'.repeat(40) }),
+    );
+    gitlabAnswers.set(
+      'get_merge_request_pipelines',
+      answer([
+        { id: 100, sha: 'a'.repeat(40), ref: 'refs/merge-requests/3/head', status: 'failed' },
+      ]),
+    );
+    gitlabAnswers.set(
+      'get_pipeline_jobs',
+      answer([{ id: 1000, name: 'lint', stage: 'test', status: 'failed' }]),
+    );
+    gitlabAnswers.set(
+      'get_job',
+      answer({ id: 1000, name: 'lint', status: 'failed', failure_reason: 'script_failure' }),
+    );
+    // A 60 000-byte log: the runtime keeps the last 48 000 bytes and says so.
+    const tail = `${'x'.repeat(47_980)}\nLINT FAILED: x.md\n`;
+    gitlabAnswers.set('get_job_trace', {
+      status: 'completed',
+      httpStatus: 200,
+      output: tail,
+      truncated: true,
+      textMeta: { totalBytes: 60_000, returnedBytes: tail.length, part: 'tail', cut: false },
+    });
+    const prompts: string[] = [];
+    await poller.pass({
+      busy: () => false,
+      fixRun: async () => ({ state: 'none' }),
+      receipt: async () => null,
+      admitFix: async (_workspaceId, _watch, prompt) => {
+        prompts.push(prompt);
+        return { outcome: 'started' };
+      },
+      report: async () => {},
+      suspend: async () => {},
+      ended: () => {},
+    });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('LINT FAILED: x.md');
+    expect(runtimeCalls.map((c) => c.operation)).toContain('get_job_trace');
   });
 });

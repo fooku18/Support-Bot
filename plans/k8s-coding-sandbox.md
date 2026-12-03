@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 ready to merge, #122)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C ready for review as #127)
 
 ## Summary
 
@@ -537,11 +537,13 @@ Restored from `79f4c4a` and adapted:
 
 ### Phase C: babysit
 
-Enabled only with `CI_FIX_MAX_ATTEMPTS` above 0 (default 0).
+Enabled only with `CI_FIX_MAX_ATTEMPTS` above 0 (default 0), which needs
+`CODING_PUBLISH=on`. With `0`, nothing below exists: no watch file, no
+poller reads, no fix runs, and runs behave as in B3.
 
-- **Watch:** after `publish`, the agent polls the merge request's pipeline
-  with the existing GitLab read operations (merge request pipelines, jobs,
-  job trace).
+- **Watch:** after `publish` confirms, the agent polls the merge request's
+  pipeline with the existing GitLab read operations (merge request
+  pipelines, jobs, job trace).
 - **Fix:** on failure it reads the failing job's log, fixes the code in the
   sandbox (resumed if suspended, recreated from the mirror if closed), runs local
   checks and publishes again to the same task merge request.
@@ -553,6 +555,140 @@ Enabled only with `CI_FIX_MAX_ATTEMPTS` above 0 (default 0).
   survives agent restarts, and retention skips watched workspaces.
 - **Not in scope:** matching the CI jobs before the merge request. The
   pipeline is the gate; local checks are best effort.
+
+**Design (PR C):**
+
+- **The watch file** `workspaces/<id>/watch/<slug>.json`, one per published
+  checkout, written atomically. It holds the commit the agent last published
+  (`sha`), the task MR (project, IID, host, GitLab assignment), the thread's
+  identity (team, installation, channel, root, the requester and the
+  requester's message of the run that published; never a token), the fix
+  attempts so far, the pipeline a fix was started for, and timestamps. A
+  confirmed `publish` writes it, right after the receipt's confirmation: a
+  run a person started begins a new watch (attempts 0), a fix run's
+  publication keeps the count. An unconfirmed publication writes none.
+  Before the push, a pending record (`watch/<slug>.pending`: run, receipt
+  key, requester, fix run, push time) is written; the confirmation turns it
+  into the watch. After a restart, a pending record becomes the watch only
+  when its receipt is confirmed for the commit the journal completed
+  (C-R1-04, C-R2-05). The pending record is written inside the
+  publication gate; if it can't be, the publication is refused before any
+  GitLab write. Only a sure failure removes it; an uncertain outcome (also
+  a confirmation whose database answer was lost, which the gate now marks
+  uncertain) keeps it for the recovery (C-R3-01). A pending record still
+  there, also one of the same run, is never overwritten; such a
+  publication is refused until an idle pass resolved it (C-R4-01,
+  C-R5-01). The pass handles each checkout on its own, reading its records
+  right before acting on them: a failure (a record that can't be read or
+  written, say) is kept and logged, the other checkouts, workspaces and the
+  task-completion sweep still run, and a checkout whose pending record
+  can't be resolved isn't judged (C-R5-02, C-R6-01, C-R6-02). A report
+  that fails before its notice was admitted keeps the saved end for the
+  next pass, up to 48 hours after the last publication; a refusal drops it
+  (C-R6-03), a follow-up that took the thread meanwhile doesn't (C-R7-03).
+  A saved end is reported before anything else of its checkout, and a
+  publication waits for it (C-R7-02). Lookups read only their checkout's
+  records (C-R7-01). A fix run suspended on a question waits also
+  before its notice is posted (C-R8-01), and no fix run is admitted while
+  the current owner's answer awaits presentation (C-R8-02). An answer stuck
+  half-sent (`uncertain` after a crash mid-send) therefore keeps fix runs
+  out of that thread until the watch expires after 24 hours with its
+  `expired` report (accepted by Jakob, Open items). Fix admission also
+  refuses while the owner holds a suspended question, posted or not
+  (C-R9-03); a question withdrawn with the failure notice no longer holds
+  the watch (C-R9-02). A fix run needs the channel's current GitLab
+  assignment to be the watch's, at admission under the task lock, before
+  it runs and with every authority check of the run, in the settings that
+  check read, so job logs never reach a run under settings that lost them
+  (C-R9-01, C-R10-01). A watch that ends while its fix run holds a
+  question withdraws the question (`notice:failure`, said in the report),
+  and a withdrawn question no longer holds the thread: the next message
+  starts a new request, also after a settings change withdrew a posted
+  question. A fix-run question its watch can't serve is never posted
+  (C-R10-02). Only the ending watch's own fix run is withdrawn (C-R11-01).
+  A saved end makes the watch serve no fix run, the presentation honours a
+  recorded withdrawal, and the withdrawal claims the question's notice
+  before it records itself, so a presentation racing it either posted the
+  question first or posts nothing (C-R11-02). The presentation of a fix
+  run's question, from its notice to the send, and the withdrawal hold the
+  run's notice lock (a Postgres advisory lock), so the question goes before
+  the report that withdraws it or not at all (C-R12-01); the withdrawal's
+  claim and `notice:failure` are one statement, so no reader sees the claim
+  alone (C-R12-02). A read error of a watch, pending record or
+  the journal keeps them for the next pass; only content that fails
+  validation is damage (C-R4-02). The end is saved in the
+  file before its report (C-R2-06); its key names the watch by its start
+  and commit, so a later watch of the same commit reports its own end
+  (C-R3-02). Checkout names up to 224 characters (C-R2-04).
+  A watch or pending record protects the workspace for 24 hours from its
+  last write: retention keeps the workspace without closing its sandbox,
+  and the Kubernetes provider's park TTL and parked limit skip it, checked
+  again under the workspace's lock (C-R3-03, C-R3-04). An older one has
+  expired, also one a rollback to `CI_FIX_MAX_ATTEMPTS=0` left behind
+  (C-R3-05).
+  A pass changes or removes the file only while no run of the workspace
+  is active and the file still holds the generation (commit, publication
+  time, attempts, fix) the pass read (review C-R1-01).
+- **The poller** runs in the sandbox lifecycle's minute pass, before the
+  task-completion sweep. It skips a workspace with an active run. Per
+  watch it reads, through the GitLab assignment the publication recorded,
+  checked as the task-completion sweep checks it:
+  1. `get_merge_request`: merged or closed ends the watch. A head other
+     than `sha` that the agent published in this watch waits (GitLab is
+     catching up); any other is a person's push and ends it.
+  2. `get_merge_request_pipelines`: the newest pipeline for `sha`, or a
+     merged-results or merge-train pipeline (ref `/merge` or `/train`)
+     created since the publication began, before its push (C-R1-05). None
+     yet waits; none 30 minutes after the publication ends the watch.
+     `created`, `waiting_for_resource`, `preparing`, `pending`, `running`
+     and `scheduled` wait; `success` ends it; `canceled`, `skipped` and
+     `manual` end it (a person's or a manual job's turn); `failed` goes on.
+  3. `get_pipeline_jobs` (pages of 50, at most 500 jobs, a page with rows
+     left out waits; C-R1-06, C-R2-03) and `get_job` for each failed job
+     that may not fail: a `failure_reason` other than `script_failure`, or a job in a
+     stage or with a name that deploys or releases, is unfixable and ends
+     the watch. Otherwise, with attempts left, `get_job_trace` (tail) of at
+     most three failed jobs feeds the fix run.
+     All of these exist in GitLab 19.6 and need nothing newer.
+- **A fix run** is a run in the thread that the agent starts: admitted like
+  a follow-up of the requester of the run that published, under that
+  requester's current authority (installation, channel membership, the
+  request message still exists), with the event ID
+  `ci-fix:<slug>:<pipeline>`. The admission is idempotent: one pipeline
+  gets at most one fix run, also across a restart, because the attempt and
+  the pipeline are saved before the admission. A thread that is busy (a run
+  holds the task, a question is posted, the agent is full or closing) waits
+  for the next pass, which judges the pipelines again (C-R1-08); any other
+  refusal ends the watch. The admission checks the watch's generation
+  again under the task lock (C-R2-02). A run is a fix run by its event ID (durable,
+  also after a question or a restart), and its `publish` takes only the
+  watched checkout (C-R1-02, C-R1-03). The
+  prompt names the merge request, the pipeline and the failed jobs, with
+  the log tails as untrusted data. The run uses the thread's confirmed plan
+  and the normal sandbox tools; `publish` updates the same task MR through
+  B3's checked update. The agent presents the run's answer in the thread
+  itself. While the fix run waits on a question, the watch waits; a fix run
+  that ended without a new publication ends the watch ("nothing was
+  published").
+- **Suspended while the pipeline runs (section 8b):** when a run of a
+  watched workspace ends and the watch is waiting, the sandbox is suspended
+  at once (try-lock; a busy workspace or a full parked limit leaves it to
+  the idle sweep). The shared static sandbox is suspended only while no
+  other workspace used it since its last suspend; acquisitions wait for a
+  suspend in progress (C-R1-07). The next fix run resumes it, or recreates it from the
+  mirror after a close.
+- **The end of a watch:** the file is removed and the thread gets one
+  report (passed, max attempts, unfixable job, a person's push, merged or
+  closed, no pipeline, expired, nothing published), sent once as a notice of
+  the last run and never retried. Every report says "The CI watch ends"
+  (C-R1-09). Then the task-completion check of section
+  8b runs for that workspace at once.
+- **Restart and expiry:** watch files survive a restart, and the first pass
+  continues them. A watch whose last publication is older than 24 hours
+  ends ("expired"), and so does one whose MR is merged or closed.
+- **The sweeps:** retention already skips a workspace with a watch file
+  (A4). The task-completion sweep treats a workspace with a watch as busy,
+  also under the close lock.
 
 ### Sandbox provider and lifecycle
 
@@ -1209,8 +1345,22 @@ PR **B3: publish** (behind `CODING_PUBLISH=on`)
 
 PR **C: babysit** (behind `CI_FIX_MAX_ATTEMPTS` above 0)
 
-- [ ] The pipeline watch, with its state in the workspace directory, and
-      the fix loop; T5 `coding-babysit`.
+- [x] C1: the pipeline watch (`domain/publication/ci-watch.ts`,
+      `application/bindings/ci-watch.ts`), the fix run in the agent service,
+      the pipeline-wait suspend (`suspendUnlessBusy` for the Kubernetes,
+      static and fake providers), retention and the task-completion sweep
+      keeping watched workspaces, `CI_FIX_MAX_ATTEMPTS` released (policy
+      `sandbox-publish-ci-1`); T1 `ci-watch.test.ts` (27 cases) and service,
+      sweep, retention and provider tests; T3 `sandbox` four babysit checks
+      as GitLab 19.6 (`41491af`, `591368a`).
+- [x] C2: the test stack's `--coding-mode babysit` (`CI_FIX_MAX_ATTEMPTS=1`),
+      the live driver's `publication.watch` (the watch's one report, each
+      fix run checked and its publication read back as a follow-up; fix
+      runs count toward the budget), `tests/live/scenarios/coding-babysit.json`
+      on the live-test project with B3's `lint` fixture (`e760314`).
+- [x] The T3 `two-apps` flake (open item from B3): the scripted step waits
+      until the daemon holds the backend's log line (`e760314`).
+- [ ] T5 `coding-babysit` passes.
 
 Docs are updated in each PR: `docs/kubernetes-runtime.md`,
 `docs/gitlab.md`, `docs/testing.md`, and a new `docs/sandbox.md`.
@@ -1344,6 +1494,143 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   major and three minor, round 5 two minor, all fixed. Round 6 approved
   `da9e4fd` with one nit (docs, fixed in `34fe892`). The deployment's
   GitLab 19.6.2 has no `lock_version`; B3 supports it from `f4ed0f1`.
+- **PR C, deterministic (synced with `main` at `c69a044`):** T0–T2 pass before each commit. T3 with images built from
+  `e760314` (tag `c-e760314`): `sandbox` 31 records (four babysit checks
+  against the fake GitLab as 19.6: a passed pipeline, a failed one with a
+  fix run that publishes to the same merge request, a person's push, an
+  unfixable job), `tools` 18, `application` 83, `backup` 18, `settings` 2,
+  `telemetry` 8. The `two-apps…` check passed in every run since its fix.
+  After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
+  `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
+  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same. After round 7, at `2f19e4e` (images `c-2f19e4e`): the same. At `60717f3` the T3 `sandbox` babysit fix-run check timed out: the
+  check read the publishing run's result but never presented its answer,
+  as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
+  check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
+  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10, at `89517a8` (images `c-89517a8`): the same six suites pass with the same counts. After round 11, at `82462b6` (images `c-82462b6`): the same six suites pass with the same counts. After round 12's fixes and the merge of `main` `cfb0e7d` (#126), at `13a9ded` (images `c-13a9ded`): `sandbox` 31, `application` 83, `tools` 19 (one record more from `main`), `backup` 18, `settings` 2, `telemetry` 8. T0–T2 pass at `13a9ded` (T1 1768 agent tests, T2 199).
+- **PR C, live (Compose test instance, images `c-e760314`):**
+  - T5 `coding-babysit` passes (report `689c5754`, resumed from
+    `4edebefa`): the plan question, `Confirm plan` and `publish` open a
+    task merge request whose `lint` pipeline fails; the watch suspends the
+    sandbox, starts one fix run for the publishing run's request, the fix
+    run publishes a new commit to the same merge request, and the watch
+    reports `CI passed: … after 1 fix run` once. 12 model requests (budget
+    70).
+  - Three earlier attempts failed on the driver or the prompt, not on the
+    watch: `4b1bb6c7` (`delivery_bytes_mismatch`: the model quoted the
+    file's line in a code span, and Slack trimmed its trailing space; the
+    prompt now forbids the quote), `53ce3e7e`
+    (`ci_fix_run_identity_mismatch`: the driver compared the fix run with
+    the `Confirm plan` reply instead of the publishing run's request,
+    `5a04f3e`), `4edebefa` (`ci_watch_report_timeout`: the report carries
+    the delivery metadata of an answer, and the driver skipped answers;
+    it now skips only known answer operations, `98a321c`). Each fix has
+    tests that fail on the old code.
+  - The two watches those attempts left (merge requests whose fix runs the
+    driver stopped by removing the channel's tools) were kept while the
+    channel had no GitLab assignment, resumed after a restart of the
+    agent, and ended `unpublished` once their admitted fix had not
+    published: live evidence of the watch's restart recovery.
+- **PR C, final live run (Compose test instance, images `c-13a9ded`, the
+  merge of `main` `cfb0e7d`):**
+  - T4 stub suite: 7 of 8 pass (suite `7973596d`).
+    `stub-cancel-control-stops-a-held-run` fails with
+    `expected_answer_fact_missing` (report `b557e40f`), and fails the same
+    way on `main` `cfb0e7d` (images `main-cfb0e7da6c97`, report
+    `02ba6254`), the known failure on `main`.
+  - T5 `coding-babysit` passes (report `f72a70de`): the plan question,
+    `Confirm plan` and `publish` open a task merge request whose `lint`
+    pipeline fails; one fix run publishes to the same merge request and
+    the watch reports the pass once.
+  - T5 `coding-publish` passes (report `554ec8a8`); T5 `coding-sandbox`
+    passes (report `9fba125a`).
+  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, report
+    `eb3e69cd`) and fails the same way on `main` `cfb0e7d` (report
+    `4c8ade98`), as in B3.
+  - Afterwards the test instance rests on the `main-cfb0e7da6c97` images,
+    gateway mode, coding off.
+- **PR C, branch images (publish workflow, `workflow_dispatch`, run
+  47079557156 at `13a9ded`):** `ghcr.io/fooku18/support-bot:sha-13a9ded5b6eabcf4abaae76158bd380b3e6adeae@sha256:4971beca38b08b221d209322d210c50a42067a54e7bdb82664c745c1d470a803`
+  and `ghcr.io/fooku18/support-bot-sandbox@sha256:40f2934289ad805c89d57bbabbbbca4f6b90357a729c3a3392ce47d221402b13`;
+  the sandbox image contract passes 26/26 under runc and 26/26 under runsc
+  (gVisor). No pre-merge staging check (Rollout).
+- **PR C, review:** round 1 (Astra, `2efd469`): seven major and two minor
+  findings. Fixed in `0e671c3`: generation checks for the watch record
+  (C-R1-01), the fix run's publish scope (C-R1-02), durable fix identity
+  and a fix run waiting on a question (C-R1-03), reconciliation of a lost
+  fix publication from the journal and the watch write right after the
+  confirmation (C-R1-04, the rest closed in round 2), merged results pipelines
+  from the push (C-R1-05), paged jobs (C-R1-06), the static sandbox's
+  serialized suspend (C-R1-07), a deferred fix judged again (C-R1-08), one
+  report sentence (C-R1-09). Round 2 (`211f06f`): five major and one
+  minor finding, and the C-R1-04 objection maintained. Fixed in the next
+  commit: job logs longer than the runtime keeps (C-R2-01), the
+  admission's check under the task lock (C-R2-02), incomplete job pages
+  and the 500 boundary (C-R2-03), checkout names up to 224 characters
+  (C-R2-04), the pending record promoted only against a confirmed receipt,
+  which replaces the journal reconciliation and closes C-R1-04 (C-R2-05),
+  the end saved before its report and one report per thread (C-R2-06).
+  Round 3 (`427da81`): four major and one minor finding. Fixed in the next
+  commit: the pending record kept for an uncertain outcome, a lost
+  confirmation answer marked uncertain, and a pending record that can't be
+  written refusing the publication (C-R3-01); the report key per watch
+  (C-R3-02); watched sandboxes skipped by the park TTL and the parked limit
+  (C-R3-03); retention protecting a pending record (C-R3-04); watch and
+  pending records expiring after 24 hours for retention and the provider
+  (C-R3-05). Round 4 (`fa4310f`, the last under the cap): changes, two
+  major and two minor findings. Fixed in the next commit: a publication
+  refused while another run's pending record awaits recovery (C-R4-01),
+  read errors kept apart from damaged records (C-R4-02), the live driver's
+  fix-run ceiling taken from the babysit stack (C-R4-04). C-R4-03 deferred
+  with the reviewer's agreement (Open items). The orchestrator raised the
+  cap to 6 rounds. Round 5 (`303fac8`): changes, two major findings, fixed
+  in the next commit: a pending record of the same run is not replaced
+  either (C-R5-01), and a watch's failure is isolated from the other
+  watches and the task-completion sweep (C-R5-02). Round 6 (`99479f2`, the
+  last under the raised cap): changes, three major findings, fixed in the
+  next commit: per-checkout recovery and error handling (C-R6-01), damaged
+  records judged as they are read (C-R6-02), a report kept after a
+  transient failure before its admission (C-R6-03). The orchestrator
+  raised the cap to 8 rounds (majors always fixed; a minor deferred only
+  with the reviewer's agreement). Round 7 (`4bc7201`): changes, three
+  major findings, fixed in the next commit: lookups by checkout only
+  (C-R7-01), a saved end reported before a new publication of its
+  checkout (C-R7-02), a report retried after a change of the thread's
+  owner (C-R7-03). Round 8 (`2f19e4e`, the last): changes, two major
+  and one minor finding, all fixed in the next commit: a question awaiting
+  presentation counts as waiting (C-R8-01), fix admission waits for the
+  owner's answer to be presented (C-R8-02), a watch directory that can't
+  be listed is logged (C-R8-03, the reviewer agreed to defer it; fixed
+  instead). Jakob then set a release gate and one last round. Round 9
+  (`8d1353f`): changes, three major findings, all classed must-fix with
+  the reviewer, fixed in the next commit with tests that fail on
+  `8d1353f`: the watch's GitLab assignment required at fix admission and
+  through the fix run (C-R9-01, authority), a question withdrawn with the
+  failure notice ends a fix run's wait (C-R9-02, normal flow), and fix
+  admission refuses while the owner's question awaits its notice (C-R9-03,
+  takes a person's thread). No deferred-class findings; C-R4-03 stays
+  deferred (Open items). Per the release gate: early stop with the fixes.
+  Jakob then set a delta round 10 on the round-9 fixes (`8d1353f..9600430`):
+  changes; C-R9-02 and C-R9-03 accepted, C-R9-01 maintained, and two major
+  must-fix findings, fixed in the next commit with tests that fail on
+  `9600430`: the fix run's assignment judged in the configuration of the
+  authority check it accompanies (C-R10-01, authority), and a fix run's
+  question withdrawn when its watch ends, with thread control honouring
+  the withdrawal (C-R10-02, normal flow). Early stop. Jakob then set a
+  delta round 11 on the round-10 fixes (`9600430..d1f4ac5`): changes;
+  C-R10-01 accepted, C-R10-02 maintained, and two major must-fix findings,
+  fixed in the next commit with tests that fail on `d1f4ac5`: a watch's
+  end withdrew the question of another checkout's fix run (C-R11-01), and
+  a presentation overlapping the withdrawal could post a question the
+  thread then ignored (C-R11-02). Early stop. Jakob then set round 12 as
+  the last review, a delta round on the round-11 fixes (`d1f4ac5..30e6bfb`):
+  changes; C-R11-01 accepted, C-R11-02 maintained, and two major must-fix
+  findings, neither about security, authority or data loss (the reviewer's
+  class, which I share), so per Jakob fixed without another round and
+  listed in the ready report under "Fixed after the last review": a
+  presentation paused after its notice claim could post the question after
+  the withdrawal's report (C-R12-01), and the withdrawal's two inserts let
+  a reader see the claim alone, as a posted question (C-R12-02). Tests that
+  fail on `30e6bfb`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1366,6 +1653,26 @@ Pre-merge staging checks of branch images (temporary objects, the running
 bot untouched) are required for B1 and B2. A, B3 and C are accepted
 through T5 and after merge, by switching them on in a test channel.
 
+## Open items (accepted by Jakob, release gate)
+
+PR C's review release gate: a major finding that needs a rare I/O failure,
+a crash or restart, or a narrow race, and whose only effect is a delayed,
+missed or duplicate watch, report or fix run (no security or data impact),
+is deferred to a follow-up PR. Round 9 left none of this class.
+
+- [ ] **C-R4-03 (minor, deferred with the reviewer's agreement).**
+      Trigger: a one-day workspace TTL, and retention running right after
+      a watch's 24-hour expiry and before the poller's next pass. Effect:
+      retention removes the workspace and the expiry report is not sent.
+      Fix: while the poller is on, retention keeps the record until the
+      poller processed its end, keeping the age-based expiry only for a
+      rollback.
+- [ ] **C-R8-02 side effect (accepted by Jakob).** Trigger: a crash while
+      an answer is being sent leaves its delivery `uncertain` (or it stays
+      `retained`). Effect: fix admission refuses as busy
+      (`answer_presentation_pending`), so no fix run starts in that thread;
+      the watch expires after 24 hours and reports `expired`.
+
 ## Open items
 
 - [x] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
@@ -1387,10 +1694,22 @@ through T5 and after merge, by switching them on in a test channel.
 - [x] **T5:** the test instance needs the sandbox container. Docker inside
       it needs the capabilities above on the test host (in place since B2;
       `coding-sandbox` and `coding-publish` pass).
-- [ ] **T3 `sandbox` flake (seen in B3):** the `two-apps…` check reads
+- [x] **T3 `sandbox` flake (seen in B3, fixed in C):** the `two-apps…` check reads
       `process_logs` once after `wait_for_port`; the backend's `listening`
       line can lag. Poll the logs for a few seconds, or move the check to a
       later step.
+- [ ] **Later (C):** a watch whose channel lost its GitLab assignment is
+      kept and logs `ci watch kept` every minute until it expires 24 hours
+      after its last publication. Log the reason once per watch, or end
+      the watch after a few hours without a ready assignment, if operators
+      find it noisy.
+- [ ] **Later (C):** the watch's report reaches Slack with the delivery
+      metadata of an answer (`answer: true`), like every `/native-delivery`
+      notice. A notice flag would let tools tell the two apart.
+- [ ] **`apps/sandbox` (seen by the round-2 reviewer, not in this PR's
+      diff):** the T1 shutdown test (`apps/sandbox/test/server.test.ts`)
+      once found the child process still present right after the shutdown
+      callback; the file passed on rerun.
 - [ ] **Later:** check which Node versions the target repos require.
 - [x] **Before B3 (handover revision):** upstream #80 (`c86fbca`) replaced
       the native store's upgrade path with versioned migrations

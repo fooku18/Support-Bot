@@ -6,8 +6,7 @@
  * files are read to validate them, and no value is ever printed.
  *
  * Coding has its own switches, all off by default. An enabling value without
- * its prerequisite, or one whose feature this release doesn't have yet, is a
- * configuration error. Plain coding settings are ignored while coding is off.
+ * its prerequisite is a configuration error. Plain coding settings are ignored while coding is off.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,9 +31,6 @@ import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-confi
 export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
 
-/** A feature this release does not have yet (babysit, C). */
-const CI_FIX_UNAVAILABLE = 'CI_FIX_MAX_ATTEMPTS above 0 is not available in this release';
-
 export type CodingConfiguration =
   | { mode: 'off' }
   | {
@@ -51,6 +47,8 @@ export type CodingConfiguration =
       sandbox: SandboxConfiguration;
       /** `CODING_PUBLISH=on`: the `publish` tool and the GitLab writes. */
       publish: boolean;
+      /** `CI_FIX_MAX_ATTEMPTS` (phase C): fix runs per pipeline watch; 0 is off. */
+      ciFixMaxAttempts: number;
     };
 
 export interface AgentConfiguration {
@@ -103,7 +101,6 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError('CODING_PUBLISH=on requires CODING_MODE=sandbox');
   if (ciFix > 0 && publish !== 'on')
     throw new RuntimeConfigurationError('CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on');
-  if (ciFix > 0) throw new RuntimeConfigurationError(CI_FIX_UNAVAILABLE);
   if (mode === 'off') return { mode };
   if (!options.cli)
     throw new RuntimeConfigurationError(
@@ -124,6 +121,7 @@ export function codingConfiguration(
     workspaceTtlDays,
     sandbox: sandboxConfiguration(env, { offline: options.offline === true }),
     publish: publish === 'on',
+    ciFixMaxAttempts: ciFix,
   };
 }
 

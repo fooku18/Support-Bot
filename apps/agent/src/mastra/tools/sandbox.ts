@@ -215,6 +215,23 @@ export interface SandboxToolsContext extends CodingContext {
    * `publish` tool is registered (always, whatever the plan's state).
    */
   publication?: PublicationGate;
+  /**
+   * `CI_FIX_MAX_ATTEMPTS` above 0: the pipeline watch of this run's
+   * publications. `begin` before a publication's push (the receipt's
+   * project key and the time), `confirmed` after its confirmation (starts
+   * or continues the watch; the tool result's line, null: no watch),
+   * `abandon` after a publication that failed or stays unconfirmed.
+   */
+  watch?: {
+    begin(slug: string, project: string, pushedAtMs: number): void;
+    confirmed(slug: string): string | null;
+    abandon(slug: string): void;
+  };
+  /**
+   * A CI fix run (phase C): the checkout of the watched task merge request,
+   * the only one `publish` takes in this run.
+   */
+  fixOf?: string;
 }
 
 export interface SandboxBinding {
@@ -849,9 +866,33 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw new SandboxRefusal('Refused: a media file is named twice; nothing was published.');
         await precheck({ authorize: false });
         const record = mirror.resolve(args.project);
+        if (context.fixOf !== undefined && record.slug !== context.fixOf)
+          throw new SandboxRefusal(
+            `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
+          );
+        const ciWatch = context.watch;
+        const watchFailed = (error: unknown) =>
+          context.log.warn(
+            `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+          );
+        // Set once this call wrote its pending record (inside the gate, after
+        // its checks, so a refused call never touches an earlier one).
+        let began = false;
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
+            if (ciWatch) {
+              try {
+                // Before the push: a restart after it finds who published and since when.
+                ciWatch.begin(record.slug, record.project, Date.now());
+                began = true;
+              } catch (error) {
+                watchFailed(error);
+                throw new SandboxRefusal(
+                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
+                );
+              }
+            }
             // This run's hot sandbox: its last changes reach the mirror first.
             const hot = session as SandboxSession | null;
             if (hot?.started) {
@@ -889,15 +930,33 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           });
         } catch (error) {
+          // Nothing changed for sure: no watch. An uncertain outcome keeps the
+          // pending record; the poller starts the watch only if the receipt
+          // turns out confirmed for the journal's commit.
+          try {
+            if (began && !isUncertainPublication(error)) ciWatch?.abandon(record.slug);
+          } catch (cleanup) {
+            watchFailed(cleanup);
+          }
           const notices = (session as SandboxSession | null)?.takeNotices() ?? [];
           if (isUncertainPublication(error) && error instanceof Error)
             error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
           throw errorWithNotices(notices, error);
         }
+        // Right after the receipt's confirmation; a restart before it leaves
+        // the pending record, which the poller checks against the receipt.
+        let watching: string | null = null;
+        try {
+          watching = ciWatch?.confirmed(record.slug) ?? null;
+        } catch (error) {
+          // The publication stands; its pending record stays, and the
+          // poller's recovery starts the watch from the confirmed receipt.
+          watchFailed(error);
+        }
         await context.authorize();
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
-          publishedText(published),
+          [publishedText(published), watching].filter(Boolean).join(' '),
         );
       },
     });

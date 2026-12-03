@@ -74,7 +74,7 @@ function fixture() {
   fs.writeFileSync(
     path.join(dir, 'docker.cjs'),
     `const fs=require('fs'),root=__dirname,a=process.argv.slice(2);
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH})+String.fromCharCode(10));
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
 else if(a.includes('exec')) console.log(fs.readFileSync(root+'/state.json','utf8'));
@@ -106,6 +106,7 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     stub?: string;
     coding?: string;
     publish?: string;
+    ciFix?: string;
   }> =>
     fs.existsSync(path.join(dir, 'calls.jsonl'))
       ? fs
@@ -484,6 +485,11 @@ describe('native deployment conversion', () => {
       expect(c.services[name].environment.CODING_PUBLISH, name).toBe(
         '${NATIVE_TEST_CODING_PUBLISH:-off}',
       );
+    // The pipeline watch (phase C) is off unless --coding-mode babysit asks for it.
+    expect(c.services['native-answer'].environment.CI_FIX_MAX_ATTEMPTS).toBe(
+      '${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}',
+    );
+    expect(c.services['native-cli-runtime'].environment.CI_FIX_MAX_ATTEMPTS).toBeUndefined();
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);
@@ -969,6 +975,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     expect(compose.every((c) => c.coding === 'sandbox' && c.publish === 'on')).toBe(true);
     const start = compose.map((c) => c.args).find((a) => a.includes('up'))!;
     expect(start).toContain('sandbox');
+    expect(compose.every((c) => c.ciFix === undefined)).toBe(true);
     // Every other mode leaves publication off (unset: compose's default is off).
     const mark = f.calls().length;
     for (const mode of ['off', 'explore', 'sandbox']) {
@@ -983,6 +990,42 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     ).toBe(true);
     // The env file can't switch it on.
     Object.assign(f.env, { NATIVE_TEST_CODING_PUBLISH: 'on' });
+    f.save();
+    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
+  });
+
+  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'babysit']);
+    expect(up.status, up.stderr).toBe(0);
+    expect(up.stdout).toContain('coding babysit');
+    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('babysit\n');
+    const compose = f.calls().filter((c) => c.args[0] === 'compose');
+    expect(
+      compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
+    ).toBe(true);
+    expect(
+      compose.every((c) => c.coding === 'sandbox' && c.publish === 'on' && c.ciFix === '1'),
+    ).toBe(true);
+    // Every other mode leaves the watch off (unset: compose's default is 0).
+    const mark = f.calls().length;
+    for (const mode of ['off', 'explore', 'sandbox', 'publish']) {
+      const other = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
+      expect(other.status, other.stderr).toBe(0);
+    }
+    expect(
+      f
+        .calls()
+        .slice(mark)
+        .every((c) => c.ciFix === undefined),
+    ).toBe(true);
+    // The env file can't switch it on.
+    Object.assign(f.env, { NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: '3' });
     f.save();
     const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
     expect(refused.status).toBe(2);

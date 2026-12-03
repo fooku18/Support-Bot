@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { stubModelCatalog } from '../../deploy/lib/model-catalog.mjs';
 import { readEnvFile } from '../../deploy/lib/env-contract.mjs';
 import {
+  BABYSIT_FIX_ATTEMPTS,
   deployment,
   compose,
   requireNativeProject,
@@ -44,10 +45,15 @@ export const TOOL_KINDS = [
 /** Polls a suspended question step waits for the question before it fails. */
 const QUESTION_POLLS = 4;
 /** Coding modes a scenario can require; the test instance rests in `off`.
- * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`). */
-export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish'];
+ * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`);
+ * `babysit` is `publish` with the pipeline watch on (`CI_FIX_MAX_ATTEMPTS` above 0). */
+export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit'];
 /** Coding modes with the sandbox tools (and the static sandbox's reset). */
-const SANDBOX_CODING_MODES = ['sandbox', 'publish'];
+const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit'];
+/** Coding modes with publication. */
+const PUBLISH_CODING_MODES = ['publish', 'babysit'];
+/** Every report that ends a pipeline watch says so (phase C). */
+const WATCH_END = 'The CI watch ends';
 export class LiveError extends Error {
   constructor(code, blocked = false) {
     super(code);
@@ -303,7 +309,7 @@ export function validateScenario(value) {
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
         (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
-      (step.publication !== undefined && value.coding !== 'publish') ||
+      (step.publication !== undefined && !PUBLISH_CODING_MODES.includes(value.coding)) ||
       !validPrompt(step.prompt) ||
       // A held or refused step has no answer of its own; it may only name what
       // must never appear.
@@ -370,7 +376,7 @@ export function validateScenario(value) {
     )
       fail('tool_step_evidence_required');
   }
-  validatePublications(value.steps);
+  validatePublications(value.steps, value.coding);
   return value;
 }
 /**
@@ -381,8 +387,14 @@ export function validateScenario(value) {
  * section must show; `followUp` asserts the earlier publication's MR with a
  * new commit. The project is the live-test project
  * ({@link assertPublicationProject}).
+ *
+ * `watch` (a `babysit` scenario's last step, and there only): the agent
+ * watches the task MR's pipeline after the publication. The driver waits up
+ * to `timeoutSeconds` for the watch's one report, which must contain every
+ * `report` string, and expects exactly `fixRuns` fix runs, the last of which
+ * publishes `files` to the same MR.
  */
-function validatePublications(steps) {
+function validatePublications(steps, coding) {
   const keys = (v, allowed) =>
     v &&
     typeof v === 'object' &&
@@ -393,15 +405,22 @@ function validatePublications(steps) {
     const p = step.publication;
     if (p === undefined) continue;
     if (
-      !keys(p, ['host', 'project', 'projectId', 'targetBranch', 'files', 'media', 'followUp']) ||
+      !keys(p, [
+        'host',
+        'project',
+        'projectId',
+        'targetBranch',
+        'files',
+        'media',
+        'followUp',
+        'watch',
+      ]) ||
       !/^[a-z0-9.-]+$/.test(p.host ?? '') ||
       !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(p.project ?? '') ||
       !Number.isSafeInteger(p.projectId) ||
       p.projectId < 1 ||
       !/^[A-Za-z0-9_./-]{1,200}$/.test(p.targetBranch ?? '') ||
-      !Array.isArray(p.files) ||
-      !p.files.length ||
-      p.files.length > 10 ||
+      !validFiles(p.files) ||
       (p.media !== undefined && (!Number.isSafeInteger(p.media) || p.media < 0 || p.media > 4)) ||
       (p.followUp !== undefined && p.followUp !== true) ||
       // A follow-up needs an earlier publication; the first one is never one.
@@ -411,21 +430,55 @@ function validatePublications(steps) {
       step.refused
     )
       fail('invalid_publication_fixture');
-    for (const file of p.files)
-      if (
-        !keys(file, ['path', 'content']) ||
-        typeof file.path !== 'string' ||
-        !file.path ||
-        file.path.length > 300 ||
-        file.path.startsWith('/') ||
-        file.path.split('/').some((x) => !x || x === '..' || x === '.') ||
-        typeof file.content !== 'string' ||
-        !file.content ||
-        file.content.length > 2000
-      )
-        fail('invalid_publication_fixture');
+    const w = p.watch;
+    if (
+      w !== undefined &&
+      (coding !== 'babysit' ||
+        step !== steps.at(-1) ||
+        !keys(w, ['report', 'fixRuns', 'files', 'timeoutSeconds']) ||
+        !Array.isArray(w.report) ||
+        !w.report.length ||
+        w.report.length > 6 ||
+        !w.report.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 300) ||
+        !Number.isSafeInteger(w.fixRuns) ||
+        w.fixRuns < 0 ||
+        // The babysit stack allows this many fix runs per watch (C-R4-04).
+        w.fixRuns > BABYSIT_FIX_ATTEMPTS ||
+        // The files the last fix run publishes; none without a fix run.
+        (w.fixRuns > 0 ? !validFiles(w.files) : w.files !== undefined) ||
+        !Number.isSafeInteger(w.timeoutSeconds) ||
+        w.timeoutSeconds < 300 ||
+        w.timeoutSeconds > 3600)
+    )
+      fail('invalid_publication_fixture');
     earlier = true;
   }
+  // A babysit scenario watches its publication's pipeline.
+  if (coding === 'babysit' && !steps.at(-1)?.publication?.watch)
+    fail('invalid_publication_fixture');
+}
+/** A publication fixture's files: a relative path and its exact content each. */
+function validFiles(files) {
+  return (
+    Array.isArray(files) &&
+    files.length > 0 &&
+    files.length <= 10 &&
+    files.every(
+      (file) =>
+        file &&
+        typeof file === 'object' &&
+        !Array.isArray(file) &&
+        Object.keys(file).every((k) => ['path', 'content'].includes(k)) &&
+        typeof file.path === 'string' &&
+        !!file.path &&
+        file.path.length <= 300 &&
+        !file.path.startsWith('/') &&
+        !file.path.split('/').some((x) => !x || x === '..' || x === '.') &&
+        typeof file.content === 'string' &&
+        !!file.content &&
+        file.content.length <= 2000,
+    )
+  );
 }
 /**
  * The runner writes nothing to GitLab and reads back only the live-test
@@ -1227,7 +1280,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         console.log(JSON.stringify({requests,inference}));
       } else if(op==='coding') {
         const mode=(process.env.CODING_MODE||'').trim()||'off';
-        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?'publish':mode}));
+        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':'publish'):mode}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
       } else if(op==='identity'||op==='publication') {
@@ -1903,6 +1956,100 @@ export async function runScenario({
     });
     return assertLongAnswer(answer, full, withChannel(expected), citationIds);
   }
+  /**
+   * Phase C (`publication.watch`): after the step's publication the agent
+   * watches the task MR's pipeline. The driver posts nothing. It waits for
+   * the watch's one report in the thread, and checks each fix run the agent
+   * starts for the step's request (admitted for its message, never another
+   * one): delivered, and the last one with a confirmed publication of a new
+   * commit to the same MR holding the declared files. The fix runs' model
+   * requests count toward the scenario's budget.
+   */
+  async function watchPipeline(value, entry, rootTs) {
+    const w = value.publication.watch;
+    // The fix run's publication: the same project and MR, the fixed files, no media.
+    const { host, project, projectId, targetBranch } = value.publication;
+    const fixture = { host, project, projectId, targetBranch, files: w.files, followUp: true };
+    // Fix runs are admitted for the request of the run that published: for a
+    // resumed run (a plan confirmed by a reply), the message that started it.
+    const requestTs = report.attempts.find((a) => a.runId === entry.runId)?.messageTs;
+    entry.watch ??= { fixRuns: [] };
+    entry.watch.state = 'watching';
+    save();
+    const deadline = Date.now() + w.timeoutSeconds * 1000;
+    for (;;) {
+      const current = await observe(rootTs, entry);
+      if (current && current.runId !== entry.runId) {
+        if (current.messageTs !== requestTs) throw new LiveError('ci_fix_run_identity_mismatch');
+        let fix = entry.watch.fixRuns.find((f) => f.runId === current.runId);
+        if (!fix) {
+          fix = { runId: current.runId, state: 'running' };
+          entry.watch.fixRuns.push(fix);
+          save();
+          if (entry.watch.fixRuns.length > w.fixRuns) throw new LiveError('ci_fix_runs_exceeded');
+        }
+        if (fix.state === 'running') {
+          if (current.delivery?.outcome === 'delivered') {
+            const previous =
+              entry.watch.fixRuns.findLast((f) => f.publication)?.publication ?? entry.publication;
+            fix.publication = current.publications?.length
+              ? await verifyPublication(current, fixture, previous)
+              : null;
+            const answer = assertAnswer(
+              await threadMessages(slack, channel, rootTs),
+              current,
+              bot,
+              {
+                contains: [],
+                excludes: [],
+              },
+            );
+            Object.assign(fix, { state: 'passed', answer: withoutPreview(answer) });
+            save();
+          } else if (current.suspended || (!current.active && current.receipt))
+            throw new LiveError('ci_fix_run_not_successful');
+        }
+      }
+      // The watch's report: a message of the app after the step's answer that
+      // is no run's answer. The agent delivers it like an answer (the same
+      // delivery metadata), so the runs' own answers are excluded by operation.
+      const answers = new Set(
+        [
+          entry.answer.operationId,
+          current?.delivery?.operation_id,
+          ...entry.watch.fixRuns.map((f) => f.answer?.operationId),
+        ].filter(Boolean),
+      );
+      const reports = (await threadMessages(slack, channel, rootTs)).filter(
+        (m) =>
+          m.user === bot &&
+          Number(m.ts) > Number(entry.answer.ts) &&
+          !answers.has(m.metadata?.event_payload?.operation_id) &&
+          typeof m.text === 'string' &&
+          m.text.includes(WATCH_END),
+      );
+      if (reports.length > 1) throw new LiveError('ci_watch_reported_twice');
+      if (reports.length === 1) {
+        const text = reports[0].text;
+        entry.watch.report = { ts: reports[0].ts, sha256: hash(text) };
+        save();
+        if (!w.report.every((x) => text.includes(x)))
+          throw new LiveError('ci_watch_report_mismatch');
+        // The report comes after the last fix run's answer; this poll may have missed it.
+        if (entry.watch.fixRuns.every((f) => f.state === 'passed')) {
+          if (entry.watch.fixRuns.length !== w.fixRuns)
+            throw new LiveError('ci_fix_run_count_mismatch');
+          if (w.fixRuns > 0 && !entry.watch.fixRuns.at(-1).publication)
+            throw new LiveError('ci_fix_run_published_nothing');
+          entry.watch.state = 'passed';
+          save();
+          return;
+        }
+      }
+      if (Date.now() >= deadline) throw new LiveError('ci_watch_report_timeout');
+      await delay(15000);
+    }
+  }
   async function step(value, rootTs, index) {
     if (isChangeStep(value)) return change(value, index);
     if (value.mention === false && !rootTs) fail('unmentioned_step_requires_thread');
@@ -1974,6 +2121,9 @@ export async function runScenario({
           if (current?.runId !== retained.runId) fail('retained_fetch_run_changed');
           assertWebFetch(current, value);
         }
+        // A watch the earlier run left unfinished continues; a passed one stands.
+        if (value.publication?.watch && retained.watch?.state !== 'passed')
+          await watchPipeline(value, retained, rootTs);
         return rootTs;
       }
       const sent = (await threadMessages(slack, channel, rootTs)).filter(
@@ -2249,6 +2399,7 @@ export async function runScenario({
             ...(publication ? { publication } : {}),
           });
           save();
+          if (value.publication?.watch) await watchPipeline(value, entry, rootTs);
           return rootTs;
         }
         // A resume waits while the adapter hands the answer to the suspended run.
@@ -2544,7 +2695,14 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     });
     // Every model request of the scenario's runs, from the settings service's
     // cost ledger. This also proves the agent's ledger reaches the service.
-    const runIds = [...new Set(report.attempts.map((a) => a.runId).filter(Boolean))];
+    // The pipeline watch's fix runs (phase C) are the scenario's runs too.
+    const runIds = [
+      ...new Set(
+        report.attempts
+          .flatMap((a) => [a.runId, ...(a.watch?.fixRuns ?? []).map((f) => f.runId)])
+          .filter(Boolean),
+      ),
+    ];
     let inference;
     report.modelRequests = await settledRequestCount(
       async () => {

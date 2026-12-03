@@ -25,7 +25,7 @@ try {
   const action = positionals[0];
   if (positionals.length !== 1 || !['up', 'ps', 'down'].includes(action))
     throw new Error(
-      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore|sandbox|publish] [--provision]',
+      'usage: test-stack.mjs up|ps|down --instance-dir path [--model-mode stub|gateway] [--coding-mode off|explore|sandbox|publish|babysit] [--provision]',
     );
   if (values.provision && action !== 'up') throw new Error('provision requires up');
   if (values['model-mode'] !== undefined && action !== 'up')

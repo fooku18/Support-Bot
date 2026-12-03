@@ -130,6 +130,13 @@ export class FakeSandboxProvider implements SandboxProvider {
     return true;
   }
 
+  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
+    this.calls.push(`pipeline-wait-suspend ${workspaceId}`);
+    if (this.leased.has(workspaceId) || busy()) return false;
+    if (this.states.get(workspaceId) === 'hot') this.states.set(workspaceId, 'suspended');
+    return true;
+  }
+
   openWorkspaces(): string[] {
     return [...this.states]
       .filter(([, state]) => state !== 'closed')

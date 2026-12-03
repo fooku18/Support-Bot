@@ -18,9 +18,15 @@ export const MODEL_MODE_FILE = 'model-mode';
 export const MODEL_MODES = ['gateway', 'stub'];
 /** The coding mode of the last test:stack:up (`off` unless asked for). Env files never select it. */
 export const CODING_MODE_FILE = 'coding-mode';
-export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish'];
-/** `publish` is sandbox mode with `CODING_PUBLISH=on` on the agent and the CLI runtime. */
-export const usesSandbox = (mode) => mode === 'sandbox' || mode === 'publish';
+export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit'];
+/**
+ * `publish` is sandbox mode with `CODING_PUBLISH=on` on the agent and the CLI
+ * runtime; `babysit` is `publish` with the pipeline watch on
+ * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch).
+ */
+export const usesSandbox = (mode) => mode === 'sandbox' || mode === 'publish' || mode === 'babysit';
+/** The fix runs a babysit test stack allows per watch. */
+export const BABYSIT_FIX_ATTEMPTS = 1;
 export function readCodingMode(dir) {
   const file = path.join(dir, CODING_MODE_FILE);
   if (!fs.existsSync(file)) return 'off';
@@ -31,7 +37,7 @@ export function readCodingMode(dir) {
 }
 export function writeCodingMode(dir, mode) {
   if (!CODING_MODES.includes(mode))
-    throw new Error('--coding-mode must be off, explore, sandbox or publish');
+    throw new Error('--coding-mode must be off, explore, sandbox, publish or babysit');
   fs.writeFileSync(path.join(dir, CODING_MODE_FILE), `${mode}\n`, { mode: 0o644 });
 }
 /** The recorded model mode of a test instance, or null before the first start. */
@@ -114,7 +120,7 @@ function webReader(env, { webRuntime, modelMode }) {
 }
 
 const SANDBOX_HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-/** The opt-in test sandbox (`--coding-mode sandbox|publish`, deploy/compose.sandbox.yaml):
+/** The opt-in test sandbox (`--coding-mode sandbox|publish|babysit`, deploy/compose.sandbox.yaml):
  * its daemon token and its proxy's allowlist, checked before Docker. */
 function sandboxSettings(env) {
   const token = env.NATIVE_SANDBOX_TOKEN?.trim() ?? '';
@@ -141,7 +147,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
   if (!file) throw new Error('--env-file is required');
   if (!MODEL_MODES.includes(modelMode)) throw new Error('--model-mode must be stub or gateway');
   if (!CODING_MODES.includes(codingMode))
-    throw new Error('--coding-mode must be off, explore, sandbox or publish');
+    throw new Error('--coding-mode must be off, explore, sandbox, publish or babysit');
   const envFile = path.resolve(file),
     env = readEnvFile(envFile);
   const socketMode = env.SLACK_SOCKET_MODE?.trim() || 'on';
@@ -232,6 +238,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
           'NATIVE_MODEL_STUB',
           'NATIVE_TEST_CODING_MODE',
           'NATIVE_TEST_CODING_PUBLISH',
+          'NATIVE_TEST_CI_FIX_MAX_ATTEMPTS',
           'NATIVE_GATEWAY_KEYS_FILE',
           'CLAUDE_MODELS',
           'CLAUDE_DEFAULT_MODEL',
@@ -264,11 +271,14 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     overrides: {
       ...(modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1' } : {}),
       // The test stack's coding mode comes from the command, never the env file.
-      ...(codingMode === 'publish'
+      ...(codingMode === 'publish' || codingMode === 'babysit'
         ? { NATIVE_TEST_CODING_MODE: 'sandbox', NATIVE_TEST_CODING_PUBLISH: 'on' }
         : codingMode !== 'off'
           ? { NATIVE_TEST_CODING_MODE: codingMode }
           : {}),
+      ...(codingMode === 'babysit'
+        ? { NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: String(BABYSIT_FIX_ATTEMPTS) }
+        : {}),
     },
     // How web_fetch reaches pages: the isolated web runtime, the Gemini page
     // reader (gateway mode only: stub mode mounts no model credentials), or none.

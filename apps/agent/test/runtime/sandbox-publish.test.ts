@@ -460,6 +460,93 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
   });
 
+  it('a CI fix run publishes only the checkout of its watched merge request; the watch starts before the push and is confirmed after (C)', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const calls: string[] = [];
+    const watch = {
+      begin: vi.fn((slug: string, project: string, pushedAtMs: number) => {
+        // Before anything reached GitLab.
+        calls.push(`begin ${slug} ${project} writes=${t.gl.writes().length} head=${t.head()}`);
+        expect(pushedAtMs).toBeLessThanOrEqual(Date.now());
+      }),
+      confirmed: vi.fn((slug: string) => {
+        calls.push(`confirmed ${slug} receipt=${t.gate.receipts.at(-1)?.outcome}`);
+        return 'The agent now watches.';
+      }),
+      abandon: vi.fn((slug: string) => calls.push(`abandon ${slug}`)),
+    };
+    await t.nextRun({ fixOf: 'group__other', watch });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /this CI fix run publishes only the checkout group__other/,
+    );
+    expect(t.gl.writes()).toEqual([]);
+    expect(t.gate.calls()).toBe(0);
+    expect(t.head()).toBeNull();
+    expect(calls).toEqual([]);
+
+    await t.nextRun({ fixOf: SLUG, watch });
+    expect(await t.text('publish', publish)).toContain('The agent now watches.');
+    expect(calls).toEqual([
+      `begin ${SLUG} ${PROJECT} writes=0 head=null`,
+      `confirmed ${SLUG} receipt=confirmed`,
+    ]);
+    expect(t.head()).not.toBeNull();
+
+    // A refused publication abandons its pending record.
+    calls.length = 0;
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'q\n' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication refused/);
+    expect(calls).toEqual([
+      `begin ${SLUG} ${PROJECT} writes=${t.gl.writes().length} head=${t.head()}`,
+      `abandon ${SLUG}`,
+    ]);
+  });
+
+  it('a pending watch that cannot be written refuses before any GitLab write; an uncertain outcome keeps the pending record (C-R3-01)', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const calls: string[] = [];
+    let failBegin = true;
+    const watch = {
+      begin: vi.fn((slug: string) => {
+        calls.push(`begin ${slug}`);
+        if (failBegin) throw new Error('ENOSPC: no space left on device');
+      }),
+      confirmed: vi.fn((slug: string) => {
+        calls.push(`confirmed ${slug}`);
+        return 'The agent now watches.';
+      }),
+      abandon: vi.fn((slug: string) => calls.push(`abandon ${slug}`)),
+    };
+    await t.nextRun({ watch });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /the pipeline watch could not record this publication.*nothing was published/,
+    );
+    expect(t.gl.writes()).toEqual([]);
+    expect(t.head()).toBeNull();
+    expect(t.gate.receipts).toEqual([]);
+    expect(calls).toEqual([`begin ${SLUG}`]);
+
+    // GitLab's answer to the MR creation is lost: the outcome is uncertain, so
+    // the pending record stays for the poller's recovery to judge by the receipt.
+    failBegin = false;
+    calls.length = 0;
+    t.gl.answers.set('create_merge_request', (validated) =>
+      normalizeGitlabOutput({
+        operation: validated.kind,
+        project: operationScopeLabel(validated),
+        status: 'timed_out',
+        httpStatus: null,
+        output: '',
+      }),
+    );
+    await t.nextRun({ watch });
+    await expect(t.call('publish', publish)).rejects.toThrow(/Publication outcome unconfirmed/);
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+    expect(calls).toEqual([`begin ${SLUG}`]);
+  });
+
   it('after a sandbox loss: publishes the same tree from the mirror without an acquire, reusing the pushed commit, and never duplicates the MR', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

@@ -255,13 +255,16 @@ export async function startNativeAnswerProcess(
                 ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
                 ...cli,
                 ...(sandbox ? { sandbox } : {}),
-                ...(coding.mode === 'sandbox' && coding.publish ? { publish: true } : {}),
+                ...(coding.mode === 'sandbox' && coding.publish
+                  ? { publish: true, ciFixMaxAttempts: coding.ciFixMaxAttempts }
+                  : {}),
               }),
             }
           : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
         messages,
         status: (value) => adapter('/native-status', value),
+        send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
         services: nativeReadServices({
           configuration,
           cli,
