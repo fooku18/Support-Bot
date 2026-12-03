@@ -81,6 +81,41 @@ acknowledgements and 13 escalations stay silent; 104 of 109 notes stay
 silent and 5 still start a run; 98 of 99 alerts start a run. The missed
 alert is a preview deployment's availability monitor (`p=0.498`).
 
+### Unlabelled links (2026-12-03)
+
+On staging the decider skipped two Opsgenie alerts in
+#shop-explore_and_discover-alerts: "[Synthetics] Homepage works - DE"
+(`p=0.238`) and "[Synthetics] Deals Page works correctly PL" (`p=0.286`).
+The adapter flattens an alert's title line to `#353314: [P2] [Triggered]
+<title> (https://opsg.in/a/i/…)`, so the link used about 70 of the 120
+characters, and a monitor named after the healthy state read as a status
+update. The evaluation above used Slack search text, which has no title
+line, so it never saw that input. Both scores reproduce exactly offline.
+
+- **Decision (operator, 2026-12-03):** keep the criteria and the 120
+  characters; change only the input.
+- **Change:** the start leaves out unlabelled links: `(url)`, `( <url> )`,
+  `<url>` and bare `https://…`. Labelled Slack links `<url|label>` stay
+  whole. Removing them as well let three "System closed alert" posts with
+  problem-sounding titles start a run (`p=0.52–0.56`): their
+  `<url|#id>` link had kept the title out of the window.
+- **Cases rebuilt:** each Opsgenie alert gets the title line production
+  sends, taken from an acknowledgement, close or note that quotes the same
+  alert (86 of 99 alerts in the 365 roots, 22 of 25 in the sample; the rest
+  keep the body only), plus the 20 roots of 2026-12-03 from the E&D alerts
+  channel.
+
+| Input                        | 20 E&D roots | 365 roots | Sample (127) | Holdout (12) |
+| ---------------------------- | ------------ | --------- | ------------ | ------------ |
+| Before                       | 15           | 360       | 126          | 12           |
+| All links removed            | 16           | 363       | 126          | 12           |
+| **Unlabelled links removed** | **18**       | **364**   | **127**      | **12**       |
+
+With the change every alert starts a run (lowest `p=0.737`), and every
+acknowledgement, close and escalation stays silent. Three notes that repeat
+the alert's description still start a run (`p=0.519–0.527`, before: 7);
+that is a separate item.
+
 ## Work
 
 - [x] `createNewThreadDecider` next to the follow-up decider, sharing one
@@ -98,6 +133,10 @@ alert is a preview deployment's availability monitor (`p=0.498`).
 - [x] Live check on the test instance; T5 `--tools none`
 - [ ] Live check after deployment: the next Opsgenie alert in the alerts
       channel starts one run; its acknowledgement, close and note start none
+- [x] Unlabelled links left out of the start (2026-12-03), unit test with
+      an alert's title line
+- [ ] Live check after deployment: an alert named after the healthy state
+      starts a run
 
 ## Verification
 
@@ -114,6 +153,15 @@ accepted reason=decider p=0.963`). The test sender is a person; the
   app label only changes the decider's first words.
 - T5 (`8f21706`): gateway suite `--tools none` passes on the test
   instance (suite `511193ee`).
+- Unlabelled links (`6c131b98`, 2026-12-03): T0 to T2 pass (Slack 287
+  tests), T3 `application` passes (83 records), PR CI green. T5: gateway
+  suite `--tools none --rerun` passes (suite `1cf361f2`,
+  `answer-continuity`, 4 model requests). Live on the test instance, on a
+  build of this change plus a dropped follow-up commit that does not touch
+  alerts (`b2d48611`): the test sender bot posted an unmentioned
+  `#900002: [P3] [Triggered] Homepage works - DE (https://opsg.in/…)` root
+  with "The test failed …" below it, and the adapter logged `new thread
+accepted reason=decider p=0.766` and answered.
 
 ## Rollout
 

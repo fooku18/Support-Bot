@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flattenMessageContent } from '../src/generated/slack-message-content.js';
 import { createNewThreadDecider, createReplyDecider } from '../src/reply-decider.js';
 
 const env = {
@@ -171,6 +172,25 @@ describe('new thread decider', () => {
     await decide('Hi team,\n<@U024MNGC32P> is checkout down?', false);
     expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body)).state).toContain(
       'A person posted a new message in a Slack channel. It starts with: Hi team, @someone is checkout down?',
+    );
+  });
+
+  it('leaves unlabelled links out of the start so the alert body fits', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => answer('reply'));
+    const alert = flattenMessageContent({
+      text: '',
+      attachments: [
+        {
+          title: '#353314: [P2] [Triggered] [Synthetics] Homepage works - DE',
+          title_link:
+            'https://opsg.in/a/i/hitmeister/3e232ba9-f07d-4698-85cf-f6732aa7edb0-1796281082165',
+          text: 'The test failed.\nApp: <https://gitlab.example/app> [Board]( <https://datadog.example/d> ), https://x.example/y <https://opsg.in/b|#2>',
+        },
+      ],
+    });
+    await createNewThreadDecider(env)!(alert, true);
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body)).state).toBe(
+      'An app posted a new message in a Slack channel. It starts with: #353314: [P2] [Triggered] [Synthetics] Homepage works - DE The test failed. App: [Board], <https://opsg.in/b|#2>',
     );
   });
 
