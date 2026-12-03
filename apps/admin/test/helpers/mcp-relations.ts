@@ -32,12 +32,14 @@ export async function verifyMcpRelations(db: AdminStore) {
   await expect(db.mcp.accessToken(s.id, 1)).rejects.toMatchObject({ status: 403 });
   await db.mcp.switch('fixture', true);
   await db.mcp.update('fixture', team, s.id, {
+    expectedConfigRevision: 1,
     expectedEndpointRevision: 1,
     endpoint: 'https://replacement.example.org/mcp',
     token: 'replacement-fixture-token',
   });
   await expect(
     db.mcp.update('fixture', team, s.id, {
+      expectedConfigRevision: 1,
       expectedEndpointRevision: 1,
       token: 'stale-fixture-token',
     }),

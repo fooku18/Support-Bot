@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
 import { awaitSettingsMigrations, migrateSettings } from './migrations.js';
 import {
+  MAX_STATUS_DETAIL_CHARS,
   compileDocument,
   contentHash,
   type ChannelRow,
@@ -110,7 +111,7 @@ export interface ToolStatusReport {
   credentialVersion: number;
 }
 
-export const MAX_STATUS_DETAIL_CHARS = 200;
+export { MAX_STATUS_DETAIL_CHARS };
 
 export interface AdminUser {
   id: number;

@@ -158,6 +158,7 @@ export class McpServerStore {
       'label',
       'endpoint',
       'token',
+      'expectedConfigRevision',
       'expectedEndpointRevision',
       'mode',
       'allowed',
@@ -170,8 +171,10 @@ export class McpServerStore {
         id,
         { teamId, fields: Object.keys(body) },
         async () => {
-          const token = body.token === undefined ? undefined : bearerValue(body.token);
           const current = await this.server(teamId, id);
+          if (body.expectedConfigRevision !== current.configRevision)
+            throw new StoreError('stale or missing expected configuration revision', 409);
+          const token = body.token === undefined ? undefined : bearerValue(body.token);
           const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
           if (
             (token !== undefined || permissions) &&
@@ -205,7 +208,6 @@ export class McpServerStore {
             current.mode !== mode ||
             JSON.stringify(current.allowed) !== JSON.stringify(allowed) ||
             JSON.stringify(current.denied) !== JSON.stringify(denied);
-          if (!changedGrant && label === current.label) return current;
           if (token !== undefined) await this.saveToken(current, token);
           await this.db.run(
             `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,
@@ -281,16 +283,7 @@ export class McpServerStore {
             id,
           );
         }
-        for (const id of previous) {
-          const row = await this.db.get(
-            'SELECT report_json FROM mcp_server_status WHERE server_id=?',
-            id,
-          );
-          if (!row) continue;
-          const stored = JSON.parse(String(row.report_json));
-          if (stored.capacityChannels?.includes(`${teamId}/${channelId}`))
-            await this.refreshCapacity(id, stored);
-        }
+        await this.refreshBlocked(previous, new Set([`${teamId}/${channelId}`]));
         await this.checkPolicy();
       })
     ).document;
@@ -320,8 +313,32 @@ export class McpServerStore {
         Date.now(),
       );
       await this.refreshCapacity(id, report);
+      const peers = await this.db.all(
+        `SELECT p.server_id,p.team_id,p.channel_id FROM channel_mcp_servers r
+         JOIN channel_mcp_servers p ON p.team_id=r.team_id AND p.channel_id=r.channel_id
+         WHERE r.server_id=? AND p.server_id<>? ORDER BY p.server_id`,
+        id,
+        id,
+      );
+      await this.refreshBlocked(
+        new Set(peers.map((r) => String(r.server_id))),
+        new Set(peers.map((r) => `${String(r.team_id)}/${String(r.channel_id)}`)),
+      );
       await this.checkPolicy();
     });
+  }
+
+  private async refreshBlocked(ids: Iterable<string>, affected: Set<string>) {
+    for (const id of ids) {
+      const row = await this.db.get(
+        'SELECT report_json FROM mcp_server_status WHERE server_id=?',
+        id,
+      );
+      if (!row) continue;
+      const stored = JSON.parse(String(row.report_json));
+      if (stored.capacityChannels?.some((key: string) => affected.has(key)))
+        await this.refreshCapacity(id, stored);
+    }
   }
 
   private async refreshCapacity(

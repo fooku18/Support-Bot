@@ -154,6 +154,9 @@ export class CompileError extends Error {
 
 // Limits of parseAuthorizationPolicy in the agent: exceeding them would produce
 // a document the agent refuses, so the mutation is rejected here instead.
+export const MAX_STATUS_DETAIL_CHARS = 200;
+// An unpaired UTF-16 surrogate occupies six bytes when JSON-escaped.
+const maxProbeDetail = '\ud800'.repeat(MAX_STATUS_DETAIL_CHARS);
 const MAX_POLICY_BYTES = 65_536;
 const MAX_BINDINGS = 256;
 
@@ -403,7 +406,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     roles: sortedRoles,
     bindings: bindings.length > 0 ? bindings : [DENY_ALL_BINDING],
   };
-  if (Buffer.byteLength(JSON.stringify(authorizationPolicy)) > MAX_POLICY_BYTES) {
+  const hasMcp = toolAssignments.some((channel) => channel.mcpServers?.length);
+  const maxVersion = Number.MAX_SAFE_INTEGER;
+  const admissionPolicy = hasMcp
+    ? { ...authorizationPolicy, policyId: `admin-v${maxVersion}` }
+    : authorizationPolicy;
+  if (Buffer.byteLength(JSON.stringify(admissionPolicy)) > MAX_POLICY_BYTES) {
     throw new CompileError(`the compiled policy exceeds ${MAX_POLICY_BYTES} bytes`);
   }
   // The agent's own parser (a generated verbatim copy): a document the agent would
@@ -431,25 +439,22 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     toolAssignments,
   };
   const candidate = { ...body, hash: documentHash(body) };
-  if (toolAssignments.some((channel) => channel.mcpServers?.length)) {
-    // Reserve room for every binding to fail simultaneously and for later version digits.
-    const maxVersion = Number.MAX_SAFE_INTEGER;
+  if (hasMcp) {
     const largest = {
       ...candidate,
       version: maxVersion,
-      authorizationPolicy: { ...authorizationPolicy, policyId: `admin-v${maxVersion}` },
-      toolAssignments: toolAssignments.map((channel) =>
-        channel.mcpServers
-          ? {
-              ...channel,
-              mcpServers: channel.mcpServers.map((server) => ({
-                ...server,
-                ready: false,
-                detail: longestMcpDetail,
-              })),
-            }
-          : channel,
-      ),
+      authorizationPolicy: admissionPolicy,
+      toolAssignments: toolAssignments.map((channel) => ({
+        ...channel,
+        tools: channel.tools.map((tool) =>
+          kindNeedsProbe(tool.kind) ? { ...tool, ready: false, detail: maxProbeDetail } : tool,
+        ),
+        mcpServers: channel.mcpServers?.map((server) => ({
+          ...server,
+          ready: false,
+          detail: longestMcpDetail,
+        })),
+      })),
     };
     if (Buffer.byteLength(JSON.stringify(largest)) > 1024 * 1024)
       throw new CompileError('the complete compiled document exceeds 1048576 bytes');

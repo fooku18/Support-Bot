@@ -304,13 +304,19 @@ describe('admin app', () => {
     for (const edit of [{}, { endpoint: 'https://other.example.org/mcp' }])
       for (const token of [short, spaced])
         await refused(
-          await api(path + '/' + id, 'PATCH', { ...edit, token, expectedEndpointRevision: 1 }),
+          await api(path + '/' + id, 'PATCH', {
+            ...edit,
+            token,
+            expectedConfigRevision: 1,
+            expectedEndpointRevision: 1,
+          }),
           token,
         );
     expect(
       (
         await api(path + '/' + id, 'PATCH', {
           token: 'abcdefghijklmnop',
+          expectedConfigRevision: 1,
           expectedEndpointRevision: 1,
         })
       ).status,
@@ -341,6 +347,7 @@ describe('admin app', () => {
     expect(
       (
         await api(basePath + '/' + id, 'PATCH', {
+          expectedConfigRevision: 1,
           expectedEndpointRevision: 1,
           mode: 'custom',
           allowed: tools,
