@@ -80,12 +80,22 @@ export async function verifyMcpRelations(db: AdminStore) {
     checks: { auth: 'passed' },
     inventory: [],
   });
+  expect((await db.mcp.detail(team, s.id)).reviewedNames).toEqual([]);
+  const compiled = JSON.stringify(await db.all('SELECT compiled_json FROM config_versions'));
+  expect(compiled).toContain('mcpServers');
+  expect(compiled).not.toContain('reviewedNames');
+  expect(JSON.stringify(await db.mcp.list(team))).not.toContain('reviewedNames');
   await db.mcp.switch('fixture', false);
   await db.transaction(async () => {
     await db.run('DELETE FROM channels WHERE team_id=?', team);
     await db.run('DELETE FROM installations WHERE team_id=?', team);
   });
-  for (const table of ['channel_mcp_servers', 'mcp_server_credentials', 'mcp_server_status'])
+  for (const table of [
+    'channel_mcp_servers',
+    'mcp_server_credentials',
+    'mcp_server_status',
+    'mcp_reviewed_inventory',
+  ])
     expect(await db.all(`SELECT server_id FROM ${table} WHERE server_id=?`, s.id)).toEqual([]);
   expect(await db.all('SELECT id FROM mcp_servers WHERE id=?', s.id)).toEqual([]);
   await db.deleteInstallation('fixture', other);

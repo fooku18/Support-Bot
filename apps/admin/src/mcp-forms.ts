@@ -1,5 +1,6 @@
 import { StoreError, type AdminStore } from './store.js';
-import { currentStatus, inventoryFingerprint } from './views/mcp.js';
+import { inventoryFingerprint, inventoryNames, hasInventory } from './mcp-reviewed.js';
+import { currentStatus } from './views/mcp.js';
 
 export async function saveMcpForm(
   store: AdminStore,
@@ -41,15 +42,30 @@ export async function saveMcpForm(
     if (action !== 'permissions') throw new StoreError('Unknown form.', 404);
     const detail = await store.mcp.detail(teamId, id);
     const status = currentStatus(detail);
+    let displayed: unknown;
+    try {
+      displayed = JSON.parse(String(body.displayed));
+    } catch {
+      throw new StoreError('Invalid displayed tool names. Reload before saving.', 409);
+    }
+    if (
+      !Array.isArray(displayed) ||
+      displayed.length > 1000 ||
+      !displayed.every((n) => typeof n === 'string')
+    )
+      throw new StoreError('Invalid displayed tool names. Reload before saving.', 409);
+    const namesOnPage = new Set(displayed);
+    const seen = status?.inventory.filter((tool) => namesOnPage.has(tool.name)) ?? [];
     if (
       !status ||
-      (!status.ready && !status.inventory.length) ||
-      inventoryFingerprint(detail) !== body.inventory
+      !hasInventory(status) ||
+      inventoryNames(seen).length !== namesOnPage.size ||
+      inventoryFingerprint(seen) !== body.inventory
     )
       throw new StoreError('The tool inventory changed. Reload and review before saving.', 409);
     const mode = body.mode;
     if (mode !== 'auto' && mode !== 'custom') throw new StoreError('Choose Auto or Custom.');
-    const inventory = new Map(status.inventory.map((t) => [t.name, t]));
+    const inventory = new Map(seen.map((t) => [t.name, t]));
     const selected = Object.entries(body)
       .filter(([k]) => k.startsWith(mode + '_'))
       .map(([k, hash]) => {
@@ -72,18 +88,24 @@ export async function saveMcpForm(
               ...detail.server.denied.filter(
                 (n) => inventory.get(n)?.classification !== 'read_only',
               ),
-              ...status.inventory
+              ...seen
                 .filter((t) => t.classification === 'read_only' && !names.has(t.name))
                 .map((t) => t.name),
             ]),
           ]
         : [];
-    await store.mcp.update(actor, teamId, id, {
-      ...revisions,
-      mode,
-      allowed: mode === 'custom' ? selected : [],
-      denied,
-    });
+    await store.mcp.update(
+      actor,
+      teamId,
+      id,
+      {
+        ...revisions,
+        mode,
+        allowed: mode === 'custom' ? selected : [],
+        denied,
+      },
+      inventoryNames(seen),
+    );
     return 'Tool permissions saved.';
   });
 }

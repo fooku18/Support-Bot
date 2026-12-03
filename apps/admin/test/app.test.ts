@@ -269,6 +269,7 @@ describe('admin app', () => {
     const data = {
       csrf,
       inventory: hidden(detail, 'inventory'),
+      displayed: hidden(detail, 'displayed').replaceAll('&quot;', '"'),
       expectedConfigRevision: '1',
       expectedEndpointRevision: '1',
       mode: 'custom',
@@ -277,7 +278,15 @@ describe('admin app', () => {
     };
     expect((await form(url + '/permissions', { ...data, csrf: 'no' }, cookie)).status).toBe(403);
     expect((await store.mcp.list())[0]?.allowed).toEqual([]);
+    const extra = { ...inventory[0]!, name: 'new_read' };
+    await report(1, [...inventory, extra]);
+    expect(await (await get(url)).text()).toContain('new_read is new');
+    expect((await form(url + '/permissions', { ...data, csrf: '' }, cookie)).status).toBe(403);
     await form(url + '/permissions', data, cookie);
+    expect(await (await get(url)).text()).toContain('new_read is new');
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toEqual(
+      inventory.map((t) => t.name),
+    );
     expect((await store.mcp.list())[0]?.allowed.map((t) => t.name)).toEqual([
       'get_alpha',
       'get_beta',
@@ -292,11 +301,13 @@ describe('admin app', () => {
     await form(url + '/permissions', { ...data, expectedConfigRevision: '2' }, cookie);
     expect((await store.mcp.list())[0]?.configRevision).toBe(2);
     const now = await (await get(url)).text();
+    await report(2, [...changed, extra]);
     await form(
       url + '/permissions',
       {
         csrf,
         inventory: hidden(now, 'inventory'),
+        displayed: hidden(now, 'displayed').replaceAll('&quot;', '"'),
         mode: 'auto',
         expectedConfigRevision: '2',
         expectedEndpointRevision: '1',
@@ -308,6 +319,43 @@ describe('admin app', () => {
       denied: ['get_alpha'],
       allowed: [],
     });
+    await report(3, [...changed, extra]);
+    for (const path of [url, '/'])
+      expect(await (await get(path)).text()).toContain('new_read is new');
+    const refreshed = await (await get(url)).text();
+    await form(
+      url + '/permissions',
+      {
+        csrf,
+        expectedConfigRevision: '3',
+        expectedEndpointRevision: '1',
+        mode: 'auto',
+        inventory: hidden(refreshed, 'inventory'),
+        displayed: hidden(refreshed, 'displayed').replaceAll('&quot;', '"'),
+        auto_new_read: extra.schemaHash,
+      },
+      cookie,
+    );
+    await report(4, [...changed, extra]);
+    expect(await (await get('/')).text()).not.toContain('new_read is new');
+    expect(JSON.stringify(await store.mcp.list())).not.toContain('reviewedNames');
+    await store.mcp.update('test', 'T0TEAM1', server!.id, {
+      expectedConfigRevision: 4,
+      expectedEndpointRevision: 1,
+      endpoint: 'https://replacement.invalid/mcp',
+      token: 'new-fixture-credential',
+    });
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toBeNull();
+    await store.mcp.report(server!.id, {
+      ready: false,
+      configRevision: 5,
+      checks: { dns: 'failed' },
+      detail: null,
+      inventory: [],
+    });
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).reviewedNames).toBeNull();
+    await report(5, [extra]);
+    expect(await (await get(url)).text()).not.toContain('new_read is new');
     await form(config, { csrf }, cookie);
     expect((await get(url)).status).toBe(404);
     expect((await get('/workspaces/T0TEAM1/channels')).status).toBe(200);

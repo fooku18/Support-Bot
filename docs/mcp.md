@@ -9,7 +9,9 @@ Use remote MCP servers to give a channel access to selected read tools over HTTP
 3. Choose permissions and press **Save permissions**. **Custom** starts empty and lets you select exact tools, including unannotated tools. **Auto** includes current and future tools marked read-only, except those you uncheck. Auto trusts the server’s annotations. Use a token scoped to reads.
 4. Open the channel’s **Tools** page, select the server under **Remote MCP servers**, and press **Save tools**. A channel can use up to 16 servers. **Used by** on the server page shows which channels have saved that assignment. If another admin edited assignments, reload the page and review the current selection before saving.
 
-Tools with mutating names or unsafe annotations, invalid schemas or excessive schema sizes are blocked in both modes. The strict name check also blocks some genuine reads, such as `get_run_status`. Review changed or missing selected tools in **Overview** or on the server page. Saving permissions approves the schema displayed on that page. A changed inventory requires a reload.
+Tools with mutating names or unsafe annotations, invalid schemas or excessive schema sizes are blocked in both modes. The strict name check also blocks some genuine reads, such as `get_run_status`. **Overview** and the server page show new tools, changed selected schemas and missing selected tools. The first discovery that lists tools establishes the baseline for a new or repointed endpoint. A successful empty list counts. A failed discovery with no inventory leaves the baseline pending. On upgrade, the current stored inventory becomes the baseline if one exists.
+
+Later additions are marked **new** in both permission modes, including tools that Auto admits immediately. **Save permissions** acknowledges the tool names displayed when you opened the page. A tool discovered before you press Save but after opening the page keeps its new notice. A changed or missing entry from the displayed inventory requires you to reload before saving.
 
 ## Change or remove access
 

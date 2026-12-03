@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { inventoryFingerprint, inventoryNames, hasInventory } from '../mcp-reviewed.js';
 import { MCP_CHECKS } from '../generated/mcp-servers.js';
 import { readinessMessage } from '../mcp-readiness.js';
 import type { McpServerStore } from '../mcp-store.js';
@@ -9,20 +9,22 @@ export type McpDetail = Awaited<ReturnType<McpServerStore['detail']>>;
 export function currentStatus({ server, status }: McpDetail) {
   return status?.configRevision === server.configRevision ? status : null;
 }
-export function inventoryFingerprint(detail: McpDetail) {
-  return createHash('sha256')
-    .update(JSON.stringify(currentStatus(detail)?.inventory ?? []))
-    .digest('hex');
-}
 export function toolChanges(detail: McpDetail): string[] {
-  const status = currentStatus(detail);
-  if (!status || (!status.ready && !status.inventory.length)) return [];
+  const status = detail.status;
+  if (!status || !hasInventory(status)) return [];
   const byName = new Map(status.inventory.map((t) => [t.name, t]));
-  return detail.server.allowed.flatMap((pin) => {
-    const tool = byName.get(pin.name);
-    if (!tool) return [`${pin.name} disappeared`];
-    return tool.schemaHash !== pin.schemaHash ? [`${pin.name} changed, review before use`] : [];
-  });
+  const reviewed = new Set(detail.reviewedNames);
+  const added =
+    detail.reviewedNames === null
+      ? []
+      : [...byName.keys()].filter((name) => !reviewed.has(name)).map((name) => `${name} is new`);
+  return added.concat(
+    detail.server.allowed.flatMap((pin) => {
+      const tool = byName.get(pin.name);
+      if (!tool) return [`${pin.name} disappeared`];
+      return tool.schemaHash !== pin.schemaHash ? [`${pin.name} changed, review before use`] : [];
+    }),
+  );
 }
 function connectionStatus(detail: McpDetail) {
   const status = currentStatus(detail);
@@ -126,7 +128,16 @@ export function mcpDetailPage(
             <p>These permissions apply to every channel using this server.</p>
           </div>
           <div class="card-b stack">
-            ${revision}<input type="hidden" name="inventory" value="${inventoryFingerprint(d)}" />
+            ${revision}<input
+              type="hidden"
+              name="inventory"
+              value="${inventoryFingerprint(status?.inventory ?? [])}"
+            />
+            <input
+              type="hidden"
+              name="displayed"
+              value="${JSON.stringify(inventoryNames(status?.inventory ?? []))}"
+            />
             <fieldset class="mcp-mode">
               <legend>Permission mode</legend>
               <label
