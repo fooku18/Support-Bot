@@ -739,7 +739,9 @@ describe('the pipeline watch after a restart', () => {
     // 7-day backstop (Jakob's decision): kept at 6 days, removed at 8.
     expect(WATCH_RETENTION_BACKSTOP_MS).toBe(7 * DAY);
     expect(await retain(now + 6 * DAY, true)).toEqual([]);
-    expect(await retain(now + 8 * DAY, true)).toEqual([WS]);
+    // Taken only once more than 7 days old (G-R3-02).
+    expect(await retain(now + WATCH_RETENTION_BACKSTOP_MS, true)).toEqual([]);
+    expect(await retain(now + WATCH_RETENTION_BACKSTOP_MS + 1, true)).toEqual([WS]);
     fs.mkdirSync(paths.root, { recursive: true });
     publish(poller(), A);
     fs.utimesSync(record, new Date(now), new Date(now));

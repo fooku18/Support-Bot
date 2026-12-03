@@ -1141,7 +1141,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       receipt: async (runId, project) => {
         // A damaged pending record's run ID names no publication: the record
         // goes instead of failing the query on every pass (G-R2-03).
-        if (!/^[a-f0-9-]{36}$/.test(runId)) return null;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId))
+          return null;
         const found = (
           await options.pool.query<{ outcome: string; evidence: { commit?: unknown } | null }>(
             'SELECT outcome,evidence FROM native_agents.publications WHERE run_id=$1 AND project=$2',

@@ -691,7 +691,8 @@ hours after the last publication). A watch that expired before a
 retention pass, also during a long stop of the agent, still gets its
 chance to send the `expired` report. A backstop bounds this: a record
 last written more than 7 days ago keeps nothing, whatever its state, so a
-stop or a stuck poller longer than that loses the report. The poller also runs while the
+stop or a stuck poller longer than that loses the report (a record
+retention can't read still keeps the workspace). The poller also runs while the
 sandbox lifecycle can't start (it needs no sandbox to report; a fix
 admission then waits as busy), and a pending record whose run ID can't be
 one is removed. A file in `watch/` that isn't a checkout's record (the

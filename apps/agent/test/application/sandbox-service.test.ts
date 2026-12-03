@@ -319,7 +319,13 @@ it('a damaged pending record names no publication: no query fails on it (G-R2-03
   const s = setup(watch.binding);
   await passOnce(s);
   const before = s.queries.length;
-  expect(await watch.hooks().receipt('broken', 'group/app')).toBeNull();
+  for (const runId of [
+    'broken',
+    'a'.repeat(36),
+    '-'.repeat(36),
+    'A'.repeat(8) + '-0000-4000-8000-000000000000',
+  ])
+    expect(await watch.hooks().receipt(runId, 'group/app')).toBeNull();
   expect(s.queries).toHaveLength(before);
   await s.service.close();
 });

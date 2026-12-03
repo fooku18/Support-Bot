@@ -716,8 +716,11 @@ moved to its own follow-up.
     written more than `WATCH_RETENTION_BACKSTOP_MS` (7 days) ago, whatever
     its state. Accepted gap: no `expired` report after a stop of the agent
     or a stuck poller longer than 7 days. It bounds workspaces a record
-    the poller can't remove would keep (a persistent I/O error, or a case
-    no review found).
+    the poller can't remove would keep (a case no review found), as long
+    as retention itself can read the record's last-write time: when
+    retention can't list `watch/` or stat a record, it keeps the workspace
+    (`unreadable`), as before. A record exactly 7 days old still keeps
+    it.
   - With the poller off (a rollback), 24 hours as before. The park TTL
     and the parked limit are unchanged.
 - **The C-R8-02 side effect: out of #136.** #136 first also let a fix run
@@ -757,6 +760,18 @@ moved to its own follow-up.
       record goes.
   - Then Jakob decided the 7-day backstop above, and one more round
     (reduced round 3) on that head.
+  - Round 3 (`255d8da`, changes requested; G-R2-01, G-R2-02 and the
+    backstop confirmed), all fixed:
+    - G-R3-01 (major): the receipt guard's `/^[a-f0-9-]{36}$/` accepted
+      `a…a`, which Postgres rejects as a UUID. It checks the canonical
+      8-4-4-4-12 form now.
+    - G-R3-02 (major): at exactly 7 days retention could take a record
+      before the poller's pass. The backstop takes a record only once it
+      is more than 7 days old.
+    - G-R3-03 (minor, fixed): the backstop's wording above, for records
+      retention can't read.
+  - Round 3 was the last agreed round; a round on these fixes needs the
+    orchestrator's OK.
 - **Verification.**
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later
     head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),

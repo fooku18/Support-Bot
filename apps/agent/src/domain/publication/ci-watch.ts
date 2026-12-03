@@ -450,9 +450,12 @@ export function liveWatch(
     // Only a record the poller reads (a valid checkout slug) is kept longer
     // than 24 hours: the poller never removes another name (G-R2-02).
     const slug = name.slice(0, name.lastIndexOf('.'));
-    const bound = validSlug(slug) ? maxAgeMs : WATCH_MAX_AGE_MS;
+    const polled = validSlug(slug) && maxAgeMs > WATCH_MAX_AGE_MS;
     try {
-      if (fs.statSync(path.join(dir, name)).mtimeMs + bound > nowMs) return 'live';
+      const age = nowMs - fs.statSync(path.join(dir, name)).mtimeMs;
+      // The backstop takes a record only once it is more than its bound old
+      // (G-R3-02); the 24-hour expiry as before.
+      if (polled ? age <= maxAgeMs : age < WATCH_MAX_AGE_MS) return 'live';
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true;
     }
