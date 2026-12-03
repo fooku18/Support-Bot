@@ -829,7 +829,7 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
     clientQuery: (sql) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND outcome IN/.test(sql))
+      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND \(outcome IN/.test(sql))
         return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{ outcome }], rowCount: 1 };
       return null;
     },
@@ -873,7 +873,7 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
     clientQuery: (sql) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND outcome IN/.test(sql))
+      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND \(outcome IN/.test(sql))
         return { rows: [{ outcome, operation_id: 'op-uncertain' }], rowCount: 1 };
       return null;
     },
@@ -902,6 +902,20 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
   outcome = 'retained';
   expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
   expect(inserted()).toBe(false);
+  // A delivered long answer whose file share got no receipt: the share may
+  // still show while the Slack app holds the operation (F-R4-01).
+  outcome = 'delivered';
+  slackSending = true;
+  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
+  expect(inserted()).toBe(false);
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes(
+        "outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='answer-file:unattached')",
+      ),
+    ),
+  ).toBe(true);
+  slackSending = false;
   outcome = 'uncertain';
   expect(await admit()).toEqual({ outcome: 'started' });
   expect(inserted()).toBe(true);

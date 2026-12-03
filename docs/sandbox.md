@@ -754,7 +754,9 @@ while its delivery runs, for 10 minutes after a post of it that got no
 receipt, and for every operation during its own first 10 minutes (it
 can't vouch for an earlier process's posts), both on its monotonic clock. The admission asks under the
 owner row's lock: once the Slack app reports none, the answer no longer
-holds the thread, and the fix run follows it. If the Slack app can't be
+holds the thread, and the fix run follows it. A delivered long answer
+whose file wasn't attached waits the same way: its file share may still
+show. If the Slack app can't be
 asked, the answer still holds the thread. Under the thread's
 task lock, the admission checks that the watch is still the one the pass
 read and that the channel still has the GitLab

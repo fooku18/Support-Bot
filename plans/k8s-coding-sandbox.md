@@ -730,8 +730,10 @@ open items accepted under PR C's release gate, nothing else.
   - Fix admission, under the owner row's lock, refuses while the owner's
     answer is `retained`, or `uncertain` and the Slack app reports its
     operation under way or can't be asked (`answer_presentation_pending`).
-    After that it follows it (`native fix admission past an uncertain
-answer run_id=…`). The agent keeps no state for it.
+    A `delivered` long answer with an `answer-file:unattached` action
+    waits the same way: its file share may still show. After that it
+    follows it (logged `native fix admission past an unsettled answer`,
+    with the run ID and outcome). The agent keeps no state for it.
   - No schema change.
   - Premises: one Slack app process serves `/native-delivery`; Slack
     applies a post it received within 10 minutes.
@@ -766,13 +768,22 @@ answer run_id=…`). The agent keeps no state for it.
   - F-R3-02 (minor, fixed): a long answer counted as posted before its
     first authority check, so a refusal held it 10 minutes. It counts from
     the file's share (`completeUploadExternal`) now.
+- **Review round 4** (`0dc90aa`, changes requested; the round-3 fixes
+  confirmed):
+  - F-R4-01 (major): a long answer whose file share got no receipt still
+    posts its preview and is recorded `delivered`, so admission didn't
+    wait for the Slack app's hold. Admission now also asks the Slack app
+    for a delivered answer with `answer-file:unattached`.
+  - Round 4 was the last agreed round; a round on this fix needs the
+    orchestrator's OK.
 - **Verification.**
   - T0–T2 pass at `d265299`.
   - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
     GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
     `telemetry` 8.
   - T3 at `3c967f3` (images `c-3c967f3`) and `3c29afd` (`c-3c29afd`, the
-    row locks under the runtime role): the same suites and counts.
+    row locks under the runtime role) and `0dc90aa` (`c-0dc90aa`): the
+    same suites and counts.
   - T5 `coding-babysit`: pending.
 
 ### Sandbox provider and lifecycle

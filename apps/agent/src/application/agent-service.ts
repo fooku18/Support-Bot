@@ -938,21 +938,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // An answer left `uncertain` (a crash mid-send) is never sent again:
         // once the Slack app has no post of it under way, the fix run may
         // follow it; a later post of it fails its authority check, which
-        // waits for this transaction (the C-R8-02 side effect).
+        // waits for this transaction (the C-R8-02 side effect). So does a
+        // delivered long answer whose file wasn't attached: its file share
+        // may still show (F-R4-01).
         const presenting = (
           await tx.query<{ outcome: string; operation_id: string }>(
-            "SELECT outcome,operation_id FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
+            "SELECT outcome,operation_id FROM native_agents.deliveries WHERE run_id=$1 AND (outcome IN ('retained','uncertain') OR (outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='answer-file:unattached')))",
             [current.run_id],
           )
         ).rows[0];
         if (presenting) {
           if (
-            presenting.outcome !== 'uncertain' ||
+            presenting.outcome === 'retained' ||
             !(await delivery.answerSettled(presenting.operation_id))
           )
             fail('answer_presentation_pending');
           options.log.info(
-            `native fix admission past an uncertain answer run_id=${current.run_id}`,
+            `native fix admission past an unsettled answer run_id=${current.run_id} outcome=${presenting.outcome}`,
           );
         }
       }
