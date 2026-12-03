@@ -45,6 +45,13 @@ function readable(text: string) {
     .trim();
 }
 
+function withoutUnlabelledLinks(text: string) {
+  return text.replace(
+    /\(\s*<?https?:\/\/[^\s<>)|]*>?\s*\)|<https?:\/\/[^\s<>)|]*>|(?<![<\w])https?:\/\/[^\s<>)|]*/g,
+    '',
+  );
+}
+
 function head(text: string, max: number) {
   return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 }
@@ -170,7 +177,10 @@ export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider
   const ask = createDeciderClient(env);
   if (!ask) return null;
   return async (text, fromApp) => {
-    const start = head(readable(text).replace(/\s+/g, ' '), NEW_THREAD_START);
+    const start = head(
+      withoutUnlabelledLinks(readable(text)).replace(/\s+/g, ' ').trim(),
+      NEW_THREAD_START,
+    );
     if (!start) return { reply: true, reason: 'empty' };
     const answer = await ask(
       `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`,
