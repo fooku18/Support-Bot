@@ -19,6 +19,9 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 
 const PERMALINK = 'https://example.slack.com/archives/C0ALERTS1/p1792930000100001';
 const LINK = { channelId: 'C0ALERTS1', messageTs: '1792930000.100001', threadTs: null };
+const refusing = (refused: string) =>
+  ({ linked: async () => ({ refused }) }) as unknown as NativeMessageClient;
+
 const identity = {
   installationId: 'UBOT',
   teamId: 'T1',
@@ -217,15 +220,37 @@ describe('adapter client', () => {
     });
   });
 
-  it('gives each refusal its own sentence', async () => {
+  it('gives each refusal its own sentence, with or without search', async () => {
     for (const [refused, sentence] of Object.entries(SLACK_READ_REFUSAL_TEXT)) {
-      const client = { linked: async () => ({ refused }) } as unknown as NativeMessageClient;
-      expect(await readSlackMessage(client, identity, { permalink: PERMALINK }, signal())).toEqual({
-        ok: false,
-        output: `${refused}: ${sentence}`,
-      });
+      for (const search of [false, true]) {
+        if (search && ['bot_not_member', 'requester_not_member'].includes(refused)) continue;
+        expect(
+          await readSlackMessage(refusing(refused), identity, { permalink: PERMALINK }, signal(), {
+            search,
+          }),
+        ).toEqual({ ok: false, output: `${refused}: ${sentence}` });
+      }
     }
   });
+
+  it.each(['bot_not_member', 'requester_not_member'])(
+    'points %s to message search when search is offered',
+    async (refused) => {
+      const searched = await readSlackMessage(
+        refusing(refused),
+        identity,
+        { permalink: PERMALINK },
+        signal(),
+        { search: true },
+      );
+      expect(searched.ok).toBe(false);
+      expect(searched.output).toMatch(new RegExp(`^${refused}: `));
+      expect(searched.output).toContain('slack_search_messages');
+      expect(searched.output).toContain('`in:<#C0ALERTS1> after:2026-10-25 before:2026-10-26`');
+      expect(searched.output).toContain('`p1792930000100001`');
+      expect(searched.output).toContain('channel C0ALERTS1 dated 2026-10-25T12:06:40.100Z');
+    },
+  );
 
   it('refuses a value that is no message link without calling the adapter', async () => {
     const linked = vi.fn();
