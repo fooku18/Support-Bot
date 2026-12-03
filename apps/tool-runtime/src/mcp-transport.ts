@@ -35,6 +35,7 @@ export function mcpTransport(
   if (
     endpoint.protocol !== 'https:' ||
     endpoint.port ||
+    endpoint.hostname.endsWith('.') ||
     endpoint.username ||
     endpoint.password ||
     /[?#]/.test(endpoint.href)

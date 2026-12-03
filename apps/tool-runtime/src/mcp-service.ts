@@ -36,7 +36,9 @@ export function startMcpRuntime({
     async (endpoint) => {
       if (!process.env.ADMIN_SECRET_TOKEN) throw new Error('MCP credential release disabled');
       if (proxyUrl && !mcpProxyUrl) throw new Error('Dedicated MCP proxy unavailable');
-      await mcpPolicy.resolve(endpoint.hostname);
+      // In Compose only the CONNECT listener resolves the endpoint. ProxyAgent
+      // establishes the checked tunnel and verifies endpoint TLS before sending headers.
+      if (!mcpProxyUrl) await mcpPolicy.resolve(endpoint.hostname);
       return mcpTransport(endpoint, mcpPolicy, mcpProxyUrl);
     },
   );

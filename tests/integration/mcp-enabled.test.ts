@@ -216,6 +216,10 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
         url: new URL('/internal/mcp-servers', adminUrl),
         token: internalToken,
       });
+      const runtimeResolver = vi.fn(async () => {
+        throw new Error('Public DNS unavailable to runtime');
+      });
+      const tunnelRequests: Buffer[] = [];
       let proxyUrl;
       if (mode !== 'direct') {
         proxy = mcpConnectServer(
@@ -225,6 +229,14 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
           () => {},
           (ip, _port, timeout) => defaultDialer(ip, port(peer), timeout),
         ).server;
+        proxy.on('connect', (req, _socket, head) => {
+          tunnelRequests.push(
+            Buffer.concat([
+              Buffer.from(JSON.stringify([req.method, req.url, req.rawHeaders])),
+              head,
+            ]),
+          );
+        });
         proxyUrl = await listen(proxy);
       }
       const connect = tls.connect.bind(tls);
@@ -238,10 +250,7 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       vi.spyOn(startup, 'cliRuntimeConfiguration').mockReturnValue({
         ...real,
         port: 0,
-        mcpPolicy:
-          mode === 'connect-dns-failure'
-            ? { ...policy, resolve: async () => [{ address: '1.1.1.1', family: 4 }] }
-            : policy,
+        mcpPolicy: mode === 'direct' ? policy : { ...real.mcpPolicy, resolve: runtimeResolver },
         mcpProxyUrl: proxyUrl,
       });
       runtime = await startCliRuntimeServer();
@@ -267,8 +276,13 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       expect(response.status).toBe(200);
       const pin = (await response.json()) as Record<string, unknown>;
       const { status } = await db.mcp.detail(teamId, config.id);
+      expect(runtimeResolver).not.toHaveBeenCalled();
       if (mode === 'connect-denied') {
-        expect(releases).toBe(0);
+        expect(releases).toBe(1);
+        expect(tunnelRequests.length).toBeGreaterThan(0);
+        for (const request of tunnelRequests)
+          expect(request.includes(Buffer.from(bearer))).toBe(false);
+        expect(fake.seen).toHaveLength(0);
         expect(status).toMatchObject({ ready: false, checks: { publicAddress: 'failed' } });
       } else if (mode === 'connect-incomplete-chain') {
         expect(status).toMatchObject({ ready: false, checks: { tls: 'failed' } });
