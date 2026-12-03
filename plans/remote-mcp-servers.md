@@ -529,3 +529,10 @@ Base `038cee3`. Native migration `0004-mcp-run-pins` gives existing requests an 
 - The five existing M5 commits rebased onto main without patch changes. L1 and L3 remain pending at the final reviewed head.
 - T0 passed generated protocol parity, typechecks, lint, knip and formatting. T1 passed 2,665 tests with two conditional PostgreSQL skips. T2 passed all 235 tests. T3 passed [90 application](../artifacts/native/application/fad82349/summary.json), [21 tools](../artifacts/native/tools/c0c4dc50/summary.json), [21 backup](../artifacts/native/backup/d1ffb811/summary.json) and [two PostgreSQL settings checks](../artifacts/native/settings/d84c4a7a/summary.json).
 - The dedicated instance records per-scenario T4 results for image tag `mcp-m5-r3` in `artifacts/native-live/suite-54d476a3-f5d8-4848-b561-3e7cc0dcb83e/summary.json`.
+
+### M5 live verification after narrow review round 4
+
+- The dedicated MCP test instance ran images built from reviewed commit `d253942a43c7e802e4de3f3c90fab6ab89045bc9`. Before L1 it was idle in gateway mode with zero uncertain deliveries, MCP off, one reference server and zero MCP assignments.
+- **L1 passed once.** The standalone probe matched the recorded three-tool catalog, completed one `get_org_chart` call at depth 1 and closed cleanly.
+- **L3 passed once.** The M5 assignment command assigned only the reference server to the test channel, in Custom mode with only `get_org_chart` selected. In response to “Show me the top two levels of the org chart,” the gateway model chose `mcp_call` and called `get_org_chart` once with `max_depth: 2`. The result contained nine distinct nodes across two levels. In-memory comparison matched six nodes in the delivered Slack answer.
+- After switch-off and removal through the M5 assignment path, the channel had zero MCP assignments. Readback confirmed the original server permissions and built-in tools, the pre-run legacy document content hash, and an idle gateway with zero uncertain deliveries. L2 was last run at M4.
