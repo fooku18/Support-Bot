@@ -23,15 +23,22 @@ import {
   listWatches,
   WATCH_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
+  WATCH_REPORT_MAX_AGE_MS,
   writePending,
   writeWatch,
   type CiWatch,
   type WatchThread,
 } from '../../src/domain/publication/ci-watch.js';
 import { readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
+import {
+  markWorkspaceUsed,
+  sweepWorkspaces,
+} from '../../src/infrastructure/storage/workspace-retention.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import type { GitlabNormalizedResult } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 
 const WS = 'a'.repeat(16) + 'e'.repeat(48);
+const DAY = 24 * 60 * 60 * 1000;
 const SLUG = 'group__app';
 const PROJECT = 42;
 const IID = 7;
@@ -626,6 +633,59 @@ describe('the pipeline watch after a restart', () => {
     expect(reads).toEqual([]);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
     expect(watchNow()).toBeNull();
+  });
+
+  it('keeps an expired watch through retention until its report: the requester gets it once (C-R4-03)', async () => {
+    // A one-day workspace TTL: the thread's last run was two days ago.
+    publish(poller(), A);
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 2 * DAY);
+    const record = path.join(paths.root, 'watch', `${SLUG}.json`);
+    fs.utimesSync(record, new Date(now), new Date(now));
+    const retain = (watchMaxAgeMs?: number) =>
+      sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now,
+        ...(watchMaxAgeMs === undefined ? {} : { watchMaxAgeMs }),
+      });
+    // Retention runs right after the 24-hour expiry, before the poller's pass.
+    now += WATCH_MAX_AGE_MS + 60_000;
+    expect(await retain(WATCH_REPORT_MAX_AGE_MS)).toEqual([]);
+    expect(fs.existsSync(record)).toBe(true);
+    await poller().pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
+    expect(watchNow()).toBeNull();
+    // Reported and removed: the workspace goes on the next retention pass.
+    expect(await retain(WATCH_REPORT_MAX_AGE_MS)).toEqual([WS]);
+    await poller().pass(hooks);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('keeps a watched workspace only 24 hours without the poller, and never past the report bound (C-R4-03)', async () => {
+    publish(poller(), A);
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 10 * DAY);
+    const record = path.join(paths.root, 'watch', `${SLUG}.json`);
+    fs.utimesSync(record, new Date(now), new Date(now));
+    const retain = (at: number, watchMaxAgeMs?: number) =>
+      sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now: at,
+        ...(watchMaxAgeMs === undefined ? {} : { watchMaxAgeMs }),
+      });
+    // With the poller on, the record holds the workspace until the poller's
+    // own report bound, 48 hours after the publication.
+    expect(await retain(now + WATCH_REPORT_MAX_AGE_MS - 60_000, WATCH_REPORT_MAX_AGE_MS)).toEqual(
+      [],
+    );
+    // After a rollback to CI_FIX_MAX_ATTEMPTS=0 no poller ends it: 24 hours, as before.
+    expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
   it('drops a watch whose task MR was merged while the agent was down', async () => {

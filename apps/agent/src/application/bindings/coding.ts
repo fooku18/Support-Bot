@@ -24,7 +24,7 @@ import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
 import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
 import { CiWatchPoller } from './ci-watch.js';
-import { readWatch } from '../../domain/publication/ci-watch.js';
+import { readWatch, WATCH_REPORT_MAX_AGE_MS } from '../../domain/publication/ci-watch.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -279,6 +279,8 @@ export function nativeCoding(options: {
         ...(sandbox
           ? { closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)) }
           : {}),
+        // The poller reports the end of a watch that expired before its pass (C-R4-03).
+        ...(watch ? { watchMaxAgeMs: WATCH_REPORT_MAX_AGE_MS } : {}),
         log: retentionLog,
       }),
     ...(tasks

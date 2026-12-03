@@ -18,6 +18,8 @@ import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { writeIntent } from '../../src/domain/publication/publisher.js';
 import { readWatch } from '../../src/domain/publication/ci-watch.js';
+import { markWorkspaceUsed } from '../../src/infrastructure/storage/workspace-retention.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const TOKEN = 'glpat-fixture-credential-4567';
@@ -371,6 +373,22 @@ describe('the task-completion sweep of the binding', () => {
     });
     return { provider, coding };
   };
+
+  it("keeps a watched workspace past the watch's 24-hour expiry only while the poller runs (C-R4-03)", async () => {
+    for (const ciFix of [1, 0]) {
+      const { coding } = fixture({ publish: true, ciFix });
+      // Idle past the 7-day TTL; its watch was last written 25 hours ago.
+      markWorkspaceUsed(workspacePaths(storageDir, WORKSPACE), Date.now() - 8 * 24 * 3600_000);
+      const record = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
+      fs.mkdirSync(path.dirname(record), { recursive: true });
+      fs.writeFileSync(record, '{}');
+      const written = new Date(Date.now() - 25 * 3600_000);
+      fs.utimesSync(record, written, written);
+      // The poller reports the expired watch's end, so its record must stay;
+      // without the poller (a rollback) the record has expired.
+      expect(await coding.sweep!(() => false)).toEqual(ciFix ? [] : [WORKSPACE]);
+    }
+  });
 
   it('is absent without CODING_PUBLISH=on', () => {
     expect(fixture({ publish: false }).coding.completeTasks).toBeUndefined();

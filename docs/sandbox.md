@@ -684,9 +684,12 @@ run but a fix run) starts the watch again with no fix runs used. The file
 survives a restart. While a watch or pending record younger than 24 hours
 exists, workspace retention keeps the workspace without closing its
 sandbox, the task-completion sweep keeps the sandbox, and the park TTL and
-parked limit don't close it. An older one has expired (also one left after
-`CI_FIX_MAX_ATTEMPTS` went back to 0, when no pass removes it) and keeps
-nothing. A pass changes
+parked limit don't close it. With the poller on, retention keeps the
+workspace for 48 hours after the record's last write, the time the poller
+may still report the watch's end: a watch that expired just before a
+retention pass still gets its `expired` report. An older one has expired
+(also one left after `CI_FIX_MAX_ATTEMPTS` went back to 0, when no pass
+removes it, after 24 hours) and keeps nothing. A pass changes
 or removes the record only while no run of the workspace is active and the
 file still holds the generation the pass read, so a publication during the
 pass's reads stays.
@@ -741,8 +744,12 @@ a question waiting, also one whose notice isn't posted yet, an answer not
 yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
-watch. Under the thread's task lock, the admission checks that the watch
-is still the one the pass read and that the channel still has the GitLab
+watch. An answer left `uncertain` (the agent stopped while sending it) is
+never sent again; once no send of it can still post it (10 minutes after
+this process's last send of it ended, or after the agent started), it no
+longer holds the thread, and the fix run follows it. Under the thread's
+task lock, the admission checks that the watch is still the one the pass
+read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that
 assignment again before anything runs and with every authority check,
 also the one before each model request, in the settings that authority

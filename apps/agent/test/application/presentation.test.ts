@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createNativeAgentDelivery,
+  UNCERTAIN_SEND_SETTLE_MS,
   withdrawQuestion,
 } from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
@@ -325,5 +326,66 @@ describe("a fix run's question and its withdrawal (C-R12-01)", () => {
       notice: 'notice:failure',
     });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('settles only once no send of it runs here and the bound passed since the last one ended', async () => {
+    vi.useFakeTimers();
+    const query = vi.fn(async (sql: string) => {
+      if (sql.startsWith("UPDATE native_agents.deliveries SET outcome='uncertain'"))
+        return {
+          rows: [{ operation_id: 'op-1', text: 'The answer.', sha256: 'h', bytes: 11 }],
+          rowCount: 1,
+        };
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const row = {
+      run_id: runId,
+      task_key: 'task-301',
+      owner,
+      accepted: { channelId: 'CCHAN', rootTs: '1794866400.000301', userId: 'UOWNER' },
+    };
+    const service = createNativeAgentDelivery(
+      {
+        pool: { query },
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      } as unknown as NativeAgentOptions,
+      {
+        row: async () => row,
+        admit: async () => {},
+        runModel: async () => ({ key: 'fixture' }),
+      } as never,
+      {
+        authorize: async () => ({}),
+        recipient: async () => ({ modelPolicy: { models: [] } }),
+        policyCurrent: async () => true,
+      } as never,
+      {
+        track: (work) => work,
+        result: async () => ({}),
+        inspect: async () => ({}) as never,
+      },
+    );
+    // A send of an earlier process may still post it: not settled while this one is young.
+    expect(service.answerSettled(runId)).toBe(false);
+    let fail!: (error: Error) => void;
+    const send = vi.fn<NativeAgentSender>(() => new Promise((_resolve, reject) => (fail = reject)));
+    const delivered = service.deliver(runId, 'UOWNER', owner, send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    // In flight here: never settled, however long it takes.
+    await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS * 2);
+    expect(service.answerSettled(runId)).toBe(false);
+    // The send failed with no receipt: the answer stays uncertain, never sent again.
+    fail(new Error('socket hang up'));
+    expect(await delivered).toEqual({ outcome: 'uncertain', operationId: 'op-1' });
+    expect(service.answerSettled(runId)).toBe(false);
+    await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS - 1000);
+    expect(service.answerSettled(runId)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(service.answerSettled(runId)).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
   });
 });

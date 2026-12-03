@@ -11,6 +11,7 @@ import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
+import { UNCERTAIN_SEND_SETTLE_MS } from '../../src/application/agent-delivery.js';
 import { digest } from '../../src/application/agent-support.js';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
@@ -827,8 +828,8 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
     clientQuery: (sql) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN'))
-        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
+      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND outcome IN/.test(sql))
+        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{ outcome }], rowCount: 1 };
       return null;
     },
     storage: { getStore: async () => undefined },
@@ -849,6 +850,48 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
       ),
     ).toBe(false);
   }
+  await s.service.close();
+});
+
+it('a fix run follows an answer left uncertain once no send can still post it, never a retained one (C-R8-02 side effect)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  let outcome = 'uncertain';
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
+      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')
+        ? { rows: [], rowCount: 0 }
+        : null,
+    clientQuery: (sql) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND outcome IN/.test(sql))
+        return { rows: [{ outcome }], rowCount: 1 };
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
+  const inserted = () =>
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    );
+  // A crash mid-send left the owner's answer uncertain; this process just
+  // started, so the earlier process's send may still post it.
+  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
+  expect(inserted()).toBe(false);
+  // Once no send can still post it (it is never sent again), the fix run follows.
+  await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS);
+  // A retained answer is still to be presented: it keeps the thread.
+  outcome = 'retained';
+  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
+  expect(inserted()).toBe(false);
+  outcome = 'uncertain';
+  expect(await admit()).toEqual({ outcome: 'started' });
+  expect(inserted()).toBe(true);
   await s.service.close();
 });
 

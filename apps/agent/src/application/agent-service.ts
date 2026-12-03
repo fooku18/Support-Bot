@@ -933,11 +933,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // The current owner's answer (the publishing run's, with the MR link)
         // is presented first: a fix run taking the thread now would make its
         // recipient check fail as `stale_owner` (C-R8-02).
-        const presenting = await tx.query(
-          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
-          [current.run_id],
-        );
-        if (presenting.rowCount) fail('answer_presentation_pending');
+        // An answer left `uncertain` (a crash mid-send) is never sent again:
+        // once no send of it can still post it, the fix run may follow it
+        // (the C-R8-02 side effect).
+        const presenting = (
+          await tx.query<{ outcome: string }>(
+            "SELECT outcome FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
+            [current.run_id],
+          )
+        ).rows[0];
+        if (presenting) {
+          if (presenting.outcome !== 'uncertain' || !delivery.answerSettled(current.run_id))
+            fail('answer_presentation_pending');
+          options.log.info(
+            `native fix admission past an uncertain answer run_id=${current.run_id}`,
+          );
+        }
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.

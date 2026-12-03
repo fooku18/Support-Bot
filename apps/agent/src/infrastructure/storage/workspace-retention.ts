@@ -58,12 +58,13 @@ function jsonFiles(dir: string): string[] | null {
 }
 
 /** Why a workspace must stay, or null. Synchronous: it runs right before removal. */
-function keepReason(dir: string, now: number): string | null {
+function keepReason(dir: string, now: number, watchMaxAgeMs?: number): string | null {
   // Only a record known to be absent lets a workspace go: any other read
   // error keeps it (an I/O error must never pass for an empty directory).
   // A pipeline watch or a publication's pending watch first: its sandbox is
-  // not closed either (phase C). One older than 24 hours has expired.
-  const watch = liveWatch(dir, now);
+  // not closed either (phase C). One older than 24 hours has expired; with
+  // the poller on, it is kept until the poller reported its end (C-R4-03).
+  const watch = liveWatch(dir, now, watchMaxAgeMs);
   if (watch !== 'none') return watch === 'live' ? 'watch' : 'unreadable';
   const sandbox = path.join(dir, 'sandbox.json');
   try {
@@ -107,6 +108,13 @@ export async function sweepWorkspaces(options: {
    * its sandbox is deleted once that close has ended, never before.
    */
   closeSandbox?(workspaceId: string): Promise<boolean>;
+  /**
+   * With the pipeline watch's poller on: how long a watch or pending record
+   * keeps its workspace (`WATCH_REPORT_MAX_AGE_MS`), so the poller reports
+   * the end of a watch that expired before its pass (C-R4-03). Without it,
+   * 24 hours (a rollback leaves no poller to end the watch).
+   */
+  watchMaxAgeMs?: number;
   log: StageLogger;
   now?: number;
 }): Promise<string[]> {
@@ -137,11 +145,12 @@ export async function sweepWorkspaces(options: {
     if (idleDays < options.ttlDays) continue;
     // The final checks and the rename run without an await in between.
     if (options.active(id)) continue;
-    let reason = keepReason(dir, now);
+    let reason = keepReason(dir, now, options.watchMaxAgeMs);
     if (reason === 'sandbox' && options.closeSandbox) {
       const closed = await options.closeSandbox(id).catch(() => false);
       // A run may have started during the close: check everything again.
-      if (closed) reason = options.active(id) ? 'active' : keepReason(dir, now);
+      if (closed)
+        reason = options.active(id) ? 'active' : keepReason(dir, now, options.watchMaxAgeMs);
     }
     if (reason === 'active') continue;
     if (reason !== null) {

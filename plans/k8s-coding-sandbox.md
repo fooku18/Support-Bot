@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C ready for review as #127)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for its two open items in progress on `fix/ci-watch-open-items`)
 
 ## Summary
 
@@ -689,6 +689,37 @@ poller reads, no fix runs, and runs behave as in B3.
 - **The sweeps:** retention already skips a workspace with a watch file
   (A4). The task-completion sweep treats a workspace with a watch as busy,
   also under the close lock.
+
+### PR C follow-up: the watch's open items
+
+Status: In progress (branch `fix/ci-watch-open-items`, draft PR). Scope: the
+two open items accepted under PR C's release gate, nothing else.
+
+- **C-R4-03, the expiry report and retention.** While the poller is on
+  (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
+  or pending record for `WATCH_REPORT_MAX_AGE_MS` (48 hours) after the
+  record's last write, the bound the poller already uses to report a
+  watch's end (a report that failed before admission is retried until 48
+  hours after the last publication). The record is written at or after the
+  publication, so retention never removes it before the poller reported
+  its end or gave up. With the poller off (a rollback), 24 hours as
+  before. The park TTL and the parked limit are unchanged: closing the
+  sandbox doesn't touch the record.
+- **The C-R8-02 side effect, an uncertain answer.** An `uncertain` answer
+  is never sent again (no replay; an operator settles it), so it can still
+  appear in Slack only through a send already under way: one of this
+  process, or one an earlier process left with the adapter, bounded by the
+  agent's 180-second `/native-delivery` request. The delivery tracks its
+  sends per run in the process (one active agent process holds the
+  bootstrap lease). An uncertain answer counts as settled once no send of
+  it runs here and `UNCERTAIN_SEND_SETTLE_MS` (10 minutes) passed since
+  this process's last send of it ended, or since the process started. Fix
+  admission still refuses while the owner's answer is `retained`, or
+  `uncertain` and not settled (`answer_presentation_pending`), so a fix run
+  never overtakes an answer that may still be presented; after that it
+  follows it (`native fix admission past an uncertain answer run_id=…`).
+  No schema change: the deliveries table has no timestamp, and the rule
+  needs none.
 
 ### Sandbox provider and lifecycle
 
@@ -1660,14 +1691,17 @@ a crash or restart, or a narrow race, and whose only effect is a delayed,
 missed or duplicate watch, report or fix run (no security or data impact),
 is deferred to a follow-up PR. Round 9 left none of this class.
 
-- [ ] **C-R4-03 (minor, deferred with the reviewer's agreement).**
+- [x] **C-R4-03 (minor, deferred with the reviewer's agreement).** Fixed
+      in the PR C follow-up (see "PR C follow-up: the watch's open items").
       Trigger: a one-day workspace TTL, and retention running right after
       a watch's 24-hour expiry and before the poller's next pass. Effect:
       retention removes the workspace and the expiry report is not sent.
       Fix: while the poller is on, retention keeps the record until the
       poller processed its end, keeping the age-based expiry only for a
       rollback.
-- [ ] **C-R8-02 side effect (accepted by Jakob).** Trigger: a crash while
+- [x] **C-R8-02 side effect (accepted by Jakob).** Fixed for an
+      `uncertain` answer in the PR C follow-up; a `retained` one is the open
+      item below. Trigger: a crash while
       an answer is being sent leaves its delivery `uncertain` (or it stays
       `retained`). Effect: fix admission refuses as busy
       (`answer_presentation_pending`), so no fix run starts in that thread;
@@ -1675,6 +1709,13 @@ is deferred to a follow-up PR. Round 9 left none of this class.
 
 ## Open items
 
+- [ ] **Later (C follow-up, out of its scope):** an answer that stays
+      `retained` (never presented: the Slack app stopped before presenting
+      it, or a transient error before its send) still keeps fix runs out of
+      the thread until it is presented (a `status` mention presents it) or
+      the watch expires and reports `expired`. It can still be presented,
+      so a fix run must not overtake it; the watch could present it itself
+      first.
 - [x] **B3 (from B2):** `record_video` cuts the WebM at the wall-clock page
       load (`-ss <loadMs>`); on a slow machine the recording's own
       timeline can be shorter and the cut empty (`video-failed`). Take the
