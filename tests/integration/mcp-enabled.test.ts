@@ -18,6 +18,7 @@ import { parseCidr } from '../../apps/egress/src/net.js';
 import { defaultDialer } from '../../apps/egress/src/proxy.js';
 import { mcpEgressConfiguration } from '../../apps/egress/src/mcp-egress.js';
 import * as startup from '../../apps/tool-runtime/src/startup-config.js';
+import { McpRuntime } from '../../apps/tool-runtime/src/mcp-runtime.js';
 import { startCliRuntimeServer } from '../../apps/tool-runtime/src/main.js';
 
 const close = (server: http.Server) => new Promise<void>((ok) => server.close(() => ok()));
@@ -32,14 +33,26 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-incomplete-chain'])(
+const discoveryModes = [
+  'direct',
+  'connect',
+  'connect-dns-failure',
+  'connect-denied',
+  'connect-incomplete-chain',
+  'direct-forbidden',
+  'connect-forbidden',
+  'credential-collision',
+] as const;
+it.each(discoveryModes)(
   'enabled %s path crosses real admin, cli-runtime and upstream HTTP boundaries',
   async (mode) => {
     const teamId = 'T1',
       channelId = 'C1',
       actor = 'fixture',
       name = 'r'.repeat(128);
-    const bearer = 'synthetic-upstream-credential',
+    const collision = mode === 'credential-collision';
+    const direct = mode.startsWith('direct');
+    const bearer = collision ? 'requires_task_execution' : 'synthetic-upstream-credential',
       internalToken = 'synthetic-admin-internal-token-for-test',
       secretToken = 'synthetic-release-secret';
     const dir = mkdtempSync(join(tmpdir(), 'mcp-enabled-'));
@@ -112,14 +125,24 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       );
     }
     const tool = { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
+    const taskTool = { ...tool, name: 'read_job', execution: { taskSupport: 'required' } };
     const fake = fakeDatadog({
-      tools: [{ ...tool, name: name + 'x' }, { ...tool, name: name + 'y' }, tool],
+      tools: [
+        ...(collision ? [taskTool] : []),
+        { ...tool, name: name + 'x' },
+        { ...tool, name: name + 'y' },
+        tool,
+      ],
     });
     const peer = https.createServer(
       { key: readFileSync(peerKey), cert: readFileSync(peerCert) },
       async (req, res) => {
         if (req.headers.authorization !== 'Bearer ' + bearer) {
           res.writeHead(401).end();
+          return;
+        }
+        if (mode.endsWith('-forbidden')) {
+          res.writeHead(403).end();
           return;
         }
         const bytes = [];
@@ -159,7 +182,13 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
     });
     const admin = http.createServer(app);
     let releases = 0;
+    const outboundStatuses: string[] = [];
     admin.on('request', (req) => {
+      if (req.url?.endsWith('/status')) {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => outboundStatuses.push(Buffer.concat(chunks).toString()));
+      }
       if (req.url?.endsWith('/access-token')) releases++;
     });
     const adminUrl = await listen(admin);
@@ -184,7 +213,7 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       });
       const config = await db.mcp.create(actor, teamId, {
         slug: 'test',
-        label: 'Test',
+        label: collision ? bearer : 'Test',
         endpoint: 'https://fixture.example/mcp',
         token: bearer,
       });
@@ -221,7 +250,7 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       });
       const tunnelRequests: Buffer[] = [];
       let proxyUrl;
-      if (mode !== 'direct') {
+      if (!direct) {
         proxy = mcpConnectServer(
           parseCidr('127.0.0.0/8')!,
           hosts,
@@ -250,7 +279,7 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       vi.spyOn(startup, 'cliRuntimeConfiguration').mockReturnValue({
         ...real,
         port: 0,
-        mcpPolicy: mode === 'direct' ? policy : { ...real.mcpPolicy, resolve: runtimeResolver },
+        mcpPolicy: direct ? policy : { ...real.mcpPolicy, resolve: runtimeResolver },
         mcpProxyUrl: proxyUrl,
       });
       runtime = await startCliRuntimeServer();
@@ -273,11 +302,39 @@ it.each(['direct', 'connect', 'connect-dns-failure', 'connect-denied', 'connect-
       await db.mcp.switch(actor, true);
       await hosts.refresh();
       const response = await catalog();
+      if (collision) {
+        expect(outboundStatuses).toHaveLength(1);
+        expect(outboundStatuses[0]).not.toContain(bearer);
+        expect(JSON.parse(outboundStatuses[0]!).inventory).toContainEqual(
+          expect.objectContaining({ name: '!read_job', reason: 'blocked' }),
+        );
+        expect(response.status).toBe(503);
+        expect(await response.text()).not.toContain(bearer);
+        vi.spyOn(McpRuntime.prototype, 'call').mockResolvedValueOnce({
+          status: 'not_run',
+          refused: bearer,
+          output: bearer,
+        });
+        const result = await call({});
+        expect(result.status).toBe(503);
+        expect(await result.text()).not.toContain(bearer);
+        const invalid = await fetch(base + '/mcp', { method: 'POST', headers, body: bearer });
+        expect(await invalid.text()).not.toContain(bearer);
+        await db.mcp.switch(actor, false);
+        return;
+      }
       expect(response.status).toBe(200);
       const pin = (await response.json()) as Record<string, unknown>;
       const { status } = await db.mcp.detail(teamId, config.id);
       expect(runtimeResolver).not.toHaveBeenCalled();
-      if (mode === 'connect-denied') {
+      if (mode.endsWith('-forbidden')) {
+        expect(status).toMatchObject({
+          ready: false,
+          detail: 'forbidden_scope',
+          checks: { auth: 'failed' },
+        });
+        expect(pin.detail).toBe('Insufficient MCP permission scope');
+      } else if (mode === 'connect-denied') {
         expect(releases).toBe(1);
         expect(tunnelRequests.length).toBeGreaterThan(0);
         for (const request of tunnelRequests)

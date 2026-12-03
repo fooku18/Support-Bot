@@ -576,8 +576,16 @@ it.each([
 it.each(['auto', 'custom'] as const)(
   'distinguishes service controls and read objects in %s',
   (mode) => {
-    const reads = ['get_run_status', 'list_email_templates'];
-    const controls = ['shut_down_instance', 'unpause_service', 'power_off_system'];
+    const reads = ['get_job_run_status', 'get_run_status', 'get_schedule', 'list_email_templates'];
+    const controls = [
+      'shut_down_instance',
+      'unpause_service',
+      'power_off_system',
+      'fetch_and_run_script',
+      'get_then_call_webhook',
+      'list_and_email_report',
+      'read_to_block_user',
+    ];
     const allowed = [...reads, ...controls];
     const catalog = partitionMcpCatalog(
       allowed.map((name) => ({

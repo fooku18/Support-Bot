@@ -1,6 +1,7 @@
 import type { McpServerStatus } from './generated/mcp-servers.js';
 
 const FAILURE_MESSAGES = new Map([
+  ['forbidden_scope', 'Insufficient MCP permission scope'],
   ['invalid_auth', 'Authentication failed'],
   ['dns', 'DNS lookup failed'],
   ['publicAddress', 'Endpoint resolves to a denied network'],

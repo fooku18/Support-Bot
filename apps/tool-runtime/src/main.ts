@@ -1362,8 +1362,19 @@ export async function startCliRuntimeServer() {
   }, TRANSIENT_RETRY_MS);
   retryTimer.unref();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    let guard: ReturnType<typeof mcp.responseGuard> | undefined;
+    const reply = (status: number, body: unknown) => {
+      if (guard && !guard(body)) {
+        // Preserve catalog pins and result semantics by withholding a colliding payload.
+        const fallback = { error: 'MCP unavailable' };
+        json(res, status >= 400 ? status : 503, guard(fallback) ? fallback : {});
+      } else json(res, status, body);
+    };
     try {
       const url = new URL(req.url ?? '/', 'http://cli-runtime');
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/catalog') {
+        guard = mcp.responseGuard();
+      }
       if (req.method === 'GET' && url.pathname === '/healthz') {
         // Open liveness; never a readiness claim.
         json(res, 200, { ok: true, service: 'cli-runtime' });
@@ -1372,7 +1383,7 @@ export async function startCliRuntimeServer() {
       const header = req.headers.authorization ?? '';
       const match = /^Bearer (.+)$/.exec(header);
       if (match === null || !sameToken(match[1] ?? '', cliRuntimeToken())) {
-        json(res, 401, { error: 'unauthorized' });
+        reply(401, { error: 'unauthorized' });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/readyz') {
@@ -1387,7 +1398,7 @@ export async function startCliRuntimeServer() {
           url.searchParams.get('channelId'),
           url.searchParams.get('serverId'),
         );
-        json(res, data ? 200 : 404, data ?? { error: 'MCP binding unavailable' });
+        reply(data ? 200 : 404, data ?? { error: 'MCP binding unavailable' });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/datadog/catalog') {
@@ -1402,7 +1413,7 @@ export async function startCliRuntimeServer() {
         return;
       }
       if (req.method === 'POST' && url.pathname === '/mcp' && !(await mcp.isEnabled())) {
-        json(res, 404, { error: 'not found' });
+        reply(404, { error: 'not found' });
         return;
       }
       const handlers: Record<string, (body: unknown, signal: AbortSignal) => Promise<unknown>> = {
@@ -1427,12 +1438,15 @@ export async function startCliRuntimeServer() {
         res.once('close', () => {
           if (!res.writableFinished) controller.abort();
         });
-        json(res, 200, await handler(body, controller.signal));
+        reply(200, await handler(body, controller.signal));
         return;
       }
-      json(res, 404, { error: 'not found' });
+      reply(404, { error: 'not found' });
     } catch (err) {
-      answerRequestError(req, res, err);
+      if (guard) {
+        if (!req.complete) res.setHeader('connection', 'close');
+        reply(400, { error: 'Invalid MCP request' });
+      } else answerRequestError(req, res, err);
     }
   });
   server.listen(port, () => {

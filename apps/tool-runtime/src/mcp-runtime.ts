@@ -30,6 +30,7 @@ type Discovery = {
 };
 interface Entry {
   config: McpServerConfig;
+  credential?: string;
   checked: number;
   pending?: Promise<void>;
   live?: Discovery;
@@ -131,6 +132,22 @@ export class McpRuntime {
     private readonly transport: Transport,
     private readonly refreshMs = 60_000,
   ) {}
+  private credentialGeneration = 0;
+  private safeBody(body: unknown) {
+    const json = JSON.stringify(body);
+    for (const entry of this.entries.values())
+      if (entry.credential && json.includes(entry.credential)) return false;
+    return true;
+  }
+  responseGuard() {
+    // An in-flight response cannot be checked against a credential we have since discarded.
+    const generation = this.credentialGeneration;
+    return (body: unknown) => generation === this.credentialGeneration && this.safeBody(body);
+  }
+  private retire(entry: Entry) {
+    if (entry.credential) this.credentialGeneration++;
+    void entry.dispose?.().catch(() => {});
+  }
   private enabled = false;
   async isEnabled() {
     await this.reconcile();
@@ -139,7 +156,7 @@ export class McpRuntime {
   private stopped = false;
   stop() {
     this.stopped = true;
-    for (const entry of this.entries.values()) void entry.dispose?.().catch(() => {});
+    for (const entry of this.entries.values()) this.retire(entry);
     this.entries.clear();
   }
   private async reconcile() {
@@ -157,8 +174,8 @@ export class McpRuntime {
     const active = new Map((list.enabled ? list.servers : []).map((c) => [c.id, c]));
     for (const [id, e] of this.entries)
       if (active.get(id)?.configRevision !== e.config.configRevision) {
+        this.retire(e);
         this.entries.delete(id);
-        void e.dispose?.().catch(() => {});
       }
     for (const [id, config] of active)
       if (!this.entries.has(id)) this.entries.set(id, { config, checked: 0 });
@@ -181,12 +198,14 @@ export class McpRuntime {
     const t = await this.transport(new URL(c.endpoint));
     e.dispose = t.close;
     if (!current()) throw new Error('stale');
+    const release = { configRevision: c.configRevision };
+    if (!this.safeBody(release)) throw new Error('Credential release unavailable');
     const secret = await this.admin<{
       id: string;
       endpoint: string;
       configRevision: number;
       accessToken: string;
-    }>('/internal/mcp-servers/' + c.id + '/access-token', { configRevision: c.configRevision });
+    }>('/internal/mcp-servers/' + c.id + '/access-token', release);
     if (
       !current() ||
       secret.id !== c.id ||
@@ -195,6 +214,7 @@ export class McpRuntime {
       !secret.accessToken
     )
       throw new Error('stale');
+    e.credential = secret.accessToken;
     const session = new McpSession({
       requestUrl: new URL(c.endpoint),
       endpoint: c.endpoint,
@@ -255,20 +275,26 @@ export class McpRuntime {
       live = { session, catalog, hash: mcpCatalogHash(catalog) };
     } catch (err) {
       const reason = err instanceof Error ? err.message : '';
+      const category = classifyMcpError(err);
+      const authFailure = category === 'invalid_auth' || category === 'forbidden_scope';
       const detail =
         e.networkFailure ??
         (reason === 'Endpoint routed by the cluster mesh'
           ? 'mesh_routed'
           : reason === 'Endpoint resolves to a denied network'
             ? 'publicAddress'
-            : classifyMcpError(err) === 'invalid_auth'
-              ? 'invalid_auth'
+            : authFailure
+              ? category
               : ['ENOTFOUND', 'EAI_AGAIN'].includes((err as NodeJS.ErrnoException)?.code ?? '')
                 ? 'dns'
                 : sessionStage(e));
       status.detail = detail;
       status.checks[
-        detail === 'mesh_routed' ? 'publicAddress' : detail === 'invalid_auth' ? 'auth' : detail
+        detail === 'mesh_routed'
+          ? 'publicAddress'
+          : detail === 'invalid_auth' || detail === 'forbidden_scope'
+            ? 'auth'
+            : detail
       ] = 'failed';
     }
     if (!current()) {
@@ -283,6 +309,15 @@ export class McpRuntime {
       live = undefined;
     }
     try {
+      if (!this.safeBody(status)) {
+        for (const tool of status.inventory)
+          if (tool.reason && !this.safeBody(tool.reason)) tool.reason = 'blocked';
+        if (!this.safeBody(status)) {
+          Object.assign(status, { ready: false, detail: null, inventory: [], checks: {} });
+          live = undefined;
+        }
+      }
+      if (!this.safeBody(status)) return;
       await this.admin(path + '/status', status);
       if (current()) e.live = live;
     } finally {

@@ -7,7 +7,7 @@ import { mcpDestinationPolicy } from './mcp-destination.js';
 /** The caller binds this listener to the private MCP interface only. TLS stays end to end. */
 export function mcpConnectServer(
   subnet: Cidr,
-  hosts: { require(host: string): string | void },
+  hosts: { require(host: string): readonly string[] | void },
   policy: ReturnType<typeof mcpDestinationPolicy>,
   log = (reason: string) => console.log(JSON.stringify({ event: 'mcp-connect-refused', reason })),
   dial = defaultDialer,
@@ -68,14 +68,14 @@ export function mcpConnectServer(
         upstream.destroy();
         return;
       }
-      const serverId = hosts.require(host);
+      const serverIds = hosts.require(host);
       console.log(
         JSON.stringify({
           event: 'mcp-connect',
           decision: 'admitted',
           host,
           port: target.port,
-          serverId,
+          serverIds,
         }),
       );
       tunnels.set(client, host);

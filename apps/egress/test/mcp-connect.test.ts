@@ -37,7 +37,10 @@ it('admits only current public hosts and expires the last successful list during
       if (fail) return new Response(null, { status: 503 });
       return Response.json({
         enabled,
-        servers: [{ id: serverId, endpoint: 'https://' + listed + '/mcp' }],
+        servers: [
+          { id: 'b'.repeat(24), endpoint: 'https://' + listed + '/second' },
+          { id: serverId, endpoint: 'https://' + listed + '/mcp' },
+        ],
       });
     },
     () => now,
@@ -90,7 +93,13 @@ it('admits only current public hosts and expires the last successful list during
     await hosts.refresh();
     expect(await connect('public.example:443')).toMatch(/^200/);
     expect(logs.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: 'mcp-connect', decision: 'admitted', host: 'public.example', port: 443, serverId },
+      {
+        event: 'mcp-connect',
+        decision: 'admitted',
+        host: 'public.example',
+        port: 443,
+        serverIds: [serverId, 'b'.repeat(24)],
+      },
     ]);
     expect(await connect('other.example:443')).toContain('not listed');
     expect(await connect('public.example:80')).toContain('443 required');

@@ -25,7 +25,7 @@ export function mcpAdminConfig(env: NodeJS.ProcessEnv) {
 }
 
 export class McpHosts {
-  private hosts = new Map<string, string | undefined>();
+  private hosts = new Map<string, string[]>();
   private validUntil = 0;
   private pending?: Promise<void>;
   constructor(
@@ -56,12 +56,14 @@ export class McpHosts {
         servers: { endpoint: string; id?: string }[];
       };
       if (typeof list.enabled !== 'boolean' || !Array.isArray(list.servers)) return;
-      const hosts = new Map<string, string | undefined>();
+      const hosts = new Map<string, string[]>();
       for (const { endpoint, id } of list.enabled ? list.servers : []) {
         const host = new URL(endpoint).hostname.toLowerCase().replace(/\.$/, '');
-        // Multiple servers may share a TLS host. CONNECT cannot identify their paths.
-        hosts.set(host, !hosts.has(host) && id && /^[0-9a-f]{24}$/.test(id) ? id : undefined);
+        const ids = hosts.get(host) ?? [];
+        if (id && /^[0-9a-f]{24}$/.test(id)) ids.push(id);
+        hosts.set(host, ids);
       }
+      for (const ids of hosts.values()) ids.sort();
       this.hosts = hosts;
       this.validUntil = started + MAX_HOST_AGE_MS;
     } catch {
