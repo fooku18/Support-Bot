@@ -82,6 +82,7 @@ try {
       'native-postgres',
       'admin',
       'egress',
+      'mcp-egress',
     ]);
     console.log('Test services stopped; containers, volumes, stores and model mode retained.');
   } else {
@@ -121,6 +122,7 @@ try {
       '--wait-timeout',
       '180',
       'egress',
+      'mcp-egress',
       'admin',
       'native-postgres',
       ...(mode === 'stub' ? ['model-stub'] : []),

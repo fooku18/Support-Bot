@@ -1,0 +1,389 @@
+import { createHash } from 'node:crypto';
+import type {
+  McpInventoryTool,
+  McpServerConfig,
+  McpServerStatus,
+  AssignedMcpServer,
+} from '../../agent/src/contracts/mcp-servers.js';
+import { MCP_STATUS_BYTES } from '../../agent/src/contracts/mcp-servers.js';
+import {
+  MCP_PROFILE,
+  McpSession,
+  classifyMcpError,
+  mcpCatalogHash,
+  partitionMcpCatalog,
+  type McpCatalog,
+} from '../../agent/src/integrations/mcp/mcp-client.js';
+import {
+  canonicalJson,
+  validateMcpArguments,
+} from '../../agent/src/integrations/mcp/mcp-schema.js';
+import { mcpTransport } from './mcp-transport.js';
+
+const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+type Admin = <T>(path: string, body?: unknown) => Promise<T>;
+type Transport = (endpoint: URL) => Promise<ReturnType<typeof mcpTransport>>;
+type Discovery = {
+  session: McpSession;
+  catalog: McpCatalog;
+  hash: string;
+};
+interface Entry {
+  config: McpServerConfig;
+  credential?: string;
+  checked: number;
+  pending?: Promise<void>;
+  live?: Discovery;
+  dispose?: () => Promise<void>;
+  session?: McpSession;
+  networkFailure?: 'publicAddress' | 'dns' | 'tls';
+}
+// Node/OpenSSL peer identity and certificate-chain verification failures.
+const tlsVerificationCodes = new Set([
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'CERT_SIGNATURE_FAILURE',
+  'CRL_SIGNATURE_FAILURE',
+  'CERT_NOT_YET_VALID',
+  'CERT_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'CRL_HAS_EXPIRED',
+  'ERROR_IN_CERT_NOT_BEFORE_FIELD',
+  'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD',
+  'ERROR_IN_CRL_NEXT_UPDATE_FIELD',
+  'OUT_OF_MEM',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_REVOKED',
+  'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED',
+  'INVALID_PURPOSE',
+  'CERT_UNTRUSTED',
+  'CERT_REJECTED',
+  'HOSTNAME_MISMATCH',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CA_MD_TOO_WEAK',
+  'EE_KEY_TOO_SMALL',
+  'CA_KEY_TOO_SMALL',
+  'INVALID_NON_CA',
+  'KEYUSAGE_NO_CERTSIGN',
+]);
+function sessionStage(e: Entry) {
+  return e.session?.info.protocolVersion ? 'toolsList' : 'initialize';
+}
+export function partitionDiscovery(
+  raw: readonly unknown[],
+  config: McpServerConfig,
+  redact: (text: string) => string,
+) {
+  const hints = new Map<string, boolean>();
+  for (const value of raw) {
+    const t = value as { name?: unknown; annotations?: { readOnlyHint?: unknown } } | null;
+    if (typeof t?.name === 'string') hints.set(t.name, t.annotations?.readOnlyHint === true);
+  }
+  const eligible = partitionMcpCatalog(
+    raw,
+    { mode: 'custom', allowed: [...hints.keys()], denied: [] },
+    redact,
+  );
+  const approved = new Map(config.allowed.map((t) => [t.name, t.schemaHash]));
+  const denied = new Set(config.denied);
+  const inventory: McpInventoryTool[] = (eligible.blockedTools ?? []).map((t) => ({
+    ...t,
+    name: '!' + t.name.slice(0, 127),
+    classification: 'blocked',
+    inputSchemaBytes: 0,
+    schemaHash: null,
+  }));
+  const tools = eligible.tools.filter((tool) => {
+    const { name, inputSchema, outputSchema } = tool;
+    const schemaHash = digest(JSON.stringify(canonicalJson({ inputSchema, outputSchema })));
+    const readOnly = hints.get(name) === true;
+    inventory.push({
+      name,
+      classification: readOnly ? 'read_only' : 'unannotated',
+      reason: null,
+      schemaHash,
+      inputSchemaBytes: Buffer.byteLength(JSON.stringify(inputSchema)),
+    });
+    return config.mode === 'auto'
+      ? readOnly && !denied.has(name)
+      : approved.get(name) === schemaHash;
+  });
+  return {
+    inventory,
+    catalog: { tools, excludedTools: eligible.excludedTools, blockedTools: eligible.blockedTools },
+  };
+}
+
+/** State is owned by an immutable admin revision. Invalidation destroys its transport locally. */
+export class McpRuntime {
+  private entries = new Map<string, Entry>();
+  private syncing?: Promise<void>;
+  constructor(
+    private readonly admin: Admin,
+    private readonly transport: Transport,
+    private readonly refreshMs = 60_000,
+  ) {}
+  private safeBody(body: unknown, retained?: ReadonlySet<string>) {
+    const json = JSON.stringify(body);
+    if (retained) for (const credential of retained) if (json.includes(credential)) return false;
+    for (const entry of this.entries.values())
+      if (entry.credential && json.includes(entry.credential)) return false;
+    return true;
+  }
+  responseGuard(credentials = new Set<string>()) {
+    for (const entry of this.entries.values())
+      if (entry.credential) credentials.add(entry.credential);
+    return (body: unknown) => this.safeBody(body, credentials);
+  }
+  private enabled = false;
+  async isEnabled() {
+    await this.reconcile();
+    return !this.stopped && this.enabled;
+  }
+  private stopped = false;
+  stop() {
+    this.stopped = true;
+    for (const entry of this.entries.values()) void entry.dispose?.().catch(() => {});
+    this.entries.clear();
+  }
+  private async reconcile() {
+    this.syncing ??= this.load().finally(() => {
+      this.syncing = undefined;
+    });
+    return this.syncing;
+  }
+  private async load() {
+    const list = await this.admin<{ enabled: boolean; servers: McpServerConfig[] }>(
+      '/internal/mcp-servers',
+    );
+    if (this.stopped) return;
+    this.enabled = list.enabled;
+    const active = new Map((list.enabled ? list.servers : []).map((c) => [c.id, c]));
+    for (const [id, e] of this.entries)
+      if (active.get(id)?.configRevision !== e.config.configRevision) {
+        void e.dispose?.().catch(() => {});
+        this.entries.delete(id);
+      }
+    for (const [id, config] of active)
+      if (!this.entries.has(id)) this.entries.set(id, { config, checked: 0 });
+  }
+  async tick() {
+    await this.reconcile();
+    await Promise.all([...this.entries.values()].map((e) => this.refresh(e)));
+  }
+  private refresh(e: Entry) {
+    if (Date.now() - e.checked < this.refreshMs) return e.pending;
+    e.pending ??= this.discover(e).finally(() => {
+      e.pending = undefined;
+      e.checked = Date.now();
+    });
+    return e.pending;
+  }
+  private async connect(e: Entry) {
+    const c = e.config;
+    const current = () => this.entries.get(c.id) === e;
+    const t = await this.transport(new URL(c.endpoint));
+    e.dispose = t.close;
+    if (!current()) throw new Error('stale');
+    const release = { configRevision: c.configRevision };
+    if (!this.safeBody(release)) throw new Error('Credential release unavailable');
+    const secret = await this.admin<{
+      id: string;
+      endpoint: string;
+      configRevision: number;
+      accessToken: string;
+    }>('/internal/mcp-servers/' + c.id + '/access-token', release);
+    if (
+      !current() ||
+      secret.id !== c.id ||
+      secret.endpoint !== c.endpoint ||
+      secret.configRevision !== c.configRevision ||
+      !secret.accessToken
+    )
+      throw new Error('stale');
+    e.credential = secret.accessToken;
+    const session = new McpSession({
+      requestUrl: new URL(c.endpoint),
+      endpoint: c.endpoint,
+      token: secret.accessToken,
+      profile: MCP_PROFILE,
+      fetchImpl: async (url, init) => {
+        await this.reconcile();
+        if (!current()) throw new Error('stale');
+        try {
+          return await t.fetchImpl(url, init);
+        } catch (err) {
+          const cause = (err as { cause?: Error & { code?: string } })?.cause;
+          if (cause?.message === 'Endpoint resolves to a denied network')
+            e.networkFailure = 'publicAddress';
+          else if (tlsVerificationCodes.has(cause?.code ?? '')) e.networkFailure = 'tls';
+          else if (['ENOTFOUND', 'EAI_AGAIN'].includes(cause?.code ?? '')) e.networkFailure = 'dns';
+          throw err;
+        }
+      },
+    });
+    e.dispose = async () => {
+      await t.close();
+      await session.reset();
+    };
+    return session;
+  }
+  private async discover(e: Entry) {
+    const c = e.config;
+    const path = '/internal/mcp-servers/' + c.id;
+    const current = () => this.entries.get(c.id) === e;
+    const status: McpServerStatus = {
+      configRevision: c.configRevision,
+      ready: false,
+      detail: null,
+      checks: {},
+      inventory: [],
+    };
+    e.live = undefined;
+    let live: Discovery | undefined;
+    e.networkFailure = undefined;
+    try {
+      const session = (e.session ??= await this.connect(e));
+      if (!current()) throw new Error('stale MCP configuration');
+      const catalog = await session.listCatalog(20000, (tools, redact) => {
+        const discovered = partitionDiscovery(tools, c, redact);
+        status.inventory = discovered.inventory;
+        return discovered.catalog;
+      });
+      status.checks = {
+        dns: 'passed',
+        publicAddress: 'passed',
+        tls: 'passed',
+        auth: 'passed',
+        initialize: 'passed',
+        toolsList: 'passed',
+      };
+      status.ready = true;
+      live = { session, catalog, hash: mcpCatalogHash(catalog) };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '';
+      const category = classifyMcpError(err);
+      const authFailure = category === 'invalid_auth' || category === 'forbidden_scope';
+      const detail =
+        e.networkFailure ??
+        (reason === 'Endpoint routed by the cluster mesh'
+          ? 'mesh_routed'
+          : reason === 'Endpoint resolves to a denied network'
+            ? 'publicAddress'
+            : authFailure
+              ? category
+              : ['ENOTFOUND', 'EAI_AGAIN'].includes((err as NodeJS.ErrnoException)?.code ?? '')
+                ? 'dns'
+                : sessionStage(e));
+      status.detail = detail;
+      status.checks[
+        detail === 'mesh_routed'
+          ? 'publicAddress'
+          : detail === 'invalid_auth' || detail === 'forbidden_scope'
+            ? 'auth'
+            : detail
+      ] = 'failed';
+    }
+    if (!current()) {
+      await e.dispose?.();
+      return;
+    }
+    if (Buffer.byteLength(JSON.stringify(status)) > MCP_STATUS_BYTES) {
+      status.inventory = [];
+      status.ready = false;
+      status.detail = 'toolsList';
+      status.checks.toolsList = 'failed';
+      live = undefined;
+    }
+    try {
+      if (!this.safeBody(status)) {
+        for (const tool of status.inventory)
+          if (tool.reason && !this.safeBody(tool.reason)) tool.reason = 'blocked';
+        if (!this.safeBody(status)) {
+          Object.assign(status, { ready: false, detail: null, inventory: [], checks: {} });
+          live = undefined;
+        }
+      }
+      if (!this.safeBody(status)) return;
+      await this.admin(path + '/status', status);
+      if (current()) e.live = live;
+    } finally {
+      if (!e.live) {
+        await e.dispose?.();
+        e.dispose = undefined;
+        e.session = undefined;
+      }
+    }
+  }
+  private async binding(teamId: unknown, channelId: unknown, id: unknown, retained?: Set<string>) {
+    await this.reconcile();
+    const e = typeof id === 'string' ? this.entries.get(id) : undefined;
+    if (!e || e.config.teamId !== teamId) return;
+    await this.refresh(e);
+    if (e.credential) retained?.add(e.credential);
+    const doc = await this.admin<{
+      toolAssignments: { teamId: string; channelId: string; mcpServers?: AssignedMcpServer[] }[];
+    }>('/internal/config');
+    const b = doc.toolAssignments
+      .find((c) => c.teamId === teamId && c.channelId === channelId)
+      ?.mcpServers?.find((s) => s.id === id);
+    if (
+      this.entries.get(e.config.id) !== e ||
+      !b ||
+      b.endpointDigest !== digest(e.config.endpoint) ||
+      b.endpointRevision !== e.config.endpointRevision ||
+      b.grantGeneration !== e.config.grantGeneration
+    )
+      return;
+    return { binding: b, live: b.ready ? e.live : undefined };
+  }
+  async catalog(teamId: unknown, channelId: unknown, id: unknown, retained?: Set<string>) {
+    const value = await this.binding(teamId, channelId, id, retained);
+    if (!value) return null;
+    if (!value.live)
+      return {
+        ...value.binding,
+        ready: false,
+        detail: value.binding.detail ?? 'MCP server unavailable',
+        toolCatalogHash: null,
+        tools: [],
+      };
+    return { ...value.binding, toolCatalogHash: value.live.hash, tools: value.live.catalog.tools };
+  }
+  async call(raw: unknown, signal: AbortSignal, retained?: Set<string>) {
+    const refused = { status: 'not_run', refused: 'binding', output: 'MCP binding unavailable' };
+    if (!raw || typeof raw !== 'object') return refused;
+    const b = raw as Record<string, unknown>;
+    const value = await this.binding(b.teamId, b.channelId, b.serverId, retained);
+    if (
+      !value?.live ||
+      b.endpointRevision !== value.binding.endpointRevision ||
+      b.endpointDigest !== value.binding.endpointDigest ||
+      b.grantGeneration !== value.binding.grantGeneration ||
+      b.toolCatalogHash !== value.live.hash
+    )
+      return refused;
+    const tool = value.live.catalog.tools.find((t) => t.name === b.name);
+    if (!tool) return refused;
+    let args;
+    try {
+      args = validateMcpArguments(tool.inputSchema, b.arguments);
+    } catch {
+      return { ...refused, refused: 'arguments', output: 'Invalid MCP arguments' };
+    }
+    return value.live.session.callTool(tool.name, args, {
+      timeoutMs: 20000,
+      maxOutputBytes: 48000,
+      signal,
+    });
+  }
+}

@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     include: [
       'tests/integration/native-deployment.test.ts',
+      'tests/integration/mcp-enabled.test.ts',
       'tests/integration/native-live.test.ts',
       'tests/integration/agent-config.test.ts',
       'tests/integration/slack-manifest.test.ts',

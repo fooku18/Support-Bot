@@ -21,6 +21,7 @@
  * which admits the same host lists for the tools network.
  */
 
+import { startMcpRuntime } from './mcp-service.js';
 import {
   admittedHostsFromEnv,
   cliRuntimeConfiguration,
@@ -1319,9 +1320,11 @@ export async function handleSlack(
   }
 }
 
-export async function startCliRuntimeServer(): Promise<void> {
+export async function startCliRuntimeServer() {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
-  const { admitted, port, proxyUrl, codingPublish } = cliRuntimeConfiguration();
+  const config = cliRuntimeConfiguration();
+  const { admitted, port, proxyUrl, codingPublish } = config;
+  const { mcp, stopMcp } = startMcpRuntime(config);
   instanceSync = new ToolInstanceSync({
     adminUrl: (process.env.ADMIN_URL ?? '').trim(),
     adminToken: (process.env.ADMIN_INTERNAL_TOKEN ?? '').trim(),
@@ -1359,8 +1362,21 @@ export async function startCliRuntimeServer(): Promise<void> {
   }, TRANSIENT_RETRY_MS);
   retryTimer.unref();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    let retained: Set<string> | undefined;
+    let guard: ReturnType<typeof mcp.responseGuard> | undefined;
+    const reply = (status: number, body: unknown) => {
+      if (guard && !guard(body)) {
+        // Preserve catalog pins and result semantics by withholding a colliding payload.
+        const fallback = { error: 'MCP unavailable' };
+        json(res, status >= 400 ? status : 503, guard(fallback) ? fallback : {});
+      } else json(res, status, body);
+    };
     try {
       const url = new URL(req.url ?? '/', 'http://cli-runtime');
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/catalog') {
+        retained = new Set();
+        guard = mcp.responseGuard(retained);
+      }
       if (req.method === 'GET' && url.pathname === '/healthz') {
         // Open liveness; never a readiness claim.
         json(res, 200, { ok: true, service: 'cli-runtime' });
@@ -1369,13 +1385,23 @@ export async function startCliRuntimeServer(): Promise<void> {
       const header = req.headers.authorization ?? '';
       const match = /^Bearer (.+)$/.exec(header);
       if (match === null || !sameToken(match[1] ?? '', cliRuntimeToken())) {
-        json(res, 401, { error: 'unauthorized' });
+        reply(401, { error: 'unauthorized' });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/readyz') {
         await sync.syncOnce();
         currentRegistry().refreshIfStale();
         json(res, 200, readinessReport());
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/mcp/catalog') {
+        const data = await mcp.catalog(
+          url.searchParams.get('teamId'),
+          url.searchParams.get('channelId'),
+          url.searchParams.get('serverId'),
+          retained,
+        );
+        reply(data ? 200 : 404, data ?? { error: 'MCP binding unavailable' });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/datadog/catalog') {
@@ -1389,7 +1415,12 @@ export async function startCliRuntimeServer(): Promise<void> {
         );
         return;
       }
+      if (req.method === 'POST' && url.pathname === '/mcp' && !(await mcp.isEnabled())) {
+        reply(404, { error: 'not found' });
+        return;
+      }
       const handlers: Record<string, (body: unknown, signal: AbortSignal) => Promise<unknown>> = {
+        '/mcp': (body, signal) => mcp.call(body, signal, retained),
         '/datadog': handleDatadog,
         '/cloudflare': handleCloudflare,
         '/slack': handleSlack,
@@ -1410,12 +1441,15 @@ export async function startCliRuntimeServer(): Promise<void> {
         res.once('close', () => {
           if (!res.writableFinished) controller.abort();
         });
-        json(res, 200, await handler(body, controller.signal));
+        reply(200, await handler(body, controller.signal));
         return;
       }
-      json(res, 404, { error: 'not found' });
+      reply(404, { error: 'not found' });
     } catch (err) {
-      answerRequestError(req, res, err);
+      if (guard) {
+        if (!req.complete) res.setHeader('connection', 'close');
+        reply(400, { error: 'Invalid MCP request' });
+      } else answerRequestError(req, res, err);
     }
   });
   server.listen(port, () => {
@@ -1423,13 +1457,26 @@ export async function startCliRuntimeServer(): Promise<void> {
       `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts; gitlab writes ${codingPublish ? 'on' : 'off'})`,
     );
   });
-  const shutdown = (): void => {
+  const stopServices = (): void => {
+    stopMcp();
     sync.stop();
+    clearInterval(probeTimer);
+    clearInterval(retryTimer);
+  };
+  const shutdown = (): void => {
+    server.off('close', stopServices);
+    stopServices();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
+  server.once('close', stopServices);
+  server.once('close', () => {
+    process.off('SIGTERM', shutdown);
+    process.off('SIGINT', shutdown);
+  });
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+  return server;
 }
 
 // Standalone entrypoint: `node dist/coding/cli-runtime-service.js --serve`.
