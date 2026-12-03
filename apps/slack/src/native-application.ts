@@ -302,6 +302,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     presentations.set(key, work);
     return work;
   }
+  // Answer deliveries under way here, by operation ID: the agent's wait for
+  // `/native-delivery` can end before the delivery does. Fix admission past
+  // an `uncertain` answer asks for its operation (phase C).
+  const delivering = new Map<string, number>();
   const inputs = nativeInputHandler({ token, installations });
   const expected = Buffer.from(`Bearer ${token}`);
   const server = http.createServer((req, res) => {
@@ -402,52 +406,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           return installation.slack;
         });
         result = { ok: true };
+      } else if (req.url === '/native-delivery-state') {
+        if (typeof body.operationId !== 'string' || body.operationId.length > 200)
+          throw new Error('delivery state refused');
+        result = { inFlight: delivering.has(body.operationId) };
       } else if (req.url === '/native-delivery') {
-        const identity = parseTaskKey(body.taskKey);
-        if (
-          !identity ||
-          identity.channelId !== body.channel ||
-          identity.rootTs !== body.rootTs ||
-          typeof body.text !== 'string' ||
-          Buffer.byteLength(body.text) > 48000 ||
-          // Slack refuses a longer markdown block; long answers come as preview and file.
-          (body.answerFile === undefined && body.text.length > SLACK_MARKDOWN_CHARS) ||
-          (body.footer !== undefined && typeof body.footer !== 'string') ||
-          (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId)))
-        )
-          throw new Error('delivery identity refused');
-        const installation = await authority({ ...identity, userId: body.requesterUserId });
-        const check = async () => {
-          await authority({ ...identity, userId: body.requesterUserId });
-          if (!body.authority || body.authority.actor !== body.requesterUserId)
-            throw new Error('delivery authority missing');
-          await transport('/agents/delivery-authority', {
-            ...body.authority,
-            operationId: body.operationId,
-          });
-        };
-        // A long answer: the full answer file first, then the preview message,
-        // which says whether the file is attached. A failed upload still posts.
-        const answerFile = body.answerFile
-          ? await sendAnswerFile(
-              installation.slack,
-              {
-                file: body.answerFile,
-                preview: body.text,
-                channel: body.channel,
-                rootTs: body.rootTs,
-              },
-              check,
-            )
-          : undefined;
-        if (answerFile) await check();
-        result = {
-          ...(await nativeAgentSender(installation.slack)({
-            ...body,
-            answerFileReceipt: answerFile,
-          })),
-          ...(answerFile ? { answerFile } : {}),
-        };
+        const operationId = typeof body.operationId === 'string' ? body.operationId : '';
+        delivering.set(operationId, (delivering.get(operationId) ?? 0) + 1);
+        try {
+          result = await deliver(body);
+        } finally {
+          const left = (delivering.get(operationId) ?? 1) - 1;
+          if (left) delivering.set(operationId, left);
+          else delivering.delete(operationId);
+        }
       } else {
         res.writeHead(404).end();
         return;
@@ -462,6 +434,54 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       if (!res.headersSent) res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
       else res.destroy();
     }
+  }
+  /** One answer delivery: the long answer's file first, then the message. */
+  async function deliver(body: ReturnType<typeof JSON.parse>) {
+    const identity = parseTaskKey(body.taskKey);
+    if (
+      !identity ||
+      identity.channelId !== body.channel ||
+      identity.rootTs !== body.rootTs ||
+      typeof body.text !== 'string' ||
+      Buffer.byteLength(body.text) > 48000 ||
+      // Slack refuses a longer markdown block; long answers come as preview and file.
+      (body.answerFile === undefined && body.text.length > SLACK_MARKDOWN_CHARS) ||
+      (body.footer !== undefined && typeof body.footer !== 'string') ||
+      (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId)))
+    )
+      throw new Error('delivery identity refused');
+    const installation = await authority({ ...identity, userId: body.requesterUserId });
+    const check = async () => {
+      await authority({ ...identity, userId: body.requesterUserId });
+      if (!body.authority || body.authority.actor !== body.requesterUserId)
+        throw new Error('delivery authority missing');
+      await transport('/agents/delivery-authority', {
+        ...body.authority,
+        operationId: body.operationId,
+      });
+    };
+    // A long answer: the full answer file first, then the preview message,
+    // which says whether the file is attached. A failed upload still posts.
+    const answerFile = body.answerFile
+      ? await sendAnswerFile(
+          installation.slack,
+          {
+            file: body.answerFile,
+            preview: body.text,
+            channel: body.channel,
+            rootTs: body.rootTs,
+          },
+          check,
+        )
+      : undefined;
+    if (answerFile) await check();
+    return {
+      ...(await nativeAgentSender(installation.slack)({
+        ...body,
+        answerFileReceipt: answerFile,
+      })),
+      ...(answerFile ? { answerFile } : {}),
+    };
   }
   const close = () =>
     (closing ??= (async () => {

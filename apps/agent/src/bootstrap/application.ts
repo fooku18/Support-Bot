@@ -125,7 +125,11 @@ export async function startNativeAnswerProcess(
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(
-          route === '/native-delivery' ? 180000 : route === '/native-status' ? 10000 : 90000,
+          route === '/native-delivery'
+            ? 180000
+            : route === '/native-status' || route === '/native-delivery-state'
+              ? 10000
+              : 90000,
         ),
       });
       if (!response.ok)
@@ -265,6 +269,9 @@ export async function startNativeAnswerProcess(
         messages,
         status: (value) => adapter('/native-status', value),
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
+        sendInFlight: async (operationId) =>
+          ((await adapter('/native-delivery-state', { operationId })) as { inFlight?: unknown })
+            .inFlight !== false,
         services: nativeReadServices({
           configuration,
           cli,

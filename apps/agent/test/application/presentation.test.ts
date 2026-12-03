@@ -332,14 +332,20 @@ describe("a fix run's question and its withdrawal (C-R12-01)", () => {
 describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)", () => {
   afterEach(() => vi.useRealTimers());
 
-  it('settles only once no send of it runs here and the bound passed since the last one ended', async () => {
-    vi.useFakeTimers();
+  /** One answer, `retained` until a send admits it; the Slack app reports `slackSending`. */
+  function settleFixture() {
+    const state = { retained: true, slackSending: false };
     const query = vi.fn(async (sql: string) => {
-      if (sql.startsWith("UPDATE native_agents.deliveries SET outcome='uncertain'"))
+      if (sql.startsWith("UPDATE native_agents.deliveries SET outcome='uncertain'")) {
+        if (!state.retained) return { rows: [], rowCount: 0 };
+        state.retained = false;
         return {
           rows: [{ operation_id: 'op-1', text: 'The answer.', sha256: 'h', bytes: 11 }],
           rowCount: 1,
         };
+      }
+      if (sql.startsWith("UPDATE native_agents.deliveries SET outcome='delivered'"))
+        return { rows: [{ run_id: runId }], rowCount: 1 };
       throw new Error(`unexpected query: ${sql}`);
     });
     const row = {
@@ -348,10 +354,15 @@ describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)
       owner,
       accepted: { channelId: 'CCHAN', rootTs: '1794866400.000301', userId: 'UOWNER' },
     };
+    const sendInFlight = vi.fn(async (operationId: string) => {
+      expect(operationId).toBe('op-1');
+      return state.slackSending;
+    });
     const service = createNativeAgentDelivery(
       {
         pool: { query },
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        sendInFlight,
       } as unknown as NativeAgentOptions,
       {
         row: async () => row,
@@ -366,26 +377,74 @@ describe("an uncertain answer's settling for fix admission (C-R8-02 side effect)
       {
         track: (work) => work,
         result: async () => ({}),
-        inspect: async () => ({}) as never,
+        inspect: async () => ({ delivery: { outcome: 'uncertain' } }) as never,
       },
     );
+    const settled = () => service.answerSettled(runId, 'op-1');
+    return { state, service, settled, sendInFlight };
+  }
+
+  it('settles only once no send of it runs here, the bound passed since the last one ended, and the Slack app runs none', async () => {
+    vi.useFakeTimers();
+    const f = settleFixture();
     // A send of an earlier process may still post it: not settled while this one is young.
-    expect(service.answerSettled(runId)).toBe(false);
+    expect(await f.settled()).toBe(false);
     let fail!: (error: Error) => void;
     const send = vi.fn<NativeAgentSender>(() => new Promise((_resolve, reject) => (fail = reject)));
-    const delivered = service.deliver(runId, 'UOWNER', owner, send);
+    const delivered = f.service.deliver(runId, 'UOWNER', owner, send);
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     // In flight here: never settled, however long it takes.
     await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS * 2);
-    expect(service.answerSettled(runId)).toBe(false);
+    expect(await f.settled()).toBe(false);
     // The send failed with no receipt: the answer stays uncertain, never sent again.
     fail(new Error('socket hang up'));
     expect(await delivered).toEqual({ outcome: 'uncertain', operationId: 'op-1' });
-    expect(service.answerSettled(runId)).toBe(false);
+    expect(await f.settled()).toBe(false);
     await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS - 1000);
-    expect(service.answerSettled(runId)).toBe(false);
+    expect(await f.settled()).toBe(false);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(service.answerSettled(runId)).toBe(true);
+    // The agent's wait ended, but the Slack app still runs the delivery (F-R1-01).
+    f.state.slackSending = true;
+    expect(await f.settled()).toBe(false);
+    // Without the Slack app's report, or when it fails, nothing is settled.
+    f.sendInFlight.mockRejectedValueOnce(new Error('adapter unavailable'));
+    f.state.slackSending = false;
+    expect(await f.settled()).toBe(false);
+    expect(await f.settled()).toBe(true);
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('a presentation of an answer already uncertain sends nothing and keeps the settling time (F-R1-02)', async () => {
+    vi.useFakeTimers();
+    const f = settleFixture();
+    const send = vi.fn<NativeAgentSender>(async () => {
+      throw new Error('socket hang up');
+    });
+    expect(await f.service.deliver(runId, 'UOWNER', owner, send)).toEqual({
+      outcome: 'uncertain',
+      operationId: 'op-1',
+    });
+    // `status` mentions present it again every five minutes: none is a send.
+    for (let i = 0; i < 2; i += 1) {
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS / 2);
+      expect(await f.service.deliver(runId, 'UOWNER', owner, send)).toEqual({
+        duplicate: true,
+        outcome: 'uncertain',
+      });
+    }
+    expect(send).toHaveBeenCalledOnce();
+    expect(await f.settled()).toBe(true);
+  });
+
+  it('keeps no record of a delivered answer (F-R1-03)', async () => {
+    vi.useFakeTimers();
+    const f = settleFixture();
+    await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS);
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000500' }));
+    expect(await f.service.deliver(runId, 'UOWNER', owner, send)).toMatchObject({
+      outcome: 'delivered',
+    });
+    // Its send left nothing behind: only the process's start counts.
+    expect(await f.settled()).toBe(true);
   });
 });

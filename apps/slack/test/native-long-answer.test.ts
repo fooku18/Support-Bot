@@ -52,6 +52,7 @@ async function setup(
     complete?: () => Promise<unknown>;
     authority?: () => Response;
     thread?: Array<Record<string, unknown>>;
+    members?: () => Promise<unknown>;
   } = {},
 ) {
   fixtures.transfers = 0;
@@ -65,7 +66,8 @@ async function setup(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       conversations: {
-        members: async () => ({ ok: true, members: ['U1'], response_metadata: {} }),
+        members:
+          options.members ?? (async () => ({ ok: true, members: ['U1'], response_metadata: {} })),
         info: async () => ({
           ok: true,
           channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
@@ -122,9 +124,10 @@ async function setup(
     NATIVE_BIND_HOST: '127.0.0.1',
   });
   const identity = { installationId: 'UBOT', teamId: 'T1', channelId: 'C1', rootTs };
-  const deliver = (changes: Record<string, unknown> = {}) =>
+  const deliver = (changes: Record<string, unknown> = {}, signal?: AbortSignal) =>
     realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery`, {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
       body: JSON.stringify({
         operationId: '00000000-0000-4000-8000-000000000203',
@@ -145,8 +148,48 @@ async function setup(
       headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
       body: JSON.stringify({ ...identity, userId: 'U1', messageTs, authorBotId: null }),
     });
-  return { deliver, postMessage, order, calls, split, check };
+  const state = async (operationId: string) =>
+    (await (
+      await realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery-state`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId }),
+      })
+    ).json()) as { inFlight: boolean };
+  return { deliver, postMessage, order, calls, split, check, state };
 }
+
+describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)', () => {
+  it('reports a delivery the agent stopped waiting for as under way until it ended (F-R1-01)', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let lookups = 0;
+    const { deliver, postMessage, state } = await setup({
+      // The first membership lookup (the delivery's authority) holds.
+      members: async () => {
+        if (lookups++ === 0) await held;
+        return { ok: true, members: ['U1'], response_metadata: {} };
+      },
+    });
+    const operationId = '00000000-0000-4000-8000-000000000301';
+    expect(await state(operationId)).toEqual({ inFlight: false });
+    // A short answer; the agent's wait ends (it timed out or stopped) before the post.
+    const agent = new AbortController();
+    const request = deliver(
+      { operationId, text: 'The short answer.', answerFile: undefined, authority: undefined },
+      agent.signal,
+    ).catch(() => undefined);
+    await vi.waitFor(() => expect(lookups).toBe(1));
+    agent.abort();
+    await request;
+    // The delivery still runs here: it may still post the answer.
+    expect(await state(operationId)).toEqual({ inFlight: true });
+    expect(await state('00000000-0000-4000-8000-000000000302')).toEqual({ inFlight: false });
+    release();
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
+    await vi.waitFor(async () => expect(await state(operationId)).toEqual({ inFlight: false }));
+  });
+});
 
 describe('long answer delivery in the Slack adapter', () => {
   it('uploads the full answer to the thread first, then posts the notice and preview', async () => {

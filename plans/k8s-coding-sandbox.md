@@ -692,8 +692,9 @@ poller reads, no fix runs, and runs behave as in B3.
 
 ### PR C follow-up: the watch's open items
 
-Status: In progress (branch `fix/ci-watch-open-items`, draft PR). Scope: the
-two open items accepted under PR C's release gate, nothing else.
+Status: In progress (branch `fix/ci-watch-open-items`, draft PR
+[#136](https://github.com/fooku18/Support-Bot/pull/136)). Scope: the two
+open items accepted under PR C's release gate, nothing else.
 
 - **C-R4-03, the expiry report and retention.** While the poller is on
   (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
@@ -707,19 +708,45 @@ two open items accepted under PR C's release gate, nothing else.
   sandbox doesn't touch the record.
 - **The C-R8-02 side effect, an uncertain answer.** An `uncertain` answer
   is never sent again (no replay; an operator settles it), so it can still
-  appear in Slack only through a send already under way: one of this
-  process, or one an earlier process left with the adapter, bounded by the
-  agent's 180-second `/native-delivery` request. The delivery tracks its
-  sends per run in the process (one active agent process holds the
-  bootstrap lease). An uncertain answer counts as settled once no send of
-  it runs here and `UNCERTAIN_SEND_SETTLE_MS` (10 minutes) passed since
-  this process's last send of it ended, or since the process started. Fix
+  appear in Slack only through a send already under way: one of this agent
+  process, or a delivery the Slack app still runs for an earlier request
+  (the agent's 180-second wait for `/native-delivery` ends, the Slack
+  app's handler doesn't). The agent's delivery tracks its sends per run
+  (one active agent process holds the bootstrap lease): an entry lives
+  while a send runs, and for `UNCERTAIN_SEND_SETTLE_MS` (10 minutes) after
+  a send that left the answer uncertain; a presentation that sends nothing
+  (an answer already uncertain, a `status` mention) leaves it alone. The
+  Slack app counts its `/native-delivery` handlers per operation ID and
+  answers `/native-delivery-state` (one Slack app process; a restart ends
+  its handlers). An uncertain answer counts as settled once no send of it
+  runs in the agent, 10 minutes passed since the agent's last send of it
+  ended (or since the agent started: a request the Slack app reads late is
+  under way there by then), and the Slack app reports no delivery of its
+  operation; without that report, or when it fails, it isn't. Fix
   admission still refuses while the owner's answer is `retained`, or
   `uncertain` and not settled (`answer_presentation_pending`), so a fix run
   never overtakes an answer that may still be presented; after that it
   follows it (`native fix admission past an uncertain answer run_id=…`).
   No schema change: the deliveries table has no timestamp, and the rule
   needs none.
+
+- **Review round 1** (`d265299`, changes requested, three major findings,
+  all fixed):
+  - F-R1-01: a delivery the Slack app still ran after the agent's wait
+    ended could post the answer after a fix run took the thread. The Slack
+    app now reports its deliveries under way, and admission needs its
+    report.
+  - F-R1-02: a presentation of an answer already uncertain (a `status`
+    mention) reset the settling time. Only a send that turned the answer
+    uncertain sets it now.
+  - F-R1-03: the per-run record grew with every answered run. It now
+    lasts only while a send runs or while an uncertain answer settles.
+- **Verification.**
+  - T0–T2 pass at `d265299`.
+  - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
+    GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
+    `telemetry` 8.
+  - T5 `coding-babysit`: pending.
 
 ### Sandbox provider and lifecycle
 

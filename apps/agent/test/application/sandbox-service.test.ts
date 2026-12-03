@@ -41,6 +41,7 @@ function setup(
   extra: Partial<CodingBinding> = {},
   more: {
     send?: NativeAgentSender;
+    sendInFlight?: (operationId: string) => Promise<boolean>;
     /** Answers queries the default handler doesn't know (null: not handled). */
     query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** The task lock's advisory lock answer. */
@@ -105,6 +106,7 @@ function setup(
   const services = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
+    ...(more.sendInFlight ? { sendInFlight: more.sendInFlight } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
     log: { info() {}, warn() {}, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,
@@ -857,8 +859,13 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
   vi.useFakeTimers();
   const watch = withWatch();
   let outcome = 'uncertain';
+  let slackSending = true;
   const s = setup(watch.binding, {
     send: async () => ({ ts: '1794740099.000001' }),
+    sendInFlight: async (operationId) => {
+      expect(operationId).toBe('op-uncertain');
+      return slackSending;
+    },
     query: (sql) =>
       sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
       sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')
@@ -868,7 +875,7 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
       if (/^SELECT \S+ FROM native_agents\.deliveries WHERE run_id=\$1 AND outcome IN/.test(sql))
-        return { rows: [{ outcome }], rowCount: 1 };
+        return { rows: [{ outcome, operation_id: 'op-uncertain' }], rowCount: 1 };
       return null;
     },
     storage: { getStore: async () => undefined },
@@ -883,8 +890,13 @@ it('a fix run follows an answer left uncertain once no send can still post it, n
   // started, so the earlier process's send may still post it.
   expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
   expect(inserted()).toBe(false);
-  // Once no send can still post it (it is never sent again), the fix run follows.
   await vi.advanceTimersByTimeAsync(UNCERTAIN_SEND_SETTLE_MS);
+  // The Slack app still runs the earlier request's delivery: it may still
+  // post the answer (F-R1-01).
+  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
+  expect(inserted()).toBe(false);
+  // Once no send can still post it (it is never sent again), the fix run follows.
+  slackSending = false;
   // A retained answer is still to be presented: it keeps the thread.
   outcome = 'retained';
   expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });

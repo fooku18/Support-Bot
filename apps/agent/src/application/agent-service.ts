@@ -937,13 +937,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // once no send of it can still post it, the fix run may follow it
         // (the C-R8-02 side effect).
         const presenting = (
-          await tx.query<{ outcome: string }>(
-            "SELECT outcome FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
+          await tx.query<{ outcome: string; operation_id: string }>(
+            "SELECT outcome,operation_id FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
             [current.run_id],
           )
         ).rows[0];
         if (presenting) {
-          if (presenting.outcome !== 'uncertain' || !delivery.answerSettled(current.run_id))
+          if (
+            presenting.outcome !== 'uncertain' ||
+            !(await delivery.answerSettled(current.run_id, presenting.operation_id))
+          )
             fail('answer_presentation_pending');
           options.log.info(
             `native fix admission past an uncertain answer run_id=${current.run_id}`,
