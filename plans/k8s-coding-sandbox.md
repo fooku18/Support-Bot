@@ -1491,7 +1491,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   check read the publishing run's result but never presented its answer,
   as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
   check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
-  the same six suites pass with the same counts. After round 9: pending.
+  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
