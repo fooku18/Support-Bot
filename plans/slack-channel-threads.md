@@ -1,6 +1,6 @@
 # Slack channel threads
 
-Status: Human review (merge, then staging rollout and the live check in the test channel)
+Status: Done
 
 ## Summary
 
@@ -134,8 +134,11 @@ automatically, merging or suppressing runs, alert-specific code paths.
 - T4 stub suite on the local test instance built from this branch: 7 of
   8 passed. The failure is the known cancel-control flake, unrelated to this
   change.
-- T5 gateway suite (`--tools none`) on the same instance: passed. The
-  tool's own live check runs on staging after the rollout.
+- T5 gateway suite (`--tools none`) on the same instance: passed.
+- Live, staging, 2026-12-03 12:33 UTC: a mention in the test channel asking
+  for the three most recent threads before it was answered in 39 s
+  (7 model requests, all 200) with the three latest roots, their dates,
+  authors and links, matching the channel.
 - Replay (Opus, high effort, the 2026-12-03 05:55 buy-box alert as of its
   time, 4 runs, about $6 in total): every run listed the channel with a query
   for the alert's subject. All 4 runs found and read the 2026-12-02 18:30
@@ -161,5 +164,5 @@ deployment and not yet started is refused with the usual
 ## Open items
 
 - [x] T5 gateway suite
-- [ ] Live check of the tool in the test channel after the rollout
+- [x] Live check of the tool in the test channel after the rollout
 - [x] Replay of the 2026-12-03 05:55 buy-box alert
