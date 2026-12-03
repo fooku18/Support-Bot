@@ -29,7 +29,13 @@ export function mcpConnectServer(
     client.setTimeout(60_000, () => client.destroy());
     const refuse = (reason: string) => {
       log(reason);
-      client.end(`HTTP/1.1 403 ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      const check =
+        reason === 'Endpoint resolves to a denied network'
+          ? 'MCP-Failed-Check: publicAddress\r\n'
+          : '';
+      client.end(
+        `HTTP/1.1 403 ${reason}\r\n${check}Connection: close\r\nContent-Length: 0\r\n\r\n`,
+      );
     };
     try {
       if (!cidrContains(subnet, client.remoteAddress ?? ''))

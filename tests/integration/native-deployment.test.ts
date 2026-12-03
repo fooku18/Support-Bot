@@ -31,6 +31,8 @@ function fixture() {
     NATIVE_IMAGE_TAG: 'test',
     NATIVE_FRONTEND_SUBNET: '172.30.10.0/24',
     NATIVE_TOOLS_SUBNET: '172.30.11.0/24',
+    NATIVE_MCP_SUBNET: '172.30.13.0/24',
+    NATIVE_MCP_ADMIN_SUBNET: '172.30.14.0/24',
     NATIVE_DB_SUBNET: '172.30.12.0/24',
     SUPPORT_AGENT_SERVICE_TOKEN: 'synthetic-service',
     ADMIN_INTERNAL_TOKEN: 'synthetic-admin',
@@ -409,6 +411,8 @@ describe('native deployment conversion', () => {
     for (const [key, value] of [
       ['NATIVE_TOOLS_SUBNET', '172.30.10.0/24'],
       ['NATIVE_DB_SUBNET', 'not-a-subnet'],
+      ['NATIVE_MCP_ADMIN_SUBNET', '192.0.2.0/24'],
+      ['NATIVE_MCP_SUBNET', '172.16.0.0/8'],
       ['ADMIN_STORE_DIR', '/synthetic/missing-store'],
       ['ADMIN_PUBLIC_URL', 'http://admin.test.invalid'],
       ['ADMIN_HOST_PORT', '70000'],
@@ -493,7 +497,29 @@ describe('native deployment conversion', () => {
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);
-    // Only the egress proxy reaches the internet; the agent and CLI runtime
+    const members = (network: string) =>
+      Object.entries(c.services)
+        .filter(([, service]) => {
+          const nets =
+            (service as { networks?: string[] | Record<string, unknown> }).networks ?? {};
+          return (Array.isArray(nets) ? nets : Object.keys(nets)).includes(network);
+        })
+        .map(([name]) => name)
+        .sort();
+    expect(c.networks.mcp.internal).toBe(true);
+    expect(c.networks['mcp-admin'].internal).toBe(true);
+    expect(members('mcp')).toEqual(['mcp-egress', 'native-cli-runtime']);
+    expect(members('mcp-admin')).toEqual(['admin', 'mcp-egress']);
+    expect(Object.keys(c.services['mcp-egress'].networks).sort()).toEqual([
+      'mcp',
+      'mcp-admin',
+      'outbound',
+    ]);
+    expect(c.services['mcp-egress'].environment.ADMIN_SECRET_TOKEN).toBeUndefined();
+    expect(c.services['native-cli-runtime'].environment.MCP_EGRESS_PROXY_URL).toBe(
+      'http://mcp-egress:3128',
+    );
+    // Built-in tools retain their own egress proxy; the agent and CLI runtime
     // tunnel through its tools-only alias, the adapter through its frontend alias.
     expect(c.services.egress.networks.outbound).toEqual({});
     for (const name of ['native-answer', 'native-cli-runtime', 'adapter', 'native-postgres'])
@@ -621,7 +647,15 @@ describe('native deployment conversion', () => {
     const calls = f.calls().map((c) => c.args);
     expect(calls.filter((a) => a.includes('stop')).map((a) => a.slice(a.indexOf('stop')))).toEqual([
       ['stop', 'adapter'],
-      ['stop', 'native-answer', 'native-cli-runtime', 'native-postgres', 'admin', 'egress'],
+      [
+        'stop',
+        'native-answer',
+        'native-cli-runtime',
+        'native-postgres',
+        'admin',
+        'egress',
+        'mcp-egress',
+      ],
     ]);
     expect(calls.findIndex((a) => a.includes('exec'))).toBeGreaterThan(
       calls.findIndex((a) => a.includes('stop')),
@@ -681,6 +715,7 @@ describe('native deployment conversion', () => {
         'native-postgres',
         'admin',
         'egress',
+        'mcp-egress',
       ],
     ]);
     expect(calls.indexOf(stops[1]!)).toBeGreaterThan(calls.findIndex((a) => a.includes('exec')));
@@ -761,6 +796,7 @@ describe('native deployment conversion', () => {
     const start = steps.find((a) => a.includes('up'))!;
     expect(start.slice(start.indexOf('egress'))).toEqual([
       'egress',
+      'mcp-egress',
       'admin',
       'native-postgres',
       'model-stub',
@@ -805,6 +841,7 @@ describe('native deployment conversion', () => {
         'native-postgres',
         'admin',
         'egress',
+        'mcp-egress',
       ],
     ]);
     // down keeps the recorded mode.
@@ -950,6 +987,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     const start = compose.map((c) => c.args).find((a) => a.includes('up'))!;
     expect(start.slice(start.indexOf('egress'))).toEqual([
       'egress',
+      'mcp-egress',
       'admin',
       'native-postgres',
       'sandbox-egress',
@@ -1144,6 +1182,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
         'native-postgres',
         'admin',
         'egress',
+        'mcp-egress',
       ]);
       expect(last).toContain(path.join(repo, 'deploy/compose.sandbox.yaml'));
       // down keeps the record.

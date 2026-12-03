@@ -234,6 +234,7 @@ separate value for each.
 | `COMPOSE_PROJECT_NAME`                                                              | e.g. `support-agent-test`; lowercase, distinct from any other instance                    |
 | `SUPPORT_AGENT_INSTANCE`                                                            | Instance name, e.g. `test`                                                                |
 | `NATIVE_IMAGE_TAG`                                                                  | `$TAG` from step 4                                                                        |
+| `NATIVE_MCP_SUBNET`, `NATIVE_MCP_ADMIN_SUBNET`                                      | Two more unused private subnets, e.g. `172.30.13.0/24`, `172.30.14.0/24`                  |
 | `NATIVE_FRONTEND_SUBNET`, `NATIVE_TOOLS_SUBNET`, `NATIVE_DB_SUBNET`                 | Three distinct unused private subnets, e.g. `172.30.10.0/24`, `…11.0/24`, `…12.0/24`      |
 | `GITLAB_HOSTS`                                                                      | Test GitLab host (required)                                                               |
 | `ATLASSIAN_SITES`, `DATADOG_SITES`, `CLOUDFLARE_HOSTS`                              | Optional; see the tool guides                                                             |

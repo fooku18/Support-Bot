@@ -1,6 +1,22 @@
-import { Agent, ProxyAgent } from 'undici';
+import { Agent, Pool, ProxyAgent, type Dispatcher } from 'undici';
 import { mcpDestinationPolicy } from '../../egress/src/mcp-destination.js';
 import type { McpFetch } from '../../agent/src/integrations/mcp/mcp-client.js';
+
+// ProxyAgent reduces every refused CONNECT to its HTTP status. Preserve the listener's
+// bounded network check so admin can distinguish a denied address from an initialization failure.
+const readProxyCheck: Dispatcher.DispatcherComposeInterceptor =
+  (dispatch) => (options, handler) => {
+    const upgraded = handler.onRequestUpgrade;
+    handler.onRequestUpgrade = function (controller, status, headers, socket) {
+      if (status === 403 && headers['mcp-failed-check'] === 'publicAddress') {
+        socket.destroy();
+        this.onResponseError?.(controller, new Error('Endpoint resolves to a denied network'));
+        return;
+      }
+      upgraded?.call(this, controller, status, headers, socket);
+    };
+    return dispatch(options, handler);
+  };
 
 /** One dispatcher per endpoint binding. Never inherits the global proxy or its bypass rules. */
 export function mcpTransport(
@@ -18,7 +34,10 @@ export function mcpTransport(
   )
     throw new Error('Invalid public MCP endpoint');
   const dispatcher = proxy
-    ? new ProxyAgent(proxy)
+    ? new ProxyAgent({
+        uri: proxy,
+        clientFactory: (origin, opts) => new Pool(origin, opts).compose(readProxyCheck),
+      })
     : new Agent({
         connect: {
           rejectUnauthorized: true,

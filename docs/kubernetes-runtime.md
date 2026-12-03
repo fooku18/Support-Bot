@@ -114,6 +114,8 @@ The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP re
 
 For remote MCP clients, `MCP_MESH_ROUTED_HOSTS` lists comma-separated hostnames or wildcard suffixes such as `*.example.com`. Matches are case-insensitive, ignore a trailing dot, and are refused before DNS. `MCP_DENY_CIDRS` adds comma-separated IPv4 or IPv6 destination ranges. A bare address means /32 or /128. Whitespace around entries is allowed. Malformed or empty elements in a nonempty list prevent startup. Unset or empty lists add no exclusions. If any DNS answer is denied, the entire connection is refused. In Kubernetes, cli-runtime dials a validated IP and verifies TLS for the endpoint hostname. `MCP_EGRESS_PROXY_URL` selects a dedicated MCP proxy. A runtime configured with `EGRESS_PROXY_URL` requires that dedicated URL to contact MCP servers.
 
+`admin-cli config-check --offline --role mcp-egress` checks the dedicated listener’s `ADMIN_URL`, `ADMIN_INTERNAL_TOKEN`, `SUPPORT_AGENT_MCP_SUBNET` and destination restrictions. The listener polls the admin host list every three seconds. A successful empty list takes effect immediately, and a cached list expires ten seconds after its last successful poll.
+
 `--role` defaults to `agent`. Every other `admin-cli` subcommand still runs the admin CLI. The Compose-only `admin` image contains neither `config-check`, `gitlab-probe` nor `sandbox-check`.
 
 ## Sandbox check
