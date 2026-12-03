@@ -279,8 +279,9 @@ export function nativeCoding(options: {
         ...(sandbox
           ? { closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)) }
           : {}),
-        // Only the poller removes a watch's record, after its end's report (C-R4-03).
-        ...(watch ? { watchUntilRemoved: true } : {}),
+        // Only the poller removes a watch's record, after its end's report
+        // (C-R4-03); retention's 7-day backstop aside.
+        ...(watch ? { watchPolled: true } : {}),
         log: retentionLog,
       }),
     ...(tasks

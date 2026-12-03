@@ -685,11 +685,13 @@ survives a restart. While a watch or pending record younger than 24 hours
 exists, workspace retention keeps the workspace without closing its
 sandbox, the task-completion sweep keeps the sandbox, and the park TTL and
 parked limit don't close it. With the poller on, workspace retention
-keeps the workspace while any watch or pending record exists, however old:
-only the poller removes a record, once it reported the watch's end or gave
-up (48 hours after the last publication). A watch that expired before a
+keeps the workspace while a watch or pending record exists: only the
+poller removes a record, once it reported the watch's end or gave up (48
+hours after the last publication). A watch that expired before a
 retention pass, also during a long stop of the agent, still gets its
-chance to send the `expired` report. The poller also runs while the
+chance to send the `expired` report. A backstop bounds this: a record
+last written more than 7 days ago keeps nothing, whatever its state, so a
+stop or a stuck poller longer than that loses the report. The poller also runs while the
 sandbox lifecycle can't start (it needs no sandbox to report; a fix
 admission then waits as busy), and a pending record whose run ID can't be
 one is removed. A file in `watch/` that isn't a checkout's record (the

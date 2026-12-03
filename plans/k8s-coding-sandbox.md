@@ -699,7 +699,7 @@ moved to its own follow-up.
 
 - **C-R4-03, the expiry report and retention.** While the poller is on
   (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
-  or pending record however old (`watchUntilRemoved`): only the poller
+  or pending record (`watchPolled`): only the poller
   removes a record, once it reported the watch's end or gave up (a report
   that failed before admission is retried until 48 hours after the last
   publication; an unreadable record is removed; a pending one is resolved).
@@ -711,11 +711,15 @@ moved to its own follow-up.
   `sandbox_unavailable`); a pending record whose run ID isn't UUID-shaped
   names no publication and is removed; only a valid checkout's record is
   kept past 24 hours (another name in `watch/` the poller never removes).
-  A record the poller can't remove (a persistent I/O error, logged on
-  every pass) keeps its workspace directory; its sandbox still closes by
-  the park TTL. With
-  the poller off (a rollback), 24 hours as before. The park TTL and the
-  parked limit are unchanged.
+  - **Backstop (Jakob's decision after reduced round 2).** Retention
+    removes a watched workspace once its watch or pending record was last
+    written more than `WATCH_RETENTION_BACKSTOP_MS` (7 days) ago, whatever
+    its state. Accepted gap: no `expired` report after a stop of the agent
+    or a stuck poller longer than 7 days. It bounds workspaces a record
+    the poller can't remove would keep (a persistent I/O error, or a case
+    no review found).
+  - With the poller off (a rollback), 24 hours as before. The park TTL
+    and the parked limit are unchanged.
 - **The C-R8-02 side effect: out of #136.** #136 first also let a fix run
   follow an `uncertain` answer once no post of it could still show (an
   authority check before every answer post, a Slack app report of
@@ -751,8 +755,8 @@ moved to its own follow-up.
     - G-R2-03: a damaged pending record with a non-UUID run ID failed the
       receipt query on every pass. The receipt hook answers none, so the
       record goes.
-  - Round 2 was the last agreed round; a round on these fixes needs the
-    orchestrator's OK.
+  - Then Jakob decided the 7-day backstop above, and one more round
+    (reduced round 3) on that head.
 - **Verification.**
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later
     head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),

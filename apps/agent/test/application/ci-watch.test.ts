@@ -22,6 +22,7 @@ import {
   listPending,
   listWatches,
   WATCH_MAX_AGE_MS,
+  WATCH_RETENTION_BACKSTOP_MS,
   WATCH_NO_PIPELINE_MS,
   writePending,
   writeWatch,
@@ -648,7 +649,7 @@ describe('the pipeline watch after a restart', () => {
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now,
-        watchUntilRemoved: true,
+        watchPolled: true,
       });
     // Retention runs right after the 24-hour expiry, before the poller's pass.
     now += WATCH_MAX_AGE_MS + 60_000;
@@ -669,14 +670,14 @@ describe('the pipeline watch after a restart', () => {
     markWorkspaceUsed(paths, now - 2 * DAY);
     const record = path.join(paths.root, 'watch', `${SLUG}.json`);
     fs.utimesSync(record, new Date(now), new Date(now));
-    const retain = (watchUntilRemoved: boolean) =>
+    const retain = (watchPolled: boolean) =>
       sweepWorkspaces({
         storageDir,
         ttlDays: 1,
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now,
-        watchUntilRemoved,
+        watchPolled,
       });
     // The service was stopped before the 24-hour expiry and resumes three
     // days later; retention runs before the poller's first pass.
@@ -704,7 +705,7 @@ describe('the pipeline watch after a restart', () => {
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now: at,
-        watchUntilRemoved: true,
+        watchPolled: true,
       });
     // A name the poller never reads (nor removes) ages out after 24 hours.
     expect(await retain(now + WATCH_MAX_AGE_MS - 60_000)).toEqual([]);
@@ -712,30 +713,37 @@ describe('the pipeline watch after a restart', () => {
     fs.writeFileSync(valid, '{}');
     fs.utimesSync(valid, new Date(now), new Date(now));
     // A valid sibling still keeps the workspace until the poller removed it.
-    expect(await retain(now + 10 * DAY)).toEqual([]);
+    expect(await retain(now + 6 * DAY)).toEqual([]);
     fs.rmSync(valid);
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
-  it('keeps a watched workspace only 24 hours without the poller (C-R4-03)', async () => {
+  it('keeps a watched workspace 24 hours without the poller, at most 7 days with it (C-R4-03)', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
     const record = path.join(paths.root, 'watch', `${SLUG}.json`);
     fs.utimesSync(record, new Date(now), new Date(now));
-    const retain = (at: number, watchUntilRemoved?: boolean) =>
+    const retain = (at: number, watchPolled?: boolean) =>
       sweepWorkspaces({
         storageDir,
         ttlDays: 1,
         active: () => false,
         log: { info: () => {}, warn: () => {}, error: () => {} },
         now: at,
-        ...(watchUntilRemoved === undefined ? {} : { watchUntilRemoved }),
+        ...(watchPolled === undefined ? {} : { watchPolled }),
       });
     // Before the expiry, the record holds the workspace either way.
     expect(await retain(now + WATCH_MAX_AGE_MS - 60_000)).toEqual([]);
-    // With the poller on, until the poller removed it, however old.
-    expect(await retain(now + 10 * DAY, true)).toEqual([]);
+    // With the poller on, until the poller removed it, but never past the
+    // 7-day backstop (Jakob's decision): kept at 6 days, removed at 8.
+    expect(WATCH_RETENTION_BACKSTOP_MS).toBe(7 * DAY);
+    expect(await retain(now + 6 * DAY, true)).toEqual([]);
+    expect(await retain(now + 8 * DAY, true)).toEqual([WS]);
+    fs.mkdirSync(paths.root, { recursive: true });
+    publish(poller(), A);
+    fs.utimesSync(record, new Date(now), new Date(now));
+    markWorkspaceUsed(paths, now - 10 * DAY);
     // After a rollback to CI_FIX_MAX_ATTEMPTS=0 no poller ends it: 24 hours, as before.
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
