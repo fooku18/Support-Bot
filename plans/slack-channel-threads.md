@@ -1,6 +1,6 @@
 # Slack channel threads
 
-Status: In progress
+Status: Human review (merge, then staging rollout and the live check in the test channel)
 
 ## Summary
 
