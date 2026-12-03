@@ -268,7 +268,7 @@ function publish(
   p: CiWatchPoller,
   commit: string,
   fixRun = false,
-  { pushedAtMs = now, runId = 'run-1', watched = true } = {},
+  { pushedAtMs = now, runId = '00000000-0000-4000-8000-000000000001', watched = true } = {},
 ): string | null {
   p.begin(WS, {
     version: 1,
@@ -718,6 +718,39 @@ describe('the pipeline watch after a restart', () => {
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
+  it("keeps a workspace 24 hours for another file in watch/, such as an interrupted write's (G-R4-03)", async () => {
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 10 * DAY);
+    const dir = path.join(paths.root, 'watch');
+    fs.mkdirSync(dir, { recursive: true });
+    const partial = path.join(dir, `${SLUG}.json.writing`);
+    fs.writeFileSync(partial, '{');
+    fs.utimesSync(partial, new Date(now), new Date(now));
+    for (const watchPolled of [true, false]) {
+      const retain = (at: number) =>
+        sweepWorkspaces({
+          storageDir,
+          ttlDays: 1,
+          active: () => false,
+          log: { info: () => {}, warn: () => {}, error: () => {} },
+          now: at,
+          watchPolled,
+        });
+      expect(await retain(now)).toEqual([]);
+      expect(await retain(now + WATCH_MAX_AGE_MS - 1)).toEqual([]);
+    }
+    expect(
+      await sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now: now + WATCH_MAX_AGE_MS,
+        watchPolled: true,
+      }),
+    ).toEqual([WS]);
+  });
+
   it('keeps a watched workspace 24 hours without the poller, at most 7 days with it (C-R4-03)', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
@@ -755,6 +788,43 @@ describe('the pipeline watch after a restart', () => {
     mr.state = 'merged';
     await poller().pass(hooks);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:merged`]);
+  });
+
+  it('removes a pending record whose run ID is no UUID before reading or logging it, and the older watch still reports (G-R4-01, G-R4-02)', async () => {
+    for (const bad of ['a'.repeat(36), 'run-1\nci watch recovered forged']) {
+      publish(poller(), A);
+      const file = path.join(storageDir, 'workspaces', WS, 'watch', `${SLUG}.pending`);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          version: 1,
+          slug: SLUG,
+          runId: bad,
+          project: 'group/app',
+          thread: THREAD,
+          fixRun: false,
+          pushedAtMs: now,
+        }),
+      );
+      // Neither the receipt nor the publication journal may be read for it.
+      const guarded: CiWatchHooks = {
+        ...hooks,
+        receipt: async () => {
+          throw new Error('EACCES: the publication journal is unreadable');
+        },
+      };
+      now += WATCH_MAX_AGE_MS;
+      lines.length = 0;
+      reports.length = 0;
+      await poller().pass(guarded);
+      expect(fs.existsSync(file)).toBe(false);
+      expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
+      expect(watchNow()).toBeNull();
+      expect(lines.some((line) => line.includes(bad.slice(0, 5)) && line.includes('forged'))).toBe(
+        false,
+      );
+      expect(lines.join('\n')).not.toContain(bad);
+    }
   });
 
   it('removes a damaged watch file without reporting', async () => {
@@ -1010,7 +1080,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     publish(p, A, false, { pushedAtMs: now - 5_000, watched: false });
     expect(watchNow()).toBeNull();
     // The receipt was confirmed for the commit the journal completed.
-    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'running');
     await poller().pass(hooks);
     expect(watchNow()).toMatchObject({
@@ -1031,8 +1101,11 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     jobs.set(100, [lintFailure(1000)]);
     await p.pass(hooks);
     const eventId = fixEventId(SLUG, 100);
-    publish(p, B, true, { runId: `run-${eventId}`, watched: false });
-    receipts.set(`run-${eventId}`, { outcome: 'confirmed', commit: B });
+    // The fix run admitted for that event.
+    expect(admissions.map((a) => a.eventId)).toEqual([eventId]);
+    const fixRunId = '00000000-0000-4000-8000-0000000000f1';
+    publish(p, B, true, { runId: fixRunId, watched: false });
+    receipts.set(fixRunId, { outcome: 'confirmed', commit: B });
     mr.sha = B;
     const after = poller(2);
     await after.pass(hooks);
@@ -1052,7 +1125,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
   ])('starts no watch from a pending record whose receipt is %s', async (_name, receipt) => {
     const p = poller();
     publish(p, A, false, { watched: false });
-    if (receipt) receipts.set('run-1', receipt);
+    if (receipt) receipts.set('00000000-0000-4000-8000-000000000001', receipt);
     await poller().pass(hooks);
     expect(watchNow()).toBeNull();
     expect(listPending(storageDir, WS)).toEqual([]);
@@ -1072,7 +1145,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
   it('a failed publication leaves no pending record', () => {
     const p = poller();
     publish(p, A, false, { watched: false });
-    p.abandon(WS, SLUG, 'run-1');
+    p.abandon(WS, SLUG, '00000000-0000-4000-8000-000000000001');
     expect(listPending(storageDir, WS)).toEqual([]);
     expect(p.watched(WS)).toBe(false);
   });
@@ -1138,7 +1211,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     pipeline(100, A, 'success');
     await p.pass(hooks);
     now += 60_000;
-    publish(p, A, false, { runId: 'run-2' });
+    publish(p, A, false, { runId: '00000000-0000-4000-8000-000000000002' });
     pipelines.length = 0;
     pipeline(101, A, 'success');
     await p.pass(hooks);
@@ -1165,17 +1238,23 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
       pushedAtMs: now,
     });
     // Run 2 publishes the same checkout before the first idle pass.
-    expect(() => restarted.begin(WS, pending('run-2'))).toThrow(/awaits its watch recovery/);
+    expect(() => restarted.begin(WS, pending('00000000-0000-4000-8000-000000000002'))).toThrow(
+      /awaits its watch recovery/,
+    );
     // Its cleanup (a sure failure) leaves run 1's record alone.
-    restarted.abandon(WS, SLUG, 'run-2');
-    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
-    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    restarted.abandon(WS, SLUG, '00000000-0000-4000-8000-000000000002');
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual([
+      '00000000-0000-4000-8000-000000000001',
+    ]);
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'running');
     await restarted.pass(hooks);
     expect(watchNow()).toMatchObject({ sha: A, attempts: 0 });
     // Resolved: run 2 may publish now; its own unresolved record isn't replaced either.
-    restarted.begin(WS, pending('run-2'));
-    expect(() => restarted.begin(WS, pending('run-2'))).toThrow(/awaits its watch recovery/);
+    restarted.begin(WS, pending('00000000-0000-4000-8000-000000000002'));
+    expect(() => restarted.begin(WS, pending('00000000-0000-4000-8000-000000000002'))).toThrow(
+      /awaits its watch recovery/,
+    );
   });
 
   it("refuses the same run's next publication while its confirmed one awaits recovery (C-R5-01)", async () => {
@@ -1189,16 +1268,18 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
       p.begin(WS, {
         version: 1,
         slug: SLUG,
-        runId: 'run-1',
+        runId: '00000000-0000-4000-8000-000000000001',
         project: 'group/app',
         thread: THREAD,
         fixRun: false,
         pushedAtMs: now,
       }),
     ).toThrow(/awaits its watch recovery/);
-    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual([
+      '00000000-0000-4000-8000-000000000001',
+    ]);
     // The idle pass recovers the watch of A.
-    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'running');
     await poller().pass(hooks);
     expect(watchNow()).toMatchObject({ sha: A, attempts: 0 });
@@ -1255,7 +1336,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
   it('keeps watch, pending and journal records through a read error; only bytes that fail validation are damage (C-R4-02)', async () => {
     const p = poller();
     publish(p, A, false, { watched: false });
-    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'running');
     const read = fs.readFileSync.bind(fs);
     const failOnce = (part: string) => {
@@ -1279,7 +1360,9 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
       const spy = failOnce(part);
       await poller().pass(hooks);
       spy.mockRestore();
-      expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-1']);
+      expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual([
+        '00000000-0000-4000-8000-000000000001',
+      ]);
       expect(watchNow()).toBeNull();
     }
     expect(
@@ -1309,8 +1392,8 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     writeWatch(storageDir, WS, { ...watchNow()!, slug: second });
     fs.rmSync(path.join(dir, `${SLUG}.json`));
     // Checkout 1: a confirmed publication left pending, whose watch can't be written.
-    publish(p, A, false, { runId: 'run-2', watched: false });
-    receipts.set('run-2', { outcome: 'confirmed', commit: A });
+    publish(p, A, false, { runId: '00000000-0000-4000-8000-000000000002', watched: false });
+    receipts.set('00000000-0000-4000-8000-000000000002', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'success');
     const open = fs.openSync.bind(fs);
     const spy = vi.spyOn(fs, 'openSync').mockImplementation(((
@@ -1328,7 +1411,9 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     }
     expect(reports.map((r) => r.key)).toEqual([`${second}:${A.slice(0, 12)}:passed`]);
     expect(ended).toBe(1);
-    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual(['run-2']);
+    expect(listPending(storageDir, WS).map((entry) => entry.pending?.runId)).toEqual([
+      '00000000-0000-4000-8000-000000000002',
+    ]);
     expect(
       lines.some((line) =>
         line.includes(`ci watch kept workspace=${WS.slice(0, 16)} slug=${SLUG}`),
@@ -1377,7 +1462,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(watchNow()).toBeNull();
     expect(ended).toBe(1);
     // 48 hours after the last publication a report that keeps failing is dropped.
-    publish(p, B, false, { runId: 'run-3' });
+    publish(p, B, false, { runId: '00000000-0000-4000-8000-000000000003' });
     pipelines.length = 0;
     pipeline(101, B, 'success');
     reportFailures = 100;
@@ -1393,7 +1478,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     const p = poller();
     // Checkout 1: a confirmed publication whose watch a restart left pending.
     publish(p, A, false, { watched: false });
-    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
     pipeline(100, A, 'success');
     // Checkout 2: a pending record that can't be read.
     const dir = path.join(storageDir, 'workspaces', WS, 'watch');
@@ -1415,7 +1500,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
         p.begin(WS, {
           version: 1,
           slug: SLUG,
-          runId: 'run-9',
+          runId: '00000000-0000-4000-8000-000000000009',
           project: 'group/app',
           thread: THREAD,
           fixRun: false,
@@ -1451,19 +1536,23 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
       pushedAtMs: now,
     });
     // A follow-up's publication is refused before its push.
-    expect(() => p.begin(WS, pending('run-2'))).toThrow(/awaits its report/);
+    expect(() => p.begin(WS, pending('00000000-0000-4000-8000-000000000002'))).toThrow(
+      /awaits its report/,
+    );
     expect(listPending(storageDir, WS)).toEqual([]);
     // A pending record that got there anyway (a crash window) is never
     // promoted over the saved end: the end is reported first.
-    writePending(storageDir, WS, pending('run-2'));
+    writePending(storageDir, WS, pending('00000000-0000-4000-8000-000000000002'));
     writeIntent(storageDir, WS, SLUG, {
       ...readIntent(storageDir, WS, SLUG)!,
       commit: B,
-      runId: 'run-2',
+      runId: '00000000-0000-4000-8000-000000000002',
     });
-    expect(() => p.published(WS, SLUG, 'run-2')).toThrow(/awaits its report/);
+    expect(() => p.published(WS, SLUG, '00000000-0000-4000-8000-000000000002')).toThrow(
+      /awaits its report/,
+    );
     expect(watchNow()?.ended).not.toBeNull();
-    receipts.set('run-2', { outcome: 'confirmed', commit: B });
+    receipts.set('00000000-0000-4000-8000-000000000002', { outcome: 'confirmed', commit: B });
     mr.sha = B;
     pipeline(101, B, 'running');
     await p.pass(hooks);
@@ -1494,7 +1583,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     p.begin(WS, {
       version: 1,
       slug: long,
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: THREAD,
       fixRun: false,
@@ -1550,7 +1639,7 @@ describe('the watch record', () => {
       commit: A,
       tree: null,
       operationId: 'op',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       runSeq: 1,
       state: 'mr_outcome_uncertain',
       mrIid: null,
@@ -1562,13 +1651,13 @@ describe('the watch record', () => {
     p.begin(WS, {
       version: 1,
       slug: SLUG,
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: THREAD,
       fixRun: false,
       pushedAtMs: now,
     });
-    expect(p.published(WS, SLUG, 'run-1')).toBeNull();
+    expect(p.published(WS, SLUG, '00000000-0000-4000-8000-000000000001')).toBeNull();
     expect(watchNow()).toBeNull();
     expect(p.watched(WS)).toBe(false);
   });

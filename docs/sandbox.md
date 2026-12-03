@@ -694,10 +694,11 @@ last written more than 7 days ago keeps nothing, whatever its state, so a
 stop or a stuck poller longer than that loses the report (a record
 retention can't read still keeps the workspace). The poller also runs while the
 sandbox lifecycle can't start (it needs no sandbox to report; a fix
-admission then waits as busy), and a pending record whose run ID can't be
-one is removed. A file in `watch/` that isn't a checkout's record (the
-poller neither reads nor removes it) keeps the workspace for 24 hours
-only. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
+admission then waits as busy), and a pending record whose run ID isn't a
+UUID counts as damaged and is removed before anything reads or logs it. A
+file in `watch/` that isn't a checkout's record (the poller neither reads
+nor removes it; an interrupted write's, say) keeps the workspace for 24
+hours only. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
 to 0, when no pass removes the record), one older than 24 hours has
 expired and keeps nothing. A pass changes
 or removes the record only while no run of the workspace is active and the

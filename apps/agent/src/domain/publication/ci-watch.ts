@@ -114,6 +114,8 @@ const SLUG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,223}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})$/;
 const validSlug = (slug: string) => SLUG.test(slug) && !slug.includes('..');
+/** A run's ID, as the agent's requests table holds it. */
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
 export function fixEventId(slug: string, pipelineId: number): string {
@@ -357,7 +359,10 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   if (
     value.version !== 1 ||
     value.slug !== slug ||
-    !nonEmpty(value.runId) ||
+    // A run ID is a UUID: another one can't name a publication, and the
+    // record goes as damaged before anything reads or logs it (G-R4-01).
+    typeof value.runId !== 'string' ||
+    !RUN_ID.test(value.runId) ||
     !nonEmpty(value.project) ||
     thread === null ||
     typeof value.fixRun !== 'boolean' ||
@@ -446,11 +451,13 @@ export function liveWatch(
   }
   let unreadable = false;
   for (const name of names) {
-    if (!name.endsWith('.json') && !name.endsWith('.pending')) continue;
-    // Only a record the poller reads (a valid checkout slug) is kept longer
-    // than 24 hours: the poller never removes another name (G-R2-02).
-    const slug = name.slice(0, name.lastIndexOf('.'));
-    const polled = validSlug(slug) && maxAgeMs > WATCH_MAX_AGE_MS;
+    // Only a record the poller reads (a valid checkout's `.json` or
+    // `.pending`) is kept longer than 24 hours: the poller never removes
+    // another name (G-R2-02). Any other file (an interrupted write's, say)
+    // keeps the workspace for 24 hours (G-R4-03).
+    const record = name.endsWith('.json') || name.endsWith('.pending');
+    const polled =
+      record && validSlug(name.slice(0, name.lastIndexOf('.'))) && maxAgeMs > WATCH_MAX_AGE_MS;
     try {
       const age = nowMs - fs.statSync(path.join(dir, name)).mtimeMs;
       // The backstop takes a record only once it is more than its bound old

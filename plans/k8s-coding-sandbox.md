@@ -708,9 +708,12 @@ moved to its own follow-up.
   (the poller's 48-hour retry policy for a failing report is unchanged).
   For that, the poller runs on every pass, also while the sandbox
   lifecycle can't start (a fix admission then answers busy,
-  `sandbox_unavailable`); a pending record whose run ID isn't UUID-shaped
-  names no publication and is removed; only a valid checkout's record is
-  kept past 24 hours (another name in `watch/` the poller never removes).
+  `sandbox_unavailable`); a pending record whose run ID isn't a UUID is
+  damaged (parsing rejects it) and removed before the receipt, the
+  publication journal or a log line sees it; only a valid checkout's
+  record is kept past 24 hours, and any other file in `watch/` (the poller
+  never removes it; an interrupted write's, say) keeps the workspace for
+  24 hours.
   - **Backstop (Jakob's decision after reduced round 2).** Retention
     removes a watched workspace once its watch or pending record was last
     written more than `WATCH_RETENTION_BACKSTOP_MS` (7 days) ago, whatever
@@ -770,7 +773,19 @@ moved to its own follow-up.
       is more than 7 days old.
     - G-R3-03 (minor, fixed): the backstop's wording above, for records
       retention can't read.
-  - Round 3 was the last agreed round; a round on these fixes needs the
+  - Round 4 (`88098ad`, the one more round the orchestrator approved;
+    changes requested; G-R3-02, G-R3-03 and the inclusive 7-day bound
+    confirmed), three narrow majors, all fixed:
+    - G-R4-01: after the receipt guard, `recover()` still read the
+      publication journal for a malformed run ID; an unreadable journal
+      kept the record and blocked the checkout's older watch. Parsing now
+      rejects a non-UUID run ID, so the damaged-record branch removes it
+      first. The test fixtures use UUID run IDs.
+    - G-R4-02: the same path logged the malformed run ID verbatim (a
+      newline could forge a log line). It never reaches a log now.
+    - G-R4-03: a file in `watch/` with another suffix (`app.json.writing`)
+      counted for nothing. Every file there keeps the workspace 24 hours.
+  - Round 4 was the last approved round; a round on these fixes needs the
     orchestrator's OK.
 - **Verification.**
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later

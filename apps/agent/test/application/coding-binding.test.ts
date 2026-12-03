@@ -344,7 +344,7 @@ describe('the task-completion sweep of the binding', () => {
       commit: 'a'.repeat(40),
       tree: null,
       operationId: 'op',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       runSeq: 1,
       state: 'completed',
       mrIid: 3,
@@ -429,7 +429,7 @@ describe('the task-completion sweep of the binding', () => {
     watch.poller.begin(WORKSPACE, {
       version: 1,
       slug: 'group__app',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: {
         installationId: 'TTEAM',
@@ -443,7 +443,9 @@ describe('the task-completion sweep of the binding', () => {
       fixRun: false,
       pushedAtMs: Date.now(),
     });
-    expect(watch.poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(
+      watch.poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001'),
+    ).toContain('watches');
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
     expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
     // Judged in the configuration an authority check read, not in a read of
@@ -474,7 +476,7 @@ describe('the task-completion sweep of the binding', () => {
     poller.begin(WORKSPACE, {
       version: 1,
       slug: 'group__app',
-      runId: 'run-1',
+      runId: '00000000-0000-4000-8000-000000000001',
       project: 'group/app',
       thread: {
         installationId: 'TTEAM',
@@ -488,7 +490,9 @@ describe('the task-completion sweep of the binding', () => {
       fixRun: false,
       pushedAtMs: Date.now(),
     });
-    expect(poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(
+      poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001'),
+    ).toContain('watches');
     const answer = (output: unknown) => ({
       status: 'completed',
       httpStatus: 200,
