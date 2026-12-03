@@ -8,9 +8,15 @@ const readProxyCheck: Dispatcher.DispatcherComposeInterceptor =
   (dispatch) => (options, handler) => {
     const upgraded = handler.onRequestUpgrade;
     handler.onRequestUpgrade = function (controller, status, headers, socket) {
-      if (status === 403 && headers['mcp-failed-check'] === 'publicAddress') {
+      const check = headers['mcp-failed-check'];
+      if (status === 403 && (check === 'publicAddress' || check === 'dns')) {
         socket.destroy();
-        this.onResponseError?.(controller, new Error('Endpoint resolves to a denied network'));
+        this.onResponseError?.(
+          controller,
+          check === 'dns'
+            ? Object.assign(new Error('DNS lookup failed'), { code: 'ENOTFOUND' })
+            : new Error('Endpoint resolves to a denied network'),
+        );
         return;
       }
       upgraded?.call(this, controller, status, headers, socket);
@@ -36,18 +42,21 @@ export function mcpTransport(
   const dispatcher = proxy
     ? new ProxyAgent({
         uri: proxy,
+        requestTls: { rejectUnauthorized: true, servername: host },
         clientFactory: (origin, opts) => new Pool(origin, opts).compose(readProxyCheck),
       })
     : new Agent({
         connect: {
+          autoSelectFamily: true,
+          autoSelectFamilyAttemptTimeout: 250,
           rejectUnauthorized: true,
           servername: host,
           lookup(requested, options, done) {
             if (requested !== host) return done(new Error('Unbound MCP hostname'), []);
             void policy.resolve(host).then(
-              (address) => {
-                if (options.all) done(null, [address]);
-                else done(null, address.address, address.family);
+              (addresses) => {
+                if (options.all) done(null, addresses);
+                else done(new Error('MCP connection requires all validated addresses'), []);
               },
               (error) => done(error, []),
             );

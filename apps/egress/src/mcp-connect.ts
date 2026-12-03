@@ -32,7 +32,9 @@ export function mcpConnectServer(
       const check =
         reason === 'Endpoint resolves to a denied network'
           ? 'MCP-Failed-Check: publicAddress\r\n'
-          : '';
+          : reason === 'DNS lookup failed'
+            ? 'MCP-Failed-Check: dns\r\n'
+            : '';
       client.end(
         `HTTP/1.1 403 ${reason}\r\n${check}Connection: close\r\nContent-Length: 0\r\n\r\n`,
       );
@@ -44,10 +46,25 @@ export function mcpConnectServer(
       if (!target || target.port !== 443) return refuse('HTTPS port 443 required');
       const host = policy.checkHost(target.host);
       hosts.require(host);
-      const address = await policy.resolve(host);
-      hosts.require(host);
-      if (client.destroyed) return;
-      upstream = await dial(address.address, 443, 5000);
+      const addresses = await policy.resolve(host);
+      const deadline = Date.now() + 5000;
+      for (const [i, address] of addresses.entries()) {
+        hosts.require(host);
+        if (client.destroyed) return;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        try {
+          upstream = await dial(
+            address.address,
+            443,
+            Math.ceil(remaining / (addresses.length - i)),
+          );
+          break;
+        } catch {
+          /* No tunnel or request bytes have been sent. */
+        }
+      }
+      if (!upstream) return refuse('Destination connection failed');
       if (client.destroyed) {
         upstream.destroy();
         return;
@@ -62,9 +79,16 @@ export function mcpConnectServer(
       client.pipe(upstream);
     } catch (error) {
       upstream?.destroy();
-      const reason = error instanceof Error ? error.message : '';
+      const reason = ['ENOTFOUND', 'EAI_AGAIN', 'ENODATA'].includes(
+        (error as NodeJS.ErrnoException)?.code ?? '',
+      )
+        ? 'DNS lookup failed'
+        : error instanceof Error
+          ? error.message
+          : '';
       refuse(
         [
+          'DNS lookup failed',
           'Admin host list unavailable',
           'Endpoint host is not listed',
           'Invalid MCP hostname',

@@ -1320,7 +1320,7 @@ export async function handleSlack(
   }
 }
 
-export async function startCliRuntimeServer(): Promise<void> {
+export async function startCliRuntimeServer() {
   // The rules `admin-cli config-check --role cli-runtime` runs too.
   const config = cliRuntimeConfiguration();
   const { admitted, port, proxyUrl, codingPublish } = config;
@@ -1440,14 +1440,26 @@ export async function startCliRuntimeServer(): Promise<void> {
       `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts; gitlab writes ${codingPublish ? 'on' : 'off'})`,
     );
   });
-  const shutdown = (): void => {
+  const stopServices = (): void => {
     stopMcp();
     sync.stop();
+    clearInterval(probeTimer);
+    clearInterval(retryTimer);
+  };
+  const shutdown = (): void => {
+    server.off('close', stopServices);
+    stopServices();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
+  server.once('close', stopServices);
+  server.once('close', () => {
+    process.off('SIGTERM', shutdown);
+    process.off('SIGINT', shutdown);
+  });
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+  return server;
 }
 
 // Standalone entrypoint: `node dist/coding/cli-runtime-service.js --serve`.

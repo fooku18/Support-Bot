@@ -13,7 +13,7 @@ import { mcpTransport } from '../../../tool-runtime/src/mcp-transport.js';
 import { mcpDestinationPolicy } from '../../../egress/src/mcp-destination.js';
 import { guardedMcpFetch } from '../../src/integrations/mcp/mcp-client.js';
 
-it.each(['direct', 'proxy'])(
+it.each(['direct', 'proxy', 'untrusted-proxy'])(
   '%s transport verifies the original TLS identity, refuses redirects and rechecks DNS on reconnect',
   async (mode) => {
     const dir = mkdtempSync(join(tmpdir(), 'mcp-tls-'));
@@ -53,10 +53,12 @@ it.each(['direct', 'proxy'])(
     if (!addr || typeof addr === 'string') throw Error('missing fixture port');
     const connect = tls.connect.bind(tls);
     // Test routing substitutes only the port and CA. The production dispatcher still performs DNS and hostname verification.
-    const spy = vi
-      .spyOn(tls, 'connect')
-      .mockImplementation(((opts: tls.ConnectionOptions) =>
-        connect({ ...opts, port: addr.port, ca })) as typeof tls.connect);
+    const spy = vi.spyOn(tls, 'connect').mockImplementation(((opts: tls.ConnectionOptions) =>
+      connect({
+        ...opts,
+        port: addr.port,
+        ca: mode === 'untrusted-proxy' ? undefined : ca,
+      })) as typeof tls.connect);
     const policy = mcpDestinationPolicy({ MCP_MESH_ROUTED_HOSTS: '*.mesh.example' });
     let ip = '1.1.1.1';
     const endpoint = new URL('https://fixture.example/mcp');
@@ -64,9 +66,12 @@ it.each(['direct', 'proxy'])(
       ...policy,
       async resolve(host: string) {
         const checked = await policy.resolve(host, async () => [{ address: ip, family: 4 }]);
-        expect(checked.address).toBe('1.1.1.1');
+        expect(checked[0]?.address).toBe('1.1.1.1');
         // Map the admitted synthetic peer onto the local TLS fixture.
-        return { address: '127.0.0.1', family: 4 };
+        return [
+          { address: '127.0.0.2', family: 4 },
+          { address: '127.0.0.1', family: 4 },
+        ];
       },
     };
     const proxy = mcpConnectServer(
@@ -79,7 +84,7 @@ it.each(['direct', 'proxy'])(
       (address, _port, timeout) => defaultDialer(address, addr.port, timeout),
     );
     let proxyUrl;
-    if (mode === 'proxy') {
+    if (mode !== 'direct') {
       proxy.server.on('connect', (req) => expect(req.headers.authorization).toBeUndefined());
       proxy.server.listen(0, '127.0.0.1');
       await once(proxy.server, 'listening');
@@ -89,6 +94,14 @@ it.each(['direct', 'proxy'])(
     }
     const transport = mcpTransport(endpoint, fixturePolicy, proxyUrl);
     try {
+      if (mode === 'untrusted-proxy') {
+        vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+        await expect(transport.fetchImpl(endpoint, { method: 'POST' })).rejects.toMatchObject({
+          cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' },
+        });
+        expect(requests).toBe(0);
+        return;
+      }
       const send = guardedMcpFetch(endpoint.href, 'synthetic-fixture-token', {
         label: 'fixture',
         fetchImpl: transport.fetchImpl,
@@ -103,6 +116,7 @@ it.each(['direct', 'proxy'])(
       });
       expect(requests).toBe(1);
     } finally {
+      vi.unstubAllEnvs();
       spy.mockRestore();
       await transport.close();
       if (proxy.server.listening) await new Promise<void>((ok) => proxy.server.close(() => ok()));

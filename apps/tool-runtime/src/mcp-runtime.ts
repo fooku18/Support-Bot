@@ -59,6 +59,7 @@ export function partitionDiscovery(
   const denied = new Set(config.denied);
   const inventory: McpInventoryTool[] = (eligible.blockedTools ?? []).map((t) => ({
     ...t,
+    name: '!' + t.name.slice(0, 127),
     classification: 'blocked',
     inputSchemaBytes: 0,
     schemaHash: null,
