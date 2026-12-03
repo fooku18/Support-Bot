@@ -1,0 +1,105 @@
+{
+  "initialize": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream",
+      "mcp-session-id": "fixture-session"
+    },
+    "result": {
+      "protocolVersion": "2025-06-18",
+      "capabilities": {
+        "tools": {}
+      },
+      "serverInfo": {
+        "name": "Org_Chart_MCP_Bot",
+        "version": "0.1.0"
+      },
+      "instructions": "Read-only view of the Example Corp org chart, synced daily from the HR system (active employees only; occasionally outdated). Structure: CEO > leaders (COO, CTO, Heads of) > departments > team units; Engineering has divisions and areas between department and team. Use lookup_person to find someone's team, area, department, Slack channels and management chain. Use get_org_chart for an overview (empty root, max_depth 3) or a subtree (root = exact unit name or leader email). Use list_unit_members to see who is in a unit. Leads are derived from supervisor relations: a strong hint, not an official role. When showing a tree to a user, put it in a code block unchanged."
+    }
+  },
+  "notifications/initialized": {
+    "status": 202,
+    "headers": {
+      "content-type": "text/plain; charset=UTF-8"
+    }
+  },
+  "tools/list": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream",
+      "mcp-session-id": "fixture-session"
+    },
+    "result": {
+      "tools": [
+        {
+          "name": "list_unit_members",
+          "description": "List the people of a department, area or team. unit = exact unit name as shown in get_org_chart, e.g. \"Team Alpha\" or \"Team Beta\". Matches every person whose org_path contains that unit, i.e. including sub-teams. Returns the same fields as lookup_person. Max 300 people.",
+          "inputSchema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "description": "Exact unit name, e.g. Team Alpha"
+              }
+            },
+            "required": ["unit"],
+            "additionalProperties": true
+          }
+        },
+        {
+          "name": "lookup_person",
+          "description": "Find people in the Example Corp org (HR system, active employees). query = part of the email, e.g. \"firstname.lastname\" or a last name (\"first last\" also works). Returns per person: position, team, area, department, org_path (department > ... > team), Slack channels of team/area/department, supervisor_email and management_chain up to the CEO. Max 25 matches.",
+          "inputSchema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Part of the email, e.g. firstname.lastname or a last name"
+              }
+            },
+            "required": ["query"],
+            "additionalProperties": true
+          }
+        },
+        {
+          "name": "get_org_chart",
+          "description": "Get the org chart as a ready-to-show ASCII tree: CEO > leaders (COO, CTO, Heads of; from supervisor relations) > departments > team units, with job titles, unit leads, Slack channels and headcounts. Engineering has divisions and areas between department and team. root = a department, area or team name, or a leader email (empty = whole org, about 21 KB). max_depth = number of levels to show, counting root as 1 (0 = all; 3 gives a good whole-org overview: CEO, leaders, departments).",
+          "inputSchema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "root": {
+                "type": "string",
+                "description": "Exact unit name or leader email to start from; empty string for the whole org",
+                "default": ""
+              },
+              "max_depth": {
+                "type": "number",
+                "description": "Number of levels to show, root = 1; 0 = all",
+                "default": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      ]
+    }
+  },
+  "tools/call": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream",
+      "mcp-session-id": "fixture-session"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "[{\"tree\":\"Example Person <person@example.invalid>\\nExample Person <person@example.invalid>\",\"legend\":\"Example Person\",\"field_2\":\"Example Person\"}]"
+        }
+      ]
+    }
+  }
+}

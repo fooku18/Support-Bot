@@ -1,0 +1,95 @@
+import { compareProbeTools } from './mcp-probe-diff.ts';
+import { parseArgs } from 'node:util';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  McpSession,
+  MCP_PROFILE,
+  classifyMcpError,
+} from '../apps/agent/src/integrations/mcp/mcp-client.ts';
+
+const { values } = parseArgs({
+  options: { 'instance-dir': { type: 'string' }, server: { type: 'string' } },
+});
+if (!values['instance-dir'] || values.server !== 'n8n-org-chart')
+  throw new Error('Expected --instance-dir D --server n8n-org-chart');
+const endpoint = 'https://n8n.example.internal/mcp/org-chart';
+const fixture = JSON.parse(
+  await readFile('tests/fixtures/mcp/n8n-org-chart/contract.json', 'utf8'),
+);
+const expected = fixture['tools/list'].result.tools;
+const token = (
+  await readFile(join(values['instance-dir'], 'secrets/n8n-org-chart-token'), 'utf8')
+).trim();
+const checks = {
+  initialize: 'pending',
+  auth: 'pending',
+  'tools/list': 'pending',
+  'tools/call': 'pending',
+  cleanup: 'pending',
+};
+const session = new McpSession({
+  requestUrl: new URL(endpoint),
+  endpoint,
+  token,
+  profile: MCP_PROFILE,
+  discoveryPages: 1,
+  retryDiscovery: false,
+  fetchImpl: async (url, init) => {
+    const reply = await fetch(url, {
+      ...init,
+      signal: init.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
+      headers: new Headers([
+        ...new Headers(init.headers),
+        ['user-agent', 'support-agent-cli-runtime/1.0'],
+      ]),
+    });
+    if (init.method === 'POST') {
+      const method = JSON.parse(init.body).method;
+      if (method === 'initialize')
+        checks.auth = reply.ok
+          ? 'passed'
+          : reply.status === 401 || reply.status === 403
+            ? 'rejected'
+            : 'unknown';
+    }
+    return reply;
+  },
+});
+try {
+  const live = await session.listTools(10000, ['get_org_chart']);
+  checks.initialize = 'passed';
+  checks['tools/list'] = 'passed';
+  const { added, changed, removed } = compareProbeTools(expected, live);
+  if (added || changed.length || removed.length) {
+    console.log('fixture stale', JSON.stringify({ added, changed, removed }));
+    process.exitCode = 1;
+  } else {
+    console.log('tools/list matches fixture');
+    const result = await session.callTool(
+      'get_org_chart',
+      { max_depth: 1 },
+      { timeoutMs: 10000, maxOutputBytes: 48000 },
+    );
+    checks['tools/call'] =
+      result.status === 'completed' && result.output.length > 0
+        ? 'passed'
+        : (result.errorCategory ?? 'failed');
+    if (checks['tools/call'] !== 'passed') process.exitCode = 1;
+  }
+} catch (err) {
+  checks.initialize = session.info.protocolVersion ? 'passed' : classifyMcpError(err);
+  if (session.info.protocolVersion) checks['tools/list'] = classifyMcpError(err);
+  process.exitCode = 1;
+} finally {
+  try {
+    await session.close();
+    checks.cleanup = 'passed';
+  } catch (err) {
+    checks.cleanup = classifyMcpError(err);
+    process.exitCode = 1;
+  }
+  console.log(JSON.stringify(checks));
+}
