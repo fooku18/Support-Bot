@@ -590,7 +590,16 @@ poller reads, no fix runs, and runs behave as in B3.
   publication waits for it (C-R7-02). Lookups read only their checkout's
   records (C-R7-01). A fix run suspended on a question waits also
   before its notice is posted (C-R8-01), and no fix run is admitted while
-  the current owner's answer awaits presentation (C-R8-02). A read error of a watch, pending record or
+  the current owner's answer awaits presentation (C-R8-02). An answer stuck
+  half-sent (`uncertain` after a crash mid-send) therefore keeps fix runs
+  out of that thread until the watch expires after 24 hours with its
+  `expired` report (accepted by Jakob, Open items). Fix admission also
+  refuses while the owner holds a suspended question, posted or not
+  (C-R9-03); a question withdrawn with the failure notice no longer holds
+  the watch (C-R9-02). A fix run needs the channel's current GitLab
+  assignment to be the watch's, at admission under the task lock, before
+  it runs and with every authority check of the run, so job logs never
+  reach a run under settings that lost them (C-R9-01). A read error of a watch, pending record or
   the journal keeps them for the next pass; only content that fails
   validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
@@ -1481,7 +1490,8 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same. After round 7, at `2f19e4e` (images `c-2f19e4e`): the same. At `60717f3` the T3 `sandbox` babysit fix-run check timed out: the
   check read the publishing run's result but never presented its answer,
   as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
-  check now presents the answer first.
+  check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
+  the same six suites pass with the same counts. After round 9: pending.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1554,7 +1564,16 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   presentation counts as waiting (C-R8-01), fix admission waits for the
   owner's answer to be presented (C-R8-02), a watch directory that can't
   be listed is logged (C-R8-03, the reviewer agreed to defer it; fixed
-  instead). Per the orchestrator, no round 9: early stop with the fixes.
+  instead). Jakob then set a release gate and one last round. Round 9
+  (`8d1353f`): changes, three major findings, all classed must-fix with
+  the reviewer, fixed in the next commit with tests that fail on
+  `8d1353f`: the watch's GitLab assignment required at fix admission and
+  through the fix run (C-R9-01, authority), a question withdrawn with the
+  failure notice ends a fix run's wait (C-R9-02, normal flow), and fix
+  admission refuses while the owner's question awaits its notice (C-R9-03,
+  takes a person's thread). No deferred-class findings; C-R4-03 stays
+  deferred (Open items). Per the release gate: early stop with the fixes,
+  no round 10.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1576,6 +1595,26 @@ operator to merge. No switch changes automatically.
 Pre-merge staging checks of branch images (temporary objects, the running
 bot untouched) are required for B1 and B2. A, B3 and C are accepted
 through T5 and after merge, by switching them on in a test channel.
+
+## Open items (accepted by Jakob, release gate)
+
+PR C's review release gate: a major finding that needs a rare I/O failure,
+a crash or restart, or a narrow race, and whose only effect is a delayed,
+missed or duplicate watch, report or fix run (no security or data impact),
+is deferred to a follow-up PR. Round 9 left none of this class.
+
+- [ ] **C-R4-03 (minor, deferred with the reviewer's agreement).**
+      Trigger: a one-day workspace TTL, and retention running right after
+      a watch's 24-hour expiry and before the poller's next pass. Effect:
+      retention removes the workspace and the expiry report is not sent.
+      Fix: while the poller is on, retention keeps the record until the
+      poller processed its end, keeping the age-based expiry only for a
+      rollback.
+- [ ] **C-R8-02 side effect (accepted by Jakob).** Trigger: a crash while
+      an answer is being sent leaves its delivery `uncertain` (or it stays
+      `retained`). Effect: fix admission refuses as busy
+      (`answer_presentation_pending`), so no fix run starts in that thread;
+      the watch expires after 24 hours and reports `expired`.
 
 ## Open items
 
@@ -1610,12 +1649,6 @@ through T5 and after merge, by switching them on in a test channel.
 - [ ] **Later (C):** the watch's report reaches Slack with the delivery
       metadata of an answer (`answer: true`), like every `/native-delivery`
       notice. A notice flag would let tools tell the two apart.
-- [ ] **Later (C, C-R4-03, deferred with the reviewer's agreement):** with
-      a one-day workspace TTL, retention that runs right after a watch's
-      24-hour expiry and before the poller's next pass can remove the
-      workspace, and the expiry report is not sent. While the poller is on,
-      retention could keep the record until the poller processed its end,
-      keeping the age-based expiry only for a rollback.
 - [ ] **`apps/sandbox` (seen by the round-2 reviewer, not in this PR's
       diff):** the T1 shutdown test (`apps/sandbox/test/server.test.ts`)
       once found the child process still present right after the shutdown

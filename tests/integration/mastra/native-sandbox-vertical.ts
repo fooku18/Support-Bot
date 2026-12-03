@@ -1398,6 +1398,9 @@ async function client() {
         poller: watchPoller,
         maxAttempts: 2,
         recheck: (id) => rechecked.push(id),
+        // The thread's channel keeps its GitLab assignment in these checks;
+        // its loss is covered by the service's tests (C-R9-01).
+        assigned: async () => true,
       },
     },
     {

@@ -307,8 +307,11 @@ it('requires an absolute store', () => {
 describe('the task-completion sweep of the binding', () => {
   const WORKSPACE = 'c'.repeat(64);
   let storageDir: string;
+  // Whether the channel still has its GitLab assignment in the settings.
+  let channelAssigned = true;
   beforeEach(() => {
     storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-binding-'));
+    channelAssigned = true;
   });
   afterEach(() => fs.rmSync(storageDir, { recursive: true, force: true }));
 
@@ -354,7 +357,7 @@ describe('the task-completion sweep of the binding', () => {
     });
     const coding = nativeCoding({
       codingToken: CODING_TOKEN,
-      configuration: async () => config(true),
+      configuration: async () => config(channelAssigned),
       storageDir,
       workspaceTtlDays: 7,
       adminUrl: base,
@@ -396,6 +399,37 @@ describe('the task-completion sweep of the binding', () => {
     await coding.completeTasks!(provider, () => false);
     expect(runtimeCalls).toEqual([]);
     expect(provider.states.get(WORKSPACE)).toBe('suspended');
+  });
+
+  it("holds a fix run to the watch's GitLab assignment in the channel's current settings (C-R9-01)", async () => {
+    const { coding } = fixture({ publish: true, ciFix: 1 });
+    const watch = coding.watch!;
+    // No watch for the checkout: no fix run.
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    watch.poller.begin(WORKSPACE, {
+      version: 1,
+      slug: 'group__app',
+      runId: 'run-1',
+      project: 'group/app',
+      thread: {
+        installationId: 'TTEAM',
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        rootTs: '1.1',
+        messageTs: '1.1',
+        userId: 'U1',
+        authorBotId: null,
+      },
+      fixRun: false,
+      pushedAtMs: Date.now(),
+    });
+    expect(watch.poller.published(WORKSPACE, 'group__app', 'run-1')).toContain('watches');
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
+    expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
+    // The channel lost its GitLab assignment: the watch's authority is gone.
+    channelAssigned = false;
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    expect(runtimeCalls).toEqual([]);
   });
 
   it("gives a fix run the end of a job log longer than the runtime's retained part (C-R2-01)", async () => {

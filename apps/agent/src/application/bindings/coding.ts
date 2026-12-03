@@ -24,6 +24,7 @@ import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
 import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
 import { CiWatchPoller } from './ci-watch.js';
+import { readWatch } from '../../domain/publication/ci-watch.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
 export interface CodingContext {
@@ -74,6 +75,13 @@ export interface CodingBinding {
     poller: CiWatchPoller;
     maxAttempts: number;
     recheck(workspaceId: string): void;
+    /**
+     * Whether the channel still holds the GitLab assignment the checkout's
+     * watch read its job logs through: a fix run's prompt carries them, so
+     * its admission and every authority check of its run require it
+     * (C-R9-01).
+     */
+    assigned(workspaceId: string, slug: string): Promise<boolean>;
   };
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
@@ -237,6 +245,17 @@ export function nativeCoding(options: {
           }),
           maxAttempts: ciFix,
           recheck: (workspaceId: string) => tasks.recheck(workspaceId),
+          assigned: async (workspaceId: string, slug: string) => {
+            const watched = readWatch(options.storageDir, workspaceId, slug);
+            if (!watched) return false;
+            const { teamId, channelId, instanceId } = watched.assignment;
+            const pinned = channelGitlab(await options.configuration(), teamId, channelId);
+            return (
+              pinned !== null &&
+              pinned.instanceId === instanceId &&
+              pinned.host.trim().toLowerCase() === watched.host
+            );
+          },
         }
       : undefined;
   return {

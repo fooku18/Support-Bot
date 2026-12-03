@@ -737,13 +737,20 @@ checkout, at the new tree) and publishes to the same merge request, which
 starts the next round. `publish` in a fix run takes only the watched
 checkout. A run is a fix run by its event ID, so it stays one after it
 waited on a question or the agent restarted. A busy thread (an active run,
-a question waiting, an answer not yet presented, a full agent) is tried again on the next pass, after
-the pipelines are judged again (a pipeline that passed meanwhile ends the
+a question waiting, also one whose notice isn't posted yet, an answer not
+yet presented, a full agent) is tried again on the next pass, after the
+pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
 watch. Under the thread's task lock, the admission checks that the watch
-is still the one the pass read. While the fix run waits on a question
-(also before its notice is posted), the watch waits too; a fix
-run that ended without publishing ends it. Its answer goes to the thread
+is still the one the pass read and that the channel still has the GitLab
+assignment the watch read the logs through. The run checks that
+assignment again before anything runs and with every authority check,
+also the one before the model's first request; without it the run stops
+(`ci_fix_assignment_revoked`), so job logs never reach a run of a channel
+that lost them. While the fix run waits on a question (also before its
+notice is posted), the watch waits too; a question that was cancelled or
+withdrawn with the failure notice (changed settings) no longer counts. A
+fix run that ended without publishing ends the watch. Its answer goes to the thread
 as any run's; a Slack follow-up meanwhile is busy, as with any active
 run.
 

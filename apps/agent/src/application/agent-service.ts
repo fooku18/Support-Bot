@@ -227,6 +227,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // a segment is admitted require a fresh request (the failure notice, or a
     // refused `continue`); never start a segment under stale settings.
     if (trusted.hash !== r.execution_policy_hash) fail('execution_policy_changed_start_fresh');
+    // Phase C: a fix run's prompt carries job logs read through its watch's
+    // GitLab assignment. Checked before anything runs and with every
+    // authority check of the run, also the one before the model's first
+    // request (C-R9-01).
+    const fixSlug = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
+    const fixAssigned = async () => {
+      if (fixSlug !== null && !(await ciWatch!.assigned(digest(r.task_key), fixSlug)))
+        fail('ci_fix_assignment_revoked');
+    };
+    await fixAssigned();
     // Once admitted, the segment finishes under its accepted settings: later
     // changes apply to new requests. Authorization, cancellation, input
     // receipts and each tool's pinned instance still apply immediately.
@@ -243,6 +253,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const guard = async (capability?: string) => {
       if (signal.signal.aborted) fail('cancelled_no_replay');
       await stopped(r);
+      await fixAssigned();
       const fresh = await authorize(
         r,
         capability && capability !== 'gitlab' ? 'tool.use' : 'task.start',
@@ -740,14 +751,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
   }
   /**
-   * Phase C: a suspended question that wasn't cancelled, posted or not (its
-   * notice may still await presentation).
+   * Phase C: a suspended question that can still be answered, posted or not
+   * (its notice may still await presentation). A cancel, or the failure
+   * notice that withdraws it after a settings change, ends it (C-R9-02).
    */
   async function openQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
     if (!suspended) return undefined;
     const { rows } = await options.pool.query(
-      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action IN ('cancel','notice:failure')",
       [runId],
     );
     return rows.length ? undefined : suspended;
@@ -772,7 +784,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * whether its watch is still the one it was decided for (checked under
      * the task lock).
      */
-    fix: false | (() => boolean) = false,
+    fix: false | { current: () => boolean; assigned: () => Promise<boolean> } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -853,9 +865,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           )
         ).rows[0];
         if (!current) fail('thread_owner_required');
-        if (await postedQuestion(current.run_id)) fail('thread_requires_explicit_control');
+        // Also a question whose notice awaits presentation: its run left the
+        // task lock before the notice was recorded (C-R9-03).
+        if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
         // A publication since the watch's pass read it decides in a later pass.
-        if (!fix()) fail('ci_watch_superseded');
+        if (!fix.current()) fail('ci_watch_superseded');
+        // The prompt carries job logs read through the watch's GitLab
+        // assignment: only while the channel still holds it (C-R9-01).
+        if (!(await fix.assigned())) fail('ci_fix_assignment_revoked');
         // The current owner's answer (the publishing run's, with the MR link)
         // is presented first: a fix run taking the thread now would make its
         // recipient check fail as `stale_owner` (C-R8-02).
@@ -939,7 +956,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { outcome: 'refused', reason: 'the watch names another thread' };
     let started: { runId: string; owner: string };
     try {
-      started = await accept(() => start(accepted, undefined, false, false, current));
+      const slug = watch.slug;
+      started = await accept(() =>
+        start(accepted, undefined, false, false, {
+          current,
+          assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
+        }),
+      );
     } catch (error) {
       if (error instanceof CoordinatorError)
         return FIX_BUSY.has(error.code)

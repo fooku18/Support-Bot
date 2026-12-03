@@ -99,6 +99,7 @@ function setup(
     }),
   };
   const connect = vi.fn(async () => client);
+  const services = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
@@ -129,12 +130,21 @@ function setup(
     authority: vi.fn().mockResolvedValue(undefined),
     bindModel: (selection) => testModel('http://unused', 'synthetic', selection),
     instructions: 'Synthetic',
-    services: vi.fn(),
+    services,
     channelInstructions: async () => '',
     limits: { outputTokens: 100, maxSteps: 2, timeoutMs: 1000 },
     coding,
   });
-  return { service, sandbox, connect, client, queries, workspaceId: digest(taskKey), row };
+  return {
+    service,
+    sandbox,
+    connect,
+    client,
+    queries,
+    services,
+    workspaceId: digest(taskKey),
+    row,
+  };
 }
 
 it("a user's cancel suspends the thread's sandbox after the run stopped, outside the run", async () => {
@@ -244,6 +254,8 @@ function withWatch(watched = true) {
     }),
   };
   const recheck = vi.fn();
+  /** The channel still holds the watch's GitLab assignment (C-R9-01). */
+  const assigned = vi.fn(async (_workspaceId: string, _slug: string) => true);
   const completeTasks = vi.fn(async () => {
     order.push('tasks');
   });
@@ -252,11 +264,12 @@ function withWatch(watched = true) {
       publish: true,
       version: 'sandbox-publish-ci-1',
       completeTasks,
-      watch: { poller: poller as never, maxAttempts: 3, recheck },
+      watch: { poller: poller as never, maxAttempts: 3, recheck, assigned },
     } satisfies Partial<CodingBinding>,
     order,
     hooks: () => hooks!,
     recheck,
+    assigned,
     poller,
   };
 }
@@ -522,10 +535,10 @@ it("a fix run suspended on a question waits while the question's notice awaits p
         )
       )
         return { rows: [{ run_id: 'run-fix' }], rowCount: 1 };
-      if (
-        sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'")
-      ) {
-        const found = actions.has(`${String(values[0])}:cancel`);
+      // Answers the actions the query asks for (also the query before C-R9-02).
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')) {
+        const asked = ['cancel', 'notice:failure'].filter((a) => sql.includes(`'${a}'`));
+        const found = asked.some((a) => actions.has(`${String(values[0])}:${a}`));
         return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
       }
       return null;
@@ -538,13 +551,128 @@ it("a fix run suspended on a question waits while the question's notice awaits p
     state: 'waiting',
     runId: 'run-fix',
   });
-  // A cancelled question no longer holds the watch.
-  actions.add('run-fix:cancel');
-  expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
-    state: 'ended',
-    runId: 'run-fix',
-  });
+  // A cancelled question, or one a settings change withdrew with the
+  // failure notice (C-R9-02), no longer holds the watch.
+  for (const ending of ['cancel', 'notice:failure']) {
+    actions.clear();
+    actions.add(`run-fix:${ending}`);
+    expect(await hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
+      state: 'ended',
+      runId: 'run-fix',
+    });
+  }
   await s.service.close();
+});
+
+it("no fix run takes the thread from an owner's question whose notice awaits presentation (C-R9-03)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  // The owner's run left the task lock suspended on `ask_user`; no notice yet.
+  const snapshot = {
+    status: 'suspended',
+    context: {
+      'durable-agentic-execution': {
+        status: 'suspended',
+        suspendPayload: {
+          type: 'suspension',
+          toolName: 'ask_user',
+          toolCallId: 'tool-1',
+          toolCallSuspended: { question: 'Which branch?' },
+        },
+      },
+    },
+  };
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
+      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action') ||
+      sql.startsWith('SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN')
+        ? { rows: [], rowCount: 0 }
+        : null,
+    clientQuery: (sql) =>
+      sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
+        ? { rows: [s.row], rowCount: 1 }
+        : null,
+    storage: { getStore: async () => ({ getWorkflowRunById: async () => ({ snapshot }) }) },
+  });
+  await passOnce(s);
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
+    outcome: 'busy',
+    reason: 'thread_requires_explicit_control',
+  });
+  // The owner keeps the thread: nothing was admitted.
+  expect(s.client.query).toHaveBeenCalledWith('ROLLBACK');
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    ),
+  ).toBe(false);
+  await s.service.close();
+});
+
+it("a fix run needs the watch's GitLab assignment in the channel, at admission and before it runs (C-R9-01)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  watch.assigned.mockResolvedValue(false);
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
+      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')
+        ? { rows: [], rowCount: 0 }
+        : null,
+    clientQuery: (sql) =>
+      sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
+        ? { rows: [s.row], rowCount: 1 }
+        : null,
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  // At admission, under the task lock: refused for good, nothing admitted.
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
+    outcome: 'refused',
+    reason: 'ci_fix_assignment_revoked',
+  });
+  expect(watch.assigned).toHaveBeenCalledWith(s.workspaceId, 'group__app');
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    ),
+  ).toBe(false);
+  await s.service.close();
+  // A fix run admitted before the assignment went never reaches its tools or
+  // the model; with the assignment in place, it does (the control).
+  for (const held of [false, true]) {
+    const w = withWatch();
+    w.assigned.mockResolvedValue(held);
+    // The thread's owner is the admitted fix run's (none before admission).
+    const admitted = () =>
+      (r.client.query.mock.calls as unknown as [string, unknown[]?][]).find(([sql]) =>
+        sql.includes('INSERT INTO native_agents.requests'),
+      )?.[1];
+    const r = setup(w.binding, {
+      query: (sql) =>
+        sql.startsWith('SELECT owner FROM native_agents.tasks')
+          ? admitted()
+            ? { rows: [{ owner: admitted()![3] }], rowCount: 1 }
+            : { rows: [], rowCount: 0 }
+          : sql.startsWith(
+                'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+              ) ||
+              sql.startsWith(
+                "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+              )
+            ? { rows: [], rowCount: 0 }
+            : null,
+    });
+    expect(await r.service.start({ ...request, eventId: 'ci-fix:group__app:100' })).toMatchObject({
+      runId: expect.any(String),
+    });
+    await r.service.close();
+    expect(w.assigned).toHaveBeenCalledWith(r.workspaceId, 'group__app');
+    expect(r.services).toHaveBeenCalledTimes(held ? 1 : 0);
+  }
 });
 
 it("a fix run waits while the current owner's answer awaits its presentation (C-R8-02)", async () => {
