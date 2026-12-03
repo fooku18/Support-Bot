@@ -1436,13 +1436,14 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   major and three minor, round 5 two minor, all fixed. Round 6 approved
   `da9e4fd` with one nit (docs, fixed in `34fe892`). The deployment's
   GitLab 19.6.2 has no `lock_version`; B3 supports it from `f4ed0f1`.
-- **PR C, deterministic (head `98a321c`, synced with `main` at
-  `c69a044`):** T0–T2 pass before each commit. T3 with images built from
+- **PR C, deterministic (synced with `main` at `c69a044`):** T0–T2 pass before each commit. T3 with images built from
   `e760314` (tag `c-e760314`): `sandbox` 31 records (four babysit checks
   against the fake GitLab as 19.6: a passed pipeline, a failed one with a
   fix run that publishes to the same merge request, a person's push, an
   unfixable job), `tools` 18, `application` 83, `backup` 18, `settings` 2,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
+  After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
+  `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1468,7 +1469,15 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     published: live evidence of the watch's restart recovery.
   - The final T4 and T5 runs on the head's images: pending.
 - **PR C, branch images:** pending.
-- **PR C, review:** pending.
+- **PR C, review:** round 1 (Astra, `2efd469`): seven major and two minor
+  findings. Fixed in `0e671c3`: generation checks for the watch record
+  (C-R1-01), the fix run's publish scope (C-R1-02), durable fix identity
+  and a fix run waiting on a question (C-R1-03), reconciliation of a lost
+  fix publication from the journal and the watch write right after the
+  confirmation (C-R1-04, the rest an open item), merged results pipelines
+  from the push (C-R1-05), paged jobs (C-R1-06), the static sandbox's
+  serialized suspend (C-R1-07), a deferred fix judged again (C-R1-08), one
+  report sentence (C-R1-09).
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
@@ -1521,6 +1530,13 @@ through T5 and after merge, by switching them on in a test channel.
       after its last publication. Log the reason once per watch, or end
       the watch after a few hours without a ready assignment, if operators
       find it noisy.
+- [ ] **Later (C, from C-R1-04):** an agent crash between the publication
+      receipt's confirmation and the watch file's write (one database
+      answer, then a synchronous write) leaves a first publication
+      unwatched; the run's answer is lost in the same crash. A fix run's
+      publication is reconciled from the journal. Closing it fully needs a
+      durable marker that a watch ended, so the journal can start missed
+      watches.
 - [ ] **Later (C):** the watch's report reaches Slack with the delivery
       metadata of an answer (`answer: true`), like every `/native-delivery`
       notice. A notice flag would let tools tell the two apart.
