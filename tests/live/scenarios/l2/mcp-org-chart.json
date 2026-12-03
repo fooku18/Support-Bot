@@ -5,7 +5,7 @@
   "steps": [
     {
       "prompt": "STUB_MCP n8n-org-chart get_org_chart {\"max_depth\":1}",
-      "contains": ["STUB_MCP_RESULT get_org_chart tree_lines="]
+      "contains": ["STUB_MCP_RESULT get_org_chart depth=1 nodes="]
     }
   ]
 }

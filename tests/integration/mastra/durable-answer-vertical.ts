@@ -239,7 +239,18 @@ const peer = http.createServer(async (req, res) => {
   if (req.url?.startsWith('/mcp') && phase.startsWith('mcp')) {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(mcpPeer(req.url, bytes)));
+    const reply = mcpPeer(req.url, bytes);
+    if (req.url === '/mcp') {
+      await fs.appendFile(
+        root + '/mcp-peer-posts.jsonl',
+        JSON.stringify({ name: JSON.parse(bytes).name }) + '\n',
+      );
+      if (mcpFixture.mode === 'lost') {
+        res.destroy();
+        return;
+      }
+    }
+    res.end(JSON.stringify(reply));
     return;
   }
   if (req.url === '/readyz') {

@@ -1,3 +1,4 @@
+import { mcpResultMarker } from '../src/mcp.js';
 import { describe, expect, it } from 'vitest';
 import { digest, longText, respond, type Outcome } from '../src/directives.js';
 
@@ -197,12 +198,39 @@ it('discovers and invokes MCP once and renders only a structural result', () => 
   const messages = [request, { role: 'assistant', content: [call] }];
   expect(replyText(respond({ messages, tools: loaded }))).toBe('STUB_MCP_ERROR');
   const good = JSON.stringify({
-    result: { ok: true, output: JSON.stringify([{ tree: 'Synthetic One\nSynthetic Two' }]) },
+    result: {
+      ok: true,
+      output: JSON.stringify([
+        { tree: 'Synthetic One <one@example.invalid>\nSynthetic Two <two@example.invalid>' },
+      ]),
+    },
   });
   expect(
     replyText(respond({ messages: [...messages, result(call.id, good)], tools: loaded })),
-  ).toBe('STUB_MCP_RESULT get_org_chart tree_lines=2');
+  ).toBe('STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
   expect(
     replyText(respond({ messages: [...messages, result(call.id, 'tool refused')], tools: loaded })),
   ).toBe('STUB_MCP_ERROR');
+});
+
+it.each([
+  'ordinary prose',
+  'Contact me at person@example.invalid for details',
+  'Root <root@example.invalid>\n└── Child',
+])('rejects prose or a tree exceeding the requested depth', (tree) => {
+  expect(
+    mcpResultMarker(
+      JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } }),
+      '{"max_depth":1}',
+    ),
+  ).toBe('STUB_MCP_ERROR');
+});
+
+it('derives depth and node count from connected branches', () => {
+  const tree = 'Unit\n├── Lead\n│   └── Team\n└── Other';
+  const reply = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
+  expect(mcpResultMarker(reply, '{"max_depth":3}')).toBe(
+    'STUB_MCP_RESULT get_org_chart depth=3 nodes=4',
+  );
+  expect(mcpResultMarker(reply, '{"max_depth":2}')).toBe('STUB_MCP_ERROR');
 });

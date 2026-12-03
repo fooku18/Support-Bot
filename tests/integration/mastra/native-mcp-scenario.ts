@@ -78,7 +78,9 @@ export function mcpReply(body: any) {
     assert(names.includes(name), 'provider called unloaded ' + name);
     return [{ type: 'tool_use', id: 'mcp-fixture-' + step, name, input }];
   };
-  if (mcpFixture.mode === 'suspend') return tool('ask_user', { question: 'Resume this read?' });
+  if (mcpFixture.mode === 'finish') return [{ type: 'text', text: 'Finished without replay.' }];
+  if (mcpFixture.mode === 'suspend' || (mcpFixture.mode === 'lost' && step >= 2))
+    return tool('ask_user', { question: 'Resume this read?' });
   const code = mcpFixture.mode === 'code';
   const name = code ? 'execute_typescript' : 'mcp_call';
   if (step === 0 && !names.includes(name)) return tool('search_tools', { query: name });
@@ -87,7 +89,7 @@ export function mcpReply(body: any) {
     return code
       ? tool(name, {
           code: `
-      const names = await external_mcp_describe_tools({});
+      const names = (await external_mcp_describe_tools({})).data;
       const a = await external_mcp_call({server:"alpha",tool:"get_fact",arguments:{}});
       const b = await external_mcp_call({server:"bravo",tool:"get_fact",arguments:{}});
       let denied = false;
@@ -141,7 +143,7 @@ export async function mcpScenario(c: any) {
       const result = await startAndWait(
         makeInput('STUB_MCP alpha get_org_chart {"max_depth":1}', '1794741000.929999', 'mcp-l2'),
       );
-      assert.equal(result.text, 'STUB_MCP_RESULT get_org_chart tree_lines=2');
+      assert.equal(result.text, 'STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
       await c.adapter.deliver({ runId: result.runId, owner: result.owner, actor: 'UOWNER' });
       const posted = new URLSearchParams(c.slackBytes.at(-1)).get('text');
       assert(posted && posted.includes(result.text));
@@ -186,9 +188,37 @@ export async function mcpScenario(c: any) {
         ]);
         saved.push({ runId: h.runId, owner: h.owner, question: h.suspended.toolCallId });
       }
+      const count = async () =>
+        (await fs.readFile(root + '/mcp-peer-posts.jsonl', 'utf8')).trimEnd().split('\n').length;
+      const before = await count();
+      const lost = await run('lost');
+      assert(lost.suspended);
+      assert.equal(await count(), before + 1);
+      await fs.writeFile(
+        root + '/mcp-ambiguous.json',
+        JSON.stringify({
+          before,
+          runId: lost.runId,
+          owner: lost.owner,
+          question: lost.suspended.toolCallId,
+        }),
+      );
       await fs.writeFile(root + '/mcp-suspended.json', JSON.stringify(saved));
     });
   } else {
+    await check('mcp-resume-does-not-replay-a-post-after-response-loss', async () => {
+      const h = JSON.parse(await fs.readFile(root + '/mcp-ambiguous.json', 'utf8'));
+      mode('finish');
+      await service.resume(h.runId, 'UOWNER', h.owner, h.question, 'Continue.');
+      assert.equal(
+        (await service.result(h.runId, 'UOWNER', h.owner)).text,
+        'Finished without replay.',
+      );
+      assert.equal(
+        (await fs.readFile(root + '/mcp-peer-posts.jsonl', 'utf8')).trimEnd().split('\n').length,
+        h.before + 1,
+      );
+    });
     await check('mcp-cold-resume-honors-original-catalog', async () => {
       const saved = JSON.parse(await fs.readFile(root + '/mcp-suspended.json', 'utf8'));
       for (const [index, h] of saved.entries()) {

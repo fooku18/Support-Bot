@@ -328,25 +328,44 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
     userId: 'UTEST',
     authorBotId: null,
   } as Parameters<typeof createNativeStudio>[0]['identity'];
-  const cfg = deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-    }),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 3 },
-    },
-  );
+  const config = (ready: boolean) =>
+    deriveCoordinatorConfig(
+      compileDocument(ready ? 1 : 2, {
+        mcpAssignments: new Map([
+          [
+            'TTEAM/CCHAN',
+            [
+              {
+                id: 'a'.repeat(24),
+                slug: 'reference',
+                label: 'Reference',
+                endpointDigest: 'b'.repeat(64),
+                endpointRevision: 1,
+                grantGeneration: 1,
+                ready,
+                detail: ready ? null : 'Unavailable',
+              },
+            ],
+          ],
+        ]),
+        installations: [
+          {
+            teamId: 'TTEAM',
+            teamName: 'Synthetic',
+            botUserId: 'UBOT',
+            botId: 'BBOT',
+            trustedBotSenders: [],
+          },
+        ],
+        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
+      }),
+      {
+        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+        admission: { global: 1, perThread: 1 },
+        execution: { maxInferenceInvocations: 3 },
+      },
+    );
+  let cfg = config(true);
   const pins = [
     {
       id: 'a'.repeat(24),
@@ -398,6 +417,8 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
     });
     try {
       expect(mcp.tools.mock.calls[0]?.[2]).toBe(pins);
+      cfg = config(false);
+      await expect(factory.mock.calls[0]![0].beforeDispatch()).resolves.toBeUndefined();
       authority.mockRejectedValueOnce(new Error('Studio membership revoked'));
       const tool = factory.mock.calls[0]![0].tools.mcp_call as ReturnType<
         typeof mcp.tools

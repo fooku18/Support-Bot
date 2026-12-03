@@ -15,6 +15,7 @@ import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
 import {
   coordinatorAdminSnapshot,
+  type CoordinatorConfig,
   coordinatorRunConfiguration,
   resolveChannelModel,
 } from './configuration/config.js';
@@ -147,6 +148,38 @@ export function studioRequestAllowed(
   return true;
 }
 
+// A readiness report republishes with a new version, document hash and policy ID.
+function studioPolicyKey(config: CoordinatorConfig) {
+  const { document } = coordinatorAdminSnapshot(config);
+  if (!document.toolAssignments.some((channel) => channel.mcpServers?.length)) return config.hash;
+  return hash(
+    JSON.stringify({
+      ...config,
+      hash: undefined,
+      version: undefined,
+      sourceJson: {
+        ...document,
+        hash: undefined,
+        version: undefined,
+        authorizationPolicy: {
+          ...document.authorizationPolicy,
+          policyId:
+            document.authorizationPolicy.policyId === `admin-v${document.version}`
+              ? undefined
+              : document.authorizationPolicy.policyId,
+        },
+        toolAssignments: document.toolAssignments.map((channel) => ({
+          ...channel,
+          mcpServers: channel.mcpServers?.map((server) => ({
+            ...server,
+            ready: undefined,
+            detail: undefined,
+          })),
+        })),
+      },
+    }),
+  );
+}
 export async function createNativeStudio(options: {
   service: NativeAgentOptions;
   identity: IntakeRequest;
@@ -160,6 +193,7 @@ export async function createNativeStudio(options: {
   const { origins, ...address } = studioAddress(options.port, options.publicOrigin);
   const stop = new AbortController();
   const initial = await service.configuration();
+  const policyKey = studioPolicyKey(initial);
   const instructions = await service.channelInstructions(identity);
   const current = coordinatorRunConfiguration(initial, identity.teamId, identity.channelId);
   const model = resolveChannelModel(initial, identity.teamId, identity.channelId);
@@ -193,7 +227,10 @@ export async function createNativeStudio(options: {
         : {}),
     });
     if (!decision.allowed) throw new Error('studio authorization revoked');
-    if (cfg.hash !== initial.hash || (await service.channelInstructions(identity)) !== instructions)
+    if (
+      (cfg.hash !== initial.hash && studioPolicyKey(cfg) !== policyKey) ||
+      (await service.channelInstructions(identity)) !== instructions
+    )
       throw new Error('Studio test policy changed; restart Studio and start a fresh chat');
     await options.authority();
   };

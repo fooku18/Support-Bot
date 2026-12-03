@@ -5284,3 +5284,98 @@ describe('explicit MCP instance check', () => {
     );
   });
 });
+
+it.each(['directory', 'project', 'port', 'disabled', 'endpoint'])(
+  'L2 refuses %s before running any stack command',
+  async (reason) => {
+    const f = fixture();
+    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-target-'));
+    const designated = path.join(home, 'support-agent-mcp-test');
+    fs.symlinkSync(reason === 'directory' ? home : f.root, designated);
+    const os = await import('node:os');
+    const simulatedHome = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
+    const stack = vi.fn();
+    const port = reason === 'port' ? '8445' : '8444';
+    f.write('.env.testing', {
+      ...f.env,
+      COMPOSE_PROJECT_NAME: reason === 'project' ? 'wrong-mcp' : 'support-agent-mcp',
+      ADMIN_PUBLIC_URL: 'https://admin.test.invalid:' + port,
+      ADMIN_HOST_PORT: port,
+    });
+    f.write('.env.e2e', {
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      E2E_ADMIN_TOKEN: 'synthetic-admin-access',
+      E2E_MCP_REFERENCE_ENDPOINT: 'https://fixture.invalid/mcp',
+    });
+    const fetcher = vi.fn(async (_method: unknown) => Response.json({ enabled: false }));
+    const replies = [
+      { enabled: true },
+      { servers: [{ id: 'one', slug: 'n8n-org-chart' }] },
+      {
+        server: {
+          endpoint: 'https://other.invalid/mcp',
+          mode: 'custom',
+          allowed: [{ name: 'get_org_chart' }],
+          configRevision: 1,
+        },
+        status: { ready: true, configRevision: 1 },
+        channels: ['CTEST'],
+      },
+    ];
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(
+        await main(
+          [
+            '--instance-dir',
+            f.root,
+            '--scenario',
+            'tests/live/scenarios/l2/mcp-org-chart.json',
+            '--switch-mode',
+            '--run',
+          ],
+          {
+            composeProject: 'mcp-check-' + randomUUID(),
+            testStack: stack,
+            adminClient: (opts: unknown) =>
+              adminClient(
+                opts,
+                reason === 'endpoint' ? async () => Response.json(replies.shift()) : fetcher,
+              ),
+          },
+        ),
+      ).toBe(2);
+      expect(log.mock.calls.flat().join(' ')).toContain(
+        reason === 'disabled'
+          ? 'mcp_switch_off'
+          : reason === 'endpoint'
+            ? 'mcp_reference_endpoint_required'
+            : 'mcp_test_instance_required',
+      );
+      expect(stack).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      simulatedHome.mockRestore();
+      fs.rmSync(home, { recursive: true });
+    }
+  },
+);
+it.each(['compiled', 'stored'])(
+  'refuses ordinary scenarios before posting with a %s MCP assignment',
+  async (source) => {
+    const world = fakeWorld({ answer: stubReply });
+    await expect(
+      runScenario({
+        scenario: stubScenario('ask-resume.json'),
+        slack: world.slack,
+        identity: { ...identity, assignedMcpServers: source === 'compiled' ? 1 : 0 },
+        admin: { mcpAssignmentCount: async () => (source === 'stored' ? 1 : 0) },
+        report: { attempts: [] },
+        save: () => {},
+      }),
+    ).rejects.toThrow('ordinary_scenario_requires_no_mcp');
+    expect(world.methods).not.toContain('chat.postMessage');
+  },
+);

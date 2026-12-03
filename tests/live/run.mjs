@@ -67,6 +67,14 @@ const fail = (code) => {
 };
 const l2Path = 'tests/live/scenarios/l2/mcp-org-chart.json';
 const l2Prompt = 'STUB_MCP n8n-org-chart get_org_chart {"max_depth":1}';
+function requireMcpTestTarget(root, d) {
+  if (
+    d.project !== 'support-agent-mcp' ||
+    new URL(d.env.ADMIN_PUBLIC_URL).port !== '8444' ||
+    fs.realpathSync(root) !== fs.realpathSync(path.join(os.homedir(), 'support-agent-mcp-test'))
+  )
+    fail('mcp_test_instance_required');
+}
 export function validateScenario(value, file) {
   const l2 = file && path.resolve(file) === path.join(repoRoot, l2Path);
   if (
@@ -832,7 +840,12 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
   };
   const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
   return {
-    async checkOrgChart() {
+    async mcpAssignmentCount() {
+      const view = await call('GET', channel + '/mcp-servers');
+      if (!Array.isArray(view?.serverIds)) fail('mcp_assignments_unreadable');
+      return view.serverIds.length;
+    },
+    async checkOrgChart(referenceEndpoint) {
       if ((await call('GET', new URL('/api/settings/mcp-servers', origin))).enabled !== true)
         fail('mcp_switch_off');
       const { servers } = await call('GET', installation + '/mcp-servers');
@@ -842,6 +855,8 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         'GET',
         installation + '/mcp-servers/' + servers[0].id,
       );
+      if (!referenceEndpoint || server.endpoint !== referenceEndpoint)
+        fail('mcp_reference_endpoint_required');
       if (
         server.mode !== 'custom' ||
         server.allowed.length !== 1 ||
@@ -1225,6 +1240,11 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
     Buffer.byteLength(text) !== Number(d.bytes)
   )
     throw new LiveError('delivery_bytes_mismatch');
+  if (
+    expected.prompt === l2Prompt &&
+    !/^STUB_MCP_RESULT get_org_chart depth=1 nodes=[1-9]\d*$/.test(text)
+  )
+    throw new LiveError('invalid_mcp_structural_answer');
   for (const s of expected.contains)
     if (!text.includes(s)) throw new LiveError('expected_answer_fact_missing');
   for (const s of expected.excludes ?? [])
@@ -1326,7 +1346,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         const i=c.installations.find(i=>i.teamId===body.teamId);
         if(!i)throw Error('missing installation');
         const assigned=c.toolAssignments.filter(a=>a.teamId===body.teamId&&a.channelId===body.channelId);
-        if(op==='identity') console.log(JSON.stringify({installation:i,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
+        if(op==='identity') console.log(JSON.stringify({installation:i,assignedMcpServers:assigned.flatMap(a=>a.mcpServers??[]).length,assignedTools:assigned.flatMap(a=>a.tools).length,readyKinds:[...new Set(assigned.flatMap(a=>a.tools).filter(t=>t.ready).map(t=>t.kind))].sort(),version:c.version,hash:c.hash}));
         else {
           // The channel's own GitLab instance, read operations only.
           const candidates=assigned.flatMap(a=>a.tools).filter(t=>t.kind==='gitlab'&&t.host===body.fixture.host);
@@ -1646,6 +1666,7 @@ export async function runScenario({
   admin,
   models = {},
   manageTools = false,
+  referenceEndpoint,
   gitlabHost = null,
   verifyPublication,
   signal,
@@ -1762,9 +1783,11 @@ export async function runScenario({
     // source authority before inference and delivery. The harness sender has only
     // its designated posting/history role; it does not need application scopes.
     const l2 = scenario.name === 'mcp-org-chart';
+    if (!l2 && (identity.assignedMcpServers > 0 || (await admin?.mcpAssignmentCount?.()) > 0))
+      fail('ordinary_scenario_requires_no_mcp');
     if (l2) {
       if (!admin) fail('missing_E2E_ADMIN_TOKEN');
-      await admin.checkOrgChart();
+      await admin.checkOrgChart(referenceEndpoint);
     }
     const tools = manageTools
       ? await assignTools()
@@ -2575,15 +2598,10 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       resolveScenarioFixtures(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), env),
       file,
     );
-    if (
-      scenario.name === 'mcp-org-chart' &&
-      (report.file !== l2Path ||
-        d.project !== 'support-agent-mcp' ||
-        new URL(d.env.ADMIN_PUBLIC_URL).port !== '8444' ||
-        fs.realpathSync(root) !==
-          fs.realpathSync(path.join(os.homedir(), 'support-agent-mcp-test')))
-    )
-      fail('mcp_test_instance_required');
+    if (scenario.name === 'mcp-org-chart') {
+      if (report.file !== l2Path) fail('mcp_test_instance_required');
+      requireMcpTestTarget(root, d);
+    }
     assertPublicationProject(scenario, env);
     report.scenario = { name: scenario.name, sha256: hash(JSON.stringify(scenario)) };
     if (scenario.covers) report.covers = scenario.covers;
@@ -2725,6 +2743,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
           }
         : {}),
       manageTools,
+      referenceEndpoint: env.E2E_MCP_REFERENCE_ENDPOINT,
       gitlabHost: GITLAB_FIXTURE.host[1].test(env.E2E_GITLAB_HOST?.trim() ?? '')
         ? env.E2E_GITLAB_HOST.trim()
         : null,
@@ -2946,6 +2965,16 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     },
   });
   try {
+    if (values.scenario && path.resolve(values.scenario) === path.join(repoRoot, l2Path)) {
+      const { d, env } = loadLive(root);
+      requireMcpTestTarget(root, d);
+      await (deps.adminClient ?? adminClient)({
+        origin: d.env.ADMIN_PUBLIC_URL,
+        token: env.E2E_ADMIN_TOKEN,
+        teamId: env.E2E_SLACK_TEAM_ID,
+        channelId: env.E2E_SLACK_CHANNEL_ID,
+      }).checkOrgChart(env.E2E_MCP_REFERENCE_ENDPOINT);
+    }
     const from = (deps.readModelMode ?? readModelMode)(root);
     state.from = from;
     // Without a recorded mode the driver blocks (model_mode_unknown_…).
@@ -3204,10 +3233,14 @@ async function runOneInMode({ root, values, deps }) {
   let codingState;
   try {
     const raw = JSON.parse(fs.readFileSync(path.resolve(values.scenario), 'utf8'));
+    if (raw.name === 'mcp-org-chart' || /\bSTUB_MCP\b/.test(JSON.stringify(raw))) {
+      if (path.resolve(values.scenario) !== path.join(repoRoot, l2Path)) return 2;
+      validateScenario(raw, values.scenario);
+    }
     if (raw.model === 'stub') needed = 'stub';
     if (typeof raw.coding === 'string') coding = raw.coding;
   } catch {
-    // An unreadable scenario is reported by runOne.
+    return 2;
   }
   let result, state;
   try {

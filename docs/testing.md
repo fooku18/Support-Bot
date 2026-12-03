@@ -852,9 +852,10 @@ It compares discovery with the recorded contract and reads the org chart at dept
 
 L2 uses the stub model and the real n8n server. After owner approval, the operator enables MCP,
 selects only `get_org_chart` in Custom mode and assigns only n8n to the designated test channel.
+Set `E2E_MCP_REFERENCE_ENDPOINT` in the instance’s private `.env.e2e` to the independently agreed reference URL.
 Run `npm run test:native:live -- --instance-dir ~/support-agent-mcp-test --scenario tests/live/scenarios/l2/mcp-org-chart.json --run --switch-mode`.
 The driver verifies the switch and assignment before posting. The model calls once and posts the
-number of nonempty tree lines. Ordinary T4 and CI exclude this scenario. Restore the exact prior
+validated tree depth and node count. Ordinary T4 and CI exclude this scenario. Restore the exact prior
 assignment and selection and switch MCP off after the check, including on failure.
 
 L3 uses gateway mode with the same single assignment and requires separate owner approval.

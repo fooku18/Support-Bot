@@ -225,7 +225,7 @@ export function respond(request: MessagesRequest): Outcome {
       const match = /^([a-z][a-z0-9-]{0,62}) ([A-Za-z0-9._-]{1,128}) (.+)$/.exec(d.argument);
       if (!match) return text(['STUB_MCP_ERROR'], holdSeconds, names);
       const result = resultOf('mcp_call');
-      if (result) return text([mcpResultMarker(blockText(result))], holdSeconds, names);
+      if (result) return text([mcpResultMarker(blockText(result), match[3]!)], holdSeconds, names);
       // Once the call was sent, a missing result is terminal.
       if (calls.some((c) => c.name === 'mcp_call'))
         return text(['STUB_MCP_ERROR'], holdSeconds, names);
