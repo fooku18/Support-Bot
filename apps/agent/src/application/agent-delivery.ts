@@ -267,13 +267,6 @@ export function createNativeAgentDelivery(
     },
     async deliveryAuthority(runId: string, actor: string, owner: string, operationId: string) {
       const r = await row(runId, actor, owner);
-      // Waits for a fix admission that holds the thread's owner row (it asks
-      // the Slack app for this delivery under that lock): after it took the
-      // thread, the owner check below refuses (C-R8-02 side effect).
-      await options.pool.query(
-        'SELECT owner FROM native_agents.tasks WHERE task_key=$1 FOR SHARE',
-        [r.task_key],
-      );
       await recipient(r);
       const admitted = await options.pool.query(
         "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND operation_id=$2 AND outcome='uncertain'",
@@ -343,9 +336,7 @@ export function createNativeAgentDelivery(
               ),
               feedbackRunId: runId,
               requesterUserId: r.accepted.userId,
-              // The Slack app checks this authority right before each post.
-              authority: { runId, actor, owner },
-              ...(long ? { answerFile: long.file } : {}),
+              ...(long ? { answerFile: long.file, authority: { runId, actor, owner } } : {}),
             });
             await recipient(r);
             if (long) {
@@ -388,22 +379,6 @@ export function createNativeAgentDelivery(
           }
         })(),
       );
-    },
-    /**
-     * Phase C: whether these answers (their delivery operation IDs: an
-     * `uncertain` one, or a delivered one whose file wasn't attached) can
-     * no longer reach Slack. It is never sent again (no
-     * replay), and every post of it first checks this run's delivery
-     * authority, which refuses once a fix run took the thread. So only a
-     * post the Slack app already dispatched can still show it: the Slack app
-     * reports one as under way while its delivery runs and for a while
-     * after a post without receipt (`sendInFlight`). Without that report, or
-     * when it fails, the answer is not settled. Fix admission asks for it
-     * while it holds the thread's owner row (C-R8-02 side effect).
-     */
-    async answerSettled(operationIds: string[]) {
-      if (!options.sendInFlight) return false;
-      return (await options.sendInFlight(operationIds).catch(() => true)) === false;
     },
   };
 }

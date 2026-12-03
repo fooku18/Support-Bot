@@ -915,11 +915,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await tx.query('BEGIN');
       if (fix) {
         // A fix run continues an existing thread and never abandons a posted question.
-        // The owner row stays locked until the owner changes: a delivery's
-        // authority check waits for it (the C-R8-02 side effect, below).
         const current = (
           await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1 FOR UPDATE OF t',
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
             [r.task_key],
           )
         ).rows[0];
@@ -935,31 +933,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // The current owner's answer (the publishing run's, with the MR link)
         // is presented first: a fix run taking the thread now would make its
         // recipient check fail as `stale_owner` (C-R8-02).
-        // An answer left `uncertain` (a crash mid-send) is never sent again:
-        // once the Slack app has no post of it under way, the fix run may
-        // follow it; a later post of it fails its authority check, which
-        // waits for this transaction (the C-R8-02 side effect). So does a
-        // delivered long answer whose file wasn't attached: its file share
-        // may still show (F-R4-01). Both for every run of the thread, not
-        // only the owner's: an earlier owner's post may still show after a
-        // follow-up took the thread (F-R5-01).
-        const presenting = (
-          await tx.query<{ run_id: string; outcome: string; operation_id: string }>(
-            `SELECT d.run_id,d.outcome,d.operation_id FROM native_agents.deliveries d JOIN native_agents.requests q ON q.run_id=d.run_id
-            WHERE q.task_key=$1 AND ((d.run_id=$2 AND d.outcome='retained') OR d.outcome='uncertain'
-              OR (d.outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions a WHERE a.run_id=d.run_id AND a.action='answer-file:unattached')))`,
-            [r.task_key, current.run_id],
-          )
-        ).rows;
-        if (presenting.some(({ outcome }) => outcome === 'retained'))
-          fail('answer_presentation_pending');
-        if (presenting.length) {
-          if (!(await delivery.answerSettled(presenting.map((p) => p.operation_id))))
-            fail('answer_presentation_pending');
-          options.log.info(
-            `native fix admission past unsettled answers run_id=${current.run_id} runs=${presenting.map((p) => `${p.run_id}:${p.outcome}`).join(',')}`,
-          );
-        }
+        const presenting = await tx.query(
+          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
+          [current.run_id],
+        );
+        if (presenting.rowCount) fail('answer_presentation_pending');
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.

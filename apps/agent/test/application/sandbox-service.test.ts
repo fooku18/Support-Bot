@@ -40,7 +40,6 @@ function setup(
   extra: Partial<CodingBinding> = {},
   more: {
     send?: NativeAgentSender;
-    sendInFlight?: (operationIds: string[]) => Promise<boolean>;
     /** Answers queries the default handler doesn't know (null: not handled). */
     query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** The task lock's advisory lock answer. */
@@ -48,7 +47,7 @@ function setup(
     /** The framework's run store (inspection of suspended runs). */
     storage?: unknown;
     /** Answers the task lock's connection doesn't know (null: the default). */
-    clientQuery?: (sql: string, params?: unknown[]) => { rows: unknown[]; rowCount: number } | null;
+    clientQuery?: (sql: string) => { rows: unknown[]; rowCount: number } | null;
     /** Sees each configuration the service reads. */
     configured?: (cfg: object) => void;
   } = {},
@@ -90,9 +89,9 @@ function setup(
     on: vi.fn(),
     off: vi.fn(),
     release: vi.fn(),
-    query: vi.fn(async (sql: string, params?: unknown[]) => {
+    query: vi.fn(async (sql: string) => {
       queries.push(sql);
-      const answered = more.clientQuery?.(sql, params);
+      const answered = more.clientQuery?.(sql);
       if (answered) return answered;
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ held: more.held ?? true }] };
       // The admission of a new request (and its task) succeeds.
@@ -105,7 +104,6 @@ function setup(
   const services = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
-    ...(more.sendInFlight ? { sendInFlight: more.sendInFlight } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
     log: { info() {}, warn() {}, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,
@@ -829,14 +827,8 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
     clientQuery: (sql) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (
-        /^SELECT d\.run_id,d\.outcome,d\.operation_id FROM native_agents\.deliveries d JOIN native_agents\.requests q/.test(
-          sql,
-        )
-      )
-        return outcome === null
-          ? { rows: [], rowCount: 0 }
-          : { rows: [{ run_id: s.row.run_id, outcome, operation_id: 'op-1' }], rowCount: 1 };
+      if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN'))
+        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
       return null;
     },
     storage: { getStore: async () => undefined },
@@ -857,132 +849,6 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
       ),
     ).toBe(false);
   }
-  await s.service.close();
-});
-
-it('a fix run follows an answer left uncertain once no send can still post it, never a retained one (C-R8-02 side effect)', async () => {
-  vi.useFakeTimers();
-  const watch = withWatch();
-  let outcome = 'uncertain';
-  let slackSending = true;
-  const s = setup(watch.binding, {
-    send: async () => ({ ts: '1794740099.000001' }),
-    sendInFlight: async (operationIds) => {
-      expect(operationIds).toEqual(['op-uncertain']);
-      return slackSending;
-    },
-    query: (sql) =>
-      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
-      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')
-        ? { rows: [], rowCount: 0 }
-        : null,
-    clientQuery: (sql) => {
-      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
-        return { rows: [s.row], rowCount: 1 };
-      if (
-        /^SELECT d\.run_id,d\.outcome,d\.operation_id FROM native_agents\.deliveries d JOIN native_agents\.requests q/.test(
-          sql,
-        )
-      )
-        return {
-          rows: [{ run_id: s.row.run_id, outcome, operation_id: 'op-uncertain' }],
-          rowCount: 1,
-        };
-      return null;
-    },
-    storage: { getStore: async () => undefined },
-  });
-  await passOnce(s);
-  const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
-  const inserted = () =>
-    s.client.query.mock.calls.some(([sql]) =>
-      String(sql).includes('INSERT INTO native_agents.requests'),
-    );
-  // A crash mid-send left the owner's answer uncertain, and the Slack app
-  // may still post it (its delivery runs, or a post got no receipt).
-  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
-  expect(inserted()).toBe(false);
-  // The owner row is locked while the admission asks: a post's authority
-  // check waits for the owner change (F-R2-02).
-  expect(
-    s.client.query.mock.calls.some(([sql]) =>
-      /^SELECT r\.\* FROM native_agents\.tasks t .* FOR UPDATE OF t$/.test(String(sql)),
-    ),
-  ).toBe(true);
-  // Once no post can still show it (it is never sent again), the fix run follows.
-  slackSending = false;
-  // A retained answer is still to be presented: it keeps the thread.
-  outcome = 'retained';
-  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
-  expect(inserted()).toBe(false);
-  // A delivered long answer whose file share got no receipt: the share may
-  // still show while the Slack app holds the operation (F-R4-01).
-  outcome = 'delivered';
-  slackSending = true;
-  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
-  expect(inserted()).toBe(false);
-  expect(
-    s.client.query.mock.calls.some(([sql]) =>
-      String(sql).includes(
-        "d.outcome='delivered' AND EXISTS(SELECT 1 FROM native_agents.actions a WHERE a.run_id=d.run_id AND a.action='answer-file:unattached')",
-      ),
-    ),
-  ).toBe(true);
-  slackSending = false;
-  outcome = 'uncertain';
-  expect(await admit()).toEqual({ outcome: 'started' });
-  expect(inserted()).toBe(true);
-  await s.service.close();
-});
-
-it("a fix run waits for an earlier owner's answer post that may still show, not only the current owner's (F-R5-01)", async () => {
-  vi.useFakeTimers();
-  const watch = withWatch();
-  const earlier = '00000000-0000-4000-8000-0000000005a1';
-  let slackSending = true;
-  const asked: string[][] = [];
-  const s = setup(watch.binding, {
-    send: async () => ({ ts: '1794740099.000001' }),
-    sendInFlight: async (operationIds) => {
-      asked.push(operationIds);
-      return slackSending;
-    },
-    query: (sql) =>
-      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
-      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')
-        ? { rows: [], rowCount: 0 }
-        : null,
-    clientQuery: (sql, params) => {
-      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
-        return { rows: [s.row], rowCount: 1 };
-      if (
-        /^SELECT d\.run_id,d\.outcome,d\.operation_id FROM native_agents\.deliveries d JOIN native_agents\.requests q/.test(
-          sql,
-        )
-      ) {
-        // The thread's runs, not only the owner's.
-        expect(params).toEqual([s.row.task_key, s.row.run_id]);
-        return {
-          rows: [
-            // The publishing run A: its file share lost its reply, held by the Slack app.
-            { run_id: earlier, outcome: 'delivered', operation_id: 'op-a' },
-            // The follow-up B that took the thread: its send failed before dispatch.
-            { run_id: s.row.run_id, outcome: 'uncertain', operation_id: 'op-b' },
-          ],
-          rowCount: 2,
-        };
-      }
-      return null;
-    },
-    storage: { getStore: async () => undefined },
-  });
-  await passOnce(s);
-  const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
-  // A's share may still show: the fix run waits, though B is settled.
-  expect(await admit()).toEqual({ outcome: 'busy', reason: 'answer_presentation_pending' });
-  expect(asked).toEqual([['op-a', 'op-b']]);
-  slackSending = false;
-  expect(await admit()).toEqual({ outcome: 'started' });
   await s.service.close();
 });
 

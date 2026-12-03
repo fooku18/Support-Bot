@@ -31,7 +31,7 @@ vi.mock('../src/file-upload.js', async (original) => ({
     fixtures.transfers++;
   },
 }));
-import { DELIVERY_SETTLE_MS, startNativeAdapter } from '../src/native-application.js';
+import { startNativeAdapter } from '../src/native-application.js';
 
 const realFetch = globalThis.fetch;
 let adapter: Awaited<ReturnType<typeof startNativeAdapter>> | undefined;
@@ -39,7 +39,6 @@ afterEach(async () => {
   await adapter?.close();
   adapter = undefined;
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 const rootTs = '1792940000.100001';
@@ -53,8 +52,6 @@ async function setup(
     complete?: () => Promise<unknown>;
     authority?: () => Response;
     thread?: Array<Record<string, unknown>>;
-    members?: () => Promise<unknown>;
-    post?: () => Promise<unknown>;
   } = {},
 ) {
   fixtures.transfers = 0;
@@ -62,15 +59,13 @@ async function setup(
   const split = splitLongAnswer(long)!;
   const postMessage = vi.fn(async () => {
     order.push('post');
-    if (options.post) return options.post();
     return { ok: true, message: { ts: '1792940000.200001' } };
   });
   const installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
       conversations: {
-        members:
-          options.members ?? (async () => ({ ok: true, members: ['U1'], response_metadata: {} })),
+        members: async () => ({ ok: true, members: ['U1'], response_metadata: {} }),
         info: async () => ({
           ok: true,
           channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
@@ -127,10 +122,9 @@ async function setup(
     NATIVE_BIND_HOST: '127.0.0.1',
   });
   const identity = { installationId: 'UBOT', teamId: 'T1', channelId: 'C1', rootTs };
-  const deliver = (changes: Record<string, unknown> = {}, signal?: AbortSignal) =>
+  const deliver = (changes: Record<string, unknown> = {}) =>
     realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery`, {
       method: 'POST',
-      ...(signal ? { signal } : {}),
       headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
       body: JSON.stringify({
         operationId: '00000000-0000-4000-8000-000000000203',
@@ -151,158 +145,8 @@ async function setup(
       headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
       body: JSON.stringify({ ...identity, userId: 'U1', messageTs, authorBotId: null }),
     });
-  const states = async (operationIds: string[]) =>
-    (await (
-      await realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery-state`, {
-        method: 'POST',
-        headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
-        body: JSON.stringify({ operationIds }),
-      })
-    ).json()) as { inFlight: boolean };
-  const state = (operationId: string) => states([operationId]);
-  return { deliver, postMessage, order, calls, split, check, state, states };
+  return { deliver, postMessage, order, calls, split, check };
 }
-
-describe('answer deliveries under way in the Slack adapter (C-R8-02 side effect)', () => {
-  const short = (operationId: string) => ({
-    operationId,
-    text: 'The short answer.',
-    answerFile: undefined,
-    feedbackRunId: '00000000-0000-4000-8000-0000000003ff',
-  });
-  /** Fakes the wall clock and the monotonic one; only the monotonic one
-   * (`elapse`) bounds the windows. */
-  function clocks() {
-    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
-    vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
-  }
-  const elapse = (ms: number) => vi.advanceTimersByTime(ms);
-  /** Starts the adapter on fake clocks and lets its first window pass. */
-  async function settled(options: Parameters<typeof setup>[0] = {}) {
-    clocks();
-    const f = await setup(options);
-    elapse(DELIVERY_SETTLE_MS);
-    return f;
-  }
-
-  it("can't vouch for an earlier process's posts: every operation is under way for its first window", async () => {
-    clocks();
-    const { state } = await setup();
-    const operationId = '00000000-0000-4000-8000-000000000300';
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    // A wall-clock step forward doesn't end the window (F-R3-01).
-    vi.setSystemTime(Date.now() + 2 * DELIVERY_SETTLE_MS);
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    elapse(DELIVERY_SETTLE_MS - 1000);
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    elapse(1000);
-    expect(await state(operationId)).toEqual({ inFlight: false });
-  });
-
-  it('reports a delivery the agent stopped waiting for as under way until it ended (F-R1-01)', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let lookups = 0;
-    const { deliver, postMessage, state, states } = await settled({
-      // The first membership lookup (the delivery's authority) holds.
-      members: async () => {
-        if (lookups++ === 0) await held;
-        return { ok: true, members: ['U1'], response_metadata: {} };
-      },
-    });
-    try {
-      const operationId = '00000000-0000-4000-8000-000000000301';
-      expect(await state(operationId)).toEqual({ inFlight: false });
-      // The agent's wait ends (it timed out or stopped) before the post.
-      const agent = new AbortController();
-      const request = deliver(short(operationId), agent.signal).catch(() => undefined);
-      await vi.waitFor(() => expect(lookups).toBe(1));
-      agent.abort();
-      await request;
-      // The delivery still runs here: it may still post the answer.
-      expect(await state(operationId)).toEqual({ inFlight: true });
-      expect(await state('00000000-0000-4000-8000-000000000302')).toEqual({ inFlight: false });
-      // One under way among several operations of the thread (F-R5-01).
-      expect(await states(['00000000-0000-4000-8000-000000000302', operationId])).toEqual({
-        inFlight: true,
-      });
-      release();
-      await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
-      // Posted with its receipt: nothing more can show.
-      await vi.waitFor(async () => expect(await state(operationId)).toEqual({ inFlight: false }));
-    } finally {
-      release();
-    }
-  });
-
-  it('holds a post without receipt as under way for the window after it (F-R2-01)', async () => {
-    const { deliver, postMessage, state } = await settled({
-      // Slack may have received the post; the connection was lost before its reply.
-      post: async () => {
-        throw Object.assign(new Error('socket hang up'), { code: 'slack_webapi_request_error' });
-      },
-    });
-    const operationId = '00000000-0000-4000-8000-000000000303';
-    expect((await deliver(short(operationId))).status).toBe(503);
-    expect(postMessage).toHaveBeenCalledOnce();
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    // A wall-clock step forward doesn't end the hold (F-R3-01).
-    vi.setSystemTime(Date.now() + 2 * DELIVERY_SETTLE_MS);
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    elapse(DELIVERY_SETTLE_MS - 1000);
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    elapse(1000);
-    expect(await state(operationId)).toEqual({ inFlight: false });
-  });
-
-  it('holds nothing for a long answer refused before its file was shared (F-R3-02)', async () => {
-    const { deliver, postMessage, state, order } = await settled({
-      authority: () => Response.json({ error: 'stale_owner' }, { status: 409 }),
-    });
-    const operationId = '00000000-0000-4000-8000-000000000306';
-    expect((await deliver({ operationId })).status).toBe(503);
-    expect(order).toEqual([]);
-    expect(postMessage).not.toHaveBeenCalled();
-    expect(await state(operationId)).toEqual({ inFlight: false });
-  });
-
-  it('holds a long answer whose file share got no receipt (F-R3-02)', async () => {
-    const { deliver, state, order } = await settled({
-      complete: async () => {
-        order.push('complete');
-        throw Object.assign(new Error('socket hang up'), { code: 'slack_webapi_request_error' });
-      },
-    });
-    const operationId = '00000000-0000-4000-8000-000000000307';
-    // The preview still posts, saying the file is missing; the share may still show.
-    expect((await deliver({ operationId })).status).toBe(200);
-    expect(order).toEqual(['allocate', 'complete', 'post']);
-    expect(await state(operationId)).toEqual({ inFlight: true });
-    elapse(DELIVERY_SETTLE_MS);
-    expect(await state(operationId)).toEqual({ inFlight: false });
-  });
-
-  it('never posts an answer whose delivery authority a fix run ended, even a request read after the report (F-R2-02)', async () => {
-    const { deliver, postMessage, state, calls } = await settled({
-      // The fix run took the thread: the agent refuses the old run's authority.
-      authority: () => Response.json({ error: 'stale_owner' }, { status: 409 }),
-    });
-    const operationId = '00000000-0000-4000-8000-000000000304';
-    expect(await state(operationId)).toEqual({ inFlight: false });
-    // The old request reaches the Slack app only now.
-    expect((await deliver(short(operationId))).status).toBe(503);
-    expect(calls).toContain('/agents/delivery-authority');
-    expect(postMessage).not.toHaveBeenCalled();
-    // Nothing was posted, so nothing is held.
-    expect(await state(operationId)).toEqual({ inFlight: false });
-    // An answer without its authority isn't posted either.
-    expect(
-      (await deliver({ ...short('00000000-0000-4000-8000-000000000305'), authority: undefined }))
-        .status,
-    ).toBe(503);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-});
 
 describe('long answer delivery in the Slack adapter', () => {
   it('uploads the full answer to the thread first, then posts the notice and preview', async () => {

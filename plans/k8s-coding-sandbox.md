@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for its two open items in progress on `fix/ci-watch-open-items`)
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C merged as `a8efa9a` and accepted on staging (D6); the PR C follow-up for C-R4-03 in progress as #136; the C-R8-02 side effect's follow-up to come)
 
 ## Summary
 
@@ -693,8 +693,9 @@ poller reads, no fix runs, and runs behave as in B3.
 ### PR C follow-up: the watch's open items
 
 Status: In progress (branch `fix/ci-watch-open-items`, draft PR
-[#136](https://github.com/fooku18/Support-Bot/pull/136)). Scope: the two
-open items accepted under PR C's release gate, nothing else.
+[#136](https://github.com/fooku18/Support-Bot/pull/136)). Scope: C-R4-03
+only (Jakob's decision after review round 5); the C-R8-02 side effect
+moved to its own follow-up.
 
 - **C-R4-03, the expiry report and retention.** While the poller is on
   (`CI_FIX_MAX_ATTEMPTS` above 0), retention keeps a workspace with a watch
@@ -706,94 +707,30 @@ open items accepted under PR C's release gate, nothing else.
   its end or gave up. With the poller off (a rollback), 24 hours as
   before. The park TTL and the parked limit are unchanged: closing the
   sandbox doesn't touch the record.
-- **The C-R8-02 side effect, an uncertain answer.** An `uncertain` answer
-  is never sent again (no replay; an operator settles it). The Slack app
-  owns the posts, so it decides whether one can still show the answer:
-  - Fence: every answer delivery carries the run's delivery authority, and
-    the Slack app checks it with the agent (`/agents/delivery-authority`)
-    right before each post, short answers too (before, only a long
-    answer's). The check refuses once another run took the thread
-    (`stale_owner`), and it first reads the thread's owner row `FOR SHARE`,
-    so it waits while a fix admission holds that row (`FOR UPDATE OF t`)
-    and sees the new owner after it. A request the Slack app reads late
-    posts nothing.
-  - Posts already started: the Slack app counts its `/native-delivery`
-    handlers per operation ID, and holds an operation for
-    `DELIVERY_SETTLE_MS` (10 minutes) after a post without receipt (a
-    timeout or lost connection: Slack may still apply it; a long answer
-    also needs its file attached; a post counts from the call that shares
-    the file or posts the message). For its first 10 minutes after a
-    start it reports every operation as under way: it can't vouch for an
-    earlier process's posts. Both windows use the process's monotonic
-    clock (`performance.now()`), so a wall-clock step never shortens
-    them. It answers `/native-delivery-state`.
-  - Fix admission, under the owner row's lock, refuses while the owner's
-    answer is `retained`, or `uncertain` and the Slack app reports its
-    operation under way or can't be asked (`answer_presentation_pending`).
-    A `delivered` long answer with an `answer-file:unattached` action
-    waits the same way: its file share may still show. Admission asks
-    about every such answer of the thread, also an earlier owner's (a
-    follow-up may have taken the thread), in one `/native-delivery-state`
-    report (up to 1000 operations; more fails closed). After that it
-    follows it (logged `native fix admission past unsettled answers`, with
-    the runs and outcomes). The agent keeps no state for it.
-  - No schema change.
-  - Premises: one Slack app process serves `/native-delivery`; Slack
-    applies a post it received within 10 minutes.
-- **Review round 1** (`d265299`, changes requested, three major findings,
-  all fixed):
-  - F-R1-01: a delivery the Slack app still ran after the agent's wait
-    ended could post the answer after a fix run took the thread. The Slack
-    app now reports its deliveries under way, and admission needs its
-    report.
-  - F-R1-02: a presentation of an answer already uncertain (a `status`
-    mention) reset the settling time. Only a send that turned the answer
-    uncertain sets it now.
-  - F-R1-03: the per-run record grew with every answered run. It now
-    lasts only while a send runs or while an uncertain answer settles.
-- **Review round 2** (`3c967f3`, changes requested, two major findings and
-  one minor, all fixed):
-  - F-R2-01: a post that reached Slack but lost its reply was no longer
-    under way at once, and a restart lost the evidence. The Slack app
-    holds a post without receipt for 10 minutes, and every operation for
-    its first 10 minutes.
-  - F-R2-02: a request the Slack app read after the report could still
-    post a short answer. Every answer post checks its delivery authority
-    first, and that check waits for a fix admission holding the owner row.
-  - F-R2-03 (minor): the held-lookup test releases the lookup in
-    `finally`.
-  - The agent-side send tracking of round 1 (F-R1-02, F-R1-03) is gone:
-    the Slack app's report and the fence replace it.
-- **Review round 3** (`3c29afd`, changes requested; F-R2-02's fence
-  confirmed against Postgres row locks and the runtime role's grants):
-  - F-R3-01 (major): both windows used the wall clock, which a clock step
-    could shorten. They use `performance.now()` now.
-  - F-R3-02 (minor, fixed): a long answer counted as posted before its
-    first authority check, so a refusal held it 10 minutes. It counts from
-    the file's share (`completeUploadExternal`) now.
-- **Review round 4** (`0dc90aa`, changes requested; the round-3 fixes
-  confirmed):
-  - F-R4-01 (major): a long answer whose file share got no receipt still
-    posts its preview and is recorded `delivered`, so admission didn't
-    wait for the Slack app's hold. Admission now also asks the Slack app
-    for a delivered answer with `answer-file:unattached`.
-- **Review round 5** (`205be2f`, the one extra round the orchestrator
-  approved; changes requested; F-R4-01 confirmed for the current owner):
-  - F-R5-01 (major): admission checked only the current owner's answer.
-    A follow-up that took the thread left an earlier owner's file share
-    (held by the Slack app) unchecked. Admission now checks the thread's
-    unsettled answers of every run in one report.
-  - No round 6 (the orchestrator's decision): the fix goes back to the
-    orchestrator and Jakob unreviewed.
+- **The C-R8-02 side effect: out of #136.** #136 first also let a fix run
+  follow an `uncertain` answer once no post of it could still show (an
+  authority check before every answer post, a Slack app report of
+  deliveries under way, row locks in fix admission). Five review rounds
+  each found a further way a post could still show after admission; all
+  were fixed, the last one (`e77392b`) unreviewed. Jakob decided to split:
+  - #136 keeps C-R4-03 only. The C-R8-02 work was removed with new
+    commits (the review history stays in the branch); it is kept for
+    reference on `wip/c-r8-02-design` (`e77392b`, no PR).
+  - Until its follow-up, a crash mid-send keeps the behaviour accepted
+    under PR C: the `uncertain` answer keeps fix runs out of the thread
+    until the watch expires after 24 hours and reports `expired`.
+  - The follow-up (option B, Jakob's choice): on an `uncertain` answer
+    the watch ends at once and reports that the answer's delivery is
+    unknown and CI fixes have stopped. No Slack app change.
+- **Reviews.** Rounds 1 to 5 on the two-item PR: C-R4-03 was found
+  correct in round 1 and is unchanged since; all findings concerned
+  C-R8-02 (F-R1-01 to F-R5-01, all fixed on `wip/c-r8-02-design`). The
+  reduced diff gets its own rounds (at most 2).
 - **Verification.**
-  - T0–T2 pass at `d265299`.
-  - T3 at `d265299` (images `c-d265299`): `sandbox` 31 (the watch run as
-    GitLab 19.6), `application` 83, `tools` 19, `backup` 18, `settings` 2,
-    `telemetry` 8.
-  - T3 at `3c967f3` (images `c-3c967f3`) and `3c29afd` (`c-3c29afd`, the
-    row locks under the runtime role), `0dc90aa` (`c-0dc90aa`) and
-    `205be2f` (`c-205be2f`): the same suites and counts.
-  - T5 `coding-babysit`: pending.
+  - T0–T2 pass at every head. T3 passed at `d265299` and on every later
+    head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),
+    `application` 83, `tools` 19, `backup` 18, `settings` 2, `telemetry` 8.
+  - The reduced head: pending (T0–T3, T5 `coding-babysit`).
 
 ### Sandbox provider and lifecycle
 
@@ -1773,8 +1710,9 @@ is deferred to a follow-up PR. Round 9 left none of this class.
       Fix: while the poller is on, retention keeps the record until the
       poller processed its end, keeping the age-based expiry only for a
       rollback.
-- [x] **C-R8-02 side effect (accepted by Jakob).** Fixed for an
-      `uncertain` answer in the PR C follow-up; a `retained` one is the open
+- [ ] **C-R8-02 side effect (accepted by Jakob).** Out of #136; its own
+      follow-up ends the watch at once with a report (option B, see "PR C
+      follow-up: the watch's open items"). A `retained` answer is the open
       item below. Trigger: a crash while
       an answer is being sent leaves its delivery `uncertain` (or it stays
       `retained`). Effect: fix admission refuses as busy

@@ -744,23 +744,11 @@ a question waiting, also one whose notice isn't posted yet, an answer not
 yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
-watch. An answer left `uncertain` (the agent stopped while sending it) is
-never sent again. Every post of an answer first checks the run's delivery
-authority with the agent, which refuses once another run took the thread;
-the check waits while a fix admission holds the thread's owner row. So
-only a post the Slack app already started can still show the answer. The
-Slack app reports an operation as under way (`/native-delivery-state`)
-while its delivery runs, for 10 minutes after a post of it that got no
-receipt, and for every operation during its own first 10 minutes (it
-can't vouch for an earlier process's posts), both on its monotonic clock. The admission asks under the
-owner row's lock: once the Slack app reports none, the answer no longer
-holds the thread, and the fix run follows it. A delivered long answer
-whose file wasn't attached waits the same way: its file share may still
-show. The admission asks about every such answer of the thread, also an
-earlier owner's, in one report. If the Slack app can't be
-asked, the answer still holds the thread. Under the thread's
-task lock, the admission checks that the watch is still the one the pass
-read and that the channel still has the GitLab
+watch. An answer left `uncertain` (the agent stopped while sending it)
+counts as not yet presented: it is never sent again, so it keeps fix runs
+out of the thread until the watch expires and reports `expired`. Under
+the thread's task lock, the admission checks that the watch is still the
+one the pass read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that
 assignment again before anything runs and with every authority check,
 also the one before each model request, in the settings that authority
