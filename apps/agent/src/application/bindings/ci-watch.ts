@@ -82,7 +82,13 @@ export type FixAdmission =
   /** The thread is busy (a run, a posted question, capacity): the next pass tries again. */
   | { outcome: 'busy'; reason: string }
   /** Refused for good (authority, settings): the watch ends. */
-  | { outcome: 'refused'; reason: string };
+  | { outcome: 'refused'; reason: string }
+  /**
+   * The thread owner's answer may or may not have reached Slack, and is
+   * never sent again: a fix run must not follow it, so the watch ends
+   * (C-R8-02, option B).
+   */
+  | { outcome: 'delivery_unknown' };
 
 /** The fix run of an event ID: never admitted, waiting (active or on a question), or ended. */
 export type FixRunState = { state: 'none' } | { state: 'waiting' | 'ended'; runId: string };
@@ -726,6 +732,12 @@ export class CiWatchPoller {
       throw new WatchEnd(
         'refused',
         `The CI fix run for !${watch.mrIid} could not start (${admission.reason}). ${WATCH_ENDS}.`,
+        watch,
+      );
+    if (admission.outcome === 'delivery_unknown')
+      throw new WatchEnd(
+        'delivery_unknown',
+        `The delivery of the answer for task merge request !${watch.mrIid} is unknown, so CI fixes have stopped. ${WATCH_ENDS}.`,
         watch,
       );
     this.options.log.info(

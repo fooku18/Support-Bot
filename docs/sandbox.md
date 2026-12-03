@@ -758,10 +758,16 @@ yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
 watch. An answer left `uncertain` (the agent stopped while sending it)
-counts as not yet presented: it is never sent again, so it keeps fix runs
-out of the thread for as long as the watch lasts. The watch still ends
-as usual (a pipeline that passes, a merged MR), else it expires after 24
-hours and reports `expired`. Under
+may or may not have reached Slack and is never sent again, so no fix run
+may follow it: when the admission finds the thread owner's answer
+`uncertain` and no send of it is under way in the agent (a send marks it
+`uncertain` when it takes the retained answer, before it calls Slack, and
+the admission then waits as busy; a presentation that finds it taken
+already, after a `status` mention, sends nothing and doesn't count),
+the watch ends at once (`delivery_unknown`) and reports "The
+delivery of the answer for task merge request !<iid> is unknown, so CI
+fixes have stopped. The CI watch ends." An answer still `retained` can be
+presented later and keeps the admission waiting as busy. Under
 the thread's task lock, the admission checks that the watch is still the
 one the pass read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that
@@ -794,7 +800,10 @@ report, so a restart sends that report, not a new one. A failure before
 the report was admitted (a database error) keeps the saved end for the
 next pass, for up to 48 hours after the last publication, also when a
 follow-up took the thread meanwhile; a refusal of the recipient's
-authority drops it. Then the record goes, and the
+authority drops it. Once admitted, the report is sent at most once and
+never retried: a stop of the agent between its admission and the send,
+or a send that fails, leaves the thread without it (one end, at most one
+send). Then the record goes, and the
 task-completion check runs for the workspace.
 
 **The sandbox meanwhile.** When a run of a watched workspace ends, and on

@@ -945,14 +945,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // The prompt carries job logs read through the watch's GitLab
         // assignment: only while the channel still holds it (C-R9-01).
         if (!(await fix.assigned())) fail('ci_fix_assignment_revoked');
-        // The current owner's answer (the publishing run's, with the MR link)
-        // is presented first: a fix run taking the thread now would make its
-        // recipient check fail as `stale_owner` (C-R8-02).
-        const presenting = await tx.query(
-          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
-          [current.run_id],
-        );
-        if (presenting.rowCount) fail('answer_presentation_pending');
+        // The current owner's answer (the publishing run's, with the MR link;
+        // one delivery per run) is presented first: a fix run taking the
+        // thread now would make its recipient check fail as `stale_owner`
+        // (C-R8-02). One whose send may or may not have reached Slack is
+        // never sent again: no fix run follows it, the watch ends (option B).
+        const sends = delivery.observeSends(current.run_id);
+        let sent = true;
+        let answer;
+        try {
+          answer = (
+            await tx.query<{ outcome: string }>(
+              'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1',
+              [current.run_id],
+            )
+          ).rows[0];
+        } finally {
+          sent = await sends.end();
+        }
+        if (answer?.outcome === 'retained') fail('answer_presentation_pending');
+        if (answer?.outcome === 'uncertain') {
+          // A send marks it `uncertain` before it calls Slack: a send of this
+          // answer under way, or one that took it while the row was read, is
+          // still presenting it (H-R1-01); another run's send (H-R2-01) or a
+          // presentation that found it taken already (H-R3-01) is not. Only
+          // one this process isn't sending is unknown.
+          if (sent) fail('answer_presentation_pending');
+          fail('answer_delivery_unknown');
+        }
       }
       if (expectedOwner) {
         // Check participation under the same lock that transfers ownership.
@@ -1047,6 +1067,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }),
       );
     } catch (error) {
+      if (error instanceof CoordinatorError && error.code === 'answer_delivery_unknown')
+        return { outcome: 'delivery_unknown' };
       if (error instanceof CoordinatorError)
         return FIX_BUSY.has(error.code)
           ? { outcome: 'busy', reason: error.code }

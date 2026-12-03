@@ -47,7 +47,7 @@ function setup(
     /** The framework's run store (inspection of suspended runs). */
     storage?: unknown;
     /** Answers the task lock's connection doesn't know (null: the default). */
-    clientQuery?: (sql: string) => { rows: unknown[]; rowCount: number } | null;
+    clientQuery?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** Sees each configuration the service reads. */
     configured?: (cfg: object) => void;
   } = {},
@@ -89,9 +89,9 @@ function setup(
     on: vi.fn(),
     off: vi.fn(),
     release: vi.fn(),
-    query: vi.fn(async (sql: string) => {
+    query: vi.fn(async (sql: string, values: unknown[] = []) => {
       queries.push(sql);
-      const answered = more.clientQuery?.(sql);
+      const answered = more.clientQuery?.(sql, values);
       if (answered) return answered;
       if (sql.includes('pg_try_advisory_lock')) return { rows: [{ held: more.held ?? true }] };
       // The admission of a new request (and its task) succeeds.
@@ -856,33 +856,43 @@ it("a watch that ends withdraws its fix run's question, and the thread takes a n
   await s.service.close();
 });
 
-it("a fix run waits while the current owner's answer awaits its presentation (C-R8-02)", async () => {
+it("a fix run waits while the current owner's answer awaits its presentation, and its unknown delivery ends the watch (C-R8-02)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   let outcome: string | null = 'retained';
+  const read: unknown[] = [];
   const s = setup(watch.binding, {
     send: async () => ({ ts: '1794740099.000001' }),
     query: (sql) =>
       sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
         ? { rows: [], rowCount: 0 }
         : null,
-    clientQuery: (sql) => {
+    clientQuery: (sql, values) => {
       if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
         return { rows: [s.row], rowCount: 1 };
-      if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN'))
-        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
+      // The owner's run has one delivery: its answer.
+      if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
+        read.push(values[0]);
+        return outcome === null ? { rows: [], rowCount: 0 } : { rows: [{ outcome }], rowCount: 1 };
+      }
       return null;
     },
     storage: { getStore: async () => undefined },
   });
   await passOnce(s);
-  for (const pending of ['retained', 'uncertain']) {
+  for (const [pending, admission] of [
+    ['retained', { outcome: 'busy', reason: 'answer_presentation_pending' }],
+    // Never sent again: no fix run may follow it (option B).
+    ['uncertain', { outcome: 'delivery_unknown' }],
+  ] as const) {
     outcome = pending;
+    read.length = 0;
     s.client.query.mockClear();
-    expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
-      outcome: 'busy',
-      reason: 'answer_presentation_pending',
-    });
+    expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual(
+      admission,
+    );
+    // The current owner's delivery was read.
+    expect(read).toEqual([s.row.run_id]);
     // Nothing was admitted: the owner keeps the thread for its answer.
     expect(s.client.query).toHaveBeenCalledWith('ROLLBACK');
     expect(
@@ -891,6 +901,198 @@ it("a fix run waits while the current owner's answer awaits its presentation (C-
       ),
     ).toBe(false);
   }
+  await s.service.close();
+});
+
+it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01, H-R2-01, H-R3-01)", async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const OTHER = '00000000-0000-4000-8000-0000000000b2';
+  // Each run's delivery, as the table holds it.
+  const outcomes = new Map<string, string>();
+  const sent: string[] = [];
+  let sendGate: Promise<void> | null = null;
+  let claimGate: Promise<void> | null = null;
+  let onClaim: (() => void) | null = null;
+  let onRead: (() => Promise<void>) | null = null;
+  let readAfter = false;
+  const send: NativeAgentSender = async (value) => {
+    sent.push(value.text);
+    await sendGate;
+    return { ts: '1794740099.000002' };
+  };
+  const sends: Promise<unknown>[] = [];
+  const deliver = (runId = s.row.run_id) => {
+    const done = s.service.deliver(runId, request.userId, s.row.owner, send).catch(() => {});
+    sends.push(done);
+    return done;
+  };
+  const s = setup(watch.binding, {
+    send,
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2'))
+        return { rows: [], rowCount: 0 };
+      if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
+        return { rows: [], rowCount: 0 };
+      if (
+        sql.startsWith(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model:%'",
+        )
+      )
+        return { rows: [{ action: 'model:m:medium' }], rowCount: 1 };
+      const transition =
+        /SET outcome='(\w+)'(?:,slack_ts=\$2)?\s+WHERE run_id=\$1 AND outcome='(\w+)'/.exec(sql);
+      if (transition) {
+        const runId = String(values[0]);
+        const apply = () => {
+          if (outcomes.get(runId) !== transition[2]) return { rows: [], rowCount: 0 };
+          outcomes.set(runId, transition[1]!);
+          const text = 'The answer.';
+          const row = {
+            run_id: runId,
+            operation_id: '00000000-0000-4000-8000-0000000000c1',
+            text,
+            sha256: 'x',
+            bytes: text.length,
+          };
+          return { rows: [row], rowCount: 1 };
+        };
+        if (transition[1] !== 'uncertain' || !claimGate) return apply();
+        // The claim of the retained answer: applied, its answer held in flight.
+        const result = apply();
+        onClaim?.();
+        return claimGate.then(() => result) as never;
+      }
+      return null;
+    },
+    clientQuery: (sql) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      if (sql === 'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1') {
+        // The row as the read sees it: at its start, or after what happens
+        // during it (`readAfter`).
+        const now = () => ({ rows: [{ outcome: outcomes.get(s.row.run_id) }], rowCount: 1 });
+        const seen = now();
+        const during = onRead;
+        onRead = null;
+        if (!during) return seen;
+        return during().then(() => (readAfter ? now() : seen)) as never;
+      }
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  const admit = () => watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true);
+  const busy = { outcome: 'busy', reason: 'answer_presentation_pending' };
+  const unknown = { outcome: 'delivery_unknown' };
+  const sending = async () => {
+    for (let i = 0; i < 50 && sent.length === 0; i++) await Promise.resolve();
+    expect(sent).toHaveLength(1);
+  };
+  const reset = async () => {
+    await Promise.all(sends);
+    outcomes.set(s.row.run_id, 'retained');
+    sent.length = 0;
+    sendGate = claimGate = null;
+    onClaim = null;
+    readAfter = false;
+  };
+  let release!: () => void;
+
+  // A send under way: the answer is `uncertain` before Slack is called.
+  await reset();
+  sendGate = new Promise<void>((resolve) => (release = resolve));
+  void deliver();
+  await sending();
+  expect(await admit()).toEqual(busy);
+  release();
+
+  // A send under way when the admission began, which ends during its read.
+  await reset();
+  sendGate = new Promise<void>((resolve) => (release = resolve));
+  void deliver();
+  await sending();
+  onRead = async () => {
+    release();
+    await Promise.all(sends);
+  };
+  expect(await admit()).toEqual(busy);
+
+  // A claim in flight when the admission begins: it took the answer.
+  await reset();
+  claimGate = new Promise<void>((resolve) => (release = resolve));
+  await new Promise<void>((issued) => {
+    onClaim = issued;
+    void deliver();
+  });
+  const first = admit();
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  release();
+  expect(await first).toEqual(busy);
+
+  // A claim issued during the read, still in flight when the read ends: it
+  // took the answer the read sees, so the admission waits for it.
+  await reset();
+  claimGate = new Promise<void>((resolve) => (release = resolve));
+  readAfter = true;
+  onRead = () =>
+    new Promise<void>((issued) => {
+      onClaim = issued;
+      void deliver();
+    });
+  const admitted = admit();
+  // Released once the read ended and the admission waits for the claim.
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  release();
+  expect(await admitted).toEqual(busy);
+
+  // A presentation of an answer already `uncertain` (a `status` mention)
+  // takes nothing and sends nothing: the delivery is unknown (H-R3-01).
+  await reset();
+  outcomes.set(s.row.run_id, 'uncertain');
+  onRead = () => deliver().then(() => {});
+  expect(await admit()).toEqual(unknown);
+  expect(sent).toEqual([]);
+
+  // Another run's send during the read doesn't present this answer (H-R2-01).
+  await reset();
+  outcomes.set(s.row.run_id, 'uncertain');
+  outcomes.set(OTHER, 'retained');
+  onRead = () => deliver(OTHER).then(() => {});
+  expect(await admit()).toEqual(unknown);
+  expect(sent).toEqual(['The answer.']);
+  await s.service.close();
+});
+
+it('an end report admitted before a stop is not sent again: one end, at most one send (H-R1-02)', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const sent: string[] = [];
+  const key = 'group__app:1:aaaaaaaaaaaa:delivery_unknown';
+  const action = `notice:ci-watch:${digest(key)}`;
+  const s = setup(watch.binding, {
+    send: async (value) => {
+      sent.push(value.text);
+      return { ts: '1794740099.000001' };
+    },
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [s.row], rowCount: 1 };
+      // Admitted before the agent stopped; its send never happened.
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q'))
+        return values[1] === action ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
+      if (sql.startsWith('INSERT INTO native_agents.actions')) throw new Error('admitted again');
+      return null;
+    },
+    storage: { getStore: async () => undefined },
+  });
+  await passOnce(s);
+  // The poller's next pass reports the saved end: it resolves, and nothing is sent.
+  await expect(
+    watch.hooks().report(s.workspaceId, watchOf(), key, 'The CI watch ends.'),
+  ).resolves.toBeUndefined();
+  expect(sent).toEqual([]);
   await s.service.close();
 });
 
