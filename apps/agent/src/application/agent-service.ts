@@ -795,12 +795,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * holds a question. Without its watch the answer would be refused, so
    * the question is withdrawn as after a settings change (`notice:failure`;
    * the watch's report is its notice), and the thread takes new requests
-   * again (C-R10-02). A run executing now finds its watch gone itself.
-   * True while the question is withdrawn (also by an earlier attempt of the
-   * report), so a retried report says so too.
+   * again (C-R10-02). Only the fix run of the ending watch's checkout
+   * (C-R11-01). A run executing now finds its watch gone itself. True while
+   * the question is withdrawn (also by an earlier attempt of the report), so
+   * a retried report says so too.
    */
-  async function withdrawFixQuestion(r: IdentityRow) {
-    if (fixRunSlug(r.accepted.eventId) === null || active.has(r.run_id)) return false;
+  async function withdrawFixQuestion(r: IdentityRow, watch: CiWatch) {
+    if (fixRunSlug(r.accepted.eventId) !== watch.slug || active.has(r.run_id)) return false;
     const { suspended } = await readNativeRun(options.storage, r.run_id);
     if (!suspended) return false;
     const { rows } = await options.pool.query<{ action: string }>(
@@ -809,6 +810,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     if (rows.some((a) => a.action === 'cancel')) return false;
     if (rows.length) return true;
+    // The question's notice is claimed first: a presentation racing this
+    // either posted the question before (it is withdrawn now, and the report
+    // says so) or finds the notice taken and posts nothing (C-R11-02).
+    await options.pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+      [
+        r.run_id,
+        `notice:question:${suspended.toolCallId}`,
+        r.accepted.userId,
+        digest(FIX_QUESTION_WITHDRAWN),
+      ],
+    );
     const withdrawn = await options.pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
       [r.run_id, 'notice:failure', r.accepted.userId, digest(FIX_QUESTION_WITHDRAWN)],
@@ -1044,7 +1057,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!r) return;
     // Before the report (also one that is refused): the question is never
     // left open after its watch (C-R10-02).
-    const notice = (await withdrawFixQuestion(r)) ? `${text} ${FIX_QUESTION_WITHDRAWN}` : text;
+    const notice = (await withdrawFixQuestion(r, watch))
+      ? `${text} ${FIX_QUESTION_WITHDRAWN}`
+      : text;
     try {
       await authorize(r, 'task.read');
     } catch (error) {

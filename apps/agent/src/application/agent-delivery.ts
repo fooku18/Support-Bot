@@ -136,7 +136,10 @@ export function createNativeAgentDelivery(
           // A question needs an answer, and an answer runs only under the
           // run's accepted settings. After a settings change it could never be
           // answered, so the run ends with the failure notice instead.
-          const asked = cancelled ? undefined : inspected.suspended;
+          // A question already withdrawn (the end of a fix run's watch) is
+          // never posted after it (C-R11-02).
+          const withdrawn = inspected.actions.some((a) => a.action === 'notice:failure');
+          const asked = cancelled || withdrawn ? undefined : inspected.suspended;
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);

@@ -17,6 +17,7 @@ import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.j
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { writeIntent } from '../../src/domain/publication/publisher.js';
+import { readWatch } from '../../src/domain/publication/ci-watch.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const TOKEN = 'glpat-fixture-credential-4567';
@@ -430,6 +431,18 @@ describe('the task-completion sweep of the binding', () => {
     // its own (C-R10-01).
     expect(await watch.assigned(WORKSPACE, 'group__app', config(false))).toBe(false);
     expect(await watch.assigned(WORKSPACE, 'group__app', config(true))).toBe(true);
+    // A watch whose end is saved (its report pending) serves no fix run (C-R11-02).
+    const file = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
+    const saved = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(saved), ended: { key: 'k', text: 'CI watch expired.' } }),
+    );
+    // A valid record with a saved end, not a damaged one.
+    expect(readWatch(storageDir, WORKSPACE, 'group__app')?.ended?.key).toBe('k');
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);
+    fs.writeFileSync(file, saved);
+    expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
     // The channel lost its GitLab assignment: the watch's authority is gone.
     channelAssigned = false;
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(false);

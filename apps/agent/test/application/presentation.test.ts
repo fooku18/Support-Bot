@@ -8,7 +8,11 @@ const owner = '00000000-0000-4000-8000-000000000302';
 
 /** Presentation of a run without a retained answer; inspection is scripted. */
 function fixture(
-  inspection: { active: boolean; suspended?: { question: string; toolCallId: string } },
+  inspection: {
+    active: boolean;
+    suspended?: { question: string; toolCallId: string };
+    actions?: { action: string }[];
+  },
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
 ) {
@@ -19,6 +23,9 @@ function fixture(
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
     if (sql.startsWith('INSERT INTO native_agents.actions')) {
+      // One action per run, as the table's key keeps it.
+      if ((inspection.actions ?? []).some((a) => a.action === params[1]))
+        return { rows: [], rowCount: 0 };
       actions.push(params);
       return { rows: [{ action: params[1] }], rowCount: 1 };
     }
@@ -148,6 +155,26 @@ describe('native presentation', () => {
     expect(f.log.warn.mock.calls.map(([m]) => m)).toContain(
       `native failure notice run_id=${runId}; question withdrawn reason=ci_fix_assignment_revoked`,
     );
+  });
+
+  it('never posts a question after its withdrawal (C-R11-02)', async () => {
+    const question = { question: 'Which?', toolCallId: 'call-1' };
+    // The watch's end withdrew the question while its notice awaited
+    // presentation: with the notice claimed, and (a record without the claim)
+    // without it.
+    for (const recorded of [
+      [{ action: 'notice:question:call-1' }, { action: 'notice:failure' }],
+      [{ action: 'notice:failure' }],
+    ]) {
+      const f = fixture({ active: false, suspended: question, actions: recorded });
+      const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+      expect(await f.service.present(runId, 'UOWNER', owner, send)).toEqual({
+        duplicate: true,
+        notice: 'notice:failure',
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(f.actions).toEqual([]);
+    }
   });
 
   it.each([

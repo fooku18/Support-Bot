@@ -248,7 +248,8 @@ export function nativeCoding(options: {
           recheck: (workspaceId: string) => tasks.recheck(workspaceId),
           assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
             const watched = readWatch(options.storageDir, workspaceId, slug);
-            if (!watched) return false;
+            // A watch whose end is saved serves no fix run any more (C-R11-02).
+            if (!watched || watched.ended) return false;
             const { teamId, channelId, instanceId } = watched.assignment;
             const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
             return (

@@ -952,3 +952,117 @@ it('when a run of a watched thread ends, the sandbox is suspended for the pipeli
     } else expect(s.sandbox.suspendForPipeline).not.toHaveBeenCalled();
   }
 });
+
+/**
+ * A thread whose current owner is the fix run of checkout `group__app`,
+ * suspended on question `tool-1` (posted when `posted`), for the reports of
+ * its own and of other checkouts' watches.
+ */
+async function fixQuestionThread(posted: boolean) {
+  const watch = withWatch();
+  const sent: string[] = [];
+  const send: NativeAgentSender = async (value) => {
+    sent.push(value.text);
+    return { ts: '1794740099.000001' };
+  };
+  const FIX = 'run-fix';
+  const actions = new Set<string>(posted ? [`${FIX}:notice:question:tool-1`] : []);
+  /** Every action inserted, in order. */
+  const inserted: string[] = [];
+  const snapshot = {
+    status: 'suspended',
+    context: {
+      'durable-agentic-execution': {
+        status: 'suspended',
+        suspendPayload: {
+          type: 'suspension',
+          toolName: 'ask_user',
+          toolCallId: 'tool-1',
+          toolCallSuspended: { question: 'Which branch?' },
+        },
+      },
+    },
+  };
+  const s = setup(watch.binding, {
+    send,
+    query: (sql, values) => {
+      if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+        return { rows: [fixRow()], rowCount: 1 };
+      if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q')) {
+        const found = [...actions].some((a) => a.endsWith(`:${String(values[1])}`));
+        return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
+      }
+      if (/^SELECT (1|action) FROM native_agents\.actions WHERE run_id=\$1 AND action/.test(sql)) {
+        const asked = [
+          ...[...sql.matchAll(/'([a-z:]+)'/g)].map((m) => m[1]!),
+          ...(sql.includes('$2') ? [String(values[1])] : []),
+        ];
+        const rows = asked
+          .filter((a) => actions.has(`${String(values[0])}:${a}`))
+          .map((action) => ({ action }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('INSERT INTO native_agents.actions')) {
+        const key = `${values[0]}:${values[1]}`;
+        if (actions.has(key)) return { rows: [], rowCount: 0 };
+        actions.add(key);
+        inserted.push(key);
+        return { rows: [{ action: values[1] }], rowCount: 1 };
+      }
+      if (
+        sql.startsWith(
+          'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+        )
+      )
+        return { rows: [{ run_id: FIX }], rowCount: 1 };
+      return null;
+    },
+    storage: { getStore: async () => ({ getWorkflowRunById: async () => ({ snapshot }) }) },
+  });
+  const fixRow = () => ({
+    ...s.row,
+    run_id: FIX,
+    accepted: { ...request, eventId: 'ci-fix:group__app:100' },
+  });
+  await passOnce(s);
+  return { s, hooks: watch.hooks(), sent, actions, inserted, FIX };
+}
+
+it("another checkout's watch ending leaves a fix run's question in place (C-R11-01)", async () => {
+  vi.useFakeTimers();
+  const t = await fixQuestionThread(true);
+  // Checkout `group__other` of the same thread passes while the fix run of
+  // `group__app` waits on its posted question.
+  const other = { ...watchOf(), slug: 'group__other' };
+  await t.hooks.report(t.s.workspaceId, other, 'group__other:1:bbbbbbbbbbbb:passed', 'CI passed.');
+  expect(t.sent).toEqual(['CI passed.']);
+  expect(t.actions.has(`${t.FIX}:notice:failure`)).toBe(false);
+  // The question still holds its own watch: the answer resumes the fix run.
+  expect(await t.hooks.fixRun(watchOf(), 'ci-fix:group__app:100')).toEqual({
+    state: 'waiting',
+    runId: t.FIX,
+  });
+  await t.s.service.close();
+});
+
+it('a withdrawal claims the question notice first, so a presentation after it posts nothing (C-R11-02)', async () => {
+  vi.useFakeTimers();
+  // The question's notice was not posted yet when the watch ends.
+  const t = await fixQuestionThread(false);
+  await t.hooks.report(
+    t.s.workspaceId,
+    watchOf(),
+    'group__app:1:aaaaaaaaaaaa:expired',
+    'CI watch expired.',
+  );
+  // The question's notice is taken before the withdrawal is recorded: a
+  // presentation that inspected the run earlier finds it taken and posts nothing.
+  expect(t.inserted.slice(0, 2)).toEqual([
+    `${t.FIX}:notice:question:tool-1`,
+    `${t.FIX}:notice:failure`,
+  ]);
+  expect(t.sent).toEqual([
+    "CI watch expired. The fix run's open question is withdrawn; a new request in this thread starts fresh.",
+  ]);
+  await t.s.service.close();
+});
