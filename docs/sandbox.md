@@ -673,7 +673,8 @@ lost) keeps it. A pending record left behind becomes the watch on the next
 pass only if its receipt was confirmed for the commit the publication
 journal completed; otherwise it goes. A pending record still there (also
 one of the same run) is never overwritten: a publication of the same
-checkout is refused until an idle pass has resolved it. A record or journal that can't be read (an I/O
+checkout is refused until an idle pass has resolved it. So is one whose
+watch saved its end but hasn't reported it yet. A record or journal that can't be read (an I/O
 error) is kept for the next pass; only a record whose content is damaged
 goes. The watch holds the task
 merge request, the published commit and the earlier ones of this watch, the
@@ -752,8 +753,9 @@ thread's current request (never twice in a thread; a later watch of the
 same commit reports its own end); the end is saved in the record before the
 report, so a restart sends that report, not a new one. A failure before
 the report was admitted (a database error) keeps the saved end for the
-next pass, for up to 48 hours after the last publication; a refusal of
-the recipient's authority drops it. Then the record goes, and the
+next pass, for up to 48 hours after the last publication, also when a
+follow-up took the thread meanwhile; a refusal of the recipient's
+authority drops it. Then the record goes, and the
 task-completion check runs for the workspace.
 
 **The sandbox meanwhile.** When a run of a watched workspace ends, and on

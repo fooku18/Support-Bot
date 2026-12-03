@@ -23,11 +23,12 @@ import {
   listWatches,
   WATCH_MAX_AGE_MS,
   WATCH_NO_PIPELINE_MS,
+  writePending,
   writeWatch,
   type CiWatch,
   type WatchThread,
 } from '../../src/domain/publication/ci-watch.js';
-import { writeIntent } from '../../src/domain/publication/publisher.js';
+import { readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
 import type { GitlabNormalizedResult } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 
 const WS = 'a'.repeat(16) + 'e'.repeat(48);
@@ -1264,6 +1265,89 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     await p.pass(hooks);
     expect(watchNow()).toBeNull();
     expect(lines.some((line) => line.includes('ci watch report failed'))).toBe(true);
+  });
+
+  it("a sibling's unreadable pending record doesn't keep another checkout from its watch (C-R7-01)", async () => {
+    const p = poller();
+    // Checkout 1: a confirmed publication whose watch a restart left pending.
+    publish(p, A, false, { watched: false });
+    receipts.set('run-1', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'success');
+    // Checkout 2: a pending record that can't be read.
+    const dir = path.join(storageDir, 'workspaces', WS, 'watch');
+    const sibling = path.join(dir, `${SLUG}-2.pending`);
+    fs.copyFileSync(path.join(dir, `${SLUG}.pending`), sibling);
+    const read = fs.readFileSync.bind(fs);
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (String(file) === sibling)
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      return (read as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      await p.pass(hooks);
+      // Its own publication of the checkout isn't blocked by the sibling either.
+      expect(() =>
+        p.begin(WS, {
+          version: 1,
+          slug: SLUG,
+          runId: 'run-9',
+          project: 'group/app',
+          thread: THREAD,
+          fixRun: false,
+          pushedAtMs: now,
+        }),
+      ).not.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+    expect(fs.existsSync(sibling)).toBe(true);
+    expect(
+      lines.some((line) =>
+        line.includes(`ci watch kept workspace=${WS.slice(0, 16)} slug=${SLUG}-2`),
+      ),
+    ).toBe(true);
+  });
+
+  it('a publication waits for the report of the end its watch saved; the end is reported once (C-R7-02)', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    reportFailures = 1;
+    await p.pass(hooks);
+    expect(watchNow()?.ended).not.toBeNull();
+    const pending = (runId: string) => ({
+      version: 1 as const,
+      slug: SLUG,
+      runId,
+      project: 'group/app',
+      thread: THREAD,
+      fixRun: false,
+      pushedAtMs: now,
+    });
+    // A follow-up's publication is refused before its push.
+    expect(() => p.begin(WS, pending('run-2'))).toThrow(/awaits its report/);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    // A pending record that got there anyway (a crash window) is never
+    // promoted over the saved end: the end is reported first.
+    writePending(storageDir, WS, pending('run-2'));
+    writeIntent(storageDir, WS, SLUG, {
+      ...readIntent(storageDir, WS, SLUG)!,
+      commit: B,
+      runId: 'run-2',
+    });
+    expect(() => p.published(WS, SLUG, 'run-2')).toThrow(/awaits its report/);
+    expect(watchNow()?.ended).not.toBeNull();
+    receipts.set('run-2', { outcome: 'confirmed', commit: B });
+    mr.sha = B;
+    pipeline(101, B, 'running');
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+    expect(watchNow()).toMatchObject({ sha: B, ended: null });
+    expect(listPending(storageDir, WS)).toEqual([]);
   });
 
   it('watches a checkout with the longest name a clone gives it; its fix event ID fits an admission', () => {

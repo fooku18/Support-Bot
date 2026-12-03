@@ -955,8 +955,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     try {
       await authorize(r, 'task.read');
     } catch (error) {
-      // A refusal (409) is final; anything else may pass.
-      if (!(error instanceof CoordinatorError) || error.status !== 409) throw error;
+      // A refusal (409) is final; anything else may pass. A follow-up that
+      // took the thread meanwhile (`stale_owner`) is not a refusal: the next
+      // pass reads the current request again (C-R7-03).
+      if (
+        !(error instanceof CoordinatorError) ||
+        error.status !== 409 ||
+        error.code === 'stale_owner'
+      )
+        throw error;
       options.log.warn(
         `native notice refused run_id=${r.run_id} notice=ci-watch reason=${reason(error)}`,
       );

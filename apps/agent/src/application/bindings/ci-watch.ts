@@ -216,16 +216,19 @@ export class CiWatchPoller {
    * whose watch a restart or a failed promotion left to the recovery, or an
    * uncertain one), also one of this run: it is never overwritten, so this
    * publication is refused until an idle pass resolved it (C-R4-01,
-   * C-R5-01). A promotion or a sure failure removes the record.
+   * C-R5-01). A promotion or a sure failure removes the record. A watch
+   * whose end is saved but not yet reported is not replaced either: the
+   * publication is refused until a pass reported it (C-R7-02). Only this
+   * checkout's records are read (C-R7-01).
    */
   begin(workspaceId: string, pending: PendingWatch): void {
-    const earlier = listPending(this.options.storageDir, workspaceId).find(
-      (entry) => entry.slug === pending.slug,
-    );
-    if (earlier)
+    const earlier = readPending(this.options.storageDir, workspaceId, pending.slug);
+    if (earlier !== undefined)
       throw new Error(
-        `an earlier publication of ${pending.slug} awaits its watch recovery (run ${earlier.pending?.runId ?? 'unknown'})`,
+        `an earlier publication of ${pending.slug} awaits its watch recovery (run ${earlier?.runId ?? 'unknown'})`,
       );
+    if (readWatch(this.options.storageDir, workspaceId, pending.slug)?.ended)
+      throw new Error(`the end of the earlier watch of ${pending.slug} awaits its report`);
     writePending(this.options.storageDir, workspaceId, pending);
   }
 
@@ -242,9 +245,7 @@ export class CiWatchPoller {
    * line, or null when there is nothing to watch.
    */
   published(workspaceId: string, slug: string, runId: string): string | null {
-    const pending = listPending(this.options.storageDir, workspaceId).find(
-      (entry) => entry.slug === slug,
-    )?.pending;
+    const pending = readPending(this.options.storageDir, workspaceId, slug);
     const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
     if (
       !pending ||
@@ -259,9 +260,11 @@ export class CiWatchPoller {
       removePending(this.options.storageDir, workspaceId, slug, runId);
       return null;
     }
-    const previous = listWatches(this.options.storageDir, workspaceId).find(
-      (entry) => entry.slug === slug,
-    )?.watch;
+    const previous = readWatch(this.options.storageDir, workspaceId, slug);
+    // A saved end not yet reported is never overwritten: the pending record
+    // stays, and the recovery promotes it once the end was reported (C-R7-02).
+    if (previous?.ended)
+      throw new Error(`the end of the earlier watch of ${slug} awaits its report`);
     const watch = watchPublication(previous ?? null, {
       slug,
       host: intent.host,
@@ -369,6 +372,14 @@ export class CiWatchPoller {
         // still run (C-R5-02, C-R6-01). A checkout whose pending record
         // can't be resolved isn't judged: its older watch must not advance.
         try {
+          // A saved end first: its report decides nothing new, and a pending
+          // publication of the checkout waits for it (C-R7-02).
+          const saved = readWatch(this.options.storageDir, workspaceId, slug);
+          if (saved?.ended) {
+            if (!(await this.finish(workspaceId, saved, hooks))) continue;
+            ended = true;
+            if (hooks.busy(workspaceId)) break;
+          }
           if (!(await this.recover(workspaceId, slug, hooks))) break;
           // Read right before it is acted on, never from an earlier snapshot (C-R6-02).
           const watch = readWatch(this.options.storageDir, workspaceId, slug);
@@ -473,9 +484,7 @@ export class CiWatchPoller {
 
   /** Whether the file still holds this generation of the watch. */
   private current(workspaceId: string, watch: CiWatch): boolean {
-    const found = listWatches(this.options.storageDir, workspaceId).find(
-      (entry) => entry.slug === watch.slug,
-    )?.watch;
+    const found = readWatch(this.options.storageDir, workspaceId, watch.slug);
     return found !== undefined && found !== null && sameGeneration(found, watch);
   }
 

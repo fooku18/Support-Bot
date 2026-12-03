@@ -406,8 +406,9 @@ export function removePending(
   runId?: string,
 ): void {
   if (runId !== undefined) {
-    const found = listPending(storageDir, workspaceId).find((entry) => entry.slug === slug);
-    if (found?.pending && found.pending.runId !== runId) return;
+    // Only this checkout's record is read (C-R7-01).
+    const found = readPending(storageDir, workspaceId, slug);
+    if (found && found.runId !== runId) return;
   }
   fs.rmSync(pendingFile(storageDir, workspaceId, slug), { force: true });
 }

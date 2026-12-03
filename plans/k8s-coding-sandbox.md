@@ -585,7 +585,10 @@ poller reads, no fix runs, and runs behave as in B3.
   can't be resolved isn't judged (C-R5-02, C-R6-01, C-R6-02). A report
   that fails before its notice was admitted keeps the saved end for the
   next pass, up to 48 hours after the last publication; a refusal drops it
-  (C-R6-03). A read error of a watch, pending record or
+  (C-R6-03), a follow-up that took the thread meanwhile doesn't (C-R7-03).
+  A saved end is reported before anything else of its checkout, and a
+  publication waits for it (C-R7-02). Lookups read only their checkout's
+  records (C-R7-01). A read error of a watch, pending record or
   the journal keeps them for the next pass; only content that fails
   validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
@@ -1473,7 +1476,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   `telemetry` 8. The `two-apps…` check passed in every run since its fix.
   After review round 1, at `0e671c3` (images `c-0e671c3`): `sandbox` 31,
   `application` 83, `tools` 18, `backup` 18, `settings` 2, `telemetry` 8. After round 2, at `f48d7da` (images `c-f48d7da`): the same six suites
-  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same.
+  pass with the same counts. After round 3, at `fa4310f` (images `c-fa4310f`): the same six suites pass with the same counts. After round 4, at `303fac8` (images `c-303fac8`): the same. After round 5, at `99479f2` (images `c-99479f2`): the same. After round 6, at `4bc7201` (images `c-4bc7201`): the same.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1535,8 +1538,13 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   last under the raised cap): changes, three major findings, fixed in the
   next commit: per-checkout recovery and error handling (C-R6-01), damaged
   records judged as they are read (C-R6-02), a report kept after a
-  transient failure before its admission (C-R6-03). More rounds need the
-  orchestrator's OK.
+  transient failure before its admission (C-R6-03). The orchestrator
+  raised the cap to 8 rounds (majors always fixed; a minor deferred only
+  with the reviewer's agreement). Round 7 (`4bc7201`): changes, three
+  major findings, fixed in the next commit: lookups by checkout only
+  (C-R7-01), a saved end reported before a new publication of its
+  checkout (C-R7-02), a report retried after a change of the thread's
+  owner (C-R7-03).
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.
