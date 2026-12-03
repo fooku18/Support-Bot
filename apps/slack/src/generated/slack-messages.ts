@@ -137,8 +137,12 @@ export function parseSlackMessageLink(value: unknown): SlackMessageLink | null {
   return { channelId: path[1]!, messageTs: `${path[2]}.${path[3]}`, threadTs: thread };
 }
 
+export function slackPermalinkId(ts: string): string {
+  return `p${ts.replace('.', '')}`;
+}
+
 /** @public */
 export function formatSlackMessageLink(host: string, link: SlackMessageLink): string {
-  const path = `https://${host}/archives/${link.channelId}/p${link.messageTs.replace('.', '')}`;
+  const path = `https://${host}/archives/${link.channelId}/${slackPermalinkId(link.messageTs)}`;
   return link.threadTs ? `${path}?thread_ts=${link.threadTs}&cid=${link.channelId}` : path;
 }
