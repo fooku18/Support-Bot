@@ -871,7 +871,7 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
     watch ends.", no fix run, the record removed. Like every end, the
     report is one logical end with at most one send: once admitted it is
     never sent again, so a stop between its admission and the send loses
-    it (C-R6-03; open item below).
+    it (C-R6-03; accepted by Jakob as a known gap, open item below).
   - No Slack app change, no schema change, no new route. The reference
     design on `wip/c-r8-02-design` is not restored.
 - **Files.** `apps/agent/src/application/agent-service.ts` (the
@@ -914,10 +914,22 @@ Scope: the C-R8-02 side effect only, as option B (Jakob's decision).
       nothing and sends nothing, so it kept an unknown answer's watch
       alive. Fixed: a send counts only once it takes the `retained`
       answer; a claim in flight is awaited.
-  - Round 3 was the last round the brief allows; a round on this fix
-    needs the orchestrator's OK.
-- **Verification.** Pending: T0–T2, T3 `sandbox` (the watch run as GitLab
-  19.6), T5 `coding-babysit` next to a `main` baseline.
+  - Round 4 (`77a7117`, the one more round the orchestrator approved):
+    approve, no findings; H-R3-01 resolved, H-R1-02 the agreed open item.
+- **Verification** (final head `77a7117`; later commits change only this
+  plan):
+  - T0–T2 pass; CI passes.
+  - T3 on images `c-77a7117`: `sandbox` 31 (the watch run as GitLab 19.6),
+    `application` 90.
+  - T5 `coding-babysit` passes on the head (`c-77a7117`, 209 s, evidence
+    `native-live/a5dc0b50-396b-4ec0-86a3-25efe2f1000b`) and on the `main`
+    baseline (`main-06fdb68d1973`, 275 s, evidence
+    `native-live/e9515623-d651-400e-8419-616e9cbd0355`): the same
+    attempts, one fix run and the watch passed on both; no Slack 429. The
+    live scenario's watch passes, so it doesn't reach `delivery_unknown`
+    (a crash mid-send); only the unit tests prove that end.
+  - The test instance rests stopped on `main-cfb0e7da6c97`, coding off,
+    gateway mode.
 
 ### Sandbox provider and lifecycle
 
@@ -1908,7 +1920,8 @@ is deferred to a follow-up PR. Round 9 left none of this class.
 
 ## Open items
 
-- [ ] **Later (from the C-R8-02 follow-up, H-R1-02):** a watch's end
+- [ ] **Later (from the C-R8-02 follow-up, H-R1-02; accepted by Jakob as
+      a known gap; reachable after a crash or restart):** a watch's end
       report is sent at most once. A stop of the agent between the report's
       admission and its send, or a send that fails, leaves the thread
       without it, and the record goes. A durable resend needs a notice
