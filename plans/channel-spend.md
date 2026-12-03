@@ -112,6 +112,23 @@ before reusing it for live acceptance.
 The rebased PostgreSQL settings suite passed (2 records,
 `artifacts/native/settings/e044254e`).
 
+On `b0fb329d`, gateway continuity passed (`b9224898-689c-4a66-b0f6-c4f34d5aa59f`).
+The designated gateway `gitlab-discovery` scenario passed
+(`f978f0d7-adaf-4828-a2c9-6cbde06c35af`). Joining its two run IDs to Admin's
+step ledger and the shared Mastra metric store showed **5/5 priced steps,
+$0.05375942**, and **3/3 priced steps, $0.20104799**. Each run had one
+corresponding priced generation metric for the identical unrounded amount.
+This proof covers the test channel's Sonnet model.
+
+The stub suite passed 7/8 before the fixture fix. On the request following
+cancellation it returned `STUB_ERROR STUB_HOLD needs seconds`: it interpreted
+the cancelled request in the attached Slack history as a new directive. A
+regression test reproduced that exact reply; the stub now reads its directives
+only from the request preceding the appended thread context.
+After rebuilding the stub, all 20 model-stub package tests and all eight T4
+scenarios passed (`suite-5111c37b-dd48-4a65-906e-ca23b6b4b336`), including
+cancel and its follow-up; the instance returned to gateway mode.
+
 ## Release checklist for the revision
 
 - [ ] Resolve the test deployment's actual model to applicable rates, recording
