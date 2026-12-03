@@ -751,6 +751,36 @@ describe('the pipeline watch after a restart', () => {
     ).toEqual([WS]);
   });
 
+  it('ages a symbolic link in watch/ by the link itself, not its target (G-R5-01)', async () => {
+    publish(poller(), A);
+    const paths = workspacePaths(storageDir, WS);
+    markWorkspaceUsed(paths, now - 10 * DAY);
+    const dir = path.join(paths.root, 'watch');
+    // A valid watch, moved aside and aged 10 days, behind a new link at its name.
+    const target = path.join(paths.root, 'old-watch');
+    fs.renameSync(path.join(dir, `${SLUG}.json`), target);
+    fs.utimesSync(target, new Date(now - 10 * DAY), new Date(now - 10 * DAY));
+    fs.symlinkSync(target, path.join(dir, `${SLUG}.json`));
+    // And a new link whose target is gone.
+    fs.symlinkSync(path.join(paths.root, 'gone'), path.join(dir, `${SLUG}.json.writing`));
+    for (const name of [`${SLUG}.json`, `${SLUG}.json.writing`])
+      fs.lutimesSync(path.join(dir, name), new Date(now), new Date(now));
+    const retain = (at: number) =>
+      sweepWorkspaces({
+        storageDir,
+        ttlDays: 1,
+        active: () => false,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        now: at,
+        watchPolled: true,
+      });
+    expect(await retain(now + 6 * DAY)).toEqual([]);
+    fs.rmSync(path.join(dir, `${SLUG}.json`));
+    // The dangling link alone: 24 hours, like any other file.
+    expect(await retain(now + WATCH_MAX_AGE_MS - 1)).toEqual([]);
+    expect(await retain(now + WATCH_MAX_AGE_MS)).toEqual([WS]);
+  });
+
   it('keeps a watched workspace 24 hours without the poller, at most 7 days with it (C-R4-03)', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
@@ -825,6 +855,35 @@ describe('the pipeline watch after a restart', () => {
       );
       expect(lines.join('\n')).not.toContain(bad);
     }
+  });
+
+  it('removes a pending record whose project holds a control character, and the older watch still reports (G-R5-02)', async () => {
+    publish(poller(), A);
+    const file = path.join(storageDir, 'workspaces', WS, 'watch', `${SLUG}.pending`);
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        slug: SLUG,
+        runId: '00000000-0000-4000-8000-000000000009',
+        project: 'group/\u0000app',
+        thread: THREAD,
+        fixRun: false,
+        pushedAtMs: now,
+      }),
+    );
+    // Postgres rejects a NUL in a text parameter: the receipt query fails.
+    const guarded: CiWatchHooks = {
+      ...hooks,
+      receipt: async () => {
+        throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+      },
+    };
+    now += WATCH_MAX_AGE_MS;
+    await poller().pass(guarded);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
+    expect(watchNow()).toBeNull();
   });
 
   it('removes a damaged watch file without reporting', async () => {

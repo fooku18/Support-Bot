@@ -116,6 +116,8 @@ const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})$/;
 const validSlug = (slug: string) => SLUG.test(slug) && !slug.includes('..');
 /** A run's ID, as the agent's requests table holds it. */
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// eslint-disable-next-line no-control-regex -- matches control characters on purpose
+const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
 export function fixEventId(slug: string, pipelineId: number): string {
@@ -364,6 +366,9 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
     typeof value.runId !== 'string' ||
     !RUN_ID.test(value.runId) ||
     !nonEmpty(value.project) ||
+    // Nor does a project path with a control character: Postgres rejects a
+    // NUL in the receipt's query on every pass (G-R5-02).
+    CONTROL.test(value.project) ||
     thread === null ||
     typeof value.fixRun !== 'boolean' ||
     !count(value.pushedAtMs)
@@ -459,7 +464,8 @@ export function liveWatch(
     const polled =
       record && validSlug(name.slice(0, name.lastIndexOf('.'))) && maxAgeMs > WATCH_MAX_AGE_MS;
     try {
-      const age = nowMs - fs.statSync(path.join(dir, name)).mtimeMs;
+      // The entry's own age: a symbolic link's target doesn't age it (G-R5-01).
+      const age = nowMs - fs.lstatSync(path.join(dir, name)).mtimeMs;
       // The backstop takes a record only once it is more than its bound old
       // (G-R3-02); the 24-hour expiry as before.
       if (polled ? age <= maxAgeMs : age < WATCH_MAX_AGE_MS) return 'live';

@@ -708,12 +708,21 @@ moved to its own follow-up.
   (the poller's 48-hour retry policy for a failing report is unchanged).
   For that, the poller runs on every pass, also while the sandbox
   lifecycle can't start (a fix admission then answers busy,
-  `sandbox_unavailable`); a pending record whose run ID isn't a UUID is
-  damaged (parsing rejects it) and removed before the receipt, the
-  publication journal or a log line sees it; only a valid checkout's
-  record is kept past 24 hours, and any other file in `watch/` (the poller
-  never removes it; an interrupted write's, say) keeps the workspace for
-  24 hours.
+  `sandbox_unavailable`); a pending record whose run ID isn't a UUID, or
+  whose project path holds a control character, is damaged (parsing
+  rejects it) and removed before the receipt, the publication journal or a
+  log line sees it; only a valid checkout's record is kept past 24 hours,
+  and any other file in `watch/` (the poller never removes it; an
+  interrupted write's, say) keeps the workspace for 24 hours. Retention
+  ages each entry by its own last write (`lstat`), not a symbolic link's
+  target.
+  - **Who writes `watch/`.** Only the agent service. It lives in the
+    agent's store (`workspaces/<id>/watch/`, next to `checkouts/`); a
+    coding run's sandbox gets only its own volume (`/workspace`, Compose
+    `native-sandbox`, Kubernetes the workspace's claim) and receives
+    checkouts through the daemon, so it can't write there. An operator
+    whose pod template mounts the agent store into the sandbox would
+    change that; the reference templates don't (round 5's answer).
   - **Backstop (Jakob's decision after reduced round 2).** Retention
     removes a watched workspace once its watch or pending record was last
     written more than `WATCH_RETENTION_BACKSTOP_MS` (7 days) ago, whatever
@@ -785,8 +794,22 @@ moved to its own follow-up.
       newline could forge a log line). It never reaches a log now.
     - G-R4-03: a file in `watch/` with another suffix (`app.json.writing`)
       counted for nothing. Every file there keeps the workspace 24 hours.
-  - Round 4 was the last approved round; a round on these fixes needs the
-    orchestrator's OK.
+  - Round 5 (`6f04fdd`, the last round Jakob allowed, whatever it found;
+    changes requested; G-R4-01 to G-R4-03 confirmed fixed; no path in
+    normal operation or after a restart where retention removes a
+    workspace with an agent-written watch within the 7-day bound). Two
+    majors, both reachable only with a damaged or crafted entry in
+    `watch/` (which only the agent service writes), both small and fixed
+    after round 5, **unreviewed**:
+    - G-R5-01: retention aged an entry with `stat`, which follows a
+      symbolic link: a new link to an old valid watch, or a new dangling
+      link, kept nothing. It uses `lstat` now.
+    - G-R5-02: a pending record with a UUID run ID and a NUL in its
+      project passed parsing; Postgres rejected the receipt query on every
+      pass, so the checkout's older watch never reported. Parsing rejects
+      a project path with a control character now.
+  - No further review round (Jakob's decision); no known gap is left
+    open from round 5.
 - **Verification.**
   - T0–T2 pass at every head. T3 passed at `d265299` and on every later
     head through `e77392b`: `sandbox` 31 (the watch run as GitLab 19.6),
