@@ -174,6 +174,21 @@ describe('new thread decider', () => {
     );
   });
 
+  it('leaves unlabelled links out of the start so the alert body fits', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => answer('reply'));
+    await createNewThreadDecider(env)!(
+      [
+        '#353314: [P2] [Triggered] [Synthetics] Homepage works - DE (https://opsg.in/a/i/hitmeister/3e232ba9-f07d-4698-85cf-f6732aa7edb0-1796281082165)',
+        'The test failed.',
+        'App: <https://gitlab.example/app> [Board]( <https://datadog.example/d> ), https://x.example/y <https://opsg.in/b|#2>',
+      ].join('\n'),
+      true,
+    );
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body)).state).toBe(
+      'An app posted a new message in a Slack channel. It starts with: #353314: [P2] [Triggered] [Synthetics] Homepage works - DE The test failed. App: [Board], <https://opsg.in/b|#2>',
+    );
+  });
+
   it('starts a message without text without a model call', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     await expect(createNewThreadDecider(env)!(' ', false)).resolves.toEqual({
