@@ -764,12 +764,8 @@ it("a watch that ends withdraws its fix run's question, and the thread takes a n
           .map((action) => ({ action }));
         return { rows, rowCount: rows.length };
       }
-      if (sql.startsWith('INSERT INTO native_agents.actions')) {
-        const key = `${values[0]}:${values[1]}`;
-        if (actions.has(key)) return { rows: [], rowCount: 0 };
-        actions.add(key);
-        return { rows: [{ action: values[1] }], rowCount: 1 };
-      }
+      if (sql.startsWith('INSERT INTO native_agents.actions'))
+        return insertActions(actions, sql, values);
       if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2'))
         return { rows: [], rowCount: 0 };
       if (
@@ -967,8 +963,8 @@ async function fixQuestionThread(posted: boolean) {
   };
   const FIX = 'run-fix';
   const actions = new Set<string>(posted ? [`${FIX}:notice:question:tool-1`] : []);
-  /** Every action inserted, in order. */
-  const inserted: string[] = [];
+  /** The thread's actions after each insert statement. */
+  const statesAfterInserts: Set<string>[] = [];
   const snapshot = {
     status: 'suspended',
     context: {
@@ -1003,11 +999,10 @@ async function fixQuestionThread(posted: boolean) {
         return { rows, rowCount: rows.length };
       }
       if (sql.startsWith('INSERT INTO native_agents.actions')) {
-        const key = `${values[0]}:${values[1]}`;
-        if (actions.has(key)) return { rows: [], rowCount: 0 };
-        actions.add(key);
-        inserted.push(key);
-        return { rows: [{ action: values[1] }], rowCount: 1 };
+        const result = insertActions(actions, sql, values);
+        // What a reader could see after each statement.
+        statesAfterInserts.push(new Set(actions));
+        return result;
       }
       if (
         sql.startsWith(
@@ -1025,7 +1020,7 @@ async function fixQuestionThread(posted: boolean) {
     accepted: { ...request, eventId: 'ci-fix:group__app:100' },
   });
   await passOnce(s);
-  return { s, hooks: watch.hooks(), sent, actions, inserted, FIX };
+  return { s, hooks: watch.hooks(), sent, actions, statesAfterInserts, FIX };
 }
 
 it("another checkout's watch ending leaves a fix run's question in place (C-R11-01)", async () => {
@@ -1045,7 +1040,7 @@ it("another checkout's watch ending leaves a fix run's question in place (C-R11-
   await t.s.service.close();
 });
 
-it('a withdrawal claims the question notice first, so a presentation after it posts nothing (C-R11-02)', async () => {
+it('a withdrawal claims the question notice and records itself in one statement (C-R11-02, C-R12-02)', async () => {
   vi.useFakeTimers();
   // The question's notice was not posted yet when the watch ends.
   const t = await fixQuestionThread(false);
@@ -1055,14 +1050,32 @@ it('a withdrawal claims the question notice first, so a presentation after it po
     'group__app:1:aaaaaaaaaaaa:expired',
     'CI watch expired.',
   );
-  // The question's notice is taken before the withdrawal is recorded: a
-  // presentation that inspected the run earlier finds it taken and posts nothing.
-  expect(t.inserted.slice(0, 2)).toEqual([
-    `${t.FIX}:notice:question:tool-1`,
-    `${t.FIX}:notice:failure`,
-  ]);
+  const claim = `${t.FIX}:notice:question:tool-1`;
+  const failure = `${t.FIX}:notice:failure`;
+  // Both are recorded: a presentation finds the notice taken and posts nothing.
+  expect(t.actions.has(claim) && t.actions.has(failure)).toBe(true);
+  // No reader ever sees the claim alone, which would look like a posted
+  // question and route the requester's next message as its answer.
+  expect(t.statesAfterInserts.some((state) => state.has(claim) && !state.has(failure))).toBe(false);
+  // Under the run's notice lock (C-R12-01).
+  const locks = t.s.client.query.mock.calls.map(([sql]) => String(sql));
+  expect(locks).toContain('SELECT pg_advisory_lock(hashtextextended($1,1153))');
+  expect(locks).toContain('SELECT pg_advisory_unlock(hashtextextended($1,1153))');
   expect(t.sent).toEqual([
     "CI watch expired. The fix run's open question is withdrawn; a new request in this thread starts fresh.",
   ]);
   await t.s.service.close();
 });
+
+/** The actions table's insert, also of several rows, one action per run. */
+function insertActions(actions: Set<string>, sql: string, values: unknown[]) {
+  const asked = [String(values[1])];
+  if (sql.includes("($1,'notice:failure'")) asked.push('notice:failure');
+  const rows = asked
+    .filter((action) => !actions.has(`${String(values[0])}:${action}`))
+    .map((action) => {
+      actions.add(`${String(values[0])}:${action}`);
+      return { action };
+    });
+  return { rows, rowCount: rows.length };
+}

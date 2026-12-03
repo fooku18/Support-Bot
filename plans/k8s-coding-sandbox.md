@@ -609,7 +609,12 @@ poller reads, no fix runs, and runs behave as in B3.
   A saved end makes the watch serve no fix run, the presentation honours a
   recorded withdrawal, and the withdrawal claims the question's notice
   before it records itself, so a presentation racing it either posted the
-  question first or posts nothing (C-R11-02). A read error of a watch, pending record or
+  question first or posts nothing (C-R11-02). The presentation of a fix
+  run's question, from its notice to the send, and the withdrawal hold the
+  run's notice lock (a Postgres advisory lock), so the question goes before
+  the report that withdraws it or not at all (C-R12-01); the withdrawal's
+  claim and `notice:failure` are one statement, so no reader sees the claim
+  alone (C-R12-02). A read error of a watch, pending record or
   the journal keeps them for the next pass; only content that fails
   validation is damage (C-R4-02). The end is saved in the
   file before its report (C-R2-06); its key names the watch by its start
@@ -1501,7 +1506,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   check read the publishing run's result but never presented its answer,
   as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
   check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
-  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10, at `89517a8` (images `c-89517a8`): the same six suites pass with the same counts. After round 11, at `82462b6` (images `c-82462b6`): the same six suites pass with the same counts.
+  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10, at `89517a8` (images `c-89517a8`): the same six suites pass with the same counts. After round 11, at `82462b6` (images `c-82462b6`): the same six suites pass with the same counts. After round 12's fixes: pending.
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1595,7 +1600,16 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   fixed in the next commit with tests that fail on `d1f4ac5`: a watch's
   end withdrew the question of another checkout's fix run (C-R11-01), and
   a presentation overlapping the withdrawal could post a question the
-  thread then ignored (C-R11-02). Early stop, no round 12.
+  thread then ignored (C-R11-02). Early stop. Jakob then set round 12 as
+  the last review, a delta round on the round-11 fixes (`d1f4ac5..30e6bfb`):
+  changes; C-R11-01 accepted, C-R11-02 maintained, and two major must-fix
+  findings, neither about security, authority or data loss (the reviewer's
+  class, which I share), so per Jakob fixed without another round and
+  listed in the ready report under "Fixed after the last review": a
+  presentation paused after its notice claim could post the question after
+  the withdrawal's report (C-R12-01), and the withdrawal's two inserts let
+  a reader see the claim alone, as a posted question (C-R12-02). Tests that
+  fail on `30e6bfb`.
 - **Later PRs:** not run yet. Kubernetes acceptance happens downstream,
   through `sandbox-check` after each deploy and a coding task in a test
   channel against a test project.

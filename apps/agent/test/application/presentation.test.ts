@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createNativeAgentDelivery } from '../../src/application/agent-delivery.js';
+import {
+  createNativeAgentDelivery,
+  withdrawQuestion,
+} from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
 import { CoordinatorError } from '../../src/application/errors.js';
 
@@ -189,5 +192,138 @@ describe('native presentation', () => {
     const sent = send.mock.calls[0]![0];
     expect(sent.choices).toBeUndefined();
     expect(sent.text).toBe(['Which?', ...extra.options.map((o) => `• ${o}`)].join('\n'));
+  });
+});
+
+/**
+ * A fix run's question presentation next to its withdrawal (phase C): an
+ * actions table and the run's advisory lock as Postgres keeps them.
+ */
+function fixRunFixture(gate: Promise<void>) {
+  const actions = new Set<string>();
+  const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+    if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
+      return { rows: [], rowCount: 0 };
+    if (
+      sql.startsWith(
+        "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='notice:failure'",
+      )
+    ) {
+      const found = actions.has('notice:failure');
+      return { rows: found ? [{}] : [], rowCount: found ? 1 : 0 };
+    }
+    if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
+      return { rows: [], rowCount: 0 };
+    if (sql.startsWith('INSERT INTO native_agents.actions')) {
+      const asked = [String(params[1])];
+      if (sql.includes("($1,'notice:failure'")) asked.push('notice:failure');
+      const rows = asked
+        .filter((a) => !actions.has(a))
+        .map((action) => {
+          actions.add(action);
+          return { action };
+        });
+      return { rows, rowCount: rows.length };
+    }
+    throw new Error(`unexpected query: ${sql}`);
+  });
+  // `pg_advisory_lock` waits for the holder's unlock.
+  let tail = Promise.resolve();
+  const connect = async () => {
+    let unlock: (() => void) | undefined;
+    return {
+      query: async (sql: string) => {
+        if (sql.startsWith('SELECT pg_advisory_lock(')) {
+          const before = tail;
+          tail = new Promise<void>((resolve) => (unlock = resolve));
+          await before;
+        } else if (sql.startsWith('SELECT pg_advisory_unlock(')) unlock?.();
+        else throw new Error(`unexpected lock query: ${sql}`);
+        return { rows: [] };
+      },
+      release: () => {},
+    };
+  };
+  const pool = { query, connect };
+  const row = {
+    run_id: runId,
+    task_key: 'task-301',
+    owner,
+    accepted: {
+      channelId: 'CCHAN',
+      rootTs: '1794866400.000301',
+      userId: 'UOWNER',
+      eventId: 'ci-fix:group__app:100',
+    },
+  };
+  // The presentation's authority check after its notice insert waits for `gate`.
+  let checks = 0;
+  const service = createNativeAgentDelivery(
+    {
+      pool,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as NativeAgentOptions,
+    {
+      row: async () => row,
+      admit: async () => {},
+      runModel: async () => ({ key: 'fixture' }),
+    } as never,
+    {
+      authorize: async () => {
+        if (++checks === 2) await gate;
+        return {};
+      },
+      recipient: async () => ({ modelPolicy: { models: [] } }),
+      policyCurrent: async () => true,
+    } as never,
+    {
+      track: (work) => work,
+      result: async () => ({}),
+      inspect: async () =>
+        ({
+          delivery: null,
+          actions: [],
+          active: false,
+          suspended: { question: 'Which?', toolCallId: 'call-1' },
+        }) as never,
+    },
+  );
+  return { service, pool, actions };
+}
+
+describe("a fix run's question and its withdrawal (C-R12-01)", () => {
+  it('a question being posted goes out before its withdrawal, never after it', async () => {
+    let open!: () => void;
+    const f = fixRunFixture(new Promise<void>((resolve) => (open = resolve)));
+    const order: string[] = [];
+    const send = vi.fn<NativeAgentSender>(async (value) => {
+      order.push(`sent:${value.text}`);
+      return { ts: '1794866400.000400' };
+    });
+    // The presentation claimed the question's notice and waits at its
+    // authority check before the send.
+    const presented = f.service.present(runId, 'UOWNER', owner, send);
+    await vi.waitFor(() => expect(f.actions.has('notice:question:call-1')).toBe(true));
+    // The watch ends now: its withdrawal waits for the question to go out.
+    const withdrawn = withdrawQuestion(f.pool as never, runId, 'call-1', 'UOWNER', 'gone').then(
+      (recorded) => order.push(`withdrawn:${recorded}`),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual([]);
+    open();
+    await Promise.all([presented, withdrawn]);
+    expect(order).toEqual(['sent:Which?', 'withdrawn:true']);
+  });
+
+  it('a question presented after its withdrawal is not posted', async () => {
+    const f = fixRunFixture(Promise.resolve());
+    expect(await withdrawQuestion(f.pool as never, runId, 'call-1', 'UOWNER', 'gone')).toBe(true);
+    // Its inspection predates the withdrawal; under the lock it sees it.
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toEqual({
+      duplicate: true,
+      notice: 'notice:failure',
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -42,7 +42,11 @@ import type {
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
 import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
-import { createNativeAgentDelivery, noticeOperationId } from './agent-delivery.js';
+import {
+  createNativeAgentDelivery,
+  noticeOperationId,
+  withdrawQuestion,
+} from './agent-delivery.js';
 import { fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
@@ -810,23 +814,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     if (rows.some((a) => a.action === 'cancel')) return false;
     if (rows.length) return true;
-    // The question's notice is claimed first: a presentation racing this
-    // either posted the question before (it is withdrawn now, and the report
-    // says so) or finds the notice taken and posts nothing (C-R11-02).
-    await options.pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-      [
+    // Under the run's notice lock, with the question's notice claimed in the
+    // same statement: a presentation posted the question before, or posts
+    // nothing (C-R11-02, C-R12-01, C-R12-02).
+    if (
+      await withdrawQuestion(
+        options.pool,
         r.run_id,
-        `notice:question:${suspended.toolCallId}`,
+        suspended.toolCallId,
         r.accepted.userId,
-        digest(FIX_QUESTION_WITHDRAWN),
-      ],
-    );
-    const withdrawn = await options.pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-      [r.run_id, 'notice:failure', r.accepted.userId, digest(FIX_QUESTION_WITHDRAWN)],
-    );
-    if (withdrawn.rowCount)
+        FIX_QUESTION_WITHDRAWN,
+      )
+    )
       options.log.warn(
         `native failure notice run_id=${r.run_id}; question withdrawn reason=ci_watch_ended`,
       );

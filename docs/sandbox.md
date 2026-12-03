@@ -758,7 +758,9 @@ next message in the thread starts a new request. Only that watch's fix run
 is affected; another checkout's fix run in the thread keeps its question.
 A watch whose end is saved no longer serves its fix run, and a fix run's
 question that its watch or assignment can no longer serve, or that was
-withdrawn, is never posted; the failure notice goes instead. Its answer goes to the thread
+withdrawn, is never posted; the failure notice goes instead. Posting a fix
+run's question and withdrawing it take the same lock of the run, so the
+question goes out before the report that withdraws it, or not at all. Its answer goes to the thread
 as any run's; a Slack follow-up meanwhile is busy, as with any active
 run.
 
