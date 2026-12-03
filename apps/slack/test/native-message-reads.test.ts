@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testInstallation } from './helpers/installations.js';
-import { SLACK_READ_BYTES, SLACK_READ_MESSAGES } from '../src/generated/slack-messages.js';
+import {
+  parseSlackMessageLink,
+  SLACK_READ_BYTES,
+  SLACK_READ_MESSAGES,
+} from '../src/generated/slack-messages.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
 vi.mock('../src/receiver.js', async (original) => ({
@@ -60,13 +64,24 @@ async function setup(
     originChannel?: Channel;
     originMembers?: string[];
     replies?: () => Promise<unknown>;
+    history?: Array<Record<string, unknown>>;
+    historyMore?: boolean;
+    threads?: Record<string, Array<Record<string, unknown>> | 'missing'>;
   } = {},
 ) {
   const reads: string[] = [];
   const originReads: object[] = [];
+  const channelReads: string[] = [];
+  const historyReads: object[] = [];
   fixtures.installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
+      chat: {
+        getPermalink: async ({ channel, message_ts }: { channel: string; message_ts: string }) => ({
+          ok: true,
+          permalink: `https://example.slack.com/archives/${channel}/p${message_ts.replace('.', '')}`,
+        }),
+      },
       conversations: {
         members: async ({ channel }: { channel: string }) => ({
           ok: true,
@@ -83,8 +98,20 @@ async function setup(
           const target = options.target ?? open;
           return { ok: true, channel: typeof target === 'function' ? target() : target };
         },
+        history: async (args: object) => {
+          historyReads.push(args);
+          return { ok: true, messages: options.history ?? [], has_more: !!options.historyMore };
+        },
         replies: async (args: { channel: string }) => {
           const { channel } = args;
+          const ts = (args as { ts?: string }).ts ?? '';
+          const listed = options.threads?.[ts];
+          if (channel === 'C1' && listed) {
+            channelReads.push(ts);
+            if (listed === 'missing')
+              throw Object.assign(new Error('missing'), { data: { error: 'thread_not_found' } });
+            return { ok: true, messages: listed, response_metadata: {} };
+          }
           if (channel === 'C1') {
             originReads.push(args);
             if (options.originPages) {
@@ -147,7 +174,19 @@ async function setup(
     });
   const thread = (after: string | null = null, changes: object = {}) =>
     post('/native-messages/thread', { identity: { ...identity, ...changes }, after });
-  return { linked, thread, post, identity, reads, originReads };
+  const channel = (input: object = {}, changes: object = {}) =>
+    post('/native-messages/channel', { identity: { ...identity, ...changes }, input });
+  return {
+    linked,
+    thread,
+    channel,
+    post,
+    identity,
+    reads,
+    originReads,
+    channelReads,
+    historyReads,
+  };
 }
 
 describe('linked message reads', () => {
@@ -471,5 +510,232 @@ describe('thread context reads', () => {
     await adapter!.close();
     const shared = await setup({ originChannel: { ...open, is_ext_shared: true } });
     expect((await shared.thread()).status).toBe(503);
+  });
+});
+
+describe('channel thread listings', () => {
+  const NOW = Date.parse('2026-10-25T14:00:00Z');
+  let minute = 0;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW + minute++ * 120_000);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const answer = (ts: string, text: string) => ({
+    ts,
+    user: 'UBOT',
+    bot_id: 'B1',
+    text,
+    delivery: undefined,
+    metadata: {
+      event_type: 'support_agent_delivery',
+      event_payload: { operation_id: `op-${ts}`, revision: 1, answer: true },
+    },
+  });
+  const status = (ts: string) => ({ ts, user: 'UBOT', bot_id: 'B1', text: 'Reading Slack…' });
+  const person = (ts: string, user: string, text: string) => ({ ts, user, text });
+  const opsgenie = (ts: string, title: string, replies = 0) => ({
+    ...alert,
+    ts,
+    attachments: [{ title, text: 'Monitor details' }],
+    ...(replies ? { reply_count: replies } : {}),
+  });
+  const r1 = '1792930000.000001';
+  const r2 = '1792935000.000002';
+  const r4 = '1792938000.000004';
+  const r5 = '1792939000.000005';
+  const history = [
+    { ...alert, ts: rootTs, reply_count: 1 },
+    opsgenie(r5, 'viktor acknowledged alert'),
+    opsgenie(r4, 'P2 buy-box failures', 5),
+    { ts: '1792937000.000003', thread_ts: r4, user: 'U2', subtype: 'thread_broadcast', text: 'b' },
+    { ts: '1792936000.000003', user: 'U3', subtype: 'channel_join', text: 'joined' },
+    { ...person(r2, 'U2', 'Is search slow for anyone?'), reply_count: 1 },
+    opsgenie(r1, 'P2 product reviews timeouts', 3),
+  ];
+  const threads = {
+    [r4]: [
+      opsgenie(r4, 'P2 buy-box failures', 5),
+      answer('1792938001.000001', 'Bottom line: the orders-db replicas saturated.'),
+      person('1792938002.000001', 'U2', 'same as yesterday?'),
+      person('1792938003.000001', 'U3', 'looks like it'),
+      person('1792938004.000001', 'U2', 'thanks'),
+      status('1792938005.000001'),
+    ],
+    [r2]: [person(r2, 'U2', 'Is search slow for anyone?'), person('1792935001.000001', 'U3', 'no')],
+    [r1]: [
+      opsgenie(r1, 'P2 product reviews timeouts', 3),
+      answer('1792930001.000001', 'No confirmed answer.'),
+      answer(
+        '1792930002.000001',
+        `The slowdown came from one count query. ${'Detail. '.repeat(80)}DBM query 0a1b2c3d4e5f6071 read billions of rows.`,
+      ),
+      person('1792930003.000001', 'U2', 'who is the EM?'),
+    ],
+  };
+  type Listing = {
+    threads: Array<{
+      root: { ts: string; link: string; text: string; botName: string | null };
+      replyCount: number;
+      replies: Array<{ ts: string; link: string; text: string; own?: true }>;
+    }>;
+    omitted: number;
+    next: string | null;
+  };
+
+  it('lists the roots newest first without the own thread, with the latest answer and human replies', async () => {
+    const { channel, historyReads, channelReads } = await setup({ history, threads });
+    const response = await channel();
+    expect(response.status).toBe(200);
+    const listing = (await response.json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([r5, r4, r2, r1]);
+    expect(listing.next).toBeNull();
+    expect(historyReads).toEqual([
+      expect.objectContaining({
+        channel: 'C1',
+        oldest: ((Date.now() - 48 * 3_600_000) / 1000).toFixed(6),
+        limit: 200,
+      }),
+    ]);
+    expect(channelReads.sort()).toEqual([r1, r2, r4]);
+    const buyBox = listing.threads[1]!;
+    expect(buyBox.root).toMatchObject({
+      botName: 'Opsgenie',
+      text: 'P2 buy-box failures\nMonitor details',
+    });
+    expect(buyBox.replyCount).toBe(5);
+    expect(buyBox.replies.map((r) => [r.text, r.own ?? false])).toEqual([
+      ['Bottom line: the orders-db replicas saturated.', true],
+      ['looks like it', false],
+      ['thanks', false],
+    ]);
+    expect(listing.threads[0]!.replies).toEqual([]);
+    const reply = buyBox.replies[1]!;
+    expect(parseSlackMessageLink(reply.link)).toEqual({
+      channelId: 'C1',
+      messageTs: reply.ts,
+      threadTs: r4,
+    });
+    expect(parseSlackMessageLink(buyBox.root.link)).toEqual({
+      channelId: 'C1',
+      messageTs: r4,
+      threadTs: null,
+    });
+  });
+
+  it('keeps only threads with a message holding every word, with the matching replies', async () => {
+    const { channel } = await setup({ history, threads });
+    const listing = (await (await channel({ query: 'DBM 0A1B2C3D4E5F6071' })).json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([r1]);
+    const texts = listing.threads[0]!.replies.map((r) => r.text);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toMatch(/^The slowdown came from one count query\./);
+    expect(texts[0]).toContain('0a1b2c3d4e5f6071');
+    expect(Buffer.byteLength(texts[0]!)).toBeLessThanOrEqual(310);
+    const none = (await (await channel({ query: 'orders-db yesterday' })).json()) as Listing;
+    expect(none.threads).toEqual([]);
+  });
+
+  it('reads at most 15 threads per listing and continues before the first one left out', async () => {
+    const many = Array.from({ length: 17 }, (_, i) =>
+      opsgenie(`17929${String(39000 - i * 10).padStart(5, '0')}.000001`, `alert ${i}`, 1),
+    );
+    const replies = Object.fromEntries(
+      many.map((m) => [m.ts, [m, person(`${m.ts.slice(0, 10)}.500000`, 'U2', 'ok')]]),
+    );
+    const { channel, channelReads, historyReads } = await setup({
+      history: many,
+      threads: replies,
+    });
+    const first = (await (await channel()).json()) as Listing;
+    expect(first.threads).toHaveLength(15);
+    expect(channelReads).toHaveLength(15);
+    expect(first.next).toBe(many[15]!.ts);
+    await channel({ before: first.next });
+    expect(historyReads[1]).toMatchObject({ latest: many[15]!.ts, inclusive: true });
+  });
+
+  it('gives threads with replies the budget first and counts the roots left out', async () => {
+    const lifecycle = Array.from({ length: 120 }, (_, i) =>
+      opsgenie(
+        `17929${String(39900 - i).padStart(5, '0')}.000001`,
+        `closed alert ${'x'.repeat(200)} ${i}`,
+      ),
+    );
+    const { channel } = await setup({ history: [...lifecycle, ...history], threads });
+    const response = await channel();
+    const raw = await response.text();
+    expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(24_000);
+    const listing = JSON.parse(raw) as Listing;
+    expect(listing.threads.filter((t) => t.replyCount > 0).map((t) => t.root.ts)).toEqual([
+      r4,
+      r2,
+      r1,
+    ]);
+    expect(listing.omitted).toBeGreaterThan(0);
+    expect(listing.threads.length + listing.omitted).toBe(124);
+    const order = listing.threads.map((t) => t.root.ts);
+    expect(order).toEqual([...order].sort().reverse());
+  });
+
+  it('lists at most 50 threads and drops a thread deleted while the listing runs', async () => {
+    const lifecycle = Array.from({ length: 70 }, (_, i) =>
+      opsgenie(`17929${String(39900 - i).padStart(5, '0')}.000001`, `closed ${i}`),
+    );
+    const { channel } = await setup({
+      history: [...lifecycle, ...history],
+      threads: { ...threads, [r2]: 'missing' },
+    });
+    const listing = (await (await channel()).json()) as Listing;
+    expect(listing.threads).toHaveLength(50);
+    expect(listing.threads.map((t) => t.root.ts)).toEqual(expect.arrayContaining([r4, r1]));
+    expect(listing.threads.map((t) => t.root.ts)).not.toContain(r2);
+    expect(listing.omitted).toBe(71 - 48);
+  });
+
+  it('continues below the last message of a full history page', async () => {
+    const { channel } = await setup({ history, threads, historyMore: true });
+    const listing = (await (await channel()).json()) as Listing;
+    expect(listing.next).toBe('1792930000.000000');
+  });
+
+  it('fails a listing that finds the workspace budget for listings spent', async () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      opsgenie(`17929${String(39000 - i * 10).padStart(5, '0')}.000001`, `alert ${i}`, 1),
+    );
+    const replies = Object.fromEntries(many.map((m) => [m.ts, [m]]));
+    const { channel, channelReads } = await setup({ history: many, threads: replies });
+    await channel();
+    await channel();
+    expect((await channel()).status).toBe(503);
+    expect(channelReads).toHaveLength(30);
+  });
+
+  it('serves a run an app started, and fails closed for a lost origin or bad input', async () => {
+    const trusted = { userId: 'UOPS', authorBotId: 'BOPS', messageTs: rootTs };
+    const { channel } = await setup({
+      history,
+      threads,
+      origin: [{ ...alert, ts: rootTs, user: 'UOPS', bot_id: 'BOPS' }],
+      originMembers: ['UOPS'],
+    });
+    expect((await channel({}, trusted)).status).toBe(200);
+    for (const input of [
+      { hours: 0 },
+      { hours: 169 },
+      { hours: 1.5 },
+      { query: 'x'.repeat(101) },
+      { before: 'yesterday' },
+    ])
+      expect((await channel(input, trusted)).status).toBe(503);
+    expect((await channel({}, { ...trusted, userId: 'U9' })).status).toBe(503);
+    await adapter!.close();
+    const shared = await setup({
+      history,
+      threads,
+      originChannel: { ...open, is_ext_shared: true },
+    });
+    expect((await shared.channel()).status).toBe(503);
   });
 });

@@ -2,8 +2,14 @@ import { z } from 'zod';
 import type { IntakeRequest } from '../../contracts/dto.js';
 import {
   parseSlackMessageLink,
+  SLACK_CHANNEL_HOURS,
+  SLACK_CHANNEL_MAX_HOURS,
+  SLACK_CHANNEL_QUERY_CHARS,
   SLACK_MESSAGE_REFUSALS,
   SLACK_READ_MESSAGES,
+  SLACK_READ_TS,
+  type SlackChannelThreads,
+  type SlackChannelThreadsInput,
   type SlackMessageLink,
   type SlackMessageRead,
   type SlackMessageRefusal,
@@ -11,6 +17,7 @@ import {
 } from '../../contracts/slack-messages.js';
 
 export const SLACK_READ_MESSAGE_TOOL = 'slack_read_message';
+export const SLACK_CHANNEL_THREADS_TOOL = 'slack_channel_threads';
 
 /** Identity of the admitted request; the adapter derives all authority from it. */
 export type SlackReadIdentity = Pick<
@@ -30,6 +37,11 @@ export interface NativeMessageClient {
     after: string | null,
     signal: AbortSignal,
   ): Promise<SlackThreadContext>;
+  channel(
+    identity: SlackReadIdentity,
+    input: SlackChannelThreadsInput,
+    signal: AbortSignal,
+  ): Promise<SlackChannelThreads>;
 }
 
 const TIMEOUT_MS = 30_000;
@@ -44,6 +56,7 @@ const message = z.object({
   own: z.literal(true).optional(),
   text: z.string(),
 });
+const listed = message.extend({ link: z.string() });
 const linkedRead = z.union([
   z.object({ refused: z.enum(SLACK_MESSAGE_REFUSALS) }),
   z.object({
@@ -71,13 +84,31 @@ const threadRead = z.object({
   truncated: z.boolean(),
 });
 
+const channelRead = z.object({
+  threads: z
+    .array(
+      z.object({
+        root: listed,
+        replyCount: z.number().int().min(0),
+        replies: z.array(listed),
+      }),
+    )
+    .max(SLACK_READ_MESSAGES),
+  omitted: z.number().int().min(0),
+  next: z.string().regex(SLACK_READ_TS).nullable(),
+});
+
 /** Trusted private adapter address and credential, never from model input. */
 export function createNativeMessageClient(options: {
   baseUrl: string;
   token: string;
 }): NativeMessageClient {
   if (!options.token) throw new Error('native message client requires authentication');
-  async function call(operation: 'linked' | 'thread', body: object, signal: AbortSignal) {
+  async function call(
+    operation: 'linked' | 'thread' | 'channel',
+    body: object,
+    signal: AbortSignal,
+  ) {
     const response = await fetch(`${options.baseUrl}/native-messages/${operation}`, {
       method: 'POST',
       redirect: 'error',
@@ -104,6 +135,9 @@ export function createNativeMessageClient(options: {
     },
     async thread(identity, after, signal) {
       return threadRead.parse(await call('thread', { identity: pick(identity), after }, signal));
+    },
+    async channel(identity, input, signal) {
+      return channelRead.parse(await call('channel', { identity: pick(identity), input }, signal));
     },
   };
 }
@@ -163,6 +197,51 @@ export async function readSlackMessage(
   }
   if ('refused' in read)
     return { ok: false, output: `${read.refused}: ${SLACK_READ_REFUSAL_TEXT[read.refused]}` };
+  return { ok: true, output: JSON.stringify(read), data: read };
+}
+
+export const SLACK_CHANNEL_INPUT = {
+  hours: z
+    .number()
+    .int()
+    .min(1)
+    .max(SLACK_CHANNEL_MAX_HOURS)
+    .optional()
+    .describe(`Look back this many hours (default ${SLACK_CHANNEL_HOURS})`),
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(SLACK_CHANNEL_QUERY_CHARS)
+    .optional()
+    .describe('Words that must all appear in one message, e.g. a service, host or error'),
+  before: z
+    .string()
+    .regex(SLACK_READ_TS)
+    .optional()
+    .describe('The "next" value of an earlier listing, to continue with older threads'),
+};
+const channelInput = z.object(SLACK_CHANNEL_INPUT).strict();
+
+export async function listChannelThreads(
+  client: NativeMessageClient,
+  identity: SlackReadIdentity,
+  args: unknown,
+  signal: AbortSignal,
+): Promise<SlackReadOutput> {
+  const input = channelInput.safeParse(args ?? {});
+  if (!input.success)
+    return {
+      ok: false,
+      output: `hours must be a whole number from 1 to ${SLACK_CHANNEL_MAX_HOURS}, query at most ${SLACK_CHANNEL_QUERY_CHARS} characters, and before the "next" value of an earlier listing.`,
+    };
+  let read: SlackChannelThreads;
+  try {
+    read = await client.channel(identity, input.data, signal);
+  } catch {
+    signal.throwIfAborted();
+    return { ok: false, output: 'Slack could not be read right now; do not retry in this turn.' };
+  }
   return { ok: true, output: JSON.stringify(read), data: read };
 }
 

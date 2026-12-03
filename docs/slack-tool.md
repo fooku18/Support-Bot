@@ -1,7 +1,7 @@
 # Slack tool
 
-The shared agent can read a linked message, search messages in public
-channels and look up users. It uses the installed bot token of the request's
+The shared agent can read a linked message, list the recent threads of its
+own channel, search messages in public channels and look up users. It uses the installed bot token of the request's
 workspace. Directory listing and posting are outside the tool catalog.
 
 1. Include `channels:history`, `groups:history`, `channels:read`,
@@ -34,6 +34,36 @@ An unknown status counts as a refusal. The model gets the reason and tells the
 user what to change. For a private channel elsewhere it learns only that the
 channel cannot be read. One read returns at most 50 messages and about 24 kB;
 the linked message always comes first in that budget.
+
+## Channel threads
+
+`slack_channel_threads` lists the recent threads of the channel the request
+came from, so a run started by an alert can find an earlier alert like it, a
+sibling alert or an earlier investigation, also without a person's
+`action_token`. It is offered wherever `slack_read_message` is and takes no
+channel: it reads only the request's own channel, under the authority of
+[thread context](#thread-context), so it grants no access beyond what the
+channel's members already have. Studio has no channel and does not offer it.
+
+The adapter reads with the bot token. It takes a look-back of 1 to 168 hours
+(48 by default), optional words that must all appear in one message, and the
+`next` value of an earlier listing to continue with older threads. Per thread,
+newest first, it returns the first message's link, date, author and start,
+the reply count, the start of the bot's latest answer and the two latest
+human replies; with words, the up to three latest matching replies instead of
+the human replies, cut around the match when the start leaves it out. The
+request's own thread is left out.
+
+One listing reads one page of 200 messages and the replies of at most 15
+threads, newest first; together the listings of a workspace read at most 30
+threads a minute, which leaves Slack's rate limit for the authority checks.
+A listing that finds that budget spent fails, and the model is told not to
+retry in this turn.
+Threads with replies take the 23 kB budget first; roots without replies fill
+the rest up to 50 threads, and `omitted` counts the newer ones left out. A
+thread deleted during the listing is left out. A long thread shows
+its first 100 replies only. The model reads a listed message in full with
+`slack_read_message` on its link.
 
 ## Thread context
 

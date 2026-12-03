@@ -30,7 +30,12 @@ export function createReadServiceTools(options: {
     | 'slackLookupUserByEmail'
     | 'slackSearchMessages'
   > &
-    Partial<Pick<ServiceToolHandlers, 'webFetch' | 'slackReadMessage' | 'optimizely'>>;
+    Partial<
+      Pick<
+        ServiceToolHandlers,
+        'webFetch' | 'slackReadMessage' | 'slackChannelThreads' | 'optimizely'
+      >
+    >;
   enabled: ReadonlySet<EffectiveToolName>;
   catalog: BrokerToolCatalogOptions;
   authorize(capability: string): Promise<void>;
@@ -46,7 +51,7 @@ export function createReadServiceTools(options: {
     'slack_lookup_user_by_email',
     'web_fetch',
     ...Object.values(OPTIMIZELY_TOOLS),
-    ...(options.catalog.slackMessages ? ['slack_read_message'] : []),
+    ...(options.catalog.slackMessages ? ['slack_read_message', 'slack_channel_threads'] : []),
     ...(options.catalog.slackSearch ? ['slack_search_messages'] : []),
   ]);
   // The shared catalog closes over method references; unselected workspace/write
@@ -57,6 +62,7 @@ export function createReadServiceTools(options: {
       webFetch: options.services.webFetch ?? unavailable,
       optimizely: options.services.optimizely ?? unavailable,
       slackReadMessage: options.services.slackReadMessage ?? unavailable,
+      slackChannelThreads: options.services.slackChannelThreads ?? unavailable,
     },
     options.enabled,
     options.catalog,
