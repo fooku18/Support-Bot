@@ -131,9 +131,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await completeTasks?.(provider, (id) => running.has(id));
         }
       : undefined;
+  // Without a sandbox the watch still runs: it reports an ended watch, so
+  // its record goes and retention can remove the workspace (C-R4-03); fix
+  // admission waits for the sandbox (G-R2-01).
+  const watchOnly = ciWatch
+    ? () =>
+        ciWatch.poller.pass(watchHooks()).catch((error: unknown) => {
+          options.log.warn(`ci watch pass failed reason=${reason(error)}`);
+        })
+    : undefined;
   const sandboxSweep = sandboxRuntime
     ? setInterval(
-        () => void sandboxRuntime.pass(afterSweep),
+        () => void sandboxRuntime.pass(afterSweep, watchOnly),
         options.sandboxSweepMs ?? SANDBOX_SWEEP_INTERVAL_MS,
       )
     : undefined;
@@ -1010,6 +1019,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   ): Promise<FixAdmission> {
     const send = options.send;
     if (!watch.fix) return { outcome: 'refused', reason: 'no fix is recorded' };
+    // A fix run needs the sandbox: tried again on a later pass (G-R2-01).
+    if (sandboxRuntime && sandboxRuntime.provider === null)
+      return { outcome: 'busy', reason: 'sandbox_unavailable' };
     if (!send) return { outcome: 'refused', reason: 'the agent has no delivery to the thread' };
     const accepted: NativeAgentInput = {
       installationId: watch.thread.installationId,
@@ -1141,6 +1153,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
       admitFix: startFix,
       receipt: async (runId, project) => {
+        // A damaged pending record's run ID names no publication: the record
+        // goes instead of failing the query on every pass (G-R2-03).
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId))
+          return null;
         const found = (
           await options.pool.query<{ outcome: string; evidence: { commit?: unknown } | null }>(
             'SELECT outcome,evidence FROM native_agents.publications WHERE run_id=$1 AND project=$2',

@@ -684,9 +684,25 @@ run but a fix run) starts the watch again with no fix runs used. The file
 survives a restart. While a watch or pending record younger than 24 hours
 exists, workspace retention keeps the workspace without closing its
 sandbox, the task-completion sweep keeps the sandbox, and the park TTL and
-parked limit don't close it. An older one has expired (also one left after
-`CI_FIX_MAX_ATTEMPTS` went back to 0, when no pass removes it) and keeps
-nothing. A pass changes
+parked limit don't close it. With the poller on, workspace retention
+keeps the workspace while a watch or pending record exists: only the
+poller removes a record, once it reported the watch's end or gave up (48
+hours after the last publication). A watch that expired before a
+retention pass, also during a long stop of the agent, still gets its
+chance to send the `expired` report. A backstop bounds this: a record
+last written more than 7 days ago keeps nothing, whatever its state, so a
+stop or a stuck poller longer than that loses the report (a record
+retention can't read still keeps the workspace). The poller also runs while the
+sandbox lifecycle can't start (it needs no sandbox to report; a fix
+admission then waits as busy), and a pending record whose run ID isn't a
+UUID, or whose project path holds a control character, counts as damaged
+and is removed before anything reads or logs it. A
+file in `watch/` that isn't a checkout's record (the poller neither reads
+nor removes it; an interrupted write's, say) keeps the workspace for 24
+hours only. Retention ages an entry in `watch/` by its own last write,
+not a symbolic link's target. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
+to 0, when no pass removes the record), one older than 24 hours has
+expired and keeps nothing. A pass changes
 or removes the record only while no run of the workspace is active and the
 file still holds the generation the pass read, so a publication during the
 pass's reads stays.
@@ -741,8 +757,13 @@ a question waiting, also one whose notice isn't posted yet, an answer not
 yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
 watch, and a new one gives the attempt back); any other refusal ends the
-watch. Under the thread's task lock, the admission checks that the watch
-is still the one the pass read and that the channel still has the GitLab
+watch. An answer left `uncertain` (the agent stopped while sending it)
+counts as not yet presented: it is never sent again, so it keeps fix runs
+out of the thread for as long as the watch lasts. The watch still ends
+as usual (a pipeline that passes, a merged MR), else it expires after 24
+hours and reports `expired`. Under
+the thread's task lock, the admission checks that the watch is still the
+one the pass read and that the channel still has the GitLab
 assignment the watch read the logs through. The run checks that
 assignment again before anything runs and with every authority check,
 also the one before each model request, in the settings that authority
