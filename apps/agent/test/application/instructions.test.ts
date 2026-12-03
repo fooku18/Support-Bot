@@ -19,6 +19,13 @@ describe('built-in instructions', () => {
     expect(text).toMatch(/confirm customer impact with independent evidence/);
   });
 
+  it('checks the channel for a repeat and tests an earlier conclusion instead of repeating it', () => {
+    expect(text).toMatch(
+      /the channel's recent threads, earlier messages and tickets for a repeat or a sibling alert/,
+    );
+    expect(text).toMatch(/whose conclusion is a lead to test, not a finding to repeat/);
+  });
+
   it('follows leads to their end and has a completion criterion', () => {
     expect(text).toContain('read the Slack messages, tickets and pages the thread links');
     expect(text).toMatch(/Take each lead to its end/);
@@ -48,7 +55,7 @@ describe('built-in instructions', () => {
   });
 
   it('stays compact because it is sent on every step', () => {
-    expect(nativeInstructions(staging, { coding: 'explore' }).length).toBeLessThanOrEqual(5200);
+    expect(nativeInstructions(staging, { coding: 'explore' }).length).toBeLessThanOrEqual(5300);
   });
 });
 

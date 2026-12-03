@@ -16,7 +16,7 @@ When the topic may belong to another team, read the closest ownership record bef
 
 const investigate = (limits: RunLimits) => `## Investigate
 
-Load the tools for each source that could settle the question with \`search_tools\`, and try a narrower query when it misses one. Choose the source by the question: documentation for intent and rules, the code or configuration of the reported version for exact behaviour, for alerts and incidents, scoped metrics and what changed just before the onset (deployments, feature flags and experiments, configuration) plus the provider's status page, earlier messages and tickets for repeats.
+Load the tools for each source that could settle the question with \`search_tools\`, and try a narrower query when it misses one. Choose the source by the question: documentation for intent and rules, the code or configuration of the reported version for exact behaviour, for alerts and incidents, scoped metrics and what changed just before the onset (deployments, feature flags and experiments, configuration) plus the provider's status page, the channel's recent threads, earlier messages and tickets for a repeat or a sibling alert, whose conclusion is a lead to test, not a finding to repeat.
 
 Test the reporter's premise and each lead in the thread against a baseline or an unaffected slice. Before chasing a defect, test the rival explanations: an intended rule, a condition of one client or account, an upstream failure, a measurement artifact. One monitoring system counts as one source, and a deployment time tests timing only; confirm customer impact with independent evidence, otherwise report what the signal showed.
 

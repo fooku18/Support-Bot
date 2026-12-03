@@ -23,7 +23,7 @@ import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
-import { readLinkedMessage, readThreadContext } from './message-reads.js';
+import { readChannelThreads, readLinkedMessage, readThreadContext } from './message-reads.js';
 import {
   fetchRepliesPage,
   postEphemeral,
@@ -356,7 +356,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       if (req.url === '/native-authority/check') {
         await authority(body, true);
         result = { ok: true };
-      } else if (req.url === '/native-messages/linked' || req.url === '/native-messages/thread') {
+      } else if (
+        req.url === '/native-messages/linked' ||
+        req.url === '/native-messages/thread' ||
+        req.url === '/native-messages/channel'
+      ) {
         // The origin thread's authority first: it names the requester, whose
         // membership the read checks for the channel it reads.
         const identity = body.identity;
@@ -364,7 +368,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         const installation = await authority(identity);
         result = req.url.endsWith('/linked')
           ? await readLinkedMessage(installation, identity, body.link)
-          : await readThreadContext(installation, identity, body.after ?? null);
+          : req.url.endsWith('/channel')
+            ? await readChannelThreads(installation, identity, body.input ?? {})
+            : await readThreadContext(installation, identity, body.after ?? null);
         if (!sameInstallation(resolve(identity), installation))
           throw new Error('installation replaced');
       } else if (req.url === '/native-status') {

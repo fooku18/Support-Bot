@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSlackMessageLink } from '../../src/contracts/slack-messages.js';
 import {
   createNativeMessageClient,
+  listChannelThreads,
   readSlackMessage,
   withRequestContext,
   withThreadContext,
@@ -135,6 +136,73 @@ describe('adapter client', () => {
     await expect(malformed.thread(identity, null, signal())).rejects.toThrow();
   });
 
+  it('lists the own channel with only the request identity and the checked input', async () => {
+    const listing = {
+      threads: [
+        {
+          root: { ...READ.messages[0]!, linked: undefined, link: PERMALINK },
+          replyCount: 2,
+          replies: [
+            {
+              ts: '1792930001.100001',
+              date: '2026-10-25T12:06:41.100Z',
+              userId: 'UBOT',
+              botName: 'lumi',
+              own: true as const,
+              link: `${PERMALINK}?thread_ts=1792930000.100001&cid=C0ALERTS1`,
+              text: 'Bottom line: replicas saturated.',
+            },
+          ],
+        },
+      ],
+      omitted: 3,
+      next: '1792920000.100001',
+    };
+    delete (listing.threads[0]!.root as { linked?: true }).linked;
+    const { client, seen } = await adapter(() => ({ body: JSON.stringify(listing) }));
+    const full = { ...identity, eventId: 'Ev1', text: 'secret text' };
+    const result = await listChannelThreads(
+      client,
+      full,
+      { hours: 72, query: ' mysql ' },
+      signal(),
+    );
+    expect(result).toMatchObject({ ok: true, data: listing });
+    expect(JSON.parse(result.output)).toEqual(listing);
+    expect(seen).toEqual([
+      {
+        path: '/native-messages/channel',
+        authorization: 'Bearer synthetic-service',
+        body: { identity, input: { hours: 72, query: 'mysql' } },
+      },
+    ]);
+  });
+
+  it.each([{ hours: 0 }, { hours: 169 }, { query: '' }, { before: 'x' }, { channel: 'C2' }])(
+    'refuses the listing input %o without calling the adapter',
+    async (args) => {
+      const channel = vi.fn();
+      const client = { channel } as unknown as NativeMessageClient;
+      const result = await listChannelThreads(client, identity, args, signal());
+      expect(result.ok).toBe(false);
+      expect(channel).not.toHaveBeenCalled();
+    },
+  );
+
+  it('turns a failed or malformed listing into a fixed sentence', async () => {
+    for (const answer of [
+      { status: 503, body: '{"error":"upstream detail"}' },
+      { body: '{"threads":"upstream detail"}' },
+      { body: '{"threads":[],"omitted":0,"next":"upstream"}' },
+    ]) {
+      const { client } = await adapter(() => answer);
+      expect(await listChannelThreads(client, identity, {}, signal())).toEqual({
+        ok: false,
+        output: 'Slack could not be read right now; do not retry in this turn.',
+      });
+    }
+  });
+
   it.each([
     ['an error status', { status: 503, body: '{"error":"upstream detail"}' }],
     ['a malformed body', { body: '{"messages":"upstream detail"}' }],
@@ -204,12 +272,19 @@ describe('tool catalog', () => {
           output: String(permalink),
           operationId: 'native-slack-read',
         }),
+        slackChannelThreads: async (args) => ({
+          ok: true,
+          output: JSON.stringify(args),
+          operationId: 'native-slack-read',
+        }),
       },
     }) as unknown as Record<string, { execute(args: unknown, context: unknown): Promise<unknown> }>;
 
   it('is offered only when the binding has the reader', () => {
     expect(Object.keys(tools({}))).not.toContain('slack_read_message');
+    expect(Object.keys(tools({}))).not.toContain('slack_channel_threads');
     expect(Object.keys(tools({ slackMessages: true }))).toContain('slack_read_message');
+    expect(Object.keys(tools({ slackMessages: true }))).toContain('slack_channel_threads');
     expect(Object.keys(tools({ slackMessages: true }))).not.toContain('slack_search_messages');
   });
 
@@ -220,6 +295,13 @@ describe('tool catalog', () => {
       {},
     );
     expect(result).toMatchObject({ result: { ok: true, output: PERMALINK } });
+    expect(authorize.mock.calls).toEqual([['slack'], ['slack']]);
+    authorize.mockClear();
+    const listed = await tools({ slackMessages: true }, authorize).slack_channel_threads!.execute(
+      { hours: 12 },
+      {},
+    );
+    expect(listed).toMatchObject({ result: { ok: true, output: '{"hours":12}' } });
     expect(authorize.mock.calls).toEqual([['slack'], ['slack']]);
   });
 });
