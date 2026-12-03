@@ -161,6 +161,8 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     'NATIVE_FRONTEND_SUBNET',
     'NATIVE_TOOLS_SUBNET',
     'NATIVE_DB_SUBNET',
+    'NATIVE_MCP_SUBNET',
+    'NATIVE_MCP_ADMIN_SUBNET',
     'SUPPORT_AGENT_SERVICE_TOKEN',
     'ADMIN_INTERNAL_TOKEN',
     'CLI_RUNTIME_TOKEN',
@@ -179,11 +181,38 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
   }
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(env.COMPOSE_PROJECT_NAME))
     throw new Error('COMPOSE_PROJECT_NAME is invalid');
-  const subnets = ['NATIVE_FRONTEND_SUBNET', 'NATIVE_TOOLS_SUBNET', 'NATIVE_DB_SUBNET'];
+  const subnets = [
+    'NATIVE_FRONTEND_SUBNET',
+    'NATIVE_TOOLS_SUBNET',
+    'NATIVE_DB_SUBNET',
+    'NATIVE_MCP_SUBNET',
+    'NATIVE_MCP_ADMIN_SUBNET',
+  ];
   for (const key of subnets)
     if (!/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(env[key])) throw new Error(`${key} is invalid`);
-  if (new Set(subnets.map((key) => env[key])).size !== subnets.length)
-    throw new Error('NATIVE_FRONTEND_SUBNET, NATIVE_TOOLS_SUBNET and NATIVE_DB_SUBNET must differ');
+  for (const key of ['NATIVE_MCP_SUBNET', 'NATIVE_MCP_ADMIN_SUBNET']) {
+    const [address, bits] = env[key].split('/');
+    const [a, b] = address.split('.').map(Number);
+    const prefix = Number(bits);
+    const privateRange =
+      (a === 10 && prefix >= 8) ||
+      (a === 172 && b >= 16 && b <= 31 && prefix >= 12) ||
+      (a === 192 && b === 168 && prefix >= 16);
+    if (isIP(address) !== 4 || prefix > 32 || !privateRange)
+      throw new Error(`${key} must name a private IPv4 subnet`);
+  }
+  const ranges = [];
+  for (const key of subnets) {
+    const [address, bits] = env[key].split('/');
+    if (isIP(address) !== 4 || Number(bits) > 32) throw new Error(`${key} is invalid`);
+    const ip = address.split('.').reduce((n, octet) => n * 256 + Number(octet), 0);
+    const size = 2 ** (32 - Number(bits));
+    const start = Math.floor(ip / size) * size;
+    const end = start + size - 1;
+    const overlap = ranges.find((other) => start <= other.end && other.start <= end);
+    if (overlap) throw new Error(`${key} overlaps ${overlap.key}`);
+    ranges.push({ key, start, end });
+  }
   if (!/^[1-9][0-9]{0,4}$/.test(env.ADMIN_HOST_PORT) || Number(env.ADMIN_HOST_PORT) > 65535)
     throw new Error('ADMIN_HOST_PORT is invalid');
   if (
@@ -366,6 +395,7 @@ export function requireNativeProject(d) {
           'native-cli-runtime',
           'admin',
           'egress',
+          'mcp-egress',
           'model-stub',
           'sandbox',
           'sandbox-egress',

@@ -3,6 +3,7 @@
  * it starts, and `admin-cli config-check --role cli-runtime` runs exactly the
  * same function, without network access.
  */
+import { mcpDestinationPolicy } from '../../egress/src/mcp-destination.js';
 import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
 import { hostAllowlist } from '../../agent/src/integrations/tools/tool-instances.js';
 import { CLI_RUNTIME_KINDS } from '../../agent/src/contracts/tool-kinds.js';
@@ -82,6 +83,8 @@ export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   port: number;
   /** `EGRESS_PROXY_URL`, validated; undefined is direct. */
   proxyUrl: string | undefined;
+  mcpProxyUrl: string | undefined;
+  mcpPolicy: ReturnType<typeof mcpDestinationPolicy>;
   /**
    * `CODING_PUBLISH` (`off` or `on`, default `off`): only `on` lets the
    * three GitLab writes through. The deployment sets the agent's value here too.
@@ -89,8 +92,23 @@ export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   codingPublish: boolean;
 } {
   assertCliRuntimeEnvClean(env);
+  const raw = env.MCP_EGRESS_PROXY_URL?.trim();
+  if (raw) {
+    if (!URL.canParse(raw)) throw new Error('Invalid MCP_EGRESS_PROXY_URL');
+    const url = new URL(raw);
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      /[?#]/.test(raw)
+    )
+      throw new Error('Invalid MCP_EGRESS_PROXY_URL');
+  }
   return {
     admitted: admittedHostsFromEnv(env),
+    mcpPolicy: mcpDestinationPolicy(env),
+    mcpProxyUrl: raw || undefined,
     port: cliRuntimePort(env),
     proxyUrl: egressProxyUrlFromEnv(env),
     codingPublish: codingPublish(env),

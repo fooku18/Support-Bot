@@ -11,6 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
+import { verifyMcpIsolation } from './native-mcp-network.mjs';
 import { credentialHits } from './native-tools-evidence.mjs';
 
 const suites = ['application', 'backup', 'telemetry', 'tools', 'sandbox', 'settings'];
@@ -29,7 +30,7 @@ const tag = values['image-tag'];
 if (imageSuites.includes(suite) !== Boolean(tag))
   throw new Error(
     imageSuites.includes(suite)
-      ? `--suite ${suite} needs --image-tag <tag> of local ${{ tools: 'cli-runtime and egress images', sandbox: 'runtime and sandbox images' }[suite] ?? 'native-answer image'}`
+      ? `--suite ${suite} needs --image-tag <tag> of local ${{ tools: 'native-answer, cli-runtime and egress images', sandbox: 'runtime and sandbox images' }[suite] ?? 'native-answer image'}`
       : `--suite ${suite} takes no --image-tag`,
   );
 const sandboxTag = values['sandbox-image-tag'] ?? (suite === 'sandbox' ? tag : undefined);
@@ -1029,6 +1030,7 @@ async function toolsSuite() {
   summary.images = Object.fromEntries(
     [
       ['cliRuntime', runtimeImage],
+      ['nativeAnswer', `support-agent/native-answer:${tag}`],
       ['egress', egressImage],
     ].map(([key, name]) => [
       key,
@@ -1226,6 +1228,9 @@ async function toolsSuite() {
       post.push({ name, status: 'fail', detail: String(e) });
     }
   };
+  record('compose-mcp-listener-and-admin-network-isolation', () =>
+    verifyMcpIsolation({ repo, prefix, label, docker, toolsContainer, networks, tag, adminToken }),
+  );
   record('egress-log-records-each-refused-host', () => {
     assert(denied('gitlab-unapproved.example.com'), 'no denial of the unapproved GitLab host');
     assert(denied('example.org'), 'no denial of example.org');
