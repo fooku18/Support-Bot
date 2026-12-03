@@ -496,6 +496,42 @@ export class AdminStore {
     return row === undefined ? null : channelFromRow(row);
   }
 
+  async deleteChannel(actor: string, teamId: string, channelId: string): Promise<CompiledDocument> {
+    return (
+      await this.mutate(actor, 'channel.delete', `${teamId}/${channelId}`, {}, async () => {
+        const removed = await this.run(
+          'DELETE FROM channels WHERE team_id = ? AND channel_id = ?',
+          teamId,
+          channelId,
+        );
+        if (!removed) throw new StoreError('unknown channel', 404);
+        for (const table of [
+          'channel_tools',
+          'model_assignments',
+          'effort_assignments',
+          'prompt_assignments',
+          'channel_reply_settings',
+          'channel_new_threads',
+          'channel_memory',
+          'channel_memory_state',
+          'channel_config_grants',
+          'channel_config_sessions',
+        ]) {
+          await this.run(
+            `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
+            teamId,
+            channelId,
+          );
+        }
+        await this.run(
+          "DELETE FROM channel_command_receipts WHERE team_id = ? AND channel_id = ? AND state IN ('pending','posting','uncertain')",
+          teamId,
+          channelId,
+        );
+      })
+    ).document;
+  }
+
   /**
    * Enables or disables a channel. Enabling requires the bot's membership,
    * which the caller verified against Slack just before.
