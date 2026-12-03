@@ -158,7 +158,7 @@ input::placeholder,textarea::placeholder{color:var(--text-3)}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:0;
 border-color:transparent;border-radius:8px}
 textarea{min-height:140px;resize:vertical;font-family:var(--mono);font-size:13px;line-height:1.55}
-input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.2em}
+input[type=checkbox],.mcp-permissions input[type=radio]{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.2em}
 input[type=hidden]{display:none}
 .field{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--text);min-width:0}
 .field input,.field select,.field textarea{font-weight:400}
@@ -239,6 +239,8 @@ text-decoration:none;font-size:13px;font-weight:500;border-radius:6px}
 .ph-actions{display:flex;gap:8px;flex-wrap:wrap}
 .lead{color:var(--text-2);font-size:14px;margin:0 0 16px}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;scrollbar-width:none}
+.mcp-mode{display:flex;gap:14px;align-items:center;margin:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px}.mcp-mode legend{font-size:13px;color:var(--text-2)}.mcp-permissions .row-main{display:grid;justify-items:start;gap:4px}
+.mcp-permissions:has(input[value="auto"]:checked) .mcp-custom,.mcp-permissions:has(input[value="custom"]:checked) .mcp-auto{display:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;margin-bottom:-1px;
 border-bottom:2px solid transparent;color:var(--text-2);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap}
@@ -595,6 +597,7 @@ const ADMINISTRATION: Array<[Section, string, string]> = [
 export interface PageContext {
   adminName: string | null;
   visitor?: boolean;
+  mcpEnabled?: boolean;
   csrf: string | null;
   studioUrl?: string | null;
   notice?: { kind: 'ok' | 'err'; text: string } | undefined;
@@ -608,7 +611,7 @@ export interface PageOptions {
   /** The browser tab title when it differs from the heading. */
   windowTitle?: string;
   /** The workspace the page belongs to, and which of its pages it is. */
-  workspace?: { installation: Installation; page: 'channels' | 'tools' | null };
+  workspace?: { installation: Installation; page: 'channels' | 'tools' | 'mcp-servers' | null };
   /** Links above the heading, outermost first. */
   crumbs?: Array<[label: string, href: string]>;
   /** A narrow, centred column (sign-in and message pages). */
@@ -743,6 +746,7 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
                 class="sb-link"
                 >${icon('tools')}<span class="sb-label">Tools, model and prompt</span></a
               >
+              ${context.mcpEnabled && html`<a href="/workspaces/${scope.teamId}/mcp-servers" ${current(options.workspace?.page === 'mcp-servers')} class="sb-link">${icon('tools')}<span class="sb-label">MCP servers</span></a>`}
             </div>`
       }
       <div class="sb-group">

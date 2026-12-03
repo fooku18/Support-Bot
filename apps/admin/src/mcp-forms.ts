@@ -1,0 +1,89 @@
+import { StoreError, type AdminStore } from './store.js';
+import { currentStatus, inventoryFingerprint } from './views/mcp.js';
+
+export async function saveMcpForm(
+  store: AdminStore,
+  actor: string,
+  teamId: string,
+  id: string | undefined,
+  action: string | undefined,
+  body: Record<string, unknown>,
+) {
+  return store.transaction(async () => {
+    if (!(await store.mcp.enabled()))
+      throw new StoreError('Remote MCP servers are switched off.', 409);
+    if (!id) {
+      await store.mcp.create(actor, teamId, {
+        label: body.label,
+        slug: body.slug,
+        endpoint: body.endpoint,
+        token: body.token,
+      });
+      return 'MCP server added.';
+    }
+    const revisions = {
+      expectedConfigRevision: Number(body.expectedConfigRevision),
+      expectedEndpointRevision: Number(body.expectedEndpointRevision),
+    };
+    if (action === 'delete') {
+      await store.mcp.remove(actor, teamId, id, revisions.expectedConfigRevision);
+      return 'MCP server deleted.';
+    }
+    if (action === 'connection') {
+      await store.mcp.update(actor, teamId, id, {
+        ...revisions,
+        label: body.label,
+        endpoint: body.endpoint,
+        ...(body.token ? { token: body.token } : {}),
+      });
+      return 'Connection saved.';
+    }
+    if (action !== 'permissions') throw new StoreError('Unknown form.', 404);
+    const detail = await store.mcp.detail(teamId, id);
+    const status = currentStatus(detail);
+    if (
+      !status ||
+      (!status.ready && !status.inventory.length) ||
+      inventoryFingerprint(detail) !== body.inventory
+    )
+      throw new StoreError('The tool inventory changed. Reload and review before saving.', 409);
+    const mode = body.mode;
+    if (mode !== 'auto' && mode !== 'custom') throw new StoreError('Choose Auto or Custom.');
+    const inventory = new Map(status.inventory.map((t) => [t.name, t]));
+    const selected = Object.entries(body)
+      .filter(([k]) => k.startsWith(mode + '_'))
+      .map(([k, hash]) => {
+        const name = k.slice(mode.length + 1),
+          t = inventory.get(name);
+        if (
+          !t ||
+          t.schemaHash !== hash ||
+          t.classification === 'blocked' ||
+          (mode === 'auto' && t.classification !== 'read_only')
+        )
+          throw new StoreError('Invalid tool selection.', 409);
+        return { name, schemaHash: t.schemaHash };
+      });
+    const names = new Set(selected.map((t) => t.name));
+    const denied =
+      mode === 'auto'
+        ? [
+            ...new Set([
+              ...detail.server.denied.filter(
+                (n) => inventory.get(n)?.classification !== 'read_only',
+              ),
+              ...status.inventory
+                .filter((t) => t.classification === 'read_only' && !names.has(t.name))
+                .map((t) => t.name),
+            ]),
+          ]
+        : [];
+    await store.mcp.update(actor, teamId, id, {
+      ...revisions,
+      mode,
+      allowed: mode === 'custom' ? selected : [],
+      denied,
+    });
+    return 'Tool permissions saved.';
+  });
+}

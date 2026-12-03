@@ -220,6 +220,99 @@ describe('admin app', () => {
     expect(proxied.status).toBe(404);
   });
 
+  it('saves reviewed MCP permissions, escapes server text and hides workspace forms while off', async () => {
+    await pair();
+    await store.createAdmin('cli', 'alice', await hashPassword('fixture password for alice'));
+    const login = await form(
+      '/login',
+      { name: 'alice', password: 'fixture password for alice' },
+      '',
+    );
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const get = async (path: string) => call(path, { headers: { cookie } });
+    const config = '/config/mcp-servers',
+      root = '/workspaces/T0TEAM1/mcp-servers';
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await (await get('/config')).text())![1]!;
+    expect((await get(root)).status).toBe(404);
+    expect((await form(config, { enabled: 'on' }, cookie)).status).toBe(403);
+    await form(config, { csrf, enabled: 'on' }, cookie);
+    const label = '<img src=x onerror=alert(1)>',
+      token = 'synthetic-private-token';
+    await form(
+      root,
+      { csrf, label, slug: 'example', endpoint: 'https://example.invalid/mcp', token },
+      cookie,
+    );
+    const [server] = await store.mcp.list('T0TEAM1');
+    const url = root + '/' + server!.id;
+    const inventory = ['get_alpha', 'get_beta', 'get_more'].map((name, i) => ({
+      name,
+      classification: i === 2 ? 'unannotated' : 'read_only',
+      schemaHash: 'a'.repeat(64),
+      inputSchemaBytes: 20,
+    }));
+    const report = (revision: number, tools: typeof inventory) =>
+      store.mcp.report(server!.id, {
+        configRevision: revision,
+        ready: true,
+        detail: null,
+        checks: { auth: 'passed' },
+        inventory: tools,
+      });
+    await report(1, inventory);
+    const detail = await (await get(url)).text();
+    expect(detail).not.toContain(label);
+    expect(detail).toContain('&lt;img');
+    expect(detail).not.toContain(token);
+    const hidden = (html: string, name: string) =>
+      new RegExp('name="' + name + '"\\s+value="([^"]+)"').exec(html)![1]!;
+    const data = {
+      csrf,
+      inventory: hidden(detail, 'inventory'),
+      expectedConfigRevision: '1',
+      expectedEndpointRevision: '1',
+      mode: 'custom',
+      custom_get_alpha: 'a'.repeat(64),
+      custom_get_beta: 'a'.repeat(64),
+    };
+    expect((await form(url + '/permissions', { ...data, csrf: 'no' }, cookie)).status).toBe(403);
+    expect((await store.mcp.list())[0]?.allowed).toEqual([]);
+    await form(url + '/permissions', data, cookie);
+    expect((await store.mcp.list())[0]?.allowed.map((t) => t.name)).toEqual([
+      'get_alpha',
+      'get_beta',
+    ]);
+    const changed = [{ ...inventory[0]!, schemaHash: 'b'.repeat(64) }, inventory[2]!];
+    await report(2, changed);
+    for (const path of [url, '/']) {
+      const html = await (await get(path)).text();
+      expect(html).toContain('get_alpha changed');
+      expect(html).toContain('get_beta disappeared');
+    }
+    await form(url + '/permissions', { ...data, expectedConfigRevision: '2' }, cookie);
+    expect((await store.mcp.list())[0]?.configRevision).toBe(2);
+    const now = await (await get(url)).text();
+    await form(
+      url + '/permissions',
+      {
+        csrf,
+        inventory: hidden(now, 'inventory'),
+        mode: 'auto',
+        expectedConfigRevision: '2',
+        expectedEndpointRevision: '1',
+      },
+      cookie,
+    );
+    expect((await store.mcp.list())[0]).toMatchObject({
+      mode: 'auto',
+      denied: ['get_alpha'],
+      allowed: [],
+    });
+    await form(config, { csrf }, cookie);
+    expect((await get(url)).status).toBe(404);
+    expect((await get('/workspaces/T0TEAM1/channels')).status).toBe(200);
+  });
+
   it('gates MCP credential release on direct service auth, the runtime identity and the secret token', async () => {
     await pair();
     const basePath = '/installations/T0TEAM1/mcp-servers';

@@ -5667,3 +5667,55 @@ it('saves the original tool IDs before unassigning and resumes a posted L2 reque
     cleanup();
   }
 });
+
+it.each(['assign', 'remove', 'off', 'other-channel'])(
+  'guards the %s reference assignment operation',
+  async (action) => {
+    const endpoint = 'https://example.invalid/mcp',
+      id = 'a'.repeat(24),
+      fingerprint = 'b'.repeat(64),
+      remove = action === 'remove';
+    const writes: unknown[] = [];
+    const admin = adminClient(
+      { origin: 'https://admin.invalid', teamId: 'TTEST', channelId: 'CTEST', token: 'fixture' },
+      async (url: string, options: RequestInit) => {
+        const target = new URL(url).pathname;
+        if (options.method === 'PUT') {
+          writes.push(JSON.parse(String(options.body)));
+          return Response.json({});
+        }
+        if (target === '/api/settings/mcp-servers')
+          return Response.json({ enabled: action !== 'off' });
+        if (target.endsWith('/channels/CTEST/mcp-servers'))
+          return Response.json({ serverIds: remove ? [id] : [], fingerprint });
+        if (target.endsWith('/' + id))
+          return Response.json({
+            server: {
+              endpoint,
+              mode: 'custom',
+              allowed: [{ name: 'get_org_chart' }],
+              configRevision: 1,
+            },
+            status: {
+              configRevision: 1,
+              ready: true,
+              inventory: ['get_org_chart', 'lookup_person', 'list_unit_members'].map((name) => ({
+                name,
+                classification: 'unannotated',
+              })),
+            },
+            channels: remove ? ['CTEST'] : action === 'other-channel' ? ['COTHER'] : [],
+          });
+        return Response.json({ servers: [{ id, slug: 'n8n-org-chart' }] });
+      },
+    );
+    const result = admin.changeOrgChartAssignment(endpoint, !remove);
+    if (action === 'off' || action === 'other-channel') {
+      await expect(result).rejects.toThrow();
+      expect(writes).toEqual([]);
+    } else {
+      await result;
+      expect(writes).toEqual([{ serverIds: remove ? [] : [id], fingerprint }]);
+    }
+  },
+);

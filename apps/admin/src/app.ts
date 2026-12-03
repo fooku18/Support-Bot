@@ -1,3 +1,4 @@
+import { saveMcpForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { ChannelCommands, type CommandSource } from './channel-commands.js';
@@ -68,6 +69,9 @@ import {
   ToolKindError,
   type ToolKind,
 } from './generated/tool-kinds.js';
+import { currentStatus, mcpDetailPage, mcpList, toolChanges } from './views/mcp.js';
+import { workspaceOptions } from './views/pages.js';
+import { readinessMessage } from './mcp-readiness.js';
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
@@ -218,6 +222,7 @@ export function createApp(deps: AppDeps): AdminApp {
       studioUrl: config.studioUrl,
       notice,
       workspaces: await store.listInstallations(),
+      mcpEnabled: await store.mcp.enabled(),
     };
   };
   const flash = (session: Session, kind: 'ok' | 'err', text: string): void => {
@@ -1100,6 +1105,25 @@ export function createApp(deps: AppDeps): AdminApp {
     const now = Date.now();
     const range = { from: utcDay(now - 6 * DAY_MS), to: utcDay(now) };
     return {
+      mcpAttention: (await store.mcp.enabled())
+        ? (
+            await Promise.all(
+              (await store.mcp.list()).map(async (s) => {
+                const detail = await store.mcp.detail(s.teamId, s.id),
+                  status = currentStatus(detail);
+                const reason = readinessMessage(status);
+                return [...(reason ? [reason] : []), ...toolChanges(detail)].map((message) => ({
+                  icon: 'alert' as const,
+                  tone: 'off' as const,
+                  title: s.label,
+                  detail: message,
+                  href: `/workspaces/${s.teamId}/mcp-servers/${s.id}`,
+                  action: 'Review',
+                }));
+              }),
+            )
+          ).flat()
+        : [],
       costs: await buildCostsView(store, range, 'day', config.costRetentionDays, now),
       installations: await store.listInstallations(),
       channels: await store.listChannels(),
@@ -1249,6 +1273,55 @@ export function createApp(deps: AppDeps): AdminApp {
           throw err;
         }
       };
+      if (parts[2] === 'mcp-servers') {
+        const requireEnabled = async () => {
+          if (!(await store.mcp.enabled())) throw new HttpError(404, 'not found');
+        };
+        await requireEnabled();
+        const base = `/workspaces/${teamId}/mcp-servers`,
+          id = parts[3],
+          url = id ? `${base}/${id}` : base;
+        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers', true);
+        if (req.method === 'GET' && parts.length <= 4) {
+          const context = await pageContext(session);
+          htmlPage(
+            res,
+            id
+              ? mcpDetailPage(
+                  context,
+                  await store.mcp.detail(teamId, id),
+                  await store.listChannels(teamId),
+                  options,
+                )
+              : mcpList(
+                  context,
+                  installation,
+                  await Promise.all(
+                    (await store.mcp.list(teamId)).map((s) => store.mcp.detail(teamId, s.id)),
+                  ),
+                  options,
+                ),
+          );
+          return;
+        }
+        if (
+          req.method === 'POST' &&
+          (parts.length === 3 ||
+            (parts.length === 5 && ['permissions', 'connection', 'delete'].includes(parts[4]!)))
+        ) {
+          const action = parts[4];
+          try {
+            const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
+            back(action === 'delete' ? base : url, 'ok', message);
+          } catch (error) {
+            if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
+            if (error instanceof StoreError && error.status >= 500) throw error;
+            back(url, 'err', error.message);
+          }
+          return;
+        }
+        throw new HttpError(404, 'not found');
+      }
       if (parts[2] === 'tools') {
         if (req.method === 'GET' && parts.length === 3) {
           htmlPage(
@@ -1563,6 +1636,11 @@ export function createApp(deps: AppDeps): AdminApp {
       htmlPage(res, auditPage(await pageContext(session), await store.listAudit(200), live));
       return;
     }
+    if (req.method === 'POST' && req.path === '/config/mcp-servers') {
+      await store.mcp.switch(actor, req.body.enabled === 'on');
+      back('/config', 'ok', 'MCP setting saved.');
+      return;
+    }
     if (req.method === 'GET' && req.path === '/config') {
       const live = liveRegion(['config']);
       htmlPage(res, configPage(await pageContext(session), (await store.currentDocument())!, live));
@@ -1722,12 +1800,17 @@ export function createApp(deps: AppDeps): AdminApp {
               ? MAX_COST_BODY_BYTES
               : /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/.test(url.pathname)
                 ? MCP_STATUS_BYTES
-                : incoming.method === 'PATCH' &&
-                    /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
+                : incoming.method === 'POST' &&
+                    /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/.test(
                       url.pathname,
                     )
                   ? 512 * 1024
-                  : MAX_BODY_BYTES,
+                  : incoming.method === 'PATCH' &&
+                      /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
+                        url.pathname,
+                      )
+                    ? 512 * 1024
+                    : MAX_BODY_BYTES,
           ),
         };
         await handle(request, res);
