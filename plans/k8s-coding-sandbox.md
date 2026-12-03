@@ -1,6 +1,6 @@
 # Kubernetes coding sandbox
 
-Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending))
+Status: In progress (PR A merged as `26031c9`; PR B1 merged as `1dc3bfd`; PR B2 merged as `08fc18a`; PR B3 merged as `231096a` (deployment pending); PR C ready for review as #127)
 
 ## Summary
 
@@ -1506,7 +1506,7 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
   check read the publishing run's result but never presented its answer,
   as the Slack adapter does, so C-R8-02 rightly kept the fix run out. The
   check now presents the answer first. At `8d1353f` (images `c-8d1353f`):
-  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10, at `89517a8` (images `c-89517a8`): the same six suites pass with the same counts. After round 11, at `82462b6` (images `c-82462b6`): the same six suites pass with the same counts. After round 12's fixes: pending.
+  the same six suites pass with the same counts. After round 9, at `9acb796` (images `c-9acb796`): the same six suites pass with the same counts. After round 10, at `89517a8` (images `c-89517a8`): the same six suites pass with the same counts. After round 11, at `82462b6` (images `c-82462b6`): the same six suites pass with the same counts. After round 12's fixes and the merge of `main` `cfb0e7d` (#126), at `13a9ded` (images `c-13a9ded`): `sandbox` 31, `application` 83, `tools` 19 (one record more from `main`), `backup` 18, `settings` 2, `telemetry` 8. T0–T2 pass at `13a9ded` (T1 1768 agent tests, T2 199).
 - **PR C, live (Compose test instance, images `c-e760314`):**
   - T5 `coding-babysit` passes (report `689c5754`, resumed from
     `4edebefa`): the plan question, `Confirm plan` and `publish` open a
@@ -1530,8 +1530,29 @@ Docs are updated in each PR: `docs/kubernetes-runtime.md`,
     channel had no GitLab assignment, resumed after a restart of the
     agent, and ended `unpublished` once their admitted fix had not
     published: live evidence of the watch's restart recovery.
-  - The final T4 and T5 runs on the head's images: pending.
-- **PR C, branch images:** pending.
+- **PR C, final live run (Compose test instance, images `c-13a9ded`, the
+  merge of `main` `cfb0e7d`):**
+  - T4 stub suite: 7 of 8 pass (suite `7973596d`).
+    `stub-cancel-control-stops-a-held-run` fails with
+    `expected_answer_fact_missing` (report `b557e40f`), and fails the same
+    way on `main` `cfb0e7d` (images `main-cfb0e7da6c97`, report
+    `02ba6254`), the known failure on `main`.
+  - T5 `coding-babysit` passes (report `f72a70de`): the plan question,
+    `Confirm plan` and `publish` open a task merge request whose `lint`
+    pipeline fails; one fix run publishes to the same merge request and
+    the watch reports the pass once.
+  - T5 `coding-publish` passes (report `554ec8a8`); T5 `coding-sandbox`
+    passes (report `9fba125a`).
+  - T5 `web-fetch` fails (`confirmed_direct_fetch_evidence_missing`, report
+    `eb3e69cd`) and fails the same way on `main` `cfb0e7d` (report
+    `4c8ade98`), as in B3.
+  - Afterwards the test instance rests on the `main-cfb0e7da6c97` images,
+    gateway mode, coding off.
+- **PR C, branch images (publish workflow, `workflow_dispatch`, run
+  47079557156 at `13a9ded`):** `ghcr.io/fooku18/support-bot:sha-13a9ded5b6eabcf4abaae76158bd380b3e6adeae@sha256:4971beca38b08b221d209322d210c50a42067a54e7bdb82664c745c1d470a803`
+  and `ghcr.io/fooku18/support-bot-sandbox@sha256:40f2934289ad805c89d57bbabbbbca4f6b90357a729c3a3392ce47d221402b13`;
+  the sandbox image contract passes 26/26 under runc and 26/26 under runsc
+  (gVisor). No pre-merge staging check (Rollout).
 - **PR C, review:** round 1 (Astra, `2efd469`): seven major and two minor
   findings. Fixed in `0e671c3`: generation checks for the watch record
   (C-R1-01), the fix run's publish scope (C-R1-02), durable fix identity
