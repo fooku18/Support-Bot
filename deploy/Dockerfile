@@ -118,6 +118,7 @@ ENTRYPOINT ["node", "apps/admin/dist/index.js"]
 # --------------------------------------------------------------------------
 FROM node-build AS tools-build
 RUN --mount=type=cache,target=/root/.npm npm ci --workspace @support-agent/tool-runtime --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+COPY apps/egress/src ./apps/egress/src
 COPY apps/tool-runtime ./apps/tool-runtime
 COPY apps/agent/src ./apps/agent/src
 COPY apps/agent/tsconfig.json ./apps/agent/
