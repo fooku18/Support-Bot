@@ -106,8 +106,33 @@ describe('model input of the native answer agent', () => {
       'fixture-token',
       testSelection('test', 'fixture'),
     );
+    const storage = new InMemoryStore();
+    const estimates: (number | null)[] = [];
+    model.rates = () => ({ input: 0.000002, output: 0.00001 });
+    model.accounting = {
+      run: {
+        instance: 'fixture',
+        teamId: 'TTEST',
+        channelId: 'CTEST',
+        rootTs: '123.456',
+        runSeq: 1,
+        attempt: 1,
+        requesterUserId: 'UOWNER',
+        runId: 'test-run',
+        mode: 'answer',
+        model: model.selection,
+      },
+      sink: {
+        recordRun() {},
+        recordRequest() {},
+        recordStep(_, value) {
+          estimates.push(value);
+        },
+      },
+    };
     const runtime = createNativeRuntime({
-      storage: new InMemoryStore(),
+      storage,
+      observability: {},
       instructions: 'system',
       model,
       ...(studio ? { modelForRun: () => model } : {}),
@@ -122,6 +147,11 @@ describe('model input of the native answer agent', () => {
     const out = await runNativeSegment(await runtime.agent.stream('find it', memory));
     if (followUp) await runNativeSegment(await runtime.agent.stream('and then?', memory));
     await runtime.mastra.shutdown();
+    const domain = (await storage.getStore('observability'))!;
+    const metrics = await domain.listMetrics({
+      filters: { name: ['mastra_model_total_input_tokens'] },
+    });
+    const studioUsd = metrics.metrics.reduce((sum, m) => sum + (m.estimatedCost ?? 0), 0);
     expect(requests).toHaveLength(followUp ? 4 : 3);
     const blocks = requests
       .at(-1)!
@@ -129,7 +159,7 @@ describe('model input of the native answer agent', () => {
         Array.isArray(m.content) ? (m.content as Record<string, unknown>[]) : [],
       );
     const result = blocks.filter((b) => b.type === 'tool_result').at(-1)!;
-    return { out, requests, result };
+    return { out, requests, result, estimates, studioUsd };
   }
 
   const gitlabOk = async (): Promise<BrokerToolResult> => ({
@@ -137,6 +167,17 @@ describe('model input of the native answer agent', () => {
     output: `ok (search @ code/x)\n${output}`,
     operationId: 'native-read',
     data: JSON.parse(output),
+  });
+
+  it('stores the same estimate in the channel ledger and the generation metrics', async () => {
+    const { estimates, studioUsd } = await run(
+      'search',
+      { scope: 'issues', search: 'checkout' },
+      gitlabOk,
+    );
+    expect(estimates).toHaveLength(3);
+    for (const estimate of estimates) expect(estimate).toBeCloseTo(0.000048, 12);
+    expect(studioUsd).toBeCloseTo(0.000144, 12);
   });
 
   it.each([
