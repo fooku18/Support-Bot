@@ -46,9 +46,11 @@ describe('run status lines', () => {
     ['publish', 'Publishing the merge request…'],
     ['mastra_workspace_write_file', 'Editing files…'],
     ['mastra_workspace_edit_file', 'Editing files…'],
-    // Unchanged for explore: its clone and read tools keep their lines.
     ['clone_repository', 'Searching GitLab…'],
-    ['mastra_workspace_read_file', 'Working…'],
+    ['mastra_workspace_read_file', 'Reading the code…'],
+    ['mastra_workspace_list_files', 'Reading the code…'],
+    ['mastra_workspace_file_stat', 'Reading the code…'],
+    ['mastra_workspace_grep', 'Searching the code…'],
   ])('sandbox step %s reads %s', (name, line) => {
     expect(toolStatus(name, {})).toBe(line);
   });

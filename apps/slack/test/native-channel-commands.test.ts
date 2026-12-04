@@ -725,8 +725,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
       );
     const resumes = () => calls.filter((c) => c.path === '/agents/resume');
     thread(true, 'tool-1');
+    let markedBeforeResume = false;
+    responses.set('/agents/resume', () => {
+      markedBeforeResume = update.mock.calls.length === 1;
+      return Response.json({ ok: true });
+    });
     const ack = vi.fn();
     await click('tool-1', ack);
+    expect(markedBeforeResume).toBe(true);
     expect(ack).toHaveBeenCalledOnce();
     expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
       teamId: 'T1',
@@ -779,7 +785,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await click('tool-2');
     expect(resumes()).toHaveLength(3);
     expect(postEphemeral).toHaveBeenCalledTimes(3);
-    expect(update).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledTimes(3);
   });
 
   it.each([
