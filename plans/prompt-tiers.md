@@ -1,6 +1,6 @@
 # Prompt tiers: workspace and channel prompts side by side
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -82,5 +82,9 @@ Rerun on `d1220654` (rebased on `main` e84e182), 2026-12-04:
 
 ## Rollout
 
-Ships with the next image. On deployment every channel's execution-policy
-hash changes once, which rotates active sessions at their next run.
+Merged as `b8202b3` (#99). The first image publish failed with a registry
+`unknown blob` error; the job rerun published it. Deployed to the operator's
+staging on 2026-12-04 at 13:51 UTC. Pods healthy, the compiled settings carry
+`workspacePrompt` for every channel and the channel prompt only where one is
+set, and a live mention answered with the workspace prompt's facts in 10 s.
+Every channel's execution-policy hash changed once, as expected.
