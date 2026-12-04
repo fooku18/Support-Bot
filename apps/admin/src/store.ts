@@ -293,6 +293,7 @@ export class AdminStore {
       toolStatuses: await this.listToolStatuses(),
       channelTools: await this.listChannelTools(),
       modelAssignments: await this.listModelAssignments(),
+      codingModelAssignments: await this.listCodingModelAssignments(),
       effortAssignments: await this.listEffortAssignments(),
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
@@ -446,6 +447,7 @@ export class AdminStore {
         await this.requireInstallation(teamId);
         await this.run('DELETE FROM channel_tools WHERE team_id = ?', teamId);
         await this.run('DELETE FROM model_assignments WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM coding_model_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM effort_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
@@ -507,6 +509,7 @@ export class AdminStore {
         for (const table of [
           'channel_tools',
           'model_assignments',
+          'coding_model_assignments',
           'effort_assignments',
           'prompt_assignments',
           'channel_reply_settings',
@@ -966,6 +969,25 @@ export class AdminStore {
     return row === undefined ? null : String(row.model_key);
   }
 
+  async listCodingModelAssignments(): Promise<ModelAssignmentRow[]> {
+    return (
+      await this.all('SELECT * FROM coding_model_assignments ORDER BY team_id, channel_id')
+    ).map((row) => ({
+      teamId: String(row.team_id),
+      channelId: row.channel_id === '' ? null : String(row.channel_id),
+      modelKey: String(row.model_key),
+    }));
+  }
+
+  async codingModelAssignment(teamId: string, channelId: string | null): Promise<string | null> {
+    const row = await this.get(
+      'SELECT model_key FROM coding_model_assignments WHERE team_id = ? AND channel_id = ?',
+      teamId,
+      channelId ?? '',
+    );
+    return row === undefined ? null : String(row.model_key);
+  }
+
   async listEffortAssignments(): Promise<EffortAssignmentRow[]> {
     return (await this.all('SELECT * FROM effort_assignments ORDER BY team_id, channel_id')).map(
       (row) => ({
@@ -985,21 +1007,25 @@ export class AdminStore {
     return row === undefined ? null : String(row.effort);
   }
 
-  /** Sets (or with null clears) a workspace's default model; an omitted effort stays unchanged. */
+  /** Sets (or with null clears) a workspace's default model; an omitted effort or coding model stays unchanged. */
   async setWorkspaceModel(
     actor: string,
     teamId: string,
     key: string | null,
     allowed: readonly string[] | null,
     effort?: string | null,
+    codingKey?: string | null,
   ): Promise<CompiledDocument> {
     checkModelKey(key, allowed);
     if (effort !== undefined) checkEffort(effort);
+    if (codingKey !== undefined) checkModelKey(codingKey, allowed);
     return (
-      await this.mutate(actor, 'workspace.model', teamId, { key, effort }, async () => {
+      await this.mutate(actor, 'workspace.model', teamId, { key, effort, codingKey }, async () => {
         await this.requireInstallation(teamId);
         await this.storeModelAssignment(teamId, '', key);
         if (effort !== undefined) await this.storeEffortAssignment(teamId, '', effort);
+        if (codingKey !== undefined)
+          await this.storeModelAssignment(teamId, '', codingKey, 'coding_model_assignments');
       })
     ).document;
   }
@@ -1010,6 +1036,7 @@ export class AdminStore {
     channelId: string,
   ): Promise<{
     model: string | null;
+    codingModel: string | null;
     effort: string | null;
     prompt: string | null;
     autoReplies: boolean;
@@ -1019,6 +1046,7 @@ export class AdminStore {
     const row = await this.get(
       `SELECT
         (SELECT model_key FROM model_assignments WHERE team_id = ? AND channel_id = ?) AS model,
+        (SELECT model_key FROM coding_model_assignments WHERE team_id = ? AND channel_id = ?) AS coding,
         (SELECT effort FROM effort_assignments WHERE team_id = ? AND channel_id = ?) AS effort,
         (SELECT text FROM prompt_assignments WHERE team_id = ? AND channel_id = ?) AS prompt,
         (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies,
@@ -1033,20 +1061,24 @@ export class AdminStore {
       channelId,
       teamId,
       channelId,
+      teamId,
+      channelId,
     );
     const model = typeof row?.model === 'string' ? row.model : null;
+    const codingModel = typeof row?.coding === 'string' ? row.coding : null;
     const effort = typeof row?.effort === 'string' ? row.effort : null;
     const prompt = typeof row?.prompt === 'string' ? row.prompt : null;
     const autoReplies = row?.replies == null ? true : row.replies === 1;
     const newThreads = Number(row?.threads ?? 0) > 0;
     return {
       model,
+      codingModel,
       effort,
       prompt,
       autoReplies,
       newThreads,
       fingerprint: createHash('sha256')
-        .update(JSON.stringify([model, prompt, autoReplies, newThreads, effort]))
+        .update(JSON.stringify([model, prompt, autoReplies, newThreads, effort, codingModel]))
         .digest('hex'),
     };
   }
@@ -1059,6 +1091,7 @@ export class AdminStore {
     expected: unknown,
     change: {
       model?: string | null;
+      codingModel?: string | null;
       effort?: string | null;
       prompt?: unknown;
       autoReplies?: boolean;
@@ -1078,6 +1111,8 @@ export class AdminStore {
         );
       }
       const model = change.model === undefined ? before.model : change.model;
+      const codingModel =
+        change.codingModel === undefined ? before.codingModel : change.codingModel;
       const effort = change.effort === undefined ? before.effort : change.effort;
       const prompt = change.prompt === undefined ? before.prompt : checkPrompt(change.prompt);
       const autoReplies = change.autoReplies ?? before.autoReplies;
@@ -1087,9 +1122,11 @@ export class AdminStore {
       if (typeof newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
       if (model !== before.model) checkModelKey(model, allowed);
+      if (codingModel !== before.codingModel) checkModelKey(codingModel, allowed);
       if (effort !== before.effort) checkEffort(effort);
       if (
         model === before.model &&
+        codingModel === before.codingModel &&
         effort === before.effort &&
         prompt === before.prompt &&
         autoReplies === before.autoReplies &&
@@ -1097,6 +1134,8 @@ export class AdminStore {
       )
         return { document: (await this.currentDocument())!, changed: false };
       if (model !== before.model) await this.storeModelAssignment(teamId, channelId, model);
+      if (codingModel !== before.codingModel)
+        await this.storeModelAssignment(teamId, channelId, codingModel, 'coding_model_assignments');
       if (effort !== before.effort) await this.storeEffortAssignment(teamId, channelId, effort);
       if (prompt !== before.prompt) await this.storePromptAssignment(teamId, channelId, prompt);
       // An explicit save stores the choice, so a later default change never flips it.
@@ -1149,6 +1188,14 @@ export class AdminStore {
           { key: model },
           document.version,
         );
+      if (codingModel !== before.codingModel)
+        await this.audit(
+          actor,
+          'channel.codingModel',
+          `${teamId}/${channelId}`,
+          { key: codingModel },
+          document.version,
+        );
       if (effort !== before.effort)
         await this.audit(
           actor,
@@ -1178,17 +1225,18 @@ export class AdminStore {
     teamId: string,
     channelId: string,
     key: string | null,
+    table: 'model_assignments' | 'coding_model_assignments' = 'model_assignments',
   ): Promise<void> {
     if (key === null) {
       await this.run(
-        'DELETE FROM model_assignments WHERE team_id = ? AND channel_id = ?',
+        `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
         teamId,
         channelId,
       );
       return;
     }
     await this.run(
-      `INSERT INTO model_assignments (team_id, channel_id, model_key, updated_at)
+      `INSERT INTO ${table} (team_id, channel_id, model_key, updated_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT (team_id, channel_id) DO UPDATE SET model_key = excluded.model_key,
          updated_at = excluded.updated_at`,

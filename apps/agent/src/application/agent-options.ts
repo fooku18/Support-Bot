@@ -79,6 +79,7 @@ export interface NativeAgentOptions {
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
+  phase?: import('./configuration/config.js').RunPhase;
 };
 export interface IdentityRow {
   run_id: string;

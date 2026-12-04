@@ -2157,6 +2157,65 @@ describe('admin app', () => {
       expect(actions).toContainEqual(['workspace.model', 'T0TEAM1', { key: null, effort: 'low' }]);
     });
 
+    it('resolves the coding model channel → workspace → none and keeps it when omitted', async () => {
+      const channelCoding = async (codingKey: unknown): Promise<Response> =>
+        await api('/installations/T0TEAM1/channels/C0GENERAL/model', 'PUT', {
+          key: null,
+          codingKey,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        });
+      const compiledCoding = async () =>
+        (
+          (await (await api('/installations/T0TEAM1/channels/C0GENERAL/tools')).json()) as {
+            compiled: { codingModelKey: string | null } | null;
+          }
+        ).compiled?.codingModelKey;
+      expect(await compiledCoding()).toBeNull();
+
+      const workspace = await api('/installations/T0TEAM1/model', 'PUT', {
+        key: null,
+        codingKey: 'opus',
+      });
+      expect(await workspace.json()).toMatchObject({ workspaceCoding: 'opus' });
+      expect(await compiledCoding()).toBe('opus');
+
+      expect((await channelCoding('sonnet')).status).toBe(200);
+      expect(await compiledCoding()).toBe('sonnet');
+      await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus' });
+      expect(await store.codingModelAssignment('T0TEAM1', null)).toBe('opus');
+      expect(
+        (
+          await api('/installations/T0TEAM1/channels/C0GENERAL/model', 'PUT', {
+            key: 'opus',
+            fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          })
+        ).status,
+      ).toBe(200);
+      expect(await compiledCoding()).toBe('sonnet');
+
+      expect((await channelCoding('inherit')).status).toBe(200);
+      expect(await compiledCoding()).toBe('opus');
+      for (const codingKey of ['gpt', 'default', 7])
+        expect((await channelCoding(codingKey)).status).toBe(400);
+
+      const actions = (await store.listAudit(30)).map((row) => [
+        row.action,
+        row.target,
+        row.detail,
+      ]);
+      expect(actions).toContainEqual([
+        'channel.codingModel',
+        'T0TEAM1/C0GENERAL',
+        { key: 'sonnet' },
+      ]);
+      expect(actions).toContainEqual(['channel.codingModel', 'T0TEAM1/C0GENERAL', { key: null }]);
+      expect(actions).toContainEqual([
+        'workspace.model',
+        'T0TEAM1',
+        { key: null, codingKey: 'opus' },
+      ]);
+    });
+
     it('refuses keys outside the allowlist, "default", malformed bodies and unknown channels', async () => {
       for (const key of ['gpt', 'default', 'Opus', 7]) {
         expect((await channelModel(key)).status).toBe(400);

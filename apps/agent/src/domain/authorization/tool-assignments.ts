@@ -178,6 +178,14 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       (typeof modelKey !== 'string' || !MODEL_KEY_PATTERN.test(modelKey) || modelKey === 'default')
     )
       fail(`${where}.modelKey must be null or a model key`);
+    const codingModelKey = entry.codingModelKey ?? null;
+    if (
+      codingModelKey !== null &&
+      (typeof codingModelKey !== 'string' ||
+        !MODEL_KEY_PATTERN.test(codingModelKey) ||
+        codingModelKey === 'default')
+    )
+      fail(`${where}.codingModelKey must be null or a model key`);
     const effort = entry.effort ?? null;
     if (effort !== null && !isModelEffort(effort))
       fail(`${where}.effort must be null or a model effort`);
@@ -210,6 +218,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       channelId: entry.channelId,
       channelName,
       modelKey,
+      codingModelKey,
       effort,
       workspacePrompt,
       systemPrompt,

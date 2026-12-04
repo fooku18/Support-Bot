@@ -251,7 +251,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -478,6 +478,16 @@ async function client() {
     }),
     babysitPublish,
   ];
+  const HPLAN = [
+    () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+    () => ({ name: 'propose_plan', input: { plan: 'SANDBOX_T3_HCODE write handoff.txt' } }),
+  ];
+  const HCODE = [
+    () => ({
+      name: 'exec',
+      input: { command: 'echo HANDOFF_FACT_t3 > handoff.txt && cat handoff.txt' },
+    }),
+  ];
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
@@ -492,6 +502,8 @@ async function client() {
     REPLAY,
     BPLAN,
     FIX1,
+    HPLAN,
+    HCODE,
   };
 
   const model = http.createServer(async (req, res) => {
@@ -561,6 +573,7 @@ async function client() {
   const TEAM = 'TSANDBOX';
   const CHANNEL = 'CSANDBOX';
   const INSTANCE = 'ti_4242000000000001';
+  let codingModelKey: string | null = null;
   const configuration = async () =>
     deriveCoordinatorConfig(
       compileDocument(1, {
@@ -599,9 +612,15 @@ async function client() {
           },
         ],
         channelTools: [{ teamId: TEAM, channelId: CHANNEL, kind: 'gitlab', instanceId: INSTANCE }],
+        codingModelAssignments: codingModelKey
+          ? [{ teamId: TEAM, channelId: null, modelKey: codingModelKey }]
+          : [],
       } as never),
       {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+        modelPolicy: {
+          defaultKey: 'test',
+          models: [testSelection('test', 'synthetic'), testSelection('coder', 'synthetic-coder')],
+        },
         admission: { global: 5, perThread: 1 },
         execution: { maxInferenceInvocations: 1 },
       },
@@ -1692,6 +1711,89 @@ async function client() {
     return { report: report.text };
   });
   await control({ release: '19.7' });
+
+  codingModelKey = 'coder';
+  const rootTs3 = `${baseTs}.400001`;
+  const input3 = (text: string, micros: string) => ({ ...input(text, micros), rootTs: rootTs3 });
+  let planningRun = '';
+  let codingRun: { run_id: string; owner: string } | undefined;
+  await check('coding-model-a-confirmed-plan-goes-to-a-new-run-on-the-coding-model', async () => {
+    const from = posted.length;
+    const started = await service.start(input3('SANDBOX_T3_HPLAN hand it off', '400001'));
+    planningRun = started.runId;
+    const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
+    assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    await service.resume(
+      started.runId,
+      'UOWNER',
+      asked.owner,
+      asked.suspended.toolCallId,
+      'Confirm plan',
+      'button',
+    );
+    const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
+    assert.equal(done.text, 'SANDBOX_T3_HPLAN_DONE', JSON.stringify(done));
+    assert.match(resultOf('HPLAN', 1).text, /Another model carries it out in a new run/);
+    const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
+    assert(
+      planning.every((b) => b.model === 'synthetic'),
+      'the planner kept its model',
+    );
+    assert.equal(
+      planning.at(-1).tool_choice?.type,
+      'none',
+      JSON.stringify(planning.at(-1).tool_choice),
+    );
+    const answer = await until("the coding run's answer", () =>
+      posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_HCODE_DONE')),
+    );
+    const order = posted.slice(from).map((p) => p.text);
+    assert.equal(order.length, 2, JSON.stringify(order));
+    assert.equal(order[0], 'SANDBOX_T3_HPLAN_DONE', "the planner's answer goes first");
+    assert.equal(answer.rootTs, rootTs3);
+    const requests = (
+      await pool.query(
+        'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
+        [`plan-handoff:${planningRun}`],
+      )
+    ).rows;
+    assert.equal(requests.length, 1, 'one coding run per planning run');
+    codingRun = requests[0];
+    assert.equal(requests[0].accepted.phase, 'coding');
+    assert.equal(requests[0].accepted.userId, 'UOWNER');
+    const coding = recorded.filter((b) => markerOf(b.messages) === 'HCODE');
+    assert(coding.length > 0 && coding.every((b) => b.model === 'synthetic-coder'));
+    const prompt = JSON.stringify(coding[0].messages);
+    assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
+    assert(!prompt.includes('SANDBOX_T3_HPLAN'), "the planner's conversation stays behind");
+    const made = resultOf('HCODE', 0);
+    assert.equal(made.error, false, made.text);
+    assert.match(made.text, /HANDOFF_FACT_t3/);
+    return { planningRun, codingRun: requests[0].run_id };
+  });
+
+  await check('coding-model-a-follow-up-in-the-thread-stays-on-the-coding-model', async () => {
+    const from = recorded.length;
+    const followed = await service.followup(
+      input3('SANDBOX_T3_HFOLLOW anything else?', '400002'),
+      codingRun!.owner,
+    );
+    const done: any = await service.result(followed.runId, 'UOWNER', followed.owner);
+    assert.equal(done.text, 'SANDBOX_T3_HFOLLOW_DONE', JSON.stringify(done));
+    const bodies = recorded.slice(from);
+    assert(bodies.length > 0 && bodies.every((b) => b.model === 'synthetic-coder'));
+    assert(
+      JSON.stringify(bodies[0].messages).includes('SANDBOX_T3_HCODE'),
+      'the conversation goes on',
+    );
+    const request = (
+      await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+        followed.runId,
+      ])
+    ).rows[0];
+    assert.equal(request.accepted.phase, 'coding');
+    return { runId: followed.runId };
+  });
 
   fs.writeFileSync(
     path.join(root!, 'sandbox-client-evidence.json'),

@@ -47,6 +47,17 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   ); CREATE INDEX agent_step_estimates_by_day ON agent_step_estimates(day, team_id, channel_id)`),
   },
   { name: '0012-mcp-reviewed-inventory', up: addReviewedInventory },
+  {
+    name: '0013-coding-model-assignments',
+    up: (db) =>
+      db.exec(`CREATE TABLE coding_model_assignments (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  model_key TEXT NOT NULL,
+  updated_at ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

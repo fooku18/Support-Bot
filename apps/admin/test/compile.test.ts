@@ -307,6 +307,7 @@ describe('compileDocument tool assignments', () => {
       channelId: 'C0CHAN2',
       channelName: null,
       modelKey: null,
+      codingModelKey: null,
       effort: null,
       workspacePrompt: null,
       systemPrompt: null,

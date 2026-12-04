@@ -417,6 +417,8 @@ export function createApp(deps: AppDeps): AdminApp {
     const entry = config.models?.entries?.find(({ key }) => key === effective);
     const channelEffort = settings?.effort ?? null;
     const workspaceEffort = await store.effortAssignment(teamId, null);
+    const channelCoding = settings?.codingModel ?? null;
+    const workspaceCoding = await store.codingModelAssignment(teamId, null);
     return {
       fingerprint: settings?.fingerprint ?? null,
       effective,
@@ -426,6 +428,8 @@ export function createApp(deps: AppDeps): AdminApp {
       deployment,
       channelEffort,
       workspaceEffort,
+      channelCoding,
+      workspaceCoding,
       // Show missing keys explicitly so an admin can correct the assignment.
       available: effective === null || (config.models?.keys.includes(effective) ?? false),
       keys: config.models?.keys ?? [],
@@ -463,6 +467,9 @@ export function createApp(deps: AppDeps): AdminApp {
     if (typeof value !== 'string') throw new HttpError(400, 'key must be a model key or null');
     return value;
   };
+
+  const parseCodingKey = (value: unknown): string | null | undefined =>
+    value === undefined ? undefined : parseModelKey(value);
 
   const parseEffort = (value: unknown): string | null | undefined => {
     if (value === undefined) return undefined;
@@ -836,6 +843,7 @@ export function createApp(deps: AppDeps): AdminApp {
         parseModelKey(req.body.key),
         config.models?.keys ?? null,
         parseEffort(req.body.effort),
+        parseCodingKey(req.body.codingKey),
       );
       json(res, 200, { ...(await modelView(teamId, null)), configVersion: document.version });
       return true;
@@ -896,7 +904,11 @@ export function createApp(deps: AppDeps): AdminApp {
           teamId,
           channelId,
           req.body.fingerprint,
-          { model: parseModelKey(req.body.key), effort: parseEffort(req.body.effort) },
+          {
+            model: parseModelKey(req.body.key),
+            codingModel: parseCodingKey(req.body.codingKey),
+            effort: parseEffort(req.body.effort),
+          },
           config.models?.keys ?? null,
         )
       ).document;
@@ -1329,6 +1341,7 @@ export function createApp(deps: AppDeps): AdminApp {
               parseModelKey(req.body.key),
               config.models?.keys ?? null,
               parseEffort(req.body.effort),
+              parseCodingKey(req.body.codingKey),
             );
             return `Workspace model saved (config v${document.version}).`;
           });
@@ -1466,7 +1479,11 @@ export function createApp(deps: AppDeps): AdminApp {
                 teamId,
                 channelId,
                 req.body.fingerprint,
-                { model: parseModelKey(req.body.key), effort: parseEffort(req.body.effort) },
+                {
+                  model: parseModelKey(req.body.key),
+                  codingModel: parseCodingKey(req.body.codingKey),
+                  effort: parseEffort(req.body.effort),
+                },
                 config.models?.keys ?? null,
               )
             ).document;

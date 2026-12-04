@@ -57,9 +57,9 @@ function answerNow(systemMessages: StepArgs['systemMessages']) {
   };
 }
 
-export function answerBefore(deadlineMs: number) {
+export function answerBefore(deadlineMs: number, stop: () => boolean = () => false) {
   return ({ systemMessages }: StepArgs) =>
-    Date.now() >= deadlineMs ? answerNow(systemMessages) : undefined;
+    stop() || Date.now() >= deadlineMs ? answerNow(systemMessages) : undefined;
 }
 
 /** Shared limits, model and memory configuration. The framework owns execution,
