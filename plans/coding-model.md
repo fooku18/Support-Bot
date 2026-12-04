@@ -70,16 +70,33 @@ YAGNI review (2026-12-04), cuts taken:
 
 ## Work
 
-- [ ] Admin: table, store, compile, API (`codingKey` on `PUT .../model`), form, audit
-- [ ] Agent: parser, phase-aware model resolution, pinned phase, handoff in `propose_plan` and the service, hosted search
-- [ ] Tests: admin API and form; agent parser; handoff (different model hands off once, same model resumes as before, follow-up stays on the coding model)
-- [ ] Docs: `docs/sandbox.md`
+- [x] Admin: table (migration `0013`), store, compile, API (`codingKey` on `PUT .../model`), form, audit
+- [x] Agent: parser, phase-aware model resolution, pinned phase, handoff in `propose_plan` and the service, hosted search
+- [x] Tests: admin API, compile and migration upgrade; agent parser and model resolution; the T3 `sandbox` suite's
+      handoff thread (the plan goes once to a run on the coding model; a follow-up stays on it and keeps its
+      conversation)
+- [x] Live harness: `codingModel: "alternate"` on a sandbox scenario, `handoff: true` on its resume step;
+      `tests/live/scenarios/coding-handoff.json`
+- [x] Docs: `docs/sandbox.md`
 
 ## Verification
 
-- Deterministic: pending
-- Live: pending
-- Evidence: pending
+- Deterministic, 2026-12-04, on `3ea9a56` plus this branch (Windows host, Linux-only tests in a container):
+  - T0 (`typecheck:all`, `lint`, `knip`, `format:check`) and T1: pass (agent 1376, admin 189, all workspaces).
+  - T2: pass.
+  - T3 `sandbox` (images `coding-model`): 34 records pass, including
+    `coding-model-a-confirmed-plan-goes-to-a-new-run-on-the-coding-model` and
+    `coding-model-a-follow-up-in-the-thread-stays-on-the-coding-model`. T3 `application`: 90 records pass.
+  - T4 stub suite on the local test instance (images from `021572c`): 8 of 8 pass.
+- Gateway, local test instance, sandbox coding mode, 2026-12-04:
+  - `coding-sandbox.json` (no coding model, the unchanged path): passed.
+  - `coding-handoff.json` (channel model `sonnet`, coding model `opus`): passed. The planning run made 5
+    requests on `claude-5.5-sonnet`, the handoff run 3 on `claude-5.5-opus`; the answer carried the hash
+    and the checkout status; the coding model was restored afterwards. A first attempt passed both steps but
+    failed the harness's model check, which expected the channel model for every run; fixed in the harness.
+- Live (staging): pending deployment.
+- Evidence: local instance `artifacts/native-live/f4917594-…` (coding-sandbox) and `4aa5583c-…`
+  (coding-handoff); T3 evidence `artifacts/native/sandbox/a1f9a0ef`.
 
 ## Rollout
 
