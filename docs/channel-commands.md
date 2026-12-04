@@ -45,9 +45,9 @@ every thread of the channel, including joined ones; mentions always work.
 **Answer every new thread** (off by default): each new top-level message
 starts an answer as if the bot was mentioned
 ([thread-replies.md](thread-replies.md#new-threads)). The model's **Inherit** option uses the current workspace/deployment
-default. For the prompt, enter text to override the workspace prompt; leave
-both fields empty to inherit it. Clearing previously saved text restores
-inheritance, and whitespace-only text also counts as empty. The two text parts
+default. Runs receive the channel prompt after the workspace prompt; leave
+both fields empty for no channel prompt. Clearing previously saved text removes
+it, and whitespace-only text also counts as empty. The two text parts
 are joined exactly and normalized once, with a combined 4,000 UTF-16-unit
 limit. The model must be in the deployment's current allowlist.
 

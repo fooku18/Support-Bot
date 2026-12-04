@@ -57,7 +57,7 @@ const draft = {
   workspacePrompt: 'default',
 };
 describe('private Configure and deterministic routing', () => {
-  it('offers prompt text without a separate mode and explains empty inheritance', () => {
+  it('offers prompt text without a separate mode and says it follows the workspace prompt', () => {
     const modal = configureModal(draft) as {
       blocks: Array<{
         block_id?: string;
@@ -71,7 +71,7 @@ describe('private Configure and deterministic routing', () => {
       'part1',
       'part2',
     ]);
-    expect(modal.blocks[0]?.text?.text).toContain('Leave both prompt fields empty to inherit');
+    expect(modal.blocks[0]?.text?.text).toContain('the channel prompt after the workspace prompt');
     expect(
       modal.blocks.find((b) => b.block_id === 'part1')?.element?.initial_value,
     ).toBeUndefined();

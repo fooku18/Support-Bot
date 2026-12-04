@@ -416,7 +416,7 @@ export interface ChannelToolsDto {
    */
   modelKey: string | null;
   /**
-   * The channel's admin system prompt (channel, else workspace; null: none).
+   * The channel's own admin system prompt (null: none).
    * The runner appends it to its fixed system prompt when it prepares a
    * turn; the heartbeat value is informational and never changes a
    * prepared or running turn.

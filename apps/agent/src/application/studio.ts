@@ -20,6 +20,7 @@ import {
   resolveChannelModel,
 } from './configuration/config.js';
 import { acceptedOriginAllowed } from '../domain/authorization/trusted-intake.js';
+import { composeInstructions } from './instruction-tiers.js';
 import { nativeInstructions } from './instructions.js';
 import type { IntakeRequest } from '../contracts/dto.js';
 
@@ -262,9 +263,11 @@ export async function createNativeStudio(options: {
     tools: reads,
     codeMode,
     instructions: [
-      nativeInstructions(service.limits),
-      current.channel.systemPrompt ?? '',
-      instructions,
+      composeInstructions(nativeInstructions(service.limits), {
+        workspace: current.channel.workspacePrompt,
+        channel: current.channel.systemPrompt,
+        memory: instructions,
+      }),
       'This is a local Studio test session. Do not post or upload to Slack.',
     ].join('\n\n'),
     ...service.limits,

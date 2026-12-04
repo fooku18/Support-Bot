@@ -139,6 +139,7 @@ export interface CoordinatorRunConfiguration {
     name: string | null;
     modelKey: string | null;
     effort: ModelEffort | null;
+    workspacePrompt: string | null;
     systemPrompt: string | null;
     autoReplies: boolean;
     newThreads: boolean;
@@ -160,6 +161,7 @@ export function coordinatorRunConfiguration(
       name: channel?.channelName ?? null,
       modelKey: channel?.modelKey ?? null,
       effort: (channel?.effort ?? null) as ModelEffort | null,
+      workspacePrompt: channel?.workspacePrompt ?? null,
       systemPrompt: channel?.systemPrompt ?? null,
       autoReplies: channel?.autoReplies ?? false,
       newThreads: channel?.newThreads ?? false,

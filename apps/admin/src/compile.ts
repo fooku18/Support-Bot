@@ -314,7 +314,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       row.effort,
     ]),
   );
-  // Channel prompt replaces the workspace prompt; neither: null (D1, D2).
+  // Workspace and channel prompts are both sent, workspace first.
   const prompts = new Map(
     (rows.promptAssignments ?? []).map((row) => [
       row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
@@ -348,7 +348,8 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       channelName: row.name && CHANNEL_NAME.test(row.name) ? row.name : null,
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
       effort: efforts.get(key) ?? efforts.get(row.teamId) ?? null,
-      systemPrompt: prompts.get(key) ?? prompts.get(row.teamId) ?? null,
+      workspacePrompt: prompts.get(row.teamId) ?? null,
+      systemPrompt: prompts.get(key) ?? null,
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
       tools,

@@ -111,7 +111,7 @@ export function configureModal(draft: Draft): unknown {
       {
         type: 'section',
         text: plain(
-          `Changes apply to later runs. Inherited model: ${draft.workspaceModel ?? 'deployment default'}. Enter a prompt to override the workspace prompt. Leave both prompt fields empty to inherit it. The two text parts are joined exactly (4,000 units combined). Automatic thread replies: after someone mentions me in a thread, I answer clear follow-ups there without a new mention and stay quiet during discussion. Answer every new thread: I answer each new top-level message in this channel as if I was mentioned.`,
+          `Changes apply to later runs. Inherited model: ${draft.workspaceModel ?? 'deployment default'}. Runs receive the channel prompt after the workspace prompt. Leave both prompt fields empty for no channel prompt. The two text parts are joined exactly (4,000 units combined). Automatic thread replies: after someone mentions me in a thread, I answer clear follow-ups there without a new mention and stay quiet during discussion. Answer every new thread: I answer each new top-level message in this channel as if I was mentioned.`,
         ),
       },
       field(

@@ -100,7 +100,7 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
 // The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
   instructions: '6ba09d5e02c50e1a411f404568dbfd34ba317ad8d206e308d2fd429680dd9f1e',
-  hash: 'cd7906ffb1ee0c09c91a1e42ebefcdd50d72d451543a18e3bd9329d5d55790ce',
+  hash: 'af0eb1956fe08927dec0abfd36acedd3452130614a78b4c3c0f429552657d9e6',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
@@ -160,7 +160,7 @@ describe('the coding deployments pin their own instructions, limits and executio
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
       instructions: 'a4ad112247b7281e78afb6fe041c20539651f9394471e353b1c15c5f9716cb57',
-      hash: 'b95d9f7f1619079d62c65f439cff275a646de0ed83a37fc28132e06243fd7a7f',
+      hash: 'f192eeb818f6c495a33282c0b975933652a49388aebdba05a6f8003a70c79fa5',
     });
   });
 
@@ -174,7 +174,7 @@ describe('the coding deployments pin their own instructions, limits and executio
       ),
     ).toEqual({
       instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
-      hash: 'b981ced8944f0cf8e1c4bd32a9c443719aa7392d4b22832881335e53806aa860',
+      hash: '92e078aae8384c6908dc637724655962507af58aaf706c085883e0aa55df2344',
     });
   });
 
@@ -189,7 +189,7 @@ describe('the coding deployments pin their own instructions, limits and executio
       ),
     ).toEqual({
       instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
-      hash: '54f08c674dc734ebb65e44ca24bc2e275a2a15de0d4b5643b4813abe7029700e',
+      hash: '7c0c9e8bbf785aa89f82f076f380c88d465dc3820718a9428d24e081e938fe81',
     });
   });
 });
