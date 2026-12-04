@@ -1,6 +1,6 @@
 # Prompt tiers: workspace and channel prompts side by side
 
-Status: Human review
+Status: In progress
 
 ## Summary
 
@@ -17,6 +17,14 @@ team), followed by channel memory.
 ## Decisions and approach
 
 - Operator, 2026-12-01: stack the prompts, workspace first, and label each tier.
+  Operator, 2026-12-04: every tier must be additive; land and release this.
+- Labels stay: the fixed rules (`instructions.ts`, prompt v2) already name
+  "workspace instructions", "channel instructions" and "channel memory", so
+  the model needs the sections to tell the tiers apart.
+- Limits: each prompt keeps its own 4,000-character limit, so the two add up
+  to at most 8,000 characters next to the fixed rules and the memory. No
+  combined limit: the model context is far larger, and a combined limit would
+  make a workspace prompt edit able to invalidate a saved channel prompt.
 - The compiled document carries `workspacePrompt` and `systemPrompt` (the
   channel's own prompt) per channel; both are optional and validated alike
   (1 to 4,000 characters, no control characters). A document compiled before
@@ -25,16 +33,15 @@ team), followed by channel memory.
 - `composeInstructions` (`apps/agent/src/application/instruction-tiers.ts`)
   builds the instructions for both the agent and Studio: the fixed rules, then
   `<workspace_instructions>`, `<channel_instructions>` and `<channel_memory>`
-  sections, each only when not empty. The memory section starts with one line
-  saying these are notes people saved, not rules that override the
-  instructions above.
+  sections, each only when not empty. The fixed rules already say what
+  channel memory is, so its section carries no preamble of its own.
 - The execution-policy hash still covers the full instructions. Every channel's
   hash changes once with this release (empty tiers are no longer joined in),
   which rotates active sessions at their next run.
 - The admin channel card says the channel prompt follows the workspace prompt
   and shows the workspace prompt as "sent first"; clearing a channel prompt no
-  longer "inherits". The prompt API returns `channel`, `workspace` and the
-  combined `chars`; `effective` and `source` are gone.
+  longer "inherits". The prompt API returns `channel` and `workspace`;
+  `effective`, `source` and `chars` are gone.
 - The fixed rules (`instructions.ts`) are unchanged here; a separate change
   rewrites them.
 
@@ -45,6 +52,12 @@ team), followed by channel memory.
 - [x] Agent and Studio: labelled tiers through `composeInstructions`.
 - [x] Tests: compile (both, one, none), document validation, admin API and UI,
       `composeInstructions` order, omission and memory label.
+- [x] Rebased on `main` e84e182 (2026-12-04); the Slack `!config` modal and
+      `docs/channel-commands.md` no longer say the channel prompt overrides
+      the workspace prompt.
+- [x] YAGNI review (2026-12-04): dropped the memory preamble (the fixed
+      rules' `BOUNDARIES` already say what memory is) and the prompt API's
+      summed `chars` (no reader; misleading next to the per-prompt `maxChars`).
 
 ## Verification
 

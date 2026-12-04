@@ -813,8 +813,6 @@ export interface PromptView {
   fingerprint: string | null;
   channel: string | null;
   workspace: string | null;
-  /** Characters runs receive from both prompts. */
-  chars: number;
   maxChars: number;
 }
 

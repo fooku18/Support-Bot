@@ -2276,7 +2276,6 @@ describe('admin app', () => {
     type PromptBody = {
       channel: string | null;
       workspace: string | null;
-      chars: number;
       maxChars: number;
       configVersion?: number;
     };
@@ -2301,7 +2300,6 @@ describe('admin app', () => {
       expect((await view()).prompt).toMatchObject({
         channel: null,
         workspace: null,
-        chars: 0,
         maxChars: 4000,
       });
       expect((await view()).compiled?.systemPrompt).toBeNull();
@@ -2312,7 +2310,6 @@ describe('admin app', () => {
       expect(workspace.status).toBe(200);
       expect(await workspace.json()).toMatchObject({
         workspace: 'Answer in German.',
-        chars: 17,
       });
       expect(await (await api('/installations/T0TEAM1/prompt')).json()).toMatchObject({
         workspace: 'Answer in German.',
@@ -2328,7 +2325,6 @@ describe('admin app', () => {
       expect(body).toMatchObject({
         channel: 'Answer in French.',
         workspace: 'Answer in German.',
-        chars: 34,
       });
       const config = (await (await internalConfig()).json()) as CompiledDocument;
       expect(config.version).toBe(body.configVersion);
@@ -2339,7 +2335,7 @@ describe('admin app', () => {
 
       // Whitespace clears the channel prompt; the same value twice keeps the version.
       const cleared = (await (await channelPrompt('   ')).json()) as PromptBody;
-      expect(cleared).toMatchObject({ channel: null, workspace: 'Answer in German.', chars: 17 });
+      expect(cleared).toMatchObject({ channel: null, workspace: 'Answer in German.' });
       const again = (await (await channelPrompt(null)).json()) as PromptBody;
       expect(again.configVersion).toBe(cleared.configVersion);
       await api('/installations/T0TEAM1/prompt', 'PUT', { text: null });

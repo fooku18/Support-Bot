@@ -453,7 +453,6 @@ export function createApp(deps: AppDeps): AdminApp {
       fingerprint: settings?.fingerprint ?? null,
       channel,
       workspace,
-      chars: (workspace?.length ?? 0) + (channel?.length ?? 0),
       maxChars: MAX_CHANNEL_PROMPT_CHARS,
     };
   };
