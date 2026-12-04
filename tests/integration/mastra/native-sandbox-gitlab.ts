@@ -479,13 +479,20 @@ export function serveGitlab(options: {
           entry.operation = 'set_merge_request_state';
           entry.stateEvent = body.state_event;
           if (!mr) return json(res, 404, { message: '404 Not found' });
-          if (Object.keys(body).length !== 1)
+          if (Object.keys(body).some((key) => key !== 'state_event' && key !== 'lock_version'))
             return json(res, 400, { message: 'a state change carries only state_event' });
+          if (
+            control.release === '19.7' &&
+            body.lock_version !== undefined &&
+            body.lock_version !== mr.lock_version
+          )
+            return json(res, 409, { message: ['The merge request was changed by someone else'] });
           const from = body.state_event === 'close' ? 'opened' : 'closed';
           if (mr.state !== from)
             return json(res, 422, { message: `the merge request is ${mr.state}` });
           mr.state = body.state_event === 'close' ? 'closed' : 'opened';
           mr.closed_by = mr.state === 'closed' ? GITLAB_USER.id : null;
+          mr.lock_version += 1;
           mr.updated_at = now;
           return json(res, 200, mrJson(project, mr));
         }

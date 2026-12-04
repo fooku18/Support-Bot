@@ -473,14 +473,20 @@ describe('REST requests of the writes', () => {
       task: TASK,
       expected_target_branch: 'main',
     });
-    expect(buildGitlabRequest(close, { stateEvent: 'close' })).toMatchObject({
+    expect(buildGitlabRequest(close, { stateEvent: 'close', lockVersion: 4 })).toMatchObject({
       operation: 'set_merge_request_state',
       method: 'PUT',
       endpoint: 'projects/4242/merge_requests/9',
-      body: { kind: 'json', value: { state_event: 'close' } },
+      body: { kind: 'json', value: { state_event: 'close', lock_version: 4 } },
+    });
+    expect(buildGitlabRequest(close, { stateEvent: 'close', lockVersion: null }).body).toEqual({
+      kind: 'json',
+      value: { state_event: 'close' },
     });
     expect(() => buildGitlabRequest(close)).toThrow(/merge request was not checked/);
-    expect(() => buildGitlabRequest(close, { stateEvent: 'reopen' })).toThrow(/not checked/);
+    expect(() => buildGitlabRequest(close, { stateEvent: 'reopen', lockVersion: 4 })).toThrow(
+      /not checked/,
+    );
     expect(() =>
       buildGitlabRequest(close, { description: '', title: 'T', lockVersion: 1 }),
     ).toThrow(/not checked/);
@@ -730,11 +736,12 @@ describe('normalized results of the writes', () => {
       expect(result, String(httpStatus)).toMatchObject({ ok: false, errorCategory: category });
       expect(result.uncertain).toBeUndefined();
     }
-    // Only an update's 409 is a stale version; "already exists" on a 422 is not.
-    expect(normalize('update_merge_request', 'failed', 409, '{"message":"409"}')).toMatchObject({
-      ok: false,
-      errorCategory: 'stale',
-    });
+    // Only an update's or a state change's 409 is a stale version; "already exists" on a 422 is not.
+    for (const operation of ['update_merge_request', 'set_merge_request_state'] as const)
+      expect(normalize(operation, 'failed', 409, '{"message":"409"}')).toMatchObject({
+        ok: false,
+        errorCategory: 'stale',
+      });
     expect(
       normalize('update_merge_request', 'failed', 422, '{"message":["Title already exists"]}'),
     ).toMatchObject({ ok: false, errorCategory: 'conflict' });

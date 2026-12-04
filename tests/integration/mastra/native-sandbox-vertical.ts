@@ -1054,7 +1054,7 @@ async function client() {
   installRuntime(true);
   // The agent's Git and API traffic leaves through the egress proxy from here on.
   configureOutbound('http://egress-sandbox:3128');
-  service = agentService({ ...coding, version: 'sandbox-publish-1', publish: true });
+  service = agentService({ ...coding, version: 'sandbox-publish-2', publish: true });
   const workspaceId = path.basename(workspaceDir());
   const branch = `support-agent/${workspaceId.slice(0, 16)}`;
   const marker = `[task:${workspaceId}]`;
@@ -1454,7 +1454,7 @@ async function client() {
   service = agentService(
     {
       ...coding,
-      version: 'sandbox-publish-ci-1',
+      version: 'sandbox-publish-ci-2',
       publish: true,
       watch: {
         poller: watchPoller,

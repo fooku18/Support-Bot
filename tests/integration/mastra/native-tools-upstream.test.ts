@@ -221,7 +221,7 @@ describe('native tools suite harness', () => {
         byId,
         'PUT',
         json,
-        Buffer.from(JSON.stringify({ state_event: 'close' })),
+        Buffer.from(JSON.stringify({ state_event: 'close', lock_version })),
       );
       expect(JSON.parse(closed.body)).toMatchObject({ iid: GITLAB_MR_IID, state: 'closed' });
       const mixed = await u.raw(

@@ -45,9 +45,11 @@ own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
 The typed contract between the agent and the tool runtime is version 8. Both
 come from the same image; the agent refuses a tool runtime with another
 version. Besides the reads, it has four writes. Only the agent's publication
-step and its close and reopen tools call them. They are never model tools and
-never appear in the read catalog above, so no answer, Code Mode script or
-exploration can reach them.
+step and its close and reopen tools call them. None is a model tool or in the
+read catalog above, so no answer, Code Mode script or exploration can reach
+them; the model reaches `set_merge_request_state` only through
+`close_merge_request` and `reopen_merge_request`, whose targets come from the
+thread's publication records.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
 B3 supports, a chosen floor) and of 19.7, which adds the version check of an
 update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
@@ -97,7 +99,7 @@ its one section.
 The update carries the `lock_version` of that read. GitLab refuses it with
 `409` when a person saved the merge request in between, so their edit is
 never replaced. Nothing was written, and the runtime doesn't repeat the
-request; the answer's category is `stale` (an update's `409` only). The
+request; the answer's category is `stale` (an update's or a state change's `409` only). The
 publication step then has the runtime read and write once more; any other
 refusal ends it.
 
@@ -127,7 +129,10 @@ redirect followed) and sends the change only when that read is:
   person closed stays closed until a person reopens it.
 
 Otherwise it is refused before it is sent, with the reason. A merged merge
-request is never changed.
+request is never changed. The change carries the read's `lock_version` (GitLab
+19.7 and later), so GitLab refuses it with `409` when the merge request
+changed in between, for example a person reopened and closed it again; an
+earlier GitLab has the window described above for updates.
 
 In `CODING_MODE=sandbox` with `CODING_PUBLISH=on` the model has two tools
 for this, `close_merge_request` and `reopen_merge_request`, for a request in

@@ -18,7 +18,9 @@
  * inspired by GitLab's MCP catalog but this contract is application-owned.
  *
  * The model gets the reads only. Four writes serve the agent's trusted
- * publication path and are never model tools: `create_merge_request`,
+ * publication path and are never model tools (the model reaches
+ * `set_merge_request_state` only through its close and reopen tools, for the
+ * thread's own task merge requests): `create_merge_request`,
  * `update_merge_request` (the title while it is still the agent's, and the
  * agent's section of the description, which the runtime replaces in the
  * description it reads, after checking that the merge request is still the

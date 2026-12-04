@@ -137,17 +137,16 @@ async function changeOne(
     log(`state-${before.state.slice(0, 20)}`);
     return `The ${what}${url} is ${before.state.slice(0, 20)}; nothing was changed.`;
   }
+  const change = validateGitlabOperation('set_merge_request_state', {
+    project: String(intent.projectId),
+    merge_request_iid: iid,
+    state_event: event,
+    task: options.workspaceId,
+    expected_target_branch: intent.targetBranch,
+  });
   let answer: GitlabNormalizedResult | null = null;
   try {
-    answer = await options.gitlab(
-      validateGitlabOperation('set_merge_request_state', {
-        project: String(intent.projectId),
-        merge_request_iid: iid,
-        state_event: event,
-        task: options.workspaceId,
-        expected_target_branch: intent.targetBranch,
-      }),
-    );
+    answer = await options.gitlab(change);
   } catch (error) {
     if (error instanceof GitlabNotSentError) {
       log('refused');

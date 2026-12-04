@@ -437,7 +437,7 @@ describe("a state change of the task's merge request", () => {
       'GET /api/v4/projects/4242/merge_requests/3',
       'PUT /api/v4/projects/4242/merge_requests/3',
     ]);
-    expect(JSON.parse(seen[1]!.body as string)).toEqual({ state_event: 'close' });
+    expect(JSON.parse(seen[1]!.body as string)).toEqual({ state_event: 'close', lock_version: 5 });
     for (const s of seen) expect(s.headers['private-token']).toBe('runtime-held-secret');
   });
 
@@ -449,7 +449,7 @@ describe("a state change of the task's merge request", () => {
       'GET /api/v4/user',
       'PUT /api/v4/projects/4242/merge_requests/3',
     ]);
-    expect(JSON.parse(seen[2]!.body as string)).toEqual({ state_event: 'reopen' });
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({ state_event: 'reopen', lock_version: 5 });
   });
 
   it.each<[string, 'close' | 'reopen', () => Response, string]>([

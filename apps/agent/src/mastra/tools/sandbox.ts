@@ -981,7 +981,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           ),
       }),
       execute: async (args) => {
-        await precheck({ authorize: true });
+        context.signal.throwIfAborted();
+        await context.authorize();
         const outcome = await changeTaskMrState(context, event, args.project);
         await context.authorize();
         return outcome;

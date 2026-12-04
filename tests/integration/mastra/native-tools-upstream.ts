@@ -281,8 +281,8 @@ async function answer(
       if (method === 'GET') return send(res, 200, task);
       if (method === 'PUT') {
         const body = await bodyOf(req);
-        if (body !== JSON.stringify({ state_event: 'close' }))
-          return send(res, 400, { message: 'only a close' });
+        if (body !== JSON.stringify({ state_event: 'close', lock_version: GITLAB_MR_LOCK_VERSION }))
+          return send(res, 400, { message: 'only a close over the version read' });
         return send(res, 200, { ...task, state: 'closed' });
       }
     }

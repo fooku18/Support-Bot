@@ -551,9 +551,9 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
+own execution policy (`sandbox-publish-2`). With `off`, sandbox mode stays
 exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
-watch](#the-pipeline-watch) (policy `sandbox-publish-ci-1`).
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-2`).
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In

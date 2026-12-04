@@ -361,7 +361,13 @@ export function buildGitlabRequest(
       return write(
         'PUT',
         `${base}/merge_requests/${validated.merge_request_iid}`,
-        { kind: 'json', value: { state_event: validated.state_event } },
+        {
+          kind: 'json',
+          value: {
+            state_event: validated.state_event,
+            ...(current.lockVersion !== null ? { lock_version: current.lockVersion } : {}),
+          },
+        },
         `merge_request !${validated.merge_request_iid} ${validated.state_event}${at}`,
       );
     case 'upload_project_file':
@@ -426,6 +432,7 @@ type MergeRequestStateChange = Extract<ValidatedGitlabArgs, { kind: 'set_merge_r
 
 export interface MergeRequestStateCheck {
   stateEvent: MergeRequestStateChange['state_event'];
+  lockVersion: number | null;
 }
 
 type ReadOptions = { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch };
@@ -439,7 +446,8 @@ async function readWholeMergeRequest(
   token: string,
   options: ReadOptions,
 ): Promise<
-  { mr: Record<string, unknown>; description: string; title: string } | { refused: string }
+  | { mr: Record<string, unknown>; description: string; title: string; lockVersion: number | null }
+  | { refused: string }
 > {
   const read = await sendGitlabRequest(
     buildGitlabRequest({ kind: 'get_merge_request', project, merge_request_iid: iid }),
@@ -463,7 +471,13 @@ async function readWholeMergeRequest(
   // A fork's merge request into the project shows another repository's changes.
   if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
     return { refused: 'the merge request comes from another project' };
-  return { mr, description, title: mr.title };
+  // GitLab 19.7 and later answer the version the PUT then sends. An earlier
+  // GitLab answers none and has no check: the update goes without it, right
+  // after this read (docs/gitlab.md names the remaining window).
+  // Only an absent field means such a GitLab; any value present must be a version.
+  const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
+  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return UNREADABLE;
+  return { mr, description, title: mr.title, lockVersion: lockVersion as number | null };
 }
 
 function notTheTaskMergeRequest(
@@ -509,12 +523,6 @@ export async function readMergeRequestForUpdate(
   );
   if ('refused' in read) return read;
   const { mr, description } = read;
-  // GitLab 19.7 and later answer the version the PUT then sends. An earlier
-  // GitLab answers none and has no check: the update goes without it, right
-  // after this read (docs/gitlab.md names the remaining window).
-  // Only an absent field means such a GitLab; any value present must be a version.
-  const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
-  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return UNREADABLE;
   const section = validated.bot_section;
   const task = taskMarkerOf(section);
   if (task === null) return { refused: 'the section names no task' };
@@ -530,7 +538,7 @@ export async function readMergeRequestForUpdate(
     validated.expected_target_branch,
   );
   if (notTask !== null) return { refused: notTask };
-  return { description, title: read.title, lockVersion: lockVersion as number | null };
+  return { description, title: read.title, lockVersion: read.lockVersion };
 }
 
 export async function readMergeRequestForStateChange(
@@ -578,7 +586,7 @@ export async function readMergeRequestForStateChange(
     if (closedBy?.id !== userId)
       return { refused: 'a person closed the merge request, so only a person reopens it' };
   }
-  return { stateEvent: validated.state_event };
+  return { stateEvent: validated.state_event, lockVersion: read.lockVersion };
 }
 
 /**
@@ -1269,7 +1277,10 @@ function classifyHttpFailure(
         : 'GitLab resource was not found (or is not visible to this token)',
     };
   // An update carries the lock_version it read: 409 means a person saved since.
-  if (httpStatus === 409 && operation === 'update_merge_request')
+  if (
+    httpStatus === 409 &&
+    (operation === 'update_merge_request' || operation === 'set_merge_request_state')
+  )
     return {
       errorCategory: 'stale',
       error: 'GitLab refused the update: the merge request changed since it was read',
