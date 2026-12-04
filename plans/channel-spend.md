@@ -66,6 +66,9 @@ priced generation. Both receive the same estimate from the agent.
       Sonnet and 9 priced Opus steps and no unpriced step. Production Studio
       access is deferred: Admin is the record for spend per channel, Studio a
       per-run view of the same estimate.
-- [ ] Deploy the run ledger removal and check the Costs page on staging.
+- [x] Deploy the run ledger removal and check the Costs page on staging.
+      Deployed 2026-12-04 with deployment MR !95 (`86c2690f`): no run
+      interrupted, ledger rows arrive after the restart, and the CSV header has
+      no removed column.
 - [ ] In the next release, stop accepting the `runs` list in `parseCostBatch`:
       every agent then posts without it.
