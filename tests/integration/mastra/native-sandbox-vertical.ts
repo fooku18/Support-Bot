@@ -251,7 +251,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|UNCERTAIN|REPLAY|BPLAN|FIX1)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -407,6 +407,14 @@ async function client() {
     () => switched(mrChange({ state: 'closed' }), publish(false)),
     () => switched(mrChange({ state: 'opened', target_branch: 'release' }), publish(false)),
   ];
+  const STATE = [
+    () => ({ name: 'close_merge_request', input: {} }),
+    () => published('PUBLISHED_FACT_t3 v4\n'),
+    verified,
+    () => publish(false),
+    () => ({ name: 'reopen_merge_request', input: { project: SANDBOX_PROJECT.path } }),
+    () => publish(false),
+  ];
   const UNCERTAIN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({
@@ -479,6 +487,7 @@ async function client() {
     PUB3,
     LEGACY,
     STOP,
+    STATE,
     UNCERTAIN,
     REPLAY,
     BPLAN,
@@ -1045,7 +1054,7 @@ async function client() {
   installRuntime(true);
   // The agent's Git and API traffic leaves through the egress proxy from here on.
   configureOutbound('http://egress-sandbox:3128');
-  service = agentService({ ...coding, version: 'sandbox-publish-1', publish: true });
+  service = agentService({ ...coding, version: 'sandbox-publish-2', publish: true });
   const workspaceId = path.basename(workspaceDir());
   const branch = `support-agent/${workspaceId.slice(0, 16)}`;
   const marker = `[task:${workspaceId}]`;
@@ -1301,9 +1310,62 @@ async function client() {
     },
   );
 
+  await check(
+    'the-thread-closes-its-own-task-mr-and-reopens-it-then-publishes-to-it-again',
+    async () => {
+      const run = await followUp('STATE', '100009');
+      const closed = resultOf('STATE', 0);
+      assert.equal(closed.error, false, closed.text);
+      assert.match(
+        closed.text,
+        new RegExp(`^Closed the task merge request !1 of ${SANDBOX_PROJECT.path} `),
+      );
+      const stopped = resultOf('STATE', 3);
+      assert.equal(stopped.error, true, stopped.text);
+      assert.match(stopped.text, /task MR !1 was closed; publication stopped/);
+      const reopened = resultOf('STATE', 4);
+      assert.equal(reopened.error, false, reopened.text);
+      assert.match(reopened.text, /^Reopened the task merge request !1 /);
+      const republished = resultOf('STATE', 5);
+      assert.equal(republished.error, false, republished.text);
+      const entries = run.since();
+      const changes = apiWrites(entries).filter((e) => e.operation === 'set_merge_request_state');
+      assert.deepEqual(
+        changes.map((e) => [e.stateEvent, e.status]),
+        [
+          ['close', 200],
+          ['reopen', 200],
+        ],
+      );
+      const [close, reopen] = changes as [Record<string, any>, Record<string, any>];
+      assert.equal(entries[entries.indexOf(close) - 1]?.operation, 'get_merge_request');
+      assert.deepEqual(
+        entries.slice(entries.indexOf(reopen) - 2, entries.indexOf(reopen)).map((e) => e.operation),
+        ['get_merge_request', 'get_current_user'],
+      );
+      assert.equal(pushes(entries, SANDBOX_PROJECT.id).length, 1);
+      const fourth = headOf(SANDBOX_PROJECT);
+      assert.equal(bare(SANDBOX_PROJECT, ['rev-parse', `${fourth}^`]), second);
+      assert.equal(
+        bare(SANDBOX_PROJECT, ['show', `${fourth}:t3/published.txt`]),
+        'PUBLISHED_FACT_t3 v4',
+      );
+      const state = await fakeState();
+      assert.equal(state.mrs.length, 1);
+      assert.equal(state.mrs[0]!.state, 'opened');
+      assert.equal(state.mrs[0]!.sha, fourth);
+      assert.deepEqual(
+        (await receipts(run.runId)).map((r) => [r.outcome, r.evidence.commit]),
+        [['confirmed', fourth]],
+      );
+      second = fourth;
+      return { runId: run.runId, commit: fourth };
+    },
+  );
+
   let uncertainRun = '';
   await check('an-mr-create-that-times-out-is-uncertain-and-never-replayed', async () => {
-    const run = await followUp('UNCERTAIN', '100009');
+    const run = await followUp('UNCERTAIN', '100010');
     uncertainRun = run.runId;
     for (const step of [0, 1, 2])
       assert.equal(resultOf('UNCERTAIN', step).error, false, resultOf('UNCERTAIN', step).text);
@@ -1335,7 +1397,7 @@ async function client() {
   await check(
     'after-an-uncertain-outcome-every-publish-of-the-thread-is-refused-before-anything-happens',
     async () => {
-      const run = await followUp('REPLAY', '100010');
+      const run = await followUp('REPLAY', '100011');
       for (const step of [0, 1]) {
         const refused = resultOf('REPLAY', step);
         assert.equal(refused.error, true);
@@ -1392,7 +1454,7 @@ async function client() {
   service = agentService(
     {
       ...coding,
-      version: 'sandbox-publish-ci-1',
+      version: 'sandbox-publish-ci-2',
       publish: true,
       watch: {
         poller: watchPoller,

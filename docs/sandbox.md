@@ -547,11 +547,13 @@ the call's acquire, which may find a replaced claim; no claim loss removes it.
 ### Publication
 
 `CODING_PUBLISH=on` (with `CODING_MODE=sandbox`; set the same value on the
-tool runtime) adds the tool `publish` to every sandbox run, whatever the
-plan's state, and a publication section to the instructions, which pins its
-own execution policy (`sandbox-publish-1`). With `off`, sandbox mode stays
+tool runtime) adds the tools `publish`, `close_merge_request` and
+`reopen_merge_request` to every sandbox run, whatever the plan's state (a
+fix run of the pipeline watch gets `publish` only), and a publication
+section to the instructions, which pins its
+own execution policy (`sandbox-publish-2`). With `off`, sandbox mode stays
 exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
-watch](#the-pipeline-watch) (policy `sandbox-publish-ci-1`).
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-2`).
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In
@@ -619,6 +621,19 @@ With an uncertain receipt, the answer says "Publication outcome
 unconfirmed", every later `publish` in the thread is refused (`publication_uncertain_do_not_replay`), and an operator settles it
 on GitLab. A confirmed receipt adds a "Verified publication" line with the
 merge request to the answer. The run's inspection lists the receipts.
+
+**Closing and reopening.** On a request in the thread, `close_merge_request`
+closes the thread's task merge requests (all, or the one of a named
+project) and `reopen_merge_request` reopens one it closed. They need no
+sandbox and no confirmed plan: the targets are the workspace's publication
+intents only, and the tool runtime checks each one is still the task's merge
+request right before the write; a reopen also needs the token's own user as
+the one who closed it ([GitLab](gitlab.md#closing-and-reopening-a-task-merge-request)).
+A closed task merge request stops `publish` until it is reopened, ends its
+pipeline watch at the watch's next check and counts as done for the task
+completion below. Neither tool writes the intent, so a reopen after the
+sweep closed the sandbox leaves the mirror for the next run, which starts a
+new sandbox from it.
 
 The model's title and description are redacted before they reach GitLab.
 The GitLab credential stays in the agent's Git process environment and the
