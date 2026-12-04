@@ -371,9 +371,13 @@ describe('changes', () => {
     fs.writeFileSync(path.join(checkout, 'tool.sh'), '#!/bin/sh\n', { mode: 0o755 });
     fs.symlinkSync('tool.sh', path.join(checkout, 'tool-link'));
     writeTree(checkout, { '.env': 'ignored\n' });
+    // An acceptance flow's recording in the root's scratch directory never
+    // transfers; the same name deeper in the tree does.
+    writeTree(checkout, { '.acceptance/after.webm': 'video\n', 'src/.acceptance/x': 'x\n' });
     const changes = await changesOf(daemon);
     expect(changes.deleted).toEqual(['docs/readme.md']);
     expect(changes.files.map((entry) => entry.path).sort()).toEqual([
+      'src/.acceptance/x',
       'src/index.ts',
       'tool-link',
       'tool.sh',

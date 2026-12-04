@@ -66,6 +66,8 @@ import {
 import { z } from 'zod';
 import {
   SANDBOX_MEDIA_NAME,
+  SANDBOX_SCRATCH_DIR,
+  SANDBOX_TREE_POLICY,
   SANDBOX_VIDEO_MAX_SECONDS,
   type ProcessStatus,
 } from '../../../../sandbox/src/protocol.js';
@@ -78,6 +80,7 @@ import {
 import {
   CheckoutError,
   CheckoutManager,
+  checkoutDigest,
   readCheckouts,
   relativeCwd,
   type CheckoutRecord,
@@ -96,7 +99,18 @@ import {
   publishCheckout,
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
-import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { bundleApprovedProject, mirrorChanges } from '../../domain/publication/publisher.js';
+import { ROUTE_TEXT_MAX } from '../../domain/sandbox/route.js';
+import {
+  ACCEPTANCE_INTERFACES,
+  acceptanceVerdict,
+  describeAcceptanceCase,
+  readAcceptance,
+  recordAcceptanceBlocked,
+  recordAcceptanceCase,
+  recordAcceptanceRun,
+  type AcceptanceCase,
+} from '../../domain/sandbox/acceptance.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
   generateComposeOverride,
@@ -142,6 +156,7 @@ export const SANDBOX_TOOLS = [
   ...SANDBOX_WORKSPACE_TOOLS,
   'exec',
   'verify',
+  'acceptance',
   'start_process',
   'process_logs',
   'stop_process',
@@ -161,8 +176,51 @@ const READ_TOOLS = new Set<string>([
   'mastra_workspace_file_stat',
 ]);
 
-/** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
+/** The longest plan `propose_plan` posts: it, its acceptance case and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
+
+/** `propose_plan`'s acceptance case (`domain/sandbox/acceptance.ts`). */
+const acceptanceCaseSchema = z
+  .object({
+    case: z
+      .string()
+      .min(1)
+      .max(400)
+      .describe(
+        'The one observable behaviour that shows the change works, as a reviewer would check it (for a defect: the reported behaviour).',
+      ),
+    fixture: z
+      .string()
+      .min(1)
+      .max(300)
+      .describe('The data and setup it runs with (seed, account, page, request body).'),
+    services: z
+      .array(z.string().min(1).max(80))
+      .max(10)
+      .describe('The apps and services that take part (e.g. web, api, worker, database).'),
+    projects: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(5)
+      .describe('The cloned projects the case runs across (path or checkout name).'),
+    expected: z.string().min(1).max(300).describe('What the changed code must show.'),
+    interface: z
+      .enum(ACCEPTANCE_INTERFACES)
+      .describe(
+        'How it is observed: browser (a scripted, recorded UI flow), api (a request and its response or state), worker (a job and its resulting state), cli or library.',
+      ),
+    comparison: z
+      .union([
+        z.object({ applies: z.literal(true) }),
+        z.object({ applies: z.literal(false), reason: z.string().min(1).max(300) }),
+      ])
+      .describe(
+        'applies: true when the case can be shown on the base revisions before the change (a defect is reproduced, a missing behaviour shown missing). Otherwise applies: false with the reason, e.g. an internal refactor with no observable effect.',
+      ),
+  })
+  .describe(
+    "The plan's acceptance case: one observable check run in the sandbox against the affected apps. Look for an existing repository test and the CI jobs you can reproduce first.",
+  );
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
 /** A screenshot larger than this is stored but not shown to the model. */
@@ -172,6 +230,21 @@ const OVERRIDE_SHOWN_CHARS = 8000;
 
 const NOT_CONFIRMED =
   'Refused: the plan is not confirmed yet. Call propose_plan with your plan and wait for the user to confirm it; the sandbox starts only after that. Until then clone_repository clones into the thread’s workspace and the workspace read tools read it; nothing else runs.';
+
+/** What a confirmed plan's acceptance case asks of the run that carries it out. */
+export function ACCEPTANCE_STEPS(acceptance: AcceptanceCase): string {
+  const recorded =
+    acceptance.interface === 'browser'
+      ? " The flow's command records its own video (for example Playwright's recordVideo); pass the recording's path as video, with the same steps, fixture and viewport on both sides."
+      : '';
+  return [
+    acceptance.comparison.applies
+      ? 'Before the first edit, run the acceptance case on the base revisions with the acceptance tool (phase baseline): it should show the reported behaviour (a failing assertion is expected there).'
+      : 'The acceptance case has no base comparison.',
+    'After the change, run the same command with phase candidate: it must pass, on the current trees of every checkout of the case.',
+    `If a service or fixture the case needs is unavailable, record phase blocked with the reason and tell the user; publish waits for the case.${recorded}`,
+  ].join(' ');
+}
 
 /** A tool call that did not run; its message says why and what to do. */
 export class SandboxRefusal extends Error {
@@ -209,7 +282,14 @@ export interface SandboxToolsContext extends CodingContext {
   deadlineAt: number;
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
+  /** The confirmed plan (with its acceptance case) goes to the coding model: true when it does. */
   handoff?(plan: string): Promise<boolean>;
+  /**
+   * A planning run of a channel whose coding model is another model: the
+   * request goes to the coding model before any plan (`route_to_coding`).
+   * Absent otherwise, and then the tool isn't registered.
+   */
+  route?(handoff: { request: string; summary: string }): Promise<void>;
   sandbox: SandboxAccess;
   /** The run's status line. */
   status?(text: string): void;
@@ -927,7 +1007,40 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 signal: context.signal,
                 authorize: context.authorize,
                 mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
-                ...(media.length > 0 ? { fetchMedia: () => fetchMedia(media) } : {}),
+                fetchMedia: async (recordings) =>
+                  media.length + recordings.length === 0
+                    ? []
+                    : [
+                        ...(await fetchMedia(media)),
+                        ...(await fetchMedia(recordings.map((r) => r.name))).map((file, i) => ({
+                          ...file,
+                          label: recordings[i]!.label,
+                        })),
+                      ],
+                // The acceptance case's evidence, under the mirror's lock.
+                acceptance: async (current, digest) => {
+                  let state;
+                  try {
+                    state = readAcceptance(paths);
+                  } catch (error) {
+                    return {
+                      refusal: `the acceptance evidence can't be read (${(error as Error).message})`,
+                      section: [],
+                      media: [],
+                    };
+                  }
+                  const digests = new Map<string, string>([[current.slug, digest]]);
+                  for (const other of readCheckouts(paths))
+                    if (other.slug !== current.slug)
+                      digests.set(
+                        other.slug,
+                        await checkoutDigest(
+                          path.join(paths.checkouts, other.slug),
+                          SANDBOX_TREE_POLICY,
+                        ),
+                      );
+                  return acceptanceVerdict(state, current.slug, digests);
+                },
                 beforeRemote,
                 transportUrl: context.transportUrl,
               },
@@ -1008,15 +1121,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .describe(
             'The plan: repositories, how they connect, the changes, how to test them. Make it self-contained: include every answer and decision from this thread it depends on, since another model may carry it out with only the plan.',
           ),
+        acceptance: acceptanceCaseSchema,
       }),
       suspendSchema: z.object({
         question: z.string(),
         options: z.array(z.object({ label: z.string() })),
       }),
       resumeSchema: z.string(),
-      execute: async ({ plan }, toolContext) => {
+      execute: async ({ plan, acceptance }, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
+        const accepted = acceptance as AcceptanceCase;
+        const shown = `${plan.trim()}\n\n${describeAcceptanceCase(accepted)}`;
         const agent = (
           toolContext as {
             agent?: {
@@ -1029,7 +1145,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
           await agent.suspend({
-            question: `${plan.trim()}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;
@@ -1048,16 +1164,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
             runId: context.runId,
-            planSha256: planSha256(plan),
+            planSha256: planSha256(shown),
             via: resume.via,
           });
+          // The case the requester confirmed: its runs are what publish checks.
+          recordAcceptanceCase(paths, accepted, planSha256(shown));
           context.log.info(
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via}`,
           );
           await context.authorize();
-          if (await context.handoff?.(plan))
+          if (await context.handoff?.(shown))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
-          return 'The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.';
+          return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread. ${ACCEPTANCE_STEPS(accepted)}`;
         }
         await context.authorize();
         return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nRevise the plan with that feedback (ask with ask_user if it is unclear) and call propose_plan again; the sandbox tools stay shut until a plan is confirmed.`;
@@ -1132,6 +1250,170 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           return commandText('The check', outcome);
         }),
+    }),
+
+    acceptance: createTool({
+      id: 'acceptance',
+      description:
+        "Run the confirmed plan's acceptance case in the sandbox and record its result with the revisions of every checkout of the case: phase baseline on the base revisions before the first edit (for a defect it shows the reported behaviour; a failing assertion is expected), phase candidate after the change (must pass; publish checks it is current). A browser case passes video: the path of the recording the flow's command wrote, kept as the Before or After video. Phase blocked records that a service or fixture the case needs is unavailable (with reason); then tell the user.",
+      inputSchema: z.object({
+        phase: z.enum(['baseline', 'candidate', 'blocked']),
+        project: project.describe(
+          'The checkout the command runs in (path, ID or checkout name); optional with one checkout.',
+        ),
+        command: z
+          .string()
+          .min(1)
+          .max(8000)
+          .optional()
+          .describe('The command that runs the case and asserts its outcome (not for blocked).'),
+        cwd: z.string().optional().describe('Relative to the checkout.'),
+        video: z
+          .string()
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe(
+            `A browser case: the WebM or MP4 the command recorded, relative to the checkout's root and inside its ${SANDBOX_SCRATCH_DIR}/ directory, which never transfers or publishes (e.g. ${SANDBOX_SCRATCH_DIR}/after.webm).`,
+          ),
+        reason: z
+          .string()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('blocked: what is missing (the service or fixture) and why.'),
+      }),
+      execute: async (args) => {
+        context.signal.throwIfAborted();
+        await context.authorize();
+        if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
+        let state;
+        try {
+          state = readAcceptance(paths);
+        } catch (error) {
+          throw new SandboxRefusal(
+            `Refused: ${(error as Error).message}; tell the user that this thread's acceptance evidence can't be read.`,
+          );
+        }
+        if (state === null)
+          throw new SandboxRefusal(
+            'Refused: the confirmed plan has no acceptance case. Propose the plan again with its acceptance case (propose_plan) and wait for the confirmation.',
+          );
+        const acceptance = state.case;
+        if (args.phase === 'blocked') {
+          if (args.reason === undefined)
+            throw new SandboxRefusal('Refused: phase blocked needs the reason.');
+          recordAcceptanceBlocked(paths, args.reason, context.runSeq);
+          context.log.info(`acceptance blocked workspace=${context.workspaceId.slice(0, 16)}`);
+          await context.authorize();
+          return 'Recorded the acceptance case as blocked. Tell the user what is missing; publish refuses this case until it can run and is recorded again.';
+        }
+        if (args.command === undefined)
+          throw new SandboxRefusal(
+            `Refused: phase ${args.phase} needs the command that runs the case.`,
+          );
+        if (args.phase === 'baseline' && !acceptance.comparison.applies)
+          throw new SandboxRefusal(
+            `Refused: the acceptance case has no base comparison (${acceptance.comparison.reason.slice(0, 200)}); run phase candidate only.`,
+          );
+        const command = args.command;
+        const phase = args.phase;
+        // Checked before anything runs: a recording is a file of the command's checkout.
+        const relative = args.video === undefined ? undefined : relativeCwd(args.video);
+        if (
+          relative === null ||
+          (relative !== undefined && !relative.startsWith(`${SANDBOX_SCRATCH_DIR}/`))
+        )
+          throw new SandboxRefusal(
+            `Refused: video must be a file in the checkout's ${SANDBOX_SCRATCH_DIR}/ directory (relative to the checkout's root, e.g. ${SANDBOX_SCRATCH_DIR}/after.webm): elsewhere the recording would be published with the change. Nothing ran.`,
+          );
+        return sandboxed(async (s) => {
+          const budget = remainingMs();
+          if (budget < 1000)
+            throw new SandboxRefusal(
+              'the run has no time left for the acceptance case; report what was done so far',
+            );
+          let participants;
+          try {
+            participants = acceptance.projects.map((name) => s.checkouts.resolve(name));
+          } catch (error) {
+            if (error instanceof CheckoutError)
+              throw new SandboxRefusal(
+                `Refused: a checkout of the acceptance case is missing (${error.message}); clone every project it names first.`,
+              );
+            throw error;
+          }
+          // The baseline belongs on the base revisions: what the mirrors changed is shown.
+          const changed: string[] = [];
+          if (phase === 'baseline')
+            for (const record of participants)
+              for (const file of await mirrorChanges(path.join(paths.checkouts, record.slug), 5))
+                changed.push(`${record.slug}/${file}`);
+          const run = await s.checkouts.acceptance({
+            project: args.project,
+            command,
+            cwd: args.cwd,
+            timeoutMs: budget,
+            participants,
+          });
+          if (run.outcome.failedOutput !== undefined)
+            s.reportFailedCommand(run.outcome.failedOutput);
+          if (!participants.some((record) => record.slug === run.record.slug))
+            throw new SandboxRefusal(
+              `Refused: ${run.record.project} is not a checkout of the acceptance case (${acceptance.projects.join(', ')}); nothing was recorded.`,
+            );
+          let video: string | null = null;
+          let videoNote = '';
+          if (relative !== undefined) {
+            try {
+              const imported = await s.daemon((client, signal) =>
+                client.importVideo(`${run.record.slug}/${relative}`, signal),
+              );
+              video = imported.name;
+              videoNote = ` Kept the recording as ${imported.name} (${Math.round(imported.durationMs / 1000)} s).`;
+            } catch (error) {
+              if (!(error instanceof DaemonError) || !daemonRefused(error)) throw error;
+              videoNote = ` The recording ${relative.slice(0, 200)} could not be kept (${error.message.slice(0, 200)}); run the case again so that it writes one.`;
+            }
+          } else if (acceptance.interface === 'browser' && acceptance.comparison.applies)
+            videoNote =
+              ' No recording was kept: this browser case needs one on both sides; run it again with video.';
+          recordAcceptanceRun(paths, phase, {
+            command,
+            slug: run.record.slug,
+            cwd: run.cwd,
+            status: run.status,
+            exitCode: run.exitCode,
+            revisions: run.revisions,
+            atBase: phase === 'baseline' && changed.length === 0,
+            video,
+            runSeq: context.runSeq,
+            atMs: Date.now(),
+          });
+          context.log.info(
+            `acceptance ${phase} ${run.status} workspace=${context.workspaceId.slice(0, 16)} checkouts=${run.revisions.length} video=${video === null ? 'no' : 'yes'}`,
+          );
+          const revisions = run.revisions
+            .map(
+              (r) =>
+                `${r.slug} ${phase === 'baseline' ? `@${r.baseCommit.slice(0, 12)}` : `tree ${r.treeDigest.slice(0, 12)}`}`,
+            )
+            .join(', ');
+          const verdict =
+            phase === 'baseline'
+              ? run.status === 'passed'
+                ? 'The baseline passed: the reported behaviour was NOT reproduced on the base revisions. Check the case and its command; the merge request will say so.'
+                : 'The baseline failed as expected: the case shows the behaviour on the base revisions.'
+              : run.status === 'passed'
+                ? 'The candidate passed; publish checks that every checkout of the case is still at these trees.'
+                : 'The candidate did not pass; fix the change and run it again.';
+          const base =
+            changed.length > 0
+              ? ` These files differed from the base when it ran, so it is recorded as not on the base revisions: ${changed.join(', ').slice(0, 600)}.`
+              : '';
+          return `${commandText(`The acceptance ${phase}`, run.outcome)}\n[acceptance ${phase} ${run.status} at ${revisions}] ${verdict}${base}${videoNote}`;
+        });
+      },
     }),
 
     start_process: createTool({
@@ -1407,6 +1689,41 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         }),
     }),
 
+    ...(context.route
+      ? {
+          route_to_coding: createTool({
+            id: 'route_to_coding',
+            description:
+              "Hand this request to the channel's coding model before you plan, when the user asks to fix, change or build something in code. Not for questions, investigations, diagnoses or explanations: answer those yourself. The coding model reads the thread and repositories, proposes the plan, takes the feedback and carries the confirmed plan out in a new run of this thread. Call it as soon as the request is clearly a code change; then make no more tool calls.",
+            inputSchema: z.object({
+              request: z
+                .string()
+                .min(1)
+                .max(ROUTE_TEXT_MAX)
+                .describe(
+                  "The requested change as the user stated it, with every later correction or clarification from the thread, in the user's language.",
+                ),
+              summary: z
+                .string()
+                .max(ROUTE_TEXT_MAX)
+                .describe(
+                  'What you established so far that the coding model needs: decisions, answers the user gave, and the sources you read (repository paths, links). Empty when you read nothing.',
+                ),
+            }),
+            execute: async (args) => {
+              context.signal.throwIfAborted();
+              await context.authorize();
+              if (confirmed())
+                throw new SandboxRefusal(
+                  'Refused: this thread already has a confirmed plan; carry it out instead.',
+                );
+              await context.route!({ request: args.request, summary: args.summary });
+              await context.authorize();
+              return "The request goes to the channel's coding model, which starts a new run in this thread now. Make no more tool calls; reply in one short sentence that the coding model takes the request over.";
+            },
+          }),
+        }
+      : {}),
     ...(context.publication ? { publish: publishTool(context.publication) } : {}),
     ...(context.publication && context.fixOf === undefined
       ? {

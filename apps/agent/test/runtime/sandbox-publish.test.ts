@@ -29,6 +29,11 @@ import {
 import { readIntent } from '../../src/domain/publication/publisher.js';
 import { planSha256, recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
 import {
+  readAcceptance,
+  recordAcceptanceCase,
+  type AcceptanceCase,
+} from '../../src/domain/sandbox/acceptance.js';
+import {
   operationScopeLabel,
   type ValidatedGitlabArgs,
 } from '../../src/integrations/gitlab/gitlab-operations.js';
@@ -1157,5 +1162,90 @@ describe("closing and reopening the thread's task merge request", () => {
       /^Not reopened: .* was left as it is \(merge request reopen not sent: a person closed the merge request, so only a person reopens it\)\.$/,
     );
     expect(t.gl.mrs[0]).toMatchObject({ state: 'closed' });
+  });
+});
+
+describe("the acceptance case's evidence at publication", () => {
+  /** A browser flow that records an MP4 and passes once the change is made. */
+  const FLOW =
+    "mkdir -p .acceptance && printf '\\000\\000\\000\\030ftypisom a recorded flow' > .acceptance/flow.mp4 && grep -q fixed src/util.js";
+  const CASE: AcceptanceCase = {
+    case: 'The util export is fixed',
+    fixture: 'the default build',
+    services: ['web'],
+    projects: [PROJECT],
+    expected: 'The page shows fixed',
+    interface: 'browser',
+    comparison: { applies: true },
+  };
+
+  it('refuses without a current candidate before any GitLab call, then attaches Before and After with the case in the bot section', async () => {
+    const t = await publishFixture();
+    t.confirm();
+    recordAcceptanceCase(t.paths, CASE, 'plan');
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    expect(
+      await t.text('acceptance', {
+        phase: 'baseline',
+        command: FLOW,
+        video: '.acceptance/flow.mp4',
+      }),
+    ).toMatch(/failed as expected/);
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = true;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/no candidate run/);
+    expect(t.gl.writes()).toHaveLength(0);
+    expect(t.head()).toBeNull();
+
+    expect(
+      await t.text('acceptance', {
+        phase: 'candidate',
+        command: FLOW,
+        video: '.acceptance/flow.mp4',
+      }),
+    ).toMatch(/candidate passed/);
+    const state = readAcceptance(t.paths)!;
+    expect(await t.text('publish', publish)).toMatch(/Published/);
+    const uploads = t.gl.calls.filter((c) => c.kind === 'upload_project_file');
+    expect(uploads.map((u) => u.file_name)).toEqual([
+      state.baseline!.video,
+      state.candidate!.video,
+    ]);
+    const description = t.gl.mrs[0]!.description;
+    expect(description).toContain('Acceptance case: The util export is fixed');
+    expect(description).toMatch(/Baseline \(example-group\/app@[0-9a-f]{12}\): failed as expected/);
+    expect(description).toMatch(/Candidate \(example-group\/app tree [0-9a-f]{12}\): passed/);
+    expect(description).toContain(
+      `**Before (base revisions):** ![${state.baseline!.video}](/uploads/0123456789abcdef/${state.baseline!.video})`,
+    );
+    expect(description).toContain(`**After (this change):** ![${state.candidate!.video}]`);
+    // The recordings stayed in the scratch directory: the commit has the change only.
+    expect(t.show(`${t.head()!}:src/util.js`)).toBe('export const fixed = true;');
+    expect(() => t.show(`${t.head()!}:.acceptance/flow.mp4`)).toThrow();
+
+    // An edit after the candidate makes it stale: the next publication waits for it.
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = 2;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    const writes = t.gl.writes().length;
+    await expect(t.call('publish', publish)).rejects.toThrow(/candidate run is stale/);
+    expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('a blocked case refuses publication with its blocker', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    recordAcceptanceCase(t.paths, { ...CASE, interface: 'api' }, 'plan');
+    await t.call('acceptance', { phase: 'blocked', reason: 'the payment stub is unavailable' });
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /acceptance case is blocked: the payment stub is unavailable/,
+    );
+    expect(t.gl.writes()).toHaveLength(0);
   });
 });

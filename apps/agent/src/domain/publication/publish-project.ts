@@ -86,7 +86,22 @@ export const MAX_PUBLISH_TITLE = 240;
 export interface MediaFile {
   name: string;
   content: Buffer;
+  /** Shown before it in the description (the acceptance case's Before and After). */
+  label?: string;
 }
+
+/**
+ * The acceptance case's check of a checkout's tree (`acceptanceVerdict`),
+ * called under the mirror's lock with the digest being published.
+ */
+export type AcceptanceCheck = (
+  record: CheckoutRecord,
+  digest: string,
+) => Promise<{
+  refusal: string | null;
+  section: string[];
+  media: Array<{ name: string; label: string }>;
+}>;
 
 /**
  * A trusted GitLab call that was refused before it was sent (the tool
@@ -118,8 +133,14 @@ export interface PublishProjectOptions {
   authorize?(): Promise<void>;
   /** Runs `work` while no sync can change a mirror of this workspace. */
   mirrorLock<T>(work: () => Promise<T>): Promise<T>;
-  /** The media to attach, fetched after the tree is captured and before any remote write. */
-  fetchMedia?(): Promise<MediaFile[]>;
+  /**
+   * The media to attach (the model's, then the acceptance case's labelled
+   * recordings), fetched after the tree is captured and before any remote
+   * write.
+   */
+  fetchMedia?(acceptance: Array<{ name: string; label: string }>): Promise<MediaFile[]>;
+  /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
+  acceptance?: AcceptanceCheck;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(): Promise<void>;
   /** Deterministic tests only (loopback GITLAB_HOST): local push transport. */
@@ -379,16 +400,20 @@ function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord
 async function preparedMedia(
   options: PublishProjectOptions,
   record: CheckoutRecord,
-): Promise<Array<ValidatedGitlabArgs & { kind: 'upload_project_file' }>> {
+  acceptance: Array<{ name: string; label: string }>,
+): Promise<Array<ValidatedGitlabArgs & { kind: 'upload_project_file'; label?: string }>> {
   if (options.fetchMedia === undefined) return [];
-  const files = await options.fetchMedia();
+  const files = await options.fetchMedia(acceptance);
   return files.map((file) => {
     try {
-      return validateGitlabOperation('upload_project_file', {
-        project: String(record.projectId),
-        file_name: file.name,
-        content_base64: file.content.toString('base64'),
-      }) as ValidatedGitlabArgs & { kind: 'upload_project_file' };
+      return {
+        ...(validateGitlabOperation('upload_project_file', {
+          project: String(record.projectId),
+          file_name: file.name,
+          content_base64: file.content.toString('base64'),
+        }) as ValidatedGitlabArgs & { kind: 'upload_project_file' }),
+        ...(file.label ? { label: file.label } : {}),
+      };
     } catch (err) {
       if (!(err instanceof GitlabOperationError)) throw err;
       throw new CheckoutError(
@@ -471,11 +496,15 @@ async function publishVerifiedTree(
     );
     const readiness = verificationReadiness(current, digest);
     if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
+    // The acceptance case's evidence, at exactly the trees this lock holds.
+    const accepted = options.acceptance ? await options.acceptance(current, digest) : null;
+    if (accepted?.refusal) throw new CheckoutError(`publication refused: ${accepted.refusal}`);
     await dropCandidates(options.paths.root, scope, digest);
     try {
       return {
         digest,
         record: current,
+        accepted,
         ...(await timedPhase(options.log, 'capture', current.project, () =>
           captureCandidate(options.paths.root, dir, manifest, SANDBOX_TREE_POLICY, digest, scope),
         )),
@@ -488,7 +517,7 @@ async function publishVerifiedTree(
       throw err;
     }
   });
-  const { digest, manifest: retained, directory } = captured;
+  const { digest, manifest: retained, directory, accepted } = captured;
   const verified = captured.record;
   // The task branch is built on the branch the checkout was cloned from, so
   // that branch is the only sound merge-request target (clone with `ref` to
@@ -500,7 +529,7 @@ async function publishVerifiedTree(
     targetBranch,
     options.transportUrl,
   );
-  const media = await preparedMedia(options, verified);
+  const media = await preparedMedia(options, verified, accepted?.media ?? []);
   const marker = `[task:${options.workspaceId}]`;
   const prior = readIntent(options.storageDir, options.workspaceId, verified.slug);
   if (
@@ -627,13 +656,14 @@ async function publishVerifiedTree(
           );
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
-    for (const upload of media) {
+    for (const { label, ...upload } of media) {
       await options.authorize?.();
       const uploaded = requireOk(
         await write(options.gitlab, upload, `upload of ${upload.file_name}`),
         `upload of ${upload.file_name}`,
       );
-      attached.push(uploadedMarkdown(uploaded, verified));
+      const markdown = uploadedMarkdown(uploaded, verified);
+      attached.push(label ? `**${label}:** ${markdown}` : markdown);
     }
     const description = options.redact(args.description ?? '').trim();
     const botSection = [
@@ -642,6 +672,7 @@ async function publishVerifiedTree(
       ...(description
         ? [neutralizeMarkers(description.slice(0, MAX_PUBLISH_DESCRIPTION)), '']
         : []),
+      ...(accepted ? [neutralizeMarkers(accepted.section.join('\n')), ''] : []),
       ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
       `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
       neutralizeMarkers(

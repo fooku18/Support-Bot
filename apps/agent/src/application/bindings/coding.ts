@@ -52,6 +52,8 @@ export interface CodingBinding {
   publish: boolean;
   /** Part of the execution policy hash of a coding run. */
   version: string;
+  /** The coding store (workspaces, routes, watches); tests' bindings may have none. */
+  storageDir?: string;
   /** Sandbox mode: the process's sandbox lifecycle (provider, sweeps, cancel). */
   sandbox?: SandboxRuntime;
   /** One retention pass over the coding store; `active` reports a running thread. */
@@ -271,6 +273,7 @@ export function nativeCoding(options: {
         }
       : { mode: 'explore' as const, version: 'explore-1' }),
     publish,
+    storageDir: options.storageDir,
     sweep: (active) =>
       sweepWorkspaces({
         storageDir: options.storageDir,

@@ -55,13 +55,21 @@ function answerNow(systemMessages: StepArgs['systemMessages'], content = LAST_ST
   };
 }
 
-export function answerBefore(deadlineMs: number, handedOff: () => boolean = () => false) {
-  return ({ systemMessages }: StepArgs) =>
-    handedOff()
-      ? answerNow(systemMessages, HANDED_OFF)
+const ROUTED =
+  "The request goes to the channel's coding model, which starts a new run in this thread. No more tool calls are possible: reply in one short sentence that the coding model takes the request over.";
+
+export function answerBefore(
+  deadlineMs: number,
+  handedOff: () => 'plan' | 'route' | null = () => null,
+) {
+  return ({ systemMessages }: StepArgs) => {
+    const handoff = handedOff();
+    return handoff !== null
+      ? answerNow(systemMessages, handoff === 'route' ? ROUTED : HANDED_OFF)
       : Date.now() >= deadlineMs
         ? answerNow(systemMessages)
         : undefined;
+  };
 }
 
 /** Shared limits, model and memory configuration. The framework owns execution,
