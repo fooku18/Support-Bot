@@ -88,7 +88,8 @@ bound runs with attachments.
 - [x] Fresh presentation for resumed segments, with a guarded entry delete (`native-application.ts`).
 - [x] Tests: `apps/agent/test/domain/run-status.test.ts`, `apps/slack/test/native-run-status.test.ts`, `apps/slack/test/native-channel-commands.test.ts` ("presentation of a resumed segment").
 - [x] Docs: [agent-progress.md](../docs/agent-progress.md).
-- [ ] T3 `application`, T4 stub, T5 gateway, deployment (see below).
+- [x] T3 `application` and `telemetry`, T4 stub, T5 gateway (see below).
+- [ ] Merge and deployment (see Rollout).
 
 ## Verification
 
@@ -104,13 +105,49 @@ bound runs with attachments.
 - T3 `telemetry` passes (8 records, evidence
   `artifacts/native/telemetry/7a9f61ab`; see
   [final-answer-without-text.md](final-answer-without-text.md)).
-- T4 stub (`--switch-mode`, test instance from `.env.testing` and
-  `.env.e2e`): BLOCKED, because the designated test instance isn't named
-  yet. When it runs, `ask-resume.json` and the new `no-answer.json` exercise
-  the plain-reply resume that now gets a fresh presentation.
-- Live: T5 gateway is the release gate for this delivery change. BLOCKED
-  until it passes on the test instance. A staging observation of a long
-  coding run after deployment counts as an observation only, not acceptance.
+- T4 stub passes on the designated instance (`/home/jakob/support-agent-test`,
+  images `78f3e55421ad`, 2026-12-04), stub results only, not live acceptance:
+  - The suite run (`--suite stub --run --switch-mode`, summary
+    `artifacts/native-live/suite-f9c80e43-…` in the instance directory)
+    passed `answer-continuity`, `ask-resume`, `cancel` and
+    `channel-settings`. Then `files` timed out: Slack rate-limited the
+    adapter's `/native-authority/check` (`WebAPIRateLimitedError`), the
+    adapter refused the isolation answer's delivery with 503 before posting,
+    and the agent recorded the delivery as uncertain. The remaining scenarios
+    were blocked (`native_test_work_not_idle`), and the switch back to
+    gateway mode failed on the drain. This is the failure recorded on
+    2026-12-03 in [remote-mcp-servers.md](remote-mcp-servers.md), not caused
+    by this change: status edits use `chat.update`, which Slack limits
+    separately.
+  - With the operator's authorization, the native store was rebuilt as on
+    2026-12-03. The dump keeps the uncertain receipt (47 tables, row counts
+    match after a restore into a throwaway container, SHA-256
+    `35e39c5a…`), in `artifacts/native-rebuild-20261204T…/` of the instance
+    directory with `verification.json` and `rebuild.log`. Then the database
+    and login were dropped and provisioned again with the existing secret,
+    and `test:stack:up` ran the migrations and restored gateway mode. The
+    settings store was not touched.
+  - The five open scenarios then passed one at a time with `--switch-mode`
+    and 65 s between them: `files`, `long-reply`, `message-lifecycle`,
+    `no-answer` and `thread-followup`. In `no-answer`, the resumed run
+    delivered the 105-byte notice under `⚠️ Stopped · *sonnet*` 6 s after the
+    plain reply (report `artifacts/native-live/4d3318af-…`). Gateway mode
+    was restored after each.
+- T5 gateway passes on the same instance and images (2026-12-04), the live
+  acceptance for this change:
+  - `--tools none`: `answer-continuity` passed (summary
+    `artifacts/native-live/suite-842dcd18-…`).
+  - `--tools gitlab --switch-mode`: `gitlab-discovery`, `coding-explore`,
+    `coding-sandbox`, `coding-publish` and `coding-babysit` passed, 43 model
+    requests in total (summary `artifacts/native-live/suite-5f9e9d5b-…`).
+  - Not selected: `service-tools`, `web-fetch` and `web-search`, which need
+    tools this change doesn't touch.
+- After the runs the instance rests in gateway mode on `78f3e55421ad`. Its
+  previous tag, `main-cfb0e7da6c97` (#126), predates the Compose file's
+  `mcp-egress` service, whose container exits on it. The instance was
+  stopped when this testing began.
+- A staging observation of a long coding run after deployment counts as an
+  observation only.
 
 ## Rollout
 

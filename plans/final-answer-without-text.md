@@ -87,7 +87,7 @@ cold resume, including the forced step).
 - [x] T4 coverage: `STUB_SILENT` in the model stub, the driver's `stopped`
       step field, and the stub scenario `no-answer.json` (docs in
       [testing.md](../docs/testing.md) and the stub's README).
-- [ ] T4 stub run and T5 on the designated test instance.
+- [x] T4 stub run and T5 on the designated test instance.
 
 ## Verification
 
@@ -124,7 +124,10 @@ forced: step_limit` across the resume.
     limit): 8 records, 9 s, image `support-agent/native-answer:sb-96518e5`,
     evidence `artifacts/native/telemetry/7a9f61ab` (copied without the
     run's generated password file).
-- Stub scenario for T4 (not run yet):
+- T4: `no-answer.json` passes on the designated instance, see
+  [run-status-long-runs.md](run-status-long-runs.md#verification) for the
+  suite run and the store rebuild it needed.
+- Stub scenario for T4:
   [`no-answer.json`](../tests/live/scenarios/stub/no-answer.json). The model
   stub's new `STUB_SILENT` directive answers with no content, like the
   staging step, and a `STUB_ASK` before it still asks first. The scenario
@@ -140,8 +143,10 @@ forced: step_limit` across the resume.
   sends the same wire shape (an empty `content`).
   With these changes T0, T1 (model stub 31 tests, agent 1878) and T2 (236)
   pass.
-- T4 and T5 follow the status-line rollout. Live acceptance is BLOCKED until
-  T5.
+- T5 passes with the status-line change (`--tools none` and `--tools gitlab`,
+  see [run-status-long-runs.md](run-status-long-runs.md#verification)). A
+  real model can't be made to end without text on demand, so the notice
+  itself is covered by T3 and T4, not T5.
 
 ## Rollout
 
