@@ -98,9 +98,11 @@ YAGNI review (2026-12-04), cuts taken:
     requests on `claude-5.5-sonnet`, the handoff run 3 on `claude-5.5-opus`; the answer carried the hash
     and the checkout status; the coding model was restored afterwards. A first attempt passed both steps but
     failed the harness's model check, which expected the channel model for every run; fixed in the harness.
+  - Again on the final code (`a14f080`, after the review fixes): `coding-handoff.json` passed (5 requests on
+    `claude-5.5-sonnet`, 4 on `claude-5.5-opus`), `coding-sandbox.json` passed. T0 to T3 passed again.
 - Live (staging): pending deployment.
-- Evidence: local instance `artifacts/native-live/f4917594-…` (coding-sandbox) and `4aa5583c-…`
-  (coding-handoff); T3 evidence `artifacts/native/sandbox/a1f9a0ef`.
+- Evidence: local instance `artifacts/native-live/57f2f934-…` (coding-handoff) and `7eecd56e-…`
+  (coding-sandbox), earlier `4aa5583c-…` and `f4917594-…`; T3 evidence `artifacts/native/sandbox/4eff19e4`.
 
 ## Rollout
 
