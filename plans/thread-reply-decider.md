@@ -179,9 +179,13 @@ Compare the adapter's `automatic reply accepted` and `skipped` counts and
   - The real `reply-decider.ts` against clef-flash: 58/61 and 28/30, the
     same misses as the evaluation.
   - T5: not applicable as is (the driver cannot assert silence). Live
-    acceptance after rollout, in the deployment's test channel: in a
-    thread where the bot opened a merge request, an unmentioned "close the
-    MR" from the requester is answered and "thanks!" stays silent.
+    acceptance passed on 2026-12-04 after deployment `1d5df1ff` (upstream
+    `e84e182`): the deployment publishes no merge requests, so the check
+    used feedback on an answer instead. After a mentioned question about
+    today's merges, the requester's unmentioned "the list is missing the
+    merge times, add them" was answered in 16 s (`automatic reply accepted
+reason=decider p=0.933`), and "thanks!" stayed silent (`skipped
+p=0.174`). Four model requests since the deploy, all 200.
 - Every participant, history and readable mentions, on `71285ac`:
   - T0: pass. Slack package: 169 tests pass. Agent package: no failure
     beyond the 55 of `origin/main` on this machine. T3 `application`: the
@@ -270,6 +274,9 @@ Slack app, on 2026-11-26: image `4364d0c` with the decider settings
 (deployment MR !6, `52d4493`, 22:30 UTC), then `6f90d07` (MR !7, `5bcdb8b`,
 22:47 UTC). Database backups were taken before each rollout. Rollback: pin
 the earlier image digest or unset the three variables.
+
+The wording on the bot's own work (#144) was deployed on 2026-12-04 with
+deployment MR !93 (`1d5df1ff`, 12:32 UTC). Rollback: pin `b70bfdb` again.
 
 ## Open items
 
