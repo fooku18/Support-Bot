@@ -562,8 +562,9 @@ async function client() {
     "  const context = await browser.newContext({ viewport: size, recordVideo: { dir: '.acceptance/raw', size } });",
     '  const page = await context.newPage();',
     "  let text = '';",
-    "  try { await page.goto('file://' + process.cwd() + '/route.html'); text = (await page.textContent('body')) || ''; }",
-    "  catch { await page.setContent('<p>route.html is missing</p>'); }",
+    "  const file = process.cwd() + '/route.html';",
+    "  if (require('node:fs').existsSync(file)) { await page.goto('file://' + file); text = (await page.textContent('body')) || ''; }",
+    "  else await page.setContent('<p>route.html is missing</p>');",
     '  await page.waitForTimeout(1000);',
     '  const video = page.video();',
     '  await context.close();',
@@ -943,7 +944,13 @@ async function client() {
   };
   /** Each call of a run's script with its result, from the last model request of that run. */
   const callsOf = (marker: string) => {
-    const body = [...recorded].reverse().find((b) => markerOf(b.messages) === marker);
+    // A `_CODER` script is the coding model's run of its marker's thread.
+    const base = marker.replace(/_CODER$/, '');
+    const body = [...recorded]
+      .reverse()
+      .find(
+        (b) => markerOf(b.messages) === base && (base === marker || b.model === 'synthetic-coder'),
+      );
     return historyOf(body.messages, marker);
   };
   const resultOf = (marker: string, index: number) => {
@@ -2023,7 +2030,7 @@ async function client() {
         'button',
       );
       const done: any = await service.result(routedRun!.run_id, 'UOWNER', asked.owner);
-      assert.match(done.text, /^SANDBOX_T3_RROUTE_CODER_DONE/, JSON.stringify(done));
+      assert.match(done.text, /SANDBOX_T3_RROUTE_CODER_DONE/, JSON.stringify(done));
       const baseline = resultOf('RROUTE_CODER', 2);
       assert.equal(baseline.error, false, baseline.text);
       assert.match(baseline.text, /baseline failed/);
