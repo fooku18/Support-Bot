@@ -1,6 +1,6 @@
 # Close and reopen task merge requests
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -74,8 +74,8 @@ Design:
 
 ## Verification
 
-- Deterministic (2026-12-04, branch `feat/close-task-merge-requests` on
-  `main` `67fea9a`, Windows host plus a Linux container):
+- Deterministic (2026-12-04, head `6de1c45` on `main` `67fea9a`, Windows
+  host plus a Linux container, images built from the head):
   - T0 typecheck, lint, knip and format, and T1 for every workspace, passed
     (agent 1370 tests).
   - T2: 209 of 213 passed. The 4 failures, all in
@@ -84,9 +84,9 @@ Design:
     touch them.
   - Linux-only unit tests (as user `node`): 376 of 376, including
     `task-mr-state` and `sandbox-publish`.
-  - T3 `tools` passed (21 records), T3 `sandbox` passed (32 records,
-    including the new close, refused publish, reopen and publish run), T3
-    `application` passed (90 records), with images built from the branch.
+  - T3 `tools` passed (21 records) and T3 `sandbox` passed (32 records,
+    including the new close, refused publish, reopen and publish run).
+    T3 `application` passed (90 records) on the first commit `290ec2e`.
 - Live: not run. T5 `coding-publish` doesn't exercise a state change, and
   the live-test rules forbid closing anything in the live-test project.
   Live acceptance is the request that started this, in #test-1234 after the
