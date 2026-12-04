@@ -4618,8 +4618,16 @@ describe('babysit scenarios', () => {
         delete w.files;
       }),
     ).not.toThrow();
+    // Publication always watches: a publish scenario may wait for a report without fix runs.
+    expect(
+      variant((v, w) => {
+        v.coding = 'publish';
+        w.fixRuns = 0;
+        delete w.files;
+      }),
+    ).not.toThrow();
     for (const change of [
-      // A watch only in a babysit scenario, and a babysit scenario watches.
+      // A publish stack allows no fix run, and a babysit scenario watches.
       (v: Loose) => (v.coding = 'publish'),
       (v: Loose) => delete v.steps[1].publication.watch,
       // More fix runs than the babysit stack allows (C-R4-04).

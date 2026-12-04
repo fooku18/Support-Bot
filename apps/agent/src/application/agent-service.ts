@@ -361,7 +361,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ...(options.coding?.publish
               ? { publication: publicationGate(r, () => guard('gitlab')) }
               : {}),
-            // CI_FIX_MAX_ATTEMPTS above 0: a confirmed publication starts the pipeline watch.
+            // A confirmed publication starts the pipeline watch.
             ...(ciWatch
               ? {
                   // A fix run (its event ID, durable) publishes only its checkout.
@@ -732,11 +732,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             handoffs.delete(r.run_id);
             void track(handOff(r, plan));
           }
-          // Section 8b: the sandbox is suspended while the published pipeline runs.
-          if (ciWatch && sandboxRuntime && ciWatch.poller.watched(workspaceId))
-            void track(
-              sandboxRuntime.suspendForPipeline(workspaceId, () => running.has(workspaceId)),
-            );
         }),
       );
       handle.completion = completion;
@@ -1281,9 +1276,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return { outcome: found.outcome, commit: typeof commit === 'string' ? commit : null };
       },
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
-      suspend: async (workspaceId) => {
-        await sandboxRuntime?.suspendForPipeline(workspaceId, () => running.has(workspaceId));
-      },
       ended: (workspaceId) => ciWatch?.recheck(workspaceId),
     };
   }

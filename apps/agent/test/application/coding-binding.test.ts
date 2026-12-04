@@ -374,9 +374,24 @@ describe('the task-completion sweep of the binding', () => {
     return { provider, coding };
   };
 
-  it("keeps a watched workspace past the watch's expiry only while the poller runs (C-R4-03)", async () => {
-    for (const ciFix of [1, 0]) {
+  it('watches every publication; CI_FIX_MAX_ATTEMPTS is only the repair budget', () => {
+    for (const ciFix of [0, 1, 10]) {
       const { coding } = fixture({ publish: true, ciFix });
+      expect(coding.version).toBe('sandbox-publish-3');
+      expect(coding.watch?.maxAttempts).toBe(ciFix);
+    }
+    const off = fixture({ publish: false }).coding;
+    expect(off.version).toBe('sandbox-1');
+    expect(off.watch).toBeUndefined();
+  });
+
+  it("keeps a watched workspace past the watch's expiry only while the poller runs (C-R4-03)", async () => {
+    for (const [publish, ciFix] of [
+      [true, 1],
+      [true, 0],
+      [false, 0],
+    ] as const) {
+      const { coding } = fixture({ publish, ciFix });
       // Idle past the 7-day TTL; its watch was last written 3 days ago (a
       // long stop: past the poller's 48-hour report bound, G-R1-01).
       markWorkspaceUsed(workspacePaths(storageDir, WORKSPACE), Date.now() - 8 * 24 * 3600_000);
@@ -386,8 +401,8 @@ describe('the task-completion sweep of the binding', () => {
       const written = new Date(Date.now() - 72 * 3600_000);
       fs.utimesSync(record, written, written);
       // Only the poller removes the record, after reporting the watch's end;
-      // without the poller (a rollback) the record has expired.
-      expect(await coding.sweep!(() => false)).toEqual(ciFix ? [] : [WORKSPACE]);
+      // without the poller (a rollback to CODING_PUBLISH=off) it has expired.
+      expect(await coding.sweep!(() => false)).toEqual(publish ? [] : [WORKSPACE]);
     }
   });
 
@@ -536,7 +551,6 @@ describe('the task-completion sweep of the binding', () => {
         return { outcome: 'started' };
       },
       report: async () => {},
-      suspend: async () => {},
       ended: () => {},
     });
     expect(prompts).toHaveLength(1);

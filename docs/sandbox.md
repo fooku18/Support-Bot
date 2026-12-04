@@ -268,8 +268,11 @@ only) or **closed** (neither):
   until the pod is Ready, the daemon healthy with the same protocol, and its
   start work settled.
 - **Suspend** deletes the pod and keeps the claim: after
-  `SANDBOX_IDLE_TTL_SECONDS` without a step, when a user cancels, or while
-  a [watched](#the-pipeline-watch) task merge request's pipeline runs. At
+  `SANDBOX_IDLE_TTL_SECONDS` without a step, or when a user cancels. The
+  idle sweep never suspends a sandbox whose workspace a
+  [pipeline watch](#the-pipeline-watch) holds: while it is hot, every sweep
+  counts it as used, so its idle TTL starts when the workspace's last watch
+  ends (see [the sandbox meanwhile](#the-pipeline-watch)). At
   `SANDBOX_MAX_PARKED` it first closes the least recently used parked
   sandbox that no pipeline watch holds; when every parked one is busy or
   watched it waits up to
@@ -572,9 +575,11 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-2`). With `off`, sandbox mode stays
-exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
-watch](#the-pipeline-watch) (policy `sandbox-publish-ci-2`).
+own execution policy (`sandbox-publish-3`). With `off`, sandbox mode stays
+exactly as above. Every publication starts [the pipeline
+watch](#the-pipeline-watch), which reports the task merge request's
+pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0) is only its
+repair budget, the fix runs it may start per watch.
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In
@@ -693,10 +698,13 @@ characters> reason=task-complete`. The sweep never acquires a sandbox.
 
 ### The pipeline watch
 
-`CI_FIX_MAX_ATTEMPTS` (1–10, default 0: off; needs `CODING_PUBLISH=on`)
-watches each task merge request's pipeline after the agent publishes to it
-and lets the agent fix a failed one. The publish tool's result then says so,
-and the answer tells the thread.
+With `CODING_PUBLISH=on` the agent watches each task merge request's
+pipeline after it publishes to it and reports the result in the thread.
+`CI_FIX_MAX_ATTEMPTS` (0–10, default 0; above 0 needs `CODING_PUBLISH=on`)
+is the repair budget: the fix runs the watch may start for failed
+pipelines. With 0 the watch still runs and reports, and a failed pipeline
+is a blocker it reports without a fix run. The publish tool's result says
+whether a fix run may follow, and the answer tells the thread.
 
 **The record.** Before its push, inside the publication gate, a
 publication writes a pending record
@@ -736,8 +744,8 @@ and is removed before anything reads or logs it. A
 file in `watch/` that isn't a checkout's record (the poller neither reads
 nor removes it; an interrupted write's, say) keeps the workspace for 24
 hours only. Retention ages an entry in `watch/` by its own last write,
-not a symbolic link's target. Without the poller (after `CI_FIX_MAX_ATTEMPTS` went back
-to 0, when no pass removes the record), one older than 24 hours has
+not a symbolic link's target. Without the poller (after `CODING_PUBLISH` went back
+to `off`, when no pass removes the record), one older than 24 hours has
 expired and keeps nothing. A pass changes
 or removes the record only while no run of the workspace is active and the
 file still holds the generation the pass read, so a publication during the
@@ -764,11 +772,12 @@ can't be resolved isn't judged. In order:
 3. The pipeline is the merge request's pipeline for the published commit,
    or a merged-results or merge-train pipeline created since the
    publication began (before its push). None after 30 minutes ends the
-   watch. A running or pending pipeline waits, and the sandbox is suspended
-   meanwhile.
-4. `success` ends the watch. `canceled`, `skipped` and `manual` end it.
-5. `failed`: once the watch's fix runs reach `CI_FIX_MAX_ATTEMPTS`, it
-   ends. A failure outside jobs (a downstream pipeline or a configuration
+   watch. A running or pending pipeline waits; the sandbox stays hot
+   meanwhile (see below).
+4. `success` ends the watch. `canceled`, `skipped` and `manual` (a manual
+   job waits) end it.
+5. `failed`: with `CI_FIX_MAX_ATTEMPTS=0` (automatic repair is off), or
+   once the watch's fix runs reach it, it ends. A failure outside jobs (a downstream pipeline or a configuration
    error), more than 10 failed jobs, or a failed job whose reason is not
    `script_failure` or that deploys or releases (by name or stage) ends it:
    a code change in the sandbox can't fix them. Jobs allowed to fail don't
@@ -828,7 +837,17 @@ as any run's; a Slack follow-up meanwhile is busy, as with any active
 run.
 
 **The end.** The thread gets one report (for example `CI passed: pipeline
-… of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`), stored
+… of !7 succeeded on <commit> after 1 fix run. The CI watch ends.`). Every
+end that isn't green is a blocker: its report names the task merge request
+(`!<iid>` and its URL) and the blocker, and says that a person must act,
+for example `Pipeline <url> of task merge request !7 (<MR URL>) waits for
+a manual job. A person must act: start the job or decide how to go on.
+The CI watch ends.` The blockers are a manual job, no pipeline within 30
+minutes, a canceled or skipped pipeline, an unfixable failure, a failure
+with automatic repair off, repairs exhausted, a fix run that published
+nothing, a fix run that could not start, an unknown answer delivery and
+the expiry. A merged or closed merge request and a person's push end the
+watch too. Every report holds `The CI watch ends`. The report is stored
 once per watch (its start and commit) and reason as an action of the
 thread's current request (never twice in a thread; a later watch of the
 same commit reports its own end); the end is saved in the record before the
@@ -842,13 +861,25 @@ or a send that fails, leaves the thread without it (one end, at most one
 send). Then the record goes, and the
 task-completion check runs for the workspace.
 
-**The sandbox meanwhile.** When a run of a watched workspace ends, and on
-every pass while its pipeline runs, the sandbox is suspended unless a run
-holds it (logged `sandbox suspended workspace=<16 characters>
-reason=pipeline-wait`). It is not held hot for the pipeline. The fix run
-resumes it like any step. The static sandbox (Compose) is shared: it is
-suspended only while no other workspace has used it since its last
-suspend, and an acquisition waits for a suspend in progress.
+**The sandbox meanwhile.** A watch never suspends the sandbox. The
+Kubernetes provider's idle sweep (`SANDBOX_IDLE_TTL_SECONDS`) skips a
+workspace that has a pending record or a watch that hasn't finished
+reporting: a pending or running pipeline, a saved fix not yet admitted, an
+active fix run or one waiting on a question, and a saved end not yet
+reported. The check reads the records in the coding store (a record
+unchanged for 24 hours no longer counts), so it holds across an agent
+restart, also in the start's reconcile. While such a sandbox is hot, every
+sweep records it as used. So the pod stays hot while any task merge request
+of the workspace is pending or repairable, also while another one's
+blocker was already reported; once the workspace's last watch record is
+gone (every head green or its blocker reported), it gets the full idle TTL
+from that end and is then suspended like any idle sandbox, workspace and
+claim kept. A new publication starts a new watch for its head, which keeps
+the pod hot again; a green end of an earlier head doesn't count for it. A
+user's cancel still suspends the sandbox; the watch goes on, and a fix run
+resumes it like any step. The park TTL and the parked limit never close a
+watched sandbox. The static sandbox (Compose) has no idle sweep: only a
+cancel suspends it.
 
 ## `admin-cli sandbox-check`
 

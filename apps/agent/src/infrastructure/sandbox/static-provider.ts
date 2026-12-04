@@ -86,14 +86,6 @@ export class StaticSandboxProvider implements SandboxProvider {
   private readonly holders = new Set<string>();
   /** Workspaces whose next acquire resumes after a suspend. */
   private readonly suspended = new Set<string>();
-  /** The pipeline wait's suspend and every acquisition, one at a time. */
-  private exclusive: Promise<unknown> = Promise.resolve();
-
-  private serialized<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.exclusive.then(work, work);
-    this.exclusive = run.catch(() => {});
-    return run;
-  }
 
   constructor(private readonly options: StaticProviderOptions) {
     this.clock = options.clock ?? systemClock;
@@ -138,12 +130,8 @@ export class StaticSandboxProvider implements SandboxProvider {
 
   async acquire(workspaceId: string, signal?: AbortSignal): Promise<SandboxHandle> {
     const { health, workspace, readyMs } = await this.ready(signal);
-    // Never inside a pipeline wait's suspend: it would stop this workspace's work.
-    const resumed = await this.serialized(async () => {
-      const was = this.suspended.delete(workspaceId);
-      this.holders.add(workspaceId);
-      return was;
-    });
+    const resumed = this.suspended.delete(workspaceId);
+    this.holders.add(workspaceId);
     return {
       workspaceId,
       endpoint: this.options.url,
@@ -170,24 +158,6 @@ export class StaticSandboxProvider implements SandboxProvider {
   /** Nothing of a static sandbox belongs to one workspace: a sweeper's close changes nothing. */
   async closeUnlessBusy(): Promise<boolean> {
     return true;
-  }
-
-  /**
-   * Phase C's pipeline wait: the shared sandbox is suspended (processes and
-   * containers stopped) only while no other workspace has used it since its
-   * last suspend, so another thread's work is never stopped. Otherwise it
-   * stays as it is (a static sandbox has no idle sweep). An acquisition
-   * waits for a suspend in progress.
-   */
-  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
-    // Serialized with acquisitions: no workspace takes the sandbox between
-    // the check and the end of the suspend.
-    return this.serialized(async () => {
-      if (busy() || [...this.holders].some((holder) => holder !== workspaceId)) return false;
-      if (!this.holders.has(workspaceId)) return true;
-      await this.suspend(workspaceId);
-      return true;
-    });
   }
 
   /** No workspace holds a sandbox of its own. */
