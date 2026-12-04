@@ -5724,3 +5724,18 @@ it.each(['assign', 'remove', 'off', 'other-channel', 'schema-drift'])(
     }
   },
 );
+
+it('accepts a coding handoff scenario only with an alternate coding model in sandbox mode', () => {
+  const scenario = JSON.parse(
+    fs.readFileSync(path.resolve('tests/live/scenarios/coding-handoff.json'), 'utf8'),
+  );
+  expect(() => validateScenario(scenario)).not.toThrow();
+  for (const invalid of [
+    { ...scenario, codingModel: undefined },
+    { ...scenario, codingModel: 'opus' },
+    { ...scenario, coding: 'explore' },
+    { ...scenario, steps: [scenario.steps[0], { ...scenario.steps[1], resume: undefined }] },
+    { ...scenario, steps: [scenario.steps[0], { ...scenario.steps[1], handoff: 'yes' }] },
+  ])
+    expect(() => validateScenario(invalid)).toThrow(exactly('invalid_native_scenario'));
+});

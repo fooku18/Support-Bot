@@ -128,6 +128,7 @@ export function validateScenario(value, file) {
       'steps',
       'isolation',
       'coding',
+      'codingModel',
     ]) ||
     !['answer', 'tools'].includes(value.mode ?? 'answer') ||
     !['off', ...CODING_SCENARIO_MODES].includes(value.coding ?? 'off') ||
@@ -141,6 +142,11 @@ export function validateScenario(value, file) {
   )
     fail('invalid_native_scenario');
   if (value.mode !== 'tools' && !value.isolation) fail('invalid_native_scenario');
+  if (
+    value.codingModel !== undefined &&
+    (value.codingModel !== 'alternate' || !SANDBOX_CODING_MODES.includes(value.coding))
+  )
+    fail('invalid_native_scenario');
   // A coding scenario runs against the GitLab assignment with real tools.
   if (
     value.coding !== undefined &&
@@ -347,11 +353,14 @@ export function validateScenario(value, file) {
         'explore',
         'sandbox',
         'publication',
+        'handoff',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
       (step.question !== undefined && typeof step.question !== 'boolean') ||
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
+      (step.handoff !== undefined &&
+        (step.handoff !== true || step.resume !== true || value.codingModel === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
@@ -1000,6 +1009,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
       return {
         enabled: row.enabled,
         model: view.model.channel ?? null,
+        codingModel: view.model.channelCoding ?? null,
         effectiveModel: view.model.effective ?? null,
         effectiveLabel: view.model.labels?.[view.model.effective] ?? view.model.effective ?? null,
         keys: view.model.keys,
@@ -1009,6 +1019,8 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     },
     setEnabled: (enabled) => call('PUT', channel, { enabled }),
     setModel: (key, fingerprint) => call('PUT', `${channel}/model`, { key, fingerprint }),
+    setCodingModel: (key, codingKey, fingerprint) =>
+      call('PUT', `${channel}/model`, { key, codingKey, fingerprint }),
     setPrompt: (text, fingerprint) => call('PUT', `${channel}/prompt`, { text, fingerprint }),
   };
 }
@@ -1890,8 +1902,36 @@ export async function runScenario({
     };
     save();
   }
-  if ((manageTools || scenario.steps.some((s) => s.channelSettings)) && !admin)
+  if (
+    (manageTools || scenario.codingModel || scenario.steps.some((s) => s.channelSettings)) &&
+    !admin
+  )
     fail('missing_E2E_ADMIN_TOKEN');
+  async function useCodingModel() {
+    const now = await admin.settings();
+    const from = models[now.effectiveModel];
+    const target =
+      now.keys.find((k) => models[k] && models[k] !== from) ?? fail('alternate_model_required');
+    report.codingModel = { original: now.codingModel, target, restored: false };
+    save();
+    await admin.setCodingModel(now.model, target, now.fingerprint);
+    report.codingModel.set = (await admin.settings()).codingModel === target;
+    save();
+    if (!report.codingModel.set) fail('coding_model_unconfirmed');
+  }
+  async function restoreCodingModel() {
+    const cm = report.codingModel;
+    if (!cm) return;
+    try {
+      const now = await admin.settings();
+      if (now.codingModel !== cm.original)
+        await admin.setCodingModel(now.model, cm.original, now.fingerprint);
+      cm.restored = (await admin.settings()).codingModel === cm.original;
+    } catch {
+      cm.restored = false;
+    }
+    save();
+  }
   // Channel settings (stub suite only): the exact prior state is read before
   // any change and restored at the end, also after a failure.
   const usesSettings = scenario.steps.some(
@@ -2309,7 +2349,11 @@ export async function runScenario({
     const entry = report.attempts[index];
     const own = (current) =>
       !!current &&
-      (resumed ? current.runId === resumed.runId : current.messageTs === entry.messageTs);
+      (value.handoff
+        ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
+        : resumed
+          ? current.runId === resumed.runId
+          : current.messageTs === entry.messageTs);
     if (value.refused) {
       // The request must start no run and get no answer (its refusal notice is
       // ephemeral). Only explicit later changes may restore the setting.
@@ -2561,6 +2605,7 @@ export async function runScenario({
   let failure;
   try {
     await prepare();
+    if (scenario.codingModel) await useCodingModel();
     for (const [index, value] of scenario.steps.entries()) {
       if (signal?.aborted) throw interrupted();
       rootTs = await step(value, rootTs, index);
@@ -2574,12 +2619,15 @@ export async function runScenario({
     // Every changed channel setting and the tool assignment return to their
     // original, also after a failure. An unconfirmed restore fails the scenario first.
     await restoreSettings();
+    await restoreCodingModel();
     // The managed assignment last: it returns the channel to the exact
     // assignment it had before the scenario.
     await restoreTools();
   }
   if (report.toolAssignment?.restored === false)
     throw new LiveError('channel_tool_restore_unconfirmed');
+  if (report.codingModel?.restored === false)
+    throw new LiveError('coding_model_restore_unconfirmed');
   // The report names the original settings to restore by hand.
   if (report.channelSettings?.restored === false)
     throw new LiveError('channel_settings_restore_unconfirmed');
@@ -2952,19 +3000,28 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       deps.delay ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     );
     report.inference = inference;
+    const coder = report.codingModel
+      ? catalog.models.find(({ key }) => key === report.codingModel.target)
+      : undefined;
+    const handedOff = new Set(
+      report.attempts.filter((a, i) => scenario.steps[i]?.handoff).map((a) => a.runId),
+    );
     if (
       !stub &&
       (!Array.isArray(inference) ||
         inference.length !== runIds.length ||
-        inference.some(
-          ({ models }) =>
+        inference.some(({ runId, models }) => {
+          const coding = handedOff.has(runId);
+          if (coding && !coder) return true;
+          return (
             models.length !== 1 ||
-            models[0].route !== selection.route ||
-            models[0].model !== selection.model ||
-            models[0].connection !== selection.connection ||
+            models[0].route !== (coding ? coder.route : selection.route) ||
+            models[0].model !== (coding ? coder.model : selection.model) ||
+            (!coding && models[0].connection !== selection.connection) ||
             !Number.isSafeInteger(models[0].requests) ||
-            models[0].requests < 1,
-        ))
+            models[0].requests < 1
+          );
+        }))
     )
       throw new LiveError('provider_inference_identity_mismatch');
     save();
