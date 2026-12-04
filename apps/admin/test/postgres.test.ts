@@ -247,36 +247,31 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
             outputTokens: 5,
           },
         ],
-        runs: [
+        steps: [
           {
-            runId: 'fixture-run',
-            attempt: 1,
+            id: '00000000-0000-4000-8000-000000000002',
             instance: 'fixture',
             completedAt,
             teamId,
             channelId,
-            rootTs: command.messageTs,
-            mode: 'answer' as const,
-            model: 'opus',
             requesterUserId: 'U1',
-            inputTokens: 10,
-            outputTokens: 5,
-            cacheReadTokens: 0,
-            cacheCreationTokens: 0,
+            runId: 'fixture-run',
+            mode: 'answer' as const,
+            route: 'anthropic' as const,
+            model: 'opus',
+            connection: 'anthropic',
             estimateUsd: 0.012,
-            costBasis: 'sdk' as const,
-            outcome: 'completed' as const,
           },
         ],
       };
-      expect(await store.recordCostRows(batch)).toEqual({ requests: 1, runs: 1 });
-      expect(await peer.recordCostRows(batch)).toEqual({ requests: 0, runs: 0 });
+      expect(await store.recordCostRows(batch)).toEqual({ requests: 1 });
+      expect(await peer.recordCostRows(batch)).toEqual({ requests: 0 });
       const range = { from: '2026-10-15', to: '2026-10-15' };
       expect(await peer.costSums(range, 'day')).toMatchObject([
-        { requests: 1, completedRequests: 1, runs: 1, estimateUsd: 0.012 },
+        { requests: 1, completedRequests: 1, steps: 1, pricedSteps: 1, stepUsd: 0.012 },
       ]);
       expect(await peer.costSums(range, 'route')).toMatchObject([
-        { key: { route: 'anthropic', connection: 'anthropic' }, requests: 1, runs: 0 },
+        { key: { route: 'anthropic', connection: 'anthropic' }, requests: 1, steps: 1 },
       ]);
 
       await verifyMcpRelations(store);

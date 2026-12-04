@@ -48,8 +48,8 @@ async function main(): Promise<void> {
   const prune = async (): Promise<void> => {
     try {
       const pruned = await store.pruneCosts(config.costRetentionDays);
-      if (pruned.requests > 0 || pruned.runs > 0) {
-        console.log(`cost ledger pruned requests=${pruned.requests} runs=${pruned.runs}`);
+      if (pruned.requests > 0) {
+        console.log(`cost ledger pruned requests=${pruned.requests}`);
       }
     } catch (err) {
       console.error(`cost ledger prune failed: ${err instanceof Error ? err.name : 'error'}`);

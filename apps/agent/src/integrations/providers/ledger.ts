@@ -1,15 +1,15 @@
 /**
  * Cost ledger client: buffers
- * one row per provider attempt and one summary
- * row per finished run attempt, and posts them to the admin service's
- * `POST /internal/costs` in batches.
+ * one row per provider attempt and one estimate row per completed model
+ * step, and posts them to the admin service's `POST /internal/costs` in
+ * batches.
  *
  * Accounting never blocks or fails an inference: recording only appends to
  * a bounded in-memory buffer. Flushes run every few seconds, at once when a
  * batch is full, and at shutdown. A refused or failed post keeps the rows
  * and backs off exponentially (capped at 60 s). When the buffer is full the
- * oldest rows are dropped and counted. Request rows carry a UUID and run
- * rows their (runId, attempt) key, so a retried post never double counts.
+ * oldest rows are dropped and counted. Request and step rows carry a UUID,
+ * so a retried post never double counts.
  * Rows hold identifiers, counts and money only.
  */
 
@@ -55,29 +55,6 @@ export interface CostRequestRow {
   outputTokens: number | null;
 }
 
-export type RunOutcome = 'completed' | 'failed' | 'cancelled' | 'parked' | 'interrupted';
-
-/** One finished run attempt with the SDK's usage (D4). */
-export interface CostRunRow {
-  runId: string;
-  attempt: number;
-  instance: string;
-  completedAt: number;
-  teamId: string | null;
-  channelId: string | null;
-  rootTs: string | null;
-  mode: CostMode;
-  model: string | null;
-  requesterUserId: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cacheReadTokens: number | null;
-  cacheCreationTokens: number | null;
-  estimateUsd: number | null;
-  costBasis: string | null;
-  outcome: RunOutcome;
-}
-
 export type RequestObservation = Pick<
   CostRequestRow,
   'completedAt' | 'status' | 'durationMs' | 'outcome' | 'inputTokens' | 'outputTokens'
@@ -86,7 +63,6 @@ export type RequestObservation = Pick<
 export interface CostSink {
   recordStep?(run: RunAttribution, estimateUsd: number | null): void;
   recordRequest(attribution: RunAttribution, observation: RequestObservation): void;
-  recordRun(row: CostRunRow): void;
 }
 
 export interface CostLedgerOptions {
@@ -118,10 +94,7 @@ type Step = Pick<
   | 'model'
   | 'connection'
 > & { estimateUsd: number | null };
-type Entry =
-  | { kind: 'request'; row: CostRequestRow }
-  | { kind: 'run'; row: CostRunRow }
-  | { kind: 'step'; row: Step };
+type Entry = { kind: 'request'; row: CostRequestRow } | { kind: 'step'; row: Step };
 
 export class CostLedger implements CostSink {
   private buffer: Entry[] = [];
@@ -175,10 +148,6 @@ export class CostLedger implements CostSink {
         outputTokens: observation.outputTokens,
       },
     });
-  }
-
-  recordRun(row: CostRunRow): void {
-    this.push({ kind: 'run', row: { ...row } });
   }
 
   recordStep(run: RunAttribution, estimateUsd: number | null): void {
@@ -260,7 +229,7 @@ export class CostLedger implements CostSink {
       this.notBefore = 0;
       // Rows recorded meanwhile were appended; remove exactly the posted ones
       // (overflow may have dropped some of them already).
-      const sent = new Set<Entry>([...batch.requests, ...batch.runs, ...batch.steps]);
+      const sent = new Set<Entry>([...batch.requests, ...batch.steps]);
       const before = this.buffer.length;
       this.buffer = this.buffer.filter((entry) => !sent.has(entry));
       if (outcome === 'rejected') {
@@ -269,21 +238,15 @@ export class CostLedger implements CostSink {
     }
   }
 
-  private nextBatch(): { requests: Entry[]; runs: Entry[]; steps: Entry[] } {
+  private nextBatch(): { requests: Entry[]; steps: Entry[] } {
     const requests: Entry[] = [];
-    const runs: Entry[] = [];
     const steps: Entry[] = [];
     for (const entry of this.buffer) {
-      const target = entry.kind === 'request' ? requests : entry.kind === 'run' ? runs : steps;
+      const target = entry.kind === 'request' ? requests : steps;
       if (target.length < this.batchRows) target.push(entry);
-      if (
-        requests.length >= this.batchRows &&
-        runs.length >= this.batchRows &&
-        steps.length >= this.batchRows
-      )
-        break;
+      if (requests.length >= this.batchRows && steps.length >= this.batchRows) break;
     }
-    return { requests, runs, steps };
+    return { requests, steps };
   }
 
   /**
@@ -294,12 +257,10 @@ export class CostLedger implements CostSink {
    */
   private async post(batch: {
     requests: Entry[];
-    runs: Entry[];
     steps: Entry[];
   }): Promise<'delivered' | 'rejected' | 'retry'> {
     const body = JSON.stringify({
       requests: batch.requests.map((entry) => entry.row),
-      runs: batch.runs.map((entry) => entry.row),
       ...(batch.steps.length ? { steps: batch.steps.map((entry) => entry.row) } : {}),
     });
     try {
@@ -320,7 +281,7 @@ export class CostLedger implements CostSink {
       if (response.ok) return 'delivered';
       if (REJECTED_STATUSES.has(response.status)) {
         this.options.log.error(
-          `cost ledger batch rejected: admin answered HTTP ${response.status}; dropping ${batch.requests.length + batch.runs.length} rows`,
+          `cost ledger batch rejected: admin answered HTTP ${response.status}; dropping ${batch.requests.length + batch.steps.length} rows`,
         );
         return 'rejected';
       }
