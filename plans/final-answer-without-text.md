@@ -84,6 +84,10 @@ cold resume, including the forced step).
 - [x] `agent-delivery.ts`: the stopped footer, read after the claim.
 - [x] `observability.ts`: allowlist the new log fields.
 - [x] Docs: the footer variant in [native-answer.md](../docs/native-answer.md).
+- [x] T4 coverage: `STUB_SILENT` in the model stub, the driver's `stopped`
+      step field, and the stub scenario `no-answer.json` (docs in
+      [testing.md](../docs/testing.md) and the stub's README).
+- [ ] T4 stub run and T5 on the designated test instance.
 
 ## Verification
 
@@ -115,11 +119,27 @@ forced: step_limit` across the resume.
     `artifacts/native/application/3aa46387`. The suite runs with
     `timeoutMs: 5000`, under the 90 s answer reserve, so the deadline wording
     is the one it asserts.
-  - T3 `telemetry`: not run here. The local image builds, but this
-    worktree's path is too long for the suite's PostgreSQL socket (107-byte
-    limit, `tests/integration/run-native.mjs`). Run it from a shorter
-    checkout path before review. The new log fields are covered by
-    `test/observability.test.ts`.
+  - T3 `telemetry` passes on `96518e5`, run from the short checkout `~/sb`
+    (this worktree's path exceeds the suite's 107-byte PostgreSQL socket
+    limit): 8 records, 9 s, image `support-agent/native-answer:sb-96518e5`,
+    evidence `artifacts/native/telemetry/7a9f61ab` (copied without the
+    run's generated password file).
+- Stub scenario for T4 (not run yet):
+  [`no-answer.json`](../tests/live/scenarios/stub/no-answer.json). The model
+  stub's new `STUB_SILENT` directive answers with no content, like the
+  staging step, and a `STUB_ASK` before it still asks first. The scenario
+  follows the staging flow: a question, a plain thread reply that resumes the
+  run, then an ending without text. Slack must show the notice under
+  `⚠️ Stopped`, with no stub text and no part of the question or answer.
+  The driver's new step field `stopped` requires that footer, and any other
+  answer step fails with it (`answer_footer_stopped_mismatch`). Slack
+  returns the emoji as `:warning:`, which the driver normalizes. Covered at
+  T1 (`apps/model-stub/test`) and T2 (`tests/integration/native-live.test.ts`:
+  the shipped scenario validates, invalid `stopped` values are refused, and
+  a fake Slack run passes or fails on the footer). The T3 `application` case
+  sends the same wire shape (an empty `content`).
+  With these changes T0, T1 (model stub 31 tests, agent 1878) and T2 (236)
+  pass.
 - T4 and T5 follow the status-line rollout. Live acceptance is BLOCKED until
   T5.
 
@@ -138,9 +158,10 @@ Committed with the status-line fix as `bd39514`, PR
   (`createNativeDiagnostics`; on staging Datadog takes it as sent) and Studio
   telemetry (`studio-observability.ts`). Both go through `safeLogFilter`, so
   the allowlist covers both.
-- **Slack rendering of the notice:** not covered at T4 or T5 yet, because the
-  model stub always returns text. A stub directive that returns no text,
-  with a stub scenario, is proposed; it's the user's decision.
+- **Slack rendering of the notice:** covered at T4 by
+  [`no-answer.json`](../tests/live/scenarios/stub/no-answer.json) once the
+  stub suite runs on the designated test instance. A real model can't be
+  made to end without text on demand, so T5 doesn't cover it.
 
 ## Open items
 

@@ -101,8 +101,13 @@ bound runs with attachments.
     and also without the guarded delete (each checked by reverting locally).
 - T3 `application` passes: 90 test records, 43 s, evidence
   `artifacts/native/application/82a42726`.
+- T3 `telemetry` passes (8 records, evidence
+  `artifacts/native/telemetry/7a9f61ab`; see
+  [final-answer-without-text.md](final-answer-without-text.md)).
 - T4 stub (`--switch-mode`, test instance from `.env.testing` and
-  `.env.e2e`): pending, aligned with the Support Agent Backend rollout.
+  `.env.e2e`): BLOCKED, because the designated test instance isn't named
+  yet. When it runs, `ask-resume.json` and the new `no-answer.json` exercise
+  the plain-reply resume that now gets a fresh presentation.
 - Live: T5 gateway is the release gate for this delivery change. BLOCKED
   until it passes on the test instance. A staging observation of a long
   coding run after deployment counts as an observation only, not acceptance.
@@ -147,6 +152,6 @@ Rollback is a pin MR back to `3ea9a56`.
       status cleanup.
 - [ ] Cancel button on the status line: planned separately (branch
       `feat/run-status-cancel-button`).
-- [ ] Final answer containing the model's step narration run together (same
-      staging run): being debugged separately. Suspected fallback to `output.text`
-      in `runNativeSegment` when the last step has no text.
+- [x] Final answer containing the model's step narration run together (same
+      staging run): fixed in this PR, see
+      [final-answer-without-text.md](final-answer-without-text.md).
