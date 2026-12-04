@@ -1,0 +1,29 @@
+{
+  "name": "native-coding-handoff-plan-confirm-and-code-on-the-coding-model",
+  "covers": [
+    "a confirmed plan is carried out by a new run on the channel coding model that differs from the planning model"
+  ],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 40
+  },
+  "mode": "tools",
+  "coding": "sandbox",
+  "codingModel": "alternate",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository and read one of its top-level files. Then call propose_plan with a short plan whose first line names the branch the clone started from. Another model carries the plan out, so the plan must say exactly: write SUPPORT_AGENT_CHECK.md with one line of text in the checkout; run exactly this with exec: printf coding-handoff | sha256sum && git status --short; reply in plain text with the first 12 characters of the hash and the status line of SUPPORT_AGENT_CHECK.md; do not publish, push or change anything else. Run nothing before the plan is confirmed.",
+      "contains": ["Confirm plan", "{{gitlab.targetBranch}}"],
+      "question": true
+    },
+    {
+      "prompt": "Confirm plan",
+      "mention": false,
+      "resume": true,
+      "handoff": true,
+      "contains": ["90dfe9e90300", "SUPPORT_AGENT_CHECK.md"],
+      "sandbox": true
+    }
+  ]
+}

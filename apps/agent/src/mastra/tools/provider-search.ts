@@ -1,26 +1,25 @@
 import type { IntakeRequest } from '../../contracts/dto.js';
 import {
-  coordinatorRunConfiguration,
+  resolveChannelModel,
   type CoordinatorConfig,
+  type RunPhase,
 } from '../../application/configuration/config.js';
 import { channelToolGranted } from '../../application/tool-grant.js';
 
-/** The channel's model offers hosted web search. */
-export function modelOffersWebSearch(
-  config: CoordinatorConfig,
-  identity: Pick<IntakeRequest, 'teamId' | 'channelId'>,
-) {
-  const current = coordinatorRunConfiguration(config, identity.teamId, identity.channelId);
-  const model = config.modelPolicy.models.find(
-    ({ key }) => key === (current.channel.modelKey ?? config.modelPolicy.defaultKey),
+type SearchIdentity = Pick<IntakeRequest, 'teamId' | 'channelId'> & { phase?: RunPhase };
+
+/** The run's model (the channel's, or its coding model in a coding run) offers hosted web search. */
+export function modelOffersWebSearch(config: CoordinatorConfig, identity: SearchIdentity) {
+  return (
+    resolveChannelModel(config, identity.teamId, identity.channelId, identity.phase)?.webSearch ===
+    true
   );
-  return model?.webSearch === true;
 }
 
 /** Hosted search needs a granted assignment and a model that offers it. */
 export function providerSearchEnabled(
   config: CoordinatorConfig,
-  identity: Pick<IntakeRequest, 'teamId' | 'channelId' | 'userId'>,
+  identity: SearchIdentity & Pick<IntakeRequest, 'userId'>,
 ) {
   return (
     modelOffersWebSearch(config, identity) && channelToolGranted(config, identity, 'webSearch')

@@ -701,6 +701,8 @@ export interface ModelView {
   deployment: string | null;
   channelEffort: string | null;
   workspaceEffort: string | null;
+  channelCoding: string | null;
+  workspaceCoding: string | null;
   /** False when the assigned key is absent from MODEL_CATALOG. */
   available: boolean;
   /** The deployment's keys; empty hides the controls. */
@@ -729,20 +731,25 @@ function modelPanel(
         ? `workspace default: ${view.workspace}`
         : `deployment default: ${view.deployment ?? '—'}`
       : `deployment default: ${view.deployment ?? '—'}`;
-  const keys = stored !== null && !view.keys.includes(stored) ? [...view.keys, stored] : view.keys;
   const storedEffort = level === 'channel' ? view.channelEffort : view.workspaceEffort;
   const inheritedEffort =
     level === 'channel' && view.workspaceEffort !== null
       ? `workspace default: ${view.workspaceEffort}`
       : 'provider default';
-  const options = keys.map(
-    (key) =>
-      html`<option value="${key}" ${key === stored ? 'selected' : ''}>
-        ${view.labels?.[key] ? `${view.labels[key]} (${key})` : key}${
-          key === view.deployment ? ' (deployment default)' : ''
-        }${view.keys.includes(key) ? '' : ' (no longer offered)'}
-      </option>`,
-  );
+  const storedCoding = level === 'channel' ? view.channelCoding : view.workspaceCoding;
+  const inheritedCoding =
+    level === 'channel' && view.workspaceCoding !== null
+      ? `workspace default: ${view.workspaceCoding}`
+      : 'the model above';
+  const choices = (selected: string | null) =>
+    (selected !== null && !view.keys.includes(selected) ? [...view.keys, selected] : view.keys).map(
+      (key) =>
+        html`<option value="${key}" ${key === selected ? 'selected' : ''}>
+          ${view.labels?.[key] ? `${view.labels[key]} (${key})` : key}${
+            key === view.deployment ? ' (deployment default)' : ''
+          }${view.keys.includes(key) ? '' : ' (no longer offered)'}
+        </option>`,
+    );
   return html`<form class="card" method="post" action="${action}" id="model">
     <div class="card-h">
       <h2>${icon('model')}Model</h2>
@@ -771,7 +778,7 @@ function modelPanel(
           <option value="inherit" ${stored === null ? 'selected' : ''}>
             Inherit (${inherited})
           </option>
-          ${options}
+          ${choices(stored)}
         </select></label
       >
       <label class="field"
@@ -788,6 +795,19 @@ function modelPanel(
           )}
         </select></label
       >
+      <label class="field"
+        >Coding model
+        <select name="codingKey" aria-label="Coding model">
+          <option value="inherit" ${storedCoding === null ? 'selected' : ''}>
+            Inherit (${inheritedCoding})
+          </option>
+          ${choices(storedCoding)}
+        </select></label
+      >
+      <p class="muted small">
+        Carries out a confirmed coding plan. A different model than the one that planned takes over
+        in a new run of the thread.
+      </p>
       <div>
         ${
           view.available

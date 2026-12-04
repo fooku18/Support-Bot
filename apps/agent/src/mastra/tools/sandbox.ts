@@ -209,6 +209,7 @@ export interface SandboxToolsContext extends CodingContext {
   deadlineAt: number;
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
+  handoff?(plan: string): Promise<boolean>;
   sandbox: SandboxAccess;
   /** The run's status line. */
   status?(text: string): void;
@@ -1004,7 +1005,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .string()
           .min(1)
           .max(PLAN_MAX_CHARS)
-          .describe('The plan: repositories, how they connect, the changes, how to test them.'),
+          .describe(
+            'The plan: repositories, how they connect, the changes, how to test them. Make it self-contained: include every answer and decision from this thread it depends on, since another model may carry it out with only the plan.',
+          ),
       }),
       suspendSchema: z.object({
         question: z.string(),
@@ -1052,6 +1055,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via}`,
           );
           await context.authorize();
+          if (await context.handoff?.(plan))
+            return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
           return 'The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.';
         }
         await context.authorize();

@@ -404,6 +404,27 @@ checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
 
+**Coding model.** The admin's **Coding model** (channel, else workspace;
+`codingModelKey` in the compiled document) carries a confirmed plan out. When
+it resolves to another model than the one that planned, the confirming
+`propose_plan` records a `plan-handoff` action on the planning run and tells
+the planner to stop; its next step allows no tool call, and it answers in one
+line. After that segment the agent presents the answer and admits a coding run
+in the thread as the same requester, while the planning run still owns the
+thread and its answer has gone out, with event ID `plan-handoff:<planning
+run>` (a second admission is a duplicate) and the plan as its prompt, and
+presents its answer itself, like a CI fix run's. The coding run starts a fresh
+model conversation (its answer carries the notice) and sees the thread only
+before the original request, so `propose_plan` asks for a self-contained plan.
+Every later run of a thread with a handoff (the action or a coding run) is a
+coding run too (`accepted.phase`, pinned at admission): it uses the coding
+model and keeps its conversation. The channel's effort applies to both models.
+Without a coding model, or with the same model, the planning run carries the
+plan out itself as before. A handoff that is never admitted (a restart, or a
+reply that took the thread first) leaves the plan confirmed, and the
+requester's next message runs on the coding model. A cancelled planning run
+hands nothing off.
+
 **Lifecycle.** A run of a confirmed thread holds the workspace's lifecycle
 lock from its start (or, when confirmed during the run, from its first
 sandbox step) to its end, so no sweep suspends its sandbox meanwhile; at the

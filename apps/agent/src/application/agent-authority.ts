@@ -14,7 +14,7 @@ import {
   resolveChannelModel,
   type CoordinatorConfig,
 } from './configuration/config.js';
-import type { IdentityRow, NativeAgentOptions } from './agent-options.js';
+import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
 import { digest, fail } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
 import { composeInstructions } from './instruction-tiers.js';
@@ -69,9 +69,9 @@ export function createNativeAgentAuthority(
     }
     return cfg;
   }
-  async function definition(identity: IntakeRequest, cfg: CoordinatorConfig) {
+  async function definition(identity: NativeAgentInput, cfg: CoordinatorConfig) {
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
-    const model = resolveChannelModel(cfg, identity.teamId, identity.channelId);
+    const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
     if (!model) fail('model_unavailable');
     const instructions = composeInstructions(options.instructions, {
       workspace: current.channel.workspacePrompt,
