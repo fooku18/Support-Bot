@@ -112,7 +112,7 @@ describe('live notice versions of signed-in pages', () => {
     store.costLedgerStatus = async () => {
       if (!raced) {
         raced = true;
-        await store.recordCostRows({ requests: [costRequest()], runs: [] });
+        await store.recordCostRows({ requests: [costRequest()] });
         await settle();
       }
       return ledgerStatus();

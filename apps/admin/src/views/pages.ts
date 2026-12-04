@@ -1578,10 +1578,6 @@ export function costsPage(
         <div class="stat">
           <div class="stat-l">${icon('zap')}Input tokens</div>
           <div class="stat-v">${count(totals.inputTokens)}</div>
-          <div class="stat-s">
-            ${count(totals.cacheReadTokens)} cache read · ${count(totals.cacheCreationTokens)} cache
-            write
-          </div>
         </div>
         <div class="stat">
           <div class="stat-l">${icon('zap')}Output tokens</div>
@@ -1618,7 +1614,7 @@ export function costsPage(
             ? 'no rows received yet'
             : html`last row received ${time(ledger.lastReceivedAt)}`
         }
-        · ${ledger.requestRows} request rows, ${ledger.runRows} run
+        · ${ledger.requestRows} request
         rows${ledger.firstDay === null ? '' : ` since ${ledger.firstDay}`} · instance
         ${ledger.instances.length === 0 ? '—' : ledger.instances.join(', ')} · kept
         ${ledger.retentionDays} days.
@@ -1736,9 +1732,7 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
         <a class="stat" href="/costs">
           <div class="stat-l">${icon('zap')}Input tokens</div>
           <div class="stat-v">${count(totals.inputTokens)}</div>
-          <div class="stat-s">
-            ${count(totals.outputTokens)} out · ${count(totals.cacheReadTokens)} cache read
-          </div>
+          <div class="stat-s">${count(totals.outputTokens)} out</div>
         </a>
         <a class="stat" href="/workspaces">
           <div class="stat-l">${icon('channels')}Answering channels</div>

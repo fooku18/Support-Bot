@@ -15,11 +15,9 @@ const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
-const COST_BASIS = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MODES = ['answer', 'studio'] as const;
-const OUTCOMES = ['completed', 'failed', 'cancelled', 'parked', 'interrupted'] as const;
 /** Earliest plausible row time (2026-01-01) and the largest money/token values accepted. */
 const EARLIEST_MS = Date.UTC(2026, 0, 1);
 const MAX_USD = 1_000_000;
@@ -27,7 +25,6 @@ const MAX_TOKENS = 1e12;
 const DAY_MS = 86_400_000;
 
 export type CostMode = (typeof MODES)[number];
-export type RunOutcome = (typeof OUTCOMES)[number];
 
 export interface CostRequestRow {
   id: string;
@@ -49,26 +46,6 @@ export interface CostRequestRow {
   outcome: 'completed' | 'failed' | 'interrupted';
   inputTokens: number | null;
   outputTokens: number | null;
-}
-
-export interface CostRunRow {
-  runId: string;
-  attempt: number;
-  instance: string;
-  completedAt: number;
-  teamId: string | null;
-  channelId: string | null;
-  rootTs: string | null;
-  mode: CostMode;
-  model: string | null;
-  requesterUserId: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cacheReadTokens: number | null;
-  cacheCreationTokens: number | null;
-  estimateUsd: number | null;
-  costBasis: string | null;
-  outcome: RunOutcome;
 }
 
 export type CostStepRow = Pick<
@@ -164,29 +141,6 @@ function requestFields(now: number): Record<keyof CostRequestRow, Field> {
   };
 }
 
-function runFields(now: number): Record<keyof CostRunRow, Field> {
-  const tokens = integer(0, MAX_TOKENS, true);
-  return {
-    runId: pattern(RUN_ID, 'a run ID', false),
-    attempt: integer(0, 1_000_000, false),
-    instance: pattern(INSTANCE_ID, 'an instance label', false),
-    completedAt: timestamp(now),
-    teamId: pattern(TEAM_ID, 'a Slack workspace ID', true),
-    channelId: pattern(CHANNEL_ID, 'a Slack channel ID', true),
-    rootTs: pattern(SLACK_TS, 'a Slack timestamp', true),
-    mode: oneOf(MODES),
-    model: pattern(MODEL_ID, 'a model alias', true),
-    requesterUserId: pattern(USER_ID, 'a Slack user ID', true),
-    inputTokens: tokens,
-    outputTokens: tokens,
-    cacheReadTokens: tokens,
-    cacheCreationTokens: tokens,
-    estimateUsd: money,
-    costBasis: pattern(COST_BASIS, 'a cost basis label', true),
-    outcome: oneOf(OUTCOMES),
-  };
-}
-
 function parseRows<T>(value: unknown, name: string, fields: Record<string, Field>): T[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_COST_ROWS) {
@@ -214,13 +168,12 @@ function parseRows<T>(value: unknown, name: string, fields: Record<string, Field
 export function parseCostBatch(
   body: Record<string, unknown>,
   now = Date.now(),
-): { requests: CostRequestRow[]; runs: CostRunRow[]; steps?: CostStepRow[] } {
+): { requests: CostRequestRow[]; steps?: CostStepRow[] } {
   for (const key of Object.keys(body)) {
     if (key !== 'requests' && key !== 'runs' && key !== 'steps')
       throw new CostInputError(`${key} is not a field`);
   }
   const requests = parseRows<CostRequestRow>(body.requests, 'requests', requestFields(now));
-  const runs = parseRows<CostRunRow>(body.runs, 'runs', runFields(now));
   for (const [index, row] of requests.entries()) {
     if (row.runId === null) {
       throw new CostInputError(`requests[${index}].runId is required for ${row.mode} rows`);
@@ -252,7 +205,7 @@ export function parseCostBatch(
     connection,
     estimateUsd: money,
   });
-  return { requests, runs, ...(steps.length ? { steps } : {}) };
+  return { requests, ...(steps.length ? { steps } : {}) };
 }
 
 // -- ranges and groups -----------------------------------------------------------
@@ -322,18 +275,12 @@ export interface CostSums {
   completedRequests: number;
   failedRequests: number;
   interruptedRequests: number;
-  runs: number;
-  runsWithEstimate: number;
-  estimateUsd: number;
   inputTokens: number;
   outputTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
 }
 
 export interface CostLedgerStatus {
   requestRows: number;
-  runRows: number;
   lastReceivedAt: number | null;
   firstDay: string | null;
   instances: string[];
@@ -347,13 +294,8 @@ export interface CostAggregate {
   completedRequests: number;
   failedRequests: number;
   interruptedRequests: number;
-  billedUsd: null;
-  runs: number;
-  estimateUsd: number | null;
   inputTokens: number;
   outputTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
 }
 
 export interface CostRow extends CostAggregate {
@@ -396,11 +338,6 @@ const API_KEYS: Record<string, string> = {
   connection: 'connection',
 };
 
-/** Money rounded to micro-dollars: sums of floats must not show noise. */
-function usd(value: number): number {
-  return Math.round(value * 1e6) / 1e6;
-}
-
 export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
   return {
     steps: sums.steps,
@@ -410,13 +347,8 @@ export function aggregate(sums: Omit<CostSums, 'key'>): CostAggregate {
     completedRequests: sums.completedRequests,
     failedRequests: sums.failedRequests,
     interruptedRequests: sums.interruptedRequests,
-    billedUsd: null,
-    runs: sums.runs,
-    estimateUsd: sums.runsWithEstimate > 0 ? usd(sums.estimateUsd) : null,
     inputTokens: sums.inputTokens,
     outputTokens: sums.outputTokens,
-    cacheReadTokens: sums.cacheReadTokens,
-    cacheCreationTokens: sums.cacheCreationTokens,
   };
 }
 
@@ -428,13 +360,8 @@ export const EMPTY_COST_SUMS: Omit<CostSums, 'key'> = {
   completedRequests: 0,
   failedRequests: 0,
   interruptedRequests: 0,
-  runs: 0,
-  runsWithEstimate: 0,
-  estimateUsd: 0,
   inputTokens: 0,
   outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheCreationTokens: 0,
 };
 
 function totalOf(rows: CostSums[]): Omit<CostSums, 'key'> {
@@ -544,13 +471,8 @@ export function costsCsv(view: CostsView): string {
     'completed_requests',
     'failed_requests',
     'interrupted_requests',
-    'billed_usd',
-    'runs',
-    'estimate_usd',
     'input_tokens',
     'output_tokens',
-    'cache_read_tokens',
-    'cache_creation_tokens',
     'agent_model_estimate_usd',
     'priced_steps',
     'steps',
@@ -563,13 +485,8 @@ export function costsCsv(view: CostsView): string {
       row.completedRequests,
       row.failedRequests,
       row.interruptedRequests,
-      row.billedUsd,
-      row.runs,
-      row.estimateUsd,
       row.inputTokens,
       row.outputTokens,
-      row.cacheReadTokens,
-      row.cacheCreationTokens,
       row.stepUsd,
       row.pricedSteps,
       row.steps,

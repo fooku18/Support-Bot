@@ -123,7 +123,6 @@ describe('model input of the native answer agent', () => {
         model: model.selection,
       },
       sink: {
-        recordRun() {},
         recordRequest() {},
         recordStep(_, value) {
           estimates.push(value);
