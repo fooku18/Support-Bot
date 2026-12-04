@@ -79,6 +79,7 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
 
 const TIMEOUT_MS = 5000;
 const NEW_THREAD_TIMEOUT_MS = 2000;
+const NEW_THREAD_RETRY_TIMEOUT_MS = 15000;
 
 const QUESTION = {
   reply: {
@@ -106,10 +107,20 @@ const NEW_THREAD_QUESTION = {
   },
 };
 
-type NewThreadDecision =
+type NewThreadVerdict =
   | { reply: boolean; reason: 'decider'; probability?: number; failure?: undefined }
   | { reply: true; reason: 'empty'; probability?: undefined; failure?: undefined }
   | { reply: true; reason: 'decider_unavailable'; failure: string; probability?: undefined };
+
+type NewThreadDecision =
+  | NewThreadVerdict
+  | {
+      reply?: undefined;
+      reason: 'retrying';
+      failure: string;
+      probability?: undefined;
+      retry: Promise<NewThreadVerdict>;
+    };
 
 type NewThreadDecider = (text: string, fromApp: boolean) => Promise<NewThreadDecision>;
 
@@ -180,7 +191,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
   };
 }
 
-/** Fails open: a new thread starts unless the model answers `silent`. */
+/** Fails open: a new thread starts unless the model answers `silent`, also after a failed retry. */
 export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider | null {
   const ask = createDeciderClient(env);
   if (!ask) return null;
@@ -190,13 +201,23 @@ export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider
       NEW_THREAD_START,
     );
     if (!start) return { reply: true, reason: 'empty' };
-    const answer = await ask(
-      `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`,
-      NEW_THREAD_QUESTION,
-      NEW_THREAD_TIMEOUT_MS,
-    );
-    if (answer.failure !== undefined)
-      return { reply: true, reason: 'decider_unavailable', failure: answer.failure };
-    return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
+    const state = `${fromApp ? 'An app' : 'A person'} posted a new message in a Slack channel. It starts with: ${start}`;
+    const decide = async (timeoutMs: number): Promise<NewThreadVerdict> => {
+      const answer = await ask(state, NEW_THREAD_QUESTION, timeoutMs);
+      if (answer.failure !== undefined)
+        return { reply: true, reason: 'decider_unavailable', failure: answer.failure };
+      return {
+        reply: answer.choice === 'reply',
+        reason: 'decider',
+        probability: answer.probability,
+      };
+    };
+    const verdict = await decide(NEW_THREAD_TIMEOUT_MS);
+    if (verdict.reason !== 'decider_unavailable') return verdict;
+    return {
+      reason: 'retrying',
+      failure: verdict.failure,
+      retry: decide(NEW_THREAD_RETRY_TIMEOUT_MS),
+    };
   };
 }
