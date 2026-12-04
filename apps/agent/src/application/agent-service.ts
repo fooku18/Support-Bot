@@ -604,6 +604,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const result = await runNativeSegment(
         segment,
         options.status ? (name, args) => status.report(toolStatus(name, args)) : undefined,
+        (name, ms, failed) =>
+          options.log.info(
+            `native tool step run_id=${r.run_id} tool=${name} ms=${ms ?? 'unknown'}${failed ? ' failed' : ''}`,
+          ),
       ).finally(() => status.settled());
       if (thread.seen && !result.uncertain) await recordThreadSeen(r, conversation);
       await guard();
@@ -1401,8 +1405,44 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     inspect,
     answerable: fixAnswerable,
   });
+  const createdAt = new Date();
+  async function recoverInterrupted() {
+    const send = options.send;
+    if (!send || closing) return;
+    const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
+      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
+         FROM native_agents.tasks t
+         JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
+        WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d
+                          WHERE d.run_id=r.run_id AND d.outcome <> 'retained')
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND a.action IN ('cancel','notice:failure','notice:cancel'))
+          AND (SELECT max(a.created_at) FROM native_agents.actions a WHERE a.run_id=r.run_id
+                AND (a.action='start' OR a.action LIKE 'resume:%'))
+              BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz`,
+      [createdAt.toISOString()],
+    );
+    for (const row of rows) {
+      if (closing || active.has(row.run_id)) continue;
+      options.log.warn(`native interrupted run presented run_id=${row.run_id}`);
+      await delivery
+        .present(row.run_id, row.actor, row.owner, send)
+        .catch((error: unknown) =>
+          options.log.warn(
+            `native interrupted run presentation refused run_id=${row.run_id} reason=${reason(error)}`,
+          ),
+        );
+    }
+  }
   return {
     thread,
+    recoverInterrupted() {
+      return track(
+        recoverInterrupted().catch((error: unknown) =>
+          options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
+        ),
+      );
+    },
     async selectedModel(teamId: unknown, channelId: unknown) {
       if (
         typeof teamId !== 'string' ||
