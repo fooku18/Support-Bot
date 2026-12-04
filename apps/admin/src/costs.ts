@@ -173,6 +173,9 @@ export function parseCostBatch(
     if (key !== 'requests' && key !== 'runs' && key !== 'steps')
       throw new CostInputError(`${key} is not a field`);
   }
+  if (body.runs !== undefined && !(Array.isArray(body.runs) && body.runs.length === 0)) {
+    throw new CostInputError('runs is not a field');
+  }
   const requests = parseRows<CostRequestRow>(body.requests, 'requests', requestFields(now));
   for (const [index, row] of requests.entries()) {
     if (row.runId === null) {

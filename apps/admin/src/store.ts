@@ -1611,10 +1611,8 @@ export class AdminStore {
     );
     return {
       requestRows: Number(requests?.n ?? 0),
-      lastReceivedAt:
-        requests?.last === null || requests?.last === undefined ? null : Number(requests.last),
-      firstDay:
-        requests?.first === null || requests?.first === undefined ? null : String(requests.first),
+      lastReceivedAt: requests?.last == null ? null : Number(requests.last),
+      firstDay: requests?.first == null ? null : String(requests.first),
       instances: (
         await this.all('SELECT DISTINCT instance FROM provider_requests ORDER BY instance')
       ).map((row) => String(row.instance)),

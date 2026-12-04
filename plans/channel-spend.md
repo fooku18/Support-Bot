@@ -33,7 +33,8 @@ priced generation. Both receive the same estimate from the agent.
   recorded run rows and nothing wrote `billed_usd`, so the Costs API, CSV and
   pages only showed empty or zero runs, run estimates, cache tokens, billed USD
   and run rows. The `cost_runs` table and `billed_usd` column stay, with no
-  migration. Admin still accepts and ignores the empty `runs` list that agents
+  migration. Admin still accepts and ignores an empty `runs` list (anything else is
+  refused) that agents
   released before this change send, so Admin can deploy first.
 
 ## Verification
@@ -66,3 +67,5 @@ priced generation. Both receive the same estimate from the agent.
       access is deferred: Admin is the record for spend per channel, Studio a
       per-run view of the same estimate.
 - [ ] Deploy the run ledger removal and check the Costs page on staging.
+- [ ] In the next release, stop accepting the empty `runs` list in
+      `parseCostBatch`: every agent then posts without it.

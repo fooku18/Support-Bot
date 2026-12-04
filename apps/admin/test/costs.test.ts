@@ -206,6 +206,7 @@ describe('cost batch validation', () => {
       steps: [step],
     });
     expect(parseCostBatch({ requests: [], runs: [] }, NOW)).toEqual({ requests: [] });
+    expect(() => parseCostBatch({ requests: [], runs: [{}] }, NOW)).toThrow(CostInputError);
   });
 
   it('refuses anything outside the bounded shapes, naming the field only', () => {
