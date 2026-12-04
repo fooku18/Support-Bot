@@ -8,7 +8,7 @@ import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
-import { buildAnswerFooter } from '../domain/delivery/replies.js';
+import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
 import { answerPreview, splitLongAnswer } from '../domain/delivery/long-answer.js';
 
 type Inspection = {
@@ -369,6 +369,14 @@ export function createNativeAgentDelivery(
           if (!(await policyCurrent(r, admitted.cfg).catch(() => true)))
             options.log.info(`native delivery policy_changed_delivered run_id=${runId}`);
           try {
+            // Read after the claim won: a notice in place of the model's answer
+            // (recorded before it was retained) gets the stopped footer.
+            const stopped = !!(
+              await options.pool.query(
+                'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+                [runId, STOPPED_NO_ANSWER],
+              )
+            ).rowCount;
             // Above Slack's limit the message carries a preview, and the full
             // answer goes to the thread as a file in the same one-shot delivery.
             const long = splitLongAnswer(d.text);
@@ -384,6 +392,7 @@ export function createNativeAgentDelivery(
                 admitted.cfg.modelPolicy.models.find(({ key }) => key === used!.key)?.label ??
                   used!.key,
                 used!.effort,
+                { stopped },
               ),
               feedbackRunId: runId,
               requesterUserId: r.accepted.userId,
