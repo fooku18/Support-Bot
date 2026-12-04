@@ -28,18 +28,25 @@ export function startNativeAgentServer(options: {
   });
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     try {
+      if (req.method === 'GET' && req.url === '/livez') {
+        res.writeHead(200).end();
+        return;
+      }
       const token = Buffer.from(req.headers.authorization ?? '');
       if (token.length !== expected.length || !timingSafeEqual(token, expected)) {
         res.writeHead(401).end();
         return;
       }
-      if (
-        req.method === 'GET' &&
-        ['/healthz', '/readyz', '/native/status'].includes(req.url ?? '')
-      ) {
+      if (req.method === 'GET' && (req.url === '/healthz' || req.url === '/readyz')) {
+        await options.readiness?.();
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ ok: true, runtime: 'native-answer' }));
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/native/status') {
         // Intake is stopped before draining. Its upstream readiness must not
         // hide the local execution/delivery state needed to complete shutdown.
-        if (req.url !== '/native/status') await options.readiness?.();
         const status = await options.agents.operations();
         res
           .writeHead(200, { 'content-type': 'application/json' })
@@ -175,5 +182,6 @@ export async function startNativeApplication(options: {
     await agents.close();
     throw error;
   }
+  void agents.recoverInterrupted();
   return { agents, server };
 }

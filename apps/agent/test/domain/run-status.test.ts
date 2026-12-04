@@ -115,4 +115,37 @@ describe('run status lines', () => {
     );
     expect(calls).toEqual(['datadog_call:{"q":1}', 'web_fetch:{}']);
   });
+
+  it('reports each finished tool step with its duration and failure', async () => {
+    const steps: Array<[string, number | null, boolean]> = [];
+    await runNativeSegment(
+      {
+        runId: 'steps',
+        output: {
+          fullStream: (async function* () {
+            yield { type: 'tool-call', payload: { toolCallId: 'a', toolName: 'run', args: {} } };
+            yield { type: 'tool-result', payload: { toolCallId: 'a', toolName: 'run', result: 1 } };
+            yield { type: 'tool-call', payload: { toolCallId: 'b', toolName: 'edit', args: {} } };
+            yield {
+              type: 'tool-error',
+              payload: { toolCallId: 'b', toolName: 'edit', error: 'x' },
+            };
+            yield {
+              type: 'tool-result',
+              payload: { toolCallId: 'c', toolName: 'read', result: 1, isError: true },
+            };
+          })(),
+          getFullOutput: async () => ({ text: 'done', finishReason: 'stop', steps: [] }),
+        },
+        cleanup() {},
+      } as unknown as Parameters<typeof runNativeSegment>[0],
+      undefined,
+      (name, ms, failed) => steps.push([name, ms === null ? null : 0, failed]),
+    );
+    expect(steps).toEqual([
+      ['run', 0, false],
+      ['edit', 0, true],
+      ['read', null, true],
+    ]);
+  });
 });

@@ -591,6 +591,7 @@ const exploreCoding = {
 };
 const service = createNativeAgentService({
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
+  ...(phase === 'inspect-interrupted' ? { send: nativeAgentSender(slack) } : {}),
   ...(inputMode
     ? {
         inputs: createNativeInputClient({
@@ -2329,6 +2330,22 @@ try {
     );
     await new Promise(() => {});
   } else if (phase === 'inspect-interrupted') {
+    await check('restart-posts-one-notice-for-an-interrupted-run', async () => {
+      const { input, handle } = JSON.parse(
+        await fs.readFile(`${root}/interrupted-handle.json`, 'utf8'),
+      );
+      const posts = () =>
+        slackBytes.filter((b) => b.includes(input.rootTs) && b.includes('No confirmed answer'));
+      const before = gatewayCalls;
+      await service.recoverInterrupted();
+      assert.equal(posts().length, 1);
+      await service.recoverInterrupted();
+      assert.equal(posts().length, 1);
+      assert.equal(gatewayCalls, before);
+      const inspection = await service.inspect(handle.runId, 'UOWNER', handle.owner);
+      assert(inspection.actions.some((a: any) => a.action === 'notice:failure'));
+      return { runId: handle.runId };
+    });
     await check('process-killed-mid-inference-never-restarts', async () => {
       const { input, handle } = JSON.parse(
         await fs.readFile(`${root}/interrupted-handle.json`, 'utf8'),

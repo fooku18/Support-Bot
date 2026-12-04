@@ -140,6 +140,7 @@ export function trustedGitEnv(token: string | null): Record<string, string> {
     'protocol.https.allow': 'always',
     'protocol.http.allow': 'always',
     'protocol.file.allow': 'always',
+    'pack.threads': '1',
   };
   // External remotes tunnel through the egress proxy (CONNECT); the global
   // git config is disabled above, so the proxy is set here explicitly.
@@ -245,6 +246,15 @@ export function classifyGitFailure(redactedStderr: string): PublisherError {
   return new PublisherError(withReason('Git operation failed or timed out'), false, detail);
 }
 
+function yieldCpu(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    os.setPriority(pid, 10);
+  } catch {
+    return;
+  }
+}
+
 async function git(
   args: string[],
   cwd: string,
@@ -263,6 +273,7 @@ async function git(
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
     });
+    yieldCpu(child.pid);
     const output: Buffer[] = [];
     let bytes = 0;
     let stderr = '';
@@ -310,6 +321,7 @@ async function gitRecords(
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
     });
+    yieldCpu(child.pid);
     let pending: Buffer = Buffer.alloc(0);
     let stderr = '';
     let stopped: unknown = null;
@@ -469,6 +481,7 @@ async function streamBlob(
       env: trustedGitEnv(null),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    yieldCpu(child.pid);
     let blob = '';
     child.stdout.on('data', (chunk: Buffer) => {
       blob += chunk.toString('utf8');

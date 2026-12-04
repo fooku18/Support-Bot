@@ -113,3 +113,67 @@ it('answers a malformed body with 400 invalid_body', async () => {
   expect(await response.json()).toEqual({ error: 'invalid_body' });
   expect(errors).toEqual([]);
 });
+
+it('answers /livez without the token, readiness or operations', async () => {
+  let checked = 0;
+  const app = startNativeAgentServer({
+    agents: {
+      operations: async () => {
+        checked++;
+        return {};
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    readiness: async () => {
+      checked++;
+    },
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const response = await fetch(`http://127.0.0.1:${app.port}/livez`);
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe('');
+  expect(checked).toBe(0);
+});
+
+it('runs readiness but not operations on /healthz and /readyz', async () => {
+  let readiness = 0;
+  let operations = 0;
+  const app = startNativeAgentServer({
+    agents: {
+      operations: async () => {
+        operations++;
+        return { accepting: true };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    readiness: async () => {
+      readiness++;
+    },
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const get = (route: string, authorization = 'Bearer synthetic') =>
+    fetch(`http://127.0.0.1:${app.port}${route}`, { headers: { authorization } });
+  for (const route of ['/healthz', '/readyz']) {
+    const response = await get(route);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, runtime: 'native-answer' });
+  }
+  expect(readiness).toBe(2);
+  expect(operations).toBe(0);
+  expect((await get('/healthz', 'Bearer wrong')).status).toBe(401);
+  expect((await get('/native/status')).status).toBe(200);
+  expect(operations).toBe(1);
+  expect(readiness).toBe(2);
+});

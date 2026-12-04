@@ -98,10 +98,34 @@ async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
         ...changes,
       }),
     });
-  return { chat, status, thread };
+  const deliver = (runId: unknown) =>
+    realFetch(`http://127.0.0.1:${adapter!.port}/native-delivery`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        operationId: '00000000-0000-4000-8000-000000000204',
+        taskKey: buildTaskKey(identity),
+        channel: 'C1',
+        rootTs,
+        requesterUserId: 'U1',
+        text: 'No confirmed answer.',
+        runId,
+      }),
+    });
+  return { chat, status, thread, deliver };
 }
 
 describe('run status in the Slack adapter', () => {
+  it("deletes a run's status line when the agent delivers for that run", async () => {
+    const { chat, status, deliver } = await setup();
+    const runId = '00000000-0000-4000-8000-000000000205';
+    expect((await status('Working…', { runId })).status).toBe(200);
+    expect((await deliver(runId)).status).toBe(200);
+    expect(chat.delete).toHaveBeenCalledTimes(1);
+    expect(chat.delete.mock.calls[0]![0]).toMatchObject({ channel: 'C1', ts: '1792940000.300001' });
+    expect((await deliver('not-a-run')).status).toBe(503);
+  });
+
   it('posts one status message in the thread and edits it for later lines', async () => {
     const { chat, status } = await setup();
     expect((await status('Thinking…')).status).toBe(200);

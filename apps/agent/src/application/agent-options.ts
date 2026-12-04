@@ -99,6 +99,7 @@ export type NativeAgentSender = (value: {
   /** Context line under a final answer (check mark and model); absent on notices. */
   footer?: string;
   feedbackRunId?: string;
+  runId?: string;
   /** The full answer when `text` is only its preview (long answers). */
   answerFile?: NativeAnswerFile;
   choices?: { toolCallId: string; options: string[] };
