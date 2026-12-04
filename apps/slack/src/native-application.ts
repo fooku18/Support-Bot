@@ -880,6 +880,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     if (!current.requester || current.question !== action.block_id || answering.has(key))
       return true;
     answering.add(key);
+    void markQuestionAnswered(installation.slack, {
+      channel,
+      ts,
+      message: b.message ?? {},
+      answer,
+    }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
     if (
       !(await answerQuestion(
         { ...current, question: action.block_id },
@@ -889,16 +895,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         installation,
         'button',
       ))
-    ) {
+    )
       answering.delete(key);
-      return true;
-    }
-    await markQuestionAnswered(installation.slack, {
-      channel,
-      ts,
-      message: b.message ?? {},
-      answer,
-    }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
     return true;
   }
 

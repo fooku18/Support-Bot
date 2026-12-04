@@ -31,10 +31,19 @@ const SANDBOX_STATUS: Record<string, string> = {
   mastra_workspace_delete: 'Editing files…',
 };
 
+const WORKSPACE_STATUS: Record<string, string> = {
+  mastra_workspace_read_file: 'Reading the code…',
+  mastra_workspace_list_files: 'Reading the code…',
+  mastra_workspace_file_stat: 'Reading the code…',
+  mastra_workspace_grep: 'Searching the code…',
+};
+
 export function toolStatus(toolName: string, args: unknown): string | undefined {
   if (toolName === 'ask_user' || toolName === 'propose_plan') return undefined;
   const sandbox = SANDBOX_STATUS[toolName];
   if (sandbox !== undefined) return sandbox;
+  const workspace = WORKSPACE_STATUS[toolName];
+  if (workspace !== undefined) return workspace;
   if (toolName.includes('merge_request')) {
     const mr = iid(args, 'merge_request_iid');
     return mr ? `Reading merge request !${mr}…` : 'Looking at merge requests…';
