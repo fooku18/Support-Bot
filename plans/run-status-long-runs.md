@@ -142,17 +142,38 @@ bound runs with attachments.
     requests in total (summary `artifacts/native-live/suite-5f9e9d5b-…`).
   - Not selected: `service-tools`, `web-fetch` and `web-search`, which need
     tools this change doesn't touch.
-- After the runs the instance rests in gateway mode on `78f3e55421ad`. Its
-  previous tag, `main-cfb0e7da6c97` (#126), predates the Compose file's
-  `mcp-egress` service, whose container exits on it. The instance was
-  stopped when this testing began.
+- **After the rebase onto #151–#153** (2026-12-05), everything ran again on
+  the combined code, images `aef9518d4b47`:
+  - Conflicts: `answerBefore` gained a hand-off check (#151), now passed
+    through `answerSteps`; a hand-off ending without text answers that the
+    work starts (decision 7 in
+    [final-answer-without-text.md](final-answer-without-text.md)). #153's
+    delivery-time `statuses.clear(runId)` works with the coalescing adapter:
+    it drops the pending line, waits for the operation in flight and
+    deletes.
+  - T0, T1 (agent 1888 tests) and T2 (237) pass.
+  - T3 `application` (92 records, `artifacts/native/application/8f3f0105`)
+    and `sandbox` (34 records, `artifacts/native/sandbox/6d2ba130`, with a
+    hand-off step that returns no content) pass.
+  - T4: all nine stub scenarios pass, run one at a time with 65 s pauses in
+    stub mode, then gateway mode was restored.
+  - T5 passes: `--tools none` (`answer-continuity`) and `--tools gitlab`
+    (`gitlab-discovery`, `coding-explore`, `coding-sandbox`,
+    `coding-publish`, `coding-babysit` and #151's `coding-handoff`; 58 model
+    requests). Summaries `suite-89c0b4af-…` and `suite-5af53783-…` in the
+    instance directory.
+- The instance rests in gateway mode on `aef9518d4b47`. Its old tag,
+  `main-cfb0e7da6c97` (#126), predates the Compose file's `mcp-egress`
+  service, whose container exits on it. The instance was stopped when this
+  testing began.
 - A staging observation of a long coding run after deployment counts as an
   observation only.
 
 ## Rollout
 
-Committed as `bd39514`, PR [#150](https://github.com/fooku18/Support-Bot/pull/150).
-Not merged or deployed. The test and rollout plan is aligned with a
+PR [#150](https://github.com/fooku18/Support-Bot/pull/150), rebased onto
+`901185b` (#153). The operator approved the merge on 2026-12-05; the
+deployment MR may be approved by this thread or the rollout thread. The test and rollout plan is aligned with a
 Support Agent Backend thread. Its gates, in order:
 
 - T3 `telemetry` from a short checkout path;
