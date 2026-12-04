@@ -228,12 +228,33 @@ describe('new thread decider', () => {
     ['http_503', () => Promise.resolve(new Response('busy', { status: 503 }))],
     ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
     ['malformed', () => Promise.resolve(Response.json({ answers: {} }))],
-  ])('starts the thread when the model is unavailable: %s', async (failure, result) => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(result);
-    await expect(createNewThreadDecider(env)!('checkout is down', false)).resolves.toEqual({
+  ])(
+    'retries with a longer deadline when the model is unavailable: %s',
+    async (failure, result) => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      const fetch = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementationOnce(result)
+        .mockImplementationOnce(async () => answer('silent', 0.06));
+      const decision = await createNewThreadDecider(env)!('System closed alert #353759', true);
+      expect(decision).toMatchObject({ reason: 'retrying', failure });
+      await expect(decision.reason === 'retrying' && decision.retry).resolves.toEqual({
+        reply: false,
+        reason: 'decider',
+        probability: 0.06,
+      });
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([2000, 15000]);
+      expect(fetch.mock.calls[1]![1]?.body).toBe(fetch.mock.calls[0]![1]?.body);
+    },
+  );
+
+  it('starts the thread when the retry fails too', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
+    const decision = await createNewThreadDecider(env)!('checkout is down', false);
+    await expect(decision.reason === 'retrying' && decision.retry).resolves.toEqual({
       reply: true,
       reason: 'decider_unavailable',
-      failure,
+      failure: 'timeout',
     });
   });
 });

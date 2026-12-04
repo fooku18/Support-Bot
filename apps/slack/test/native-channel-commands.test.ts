@@ -439,7 +439,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.length).toBe(before);
   });
 
-  it('starts a new thread unless the decider says it needs no answer', async () => {
+  it('starts a new thread unless the decider, or its retry after a failure, says it needs no answer', async () => {
     const { send, calls, responses, ack } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/systemone',
       THREAD_REPLY_DECIDER_MODEL: 'clef-flash',
@@ -461,13 +461,24 @@ describe('native startup command routing at the Socket Mode call site', () => {
       Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } });
     await send('checkout is down', { type: 'message' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    let busy = 1;
+    decider = () =>
+      busy-- > 0
+        ? new Response('busy', { status: 503 })
+        : Response.json({
+            answers: { reply: { type: 'choice', choice: 'silent', probabilities: {} } },
+          });
+    await send('System closed alert #1', { type: 'message' });
+    expect(ack).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(4));
     decider = () => new Response('busy', { status: 503 });
     await send('checkout is down', { type: 'message' });
-    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
-    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
+    expect(ack).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2));
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(6);
     await send('<@UBOT> thanks, all fixed', { type: 'app_mention' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
-    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(3);
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(6);
   });
 
   it('keeps unmentioned follow-ups to the requester without a reply decider', async () => {

@@ -137,6 +137,37 @@ that is a separate item.
       an alert's title line
 - [ ] Live check after deployment: an alert named after the healthy state
       starts a run
+- [x] Retry after a failed first call (2026-12-04): the adapter
+      acknowledges the event and asks again with a 15 s deadline; only a
+      second failure starts the run. See below.
+- [ ] Live check after deployment: no lifecycle post is answered after a
+      first-call timeout (`retrying after acknowledgement`, then
+      `skipped after retry`)
+
+### Retry after a failed first call (2026-12-04)
+
+On 2026-12-04 11:32 UTC a "System closed alert" and a "System added note"
+root in #team-search-engine-alerts both hit the 2 s deadline. Slack's
+redelivery 3 s later timed out again, and both got an answer. Called from
+the adapter pod afterwards, the decider answered `silent` for both
+(`p=0.34`, `0.06`) in about 0.1–0.5 s. The service is sometimes slower
+than 2 s, and the follow-up path timed out at 5 s twice the same morning.
+In two days of adapter logs, 3 of about 28 messages sent to a decider
+timed out.
+
+- **Retry once, after the acknowledgement.** A first-call failure
+  (timeout, network, HTTP status or malformed answer) returns `retrying`
+  with a second call that has a 15 s deadline. The handler acknowledges the
+  event right away, so Slack does not redeliver it, and the run starts
+  when the retry answers `reply` or fails too. A redelivery that still
+  arrives asks again; the service's event id keeps it to one run.
+- **Not chosen:** failing closed for app posts (a decider outage would
+  silence real alerts; 3 of 28 calls failed) and a longer first deadline
+  only (Slack redelivers after 3 s, and the observed slow periods lasted
+  more than 5 s).
+- **Accepted loss:** after the acknowledgement Slack no longer redelivers,
+  so an adapter restart during the retry or a failed run start loses that
+  message's run (logged `new thread not started after retry`).
 
 ## Verification
 
@@ -162,6 +193,17 @@ accepted reason=decider p=0.963`). The test sender is a person; the
   `#900002: [P3] [Triggered] Homepage works - DE (https://opsg.in/…)` root
   with "The test failed …" below it, and the adapter logged `new thread
 accepted reason=decider p=0.766` and answered.
+- Retry after a failed first call (`67b926e3`, 2026-12-04): T0 to T2 pass
+  (`scripts/test.ps1` on the operator's machine; Slack 297 tests), T3
+  `application` passes in PR CI. Live on the test instance (gateway mode,
+  decider clef-flash): an unmentioned `Felix Graf acknowledged alert
+#900005 …` root was skipped (`new thread skipped reason=decider
+p=0.021`). For an unmentioned "Hi team, what is 17 times 3?" the first
+  call happened to time out (`retrying after acknowledgement
+reason=retrying failure=timeout`), the retry answered 3.5 s later
+  (`new thread accepted after retry reason=decider p=0.963`), and lumi
+  answered "51". T5: gateway suite `--tools none` passes (suite
+  `1da178fb`).
 
 ## Rollout
 

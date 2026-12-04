@@ -530,9 +530,34 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                     Boolean(root.bot_id),
                   );
                   const detail = verdictDetail(verdict, event);
-                  if (verdict.reason === 'decider_unavailable')
-                    log.warn(`new thread decider unavailable; new thread accepted ${detail}`);
-                  else log.info(`new thread ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
+                  if (verdict.reason === 'retrying') {
+                    log.warn(
+                      `new thread decider unavailable; retrying after acknowledgement ${detail}`,
+                    );
+                    void track(
+                      verdict.retry
+                        .then(async (retried) => {
+                          const detail = verdictDetail(retried, event);
+                          if (retried.reason === 'decider_unavailable')
+                            log.warn(
+                              `new thread decider unavailable after retry; new thread accepted ${detail}`,
+                            );
+                          else
+                            log.info(
+                              `new thread ${retried.reply ? 'accepted' : 'skipped'} after retry ${detail}`,
+                            );
+                          if (retried.reply)
+                            await intake(root, eventId, installation, undefined, false, true);
+                        })
+                        .catch((error: unknown) =>
+                          log.error(
+                            `new thread not started after retry channel=${event.channel} message_ts=${event.ts} event_id=${eventId}: ${safeErrorSummary(error)}`,
+                          ),
+                        ),
+                    );
+                    return;
+                  }
+                  log.info(`new thread ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
                   if (!verdict.reply) return;
                 }
                 return void (await intake(root, eventId, installation, undefined, false, true));
