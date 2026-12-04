@@ -68,6 +68,14 @@ Findings from a read-only staging investigation:
 6. **Deferred, recorded as open items:** a spare step or summary retry, a
    "N steps left" heads-up, and the step budget across resumes versus the
    per-segment deadline.
+7. **A plan hand-off isn't a stop** (added when rebasing onto #151). After
+   a confirmed plan is handed to the coding model, the planning run's next
+   step is forced to say in one sentence that the work starts. If that step
+   has no text, the run answers with a fixed `HANDED_OFF_REPLY` ("The plan
+   is confirmed. The work starts in a new run.") under "✅ Done", not with
+   the no-answer notice, because the work does go on in the new run.
+   `answerSteps` passes the hand-off check to `answerBefore` and doesn't
+   count that step as forced by the deadline.
 
 Review: round 1 with GPT-6.2 Astra (high reasoning) asked for the durable
 step number, a real deadline flag, the log filter, narrower notice copy,
@@ -150,9 +158,11 @@ forced: step_limit` across the resume.
 
 ## Rollout
 
-Committed with the status-line fix as `bd39514`, PR
+Committed with the status-line fix, PR
 [#150](https://github.com/fooku18/Support-Bot/pull/150); see
-[run-status-long-runs.md](run-status-long-runs.md) for the rollout gates.
+[run-status-long-runs.md](run-status-long-runs.md) for the rollout gates
+and the rebase onto #151–#153. The hand-off case (decision 7) is covered by
+`empty-final-step.test.ts` ("counts a step forced by a plan hand-off…").
 
 - **Rollback compatibility (code read of `3ea9a56`).** The old agent reads
   only `cancel`, `notice:failure`, `model:%`, `model-conversation:%` and the
