@@ -430,6 +430,27 @@ export async function publishCheckout(
   }
 }
 
+async function timedPhase<T>(
+  log: PublishProjectOptions['log'],
+  phase: string,
+  project: string,
+  work: () => Promise<T>,
+  detail: (result: T) => string = () => '',
+): Promise<T> {
+  const started = Date.now();
+  log.info(`publication phase=${phase} started project=${project}`);
+  try {
+    const result = await work();
+    log.info(
+      `publication phase=${phase} done project=${project} ms=${Date.now() - started}${detail(result)}`,
+    );
+    return result;
+  } catch (err) {
+    log.warn(`publication phase=${phase} failed project=${project} ms=${Date.now() - started}`);
+    throw err;
+  }
+}
+
 async function publishVerifiedTree(
   options: PublishProjectOptions,
   record: CheckoutRecord,
@@ -440,7 +461,14 @@ async function publishVerifiedTree(
   // Under the mirror's lock: the digest verified is the digest copied.
   const captured = await options.mirrorLock(async () => {
     const current = options.checkouts.resolve(record.projectId);
-    const { manifest, digest } = await buildCandidateManifestAsync(dir, SANDBOX_TREE_POLICY);
+    const { manifest, digest } = await timedPhase(
+      options.log,
+      'manifest',
+      current.project,
+      () => buildCandidateManifestAsync(dir, SANDBOX_TREE_POLICY),
+      (built) =>
+        ` files=${built.manifest.files.length} bytes=${built.manifest.files.reduce((total, file) => total + file.size, 0)}`,
+    );
     const readiness = verificationReadiness(current, digest);
     if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
     await dropCandidates(options.paths.root, scope, digest);
@@ -448,13 +476,8 @@ async function publishVerifiedTree(
       return {
         digest,
         record: current,
-        ...(await captureCandidate(
-          options.paths.root,
-          dir,
-          manifest,
-          SANDBOX_TREE_POLICY,
-          digest,
-          scope,
+        ...(await timedPhase(options.log, 'capture', current.project, () =>
+          captureCandidate(options.paths.root, dir, manifest, SANDBOX_TREE_POLICY, digest, scope),
         )),
       };
     } catch (err) {
@@ -543,39 +566,41 @@ async function publishVerifiedTree(
         expectedRemoteHead === null
           ? await lsRemoteHead(identity.transportUrl, verified.taskBranch, options.gitlabToken)
           : null;
-      const built = await buildStagingCommit({
-        identity,
-        token: options.gitlabToken,
-        stagingDir,
-        snapshot: {
-          manifest: retained,
-          // Regular files only (links come from the manifest), never through a link.
-          read: (relative) => {
-            let fd: number;
-            try {
-              fd = fs.openSync(
-                resolveWithin(directory, relative),
-                fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
-              );
-            } catch {
-              throw new PublisherError(
-                'candidate file could not be read; publication stopped',
-                true,
-              );
-            }
-            return fs.createReadStream('', { fd });
+      const built = await timedPhase(options.log, 'commit', verified.project, () =>
+        buildStagingCommit({
+          identity,
+          token: options.gitlabToken,
+          stagingDir,
+          snapshot: {
+            manifest: retained,
+            // Regular files only (links come from the manifest), never through a link.
+            read: (relative) => {
+              let fd: number;
+              try {
+                fd = fs.openSync(
+                  resolveWithin(directory, relative),
+                  fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+                );
+              } catch {
+                throw new PublisherError(
+                  'candidate file could not be read; publication stopped',
+                  true,
+                );
+              }
+              return fs.createReadStream('', { fd });
+            },
           },
-        },
-        message: `${title}\n\n${marker} run-${options.run.runSeq} tree:${testedTreeHash}`,
-        taskBranch: verified.taskBranch,
-        author,
-        parentCommit: expectedRemoteHead,
-        baseCommit: verified.baseCommit,
-        // The clone's own `.git` (the mirror never touches it) holds the base at its HEAD.
-        baseRepository: dir,
-        remoteHead,
-        signal: options.signal,
-      });
+          message: `${title}\n\n${marker} run-${options.run.runSeq} tree:${testedTreeHash}`,
+          taskBranch: verified.taskBranch,
+          author,
+          parentCommit: expectedRemoteHead,
+          baseCommit: verified.baseCommit,
+          // The clone's own `.git` (the mirror never touches it) holds the base at its HEAD.
+          baseRepository: dir,
+          remoteHead,
+          signal: options.signal,
+        }),
+      );
       commit = built.commit;
       tree = built.tree;
       if (built.reused)
@@ -590,14 +615,16 @@ async function publishVerifiedTree(
     const pushed =
       expectedRemoteHead === commit
         ? { remoteHead: commit }
-        : await pushTaskBranch({
-            identity,
-            token: options.gitlabToken,
-            stagingDir,
-            taskBranch: verified.taskBranch,
-            expectedRemoteHead,
-            signal: options.signal,
-          });
+        : await timedPhase(options.log, 'push', verified.project, () =>
+            pushTaskBranch({
+              identity,
+              token: options.gitlabToken,
+              stagingDir,
+              taskBranch: verified.taskBranch,
+              expectedRemoteHead,
+              signal: options.signal,
+            }),
+          );
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
     for (const upload of media) {

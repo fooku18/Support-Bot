@@ -413,7 +413,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           // Slack refuses a longer markdown block; long answers come as preview and file.
           (body.answerFile === undefined && body.text.length > SLACK_MARKDOWN_CHARS) ||
           (body.footer !== undefined && typeof body.footer !== 'string') ||
-          (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId)))
+          (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId))) ||
+          (body.runId !== undefined && !RUN_ID.test(String(body.runId)))
         )
           throw new Error('delivery identity refused');
         const installation = await authority({ ...identity, userId: body.requesterUserId });
@@ -448,6 +449,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           })),
           ...(answerFile ? { answerFile } : {}),
         };
+        if (body.runId !== undefined) void statuses.clear(body.runId);
       } else {
         res.writeHead(404).end();
         return;

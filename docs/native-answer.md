@@ -275,10 +275,12 @@ includes a singleton-lease connection and two additional connections for storage
 and authority queries. Excess requests are refused without an admission receipt
 and can be explicitly retried after capacity becomes available; there is no queue.
 
-`GET /healthz`, `/readyz` and `/native/status` identify `runtime=native-answer`.
-Readiness checks actual restricted storage, validated current admin config,
-channel memory and authenticated adapter authority. Native
-status includes admitted work, active runs, framework suspension waits, unconfirmed
+`GET /livez` answers `200` without authentication and without any check: it only
+shows that the process serves HTTP, so Kubernetes liveness never restarts a busy
+agent over a slow dependency. `GET /healthz`, `/readyz` and `/native/status`
+identify `runtime=native-answer`. Health and readiness check actual restricted
+storage, validated current admin config, channel memory and authenticated adapter
+authority, and nothing else. Native status includes admitted work, active runs, framework suspension waits, unconfirmed
 execution, retained/uncertain answers and unacknowledged notices. These receipts
 are not execution snapshots. The deploy-drain survey detects this runtime and
 uses native status; it cannot infer idle from old task tables. Suspended questions

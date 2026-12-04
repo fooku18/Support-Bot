@@ -167,6 +167,16 @@ describe('multi-repository checkouts', () => {
     expect(Object.values(trustedGitEnv(null))).not.toContain('http.extraHeader');
   });
 
+  it('runs git packing on one thread', () => {
+    const env = trustedGitEnv(null);
+    const keys = Object.entries(env).filter(([key]) => key.startsWith('GIT_CONFIG_KEY_'));
+    const index = keys
+      .find(([, value]) => value === 'pack.threads')?.[0]
+      .slice('GIT_CONFIG_KEY_'.length);
+    expect(index).toBeDefined();
+    expect(env[`GIT_CONFIG_VALUE_${index}`]).toBe('1');
+  });
+
   it('refuses a transport that does not match the pinned project', async () => {
     const identity = identityFromProject(
       'gitlab.example.com',

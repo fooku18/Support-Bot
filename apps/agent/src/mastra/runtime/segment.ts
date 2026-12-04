@@ -7,14 +7,27 @@ import { codingReceipts } from '../tools/coding.js';
 export async function runNativeSegment(
   segment: DurableAgentStreamResult,
   onToolCall?: (toolName: string, args: unknown) => void,
+  onToolStep?: (toolName: string, ms: number | null, failed: boolean) => void,
 ) {
   const progress: unknown[] = [];
+  const calls = new Map<string, number>();
   let suspended: unknown;
   let failed = false;
   let rejected = false;
   try {
     for await (const chunk of segment.output.fullStream) {
-      if (chunk.type === 'tool-call') onToolCall?.(chunk.payload.toolName, chunk.payload.args);
+      if (chunk.type === 'tool-call') {
+        calls.set(chunk.payload.toolCallId, Date.now());
+        onToolCall?.(chunk.payload.toolName, chunk.payload.args);
+      }
+      if (chunk.type === 'tool-result' || chunk.type === 'tool-error') {
+        const called = calls.get(chunk.payload.toolCallId);
+        onToolStep?.(
+          chunk.payload.toolName,
+          called === undefined ? null : Date.now() - called,
+          chunk.type === 'tool-error' || chunk.payload.isError === true,
+        );
+      }
       if (chunk.type === 'tool-call-suspended') suspended = chunk.payload;
       if (chunk.type === 'error' || chunk.type === 'abort') failed = true;
       if (chunk.type === 'tripwire') rejected = true;

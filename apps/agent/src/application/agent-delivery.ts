@@ -260,6 +260,7 @@ export function createNativeAgentDelivery(
             try {
               const sent = await send({
                 operationId: noticeOperationId(runId, action),
+                ...(question ? {} : { runId }),
                 taskKey: r.task_key,
                 channel: r.accepted.channelId,
                 rootTs: r.accepted.rootTs,
@@ -374,6 +375,7 @@ export function createNativeAgentDelivery(
             if (long && long.file.sha256 !== d.sha256) fail('answer_file_identity_mismatch');
             const sent = await send({
               operationId: d.operation_id,
+              runId,
               taskKey: r.task_key,
               channel: r.accepted.channelId,
               rootTs: r.accepted.rootTs,
