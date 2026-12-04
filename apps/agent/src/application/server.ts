@@ -183,5 +183,6 @@ export async function startNativeApplication(options: {
     throw error;
   }
   void agents.recoverInterrupted();
+  setTimeout(() => void agents.recoverInterrupted(), 300_000).unref();
   return { agents, server };
 }

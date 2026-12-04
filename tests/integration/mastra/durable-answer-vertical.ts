@@ -2335,16 +2335,19 @@ try {
         await fs.readFile(`${root}/interrupted-handle.json`, 'utf8'),
       );
       const posts = () =>
-        slackBytes.filter((b) => b.includes(input.rootTs) && b.includes('No confirmed answer'));
+        slackBytes.filter(
+          (b) => b.includes(`thread_ts=${input.rootTs}&`) && b.includes('No%20confirmed%20answer'),
+        );
       const before = gatewayCalls;
       await service.recoverInterrupted();
       assert.equal(posts().length, 1);
+      const total = slackBytes.length;
       await service.recoverInterrupted();
-      assert.equal(posts().length, 1);
+      assert.equal(slackBytes.length, total);
       assert.equal(gatewayCalls, before);
       const inspection = await service.inspect(handle.runId, 'UOWNER', handle.owner);
       assert(inspection.actions.some((a: any) => a.action === 'notice:failure'));
-      return { runId: handle.runId };
+      return { runId: handle.runId, recovered: total };
     });
     await check('process-killed-mid-inference-never-restarts', async () => {
       const { input, handle } = JSON.parse(

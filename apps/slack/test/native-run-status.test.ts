@@ -121,7 +121,7 @@ describe('run status in the Slack adapter', () => {
     const runId = '00000000-0000-4000-8000-000000000205';
     expect((await status('Working…', { runId })).status).toBe(200);
     expect((await deliver(runId)).status).toBe(200);
-    expect(chat.delete).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(chat.delete).toHaveBeenCalledTimes(1));
     expect(chat.delete.mock.calls[0]![0]).toMatchObject({ channel: 'C1', ts: '1792940000.300001' });
     expect((await deliver('not-a-run')).status).toBe(503);
   });

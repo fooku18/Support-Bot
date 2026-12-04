@@ -1408,17 +1408,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const createdAt = new Date();
   async function recoverInterrupted() {
     const send = options.send;
-    if (!send) return;
+    if (!send || closing) return;
     const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
       `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
          FROM native_agents.tasks t
          JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
-        WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d WHERE d.run_id=r.run_id)
+        WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d
+                          WHERE d.run_id=r.run_id AND d.outcome <> 'retained')
           AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                          AND (a.action='cancel' OR a.action LIKE 'notice:%'))
-          AND EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                      AND a.action='start' AND a.created_at > $1::timestamptz - interval '6 hours'
-                      AND a.created_at < $1::timestamptz)`,
+                          AND a.action IN ('cancel','notice:failure','notice:cancel'))
+          AND (SELECT max(a.created_at) FROM native_agents.actions a WHERE a.run_id=r.run_id
+                AND (a.action='start' OR a.action LIKE 'resume:%'))
+              BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz`,
       [createdAt.toISOString()],
     );
     for (const row of rows) {

@@ -449,7 +449,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           })),
           ...(answerFile ? { answerFile } : {}),
         };
-        if (body.runId !== undefined) await statuses.clear(body.runId);
+        if (body.runId !== undefined) void statuses.clear(body.runId);
       } else {
         res.writeHead(404).end();
         return;
