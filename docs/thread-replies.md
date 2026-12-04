@@ -89,10 +89,15 @@ an app posted it and the first 120 characters of the message, with
 whitespace collapsed and unlabelled links removed (the opening names the
 kind of message; a longer excerpt let a note that repeats an alert's
 description pass as a new alert, and an alert's link in its title line
-used most of the 120 characters). A message without text, a model failure or a timeout (2 seconds,
-so that Slack does not redeliver the event first) starts the run anyway,
-so the decider only ever removes answers. The adapter logs
-`new thread accepted|skipped reason=… p=…`.
+used most of the 120 characters). The first call has 2 seconds, so that
+Slack does not redeliver the event first. When it fails or times out, the
+adapter acknowledges the event and asks again with 15 seconds; a message
+without text or a second failure starts the run anyway, so the decider only
+ever removes answers. The adapter logs
+`new thread accepted|skipped [after retry] reason=… p=…`, a failed first
+call as `new thread decider unavailable; retrying after acknowledgement`
+and a failed retry as `new thread decider unavailable after retry`. A
+restart of the adapter during the retry loses that message's run.
 
 The URL must use `https`. For a follow-up the adapter sends the message text (up to 2,000
 characters) and the three thread messages before it (up to 500 characters
