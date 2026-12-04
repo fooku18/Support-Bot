@@ -1,5 +1,6 @@
 import type { StageLogger } from '../../infrastructure/logger.js';
 import {
+  MERGE_REQUEST_STATE_CHANGES,
   validateGitlabOperation,
   type MergeRequestStateEvent,
 } from '../../integrations/gitlab/gitlab-operations.js';
@@ -23,12 +24,23 @@ export class TaskMrStateRefusal extends Error {
   }
 }
 
-const TARGET: Record<MergeRequestStateEvent, string> = { close: 'closed', reopen: 'opened' };
-const DONE: Record<MergeRequestStateEvent, string> = { close: 'Closed', reopen: 'Reopened' };
-const AFTER: Record<MergeRequestStateEvent, string> = {
-  close:
-    'publish refuses it until it is reopened; its pipeline watch ends with its next check, and the sandbox closes once no task merge request of this thread is open',
-  reopen: 'publish updates it again; no pipeline watch runs until the next publish',
+const WORDS: Record<
+  MergeRequestStateEvent,
+  { did: string; done: string; already: string; after: string }
+> = {
+  close: {
+    did: 'Closed',
+    done: 'closed',
+    already: 'closed',
+    after:
+      'publish refuses it until it is reopened; its pipeline watch ends with its next check, and the sandbox closes once no task merge request of this thread is open',
+  },
+  reopen: {
+    did: 'Reopened',
+    done: 'reopened',
+    already: 'open',
+    after: 'publish updates it again; no pipeline watch runs until the next publish',
+  },
 };
 
 const message = (error: unknown) =>
@@ -40,12 +52,12 @@ const failure = (result: GitlabNormalizedResult) =>
 type Target = { slug: string; intent: PublicationIntent | null };
 
 function matches(target: Target, project: string): boolean {
-  const wanted = project.trim().toLowerCase();
+  const wanted = project.trim();
   return (
-    target.slug.toLowerCase() === wanted ||
+    target.slug === wanted ||
     (target.intent !== null &&
       (String(target.intent.projectId) === wanted ||
-        target.intent.canonicalPath.toLowerCase() === wanted))
+        target.intent.canonicalPath.toLowerCase() === wanted.toLowerCase()))
   );
 }
 
@@ -111,15 +123,17 @@ async function changeOne(
     log('unread');
     return `The ${what} could not be read: ${before.error}; nothing was changed.`;
   }
-  if (before.state === TARGET[event]) {
+  const { from, to } = MERGE_REQUEST_STATE_CHANGES[event];
+  const words = WORDS[event];
+  if (before.state === to) {
     log('unchanged');
-    return `The ${what}${url} is already ${event === 'close' ? 'closed' : 'open'}.`;
+    return `The ${what}${url} is already ${words.already}.`;
   }
   if (before.state === 'merged') {
     log('merged');
     return `The ${what}${url} is merged; it stays as it is.`;
   }
-  if (before.state !== (event === 'close' ? 'opened' : 'closed')) {
+  if (before.state !== from) {
     log(`state-${before.state.slice(0, 20)}`);
     return `The ${what}${url} is ${before.state.slice(0, 20)}; nothing was changed.`;
   }
@@ -137,19 +151,19 @@ async function changeOne(
   } catch (error) {
     if (error instanceof GitlabNotSentError) {
       log('refused');
-      return `Not ${DONE[event].toLowerCase()}: the ${what}${url} was left as it is (${message(error)}).`;
+      return `Not ${words.done}: the ${what}${url} was left as it is (${message(error)}).`;
     }
   }
   if (answer !== null && !answer.ok && answer.uncertain !== true) {
     log('failed');
-    return `Not ${DONE[event].toLowerCase()}: GitLab refused it for the ${what}${url}: ${failure(answer)}.`;
+    return `Not ${words.done}: GitLab refused it for the ${what}${url}: ${failure(answer)}.`;
   }
   const state =
     answer?.ok === true ? (answer.data as { state?: unknown } | undefined)?.state : undefined;
-  const after = state === TARGET[event] ? { state } : await readState(options, intent, iid);
-  if ('state' in after && after.state === TARGET[event]) {
-    log(TARGET[event]);
-    return `${DONE[event]} the ${what}${url}: ${AFTER[event]}.`;
+  const after = state === to ? { state } : await readState(options, intent, iid);
+  if ('state' in after && after.state === to) {
+    log(to);
+    return `${words.did} the ${what}${url}: ${words.after}.`;
   }
   log('unconfirmed');
   return `The outcome for the ${what}${url} is unconfirmed: do not try again; a person has to check it on GitLab.`;

@@ -21,6 +21,7 @@
 
 import {
   isGitlabWriteOperation,
+  MERGE_REQUEST_STATE_CHANGES,
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
@@ -437,7 +438,9 @@ async function readWholeMergeRequest(
   host: string,
   token: string,
   options: ReadOptions,
-): Promise<{ mr: Record<string, unknown>; description: string } | { refused: string }> {
+): Promise<
+  { mr: Record<string, unknown>; description: string; title: string } | { refused: string }
+> {
   const read = await sendGitlabRequest(
     buildGitlabRequest({ kind: 'get_merge_request', project, merge_request_iid: iid }),
     host,
@@ -460,7 +463,7 @@ async function readWholeMergeRequest(
   // A fork's merge request into the project shows another repository's changes.
   if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
     return { refused: 'the merge request comes from another project' };
-  return { mr, description };
+  return { mr, description, title: mr.title };
 }
 
 function notTheTaskMergeRequest(
@@ -527,7 +530,7 @@ export async function readMergeRequestForUpdate(
     validated.expected_target_branch,
   );
   if (notTask !== null) return { refused: notTask };
-  return { description, title: mr.title as string, lockVersion: lockVersion as number | null };
+  return { description, title: read.title, lockVersion: lockVersion as number | null };
 }
 
 export async function readMergeRequestForStateChange(
@@ -552,8 +555,8 @@ export async function readMergeRequestForStateChange(
     validated.expected_target_branch,
   );
   if (notTask !== null) return { refused: notTask };
-  const needed = validated.state_event === 'close' ? 'opened' : 'closed';
-  if (mr.state !== needed) return { refused: `the merge request is ${stateOf(mr)}` };
+  if (mr.state !== MERGE_REQUEST_STATE_CHANGES[validated.state_event].from)
+    return { refused: `the merge request is ${stateOf(mr)}` };
   if (validated.state_event === 'reopen') {
     const closedBy = mr.closed_by as { id?: unknown } | null | undefined;
     const user = await sendGitlabRequest(

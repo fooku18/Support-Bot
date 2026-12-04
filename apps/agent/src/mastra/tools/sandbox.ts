@@ -981,19 +981,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           ),
       }),
       execute: async (args) => {
-        context.signal.throwIfAborted();
-        await context.authorize();
-        const outcome = await changeTaskMrState(
-          {
-            storageDir: context.storageDir,
-            workspaceId: context.workspaceId,
-            gitlabHost: context.gitlabHost,
-            gitlab: context.gitlab,
-            log: context.log,
-          },
-          event,
-          args.project,
-        );
+        await precheck({ authorize: true });
+        const outcome = await changeTaskMrState(context, event, args.project);
         await context.authorize();
         return outcome;
       },

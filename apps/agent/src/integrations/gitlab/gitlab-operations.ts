@@ -840,6 +840,13 @@ const MR_STATES = ['opened', 'closed', 'merged', 'all'] as const;
 
 export const MERGE_REQUEST_STATE_EVENTS = ['close', 'reopen'] as const;
 export type MergeRequestStateEvent = (typeof MERGE_REQUEST_STATE_EVENTS)[number];
+export const MERGE_REQUEST_STATE_CHANGES: Record<
+  MergeRequestStateEvent,
+  { from: 'opened' | 'closed'; to: 'opened' | 'closed' }
+> = {
+  close: { from: 'opened', to: 'closed' },
+  reopen: { from: 'closed', to: 'opened' },
+};
 
 /**
  * Strictly validates model-supplied arguments for one operation. Rejects
