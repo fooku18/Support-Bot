@@ -90,6 +90,27 @@ it('gives the model the last three thread messages with readable mentions', asyn
   expect(state).toContain('can you check the logs too?');
 });
 
+it('shows links as their labels and says the assistant does work on request', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply'));
+  await createReplyDecider(env)!(
+    'close <https://gitlab.example/code/app/-/merge_requests/12|!12> and <https://gitlab.example/x>',
+    false,
+    true,
+    [
+      {
+        author: 'assistant',
+        text: 'I opened <https://gitlab.example/code/app/-/merge_requests/12|!12>.',
+      },
+    ],
+  );
+  const state = JSON.parse(String(fetch.mock.calls[0]![1]?.body)).state as string;
+  expect(state.startsWith('A Slack thread with an AI assistant that does work on request.')).toBe(
+    true,
+  );
+  expect(state).toContain('the assistant: I opened !12.');
+  expect(state.endsWith(':\nclose !12 and https://gitlab.example/x')).toBe(true);
+});
+
 it('describes a message from another participant as such', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply'));
   await createReplyDecider(env)!('does the bot know the error rate?', false, false);

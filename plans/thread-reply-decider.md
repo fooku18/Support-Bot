@@ -103,6 +103,57 @@ context. The remaining misses are replies to a colleague's question
 ("could be, did you change anything yesterday?") and "that link is broken".
 A stricter criteria wording was worse on both sets (14/18, 40/43).
 
+### Feedback on its own work (2026-12-04)
+
+In a test thread the requester wrote, after lumi had opened two merge
+requests, "I reviewed both MRs and left comments…" (p=0.194) and later
+"close the MRs" (p=0.366). Both stayed silent. The criteria named
+requests, answers, corrections and questions, but nothing about the bot's
+earlier work, and links reached the model as raw GitLab URLs.
+
+New wording, kept generic: the intro says the assistant "does work on
+request", the `reply` criterion adds requests "also about its earlier reply
+or work" and "feedback on that reply or work such as a correction, a
+problem found in it or something missing", the `silent` criterion adds "a
+reply or question to another participant", and Slack links reach the model
+as their labels (`<url|!12>` becomes `!12`).
+
+Evaluated against clef-flash on 61 hand-written tuning cases (the wording
+was iterated on them) and 30 held-out cases written before any variant was
+scored:
+
+| Wording                                     | Tuning | Held-out |
+| ------------------------------------------- | ------ | -------- |
+| Previous                                    | 56/61  | 25/30    |
+| New                                         | 58/61  | 28/30    |
+| New, plus thread root and participant count | 58/61  | 28/30    |
+| New, links left as raw URLs                 | 57/61  | 29/30    |
+
+Raw URLs push the test thread's "close the MRs" back to 0.43 (silent);
+they lift "pls close 212" from 0.40 to 0.50. The labels stay because the
+first is a real message.
+
+The real `reply-decider.ts` gives the same 58/61 and 28/30. The two
+messages from the test thread now score 0.552 and 0.510. Remaining misses:
+"merge them" (0.28) and "pls close 212, not needed anymore" (0.40) stay
+silent, and "hmm" after the assistant asked a question (0.61) would
+reply, though in production a requester's answer to a posted question
+skips the decider. Not adopted: more specific intros naming merge requests
+(no held-out gain), abstract criteria such as "the writer expects a
+response" (42–55/61), a three-way addressee choice (45–52/61), yes/no side
+questions with a regression (54–56/61), and four step questions combined
+by a rule (61/61 on the tuning set it was picked on, 28/30 held-out, and
+four more wording-sensitive questions). clef-flash is deterministic, but
+the question key and other questions in the same request shift the
+scores, so the question key stays `reply`. The cases and the harness are
+kept in the operator's notebook, outside this repo, because they quote
+internal thread text.
+
+Watch after rollout: the wider `reply` criterion also applies to other
+participants, whose accepted follow-ups run with their own authorization.
+Compare the adapter's `automatic reply accepted` and `skipped` counts and
+`p` values before and after, split by requester and other participants.
+
 ## Work
 
 - [x] Decider module with unit tests (`apps/slack/src/reply-decider.ts`)
@@ -114,9 +165,23 @@ A stricter criteria wording was worse on both sets (14/18, 40/43).
       off or before delivery, `<@U…|label>` mentions, failure codes, https
       only, docs placement. Declined: an in-memory cache of skipped event IDs
       (retry load is bounded) and a preflight check (startup already fails).
+- [x] Feedback on its own work: new intro and criteria, links as labels,
+      unit tests (2026-12-04). Reviewed by a council of GPT-6.2 Sol, Claude
+      Fable 5.2 and Kimi K3.1 Pro: all three advised shipping this single
+      question and against the step rule and more context for now.
 
 ## Verification
 
+- Feedback on its own work (2026-12-04):
+  - T0 to T2: pass (typecheck, lint, knip, format; admin 186, agent 1370,
+    egress 95, model-stub 29, slack 296, root 103 tests; affected
+    Linux-only tests pass). T3 `application`: pass, 90 records.
+  - The real `reply-decider.ts` against clef-flash: 58/61 and 28/30, the
+    same misses as the evaluation.
+  - T5: not applicable as is (the driver cannot assert silence). Live
+    acceptance after rollout, in the deployment's test channel: in a
+    thread where the bot opened a merge request, an unmentioned "close the
+    MR" from the requester is answered and "thanks!" stays silent.
 - Every participant, history and readable mentions, on `71285ac`:
   - T0: pass. Slack package: 169 tests pass. Agent package: no failure
     beyond the 55 of `origin/main` on this machine. T3 `application`: the

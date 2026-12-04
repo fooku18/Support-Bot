@@ -56,17 +56,25 @@ function head(text: string, max: number) {
   return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 }
 
+function linkLabels(text: string) {
+  return text
+    .replace(/<https?:\/\/[^\s<>|]*\|([^>]+)>/g, '$1')
+    .replace(/<(https?:\/\/[^\s<>|]*)>/g, '$1');
+}
+
+const INTRO = 'A Slack thread with an AI assistant that does work on request.';
+
 function describe(message: string, requester: boolean, recent: ThreadMessage[]) {
   const who = requester ? 'The person who asked the assistant' : 'Someone in the thread';
   const history = recent
     .slice(-MAX_RECENT)
-    .map((m) => ({ ...m, text: head(readable(m.text), MAX_RECENT_TEXT) }))
+    .map((m) => ({ ...m, text: head(linkLabels(readable(m.text)), MAX_RECENT_TEXT) }))
     .filter((m) => m.text)
     .map((m) => `${AUTHOR[m.author]}: ${m.text}`);
   const text = head(message, MAX_TEXT);
   if (!history.length)
-    return `A Slack thread with an AI assistant. ${who} wrote this new message${requester ? ' in the thread' : ''}, without mentioning the assistant:\n${text}`;
-  return `A Slack thread with an AI assistant. Recent messages, oldest first:\n${history.join('\n')}\n\n${who} now wrote this new message, without mentioning the assistant:\n${text}`;
+    return `${INTRO} ${who} wrote this new message${requester ? ' in the thread' : ''}, without mentioning the assistant:\n${text}`;
+  return `${INTRO} Recent messages, oldest first:\n${history.join('\n')}\n\n${who} now wrote this new message, without mentioning the assistant:\n${text}`;
 }
 
 const TIMEOUT_MS = 5000;
@@ -77,9 +85,9 @@ const QUESTION = {
     type: 'choice',
     criteria: {
       reply:
-        'The person wants the assistant to do something, answers its question, corrects it, or asks it a new question, so the assistant should reply.',
+        'The person wants the assistant to do something, also about its earlier reply or work, gives feedback on that reply or work such as a correction, a problem found in it or something missing, answers its question, or asks it a new question, so the assistant should reply.',
       silent:
-        'Thanks, acknowledgement, reaction, small talk, a remark, or a message meant for other people, so the assistant should stay silent.',
+        'Thanks, acknowledgement, reaction, small talk, a remark, or a message meant for other people, such as a reply or question to another participant, so the assistant should stay silent.',
     },
   },
 };
@@ -160,7 +168,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
   const ask = createSystemOne(env);
   if (!ask) return null;
   return async (text, hasFiles, requester, recent = []) => {
-    const message = readable(text);
+    const message = linkLabels(readable(text));
     if (!message)
       return hasFiles && requester
         ? { reply: true, reason: 'files_only' }
