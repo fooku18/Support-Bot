@@ -193,6 +193,17 @@ accepted reason=decider p=0.963`). The test sender is a person; the
   `#900002: [P3] [Triggered] Homepage works - DE (https://opsg.in/…)` root
   with "The test failed …" below it, and the adapter logged `new thread
 accepted reason=decider p=0.766` and answered.
+- Retry after a failed first call (`67b926e3`, 2026-12-04): T0 to T2 pass
+  (`scripts/test.ps1` on the operator's machine; Slack 297 tests), T3
+  `application` passes in PR CI. Live on the test instance (gateway mode,
+  decider clef-flash): an unmentioned `Felix Graf acknowledged alert
+#900005 …` root was skipped (`new thread skipped reason=decider
+p=0.021`). For an unmentioned "Hi team, what is 17 times 3?" the first
+  call happened to time out (`retrying after acknowledgement
+reason=retrying failure=timeout`), the retry answered 3.5 s later
+  (`new thread accepted after retry reason=decider p=0.963`), and lumi
+  answered "51". T5: gateway suite `--tools none` passes (suite
+  `1da178fb`).
 
 ## Rollout
 
