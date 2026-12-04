@@ -1545,6 +1545,7 @@ export class AdminStore {
       const before = utcDay(now - retentionDays * 86_400_000);
       const requests = await this.run('DELETE FROM provider_requests WHERE day < ?', before);
       await this.run('DELETE FROM agent_step_estimates WHERE day < ?', before);
+      await this.run('DELETE FROM cost_runs WHERE day < ?', before);
       if (requests > 0) {
         await this.audit('system', 'costs.prune', 'costs', { before, requests });
       }
