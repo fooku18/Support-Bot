@@ -70,6 +70,7 @@ function setup(
     if (sql.startsWith('SELECT owner FROM native_agents.tasks'))
       return { rows: [{ owner: row.owner }], rowCount: 1 };
     if (sql.includes("VALUES($1,'cancel',$2)")) return { rows: [], rowCount: 1 };
+    if (sql.includes("accepted->>'phase'='coding'")) return { rows: [], rowCount: 0 };
     throw new Error(`unexpected query: ${sql}`);
   });
   const sandbox = {

@@ -138,6 +138,7 @@ export interface CoordinatorRunConfiguration {
   channel: {
     name: string | null;
     modelKey: string | null;
+    codingModelKey: string | null;
     effort: ModelEffort | null;
     workspacePrompt: string | null;
     systemPrompt: string | null;
@@ -160,6 +161,7 @@ export function coordinatorRunConfiguration(
     channel: {
       name: channel?.channelName ?? null,
       modelKey: channel?.modelKey ?? null,
+      codingModelKey: channel?.codingModelKey ?? null,
       effort: (channel?.effort ?? null) as ModelEffort | null,
       workspacePrompt: channel?.workspacePrompt ?? null,
       systemPrompt: channel?.systemPrompt ?? null,
@@ -171,14 +173,19 @@ export function coordinatorRunConfiguration(
   };
 }
 
+export type RunPhase = 'planning' | 'coding';
+
 export function resolveChannelModel(
   config: CoordinatorConfig,
   teamId: string,
   channelId: string,
+  phase: RunPhase = 'planning',
 ): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
-  const model = config.modelPolicy.models.find(
-    ({ key }) => key === (channel.modelKey ?? config.modelPolicy.defaultKey),
-  );
+  const key =
+    (phase === 'coding' ? channel.codingModelKey : null) ??
+    channel.modelKey ??
+    config.modelPolicy.defaultKey;
+  const model = config.modelPolicy.models.find((entry) => entry.key === key);
   return model && channel.effort ? { ...model, effort: channel.effort } : model;
 }

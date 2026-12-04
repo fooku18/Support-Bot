@@ -48,6 +48,8 @@ import {
   withdrawQuestion,
 } from './agent-delivery.js';
 import { fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
+import { handoffEventId, isHandoffEvent } from '../domain/sandbox/plan.js';
+import { modelConversationIdentity } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
@@ -105,6 +107,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const actionTokens = createActionTokenMemory();
   /** Threads (workspace IDs) with a registered run; retention never removes them. */
   const running = new Map<string, number>();
+  const handoffs = new Map<string, string>();
   const pending = new Set<Promise<unknown>>();
   let closing = false;
   const retention = options.coding?.sweep
@@ -333,6 +336,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             sandbox,
             status: (text) => reportStatus?.(text),
+            handoff: async (plan: string) => {
+              if (r.accepted.phase === 'coding' || !options.send || closing) return false;
+              const coder = resolveChannelModel(
+                cfg,
+                r.accepted.teamId,
+                r.accepted.channelId,
+                'coding',
+              );
+              if (
+                !coder ||
+                JSON.stringify(modelConversationIdentity(coder)) ===
+                  JSON.stringify(modelConversationIdentity(model))
+              )
+                return false;
+              await options.pool.query(
+                "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
+                [r.run_id, r.accepted.userId],
+              );
+              handoffs.set(r.run_id, plan);
+              return true;
+            },
             // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
             ...(options.coding?.publish
               ? { publication: publicationGate(r, () => guard('gitlab')) }
@@ -537,7 +561,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         autoResumeSuspendedTools: false,
         abortSignal: signal.signal,
         maxSteps: options.limits.maxSteps,
-        prepareStep: answerBefore(Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS),
+        prepareStep: answerBefore(Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS, () =>
+          handoffs.has(r.run_id),
+        ),
         modelSettings: { maxOutputTokens: options.limits.outputTokens, maxRetries: 0 },
         toolCallConcurrency: 1,
         maxProcessorRetries: 0,
@@ -697,6 +723,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           if (left > 0) running.set(workspaceId, left);
           else running.delete(workspaceId);
           await unlock(lock, r.task_key);
+          const plan = handoffs.get(r.run_id);
+          if (plan !== undefined) {
+            handoffs.delete(r.run_id);
+            void track(handOff(r, plan));
+          }
           // Section 8b: the sandbox is suspended while the published pipeline runs.
           if (ciWatch && sandboxRuntime && ciWatch.poller.watched(workspaceId))
             void track(
@@ -850,7 +881,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * whether its watch is still the one it was decided for (checked under
      * the task lock).
      */
-    fix: false | { current: () => boolean; assigned: () => Promise<boolean> } = false,
+    fix:
+      false | { current: () => boolean; assigned: () => Promise<boolean>; owner?: string } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -901,6 +933,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ).channel;
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
+    if (
+      isHandoffEvent(safe.eventId) ||
+      (channel.codingModelKey !== null &&
+        !newThread &&
+        (
+          await options.pool.query(
+            `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'='coding'
+               OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id AND a.action='plan-handoff')) LIMIT 1`,
+            [r.task_key],
+          )
+        ).rowCount)
+    )
+      safe.phase = 'coding';
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
@@ -936,7 +981,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             [r.task_key],
           )
         ).rows[0];
-        if (!current) fail('thread_owner_required');
+        if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
+          fail('thread_owner_required');
         // Also a question whose notice awaits presentation: its run left the
         // task lock before the notice was recorded (C-R9-03).
         if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
@@ -1023,6 +1069,47 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       throw error;
     } finally {
       if (!handedOff) await unlock(tx, r.task_key);
+    }
+  }
+  async function handOff(r: IdentityRow, plan: string) {
+    const send = options.send;
+    if (!send) return;
+    try {
+      await stopped(r);
+      await delivery
+        .present(r.run_id, r.accepted.userId, r.owner, send)
+        .catch((error: unknown) =>
+          options.log.warn(
+            `native handoff presentation refused run_id=${r.run_id} reason=${reason(error)}`,
+          ),
+        );
+      const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.\n\n${plan}`;
+      const accepted: NativeAgentInput = {
+        ...inputIdentity(r.accepted),
+        eventId: handoffEventId(r.run_id),
+        text: prompt,
+        canonicalText: prompt,
+      };
+      const guard = { owner: r.owner, current: () => true, assigned: async () => true };
+      let started;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          started = await accept(() => start(accepted, undefined, false, false, guard));
+          break;
+        } catch (error) {
+          if (
+            attempt >= 30 ||
+            !(error instanceof CoordinatorError) ||
+            error.code !== 'answer_presentation_pending'
+          )
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+      options.log.info(`native plan handoff run_id=${r.run_id} coding_run_id=${started.runId}`);
+      await delivery.present(started.runId, accepted.userId, started.owner, send);
+    } catch (error) {
+      options.log.warn(`native plan handoff refused run_id=${r.run_id} reason=${reason(error)}`);
     }
   }
   /**

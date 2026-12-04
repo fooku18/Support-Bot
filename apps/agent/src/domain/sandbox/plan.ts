@@ -24,6 +24,16 @@ export interface PlanConfirmation {
 
 const file = (paths: WorkspacePaths) => path.join(paths.root, 'plan.json');
 
+const HANDOFF_EVENT = 'plan-handoff:';
+
+export function handoffEventId(planningRunId: string): string {
+  return `${HANDOFF_EVENT}${planningRunId}`;
+}
+
+export function isHandoffEvent(eventId: string): boolean {
+  return eventId.startsWith(HANDOFF_EVENT);
+}
+
 export function planSha256(plan: string): string {
   return createHash('sha256').update(plan).digest('hex');
 }

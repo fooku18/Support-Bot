@@ -130,6 +130,7 @@ export interface CompileRows {
   toolStatuses?: ToolStatusRow[];
   channelTools?: ChannelToolRow[];
   modelAssignments?: ModelAssignmentRow[];
+  codingModelAssignments?: ModelAssignmentRow[];
   effortAssignments?: EffortAssignmentRow[];
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
@@ -308,6 +309,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       row.modelKey,
     ]),
   );
+  const codingModels = new Map(
+    (rows.codingModelAssignments ?? []).map((row) => [
+      row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
+      row.modelKey,
+    ]),
+  );
   const efforts = new Map(
     (rows.effortAssignments ?? []).map((row) => [
       row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
@@ -347,6 +354,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       channelId: row.channelId,
       channelName: row.name && CHANNEL_NAME.test(row.name) ? row.name : null,
       modelKey: models.get(key) ?? models.get(row.teamId) ?? null,
+      codingModelKey: codingModels.get(key) ?? codingModels.get(row.teamId) ?? null,
       effort: efforts.get(key) ?? efforts.get(row.teamId) ?? null,
       workspacePrompt: prompts.get(row.teamId) ?? null,
       systemPrompt: prompts.get(key) ?? null,

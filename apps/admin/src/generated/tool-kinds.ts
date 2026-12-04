@@ -486,6 +486,7 @@ export interface ChannelToolAssignment {
    * The agent pins it at a run's first claim; the runner uses the pinned model.
    */
   modelKey: string | null;
+  codingModelKey: string | null;
   effort: string | null;
   workspacePrompt: string | null;
   /**

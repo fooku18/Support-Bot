@@ -3,12 +3,14 @@ import { SettingsDatabase } from '../../src/database.js';
 import { migrateSettings } from '../../src/migrations.js';
 
 // The caller provides a disposable, fully migrated settings fixture. Rewind just
-// the additive migration so the old format supplies both the servers and reports.
+// the additive migrations from this one on so the old format supplies both the servers and reports.
 export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
   const name = '0012-mcp-reviewed-inventory';
+  const later = '0013-coding-model-assignments';
   await db.transaction(async () => {
     await db.exec('DROP TABLE mcp_reviewed_inventory');
-    await db.query('DELETE FROM schema_migrations WHERE id=?', name);
+    await db.exec('DROP TABLE coding_model_assignments');
+    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?)', name, later);
     await db.query("INSERT INTO installations(team_id,updated_at) VALUES ('TUPGRADE',1)");
     for (const id of ['populated', 'empty', 'failed', 'pending']) {
       await db.query(
@@ -32,7 +34,7 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
   });
   const docs = () => db.query('SELECT * FROM config_versions ORDER BY version');
   const before = await docs();
-  expect(await migrateSettings(db)).toEqual([name]);
+  expect(await migrateSettings(db)).toEqual([name, later]);
   expect(
     (await db.query('SELECT server_id,names_json FROM mcp_reviewed_inventory ORDER BY server_id'))
       .rows,
