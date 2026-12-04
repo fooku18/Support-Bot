@@ -301,7 +301,7 @@ export interface SandboxToolsContext extends CodingContext {
    */
   publication?: PublicationGate;
   /**
-   * `CI_FIX_MAX_ATTEMPTS` above 0: the pipeline watch of this run's
+   * `CODING_PUBLISH=on`: the pipeline watch of this run's
    * publications. `begin` before a publication's push (the receipt's
    * project key and the time), `confirmed` after its confirmation (starts
    * or continues the watch; the tool result's line, null: no watch),

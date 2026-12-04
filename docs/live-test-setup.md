@@ -46,9 +46,10 @@ store on the `native-coding` volume; `--coding-mode sandbox` also starts
 [the coding sandbox](#the-coding-sandbox) and gives the agent
 `CODING_MODE=sandbox`. `--coding-mode publish` is sandbox mode with
 `CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
-its GitLab writes, for `coding-publish.json`). `--coding-mode babysit` is
-publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the agent (the pipeline watch
-with one fix run, for `coding-babysit.json`). Without the flag every `up`
+its GitLab writes, for `coding-publish.json`); its pipeline watch reports
+each task merge request's pipeline in the thread, with no fix run.
+`--coding-mode babysit` is publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the
+agent (a repair budget of one fix run, for `coding-babysit.json`). Without the flag every `up`
 starts it with coding `off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
 record. Only the coding scenarios need it, and the driver's `--switch-mode`
 switches it for each of them and back.
@@ -650,7 +651,8 @@ pipeline passes, and the watch reports `CI passed: … after 1 fix run` once
 in the thread.
 
 - **The mode.** `test:stack:up --coding-mode babysit` (or `--switch-mode`)
-  starts publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the agent.
+  starts publish mode with `CI_FIX_MAX_ATTEMPTS=1` (a repair budget of one
+  fix run) on the agent.
 - **A runner.** The project's merge request pipelines need a runner that
   takes the `lint` job (the image `alpine:3.20`). The scenario waits up to
   40 minutes for the watch's report (`ci_watch_report_timeout`).

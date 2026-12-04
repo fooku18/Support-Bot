@@ -435,7 +435,7 @@ export function removePending(
  * Whether the workspace directory holds a watch or pending record written
  * within `maxAgeMs` (by default the last 24 hours): an older one has expired
  * (a watch ends 24 hours after its last publication, which wrote it), also
- * when the poller is off after a rollback to `CI_FIX_MAX_ATTEMPTS=0`. With
+ * when the poller is off after a rollback to `CODING_PUBLISH=off`. With
  * the poller on, retention passes `WATCH_RETENTION_BACKSTOP_MS`: the poller
  * removes a record once it reported the watch's end or gave up (C-R4-03). Any
  * read error other than

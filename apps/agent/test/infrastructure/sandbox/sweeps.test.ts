@@ -515,38 +515,72 @@ describe("retention's close (A4 with a provider)", () => {
   });
 });
 
-describe("phase C's pipeline wait (section 8b)", () => {
-  it('suspends a hot sandbox under a try-lock: pod deleted, claim kept; busy or leased keeps it hot', async () => {
-    const provider = h.provider();
+describe('a pipeline watch keeps the sandbox hot (section 8b)', () => {
+  it('the idle sweep never suspends a watched sandbox; its idle TTL counts from the end of the watch', async () => {
+    const provider = h.provider({ idleTtlSeconds: 600 });
     await provider.acquire(ws(1));
-    // Checked again under the lock: a run registered without a lease keeps it.
-    expect(await provider.suspendUnlessBusy(ws(1), () => true)).toBe(false);
-    const lease = await provider.lease(ws(1));
-    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(false);
-    lease.release();
+    h.watched.add(ws(1));
+    // Far past the idle TTL while the pipeline runs: hot, no delete.
+    for (let minute = 0; minute < 60; minute++) {
+      h.clock.t += 60_000;
+      await provider.sweep();
+    }
     expect(h.record(1)?.state).toBe('hot');
-    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(true);
+    expect(h.kube.pods.has(podOf(1))).toBe(true);
+    expect(h.calls('DELETE', /./)).toEqual([]);
+    // Each sweep counts it as used.
+    expect(h.record(1)?.lastStepAt).toBe(h.clock.t);
+    // The watch ends (its last record goes): the full idle TTL from there.
+    const endedAt = h.clock.t;
+    h.watched.delete(ws(1));
+    h.clock.t = endedAt + 599_000;
+    await provider.sweep();
+    expect(h.record(1)?.state).toBe('hot');
+    h.clock.t = endedAt + 600_000;
+    await provider.sweep();
     expect(h.record(1)?.state).toBe('suspended');
-    expect(h.kube.pods.has(podOf(1))).toBe(false);
     expect(h.kube.claims.has(claimOf(1))).toBe(true);
-    expect(h.logs).toContain(
-      `info sandbox suspended workspace=${ws(1).slice(0, 16)} reason=pipeline-wait`,
-    );
-    // Already suspended, or never created: nothing to do.
-    expect(await provider.suspendUnlessBusy(ws(1), () => false)).toBe(true);
-    expect(await provider.suspendUnlessBusy(ws(2), () => false)).toBe(true);
   });
 
-  it('makes room within the parked limit as the idle sweep does', async () => {
-    const provider = h.provider({ maxParked: 1 });
-    await provider.acquire(ws(1));
-    h.clock.t += 60_000;
-    await provider.acquire(ws(2));
-    await provider.suspend(ws(1));
-    expect(await provider.suspendUnlessBusy(ws(2), () => false)).toBe(true);
-    // The least recently used parked sandbox made room.
-    expect(h.record(1)?.state).toBe('closed');
+  it('a restart neither adopts a watched idle pod as suspended nor lets the new sweep suspend it', async () => {
+    await h.provider({ idleTtlSeconds: 600 }).acquire(ws(1));
+    await h.provider({ idleTtlSeconds: 600 }).acquire(ws(2));
+    h.watched.add(ws(1));
+    h.clock.t += 3600_000;
+    // A new provider over the same store and cluster: the agent restarted.
+    const restarted = h.provider({ idleTtlSeconds: 600 });
+    await restarted.reconcile();
+    expect(h.record(1)?.state).toBe('hot');
     expect(h.record(2)?.state).toBe('suspended');
+    await restarted.sweep();
+    expect(h.record(1)?.state).toBe('hot');
+    expect(h.kube.pods.has(podOf(1))).toBe(true);
+  });
+
+  it("a run's lease still holds the lock: the watch's sweep skips it, and the run's end counts as use", async () => {
+    const provider = h.provider({ idleTtlSeconds: 600 });
+    const lease = await provider.lease(ws(1));
+    await lease.acquire();
+    h.watched.add(ws(1));
+    const before = h.record(1)?.lastStepAt;
+    h.clock.t += 3600_000;
+    await provider.sweep();
+    expect(h.record(1)?.lastStepAt).toBe(before);
+    lease.release();
+    expect(h.record(1)?.lastStepAt).toBe(h.clock.t);
+  });
+
+  it("a user's cancel still suspends a watched sandbox; the idle sweep doesn't touch a suspended one", async () => {
+    const provider = h.provider({ idleTtlSeconds: 600 });
+    await provider.acquire(ws(1));
+    h.watched.add(ws(1));
+    await provider.suspend(ws(1));
+    expect(h.record(1)?.state).toBe('suspended');
+    expect(h.kube.pods.has(podOf(1))).toBe(false);
+    const parked = h.record(1);
+    h.clock.t += 3600_000;
+    await provider.sweep();
+    expect(h.record(1)).toEqual(parked);
   });
 });
 

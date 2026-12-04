@@ -68,10 +68,11 @@ export interface CodingBinding {
     active: (workspaceId: string) => boolean,
   ): Promise<void>;
   /**
-   * `CI_FIX_MAX_ATTEMPTS` above 0 (phase C): the pipeline watch. The agent
-   * service runs its pass before the task-completion sweep and gives it the
-   * admission, the report and the suspend; `recheck` is the
-   * task-completion check at a watch's end.
+   * `CODING_PUBLISH=on`: the pipeline watch, with `CI_FIX_MAX_ATTEMPTS` as
+   * its repair budget (0: it reports, with no fix run). The agent service
+   * runs its pass before the task-completion sweep and gives it the
+   * admission and the report; `recheck` is the task-completion check at a
+   * watch's end.
    */
   watch?: {
     poller: CiWatchPoller;
@@ -198,7 +199,7 @@ export function nativeCoding(options: {
   sandbox?: SandboxRuntime;
   /** `CODING_PUBLISH=on`; only with `sandbox`. */
   publish?: boolean;
-  /** `CI_FIX_MAX_ATTEMPTS`; above 0 only with `publish`. */
+  /** `CI_FIX_MAX_ATTEMPTS`: the pipeline watch's repair budget; above 0 only with `publish`. */
   ciFixMaxAttempts?: number;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
@@ -237,38 +238,38 @@ export function nativeCoding(options: {
       })
     : null;
   const ciFix = publish ? (options.ciFixMaxAttempts ?? 0) : 0;
-  const watch =
-    tasks && ciFix > 0
-      ? {
-          poller: new CiWatchPoller({
-            storageDir: options.storageDir,
-            maxAttempts: ciFix,
-            gitlab: assignedGitlab,
-            log: createStageLogger('ci-watch'),
-          }),
+  // Publication always watches its pipelines; the budget only allows fix runs.
+  const watch = tasks
+    ? {
+        poller: new CiWatchPoller({
+          storageDir: options.storageDir,
           maxAttempts: ciFix,
-          recheck: (workspaceId: string) => tasks.recheck(workspaceId),
-          assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
-            const watched = readWatch(options.storageDir, workspaceId, slug);
-            // A watch whose end is saved serves no fix run any more (C-R11-02).
-            if (!watched || watched.ended) return false;
-            const { teamId, channelId, instanceId } = watched.assignment;
-            const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
-            return (
-              pinned !== null &&
-              pinned.instanceId === instanceId &&
-              pinned.host.trim().toLowerCase() === watched.host
-            );
-          },
-        }
-      : undefined;
+          gitlab: assignedGitlab,
+          log: createStageLogger('ci-watch'),
+        }),
+        maxAttempts: ciFix,
+        recheck: (workspaceId: string) => tasks.recheck(workspaceId),
+        assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
+          const watched = readWatch(options.storageDir, workspaceId, slug);
+          // A watch whose end is saved serves no fix run any more (C-R11-02).
+          if (!watched || watched.ended) return false;
+          const { teamId, channelId, instanceId } = watched.assignment;
+          const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
+          return (
+            pinned !== null &&
+            pinned.instanceId === instanceId &&
+            pinned.host.trim().toLowerCase() === watched.host
+          );
+        },
+      }
+    : undefined;
   return {
     // Publication changes the tool list and the instructions: its own version.
     ...(sandbox
       ? {
           mode: 'sandbox' as const,
-          // The pipeline watch changes what publish answers and starts fix runs.
-          version: watch ? 'sandbox-publish-ci-2' : publish ? 'sandbox-publish-2' : 'sandbox-1',
+          // Publication watches its pipelines: what publish answers changes too.
+          version: publish ? 'sandbox-publish-3' : 'sandbox-1',
           sandbox,
         }
       : { mode: 'explore' as const, version: 'explore-1' }),

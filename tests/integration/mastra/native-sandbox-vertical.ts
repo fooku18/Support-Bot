@@ -1073,7 +1073,7 @@ async function client() {
   installRuntime(true);
   // The agent's Git and API traffic leaves through the egress proxy from here on.
   configureOutbound('http://egress-sandbox:3128');
-  service = agentService({ ...coding, version: 'sandbox-publish-2', publish: true });
+  service = agentService({ ...coding, version: 'sandbox-publish-3', publish: true });
   const workspaceId = path.basename(workspaceDir());
   const branch = `support-agent/${workspaceId.slice(0, 16)}`;
   const marker = `[task:${workspaceId}]`;
@@ -1460,6 +1460,8 @@ async function client() {
   await service.close();
   // The first thread is done: its use of the shared static sandbox ends here.
   await sandbox.afterCancel(workspaceId);
+  /** The suspends so far (the cancel's above): the pipeline watch adds none. */
+  const suspendsBefore = providerCalls.filter((call) => call === 'suspend').length;
   await control({ release: '19.6' });
   /** What the agent posted itself (fix-run answers, the watch's report). */
   const posted: Array<{ text: string; operationId: string; rootTs: string }> = [];
@@ -1473,7 +1475,7 @@ async function client() {
   service = agentService(
     {
       ...coding,
-      version: 'sandbox-publish-ci-2',
+      version: 'sandbox-publish-3',
       publish: true,
       watch: {
         poller: watchPoller,
@@ -1577,29 +1579,30 @@ async function client() {
     return { runId: started.runId, mr: mr.iid, sha: mr.sha };
   });
 
-  await check('babysit-the-sandbox-is-suspended-while-the-pipeline-runs', async () => {
+  await check('babysit-the-sandbox-stays-while-the-pipeline-runs', async () => {
     const ws2 = path.basename(babysitDir());
     await control({
       pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 501, status: 'running' },
     });
-    // The run's end suspended the sandbox for the pipeline wait (section 8b).
-    await until('the pipeline-wait suspend', () =>
-      logs.some((line) => line.includes(`static sandbox suspended workspace=${ws2.slice(0, 16)}`)),
-    );
-    assert(
-      providerCalls.includes('suspendUnlessBusy'),
-      JSON.stringify([...new Set(providerCalls)]),
-    );
-    // Passes while it runs change nothing: no report, no fix run.
-    await until('a pipeline read', () =>
+    // Passes while it runs change nothing: no report, no fix run, and no
+    // suspend (section 8b: the watch keeps the sandbox; the static one has
+    // no idle sweep).
+    const reads = () =>
       served()
         .slice(babysitFrom)
-        .some((e) => e.operation === 'get_merge_request_pipelines'),
-    );
+        .filter((e) => e.operation === 'get_merge_request_pipelines').length;
+    await until('a pipeline read', () => reads() > 0);
+    const first = reads();
+    await until('a second pass', () => reads() > first);
     assert.deepEqual(posted, []);
     assert.equal(readWatch().attempts, 0);
+    assert(
+      !logs.some((line) => line.includes(`static sandbox suspended workspace=${ws2.slice(0, 16)}`)),
+      'the pipeline wait suspended the sandbox',
+    );
+    assert.equal(providerCalls.filter((call) => call === 'suspend').length, suspendsBefore);
     const processes = await daemon.workspace();
-    return { suspended: true, checkouts: Object.keys(processes.checkouts) };
+    return { suspended: false, checkouts: Object.keys(processes.checkouts) };
   });
 
   let fixRunId = '';

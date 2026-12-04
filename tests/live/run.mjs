@@ -46,8 +46,9 @@ export const TOOL_KINDS = [
 /** Polls a suspended question step waits for the question before it fails. */
 const QUESTION_POLLS = 4;
 /** Coding modes a scenario can require; the test instance rests in `off`.
- * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`);
- * `babysit` is `publish` with the pipeline watch on (`CI_FIX_MAX_ATTEMPTS` above 0). */
+ * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`),
+ * which watches each task MR's pipeline and reports it without a fix run;
+ * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0). */
 export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit'];
 /** Coding modes with the sandbox tools (and the static sandbox's reset). */
 const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit'];
@@ -445,9 +446,10 @@ export function validateScenario(value, file) {
  * new commit. The project is the live-test project
  * ({@link assertPublicationProject}).
  *
- * `watch` (a `babysit` scenario's last step, and there only): the agent
- * watches the task MR's pipeline after the publication. The driver waits up
- * to `timeoutSeconds` for the watch's one report, which must contain every
+ * `watch` (the last step of a `babysit` scenario, which needs it, or of a
+ * `publish` scenario, whose stack allows no fix run): the agent watches the
+ * task MR's pipeline after the publication. The driver waits up to
+ * `timeoutSeconds` for the watch's one report, which must contain every
  * `report` string, and expects exactly `fixRuns` fix runs, the last of which
  * publishes `files` to the same MR.
  */
@@ -490,7 +492,7 @@ function validatePublications(steps, coding) {
     const w = p.watch;
     if (
       w !== undefined &&
-      (coding !== 'babysit' ||
+      (!PUBLISH_CODING_MODES.includes(coding) ||
         step !== steps.at(-1) ||
         !keys(w, ['report', 'fixRuns', 'files', 'timeoutSeconds']) ||
         !Array.isArray(w.report) ||
@@ -499,8 +501,9 @@ function validatePublications(steps, coding) {
         !w.report.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 300) ||
         !Number.isSafeInteger(w.fixRuns) ||
         w.fixRuns < 0 ||
-        // The babysit stack allows this many fix runs per watch (C-R4-04).
-        w.fixRuns > BABYSIT_FIX_ATTEMPTS ||
+        // The babysit stack allows this many fix runs per watch (C-R4-04);
+        // the publish stack's repair budget is 0.
+        w.fixRuns > (coding === 'babysit' ? BABYSIT_FIX_ATTEMPTS : 0) ||
         // The files the last fix run publishes; none without a fix run.
         (w.fixRuns > 0 ? !validFiles(w.files) : w.files !== undefined) ||
         !Number.isSafeInteger(w.timeoutSeconds) ||

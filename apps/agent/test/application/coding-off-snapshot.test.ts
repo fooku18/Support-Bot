@@ -178,18 +178,19 @@ describe('the coding deployments pin their own instructions, limits and executio
     });
   });
 
-  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-2)', async () => {
+  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-3)', async () => {
     // B3-1: the publication section replaces the no-merge-request ending; off stays as above.
+    // Publication always watches its pipelines (-3: the publish tool's watch line).
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
-        'sandbox-publish-2',
+        'sandbox-publish-3',
         true,
       ),
     ).toEqual({
       instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
-      hash: '7c0c9e8bbf785aa89f82f076f380c88d465dc3820718a9428d24e081e938fe81',
+      hash: 'd87ad923c1bc2e25a2ad9b8480f67f540cbd2d6ab1095fce323d3b54ac9bf7ec',
     });
   });
 });
