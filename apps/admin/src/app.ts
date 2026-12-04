@@ -418,7 +418,7 @@ export function createApp(deps: AppDeps): AdminApp {
     const channelEffort = settings?.effort ?? null;
     const workspaceEffort = await store.effortAssignment(teamId, null);
     const channelCoding = settings?.codingModel ?? null;
-    const workspaceCoding = await store.codingModelAssignment(teamId, null);
+    const workspaceCoding = await store.modelAssignment(teamId, null, 'coding_model_assignments');
     return {
       fingerprint: settings?.fingerprint ?? null,
       effective,

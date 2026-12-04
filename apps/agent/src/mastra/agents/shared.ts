@@ -43,23 +43,25 @@ const TOOL_LABELS: Record<string, string> = {
 
 type StepArgs = Parameters<NonNullable<InputProcessor['processInputStep']>>[0];
 
-function answerNow(systemMessages: StepArgs['systemMessages']) {
+const LAST_STEP =
+  'This is the last step of this run and no more tool calls are possible. Answer now with the bottom line from what you have found.';
+const HANDED_OFF =
+  'The plan is confirmed and another model carries it out in a new run. No more tool calls are possible: reply in one short sentence that the work starts.';
+
+function answerNow(systemMessages: StepArgs['systemMessages'], content = LAST_STEP) {
   return {
     toolChoice: 'none' as const,
-    systemMessages: [
-      ...systemMessages,
-      {
-        role: 'system' as const,
-        content:
-          'This is the last step of this run and no more tool calls are possible. Answer now with the bottom line from what you have found.',
-      },
-    ],
+    systemMessages: [...systemMessages, { role: 'system' as const, content }],
   };
 }
 
-export function answerBefore(deadlineMs: number, stop: () => boolean = () => false) {
+export function answerBefore(deadlineMs: number, handedOff: () => boolean = () => false) {
   return ({ systemMessages }: StepArgs) =>
-    stop() || Date.now() >= deadlineMs ? answerNow(systemMessages) : undefined;
+    handedOff()
+      ? answerNow(systemMessages, HANDED_OFF)
+      : Date.now() >= deadlineMs
+        ? answerNow(systemMessages)
+        : undefined;
 }
 
 /** Shared limits, model and memory configuration. The framework owns execution,

@@ -41,32 +41,36 @@ How A works:
   effort applies to both models.
 - **Phase.** A run is a coding run when the thread already had a handoff:
   its own event ID is `plan-handoff:<planning run>`, or an earlier request
-  of the thread was a coding run. The run's admitted input records it
+  of the thread was a coding run or recorded a `plan-handoff` action (only
+  checked when the channel has a coding model). The run's admitted input records it
   (`accepted.phase = 'coding'`), so its definition, hash and model stay
   pinned for all its segments. Follow-ups in such a thread stay on the coding
   model and keep its conversation instead of switching back and forth.
 - **Handoff.** `propose_plan` records the confirmation as before. When the
-  run's coding model resolves to a different model, the tool tells the
-  planner to stop, the next step allows no tool call, and the planner
+  run's coding model resolves to a different model, the run records a
+  `plan-handoff` action, the tool tells the planner to stop, the next step allows no tool call, and the planner
   answers in one line. After the segment, the service presents that answer
-  and then admits the coding run as the same requester with event ID
-  `plan-handoff:<run id>` (a second admission is a duplicate) and presents
-  its answer like a CI fix run's. The plan reaches the coding run as its
-  prompt; the thread (including the posted plan) as context.
+  and then admits the coding run as the same requester, through the CI fix
+  run's guard (the planning run still owns the thread, has no open question
+  and its answer went out), with event ID `plan-handoff:<run id>` (a second
+  admission is a duplicate), and presents its answer like a CI fix run's.
+  The plan reaches the coding run as its prompt, which `propose_plan` asks to
+  be self-contained: the coding run sees the thread only before the original
+  request.
 - **Model lookup.** `resolveChannelModel` takes the phase. Hosted search for
   sandbox runs follows the run's resolved model, not the channel's.
 
 YAGNI review (2026-12-04), cuts taken:
 
-| Item                                                                       | Verdict | Why                                                                                                                                                                                                                          |
-| -------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Separate planning model setting                                            | Drop    | The channel's model already is the planning model.                                                                                                                                                                           |
-| Coding effort                                                              | Defer   | The channel's effort applies to both; add when someone needs another level for coding.                                                                                                                                       |
-| Persisted handoff (plan text, notes) for crash recovery                    | Drop    | A restart between the planning answer and the coding run's admission loses the handoff. The plan is confirmed and in the thread: the requester's next message runs on the coding model. Admitted work never restarts anyway. |
-| Shared budget across both runs                                             | Drop    | Each segment already gets a fresh 3600 s; the coding run gets the same.                                                                                                                                                      |
-| Linking the two runs for cost                                              | Drop    | Both are runs of the same thread in the admin's cost views.                                                                                                                                                                  |
-| Suppressing the "selected model changed" notice on the coding run's answer | Drop    | It is true there, and the planner's answer already says who takes over.                                                                                                                                                      |
-| Studio support                                                             | Defer   | Until someone replays a coding handoff in Studio.                                                                                                                                                                            |
+| Item                                                                       | Verdict  | Why                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Separate planning model setting                                            | Drop     | The channel's model already is the planning model.                                                                                                                                                                                  |
+| Coding effort                                                              | Defer    | The channel's effort applies to both; add when someone needs another level for coding.                                                                                                                                              |
+| Persisted handoff (plan text, notes) for crash recovery                    | Simplify | Only the `plan-handoff` action is stored. A lost handoff (a restart, a reply that took the thread first) leaves the plan confirmed, and the requester's next message runs on the coding model. Admitted work never restarts anyway. |
+| Shared budget across both runs                                             | Drop     | Each segment already gets a fresh 3600 s; the coding run gets the same.                                                                                                                                                             |
+| Linking the two runs for cost                                              | Drop     | Both are runs of the same thread in the admin's cost views.                                                                                                                                                                         |
+| Suppressing the "selected model changed" notice on the coding run's answer | Drop     | It is true there, and the planner's answer already says who takes over.                                                                                                                                                             |
+| Studio support                                                             | Defer    | Until someone replays a coding handoff in Studio.                                                                                                                                                                                   |
 
 ## Work
 

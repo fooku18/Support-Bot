@@ -293,7 +293,10 @@ export class AdminStore {
       toolStatuses: await this.listToolStatuses(),
       channelTools: await this.listChannelTools(),
       modelAssignments: await this.listModelAssignments(),
-      codingModelAssignments: await this.listCodingModelAssignments(),
+      codingModelAssignments: await this.listModelAssignments(
+        undefined,
+        'coding_model_assignments',
+      ),
       effortAssignments: await this.listEffortAssignments(),
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
@@ -944,14 +947,14 @@ export class AdminStore {
   // -- models ----------------------------------------------------------------
 
   /** Admin model choices; `channel_id = ''` stores the workspace default. */
-  async listModelAssignments(teamId?: string): Promise<ModelAssignmentRow[]> {
+  async listModelAssignments(
+    teamId?: string,
+    table: ModelTable = 'model_assignments',
+  ): Promise<ModelAssignmentRow[]> {
     const rows =
       teamId === undefined
-        ? await this.all('SELECT * FROM model_assignments ORDER BY team_id, channel_id')
-        : await this.all(
-            'SELECT * FROM model_assignments WHERE team_id = ? ORDER BY channel_id',
-            teamId,
-          );
+        ? await this.all(`SELECT * FROM ${table} ORDER BY team_id, channel_id`)
+        : await this.all(`SELECT * FROM ${table} WHERE team_id = ? ORDER BY channel_id`, teamId);
     return rows.map((row) => ({
       teamId: String(row.team_id),
       channelId: row.channel_id === '' ? null : String(row.channel_id),
@@ -960,28 +963,13 @@ export class AdminStore {
   }
 
   /** The stored choice of a channel, or with `channelId` null the workspace default. */
-  async modelAssignment(teamId: string, channelId: string | null): Promise<string | null> {
+  async modelAssignment(
+    teamId: string,
+    channelId: string | null,
+    table: ModelTable = 'model_assignments',
+  ): Promise<string | null> {
     const row = await this.get(
-      'SELECT model_key FROM model_assignments WHERE team_id = ? AND channel_id = ?',
-      teamId,
-      channelId ?? '',
-    );
-    return row === undefined ? null : String(row.model_key);
-  }
-
-  async listCodingModelAssignments(): Promise<ModelAssignmentRow[]> {
-    return (
-      await this.all('SELECT * FROM coding_model_assignments ORDER BY team_id, channel_id')
-    ).map((row) => ({
-      teamId: String(row.team_id),
-      channelId: row.channel_id === '' ? null : String(row.channel_id),
-      modelKey: String(row.model_key),
-    }));
-  }
-
-  async codingModelAssignment(teamId: string, channelId: string | null): Promise<string | null> {
-    const row = await this.get(
-      'SELECT model_key FROM coding_model_assignments WHERE team_id = ? AND channel_id = ?',
+      `SELECT model_key FROM ${table} WHERE team_id = ? AND channel_id = ?`,
       teamId,
       channelId ?? '',
     );
@@ -1018,10 +1006,14 @@ export class AdminStore {
   ): Promise<CompiledDocument> {
     checkModelKey(key, allowed);
     if (effort !== undefined) checkEffort(effort);
-    if (codingKey !== undefined) checkModelKey(codingKey, allowed);
     return (
       await this.mutate(actor, 'workspace.model', teamId, { key, effort, codingKey }, async () => {
         await this.requireInstallation(teamId);
+        if (
+          codingKey !== undefined &&
+          codingKey !== (await this.modelAssignment(teamId, null, 'coding_model_assignments'))
+        )
+          checkModelKey(codingKey, allowed);
         await this.storeModelAssignment(teamId, '', key);
         if (effort !== undefined) await this.storeEffortAssignment(teamId, '', effort);
         if (codingKey !== undefined)
@@ -1225,7 +1217,7 @@ export class AdminStore {
     teamId: string,
     channelId: string,
     key: string | null,
-    table: 'model_assignments' | 'coding_model_assignments' = 'model_assignments',
+    table: ModelTable = 'model_assignments',
   ): Promise<void> {
     if (key === null) {
       await this.run(
@@ -1892,11 +1884,14 @@ export class AdminStore {
   }
 }
 
+type ModelTable = 'model_assignments' | 'coding_model_assignments';
+
 /**
  * A new choice must be a valid key of the deployment allowlist (when one is
  * configured). Stored keys are never re-checked: a key the operator removes
  * later stays visible and falls back per run (D3).
  */
+
 function checkModelKey(key: string | null, allowed: readonly string[] | null): void {
   if (key === null) return;
   if (!validModelKey(key)) {

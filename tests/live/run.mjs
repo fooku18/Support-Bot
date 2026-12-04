@@ -1018,8 +1018,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
       };
     },
     setEnabled: (enabled) => call('PUT', channel, { enabled }),
-    setModel: (key, fingerprint) => call('PUT', `${channel}/model`, { key, fingerprint }),
-    setCodingModel: (key, codingKey, fingerprint) =>
+    setModel: (key, fingerprint, codingKey) =>
       call('PUT', `${channel}/model`, { key, codingKey, fingerprint }),
     setPrompt: (text, fingerprint) => call('PUT', `${channel}/prompt`, { text, fingerprint }),
   };
@@ -1914,7 +1913,7 @@ export async function runScenario({
       now.keys.find((k) => models[k] && models[k] !== from) ?? fail('alternate_model_required');
     report.codingModel = { original: now.codingModel, target, restored: false };
     save();
-    await admin.setCodingModel(now.model, target, now.fingerprint);
+    await admin.setModel(now.model, now.fingerprint, target);
     report.codingModel.set = (await admin.settings()).codingModel === target;
     save();
     if (!report.codingModel.set) fail('coding_model_unconfirmed');
@@ -1925,7 +1924,7 @@ export async function runScenario({
     try {
       const now = await admin.settings();
       if (now.codingModel !== cm.original)
-        await admin.setCodingModel(now.model, cm.original, now.fingerprint);
+        await admin.setModel(now.model, now.fingerprint, cm.original);
       cm.restored = (await admin.settings()).codingModel === cm.original;
     } catch {
       cm.restored = false;

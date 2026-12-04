@@ -1758,6 +1758,11 @@ async function client() {
       )
     ).rows;
     assert.equal(requests.length, 1, 'one coding run per planning run');
+    const marked = await pool.query(
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='plan-handoff'",
+      [planningRun],
+    );
+    assert.equal(marked.rowCount, 1, 'the planning run records its handoff');
     codingRun = requests[0];
     assert.equal(requests[0].accepted.phase, 'coding');
     assert.equal(requests[0].accepted.userId, 'UOWNER');

@@ -336,17 +336,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             sandbox,
             status: (text) => reportStatus?.(text),
-            handoff: (plan: string) => {
-              const coder =
-                r.accepted.phase === 'coding'
-                  ? undefined
-                  : resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, 'coding');
+            handoff: async (plan: string) => {
+              if (r.accepted.phase === 'coding' || !options.send || closing) return false;
+              const coder = resolveChannelModel(
+                cfg,
+                r.accepted.teamId,
+                r.accepted.channelId,
+                'coding',
+              );
               if (
                 !coder ||
                 JSON.stringify(modelConversationIdentity(coder)) ===
                   JSON.stringify(modelConversationIdentity(model))
               )
                 return false;
+              await options.pool.query(
+                "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
+                [r.run_id, r.accepted.userId],
+              );
               handoffs.set(r.run_id, plan);
               return true;
             },
@@ -874,7 +881,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * whether its watch is still the one it was decided for (checked under
      * the task lock).
      */
-    fix: false | { current: () => boolean; assigned: () => Promise<boolean> } = false,
+    fix:
+      false | { current: () => boolean; assigned: () => Promise<boolean>; owner?: string } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -927,12 +935,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
     if (
       isHandoffEvent(safe.eventId) ||
-      (
-        await options.pool.query(
-          "SELECT 1 FROM native_agents.requests WHERE task_key=$1 AND accepted->>'phase'='coding' LIMIT 1",
-          [r.task_key],
-        )
-      ).rowCount
+      (channel.codingModelKey !== null &&
+        !newThread &&
+        (
+          await options.pool.query(
+            `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'='coding'
+               OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id AND a.action='plan-handoff')) LIMIT 1`,
+            [r.task_key],
+          )
+        ).rowCount)
     )
       safe.phase = 'coding';
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
@@ -970,7 +981,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             [r.task_key],
           )
         ).rows[0];
-        if (!current) fail('thread_owner_required');
+        if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
+          fail('thread_owner_required');
         // Also a question whose notice awaits presentation: its run left the
         // task lock before the notice was recorded (C-R9-03).
         if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
@@ -1063,11 +1075,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const send = options.send;
     if (!send) return;
     try {
-      const cancelled = await options.pool.query(
-        "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
-        [r.run_id],
-      );
-      if (cancelled.rowCount) return;
+      await stopped(r);
       await delivery
         .present(r.run_id, r.accepted.userId, r.owner, send)
         .catch((error: unknown) =>
@@ -1075,30 +1083,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             `native handoff presentation refused run_id=${r.run_id} reason=${reason(error)}`,
           ),
         );
-      for (let waited = 0; waited < 30; waited++) {
-        const pendingAnswer = await options.pool.query(
-          "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome IN ('retained','uncertain')",
-          [r.run_id],
-        );
-        if (!pendingAnswer.rowCount) break;
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-      const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.
-
-${plan}`;
+      const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.\n\n${plan}`;
       const accepted: NativeAgentInput = {
-        installationId: r.accepted.installationId,
-        teamId: r.accepted.teamId,
-        channelId: r.accepted.channelId,
-        rootTs: r.accepted.rootTs,
+        ...inputIdentity(r.accepted),
         eventId: handoffEventId(r.run_id),
-        messageTs: r.accepted.messageTs,
-        userId: r.accepted.userId,
-        authorBotId: r.accepted.authorBotId ?? null,
         text: prompt,
         canonicalText: prompt,
       };
-      const started = await accept(() => start(accepted));
+      const guard = { owner: r.owner, current: () => true, assigned: async () => true };
+      let started;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          started = await accept(() => start(accepted, undefined, false, false, guard));
+          break;
+        } catch (error) {
+          if (
+            attempt >= 30 ||
+            !(error instanceof CoordinatorError) ||
+            error.code !== 'answer_presentation_pending'
+          )
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
       options.log.info(`native plan handoff run_id=${r.run_id} coding_run_id=${started.runId}`);
       await delivery.present(started.runId, accepted.userId, started.owner, send);
     } catch (error) {

@@ -2182,7 +2182,7 @@ describe('admin app', () => {
       expect((await channelCoding('sonnet')).status).toBe(200);
       expect(await compiledCoding()).toBe('sonnet');
       await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus' });
-      expect(await store.codingModelAssignment('T0TEAM1', null)).toBe('opus');
+      expect(await store.modelAssignment('T0TEAM1', null, 'coding_model_assignments')).toBe('opus');
       expect(
         (
           await api('/installations/T0TEAM1/channels/C0GENERAL/model', 'PUT', {

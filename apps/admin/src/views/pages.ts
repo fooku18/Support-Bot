@@ -731,7 +731,6 @@ function modelPanel(
         ? `workspace default: ${view.workspace}`
         : `deployment default: ${view.deployment ?? '—'}`
       : `deployment default: ${view.deployment ?? '—'}`;
-  const keys = stored !== null && !view.keys.includes(stored) ? [...view.keys, stored] : view.keys;
   const storedEffort = level === 'channel' ? view.channelEffort : view.workspaceEffort;
   const inheritedEffort =
     level === 'channel' && view.workspaceEffort !== null
@@ -743,7 +742,7 @@ function modelPanel(
       ? `workspace default: ${view.workspaceCoding}`
       : 'the model above';
   const choices = (selected: string | null) =>
-    (selected !== null && !keys.includes(selected) ? [...keys, selected] : keys).map(
+    (selected !== null && !view.keys.includes(selected) ? [...view.keys, selected] : view.keys).map(
       (key) =>
         html`<option value="${key}" ${key === selected ? 'selected' : ''}>
           ${view.labels?.[key] ? `${view.labels[key]} (${key})` : key}${
