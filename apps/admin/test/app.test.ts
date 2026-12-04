@@ -2443,24 +2443,23 @@ describe('admin app', () => {
         ...overrides,
       };
     };
-    const runRow = {
-      runId: 'run-1-abc',
-      attempt: 1,
-      instance: 'test',
-      completedAt: Date.now(),
-      teamId: 'T0TEAM1',
-      channelId: 'C0GENERAL',
-      rootTs: '1716234567.111111',
-      mode: 'answer',
-      model: 'claude-5.5-sonnet',
-      requesterUserId: 'U0ALICE',
-      inputTokens: 1200,
-      outputTokens: 40,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-      estimateUsd: 0.0042,
-      costBasis: 'sdk',
-      outcome: 'completed',
+    const stepRow = () => {
+      const { id, instance, completedAt, teamId, channelId, requesterUserId, runId, mode } =
+        requestRow();
+      return {
+        id,
+        instance,
+        completedAt,
+        teamId,
+        channelId,
+        requesterUserId,
+        runId,
+        mode,
+        route: 'anthropic',
+        model: 'claude-5.5-sonnet',
+        connection: 'anthropic',
+        estimateUsd: 0.0042,
+      };
     };
     const signIn = async (): Promise<string> => {
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
@@ -2477,16 +2476,23 @@ describe('admin app', () => {
     };
 
     it('takes ledger rows from the runner with the internal token only', async () => {
-      const batch = { requests: [requestRow(), requestRow()], runs: [runRow] };
+      const batch = { requests: [requestRow(), requestRow()], steps: [stepRow()] };
       expect((await postCosts(batch, { authorization: 'Bearer wrong' })).status).toBe(401);
       expect((await postCosts(batch, { 'x-forwarded-for': '203.0.113.9' })).status).toBe(404);
       const stored = await postCosts(batch);
       expect(stored.status).toBe(200);
-      expect(await stored.json()).toEqual({ stored: { requests: 2, runs: 1 } });
+      expect(await stored.json()).toEqual({ stored: { requests: 2 } });
       // Ledger writes are telemetry, not audited configuration.
       expect((await store.listAudit(50)).some((entry) => entry.action.startsWith('cost'))).toBe(
         false,
       );
+    });
+
+    it('accepts a batch from an older runner that still sends an empty runs list', async () => {
+      const stored = await postCosts({ requests: [requestRow()], runs: [], steps: [stepRow()] });
+      expect(stored.status).toBe(200);
+      expect(await stored.json()).toEqual({ stored: { requests: 1 } });
+      expect((await store.costLedgerStatus()).requestRows).toBe(1);
     });
 
     it('counts the inference requests of one run for the internal token only', async () => {
@@ -2538,7 +2544,7 @@ describe('admin app', () => {
       // Two full batches (above the 64 KiB form limit) fit; more than 256 KiB does not.
       const full = {
         requests: Array.from({ length: 200 }, () => requestRow()),
-        runs: Array.from({ length: 200 }, (_value, index) => ({ ...runRow, attempt: index + 1 })),
+        steps: Array.from({ length: 200 }, () => stepRow()),
       };
       expect(JSON.stringify(full).length).toBeGreaterThan(64 * 1024);
       expect((await postCosts(full)).status).toBe(200);
@@ -2556,7 +2562,7 @@ describe('admin app', () => {
     it('serves /api/costs to an API token or a session, never anonymously', async () => {
       await postCosts({
         requests: [requestRow({ outcome: 'interrupted' }), requestRow()],
-        runs: [runRow],
+        steps: [stepRow()],
       });
       expect((await call('/api/costs')).status).toBe(401);
       expect((await call('/api/costs', { headers: { authorization: 'Bearer nope' } })).status).toBe(
@@ -2579,15 +2585,24 @@ describe('admin app', () => {
       expect(view.rows[0]).toMatchObject({
         key: { teamId: 'T0TEAM1', channelId: 'C0GENERAL' },
         requests: 2,
-        runs: 1,
         completedRequests: 1,
         interruptedRequests: 1,
-        billedUsd: null,
-        estimateUsd: 0.0042,
+        stepUsd: 0.0042,
       });
-      expect(view.ledger).toMatchObject({
+      for (const key of [
+        'runs',
+        'estimateUsd',
+        'billedUsd',
+        'cacheReadTokens',
+        'cacheCreationTokens',
+      ]) {
+        expect(view.totals).not.toHaveProperty(key);
+        expect(view.rows[0]).not.toHaveProperty(key);
+      }
+      expect(view.ledger).toEqual({
         requestRows: 2,
-        runRows: 1,
+        lastReceivedAt: expect.any(Number),
+        firstDay: expect.any(String),
         instances: ['test'],
         retentionDays: 400,
       });
@@ -2602,7 +2617,7 @@ describe('admin app', () => {
     });
 
     it('renders /costs for a session and exports CSV', async () => {
-      await postCosts({ requests: [requestRow()], runs: [runRow] });
+      await postCosts({ requests: [requestRow()] });
       expect((await call('/costs')).headers.get('location')).toBe('/login');
       expect((await call('/costs.csv')).status).toBe(401);
       const cookie = await signIn();

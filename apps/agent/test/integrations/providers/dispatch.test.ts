@@ -393,7 +393,7 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
     access: { connection: 'anthropic', apiKey: 'synthetic-anthropic' },
     fetchImpl,
     accounting: {
-      sink: { recordRequest, recordRun: vi.fn() },
+      sink: { recordRequest },
       run: {
         instance: 'fixture',
         teamId: 'TTEAM',
@@ -476,7 +476,7 @@ describe('connection failures before a response', () => {
         access: { connection: 'anthropic', apiKey: 'synthetic-anthropic' },
         fetchImpl,
         accounting: {
-          sink: { recordRequest, recordRun: vi.fn() },
+          sink: { recordRequest },
           run: {
             instance: 'fixture',
             teamId: 'TTEAM',

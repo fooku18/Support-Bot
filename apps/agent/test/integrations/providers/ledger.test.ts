@@ -16,17 +16,23 @@ import {
   COST_ROWS_METRIC,
   CostLedger,
   type CostRequestRow,
-  type CostRunRow,
   type RequestObservation,
 } from '../../../src/integrations/providers/ledger.js';
 import { TestCounters } from '../helpers/counters.js';
 
 const ADMIN_TOKEN = 'admin-internal-token-0123456789abcdef';
 
+interface StepRow {
+  id: string;
+  runId: string;
+  model: string;
+  estimateUsd: number | null;
+}
+
 interface Post {
   authorization: string | undefined;
   requests: CostRequestRow[];
-  runs: CostRunRow[];
+  steps?: StepRow[];
 }
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -42,7 +48,7 @@ async function fakeAdmin(answer: (post: Post) => number = () => 204) {
     req.on('end', () => {
       expect(req.method).toBe('POST');
       expect(req.url).toBe('/internal/costs');
-      const parsed = JSON.parse(body) as { requests: CostRequestRow[]; runs: CostRunRow[] };
+      const parsed = JSON.parse(body) as Omit<Post, 'authorization'>;
       const post = { authorization: req.headers.authorization, ...parsed };
       posts.push(post);
       res.writeHead(answer(post));
@@ -82,28 +88,6 @@ const OBSERVATION: RequestObservation = {
   outputTokens: 5,
 };
 
-function runRow(attempt: number): CostRunRow {
-  return {
-    runId: 'run-1-abc',
-    attempt,
-    instance: 'test',
-    completedAt: Date.UTC(2026, 9, 15, 12),
-    teamId: 'T0123456789',
-    channelId: 'C0TEST0001',
-    rootTs: '1716234567.111111',
-    mode: 'answer',
-    model: 'claude-5.5-sonnet',
-    requesterUserId: 'UHUMAN1',
-    inputTokens: 10,
-    outputTokens: 5,
-    cacheReadTokens: 0,
-    cacheCreationTokens: 0,
-    estimateUsd: 0.002,
-    costBasis: 'sdk',
-    outcome: 'completed',
-  };
-}
-
 function ledgerFor(url: string, extra: Partial<ConstructorParameters<typeof CostLedger>[0]> = {}) {
   const lines: string[] = [];
   const metrics = new TestCounters();
@@ -139,7 +123,7 @@ function metric(metrics: TestCounters, name: string): number {
 }
 
 describe('cost ledger client', () => {
-  it('posts request and run rows with the internal token and the run attribution', async () => {
+  it('posts request and step rows with the internal token and the run attribution', async () => {
     const admin = await fakeAdmin();
     const { ledger, metrics } = ledgerFor(admin.url);
     ledger.recordRequest(RUN, OBSERVATION);
@@ -147,7 +131,7 @@ describe('cost ledger client', () => {
       { ...RUN, mode: 'studio', model: testSelection('opus', 'claude-5-opus') },
       OBSERVATION,
     );
-    ledger.recordRun(runRow(1));
+    ledger.recordStep(RUN, 0.002);
     await ledger.flush();
     expect(admin.posts).toHaveLength(1);
     const [post] = admin.posts;
@@ -172,7 +156,10 @@ describe('cost ledger client', () => {
       runId: RUN.runId,
       model: 'claude-5-opus',
     });
-    expect(post?.runs).toEqual([runRow(1)]);
+    expect(post?.steps).toEqual([
+      expect.objectContaining({ runId: RUN.runId, model: 'claude-5.5-sonnet', estimateUsd: 0.002 }),
+    ]);
+    expect(post).not.toHaveProperty('runs');
     expect(ledger.pending).toBe(0);
     expect(metric(metrics, COST_ROWS_METRIC)).toBe(3);
   });
@@ -182,15 +169,15 @@ describe('cost ledger client', () => {
     const { ledger } = ledgerFor(admin.url, { batchRows: 3, flushMs: 60_000 });
     // A full batch triggers a flush by itself.
     for (let i = 0; i < 7; i += 1) ledger.recordRequest(RUN, OBSERVATION);
-    for (let i = 1; i <= 4; i += 1) ledger.recordRun(runRow(i));
+    for (let i = 1; i <= 4; i += 1) ledger.recordStep(RUN, i);
     await ledger.flush(true);
-    expect(admin.posts.every((post) => post.requests.length <= 3 && post.runs.length <= 3)).toBe(
-      true,
-    );
+    expect(
+      admin.posts.every((post) => post.requests.length <= 3 && (post.steps ?? []).length <= 3),
+    ).toBe(true);
     expect(admin.posts.flatMap((post) => post.requests)).toHaveLength(7);
-    expect(admin.posts.flatMap((post) => post.runs.map((row) => row.attempt))).toEqual([
-      1, 2, 3, 4,
-    ]);
+    expect(admin.posts.flatMap((post) => (post.steps ?? []).map((row) => row.estimateUsd))).toEqual(
+      [1, 2, 3, 4],
+    );
     expect(new Set(admin.posts.flatMap((post) => post.requests.map((row) => row.id))).size).toBe(7);
     expect(ledger.pending).toBe(0);
   });
@@ -254,9 +241,9 @@ describe('cost ledger client', () => {
   });
 
   it('drops a batch the admin refuses as invalid instead of retrying it forever', async () => {
-    const admin = await fakeAdmin((post) => (post.runs.length > 0 ? 400 : 204));
+    const admin = await fakeAdmin((post) => ((post.steps ?? []).length > 0 ? 400 : 204));
     const { ledger, metrics, lines } = ledgerFor(admin.url);
-    ledger.recordRun(runRow(1));
+    ledger.recordStep(RUN, 0.002);
     await ledger.flush();
     expect(ledger.pending).toBe(0);
     expect(metric(metrics, COST_ROWS_DROPPED_METRIC)).toBe(1);

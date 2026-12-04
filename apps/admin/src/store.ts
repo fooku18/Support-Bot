@@ -27,7 +27,6 @@ import {
   type CostGroup,
   type CostLedgerStatus,
   type CostRequestRow,
-  type CostRunRow,
   type CostStepRow,
   type CostSums,
 } from './costs.js';
@@ -1424,26 +1423,16 @@ export class AdminStore {
    */
   async recordCostRows(batch: {
     requests: CostRequestRow[];
-    runs: CostRunRow[];
     steps?: CostStepRow[];
-  }): Promise<{
-    requests: number;
-    runs: number;
-  }> {
+  }): Promise<{ requests: number }> {
     const now = Date.now();
     const insertRequest = `INSERT INTO provider_requests (id, instance, day, completed_at, received_at, team_id,
          channel_id, root_ts, run_id, run_seq, attempt, mode, requester_user_id, model, route,
          connection, status, duration_ms, outcome, input_tokens, output_tokens)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`;
-    const insertRun = `INSERT INTO cost_runs (run_id, attempt, instance, day, completed_at, received_at,
-         team_id, channel_id, root_ts, mode, model, requester_user_id, input_tokens, output_tokens,
-         cache_read_tokens, cache_creation_tokens, estimate_usd, cost_basis, outcome)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (run_id, attempt) DO NOTHING`;
     return await this.transaction(async () => {
       let requests = 0;
-      let runs = 0;
       for (const row of batch.requests) {
         requests += await this.run(
           insertRequest,
@@ -1470,30 +1459,6 @@ export class AdminStore {
           row.outputTokens,
         );
       }
-      for (const row of batch.runs) {
-        runs += await this.run(
-          insertRun,
-          row.runId,
-          row.attempt,
-          row.instance,
-          utcDay(row.completedAt),
-          row.completedAt,
-          now,
-          row.teamId,
-          row.channelId,
-          row.rootTs,
-          row.mode,
-          row.model,
-          row.requesterUserId,
-          row.inputTokens,
-          row.outputTokens,
-          row.cacheReadTokens,
-          row.cacheCreationTokens,
-          row.estimateUsd,
-          row.costBasis,
-          row.outcome,
-        );
-      }
       let steps = 0;
       for (const row of batch.steps ?? []) {
         steps += await this.run(
@@ -1513,14 +1478,14 @@ export class AdminStore {
           row.estimateUsd,
         );
       }
-      if (requests + runs + steps > 0) this.notify(['costs']);
-      return { requests, runs };
+      if (requests + steps > 0) this.notify(['costs']);
+      return { requests };
     });
   }
 
   /**
    * Sums per group over the UTC days `from`..`to` (inclusive), computed by
-   * query (D6). Request sums and run sums are grouped separately and joined
+   * query (D6). Request sums and step sums are grouped separately and joined
    * on the group key.
    */
   async costSums(range: { from: string; to: string }, group: CostGroup): Promise<CostSums[]> {
@@ -1561,25 +1526,6 @@ export class AdminStore {
       sums.inputTokens = Number(row.input_tokens);
       sums.outputTokens = Number(row.output_tokens);
     }
-    if (group !== 'route' && group !== 'model') {
-      for (const row of await this.all(
-        `SELECT ${select}, COUNT(*) AS runs,
-           SUM(CASE WHEN estimate_usd IS NOT NULL THEN 1 ELSE 0 END) AS with_estimate,
-           COALESCE(SUM(estimate_usd), 0) AS estimate_usd,
-           COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens,
-           COALESCE(SUM(cache_read_tokens), 0) AS cache_read, COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation
-         FROM cost_runs WHERE day BETWEEN ? AND ? GROUP BY ${select}`,
-        range.from,
-        range.to,
-      )) {
-        const sums = entry(row);
-        sums.runs = Number(row.runs);
-        sums.runsWithEstimate = Number(row.with_estimate);
-        sums.estimateUsd = Number(row.estimate_usd);
-        sums.cacheReadTokens = Number(row.cache_read);
-        sums.cacheCreationTokens = Number(row.cache_creation);
-      }
-    }
     for (const row of await this.all(
       `SELECT ${select}, COUNT(*) AS steps, COUNT(estimate_usd) AS priced_steps, COALESCE(SUM(estimate_usd),0) AS step_usd FROM agent_step_estimates WHERE day BETWEEN ? AND ? GROUP BY ${select}`,
       range.from,
@@ -1594,19 +1540,16 @@ export class AdminStore {
   }
 
   /** Deletes ledger rows of UTC days older than `retentionDays`; audited when it deleted any. */
-  async pruneCosts(
-    retentionDays: number,
-    now = Date.now(),
-  ): Promise<{ requests: number; runs: number }> {
+  async pruneCosts(retentionDays: number, now = Date.now()): Promise<{ requests: number }> {
     return this.transaction(async () => {
       const before = utcDay(now - retentionDays * 86_400_000);
       const requests = await this.run('DELETE FROM provider_requests WHERE day < ?', before);
       await this.run('DELETE FROM agent_step_estimates WHERE day < ?', before);
-      const runs = await this.run('DELETE FROM cost_runs WHERE day < ?', before);
-      if (requests > 0 || runs > 0) {
-        await this.audit('system', 'costs.prune', 'costs', { before, requests, runs });
+      await this.run('DELETE FROM cost_runs WHERE day < ?', before);
+      if (requests > 0) {
+        await this.audit('system', 'costs.prune', 'costs', { before, requests });
       }
-      return { requests, runs };
+      return { requests };
     });
   }
 
@@ -1667,25 +1610,12 @@ export class AdminStore {
     const requests = await this.get(
       'SELECT COUNT(*) AS n, MAX(received_at) AS last, MIN(day) AS first FROM provider_requests',
     );
-    const runs = await this.get(
-      'SELECT COUNT(*) AS n, MAX(received_at) AS last, MIN(day) AS first FROM cost_runs',
-    );
-    const last = [requests?.last, runs?.last]
-      .filter((value) => value !== null && value !== undefined)
-      .map(Number);
-    const first = [requests?.first, runs?.first]
-      .filter((value) => value !== null && value !== undefined)
-      .map(String)
-      .sort();
     return {
       requestRows: Number(requests?.n ?? 0),
-      runRows: Number(runs?.n ?? 0),
-      lastReceivedAt: last.length === 0 ? null : Math.max(...last),
-      firstDay: first[0] ?? null,
+      lastReceivedAt: requests?.last == null ? null : Number(requests.last),
+      firstDay: requests?.first == null ? null : String(requests.first),
       instances: (
-        await this.all(
-          'SELECT instance FROM provider_requests UNION SELECT instance FROM cost_runs ORDER BY instance',
-        )
+        await this.all('SELECT DISTINCT instance FROM provider_requests ORDER BY instance')
       ).map((row) => String(row.instance)),
     };
   }

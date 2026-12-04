@@ -29,6 +29,13 @@ priced generation. Both receive the same estimate from the agent.
   prices on four live attempts. The retained test store already has migrations
   `0010-provider-request-spend` and `0011-agent-step-estimates`: preserve their
   identities; the nullable request column is unused.
+- Removed the unused run ledger and billed column from code: the agent never
+  recorded run rows and nothing wrote `billed_usd`, so the Costs API, CSV and
+  pages only showed empty or zero runs, run estimates, cache tokens, billed USD
+  and run rows. The `cost_runs` table and `billed_usd` column stay, with no
+  migration, and retention still prunes `cost_runs`. Admin still accepts and
+  ignores the `runs` list that agents released before this change send, so
+  Admin can deploy first.
 
 ## Verification
 
@@ -41,14 +48,24 @@ priced generation. Both receive the same estimate from the agent.
   5/5 steps ($0.05375942) and 3/3 steps ($0.20104799).
 - T4 passed all eight scenarios (`suite-5111c37b-dd48-4a65-906e-ca23b6b4b336`)
   after fixing the stub's handling of quoted Slack history. Gateway mode restored.
+- Run ledger removal on `b7ec5be9`: T0 passed (typecheck, lint, knip,
+  format). T1–T2 passed natively with the Linux-only tests in a Linux
+  container (admin 188 with 2 Postgres tests left to T3, agent 1370, root
+  tests). T3 `settings` passed, covering the Postgres admin store
+  (`10add9b7`), and T3 `application` passed (90 records, `6026dae2`).
 
 ## Rollout
 
 - [x] Implement the shared estimate, review it and verify it on the designated
       test instance.
-- [ ] Verify the final cleanup and land the PR.
-- [ ] Verify the published image digest, back up settings, drain, deploy with
+- [x] Verify the final cleanup and land the PR.
+- [x] Verify the published image digest, back up settings, drain, deploy with
       admin ready before the runner, and record the deployed and rollback
-      digests. Both migrations are additive.
-- [ ] Verify production pricing coverage. The live comparison above covers
-      Sonnet on the test gateway, not other aliases or production Studio access.
+      digests. Both migrations are additive. Deployed with deployment MR !81.
+- [x] Verify production pricing coverage. On 2026-12-04 Admin held 81 priced
+      Sonnet and 9 priced Opus steps and no unpriced step. Production Studio
+      access is deferred: Admin is the record for spend per channel, Studio a
+      per-run view of the same estimate.
+- [ ] Deploy the run ledger removal and check the Costs page on staging.
+- [ ] In the next release, stop accepting the `runs` list in `parseCostBatch`:
+      every agent then posts without it.
