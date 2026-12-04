@@ -22,6 +22,7 @@ function document() {
     modelAssignments: [{ teamId: 'TTEAM', channelId: 'CCHAN', modelKey: 'small' }],
     effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
     promptAssignments: [
+      { teamId: 'TTEAM', channelId: null, text: 'Exact workspace instructions' },
       { teamId: 'TTEAM', channelId: 'CCHAN', text: 'Exact channel instructions' },
     ],
     replySettings: [{ teamId: 'TTEAM', channelId: 'CCHAN', autoReplies: false }],
@@ -66,6 +67,7 @@ it('retains every compiled admin section, source identity and exact channel choi
     channelName: 'team-support',
     modelKey: 'small',
     effort: 'high',
+    workspacePrompt: 'Exact workspace instructions',
     systemPrompt: 'Exact channel instructions',
     autoReplies: false,
     tools: [{ instanceId: 'ti_0000000000000001', credentialVersion: 3 }],
@@ -102,6 +104,9 @@ it('refuses malformed or omitted sections even when their document hash is recom
     },
     (v) => {
       v.toolAssignments[0]!.systemPrompt = '';
+    },
+    (v) => {
+      v.toolAssignments[0]!.workspacePrompt = '';
     },
     (v) => {
       v.toolAssignments[0]!.effort = 'huge';

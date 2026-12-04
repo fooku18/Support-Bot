@@ -1996,13 +1996,14 @@ describe('admin app', () => {
       expectNoSecret(channelPage);
       expect(channelPage).toContain('No channel prompt');
 
-      // Prompts: the workspace default, a channel override (CRLF from the
-      // browser is normalized), an over-long body as a notice, a clear.
+      // Prompts: the workspace prompt, a channel prompt sent after it (CRLF
+      // from the browser is normalized), an over-long body as a notice, a clear.
       await form('/workspaces/T0TEAM1/tools/prompt', { csrf, text: 'Answer in <German>.' }, cookie);
       expect(await store.promptAssignment('T0TEAM1', null)).toBe('Answer in <German>.');
       expect(await page('/workspaces/T0TEAM1/tools')).toContain('Answer in &lt;German&gt;.');
       let promptPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(promptPage).toContain('from the workspace');
+      expect(promptPage).toContain('No channel prompt');
+      expect(promptPage).toContain('Workspace prompt (sent first)');
       expect(promptPage).toContain('<pre>Answer in &lt;German&gt;.</pre>');
       await form(
         '/workspaces/T0TEAM1/channels/C0GENERAL/prompt',
@@ -2025,9 +2026,9 @@ describe('admin app', () => {
       );
       promptPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
       expect(promptPage).toContain('at most 4000 characters');
-      expect(promptPage).toContain('from the channel');
+      expect(promptPage).toContain('after the workspace prompt');
       expect(promptPage).toContain('&quot;systemPrompt&quot;: &quot;Line one\\nLine two&quot;');
-      expect(promptPage).toContain('Clear (inherit)');
+      expect(promptPage).toMatch(/>Clear<\/button>/);
       await form(
         '/workspaces/T0TEAM1/channels/C0GENERAL/prompt',
         {
@@ -2273,17 +2274,14 @@ describe('admin app', () => {
 
   describe('channel prompt', () => {
     type PromptBody = {
-      effective: string | null;
-      source: string;
       channel: string | null;
       workspace: string | null;
-      chars: number;
       maxChars: number;
       configVersion?: number;
     };
     type ChannelBody = {
       prompt: PromptBody;
-      compiled: { systemPrompt: string | null } | null;
+      compiled: { workspacePrompt: string | null; systemPrompt: string | null } | null;
     };
     const channelPrompt = async (text: unknown): Promise<Response> =>
       await api('/installations/T0TEAM1/channels/C0GENERAL/prompt', 'PUT', {
@@ -2298,13 +2296,10 @@ describe('admin app', () => {
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
     });
 
-    it('resolves channel → workspace → none, audited, and recompiles', async () => {
+    it('stores workspace and channel prompts side by side, audited, and recompiles', async () => {
       expect((await view()).prompt).toMatchObject({
-        effective: null,
-        source: 'none',
         channel: null,
         workspace: null,
-        chars: 0,
         maxChars: 4000,
       });
       expect((await view()).compiled?.systemPrompt).toBeNull();
@@ -2314,34 +2309,37 @@ describe('admin app', () => {
       });
       expect(workspace.status).toBe(200);
       expect(await workspace.json()).toMatchObject({
-        effective: 'Answer in German.',
-        source: 'workspace',
-        chars: 17,
+        workspace: 'Answer in German.',
       });
       expect(await (await api('/installations/T0TEAM1/prompt')).json()).toMatchObject({
         workspace: 'Answer in German.',
       });
-      expect((await view()).compiled?.systemPrompt).toBe('Answer in German.');
+      expect((await view()).compiled).toMatchObject({
+        workspacePrompt: 'Answer in German.',
+        systemPrompt: null,
+      });
 
       const set = await channelPrompt('Answer in French.');
       expect(set.status).toBe(200);
       const body = (await set.json()) as PromptBody;
       expect(body).toMatchObject({
-        effective: 'Answer in French.',
-        source: 'channel',
+        channel: 'Answer in French.',
         workspace: 'Answer in German.',
       });
       const config = (await (await internalConfig()).json()) as CompiledDocument;
       expect(config.version).toBe(body.configVersion);
-      expect(config.toolAssignments[0]?.systemPrompt).toBe('Answer in French.');
+      expect(config.toolAssignments[0]).toMatchObject({
+        workspacePrompt: 'Answer in German.',
+        systemPrompt: 'Answer in French.',
+      });
 
-      // Whitespace clears and inherits again; the same value twice keeps the version.
+      // Whitespace clears the channel prompt; the same value twice keeps the version.
       const cleared = (await (await channelPrompt('   ')).json()) as PromptBody;
-      expect(cleared).toMatchObject({ effective: 'Answer in German.', source: 'workspace' });
+      expect(cleared).toMatchObject({ channel: null, workspace: 'Answer in German.' });
       const again = (await (await channelPrompt(null)).json()) as PromptBody;
       expect(again.configVersion).toBe(cleared.configVersion);
       await api('/installations/T0TEAM1/prompt', 'PUT', { text: null });
-      expect((await view()).compiled?.systemPrompt).toBeNull();
+      expect((await view()).compiled).toMatchObject({ workspacePrompt: null, systemPrompt: null });
 
       const actions = (await store.listAudit(20)).map((row) => [
         row.action,

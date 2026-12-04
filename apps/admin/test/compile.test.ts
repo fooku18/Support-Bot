@@ -308,6 +308,7 @@ describe('compileDocument tool assignments', () => {
       channelName: null,
       modelKey: null,
       effort: null,
+      workspacePrompt: null,
       systemPrompt: null,
       autoReplies: true,
       newThreads: false,
@@ -585,19 +586,20 @@ describe('compileDocument tool assignments', () => {
     expect(after.authorizationPolicy).toEqual(before.authorizationPolicy);
   });
 
-  it('compiles the effective system prompt: channel replaces workspace, else null', () => {
+  it('compiles the workspace and the channel prompt side by side', () => {
     const channels = [...base.channels, { teamId: 'T0TEAM1', channelId: 'C0CHAN3', enabled: true }];
     const prompts = (
       promptAssignments: Parameters<typeof compileDocument>[1]['promptAssignments'],
     ) =>
       compileDocument(20, { ...base, channels, promptAssignments }).toolAssignments.map((row) => [
         row.channelId,
+        row.workspacePrompt,
         row.systemPrompt,
       ]);
     expect(prompts([])).toEqual([
-      ['C0CHAN1', null],
-      ['C0CHAN2', null],
-      ['C0CHAN3', null],
+      ['C0CHAN1', null, null],
+      ['C0CHAN2', null, null],
+      ['C0CHAN3', null, null],
     ]);
     const assignments = [
       { teamId: 'T0TEAM1', channelId: null, text: 'Answer in German.' },
@@ -607,9 +609,9 @@ describe('compileDocument tool assignments', () => {
       { teamId: 'T0OTHER', channelId: null, text: 'Other.' },
     ];
     expect(prompts(assignments)).toEqual([
-      ['C0CHAN1', 'Answer in German.'],
-      ['C0CHAN2', 'Answer in French.'],
-      ['C0CHAN3', 'Answer in German.'],
+      ['C0CHAN1', 'Answer in German.', null],
+      ['C0CHAN2', 'Answer in German.', 'Answer in French.'],
+      ['C0CHAN3', 'Answer in German.', null],
     ]);
     const before = compileDocument(21, { ...base, channels });
     const after = compileDocument(21, { ...base, channels, promptAssignments: assignments });

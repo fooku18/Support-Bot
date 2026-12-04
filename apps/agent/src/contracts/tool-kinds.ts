@@ -480,10 +480,10 @@ export interface ChannelToolAssignment {
    */
   modelKey: string | null;
   effort: string | null;
+  workspacePrompt: string | null;
   /**
-   * The channel's effective system prompt (channel prompt, else the
-   * workspace prompt); null: the runner's fixed prompt alone. The runner
-   * appends it after its fixed rules when it prepares a turn.
+   * The channel's own system prompt; null: none. The runner sends the
+   * workspace prompt and then this one after its fixed rules.
    */
   systemPrompt: string | null;
   /**
