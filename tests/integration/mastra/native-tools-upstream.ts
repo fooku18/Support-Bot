@@ -2,8 +2,8 @@
  * Fake upstream of the `tools` suite (T3): one HTTPS server that the egress
  * proxy reaches under the real service host names (Docker network aliases).
  * It answers only the requests the CLI runtime makes for one representative
- * read per tool kind (five for GitLab) and for the three trusted GitLab writes
- * (merge request create and update, project upload), with fixtures that hold only the response fields the
+ * read per tool kind (five for GitLab) and for the four trusted GitLab writes
+ * (merge request create, update and close, project upload), with fixtures that hold only the response fields the
  * runtime reads. Every request is recorded with the instances whose
  * credential it carried, never with a header value.
  */
@@ -39,7 +39,7 @@ export const GITLAB_BINARY_PATH = 'assets/logo.png';
 export const GITLAB_BINARY_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
-/** The task branch and merge request of the trusted writes (contract v7). */
+/** The task branch and merge request of the trusted writes (contract v8). */
 /** The task the suite's merge request belongs to; its branch is `support-agent/<first 16>`. */
 export const GITLAB_TASK_ID = '0123456789abcdef'.repeat(2);
 export const GITLAB_TASK_BRANCH = `support-agent/${GITLAB_TASK_ID.slice(0, 16)}`;
@@ -226,7 +226,7 @@ async function answer(
         commit_id: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
         last_commit_id: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
       });
-    // The trusted writes of contract v7, on the fixture project only.
+    // The trusted writes of contract v8, on the fixture project only.
     if (host === GITLAB_HOST && method === 'POST' && path === `${project}/merge_requests`) {
       const body = JSON.parse(await bodyOf(req)) as Record<string, unknown>;
       if (body.source_branch !== GITLAB_TASK_BRANCH || body.target_branch !== 'main')
@@ -272,6 +272,19 @@ async function answer(
         200,
         mergeRequest({ title: 'support-agent: tools suite', ...body } as never, credentials.gitlab),
       );
+    }
+    if (host === GITLAB_HOST && path === `/api/v4/projects/4242/merge_requests/${GITLAB_MR_IID}`) {
+      const task = {
+        ...mergeRequest({ title: 'support-agent: tools suite', description: '' }, ''),
+        description: GITLAB_MR_DESCRIPTION,
+      };
+      if (method === 'GET') return send(res, 200, task);
+      if (method === 'PUT') {
+        const body = await bodyOf(req);
+        if (body !== JSON.stringify({ state_event: 'close' }))
+          return send(res, 400, { message: 'only a close' });
+        return send(res, 200, { ...task, state: 'closed' });
+      }
     }
     if (host === GITLAB_HOST && method === 'POST' && path === `${project}/uploads`)
       return projectUpload(req, res);

@@ -128,7 +128,7 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  */
 export function buildGitlabRequest(
   validated: ValidatedGitlabArgs,
-  current?: MergeRequestForUpdate,
+  current?: MergeRequestForUpdate | MergeRequestStateCheck,
 ): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
@@ -326,7 +326,7 @@ export function buildGitlabRequest(
       );
     case 'update_merge_request': {
       // Every update is built on the runtime's read of the merge request.
-      if (current === undefined)
+      if (current === undefined || !('description' in current))
         throw new Error('update_merge_request: the merge request was not read');
       const description = replaceBotSection(current.description, validated.bot_section);
       if (description === null)
@@ -350,6 +350,19 @@ export function buildGitlabRequest(
         `merge_request !${validated.merge_request_iid}${at}`,
       );
     }
+    case 'set_merge_request_state':
+      if (
+        current === undefined ||
+        !('stateEvent' in current) ||
+        current.stateEvent !== validated.state_event
+      )
+        throw new Error('set_merge_request_state: the merge request was not checked');
+      return write(
+        'PUT',
+        `${base}/merge_requests/${validated.merge_request_iid}`,
+        { kind: 'json', value: { state_event: validated.state_event } },
+        `merge_request !${validated.merge_request_iid} ${validated.state_event}${at}`,
+      );
     case 'upload_project_file':
       return write(
         'POST',
@@ -408,6 +421,67 @@ export interface MergeRequestForUpdate {
 }
 
 type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
+type MergeRequestStateChange = Extract<ValidatedGitlabArgs, { kind: 'set_merge_request_state' }>;
+
+export interface MergeRequestStateCheck {
+  stateEvent: MergeRequestStateChange['state_event'];
+}
+
+type ReadOptions = { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch };
+
+const UNREADABLE = { refused: 'its description could not be read whole' };
+
+async function readWholeMergeRequest(
+  project: string,
+  iid: number,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<{ mr: Record<string, unknown>; description: string } | { refused: string }> {
+  const read = await sendGitlabRequest(
+    buildGitlabRequest({ kind: 'get_merge_request', project, merge_request_iid: iid }),
+    host,
+    token,
+    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
+  );
+  if (read.status !== 'completed' || read.truncated) return UNREADABLE;
+  let mr: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(read.output);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return UNREADABLE;
+    mr = parsed as Record<string, unknown>;
+  } catch {
+    return UNREADABLE;
+  }
+  const description = mr.description === null ? '' : mr.description;
+  if (typeof description !== 'string' || typeof mr.title !== 'string') return UNREADABLE;
+  if (mr.iid !== iid || (/^[0-9]+$/.test(project) && mr.project_id !== Number(project)))
+    return { refused: 'GitLab answered another merge request' };
+  // A fork's merge request into the project shows another repository's changes.
+  if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
+    return { refused: 'the merge request comes from another project' };
+  return { mr, description };
+}
+
+function notTheTaskMergeRequest(
+  mr: Record<string, unknown>,
+  description: string,
+  workspaceId: string,
+  expectedTargetBranch: string,
+): string | null {
+  if (mr.target_branch !== expectedTargetBranch) return 'the merge request was retargeted';
+  if (mr.source_branch !== `support-agent/${workspaceId.slice(0, 16)}`)
+    return 'the merge request is not the task merge request';
+  // The task MR's own section ends with this task's marker. A marker quoted
+  // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
+  const current = currentBotSection(description);
+  if (current === null || taskMarkerOf(current)?.workspaceId !== workspaceId)
+    return "its description no longer carries the task's section";
+  return null;
+}
+
+const stateOf = (mr: Record<string, unknown>) =>
+  typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'in an unknown state';
 
 /**
  * Reads the merge request an update names, in the credential-owning runtime:
@@ -421,66 +495,87 @@ export async function readMergeRequestForUpdate(
   validated: MergeRequestUpdate,
   host: string,
   token: string,
-  options: { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch },
+  options: ReadOptions,
 ): Promise<MergeRequestForUpdate | { refused: string }> {
-  const unreadable = { refused: 'its description could not be read whole' };
-  const read = await sendGitlabRequest(
-    buildGitlabRequest({
-      kind: 'get_merge_request',
-      project: validated.project,
-      merge_request_iid: validated.merge_request_iid,
-    }),
+  const read = await readWholeMergeRequest(
+    validated.project,
+    validated.merge_request_iid,
     host,
     token,
-    { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
+    options,
   );
-  if (read.status !== 'completed' || read.truncated) return unreadable;
-  let mr: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(read.output);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
-    mr = parsed as Record<string, unknown>;
-  } catch {
-    return unreadable;
-  }
-  const description = mr.description === null ? '' : mr.description;
-  if (typeof description !== 'string' || typeof mr.title !== 'string') return unreadable;
-  if (
-    mr.iid !== validated.merge_request_iid ||
-    (/^[0-9]+$/.test(validated.project) && mr.project_id !== Number(validated.project))
-  )
-    return { refused: 'GitLab answered another merge request' };
-  // A fork's merge request into the project shows another repository's changes.
-  if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
-    return { refused: 'the merge request comes from another project' };
+  if ('refused' in read) return read;
+  const { mr, description } = read;
   // GitLab 19.7 and later answer the version the PUT then sends. An earlier
   // GitLab answers none and has no check: the update goes without it, right
   // after this read (docs/gitlab.md names the remaining window).
   // Only an absent field means such a GitLab; any value present must be a version.
   const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
-  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return unreadable;
+  if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return UNREADABLE;
   const section = validated.bot_section;
   const task = taskMarkerOf(section);
   if (task === null) return { refused: 'the section names no task' };
-  if (mr.state !== 'opened')
-    return {
-      refused: `the merge request is ${typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'not open'}`,
-    };
-  if (mr.target_branch !== validated.expected_target_branch)
-    return { refused: 'the merge request was retargeted' };
-  // The publisher's task branch: `support-agent/<first 16 of the workspace ID>`.
-  if (mr.source_branch !== `support-agent/${task.workspaceId.slice(0, 16)}`)
-    return { refused: "the merge request is not the section's task merge request" };
+  if (mr.state !== 'opened') return { refused: `the merge request is ${stateOf(mr)}` };
   if (replaceBotSection(description, section) === null)
     return {
       refused: "its description holds the agent's section markers more than once or out of order",
     };
-  // The task MR's own section ends with this task's marker. A marker quoted
-  // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
-  const current = currentBotSection(description);
-  if (current === null || taskMarkerOf(current)?.marker !== task.marker)
-    return { refused: "its description no longer carries the task's section" };
-  return { description, title: mr.title, lockVersion: lockVersion as number | null };
+  const notTask = notTheTaskMergeRequest(
+    mr,
+    description,
+    task.workspaceId,
+    validated.expected_target_branch,
+  );
+  if (notTask !== null) return { refused: notTask };
+  return { description, title: mr.title as string, lockVersion: lockVersion as number | null };
+}
+
+export async function readMergeRequestForStateChange(
+  validated: MergeRequestStateChange,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<MergeRequestStateCheck | { refused: string }> {
+  const read = await readWholeMergeRequest(
+    validated.project,
+    validated.merge_request_iid,
+    host,
+    token,
+    options,
+  );
+  if ('refused' in read) return read;
+  const { mr, description } = read;
+  const notTask = notTheTaskMergeRequest(
+    mr,
+    description,
+    validated.task,
+    validated.expected_target_branch,
+  );
+  if (notTask !== null) return { refused: notTask };
+  const needed = validated.state_event === 'close' ? 'opened' : 'closed';
+  if (mr.state !== needed) return { refused: `the merge request is ${stateOf(mr)}` };
+  if (validated.state_event === 'reopen') {
+    const closedBy = mr.closed_by as { id?: unknown } | null | undefined;
+    const user = await sendGitlabRequest(
+      buildGitlabRequest({ kind: 'get_current_user' }),
+      host,
+      token,
+      { ...options, maxOutputBytes: 65_536, followRedirects: false },
+    );
+    let userId: unknown;
+    try {
+      userId =
+        user.status === 'completed' && !user.truncated
+          ? (JSON.parse(user.output) as { id?: unknown }).id
+          : undefined;
+    } catch {
+      userId = undefined;
+    }
+    if (!Number.isSafeInteger(userId)) return { refused: "the token's user could not be read" };
+    if (closedBy?.id !== userId)
+      return { refused: 'a person closed the merge request, so only a person reopens it' };
+  }
+  return { stateEvent: validated.state_event };
 }
 
 /**
@@ -1374,6 +1469,7 @@ function boundEntry(
     case 'get_merge_request':
     case 'create_merge_request':
     case 'update_merge_request':
+    case 'set_merge_request_state':
       return pick(bounded, MR_FIELDS);
     case 'upload_project_file':
       return normalizeUpload(bounded);

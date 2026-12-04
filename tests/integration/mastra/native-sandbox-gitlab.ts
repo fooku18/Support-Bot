@@ -15,7 +15,7 @@
  * B3 publication: `git-receive-pack` into the bare repositories (authorized
  * like the reads, each push recorded with the branch heads after it), and
  * `get_current_user`, `list_merge_requests`, `get_merge_request`,
- * `create_merge_request`, `update_merge_request` and `POST
+ * `create_merge_request`, `update_merge_request`, `set_merge_request_state` and `POST
  * /projects/:id/uploads` in GitLab's REST shapes, which the real adapter
  * (`gitlab-rest-adapter.ts`) normalizes. The control route makes the next
  * call of one operation time out (GitLab applies it, the answer never comes)
@@ -212,6 +212,7 @@ interface FakeMr {
   target_branch: string;
   /** GitLab's revision of the title and description. */
   lock_version: number;
+  closed_by: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -364,6 +365,13 @@ export function serveGitlab(options: {
     updated_at: mr.updated_at,
     merged_at: mr.state === 'merged' ? mr.updated_at : null,
     closed_at: mr.state === 'closed' ? mr.updated_at : null,
+    closed_by:
+      mr.state === 'closed' && mr.closed_by !== null
+        ? {
+            id: mr.closed_by,
+            username: mr.closed_by === GITLAB_USER.id ? GITLAB_USER.username : 'a-person',
+          }
+        : null,
   });
   /** A one-shot switch for this operation, consumed by this call. */
   const take = (kind: 'hang' | 'refuse', operation: string) => {
@@ -441,6 +449,7 @@ export function serveGitlab(options: {
           source_branch: source,
           target_branch: String(body.target_branch ?? ''),
           lock_version: 0,
+          closed_by: null,
           created_at: now,
           updated_at: now,
         };
@@ -466,6 +475,20 @@ export function serveGitlab(options: {
       if (method === 'PUT') {
         entry.operation = 'update_merge_request';
         const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+        if ('state_event' in body) {
+          entry.operation = 'set_merge_request_state';
+          entry.stateEvent = body.state_event;
+          if (!mr) return json(res, 404, { message: '404 Not found' });
+          if (Object.keys(body).length !== 1)
+            return json(res, 400, { message: 'a state change carries only state_event' });
+          const from = body.state_event === 'close' ? 'opened' : 'closed';
+          if (mr.state !== from)
+            return json(res, 422, { message: `the merge request is ${mr.state}` });
+          mr.state = body.state_event === 'close' ? 'closed' : 'opened';
+          mr.closed_by = mr.state === 'closed' ? GITLAB_USER.id : null;
+          mr.updated_at = now;
+          return json(res, 200, mrJson(project, mr));
+        }
         entry.lockVersion = 'lock_version' in body ? body.lock_version : 'absent';
         if (!mr) return json(res, 404, { message: '404 Not found' });
         if (take('refuse', 'update_merge_request'))
@@ -682,7 +705,10 @@ export function serveGitlab(options: {
             (m) => m.projectId === change.mr!.projectId && m.iid === change.mr!.iid,
           );
           if (!mr) return json(res, 404, { message: 'no such merge request' });
-          if (change.mr.state) mr.state = change.mr.state;
+          if (change.mr.state) {
+            mr.state = change.mr.state;
+            mr.closed_by = mr.state === 'closed' ? 1 : null;
+          }
           if (change.mr.target_branch) mr.target_branch = change.mr.target_branch;
           mr.updated_at = new Date().toISOString();
         }

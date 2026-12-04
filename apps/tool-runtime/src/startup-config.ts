@@ -87,7 +87,7 @@ export function cliRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env): {
   mcpPolicy: ReturnType<typeof mcpDestinationPolicy>;
   /**
    * `CODING_PUBLISH` (`off` or `on`, default `off`): only `on` lets the
-   * three GitLab writes through. The deployment sets the agent's value here too.
+   * GitLab writes through. The deployment sets the agent's value here too.
    */
   codingPublish: boolean;
 } {

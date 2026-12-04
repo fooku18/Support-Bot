@@ -97,6 +97,7 @@ import {
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
   generateComposeOverride,
   MAX_COMPOSE_FILES,
@@ -114,7 +115,10 @@ import {
   readPlanConfirmation,
   recordPlanConfirmation,
 } from '../../domain/sandbox/plan.js';
-import { parseProjectRef } from '../../integrations/gitlab/gitlab-operations.js';
+import {
+  parseProjectRef,
+  type MergeRequestStateEvent,
+} from '../../integrations/gitlab/gitlab-operations.js';
 import { hintProjectPaths } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { DaemonError, daemonRefused } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
@@ -961,6 +965,40 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       },
     });
 
+  const mergeRequestStateTool = (event: MergeRequestStateEvent) =>
+    createTool({
+      id: `${event}_merge_request`,
+      description:
+        event === 'close'
+          ? "Close this thread's own task merge requests when someone in the thread asks for it: the one of project, or all of them. It never closes any other merge request, and a merged one stays as it is. publish refuses a closed task merge request until it is reopened."
+          : 'Reopen task merge requests of this thread that you closed, when someone in the thread asks for it: the one of project, or all of them. One a person closed stays closed for a person to reopen. After the reopen, publish updates it again.',
+      inputSchema: z.object({
+        project: z
+          .union([z.string(), z.number()])
+          .optional()
+          .describe(
+            "The task merge request's project (path, ID or checkout name); without it, every task merge request of this thread.",
+          ),
+      }),
+      execute: async (args) => {
+        context.signal.throwIfAborted();
+        await context.authorize();
+        const outcome = await changeTaskMrState(
+          {
+            storageDir: context.storageDir,
+            workspaceId: context.workspaceId,
+            gitlabHost: context.gitlabHost,
+            gitlab: context.gitlab,
+            log: context.log,
+          },
+          event,
+          args.project,
+        );
+        await context.authorize();
+        return outcome;
+      },
+    });
+
   // ---- the tools -------------------------------------------------------------
   const project = z
     .union([z.string(), z.number()])
@@ -1375,6 +1413,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     }),
 
     ...(context.publication ? { publish: publishTool(context.publication) } : {}),
+    ...(context.publication && context.fixOf === undefined
+      ? {
+          close_merge_request: mergeRequestStateTool('close'),
+          reopen_merge_request: mergeRequestStateTool('reopen'),
+        }
+      : {}),
   };
 
   // A run of a thread with a confirmed plan holds the sandbox's lifecycle

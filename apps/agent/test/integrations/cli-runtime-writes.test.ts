@@ -1,8 +1,9 @@
 /**
- * The CLI runtime's gate on the three GitLab writes: its own
+ * The CLI runtime's gate on the GitLab writes: its own
  * `CODING_PUBLISH` must be `on`, checked before any upstream call. Reads work
  * either way. An update of the agent's section reads the merge request whole
- * and unredacted first and sends a person's text back unchanged.
+ * and unredacted first and sends a person's text back unchanged. A state
+ * change reads it first too and goes only to the task's own merge request.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -137,6 +138,15 @@ const writes = [
   }),
 ];
 const read = call('get_project', { project: 'group/app' });
+const stateChange = (state_event: 'close' | 'reopen', fields: Record<string, unknown> = {}) =>
+  call('set_merge_request_state', {
+    project: 4242,
+    merge_request_iid: 3,
+    state_event,
+    task: TASK,
+    expected_target_branch: 'main',
+    ...fields,
+  });
 
 afterEach(() => setInstanceRegistry(null));
 
@@ -170,6 +180,7 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
       { ...writes[0]!, teamId: 'T0OTHER' },
       { ...writes[1]!, operationArgs: { project: 'group/app', merge_request_iid: 3 } },
       { ...writes[2]!, instanceId: 'ti_ffffffffffffffff' },
+      stateChange('close'),
     ];
     for (const body of refusals)
       expect((await handleGitlab(body)).refused).toMatch(/CODING_PUBLISH is not on/);
@@ -320,7 +331,7 @@ describe("an update of the agent's section", () => {
     [
       'another source branch',
       () => Response.json(taskMr({ source_branch: 'feature/x' })),
-      "merge request update not sent: the merge request is not the section's task merge request",
+      'merge request update not sent: the merge request is not the task merge request',
     ],
     [
       'a merge request from a fork',
@@ -411,6 +422,160 @@ describe("an update of the agent's section", () => {
     const answer = await handleGitlab(raw);
     expect(answer).toMatchObject({ status: 'not_run' });
     expect((answer as { refused: string }).refused).toMatch(refused);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("a state change of the task's merge request", () => {
+  const closedByBot = { state: 'closed', closed_by: { id: 4242, username: 'support-bot' } };
+  const notSent = (event: string, reason: string) => `merge request ${event} not sent: ${reason}`;
+
+  it('closes the open task merge request with only the state event', async () => {
+    const seen = runtime(true);
+    expect(await handleGitlab(stateChange('close'))).toMatchObject({ status: 'completed' });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'GET /api/v4/projects/4242/merge_requests/3',
+      'PUT /api/v4/projects/4242/merge_requests/3',
+    ]);
+    expect(JSON.parse(seen[1]!.body as string)).toEqual({ state_event: 'close' });
+    for (const s of seen) expect(s.headers['private-token']).toBe('runtime-held-secret');
+  });
+
+  it("reopens a task merge request the token's own user closed", async () => {
+    const seen = runtime(true, () => Response.json(taskMr(closedByBot)));
+    expect(await handleGitlab(stateChange('reopen'))).toMatchObject({ status: 'completed' });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'GET /api/v4/projects/4242/merge_requests/3',
+      'GET /api/v4/user',
+      'PUT /api/v4/projects/4242/merge_requests/3',
+    ]);
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({ state_event: 'reopen' });
+  });
+
+  it.each<[string, 'close' | 'reopen', () => Response, string]>([
+    [
+      'a closed merge request',
+      'close',
+      () => Response.json(taskMr({ state: 'closed' })),
+      notSent('close', 'the merge request is closed'),
+    ],
+    [
+      'a merged merge request',
+      'close',
+      () => Response.json(taskMr({ state: 'merged' })),
+      notSent('close', 'the merge request is merged'),
+    ],
+    [
+      'an open merge request',
+      'reopen',
+      () => Response.json(taskMr()),
+      notSent('reopen', 'the merge request is opened'),
+    ],
+    [
+      'a merged merge request',
+      'reopen',
+      () => Response.json(taskMr({ state: 'merged' })),
+      notSent('reopen', 'the merge request is merged'),
+    ],
+    [
+      'another source branch',
+      'close',
+      () => Response.json(taskMr({ source_branch: 'feature/x' })),
+      notSent('close', 'the merge request is not the task merge request'),
+    ],
+    [
+      "another task's branch",
+      'close',
+      () => Response.json(taskMr({ source_branch: 'support-agent/fedcba9876543210' })),
+      notSent('close', 'the merge request is not the task merge request'),
+    ],
+    [
+      'a retarget',
+      'close',
+      () => Response.json(taskMr({ target_branch: 'release/1' })),
+      notSent('close', 'the merge request was retargeted'),
+    ],
+    [
+      'a merge request from a fork',
+      'close',
+      () => Response.json(taskMr({ source_project_id: 977 })),
+      notSent('close', 'the merge request comes from another project'),
+    ],
+    [
+      'the same IID in another project',
+      'close',
+      () => Response.json(taskMr({ project_id: 4243 })),
+      notSent('close', 'GitLab answered another merge request'),
+    ],
+    [
+      'a description without the task section',
+      'close',
+      () => Response.json(taskMr({ description: `A person's MR, like [task:${TASK}].` })),
+      notSent('close', "its description no longer carries the task's section"),
+    ],
+    [
+      "another task's marker",
+      'close',
+      () =>
+        Response.json(
+          taskMr({ description: `${BOT_START}\nold\n[task:${'f'.repeat(32)}]\n${BOT_END}` }),
+        ),
+      notSent('close', "its description no longer carries the task's section"),
+    ],
+    [
+      'a failed read',
+      'close',
+      () => Response.json({ message: '500' }, { status: 500 }),
+      notSent('close', 'its description could not be read whole'),
+    ],
+  ])('is not sent for %s (%s)', async (_label, event, mr, refused) => {
+    const seen = runtime(true, mr);
+    expect(await handleGitlab(stateChange(event))).toMatchObject({ status: 'not_run', refused });
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('never reopens a merge request a person closed, or one whose closer is unknown', async () => {
+    for (const closedBy of [{ id: 977, username: 'reviewer' }, null, undefined]) {
+      const seen = runtime(true, () =>
+        Response.json(taskMr({ state: 'closed', closed_by: closedBy })),
+      );
+      expect(await handleGitlab(stateChange('reopen'))).toMatchObject({
+        status: 'not_run',
+        refused: notSent(
+          'reopen',
+          'a person closed the merge request, so only a person reopens it',
+        ),
+      });
+      expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
+    }
+  });
+
+  it('refuses a project path, another event and a missing task before any request', async () => {
+    const seen = runtime(true);
+    const raw = (fields: Record<string, unknown>) => ({
+      ...read,
+      operation: 'set_merge_request_state',
+      operationArgs: {
+        project: '4242',
+        merge_request_iid: 3,
+        state_event: 'close',
+        task: TASK,
+        expected_target_branch: 'main',
+        ...fields,
+      },
+    });
+    for (const [fields, pattern] of [
+      [{ project: 'group/app' }, /must be the numeric project ID/],
+      [{ state_event: 'merge' }, /state_event must be one of close, reopen/],
+      [{ task: undefined }, /task must be a workspace ID/],
+      [{ task: 'abc' }, /task must be a workspace ID/],
+      [{ expected_target_branch: undefined }, /expected_target_branch is required/],
+      [{ title: 'T' }, /unknown argument "title"/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      const answer = await handleGitlab(raw(fields));
+      expect(answer.status).toBe('not_run');
+      expect(answer.refused).toMatch(pattern);
+    }
     expect(seen).toEqual([]);
   });
 });

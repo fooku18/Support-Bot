@@ -1,6 +1,6 @@
 /**
- * The three trusted GitLab writes of contract v7 (`create_merge_request`,
- * `update_merge_request`, `upload_project_file`): never model tools, strictly
+ * The four trusted GitLab writes of contract v8 (`create_merge_request`,
+ * `update_merge_request`, `set_merge_request_state`, `upload_project_file`): never model tools, strictly
  * validated, sent without following a redirect, and normalized so the
  * publication path can tell a definite refusal from an uncertain outcome.
  */
@@ -74,7 +74,7 @@ const upload = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-describe('the model-facing GitLab catalog (contract v7)', () => {
+describe('the model-facing GitLab catalog (contract v8)', () => {
   it('is byte-identical to main and holds no write', () => {
     const catalog = modelCatalog();
     // Taken on main ca620ba (contract v6, reads only).
@@ -234,6 +234,47 @@ describe('update_merge_request', () => {
     [{ expected_title: 'T' }, /title and expected_title go together/],
   ])('refuses %j', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
+  });
+});
+
+describe('set_merge_request_state', () => {
+  const change = (fields: Record<string, unknown> = {}) =>
+    validateGitlabOperation('set_merge_request_state', {
+      project: 4242,
+      merge_request_iid: 3,
+      state_event: 'close',
+      task: TASK,
+      expected_target_branch: 'main',
+      ...fields,
+    });
+
+  it('accepts a close or a reopen of one merge request of a numeric project for a task', () => {
+    expect(change()).toEqual({
+      kind: 'set_merge_request_state',
+      project: '4242',
+      merge_request_iid: 3,
+      state_event: 'close',
+      task: TASK,
+      expected_target_branch: 'main',
+    });
+    expect(change({ state_event: 'reopen' })).toMatchObject({ state_event: 'reopen' });
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a project path', { project: 'group/app' }, /must be the numeric project ID/],
+    ['a merge', { state_event: 'merge' }, /state_event must be one of close, reopen/],
+    ['no state event', { state_event: undefined }, /state_event must be one of/],
+    ['no task', { task: undefined }, /task must be a workspace ID/],
+    ['a short task', { task: 'abcdef12' }, /task must be a workspace ID/],
+    [
+      'no target branch',
+      { expected_target_branch: undefined },
+      /expected_target_branch is required/,
+    ],
+    ['a description', { description: 'x' }, /unknown argument "description"/],
+    ['no IID', { merge_request_iid: undefined }, /merge_request_iid/],
+  ])('refuses %s', (_label, fields, pattern) => {
+    expect(() => change(fields)).toThrow(pattern);
   });
 });
 
@@ -425,6 +466,24 @@ describe('REST requests of the writes', () => {
     ).toThrow(/section markers are ambiguous/);
     // Without the read, nothing is built.
     expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/merge request was not read/);
+    const close = validateGitlabOperation('set_merge_request_state', {
+      project: 4242,
+      merge_request_iid: 9,
+      state_event: 'close',
+      task: TASK,
+      expected_target_branch: 'main',
+    });
+    expect(buildGitlabRequest(close, { stateEvent: 'close' })).toMatchObject({
+      operation: 'set_merge_request_state',
+      method: 'PUT',
+      endpoint: 'projects/4242/merge_requests/9',
+      body: { kind: 'json', value: { state_event: 'close' } },
+    });
+    expect(() => buildGitlabRequest(close)).toThrow(/merge request was not checked/);
+    expect(() => buildGitlabRequest(close, { stateEvent: 'reopen' })).toThrow(/not checked/);
+    expect(() =>
+      buildGitlabRequest(close, { description: '', title: 'T', lockVersion: 1 }),
+    ).toThrow(/not checked/);
     const file = buildGitlabRequest(upload({ project: 4242 }));
     expect(file).toMatchObject({
       method: 'POST',
@@ -549,7 +608,7 @@ describe('REST requests of the writes', () => {
 
 describe('normalized results of the writes', () => {
   const normalize = (
-    operation: 'create_merge_request' | 'update_merge_request' | 'upload_project_file',
+    operation: (typeof GITLAB_WRITE_OPERATIONS)[number],
     status: 'completed' | 'failed' | 'timed_out',
     httpStatus: number | null,
     output: unknown,
@@ -757,6 +816,13 @@ describe('the agent → tool runtime transport of a write', () => {
           expected_target_branch: 'main',
         }),
         upload(),
+        validateGitlabOperation('set_merge_request_state', {
+          project: 4242,
+          merge_request_iid: 1,
+          state_event: 'close',
+          task: TASK,
+          expected_target_branch: 'main',
+        }),
       ]) {
         const before = requests;
         drop = 1;

@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v7).
+ * Typed GitLab operations over the REST API (contract v8).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -17,21 +17,24 @@
  * Names are the agent's GitLab tool names. They are
  * inspired by GitLab's MCP catalog but this contract is application-owned.
  *
- * The model gets the reads only. Three writes serve the agent's trusted
+ * The model gets the reads only. Four writes serve the agent's trusted
  * publication path and are never model tools: `create_merge_request`,
  * `update_merge_request` (the title while it is still the agent's, and the
  * agent's section of the description, which the runtime replaces in the
  * description it reads, after checking that the merge request is still the
- * open task merge request) and
+ * open task merge request),
+ * `set_merge_request_state` (closes a task merge request, or reopens one the
+ * token's user closed, after the same check) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
- * Merging, closing, branch or tag deletion, notes, issues, pipelines, CI
- * variables and project settings are not part of this contract.
+ * Merging, closing or reopening any other merge request, branch or tag
+ * deletion, notes, issues, pipelines, CI variables and project settings are
+ * not part of this contract.
  */
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 7;
+export const GITLAB_CONTRACT_VERSION = 8;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -72,6 +75,7 @@ export const GITLAB_CONTROLLER_OPERATIONS = ['get_current_user'] as const;
 export const GITLAB_WRITE_OPERATIONS = [
   'create_merge_request',
   'update_merge_request',
+  'set_merge_request_state',
   'upload_project_file',
 ] as const;
 
@@ -790,6 +794,14 @@ export type ValidatedGitlabArgs =
       expected_target_branch: string;
     }
   | {
+      kind: 'set_merge_request_state';
+      project: string;
+      merge_request_iid: number;
+      state_event: MergeRequestStateEvent;
+      task: string;
+      expected_target_branch: string;
+    }
+  | {
       kind: 'upload_project_file';
       project: string;
       /** A plain `*.png` or `*.mp4` name; the type its magic bytes show. */
@@ -825,6 +837,9 @@ export const INSTANCE_SEARCH_SCOPES = [
 export type SearchScope = (typeof INSTANCE_SEARCH_SCOPES)[number];
 
 const MR_STATES = ['opened', 'closed', 'merged', 'all'] as const;
+
+export const MERGE_REQUEST_STATE_EVENTS = ['close', 'reopen'] as const;
+export type MergeRequestStateEvent = (typeof MERGE_REQUEST_STATE_EVENTS)[number];
 
 /**
  * Strictly validates model-supplied arguments for one operation. Rejects
@@ -1293,6 +1308,42 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         ...(expectedTitle !== undefined ? { expected_title: expectedTitle } : {}),
         bot_section: section,
         expected_target_branch: expectedTarget,
+      };
+    }
+    case 'set_merge_request_state': {
+      assertNoUnknownKeys(
+        input,
+        ['project', 'merge_request_iid', 'state_event', 'task', 'expected_target_branch'],
+        operation,
+      );
+      const target = project();
+      if (!/^[1-9][0-9]{0,15}$/.test(target))
+        throw new GitlabOperationError(
+          'set_merge_request_state: project must be the numeric project ID',
+        );
+      const iid = requireIid(input, 'merge_request_iid', operation);
+      if (!(MERGE_REQUEST_STATE_EVENTS as readonly unknown[]).includes(input.state_event))
+        throw new GitlabOperationError(
+          `set_merge_request_state: state_event must be one of ${MERGE_REQUEST_STATE_EVENTS.join(', ')}`,
+        );
+      if (typeof input.task !== 'string' || !/^[0-9a-f]{32,64}$/.test(input.task))
+        throw new GitlabOperationError('set_merge_request_state: task must be a workspace ID');
+      if (input.expected_target_branch === undefined)
+        throw new GitlabOperationError(
+          'set_merge_request_state: expected_target_branch is required',
+        );
+      return {
+        kind: 'set_merge_request_state',
+        project: target,
+        merge_request_iid: iid,
+        state_event: input.state_event as MergeRequestStateEvent,
+        task: input.task,
+        expected_target_branch: parseRef(
+          input.expected_target_branch,
+          operation,
+          true,
+          'expected_target_branch',
+        ) as string,
       };
     }
     case 'upload_project_file': {
