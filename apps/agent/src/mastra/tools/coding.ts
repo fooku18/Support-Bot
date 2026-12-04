@@ -157,6 +157,8 @@ const RECORDED = new Set<string>([
   'provide_git_dependency',
   // CODING_PUBLISH=on: a confirmed publication (an unconfirmed one fails the call).
   'publish',
+  'close_merge_request',
+  'reopen_merge_request',
   'mastra_workspace_write_file',
   'mastra_workspace_edit_file',
   'mastra_workspace_mkdir',

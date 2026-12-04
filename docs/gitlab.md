@@ -36,15 +36,20 @@ a read.
 
 The model's tools are these reads only. It cannot comment, open or change
 issues or merge requests, merge, retry jobs, start pipelines, or change
-branches, tags, CI variables or project settings.
+branches, tags, CI variables or project settings. The one exception is in
+sandbox mode with publication: the model may close and reopen the thread's
+own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
 
 ### Publication writes
 
-The typed contract between the agent and the tool runtime is version 7. Both
+The typed contract between the agent and the tool runtime is version 8. Both
 come from the same image; the agent refuses a tool runtime with another
-version. Besides the reads, it has three writes. Only the agent's publication
-step calls them. They are never model tools and never appear in the read
-catalog above, so no answer, Code Mode script or exploration can reach them.
+version. Besides the reads, it has four writes. Only the agent's publication
+step and its close and reopen tools call them. None is a model tool or in the
+read catalog above, so no answer, Code Mode script or exploration can reach
+them; the model reaches `set_merge_request_state` only through
+`close_merge_request` and `reopen_merge_request`, whose targets come from the
+thread's publication records.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
 B3 supports, a chosen floor) and of 19.7, which adds the version check of an
 update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
@@ -54,11 +59,12 @@ update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
 publication recorded and never as a model tool; its fix runs publish
 through the same update. It also needs GitLab 19.6 or later.
 
-| Write                  | Request                                             | Accepts                                                                                                                                                                                     |
-| ---------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_merge_request` | `POST /projects/:id/merge_requests`                 | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
-| `update_merge_request` | `PUT /projects/:id/merge_requests/:iid`             | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                           |
-| `upload_project_file`  | `POST /projects/:id/uploads` (one `file` form part) | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
+| Write                     | Request                                                         | Accepts                                                                                                                                                                                     |
+| ------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_merge_request`    | `POST /projects/:id/merge_requests`                             | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
+| `update_merge_request`    | `PUT /projects/:id/merge_requests/:iid`                         | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                           |
+| `set_merge_request_state` | `PUT /projects/:id/merge_requests/:iid` with only `state_event` | `close` or `reopen` of one merge request of a numeric project, for a task (its workspace ID) and the target branch the task merge request must still have. Nothing else.                    |
+| `upload_project_file`     | `POST /projects/:id/uploads` (one `file` form part)             | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
 
 The agent never sends a whole description in an update, only its section
 (from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`, with
@@ -93,7 +99,7 @@ its one section.
 The update carries the `lock_version` of that read. GitLab refuses it with
 `409` when a person saved the merge request in between, so their edit is
 never replaced. Nothing was written, and the runtime doesn't repeat the
-request; the answer's category is `stale` (an update's `409` only). The
+request; the answer's category is `stale` (an update's or a state change's `409` only). The
 publication step then has the runtime read and write once more; any other
 refusal ends it.
 
@@ -107,6 +113,46 @@ description in the merge request's description history); their title only
 when the update sets one. Every other check above still
 applies.
 
+#### Closing and reopening a task merge request
+
+A state change goes only to the task's own merge request. Right before the
+write, the tool runtime reads it as for an update (whole, unredacted, no
+redirect followed) and sends the change only when that read is:
+
+- the same IID in the same numeric project, with source and target in that
+  project (not a fork's merge request);
+- into the expected target branch, from the task's branch
+  (`support-agent/<first 16 characters of the workspace>`), with a
+  description whose one section ends with the task's marker;
+- `opened` for a close; for a reopen, `closed` by the token's own user
+  (`closed_by` is the user `GET /user` answers), so a merge request a
+  person closed stays closed until a person reopens it.
+
+Otherwise it is refused before it is sent, with the reason. A merged merge
+request is never changed. The change carries the read's `lock_version` (GitLab
+19.7 and later), so GitLab refuses it with `409` when the merge request
+changed in between, for example a person reopened and closed it again; an
+earlier GitLab has the window described above for updates.
+
+In `CODING_MODE=sandbox` with `CODING_PUBLISH=on` the model has two tools
+for this, `close_merge_request` and `reopen_merge_request`, for a request in
+the thread. They take the targets only from the workspace's publication
+records (numeric project ID, merge request IID, target branch), all of the
+thread's task merge requests or the one of a named project, never an ID the
+model supplies. A fix run of the pipeline watch doesn't get them, so a job
+log can't close a merge request. Each one reads the merge request first and
+leaves an already closed, open or merged one as it is. A change without a
+definite answer is read once more and never sent again; if that read doesn't
+show the new state, the tool reports the outcome as unconfirmed.
+
+Closing changes nothing else: the task branch stays, `publish` refuses the
+closed merge request (it reads the state each time), the pipeline watch ends
+at its next check with its report, and the
+[task-completion sweep](sandbox.md#publication) closes the sandbox once none
+of the thread's task merge requests is open. After a reopen `publish`
+updates the merge request again; a new pipeline watch starts with the next
+publication.
+
 An upload answers GitLab's `markdown`, `url` and `full_path`; the
 publication step puts the Markdown into the merge request description. An
 answer in any other shape is an invalid response. Every other argument is
@@ -117,10 +163,10 @@ either.
 The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
 `off`; any other value stops it at startup and fails
 `admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
-runtime refuses all three writes before it contacts GitLab, and reads work
+runtime refuses all four writes before it contacts GitLab, and reads work
 as before. Set the same value on the agent and on the tool runtime. The
-agent offers the `publish` tool only in `CODING_MODE=sandbox` with
-`CODING_PUBLISH=on`.
+agent offers the `publish`, `close_merge_request` and `reopen_merge_request`
+tools only in `CODING_MODE=sandbox` with `CODING_PUBLISH=on`.
 
 A write is sent once. The agent never resends it after a lost connection.
 A failed write is either refused (GitLab answered 3xx or 4xx: nothing

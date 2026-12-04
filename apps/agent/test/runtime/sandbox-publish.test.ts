@@ -1,7 +1,7 @@
 /**
  * `publish` in sandbox mode with `CODING_PUBLISH=on` (B3) through
  * `createSandboxBinding`, against the real daemon in process, a real Git
- * remote, a fake typed GitLab with the three trusted writes, and an
+ * remote, a fake typed GitLab with the four trusted writes, and an
  * in-memory receipt gate with the semantics of `publicationGate`: the plan
  * gate and cancellation before any GitLab call or acquire, a fresh
  * verification of the exact mirror, the task branch and the one task merge
@@ -89,6 +89,7 @@ interface FakeMr {
   state: string;
   title: string;
   description: string;
+  closed_by?: { id: number } | null;
 }
 
 /**
@@ -206,6 +207,27 @@ function publishingGitlab(
         return created(validated);
       case 'update_merge_request':
         return updated(validated);
+      case 'set_merge_request_state': {
+        const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
+        const notSent = (reason: string) =>
+          new GitlabNotSentError(`merge request ${validated.state_event} not sent: ${reason}`);
+        if (
+          mr.source_branch !== `support-agent/${validated.task.slice(0, 16)}` ||
+          taskMarkerOf(currentBotSection(mr.description) ?? '')?.workspaceId !== validated.task
+        )
+          throw notSent('the merge request is not the task merge request');
+        if (mr.state !== (validated.state_event === 'close' ? 'opened' : 'closed'))
+          throw notSent(`the merge request is ${mr.state}`);
+        if (validated.state_event === 'reopen' && mr.closed_by?.id !== 1)
+          throw notSent('a person closed the merge request, so only a person reopens it');
+        Object.assign(
+          mr,
+          validated.state_event === 'close'
+            ? { state: 'closed', closed_by: { id: 1 } }
+            : { state: 'opened', closed_by: null },
+        );
+        return mrAnswer(validated, mr);
+      }
       case 'upload_project_file': {
         const url = `/uploads/0123456789abcdef/${validated.file_name}`;
         return ok(validated, {
@@ -220,7 +242,12 @@ function publishingGitlab(
   };
   const writes = () =>
     calls.filter((c) =>
-      ['create_merge_request', 'update_merge_request', 'upload_project_file'].includes(c.kind),
+      [
+        'create_merge_request',
+        'update_merge_request',
+        'set_merge_request_state',
+        'upload_project_file',
+      ].includes(c.kind),
     );
   return {
     gitlab,
@@ -364,6 +391,13 @@ const publish = { project: PROJECT, title: 'Fix the util export', description: '
 describe('the publish tool', () => {
   it('is registered only with CODING_PUBLISH=on, after the sandbox tools', async () => {
     const t = await publishFixture();
+    expect(Object.keys(t.binding().tools)).toEqual([
+      ...SANDBOX_TOOLS,
+      'publish',
+      'close_merge_request',
+      'reopen_merge_request',
+    ]);
+    await t.nextRun({ fixOf: SLUG });
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS, 'publish']);
     await t.nextRun({ publication: undefined });
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
@@ -1058,11 +1092,70 @@ it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s ass
     return { direct, discovered: Object.keys(reads) };
   };
   const assigned = await tools(true);
-  expect(assigned.direct).toEqual([...SANDBOX_TOOLS, 'publish', 'ask_user']);
+  expect(assigned.direct).toEqual([
+    ...SANDBOX_TOOLS,
+    'publish',
+    'close_merge_request',
+    'reopen_merge_request',
+    'ask_user',
+  ]);
   expect(assigned.discovered).toEqual(['web_fetch']);
   const unassigned = await tools(false);
   expect(unassigned.direct).toEqual(assigned.direct);
   expect(unassigned.discovered).toEqual([]);
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe("closing and reopening the thread's task merge request", () => {
+  it('closes it, stops publication, reopens it and publishes to it again', async () => {
+    const t = await publishFixture();
+    await expect(t.call('close_merge_request', {})).rejects.toThrow(
+      /this thread has no task merge request/,
+    );
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    await t.nextRun();
+    const acquires = t.acquires();
+    expect(await t.text('close_merge_request', {})).toMatch(
+      new RegExp(
+        `^Closed the task merge request !1 of ${PROJECT} .*publish refuses it until it is reopened`,
+      ),
+    );
+    expect(t.gl.mrs[0]).toMatchObject({ state: 'closed' });
+    expect(t.acquires()).toBe(acquires);
+    expect(await t.text('close_merge_request', { project: PROJECT })).toMatch(
+      /is already closed\.$/,
+    );
+    await expect(t.call('close_merge_request', { project: 'group/other' })).rejects.toThrow(
+      /has no task merge request in this thread/,
+    );
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'later\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/was closed; publication stopped/);
+    expect(await t.text('reopen_merge_request', { project: PROJECT })).toMatch(
+      /^Reopened the task merge request !1 .*publish updates it again/,
+    );
+    expect(t.gl.mrs[0]).toMatchObject({ state: 'opened' });
+    expect(await t.text('publish', publish)).toMatch(/merge request !1 /);
+    expect(t.gl.mrs).toHaveLength(1);
+    expect(t.show(`${t.head()!}:src/util.js`)).toBe('later');
+    expect(
+      t.gl.writes().flatMap((c) => (c.kind === 'set_merge_request_state' ? [c.state_event] : [])),
+    ).toEqual(['close', 'reopen']);
+  });
+
+  it('never reopens a task merge request a person closed', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    Object.assign(t.gl.mrs[0]!, { state: 'closed', closed_by: { id: 77 } });
+    expect(await t.text('reopen_merge_request', {})).toMatch(
+      /^Not reopened: .* was left as it is \(merge request reopen not sent: a person closed the merge request, so only a person reopens it\)\.$/,
+    );
+    expect(t.gl.mrs[0]).toMatchObject({ state: 'closed' });
+  });
 });

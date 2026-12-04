@@ -523,6 +523,16 @@ async function client(): Promise<void> {
       },
     ],
     [
+      'set_merge_request_state',
+      {
+        project: 4242,
+        merge_request_iid: GITLAB_MR_IID,
+        state_event: 'close',
+        task: GITLAB_TASK_ID,
+        expected_target_branch: 'main',
+      },
+    ],
+    [
       'upload_project_file',
       {
         project: GITLAB_PROJECT,
@@ -610,9 +620,22 @@ async function client(): Promise<void> {
       [
         `POST ${mrPath} 201`,
         `PUT ${mrPath}/${GITLAB_MR_IID} 200`,
+        `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
         `POST ${uploadPath} 201`,
         `POST ${uploadPath} 201`,
       ],
+    );
+    assert.equal((results.set_merge_request_state as Record<string, unknown>).state, 'closed');
+    assert(
+      upstream()
+        .slice(before)
+        .some(
+          (r) =>
+            r.method === 'GET' &&
+            r.path === `/api/v4/projects/4242/merge_requests/${GITLAB_MR_IID}` &&
+            r.status === 200,
+        ),
+      'the close did not read the merge request first',
     );
     for (const r of sent) assert.deepEqual(r.credentials, ['gitlab']);
     // The update read the MR first; the upstream accepted it only with the

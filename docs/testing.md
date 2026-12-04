@@ -343,7 +343,7 @@ that the PostgreSQL socket path is too long.
 | `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                                                                                                                                                                 | PostgreSQL image                                    | 2 min    |      82 |
 | `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                                                                                                                                         | `--image-tag`, `openssl`                            | 24 s     |      22 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                                                                                                                                                                                       | `--image-tag`                                       | 9 s      |       8 |
-| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the three GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                     | `--image-tag` (three test image targets), `openssl` | 65 s     |      21 |
+| `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the four GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                      | `--image-tag` (three test image targets), `openssl` | 65 s     |      21 |
 | `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume; then, with `CODING_PUBLISH=on`, publication through the proxy: the task MR, a follow-up commit, a screenshot upload, the receipts and every stop; then, with `CI_FIX_MAX_ATTEMPTS`, the pipeline watch: a suspend while it runs, one fix run and its report | `--image-tag` (`runtime`, `sandbox`), `openssl`     | 85 s     |      31 |
 | `settings`    | The admin's PostgreSQL settings store as owner and runtime roles: provisioning, migrations, a store from before migrations upgraded while an admin waits, atomic settings and receipts, encrypted state                                                                                                                                                                                                                                                                                                                                    | PostgreSQL image                                    | 25 s     |       2 |
 
@@ -540,26 +540,30 @@ With `CODING_PUBLISH=on` (the agent's traffic through the proxy):
     update and its retry reach the same MR;
 17. a merged, a closed and a retargeted MR each stop publication with no push
     and no write;
-18. an MR create that times out (in a second project of the same thread)
+18. `close_merge_request` closes the thread's task MR after the runtime read
+    it, a publish is then refused as closed, `reopen_merge_request` reopens
+    it after reading it and the token's user, and the next publish adds a
+    commit to the same MR;
+19. an MR create that times out (in a second project of the same thread)
     leaves an `uncertain` receipt and the unconfirmed line; the push stays;
-19. after that every publish of the thread is refused
+20. after that every publish of the thread is refused
     (`publication_uncertain_do_not_replay`) before any push, write or
     receipt;
-20. every Git and API request carried the credential in a header, never in
+21. every Git and API request carried the credential in a header, never in
     the URL, and no model request contains it.
 
 Then the pipeline watch (`CI_FIX_MAX_ATTEMPTS` 2, as GitLab 19.6), in a
 second thread on the second project:
 
-21. a publication writes the watch record and the tool result says so;
-22. when the run ends, the static sandbox is suspended while the pipeline
+22. a publication writes the watch record and the tool result says so;
+23. when the run ends, the static sandbox is suspended while the pipeline
     runs (`suspendUnlessBusy`), and passes while it runs post nothing;
-23. the failed pipeline's `lint` log starts one fix run in the thread
+24. the failed pipeline's `lint` log starts one fix run in the thread
     (`ci-fix:<slug>:<pipeline>`, for the requester of the publication); it
     gets the log as untrusted data, verifies again and publishes a new
     commit to the same MR through a read and an update without
     `lock_version`; the watch reads only with GETs;
-24. the next pipeline passes: one `CI passed: … after 1 fix run` report in
+25. the next pipeline passes: one `CI passed: … after 1 fix run` report in
     the thread, the record is gone and the task-completion check runs for
     the workspace; later passes report nothing and start no run.
 

@@ -43,11 +43,13 @@ import {
 import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
+  readMergeRequestForStateChange,
   readMergeRequestForUpdate,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
   type MergeRequestForUpdate,
+  type MergeRequestStateCheck,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   ATLASSIAN_CONTRACT_VERSION,
@@ -273,7 +275,7 @@ export interface CliInstanceRegistryDeps {
   optimizelyFetch?: OptimizelyFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
-  /** `CODING_PUBLISH=on`: the three GitLab writes may pass. Off unless set. */
+  /** `CODING_PUBLISH=on`: the GitLab writes may pass. Off unless set. */
   codingPublish?: boolean;
   log?(line: string): void;
 }
@@ -814,14 +816,27 @@ export async function handleGitlab(
     // The agent's section goes into the description read here, whole and
     // unredacted, right before the write, so a person's text around it is
     // sent back as read; the title stays a person's once they changed it.
-    let current: MergeRequestForUpdate | undefined;
+    let current: MergeRequestForUpdate | MergeRequestStateCheck | undefined;
+    const readOptions = { timeoutMs, signal, fetchImpl: gitlab.fetchImpl };
     if (validated.kind === 'update_merge_request') {
-      const read = await readMergeRequestForUpdate(validated, state.host, gitlab.credential, {
-        timeoutMs,
-        signal,
-        fetchImpl: gitlab.fetchImpl,
-      });
+      const read = await readMergeRequestForUpdate(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
       if ('refused' in read) return refuse(`merge request update not sent: ${read.refused}`);
+      current = read;
+    }
+    if (validated.kind === 'set_merge_request_state') {
+      const read = await readMergeRequestForStateChange(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
+      if ('refused' in read)
+        return refuse(`merge request ${validated.state_event} not sent: ${read.refused}`);
       current = read;
     }
     outcome = await sendGitlabRequest(

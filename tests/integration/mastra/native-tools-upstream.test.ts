@@ -133,7 +133,7 @@ describe('native tools suite harness', () => {
     }
   });
 
-  it('answers the three GitLab writes like GitLab, on the fixture project only', async () => {
+  it('answers the four GitLab writes like GitLab, on the fixture project only', async () => {
     const u = await upstream();
     const token = { 'private-token': credentials.gitlab };
     const json = { ...token, 'content-type': 'application/json' };
@@ -210,6 +210,28 @@ describe('native tools suite harness', () => {
         Buffer.from(JSON.stringify({ state_event: 'close' })),
       );
       expect(closing.status).toBe(400);
+      const byId = `/api/v4/projects/4242/merge_requests/${GITLAB_MR_IID}`;
+      const task = await u.raw('gitlab.example.com', byId, 'GET', token, Buffer.alloc(0));
+      expect(JSON.parse(task.body)).toMatchObject({
+        state: 'opened',
+        source_branch: GITLAB_TASK_BRANCH,
+      });
+      const closed = await u.raw(
+        'gitlab.example.com',
+        byId,
+        'PUT',
+        json,
+        Buffer.from(JSON.stringify({ state_event: 'close', lock_version })),
+      );
+      expect(JSON.parse(closed.body)).toMatchObject({ iid: GITLAB_MR_IID, state: 'closed' });
+      const mixed = await u.raw(
+        'gitlab.example.com',
+        byId,
+        'PUT',
+        json,
+        Buffer.from(JSON.stringify({ state_event: 'close', title: 'T' })),
+      );
+      expect(mixed.status).toBe(400);
 
       const uploads = '/api/v4/projects/fixture%2Fproject/uploads';
       const png = new FormData();
@@ -255,6 +277,9 @@ describe('native tools suite harness', () => {
         `PUT ${mrs}/${GITLAB_MR_IID} 409`,
         `PUT ${mrs}/${GITLAB_MR_IID} 422`,
         `PUT ${mrs}/${GITLAB_MR_IID} 400`,
+        `GET /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
+        `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
+        `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 400`,
         `POST ${uploads} 201`,
         `POST ${uploads} 400`,
         `POST ${mrs} 404`,
