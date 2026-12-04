@@ -61,21 +61,26 @@ team), followed by channel memory.
 
 ## Verification
 
-- Deterministic (Linux container, `node:26.13.1-bookworm`):
-  - T0: `npm run typecheck:all`, `lint`, `knip`, `format:check` pass.
-  - T1/T2: `npm run test:packages` and `npm test` pass except
-    `coding-config.test.ts` "explore with a read-only store", which fails the
-    same way on `main` in that container (it runs as root, so the read-only
-    store is writable); not related to this change.
-  - T3: `application` (85 records) and `settings` (2 records) pass.
-- Live: T5 pending on the operator's test instance.
-- Evidence: kept in the local test volume, not in Git.
+Rerun on `d1220654` (rebased on `main` e84e182), 2026-12-04:
+
+- T0: `typecheck:all`, `lint`, `knip`, `format:check` pass.
+- T1/T2: all pass. Five `coding-off-snapshot` pins changed once on purpose
+  (the instructions now carry labelled tiers); the new pins are in this
+  change. Linux-only tests pass in the Linux container (Node 26.13.1).
+- T3: `application` (90 records) and `settings` (2 records) pass.
+- T4: stub suite passes, model mode restored to gateway.
+- T5 (gateway, `--tools gitlab`, coding off): `answer-continuity` and
+  `gitlab-discovery` pass. The four coding scenarios are BLOCKED with
+  `coding_mode_required` because the instance ran with coding off. This change
+  does not touch the coding paths: every coding mode goes through the same
+  `composeInstructions` call, and T3 pins each mode's instructions.
+- Live stacking scenario (local, not part of the suite): with a workspace
+  prompt and a channel prompt set on the test channel, two fresh threads
+  answered with both code words (`OSPREY-41 HERON-77`, 18 bytes, about 5 s
+  each). Both prompts were cleared afterwards.
+- Evidence: in the operator's test instance, not in Git.
 
 ## Rollout
 
-Ships with the next image. Before release, the operator's test instance runs
-T5. On deployment every channel's execution-policy hash changes once.
-
-## Open items
-
-- [ ] T5 gateway suite on the test instance (BLOCKED until run by the operator's session).
+Ships with the next image. On deployment every channel's execution-policy
+hash changes once, which rotates active sessions at their next run.
