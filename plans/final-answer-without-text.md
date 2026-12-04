@@ -123,6 +123,25 @@ forced: step_limit` across the resume.
 - T4 and T5 follow the status-line rollout. Live acceptance is BLOCKED until
   T5.
 
+## Rollout
+
+Committed with the status-line fix as `bd39514`, PR
+[#150](https://github.com/fooku18/Support-Bot/pull/150); see
+[run-status-long-runs.md](run-status-long-runs.md) for the rollout gates.
+
+- **Rollback compatibility (code read of `3ea9a56`).** The old agent reads
+  only `cancel`, `notice:failure`, `model:%`, `model-conversation:%` and the
+  `notice:%` counter in `native_agents.actions`. A retained
+  `stopped:no-answer` run is presented as an ordinary answer with "✅ Done"
+  and no error.
+- **Log consumers of `native.segment.ended`:** the agent's console log
+  (`createNativeDiagnostics`; on staging Datadog takes it as sent) and Studio
+  telemetry (`studio-observability.ts`). Both go through `safeLogFilter`, so
+  the allowlist covers both.
+- **Slack rendering of the notice:** not covered at T4 or T5 yet, because the
+  model stub always returns text. A stub directive that returns no text,
+  with a stub scenario, is proposed; it's the user's decision.
+
 ## Open items
 
 - [ ] A spare step or summary retry before giving up.

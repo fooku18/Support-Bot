@@ -109,8 +109,35 @@ bound runs with attachments.
 
 ## Rollout
 
-Not merged or deployed yet. The test and rollout plan is aligned with a
-Support Agent Backend thread.
+Committed as `bd39514`, PR [#150](https://github.com/fooku18/Support-Bot/pull/150).
+Not merged or deployed. The test and rollout plan is aligned with a
+Support Agent Backend thread. Its gates, in order:
+
+- T3 `telemetry` from a short checkout path;
+- T4 stub on the designated test instance;
+- T5 gateway (`--tools none` and `--tools gitlab`);
+- manual live checks;
+- the pin MR via `scripts/pin-support-bot.sh`;
+- a drain check before the deploy;
+- the checks after the deploy.
+
+Rollback is a pin MR back to `3ea9a56`.
+
+- **Version skew: keep `editOnly` required.** Staging runs one image for
+  every role from one Helm release, so the agent and the adapter always move
+  together. The only overlap is an old agent finishing an admitted run during
+  its 180 s shutdown. Its lines lack `editOnly`, so the new adapter refuses
+  them, and that run's line stops updating while its answer still delivers.
+  A tolerant default would make the new adapter post a second status message
+  for that run, which is worse.
+- **Refusal code:** a body without a boolean `editOnly` gets 503, like every
+  other `/native-status` refusal (identity, length). The agent drops a failed
+  status send without retrying, so the code only matters for logs.
+- **Slack rate:** at most one ordinary edit every 3 s per segment, about one
+  per tool call in practice. If Slack answers 429, the adapter drops that
+  edit (the client doesn't retry), and coalescing keeps only the latest
+  pending line. The next distinct line repairs it, and concurrent runs never
+  queue behind each other.
 
 ## Open items
 
