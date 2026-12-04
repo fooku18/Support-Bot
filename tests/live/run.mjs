@@ -355,6 +355,7 @@ export function validateScenario(value, file) {
         'sandbox',
         'publication',
         'handoff',
+        'route',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
@@ -362,6 +363,13 @@ export function validateScenario(value, file) {
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.handoff !== undefined &&
         (step.handoff !== true || step.resume !== true || value.codingModel === undefined)) ||
+      // The early route: a request's plan question comes from the coding
+      // model's run, admitted after the support model's routing run.
+      (step.route !== undefined &&
+        (step.route !== true ||
+          step.resume === true ||
+          step.question !== true ||
+          value.codingModel === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
@@ -443,7 +451,8 @@ export function validateScenario(value, file) {
  * name a path and its exact content at the MR's head commit (one trailing
  * newline is not significant); `media` is the number of uploads the bot
  * section must show; `followUp` asserts the earlier publication's MR with a
- * new commit. The project is the live-test project
+ * new commit; `acceptance` asserts the bot section shows the acceptance case
+ * with a browser case's recordings labelled Before and After. The project is the live-test project
  * ({@link assertPublicationProject}).
  *
  * `watch` (the last step of a `babysit` scenario, which needs it, or of a
@@ -473,6 +482,7 @@ function validatePublications(steps, coding) {
         'media',
         'followUp',
         'watch',
+        'acceptance',
       ]) ||
       !/^[a-z0-9.-]+$/.test(p.host ?? '') ||
       !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(p.project ?? '') ||
@@ -482,6 +492,7 @@ function validatePublications(steps, coding) {
       !validFiles(p.files) ||
       (p.media !== undefined && (!Number.isSafeInteger(p.media) || p.media < 0 || p.media > 4)) ||
       (p.followUp !== undefined && p.followUp !== true) ||
+      (p.acceptance !== undefined && p.acceptance !== true) ||
       // A follow-up needs an earlier publication; the first one is never one.
       (p.followUp === true) !== earlier ||
       step.question ||
@@ -1466,7 +1477,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -1686,6 +1697,13 @@ export function assertPublication(inspection, fixture, observed, previous) {
     JSON.stringify(uploads) !== JSON.stringify([...e.media].sort())
   )
     throw new LiveError('published_media_missing');
+  if (
+    fixture.acceptance &&
+    (!bot.includes('Acceptance case:') ||
+      !/\*\*Before \(base revisions\):\*\* !\[/.test(bot) ||
+      !/\*\*After \(this change\):\*\* !\[/.test(bot))
+  )
+    throw new LiveError('published_acceptance_evidence_missing');
   if (fixture.followUp) {
     if (!previous) throw new LiveError('publication_followup_without_earlier_publication');
     if (previous.mrIid !== e.mrIid || previous.branch !== e.branch || previous.commit === e.commit)
@@ -2353,9 +2371,11 @@ export async function runScenario({
       !!current &&
       (value.handoff
         ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
-        : resumed
-          ? current.runId === resumed.runId
-          : current.messageTs === entry.messageTs);
+        : value.route
+          ? current.messageTs === entry.messageTs && !current.routed
+          : resumed
+            ? current.runId === resumed.runId
+            : current.messageTs === entry.messageTs);
     if (value.refused) {
       // The request must start no run and get no answer (its refusal notice is
       // ephemeral). Only explicit later changes may restore the setting.
@@ -2487,6 +2507,16 @@ export async function runScenario({
     let unmatchedQuestionPolls = 0;
     for (;;) {
       const current = await observe(rootTs, entry);
+      // The routing run: its model requests are the scenario's too.
+      if (
+        value.route &&
+        current?.routed &&
+        current.messageTs === entry.messageTs &&
+        entry.routingRunId !== current.runId
+      ) {
+        entry.routingRunId = current.runId;
+        save();
+      }
       if (own(current)) {
         if (value.question && current.delivery?.outcome === 'delivered')
           throw new LiveError('native_question_not_asked');
@@ -2988,7 +3018,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const runIds = [
       ...new Set(
         report.attempts
-          .flatMap((a) => [a.runId, ...(a.watch?.fixRuns ?? []).map((f) => f.runId)])
+          .flatMap((a) => [
+            a.routingRunId,
+            a.runId,
+            ...(a.watch?.fixRuns ?? []).map((f) => f.runId),
+          ])
           .filter(Boolean),
       ),
     ];
@@ -3006,7 +3040,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       ? catalog.models.find(({ key }) => key === report.codingModel.target)
       : undefined;
     const handedOff = new Set(
-      report.attempts.filter((a, i) => scenario.steps[i]?.handoff).map((a) => a.runId),
+      report.attempts
+        .filter((a, i) => scenario.steps[i]?.handoff || scenario.steps[i]?.route)
+        .map((a) => a.runId),
     );
     if (
       !stub &&

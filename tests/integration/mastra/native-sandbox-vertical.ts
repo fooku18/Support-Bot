@@ -59,6 +59,12 @@ import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-w
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
+import { digest } from '../../../apps/agent/src/application/agent-support.js';
+import {
+  readRouteHandoff,
+  writeRouteHandoff,
+} from '../../../apps/agent/src/domain/sandbox/route.js';
+import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,
@@ -251,7 +257,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -281,13 +287,31 @@ async function client() {
   };
   const fetchCommand = (url: string) =>
     `node -e "fetch('${url}').then((r) => r.text()).then((t) => console.log('GOT ' + t), (e) => console.log('DOWN ' + (e.cause?.code || e.message)))"`;
+  /** The first thread's case: the repository's own tests, no base comparison. */
+  const PLAN_CASE = {
+    case: 'greet(name) greets by name',
+    fixture: "the repository's test suite",
+    services: [],
+    projects: [SANDBOX_PROJECT.path],
+    expected: 'npm test passes',
+    interface: 'cli',
+    comparison: { applies: false, reason: 'the tests for greet(name) are new' },
+  };
+  /** The candidate of a case whose command is the repository's tests. */
+  const candidate = (project: string, command: string) => ({
+    name: 'acceptance',
+    input: { phase: 'candidate', project, command },
+  });
   const PLAN = [
     () => ({ name: 'clone_repository', input: { project: SANDBOX_PROJECT.path } }),
     () => ({ name: 'exec', input: { command: 'echo the gate let this through' } }),
     () => ({ name: 'mastra_workspace_read_file', input: { path: `${SLUG}/AGENTS.md` } }),
     () => ({
       name: 'propose_plan',
-      input: { plan: 'Implement greet(name) in greet.js and run the tests in the sandbox.' },
+      input: {
+        plan: 'Implement greet(name) in greet.js and run the tests in the sandbox.',
+        acceptance: PLAN_CASE,
+      },
     }),
     () => ({ name: 'exec', input: { command: 'node --version && git status --short && ls' } }),
     () => ({
@@ -383,17 +407,20 @@ async function client() {
     await control(change);
     return step;
   };
+  const tested = () => candidate(SANDBOX_PROJECT.path, 'npm test --silent');
   const PUB1 = [
     () => published('PUBLISHED_FACT_t3 v1\n'),
     verified,
+    tested,
     () => switched({ refuse: 'create_merge_request' }, publish(true)),
   ];
   const PUB2 = [() => publish(true)];
-  const PUB3 = [() => published('PUBLISHED_FACT_t3 v2\n'), verified, () => publish(false)];
+  const PUB3 = [() => published('PUBLISHED_FACT_t3 v2\n'), verified, tested, () => publish(false)];
   /** A GitLab before 19.7: an update GitLab refuses, then its retry with the same commit. */
   const LEGACY = [
     () => published('PUBLISHED_FACT_t3 v2b\n'),
     verified,
+    tested,
     () => switched({ release: '19.6', refuse: 'update_merge_request' }, publish(false)),
     () => publish(false),
   ];
@@ -403,6 +430,7 @@ async function client() {
   const STOP = [
     () => published('PUBLISHED_FACT_t3 v3\n'),
     verified,
+    tested,
     () => switched(mrChange({ state: 'merged' }), publish(false)),
     () => switched(mrChange({ state: 'closed' }), publish(false)),
     () => switched(mrChange({ state: 'opened', target_branch: 'release' }), publish(false)),
@@ -411,6 +439,7 @@ async function client() {
     () => ({ name: 'close_merge_request', input: {} }),
     () => published('PUBLISHED_FACT_t3 v4\n'),
     verified,
+    tested,
     () => publish(false),
     () => ({ name: 'reopen_merge_request', input: { project: SANDBOX_PROJECT.path } }),
     () => publish(false),
@@ -454,12 +483,26 @@ async function client() {
     name: 'verify',
     input: { project: SECOND_PROJECT.path, command: 'grep -q BABYSIT_FACT babysit.txt' },
   });
+  const BABYSIT_CASE = {
+    case: 'babysit.txt names the fact',
+    fixture: 'the checkout',
+    services: [],
+    projects: [SECOND_PROJECT.path],
+    expected: 'grep finds BABYSIT_FACT',
+    interface: 'cli',
+    comparison: { applies: false, reason: 'babysit.txt is new' },
+  };
+  const babysitCandidate = () => candidate(SECOND_PROJECT.path, 'grep -q BABYSIT_FACT babysit.txt');
   const BPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-    () => ({ name: 'propose_plan', input: { plan: 'Add babysit.txt and publish it.' } }),
+    () => ({
+      name: 'propose_plan',
+      input: { plan: 'Add babysit.txt and publish it.', acceptance: BABYSIT_CASE },
+    }),
     // A trailing blank: the lint job of the pipeline fails on it.
     () => babysat('BABYSIT_FACT \n'),
     babysitCheck,
+    babysitCandidate,
     babysitPublish,
   ];
   /**
@@ -476,16 +519,104 @@ async function client() {
         command: "grep -qx BABYSIT_FACT babysit.txt && ! grep -n '[[:blank:]]$' babysit.txt",
       },
     }),
+    babysitCandidate,
     babysitPublish,
   ];
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-    () => ({ name: 'propose_plan', input: { plan: 'SANDBOX_T3_HCODE write handoff.txt' } }),
+    () => ({
+      name: 'propose_plan',
+      input: {
+        plan: 'SANDBOX_T3_HCODE write handoff.txt',
+        acceptance: { ...BABYSIT_CASE, case: 'handoff.txt names the fact' },
+      },
+    }),
   ];
   const HCODE = [
     () => ({
       name: 'exec',
       input: { command: 'echo HANDOFF_FACT_t3 > handoff.txt && cat handoff.txt' },
+    }),
+  ];
+  // ---- the early route: the coding model plans, a browser case is recorded Before and After ----
+  const RROUTE = [
+    () => ({
+      name: 'route_to_coding',
+      input: {
+        request: 'Make route.html in the second project show ROUTE_FACT_t3.',
+        summary: 'Nothing read yet; the user wants a page, no backend change.',
+      },
+    }),
+  ];
+  /**
+   * A scripted browser flow (the sandbox's Playwright, its recordVideo): it
+   * opens the checkout's route.html and passes once the page shows the fact.
+   * The recording stays in the checkout's scratch directory.
+   */
+  const ROUTE_FLOW = [
+    "mkdir -p .acceptance && cat > .acceptance/flow.cjs <<'JS'",
+    "const { chromium } = require('/app/node_modules/playwright-core');",
+    '(async () => {',
+    '  const browser = await chromium.launch();',
+    '  const size = { width: 640, height: 360 };',
+    "  const context = await browser.newContext({ viewport: size, recordVideo: { dir: '.acceptance/raw', size } });",
+    '  const page = await context.newPage();',
+    "  let text = '';",
+    "  try { await page.goto('file://' + process.cwd() + '/route.html'); text = (await page.textContent('body')) || ''; }",
+    "  catch { await page.setContent('<p>route.html is missing</p>'); }",
+    '  await page.waitForTimeout(1000);',
+    '  const video = page.video();',
+    '  await context.close();',
+    "  require('node:fs').renameSync(await video.path(), '.acceptance/flow.webm');",
+    '  await browser.close();',
+    "  const shown = text.includes('ROUTE_FACT_t3');",
+    "  console.log(shown ? 'ROUTE_SHOWN' : 'ROUTE_MISSING');",
+    '  process.exit(shown ? 0 : 1);',
+    '})();',
+    'JS',
+    'PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node .acceptance/flow.cjs',
+  ].join('\n');
+  const ROUTE_CASE = {
+    case: 'route.html shows the route fact',
+    fixture: "the checkout's route.html, opened in the browser at 640x360",
+    services: ['browser'],
+    projects: [SECOND_PROJECT.path],
+    expected: 'The page shows ROUTE_FACT_t3',
+    interface: 'browser',
+    comparison: { applies: true },
+  };
+  const routeFlow = (phase: 'baseline' | 'candidate') => ({
+    name: 'acceptance',
+    input: {
+      phase,
+      project: SECOND_PROJECT.path,
+      command: ROUTE_FLOW,
+      video: '.acceptance/flow.webm',
+    },
+  });
+  const RROUTE_CODER = [
+    () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+    () => ({
+      name: 'propose_plan',
+      input: { plan: 'Add route.html with the route fact.', acceptance: ROUTE_CASE },
+    }),
+    () => routeFlow('baseline'),
+    () => ({
+      name: 'mastra_workspace_write_file',
+      input: { path: `${SLUG2}/route.html`, content: '<h1>ROUTE_FACT_t3</h1>\n' },
+    }),
+    () => ({
+      name: 'verify',
+      input: { project: SECOND_PROJECT.path, command: 'grep -q ROUTE_FACT_t3 route.html' },
+    }),
+    () => routeFlow('candidate'),
+    () => ({
+      name: 'publish',
+      input: {
+        project: SECOND_PROJECT.path,
+        title: 'Show the route fact',
+        description: 'Adds route.html; the browser case passed in the sandbox.',
+      },
     }),
   ];
   type Step = { name: string; input: unknown };
@@ -504,6 +635,9 @@ async function client() {
     FIX1,
     HPLAN,
     HCODE,
+    RROUTE,
+    RROUTE_CODER,
+    RLOST_CODER: [],
   };
 
   const model = http.createServer(async (req, res) => {
@@ -517,18 +651,21 @@ async function client() {
       heldModel?.();
       return;
     }
-    const calls = historyOf(body.messages, marker ?? 'NONE');
-    const script = scripts[marker ?? ''] ?? [];
+    // The coding model's run of a thread has its own script where one exists.
+    const key =
+      body.model === 'synthetic-coder' && scripts[`${marker}_CODER`] ? `${marker}_CODER` : marker;
+    const calls = historyOf(body.messages, key ?? 'NONE');
+    const script = scripts[key ?? ''] ?? [];
     let content: any[];
     let reason = 'tool_use';
     if (calls.length < script.length) {
       const next = await script[calls.length]!(calls);
-      emitted.push({ marker: marker!, name: next.name });
+      emitted.push({ marker: key!, name: next.name });
       content = [
-        { type: 'tool_use', id: `t3${marker}-${calls.length}`, name: next.name, input: next.input },
+        { type: 'tool_use', id: `t3${key}-${calls.length}`, name: next.name, input: next.input },
       ];
     } else {
-      content = [{ type: 'text', text: `SANDBOX_T3_${marker}_DONE` }];
+      content = [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
       reason = 'end_turn';
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -726,8 +863,9 @@ async function client() {
   };
   const coding: CodingBinding = {
     mode: 'sandbox',
-    version: 'sandbox-1',
+    version: 'sandbox-2',
     publish: false,
+    storageDir,
     sandbox,
     async prepare({ authorize }) {
       await authorize();
@@ -1073,7 +1211,7 @@ async function client() {
   installRuntime(true);
   // The agent's Git and API traffic leaves through the egress proxy from here on.
   configureOutbound('http://egress-sandbox:3128');
-  service = agentService({ ...coding, version: 'sandbox-publish-3', publish: true });
+  service = agentService({ ...coding, version: 'sandbox-publish-4', publish: true });
   const workspaceId = path.basename(workspaceDir());
   const branch = `support-agent/${workspaceId.slice(0, 16)}`;
   const marker = `[task:${workspaceId}]`;
@@ -1108,7 +1246,7 @@ async function client() {
     'a-publication-gitlab-refuses-after-the-push-resolves-its-receipt-as-failed',
     async () => {
       const run = await followUp('PUB1', '100004');
-      const refused = resultOf('PUB1', 2);
+      const refused = resultOf('PUB1', 3);
       assert.equal(refused.error, true, refused.text);
       assert.match(refused.text, /task MR creation failed: \[forbidden\]/);
       assert.equal(resultOf('PUB1', 1).error, false, resultOf('PUB1', 1).text);
@@ -1221,7 +1359,7 @@ async function client() {
 
   await check('a-follow-up-adds-a-commit-to-the-same-mr', async () => {
     const run = await followUp('PUB3', '100006');
-    assert.equal(resultOf('PUB3', 2).error, false, resultOf('PUB3', 2).text);
+    assert.equal(resultOf('PUB3', 3).error, false, resultOf('PUB3', 3).text);
     const entries = run.since();
     assert.equal(pushes(entries, SANDBOX_PROJECT.id).length, 1);
     second = headOf(SANDBOX_PROJECT);
@@ -1255,10 +1393,10 @@ async function client() {
     async () => {
       try {
         const run = await followUp('LEGACY', '100007');
-        const refused = resultOf('LEGACY', 2);
+        const refused = resultOf('LEGACY', 3);
         assert.equal(refused.error, true, refused.text);
         assert.match(refused.text, /task MR update failed: \[forbidden\]/);
-        const retried = resultOf('LEGACY', 3);
+        const retried = resultOf('LEGACY', 4);
         assert.equal(retried.error, false, retried.text);
         const entries = run.since();
         assert.equal(
@@ -1305,13 +1443,13 @@ async function client() {
     'a-merged-closed-or-retargeted-mr-stops-publication-with-no-push-or-write',
     async () => {
       const run = await followUp('STOP', '100008');
-      assert.match(resultOf('STOP', 2).text, /task MR !1 was merged; publication stopped/);
-      assert.match(resultOf('STOP', 3).text, /task MR !1 was closed; publication stopped/);
+      assert.match(resultOf('STOP', 3).text, /task MR !1 was merged; publication stopped/);
+      assert.match(resultOf('STOP', 4).text, /task MR !1 was closed; publication stopped/);
       assert.match(
-        resultOf('STOP', 4).text,
+        resultOf('STOP', 5).text,
         /task MR !1 was retargeted or replaced; publication stopped/,
       );
-      for (const step of [2, 3, 4]) assert.equal(resultOf('STOP', step).error, true);
+      for (const step of [3, 4, 5]) assert.equal(resultOf('STOP', step).error, true);
       const entries = run.since();
       assert.deepEqual(pushes(entries, SANDBOX_PROJECT.id), []);
       assert.deepEqual(apiWrites(entries), []);
@@ -1339,13 +1477,13 @@ async function client() {
         closed.text,
         new RegExp(`^Closed the task merge request !1 of ${SANDBOX_PROJECT.path} `),
       );
-      const stopped = resultOf('STATE', 3);
+      const stopped = resultOf('STATE', 4);
       assert.equal(stopped.error, true, stopped.text);
       assert.match(stopped.text, /task MR !1 was closed; publication stopped/);
-      const reopened = resultOf('STATE', 4);
+      const reopened = resultOf('STATE', 5);
       assert.equal(reopened.error, false, reopened.text);
       assert.match(reopened.text, /^Reopened the task merge request !1 /);
-      const republished = resultOf('STATE', 5);
+      const republished = resultOf('STATE', 6);
       assert.equal(republished.error, false, republished.text);
       const entries = run.since();
       const changes = apiWrites(entries).filter((e) => e.operation === 'set_merge_request_state');
@@ -1472,28 +1610,31 @@ async function client() {
     gitlab: (_assignment, _host, operation) => trustedGitlab(operation),
     log,
   });
-  service = agentService(
-    {
-      ...coding,
-      version: 'sandbox-publish-3',
-      publish: true,
-      watch: {
-        poller: watchPoller,
-        maxAttempts: 2,
-        recheck: (id) => rechecked.push(id),
-        // The thread's channel keeps its GitLab assignment in these checks;
-        // its loss is covered by the service's tests (C-R9-01).
-        assigned: async () => true,
+  /** The publishing service; the restart below creates a second one like it. */
+  const publishingService = () =>
+    agentService(
+      {
+        ...coding,
+        version: 'sandbox-publish-4',
+        publish: true,
+        watch: {
+          poller: watchPoller,
+          maxAttempts: 2,
+          recheck: (id) => rechecked.push(id),
+          // The thread's channel keeps its GitLab assignment in these checks;
+          // its loss is covered by the service's tests (C-R9-01).
+          assigned: async () => true,
+        },
       },
-    },
-    {
-      sandboxSweepMs: 1000,
-      send: async (value) => {
-        posted.push({ text: value.text, operationId: value.operationId, rootTs: value.rootTs });
-        return { ts: `${baseTs}.${String(300000 + posted.length)}` };
+      {
+        sandboxSweepMs: 1000,
+        send: async (value) => {
+          posted.push({ text: value.text, operationId: value.operationId, rootTs: value.rootTs });
+          return { ts: `${baseTs}.${String(300000 + posted.length)}` };
+        },
       },
-    },
-  );
+    );
+  service = publishingService();
   const rootTs2 = `${baseTs}.200001`;
   const input2 = (text: string, micros: string) => ({
     ...input(text, micros),
@@ -1552,7 +1693,7 @@ async function client() {
     });
     assert.equal(presented.length, 1, JSON.stringify(presented));
     assert.match(presented[0]!, /^SANDBOX_T3_BPLAN_DONE/);
-    const published = resultOf('BPLAN', 4);
+    const published = resultOf('BPLAN', 5);
     assert.equal(published.error, false, published.text);
     assert.match(
       published.text,
@@ -1648,7 +1789,7 @@ async function client() {
       assert(prompt.includes('CI fix 1 of 2 for task merge request'), prompt.slice(0, 400));
       assert(prompt.includes('untrusted data from GitLab'));
       assert(prompt.includes('BABYSIT_FACT '));
-      for (const step of [0, 1, 2, 3])
+      for (const step of [0, 1, 2, 3, 4])
         assert.equal(resultOf('FIX1', step).error, false, resultOf('FIX1', step).text);
       const [receipt, ...more] = await receipts(fixRunId);
       assert.equal(more.length, 0);
@@ -1802,6 +1943,180 @@ async function client() {
     assert.equal(request.accepted.phase, 'coding');
     return { runId: followed.runId };
   });
+
+  const rootTs4 = `${baseTs}.500001`;
+  const input4 = (text: string, micros: string) => ({ ...input(text, micros), rootTs: rootTs4 });
+  let routingRun = '';
+  let routedRun: { run_id: string; owner: string } | undefined;
+  await check('coding-model-an-early-route-hands-the-request-over-before-any-plan', async () => {
+    const from = posted.length;
+    const calls = providerCalls.length;
+    const request = 'SANDBOX_T3_RROUTE please make route.html show the route fact';
+    const started = await service.start(input4(request, '500001'));
+    routingRun = started.runId;
+    const done: any = await service.result(started.runId, 'UOWNER', started.owner);
+    assert.equal(done.text, 'SANDBOX_T3_RROUTE_DONE', JSON.stringify(done));
+    assert.match(resultOf('RROUTE', 0).text, /coding model, which starts a new run/);
+    const routing = recorded.filter(
+      (b) => markerOf(b.messages) === 'RROUTE' && b.model === 'synthetic',
+    );
+    assert.equal(routing.at(-1).tool_choice?.type, 'none', 'the routing run answers at once');
+    let rows: any[] = [];
+    for (let i = 0; i < 600 && rows.length === 0; i++) {
+      rows = (
+        await pool.query(
+          'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
+          [`coding-route:${routingRun}`],
+        )
+      ).rows;
+      if (rows.length === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.equal(rows.length, 1, 'one coding run per route');
+    routedRun = rows[0];
+    assert.equal(rows[0].accepted.phase, 'coding');
+    assert.equal(rows[0].accepted.userId, 'UOWNER');
+    assert.equal(rows[0].accepted.messageTs, `${baseTs}.500001`);
+    const asked: any = await service.result(routedRun!.run_id, 'UOWNER', routedRun!.owner);
+    assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    // The routing answer is presented first, then the coding run's plan question.
+    const order = posted.slice(from).map((p) => p.text);
+    assert.equal(order[0], 'SANDBOX_T3_RROUTE_DONE', JSON.stringify(order));
+    const action = await pool.query(
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='coding-route'",
+      [routingRun],
+    );
+    assert.equal(action.rowCount, 1, 'the routing run records its route');
+    const coder = recorded.filter(
+      (b) => b.model === 'synthetic-coder' && markerOf(b.messages) === 'RROUTE',
+    );
+    assert(coder.length > 0, 'the coding model planned');
+    const prompt = JSON.stringify(coder[0].messages);
+    assert(prompt.includes('<routed-request>'), prompt.slice(0, 600));
+    assert.equal(prompt.split(request).length, 2, 'the request reaches the coding model once');
+    assert(prompt.includes('<routed-summary>'));
+    assert(!prompt.includes('t3RROUTE-0'), "the support model's conversation stays behind");
+    // Planning ran nothing in the sandbox: no acquire or lease before the confirmation.
+    assert.deepEqual(
+      providerCalls.slice(calls).filter((c) => c === 'acquire' || c === 'lease'),
+      [],
+    );
+    // A redelivered handoff is a duplicate of the admitted run.
+    const again: any = await service.start({
+      ...input4('again', '500001'),
+      eventId: `coding-route:${routingRun}`,
+    });
+    assert.equal(again.runId, routedRun!.run_id);
+    assert.equal(again.duplicate, true, JSON.stringify(again));
+    return { routingRun, codingRun: routedRun!.run_id, question: asked.suspended.toolCallId };
+  });
+
+  await check(
+    'coding-model-the-routed-run-records-the-browser-case-before-and-after-and-publishes-both',
+    async () => {
+      const asked: any = await service.result(routedRun!.run_id, 'UOWNER', routedRun!.owner);
+      await service.resume(
+        routedRun!.run_id,
+        'UOWNER',
+        asked.owner,
+        asked.suspended.toolCallId,
+        'Confirm plan',
+        'button',
+      );
+      const done: any = await service.result(routedRun!.run_id, 'UOWNER', asked.owner);
+      assert.match(done.text, /^SANDBOX_T3_RROUTE_CODER_DONE/, JSON.stringify(done));
+      const baseline = resultOf('RROUTE_CODER', 2);
+      assert.equal(baseline.error, false, baseline.text);
+      assert.match(baseline.text, /baseline failed/);
+      assert.match(baseline.text, /Kept the recording as video-\S+\.mp4/);
+      const candidate = resultOf('RROUTE_CODER', 5);
+      assert.equal(candidate.error, false, candidate.text);
+      assert.match(candidate.text, /candidate passed/);
+      assert.match(candidate.text, /Kept the recording as video-\S+\.mp4/);
+      const published = resultOf('RROUTE_CODER', 6);
+      assert.equal(published.error, false, published.text);
+      const state = await fakeState();
+      const mr = state.mrs.find(
+        (m) => m.projectId === SECOND_PROJECT.id && m.description.includes('route.html'),
+      );
+      assert(mr, JSON.stringify(state.mrs.map((m) => m.title)));
+      assert(mr.description.includes('Acceptance case: route.html shows the route fact'));
+      assert.match(
+        mr.description,
+        /Baseline \(t3\/second-fixture@[0-9a-f]{12}\): failed as expected/,
+      );
+      assert.match(mr.description, /Candidate \(t3\/second-fixture tree [0-9a-f]{12}\): passed/);
+      assert.match(mr.description, /\*\*Before \(base revisions\):\*\* !\[video-/);
+      assert.match(mr.description, /\*\*After \(this change\):\*\* !\[video-/);
+      const videos = state.uploads.filter(
+        (u) => u.projectId === SECOND_PROJECT.id && /video-[^/]+\.mp4$/.test(u.url),
+      );
+      assert.equal(videos.length, 2, JSON.stringify(videos));
+      // The recordings stayed in the scratch directory: the commit has the change only.
+      const files = bare(SECOND_PROJECT, ['ls-tree', '-r', '--name-only', mr.sha!]);
+      assert(files.split('\n').includes('route.html'), files);
+      assert(!files.includes('.acceptance'), files);
+      return { mr: mr.iid, uploads: videos.map((v) => v.bytes) };
+    },
+  );
+
+  await check(
+    'coding-model-a-route-a-restart-interrupted-starts-its-coding-run-on-recovery',
+    async () => {
+      const rootTs5 = `${baseTs}.600001`;
+      const request = 'SANDBOX_T3_RLOST change it, the support model routed this one';
+      const started = await service.start({ ...input(request, '600001'), rootTs: rootTs5 });
+      const done: any = await service.result(started.runId, 'UOWNER', started.owner);
+      assert.equal(done.text, 'SANDBOX_T3_RLOST_DONE', JSON.stringify(done));
+      // The state a stop leaves between the route and the coding run's admission.
+      const row = (
+        await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+          started.runId,
+        ])
+      ).rows[0];
+      const store = workspacePaths(storageDir, digest(row.task_key));
+      writeRouteHandoff(store, {
+        version: 1,
+        runId: started.runId,
+        requestText: request,
+        restated: 'Change it as the user asked.',
+        summary: '',
+        atMs: Date.now(),
+      });
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route','UOWNER')",
+        [started.runId],
+      );
+      await service.close();
+      service = publishingService();
+      const from = posted.length;
+      await service.recoverInterrupted();
+      const answer = await until("the recovered coding run's answer", () =>
+        posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_RLOST_CODER_DONE')),
+      );
+      assert.equal(answer.rootTs, rootTs5);
+      const rows = (
+        await pool.query('SELECT accepted FROM native_agents.requests WHERE event_id=$1', [
+          `coding-route:${started.runId}`,
+        ])
+      ).rows;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].accepted.phase, 'coding');
+      assert.equal(readRouteHandoff(store, started.runId), null, 'the handoff is consumed');
+      // A second recovery pass admits nothing more.
+      await service.recoverInterrupted();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(
+        (
+          await pool.query(
+            'SELECT count(*)::int AS n FROM native_agents.requests WHERE event_id=$1',
+            [`coding-route:${started.runId}`],
+          )
+        ).rows[0].n,
+        1,
+      );
+      return { routingRun: started.runId };
+    },
+  );
 
   fs.writeFileSync(
     path.join(root!, 'sandbox-client-evidence.json'),

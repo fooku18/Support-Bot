@@ -356,17 +356,19 @@ reports it again.
 assignment these tools, always all of them, so the tool list and the
 execution policy don't depend on a plan's state:
 
-| Tool                                                                      | What it does                                                                                                         |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `propose_plan`                                                            | Posts the plan as a thread question with the buttons "Confirm plan" and "Change it", and waits                       |
-| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox |
-| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                     |
-| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                  |
-| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget             |
-| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                      |
-| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                     |
-| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                     |
-| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access        |
+| Tool                                                                      | What it does                                                                                                           |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                            | Posts the plan and its acceptance case as a thread question with the buttons "Confirm plan" and "Change it", and waits |
+| `acceptance`                                                              | Runs the confirmed plan's acceptance case (baseline, candidate) or records it as blocked; below                        |
+| `route_to_coding`                                                         | Only in a planning run of a channel with another coding model: hands the request to that model before any plan         |
+| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox   |
+| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                       |
+| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                    |
+| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget               |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                        |
+| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                       |
+| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                       |
+| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access          |
 
 Web search is offered in every sandbox run whose model has it; web fetch only
 with a ready web-fetch assignment in the channel, as in answers.
@@ -427,6 +429,67 @@ plan out itself as before. A handoff that is never admitted (a restart, or a
 reply that took the thread first) leaves the plan confirmed, and the
 requester's next message runs on the coding model. A cancelled planning run
 hands nothing off.
+
+**Early route.** In a channel whose coding model is another model, a
+planning run also has `route_to_coding`. The instructions send a request to
+change code there before the support model explores or plans; questions,
+investigations and diagnoses stay with it. The tool takes the request as the
+user stated it with every later correction (`request`) and what the support
+model established, with its sources (`summary`), at most 4000 characters
+each. It refuses in a thread whose plan is already confirmed. It grants
+nothing: the plan confirmation stays the only grant of sandbox execution,
+and routing acquires no sandbox. The handoff goes to the coding store
+(`workspaces/<id>/route/<routing run>.json`, fsynced) before the run records
+a `coding-route` action; the next step allows no tool call, and the support
+model answers in one line. After the segment the agent presents that answer
+and admits the coding run as the plan handoff does, with event ID
+`coding-route:<routing run>` (a redelivery is a duplicate). Its prompt
+carries the admitted request text when the routing segment had it (the
+request row doesn't store it), the restatement and the account as fenced,
+untrusted data, and asks the coding model to read the thread, propose the
+plan with its acceptance case and wait. It also carries the routing
+request's own files, which the coding run acquires again with the same
+authorization and bounds, as it does for the thread's attachments: a new
+model conversation hasn't seen them. The coding run proposes the plan, and
+the confirmation and every later message of the thread run on the coding
+model. A cancelled routing run hands nothing over. A stop between the
+route and the admission leaves the file: the next start's recovery
+admits the coding run from it (a route recorded within the last 6 hours,
+not cancelled, without its coding run). A file that can't be read admits
+nothing; the thread stays on the coding model and the requester's next
+message runs there with the thread as context. With the same model, or none,
+the tool is absent and nothing changes.
+
+**Acceptance case.** `propose_plan` takes the plan's acceptance case with
+the plan: one observable check (`case`), its `fixture`, the participating
+`services` and `projects` (checkouts), the `expected` result, how it is
+observed (`interface`: browser, api, worker, cli or library) and whether it
+can be shown on the base revisions (`comparison`, else the reason). The
+question shows the case under the plan, and the confirmation records it in
+`workspaces/<id>/acceptance.json` (a revised plan with the same case keeps
+its runs). The `acceptance` tool runs the case's command in a checkout of
+the case and records the run with the tree digest of every checkout of the
+case, under the plan gate and the run's budget:
+
+- `baseline`, before the first edit: for a defect it shows the reported
+  behaviour, so a failing assertion is expected. It records whether every
+  checkout of the case was still at its base revision.
+- `candidate`, after the change: it must pass, and publication checks it is
+  current.
+- `blocked`, with the reason: a service or fixture the case needs is
+  unavailable. Publication refuses the case until a run is recorded again,
+  and the model tells the user.
+
+A browser case scripts its flow (for example Playwright with `recordVideo`,
+`PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` and the image's
+`/app/node_modules/playwright-core` when the repository has none) with the
+same fixture and viewport on both sides and writes the recording into the
+checkout's `.acceptance/` directory, which never transfers to the mirror and
+is never published (the daemon leaves its untracked files out of every
+upload, change set and digest). `video` names that file; the daemon converts
+it (`POST /v1/media/import`, from the recording's start, at most 120 s) and
+keeps it in `/workspace/.media` as a `video-…mp4`. A recording the daemon
+can't convert is reported and the run is still recorded.
 
 **Lifecycle.** A run of a confirmed thread holds the workspace's lifecycle
 lock from its start (or, when confirmed during the run, from its first
@@ -575,7 +638,7 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-3`). With `off`, sandbox mode stays
+own execution policy (`sandbox-publish-4`). With `off`, sandbox mode stays
 exactly as above. Every publication starts [the pipeline
 watch](#the-pipeline-watch), which reports the task merge request's
 pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0) is only its
@@ -598,6 +661,13 @@ this order:
    (any edit needs a fresh `verify`); the tree is then copied into the
    workspace's candidate store (`verified-snapshots/project-<id>`) and its
    hashes are checked again when the commit's blobs are written.
+   Still under the lock, a checkout of the thread's acceptance case needs
+   its candidate run passed on the current trees of every checkout of the
+   case: no candidate, a failed one, a blocked case, a later edit in any
+   of the case's checkouts (also a backend-only one in another repository)
+   or a browser case with a base comparison but no After recording refuse
+   before any GitLab call. Another checkout publishes and says it is not
+   part of the case; a thread without a case says so.
 4. **Media.** Each file is fetched from the sandbox's media directory
    through the daemon (this resumes a suspended sandbox; a lost sandbox's
    media are gone) and must be a PNG or MP4 by its first bytes and at most
@@ -626,7 +696,13 @@ this order:
    (GitLab 19.7 and later; an earlier GitLab has no such check); a
    person's save in between makes GitLab refuse the write, and the step
    reads and writes once more ([GitLab](gitlab.md)). The model's text and
-   the verification commands can't open or close the section; a description that holds the section
+   the verification commands can't open or close the section; the
+   acceptance case, its baseline and candidate with their revisions, and
+   its exceptions (no base comparison and why, no baseline, a baseline that
+   passed, ran on changed revisions or ran another command, no Before
+   recording) follow the description, and a browser case's recordings are
+   attached labelled **Before (base revisions)** and **After (this
+   change)**; a description that holds the section
    markers more than once stops the update, and a person fixes it on
    GitLab. A merged, closed or retargeted task merge request stops
    publication; a person decides how to go on.

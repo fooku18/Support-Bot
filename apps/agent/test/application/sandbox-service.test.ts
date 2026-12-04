@@ -79,7 +79,7 @@ function setup(
   };
   const coding: CodingBinding = {
     mode: 'sandbox',
-    version: 'sandbox-1',
+    version: 'sandbox-2',
     publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,
@@ -269,7 +269,7 @@ function withWatch(watched = true) {
   return {
     binding: {
       publish: true,
-      version: 'sandbox-publish-3',
+      version: 'sandbox-publish-4',
       completeTasks,
       watch: { poller: poller as never, maxAttempts: 3, recheck, assigned },
     } satisfies Partial<CodingBinding>,

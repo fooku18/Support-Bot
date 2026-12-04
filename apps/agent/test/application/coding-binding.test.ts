@@ -269,7 +269,7 @@ it('sandbox mode without a ready assignment: no coding context, zero sandbox acq
     token: 'fixture-cli-token',
     sandbox,
   });
-  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-1' });
+  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-2' });
   const context = await coding.prepare({
     identity,
     signal: new AbortController().signal,
@@ -377,11 +377,11 @@ describe('the task-completion sweep of the binding', () => {
   it('watches every publication; CI_FIX_MAX_ATTEMPTS is only the repair budget', () => {
     for (const ciFix of [0, 1, 10]) {
       const { coding } = fixture({ publish: true, ciFix });
-      expect(coding.version).toBe('sandbox-publish-3');
+      expect(coding.version).toBe('sandbox-publish-4');
       expect(coding.watch?.maxAttempts).toBe(ciFix);
     }
     const off = fixture({ publish: false }).coding;
-    expect(off.version).toBe('sandbox-1');
+    expect(off.version).toBe('sandbox-2');
     expect(off.watch).toBeUndefined();
   });
 

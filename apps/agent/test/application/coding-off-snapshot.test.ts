@@ -165,32 +165,34 @@ describe('the coding deployments pin their own instructions, limits and executio
   });
 
   it('sandbox: 80 steps / 3600 s and the sandbox instructions', async () => {
-    // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule).
+    // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule);
+    // -2: the acceptance case, its tool and the early route to the coding model.
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
-        'sandbox-1',
+        'sandbox-2',
       ),
     ).toEqual({
-      instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
-      hash: '92e078aae8384c6908dc637724655962507af58aaf706c085883e0aa55df2344',
+      instructions: '1e1fc6dc4d0cfdc5df093233c092a309bb150875dedb2639bbddf8fedf0387fd',
+      hash: '8bd8f35e6e7a7039b4651484c551a07f1e6da91aa059c35144817f35b67a95d1',
     });
   });
 
-  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-3)', async () => {
+  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-4)', async () => {
     // B3-1: the publication section replaces the no-merge-request ending; off stays as above.
-    // Publication always watches its pipelines (-3: the publish tool's watch line).
+    // Publication always watches its pipelines (-3: the publish tool's watch line);
+    // -4: the acceptance case gates publication and attaches its recordings.
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
-        'sandbox-publish-3',
+        'sandbox-publish-4',
         true,
       ),
     ).toEqual({
-      instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
-      hash: 'd87ad923c1bc2e25a2ad9b8480f67f540cbd2d6ab1095fce323d3b54ac9bf7ec',
+      instructions: '9bd428f7a88a833eedfd6898f9e00fb0741e00970994fc7ca31b58a56ae3a6ae',
+      hash: 'cfa53fe7bfd7cf3f9a96894ff11dba952e9e68db734a556d23c8b181ea81ddbf',
     });
   });
 });

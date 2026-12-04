@@ -269,7 +269,7 @@ export function nativeCoding(options: {
       ? {
           mode: 'sandbox' as const,
           // Publication watches its pipelines: what publish answers changes too.
-          version: publish ? 'sandbox-publish-3' : 'sandbox-1',
+          version: publish ? 'sandbox-publish-4' : 'sandbox-2',
           sandbox,
         }
       : { mode: 'explore' as const, version: 'explore-1' }),

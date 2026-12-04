@@ -3640,7 +3640,25 @@ describe('step correlation and the idle wait', () => {
         { status: 200, body: { runId: 'r1', owner: 'o1' } },
         { status: 200, body: { runId: 'r1', messageTs: '1.1', active: false, private: 'x' } },
       ]),
-    ).toEqual({ runId: 'r1', messageTs: '1.1', active: false, suspended: false });
+    ).toEqual({ runId: 'r1', messageTs: '1.1', active: false, suspended: false, routed: false });
+    // A routing run is told apart by its `coding-route` action, and only that leaves.
+    expect(
+      run([
+        { status: 200, body: { runId: 'r2', owner: 'o1' } },
+        {
+          status: 200,
+          body: {
+            runId: 'r2',
+            messageTs: '1.1',
+            active: false,
+            actions: [
+              { action: 'start', actor: 'U1' },
+              { action: 'coding-route', actor: 'U1' },
+            ],
+          },
+        },
+      ]),
+    ).toEqual({ runId: 'r2', messageTs: '1.1', active: false, suspended: false, routed: true });
   });
 
   it('waits for an earlier run to settle before a scenario and blocks after the bound', async () => {
@@ -3956,7 +3974,7 @@ describe('publish scenarios', () => {
       mention: false,
       resume: true,
       sandbox: true,
-      publication: { project: 'group/project', projectId: 42, media: 1 },
+      publication: { project: 'group/project', projectId: 42, media: 3, acceptance: true },
     });
     expect(value.steps[1].publication.followUp).toBeUndefined();
     expect(value.steps[2]).toMatchObject({ sandbox: true, publication: { followUp: true } });
@@ -4199,6 +4217,22 @@ describe('publish scenarios', () => {
     failing(
       'published_media_missing',
       (o: Observed) => (o.mr!.description = description(commit(1), [upload(2)])),
+    );
+    // `acceptance`: the bot section shows the case and both labelled recordings.
+    const accepting = { ...fixture, acceptance: true };
+    expect(() => assertPublication(inspection(), accepting, observed(), undefined)).toThrow(
+      'published_acceptance_evidence_missing',
+    );
+    const labelled = observed();
+    labelled.mr!.description = description(commit(1), [
+      'Acceptance case: the page shows the fact',
+      `**Before (base revisions):** ${upload(1)}`,
+      '**After (this change):** ![after](https://example.com/after.mp4)',
+    ]);
+    expect(() => assertPublication(inspection(), accepting, labelled, undefined)).not.toThrow();
+    labelled.mr!.description = String(labelled.mr!.description).replace('**After', 'After');
+    expect(() => assertPublication(inspection(), accepting, labelled, undefined)).toThrow(
+      'published_acceptance_evidence_missing',
     );
     for (const change of [
       (o: Observed) => (o.files[0]!.file_path = 'OTHER.md'),
@@ -5733,17 +5767,32 @@ it.each(['assign', 'remove', 'off', 'other-channel', 'schema-drift'])(
   },
 );
 
-it('accepts a coding handoff scenario only with an alternate coding model in sandbox mode', () => {
+it('accepts a coding route scenario only with an alternate coding model in sandbox mode', () => {
   const scenario = JSON.parse(
     fs.readFileSync(path.resolve('tests/live/scenarios/coding-handoff.json'), 'utf8'),
   );
   expect(() => validateScenario(scenario)).not.toThrow();
+  // A plan handoff after the confirmation stays a valid step too.
+  const handoff = {
+    ...scenario,
+    steps: [
+      { ...scenario.steps[0], route: undefined },
+      { ...scenario.steps[1], handoff: true },
+    ],
+  };
+  expect(() => validateScenario(handoff)).not.toThrow();
+  const first = (change: object) => ({
+    ...scenario,
+    steps: [{ ...scenario.steps[0], ...change }, scenario.steps[1]],
+  });
   for (const invalid of [
     { ...scenario, codingModel: undefined },
     { ...scenario, codingModel: 'opus' },
     { ...scenario, coding: 'explore' },
-    { ...scenario, steps: [scenario.steps[0], { ...scenario.steps[1], resume: undefined }] },
-    { ...scenario, steps: [scenario.steps[0], { ...scenario.steps[1], handoff: 'yes' }] },
+    first({ route: 'yes' }),
+    first({ question: undefined }),
+    { ...handoff, steps: [handoff.steps[0], { ...handoff.steps[1], resume: undefined }] },
+    { ...handoff, steps: [handoff.steps[0], { ...handoff.steps[1], handoff: 'yes' }] },
   ])
     expect(() => validateScenario(invalid)).toThrow(exactly('invalid_native_scenario'));
 });
