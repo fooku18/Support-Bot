@@ -195,28 +195,34 @@ it('counts the durable steps across a resume and delivers no narration from eith
   expect(out.noAnswer).toBe(true);
 });
 
-it('counts a step forced by a plan hand-off as neither the deadline nor the step limit', async () => {
-  const { requests, runtime } = await scriptedModel([
-    { text: 'Planning.', tool: true },
-    {}, // the hand-off step: reasoning only
-  ]);
-  let handedOff = false;
-  const native = runtime(10);
-  const steps = answerSteps(Date.now() + 600000, 10, () => handedOff);
-  const out = await runNativeSegment(
-    await native.agent.stream('Question', {
-      closeOnSuspend: true,
-      prepareStep: (args) => {
-        // The plan was handed off during the first step's tool call.
-        if (args.stepNumber === 1) handedOff = true;
-        return steps.prepareStep(args);
-      },
-    }),
-  );
-  await native.mastra.shutdown();
+it.each([
+  ['plan', 'another model carries it out'],
+  ['route', "goes to the channel's coding model"],
+] as const)(
+  'counts a step forced by a %s hand-off as neither the deadline nor the step limit',
+  async (kind, instruction) => {
+    const { requests, runtime } = await scriptedModel([
+      { text: 'Planning.', tool: true },
+      {}, // the hand-off step: reasoning only
+    ]);
+    let handedOff: 'plan' | 'route' | null = null;
+    const native = runtime(10);
+    const steps = answerSteps(Date.now() + 600000, 10, () => handedOff);
+    const out = await runNativeSegment(
+      await native.agent.stream('Question', {
+        closeOnSuspend: true,
+        prepareStep: (args) => {
+          // The request was handed off during the first step's tool call.
+          if (args.stepNumber === 1) handedOff = kind;
+          return steps.prepareStep(args);
+        },
+      }),
+    );
+    await native.mastra.shutdown();
 
-  expect(systemText(requests[1]!)).toContain('another model carries it out');
-  expect(steps.ending()).toEqual({ steps: 2, forced: 'none' });
-  expect(out.text).toBeUndefined();
-  expect(out.noAnswer).toBe(true);
-});
+    expect(systemText(requests[1]!)).toContain(instruction);
+    expect(steps.ending()).toEqual({ steps: 2, forced: 'none' });
+    expect(out.text).toBeUndefined();
+    expect(out.noAnswer).toBe(true);
+  },
+);

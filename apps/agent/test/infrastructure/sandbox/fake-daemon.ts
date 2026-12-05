@@ -176,7 +176,7 @@ export class FakeDaemon {
     const shared = { keepAliveIntervalMs: 50, log: () => undefined };
     const routes = [
       ...fileRoutes({ files, ...shared }),
-      ...mediaRoutes({ browser: fakeBrowser(this.browserCalls), media, ...shared }),
+      ...mediaRoutes({ browser: fakeBrowser(this.browserCalls), media, files, ...shared }),
       ...composeOverrideRoutes({
         composeOverrides: new ComposeOverrides({
           layout: workspaceLayout(dir),

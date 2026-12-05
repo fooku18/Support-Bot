@@ -93,7 +93,7 @@ const cases: Case[] = [
     mode: 'off',
   },
   {
-    name: 'publish off and no babysit are defaults too',
+    name: 'publish off and no repair budget are defaults too',
     env: { CODING_PUBLISH: 'off', CI_FIX_MAX_ATTEMPTS: '0' },
     mode: 'off',
   },
@@ -108,7 +108,7 @@ const cases: Case[] = [
     refused: 'CODING_PUBLISH must be one of off, on',
   },
   ...['11', '-1', '1.5', 'three'].map((value) => ({
-    name: `babysit attempts ${value}`,
+    name: `repair budget ${value}`,
     env: { CI_FIX_MAX_ATTEMPTS: value },
     refused: 'CI_FIX_MAX_ATTEMPTS must be an integer from 0 to 10',
   })),
@@ -118,7 +118,7 @@ const cases: Case[] = [
     refused: 'CODING_PUBLISH=on requires CODING_MODE=sandbox',
   },
   {
-    name: 'babysit without publish',
+    name: 'a repair budget without publish',
     env: { CI_FIX_MAX_ATTEMPTS: '3' },
     refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
   },
@@ -136,19 +136,19 @@ const cases: Case[] = [
   },
   // B3: publication is available in sandbox mode.
   { name: 'sandbox with publish', env: { ...sandbox, CODING_PUBLISH: 'on' }, mode: 'sandbox' },
-  // C: babysit is available with publication, from 1 to 10 fix runs.
-  ...['1', '3', '10'].map((value) => ({
-    name: `sandbox with publish and babysit ${value}`,
+  // Publication always watches its pipelines; the repair budget is 0 to 10 fix runs.
+  ...['0', '1', '3', '10'].map((value) => ({
+    name: `sandbox with publish and repair budget ${value}`,
     env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: value },
     mode: 'sandbox' as const,
   })),
   {
-    name: 'sandbox with publish and babysit 11',
+    name: 'sandbox with publish and repair budget 11',
     env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '11' },
     refused: 'CI_FIX_MAX_ATTEMPTS must be an integer from 0 to 10',
   },
   {
-    name: 'sandbox with babysit but without publish',
+    name: 'sandbox with a repair budget but without publish',
     env: { ...sandbox, CI_FIX_MAX_ATTEMPTS: '3' },
     refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
   },
@@ -420,7 +420,7 @@ describe('the coding switches', () => {
     ).toMatchObject({ mode: 'sandbox', publish: true });
   });
 
-  it('reports CI_FIX_MAX_ATTEMPTS with publication: 0 by default, the value when set', () => {
+  it('reports CI_FIX_MAX_ATTEMPTS, the repair budget, with publication: 0 by default, the value when set', () => {
     expect(
       codingConfiguration({ ...service, ...sandbox, CODING_PUBLISH: 'on' }, { cli: true }),
     ).toMatchObject({ mode: 'sandbox', publish: true, ciFixMaxAttempts: 0 });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Daemon } from '../src/daemon.js';
 import {
+  SANDBOX_IMPORT_MAX_SECONDS,
   SANDBOX_VIDEO_MAX_BYTES,
   type ScreenshotResult,
   type VideoResult,
@@ -18,6 +19,7 @@ import {
   harness,
   ndjsonLines,
   TOKEN,
+  upload,
 } from './helpers.js';
 
 afterEach(cleanupHarnesses);
@@ -362,3 +364,75 @@ describe.skipIf(missing !== null)(
     });
   },
 );
+
+describe('POST /v1/media/import', () => {
+  const EBML = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+  const importVideo = (daemon: Daemon, json: Record<string, unknown>) =>
+    call(daemon, 'POST', '/v1/media/import', { json });
+
+  async function withCheckout() {
+    const h = harness();
+    const daemon = await h.start();
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'import-src-'));
+    fs.mkdirSync(path.join(source, 'test-results', 'flow'), { recursive: true });
+    fs.writeFileSync(
+      path.join(source, 'test-results', 'flow', 'video.webm'),
+      Buffer.concat([EBML, Buffer.from(' recorded interaction')]),
+    );
+    fs.writeFileSync(path.join(source, 'notes.txt'), 'not a video');
+    expect((await upload(daemon, 'app', source)).status).toBe(200);
+    fs.rmSync(source, { recursive: true, force: true });
+    return { h, daemon };
+  }
+
+  it("converts a command's recording from its start and keeps it as a new video", async () => {
+    const { h, daemon } = await withCheckout();
+    const reply = await importVideo(daemon, { path: 'app/test-results/flow/video.webm' });
+    expect(reply.status).toBe(200);
+    const result = finalLine(reply).result as { name: string; bytes: number; durationMs: number };
+    expect(result.name).toMatch(NAME);
+    expect(result.name.startsWith('video-')).toBe(true);
+    expect(result.durationMs).toBe(SANDBOX_IMPORT_MAX_SECONDS * 1000);
+    const args = fs.readFileSync(path.join(h.record, 'ffmpeg-args'), 'utf8').trim().split('\n');
+    // The interaction's start is kept: no cut from the end, at most the import bound.
+    expect(args).not.toContain('-sseof');
+    expect(args.slice(args.indexOf('-t'), args.indexOf('-t') + 2)).toEqual([
+      '-t',
+      String(SANDBOX_IMPORT_MAX_SECONDS),
+    ]);
+    expect((await media(daemon, result.name)).status).toBe(200);
+    // The source stays; nothing is left in staging.
+    expect(fs.existsSync(path.join(h.workspace, 'app', 'test-results', 'flow', 'video.webm'))).toBe(
+      true,
+    );
+    expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
+  });
+
+  it('refuses a file that is no recording, a link out of the checkout and a missing path', async () => {
+    const { h, daemon } = await withCheckout();
+    const notVideo = await importVideo(daemon, { path: 'app/notes.txt' });
+    expect([notVideo.status, notVideo.body]).toMatchObject([
+      400,
+      { error: { code: 'invalid-video' } },
+    ]);
+    const outside = path.join(h.root, 'secret.webm');
+    fs.writeFileSync(outside, Buffer.concat([EBML, Buffer.from('secret')]));
+    fs.symlinkSync(outside, path.join(h.workspace, 'app', 'leak.webm'));
+    const leak = await importVideo(daemon, { path: 'app/leak.webm' });
+    expect(leak.status).toBe(403);
+    const missing = await importVideo(daemon, { path: 'app/none.webm' });
+    expect(missing.status).toBe(404);
+    const escape = await importVideo(daemon, { path: '../secret.webm' });
+    expect(escape.status).toBe(400);
+    expect(fs.readdirSync(path.join(h.workspace, '.media'))).toEqual([]);
+  });
+
+  it('fails when ffmpeg fails, and leaves no file', async () => {
+    const { h, daemon } = await withCheckout();
+    fs.writeFileSync(path.join(h.record, 'ffmpeg-fails'), '');
+    const failed = await importVideo(daemon, { path: 'app/test-results/flow/video.webm' });
+    expect(finalLine(failed).error).toMatchObject({ code: 'video-failed' });
+    expect(fs.readdirSync(path.join(h.workspace, '.media'))).toEqual([]);
+    expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]);
+  });
+});

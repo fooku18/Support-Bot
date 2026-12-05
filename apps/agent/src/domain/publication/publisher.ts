@@ -363,6 +363,34 @@ async function gitRecords(
   });
 }
 
+/**
+ * The paths a mirror checkout changed against its clone's commit (`git
+ * status`, untracked files included, ignored ones not), at most `max`:
+ * empty means the checkout is at its base revision. The mirror's `.git` is
+ * the agent's own clone; no hook or credential is involved.
+ */
+export async function mirrorChanges(checkoutDir: string, max = 20): Promise<string[]> {
+  const out = await git(
+    [
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=all',
+      '--no-renames',
+    ],
+    checkoutDir,
+    trustedGitEnv(null),
+  );
+  return out
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(0, max)
+    .map((line) => line.slice(3));
+}
+
 export async function cloneApprovedProject(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string },
 ): Promise<{ baseCommit: string; baseTree: string }> {

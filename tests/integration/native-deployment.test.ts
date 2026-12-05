@@ -498,7 +498,7 @@ describe('native deployment conversion', () => {
       expect(c.services[name].environment.CODING_PUBLISH, name).toBe(
         '${NATIVE_TEST_CODING_PUBLISH:-off}',
       );
-    // The pipeline watch (phase C) is off unless --coding-mode babysit asks for it.
+    // The pipeline watch's repair budget is 0 (report only) unless --coding-mode babysit asks for fix runs.
     expect(c.services['native-answer'].environment.CI_FIX_MAX_ATTEMPTS).toBe(
       '${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}',
     );

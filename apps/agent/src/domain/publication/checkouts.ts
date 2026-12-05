@@ -610,6 +610,69 @@ export class CheckoutManager {
   }
 
   /**
+   * Runs the acceptance case's command in `project` and answers its outcome
+   * with the revision of every participating checkout once it ended (the
+   * base commit and the mirror's digest after the command's changes were
+   * mirrored). Recording it is the caller's.
+   */
+  async acceptance(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    timeoutMs: number;
+    participants: CheckoutRecord[];
+  }): Promise<{
+    outcome: CommandOutcome;
+    status: 'passed' | 'failed' | 'timed_out';
+    exitCode: number | null;
+    record: CheckoutRecord;
+    cwd: string | null;
+    revisions: Array<{ slug: string; project: string; baseCommit: string; treeDigest: string }>;
+  }> {
+    const record = this.resolve(args.project);
+    const cwd = this.cwd(record, args.cwd);
+    const executor = this.executor();
+    const { result, digest, refused, notes } = await executor.run({
+      record,
+      command: args.command,
+      cwd,
+      timeoutMs: args.timeoutMs,
+    });
+    if (result.status === 'not_run')
+      throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
+    const status =
+      result.status === 'timed_out'
+        ? ('timed_out' as const)
+        : result.status === 'completed' && result.exitCode === 0 && refused === null
+          ? ('passed' as const)
+          : ('failed' as const);
+    const revisions = [];
+    for (const participant of [...args.participants].sort((a, b) => a.slug.localeCompare(b.slug)))
+      revisions.push({
+        slug: participant.slug,
+        project: participant.project,
+        baseCommit: participant.baseCommit,
+        treeDigest: participant.slug === record.slug ? digest : await executor.digest(participant),
+      });
+    const mirrored = refused === null ? '' : `\n[changes not mirrored: ${refused}]`;
+    return {
+      outcome: {
+        ok: status === 'passed',
+        output: `${result.output}${mirrored}${notes}`,
+        evidence: `${record.project} acceptance exit=${result.exitCode ?? 'n/a'}${result.status === 'timed_out' ? ' timed_out' : ''}`,
+        uncertain: false,
+        ...commandFailureClass(result.status, result.exitCode),
+        ...failedOutput(result),
+      },
+      status,
+      exitCode: result.exitCode,
+      record,
+      cwd: cwd ?? null,
+      revisions,
+    };
+  }
+
+  /**
    * Runs one declared verification command and records its result against
    * the checkout's mirror digest (after mirroring the command's own changes).
    */

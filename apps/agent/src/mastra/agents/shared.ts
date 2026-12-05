@@ -55,13 +55,21 @@ function answerNow(systemMessages: StepArgs['systemMessages'], content = LAST_ST
   };
 }
 
-export function answerBefore(deadlineMs: number, handedOff: () => boolean = () => false) {
-  return ({ systemMessages }: StepArgs) =>
-    handedOff()
-      ? answerNow(systemMessages, HANDED_OFF)
+const ROUTED =
+  "The request goes to the channel's coding model, which starts a new run in this thread. No more tool calls are possible: reply in one short sentence that the coding model takes the request over.";
+
+export function answerBefore(
+  deadlineMs: number,
+  handedOff: () => 'plan' | 'route' | null = () => null,
+) {
+  return ({ systemMessages }: StepArgs) => {
+    const handoff = handedOff();
+    return handoff !== null
+      ? answerNow(systemMessages, handoff === 'route' ? ROUTED : HANDED_OFF)
       : Date.now() >= deadlineMs
         ? answerNow(systemMessages)
         : undefined;
+  };
 }
 
 /** Why a segment's last step had to answer: the step limit, the deadline, or neither. */
@@ -71,12 +79,13 @@ export type ForcedAnswer = 'none' | 'step_limit' | 'deadline';
  * The segment's `prepareStep`: `answerBefore`, plus a record of the last
  * step it prepared. `stepNumber` is the durable run's step (it continues
  * across a resume), the one `answer-on-last-step` checks against `maxSteps`.
- * A step forced by a plan hand-off doesn't count as forced by the deadline.
+ * A step forced by a hand-off (a plan or the early route) doesn't count as
+ * forced by the deadline.
  */
 export function answerSteps(
   deadlineMs: number,
   maxSteps: number,
-  handedOff: () => boolean = () => false,
+  handedOff: () => 'plan' | 'route' | null = () => null,
 ) {
   const deadline = answerBefore(deadlineMs, handedOff);
   let last = -1;
@@ -85,7 +94,7 @@ export function answerSteps(
     prepareStep(args: StepArgs) {
       last = args.stepNumber;
       const forced = deadline(args);
-      deadlineForced = forced !== undefined && !handedOff();
+      deadlineForced = forced !== undefined && handedOff() === null;
       return forced;
     },
     /** The steps the run has taken (its last step + 1) and what forced that step. */

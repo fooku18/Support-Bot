@@ -35,6 +35,7 @@ import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
 import {
   SANDBOX_CHANGE_BOUNDS,
+  SANDBOX_SCRATCH_DIR,
   SANDBOX_TREE_POLICY,
   type ChangesResponse,
   type RemoveCheckoutResult,
@@ -138,7 +139,7 @@ function counted(input: AsyncIterable<Uint8Array>): {
  * account): every upload is committed to `main` and becomes the index, so
  * repository tooling sees a normal repository (`git status`, `git diff`,
  * `rev-parse HEAD`) and the repository's own `.gitignore` decides what is
- * ignored. The transfer never carries `.git`, so the directory never
+ * ignored (and untracked files in `SANDBOX_SCRATCH_DIR`). The transfer never carries `.git`, so the directory never
  * collides with an upload. Transferable files are those of
  * `git ls-files --cached --others --exclude-standard`, as they are on disk.
  * The last upload's manifest is daemon state
@@ -634,10 +635,21 @@ export class Checkouts {
     }
   }
 
-  /** `git ls-files --cached --others --exclude-standard` in `cwd`: the transferable paths. */
+  /**
+   * `git ls-files --cached --others --exclude-standard` in `cwd`: the
+   * transferable paths. Untracked files in the root's scratch directory
+   * (`SANDBOX_SCRATCH_DIR`) never are.
+   */
   private async transferable(cwd: string): Promise<string[]> {
     const out = await this.deps.git.run(
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+      [
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        `--exclude=/${SANDBOX_SCRATCH_DIR}/`,
+        '-z',
+      ],
       { cwd },
     );
     const paths = new Set<string>();

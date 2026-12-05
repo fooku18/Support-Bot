@@ -46,8 +46,9 @@ export const TOOL_KINDS = [
 /** Polls a suspended question step waits for the question before it fails. */
 const QUESTION_POLLS = 4;
 /** Coding modes a scenario can require; the test instance rests in `off`.
- * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`);
- * `babysit` is `publish` with the pipeline watch on (`CI_FIX_MAX_ATTEMPTS` above 0). */
+ * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`),
+ * which watches each task MR's pipeline and reports it without a fix run;
+ * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0). */
 export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit'];
 /** Coding modes with the sandbox tools (and the static sandbox's reset). */
 const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit'];
@@ -354,6 +355,7 @@ export function validateScenario(value, file) {
         'sandbox',
         'publication',
         'handoff',
+        'route',
         'stopped',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
@@ -365,6 +367,13 @@ export function validateScenario(value, file) {
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.handoff !== undefined &&
         (step.handoff !== true || step.resume !== true || value.codingModel === undefined)) ||
+      // The early route: a request's plan question comes from the coding
+      // model's run, admitted after the support model's routing run.
+      (step.route !== undefined &&
+        (step.route !== true ||
+          step.resume === true ||
+          step.question !== true ||
+          value.codingModel === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
@@ -446,12 +455,14 @@ export function validateScenario(value, file) {
  * name a path and its exact content at the MR's head commit (one trailing
  * newline is not significant); `media` is the number of uploads the bot
  * section must show; `followUp` asserts the earlier publication's MR with a
- * new commit. The project is the live-test project
+ * new commit; `acceptance` asserts the bot section shows the acceptance case
+ * with a browser case's recordings labelled Before and After. The project is the live-test project
  * ({@link assertPublicationProject}).
  *
- * `watch` (a `babysit` scenario's last step, and there only): the agent
- * watches the task MR's pipeline after the publication. The driver waits up
- * to `timeoutSeconds` for the watch's one report, which must contain every
+ * `watch` (the last step of a `babysit` scenario, which needs it, or of a
+ * `publish` scenario, whose stack allows no fix run): the agent watches the
+ * task MR's pipeline after the publication. The driver waits up to
+ * `timeoutSeconds` for the watch's one report, which must contain every
  * `report` string, and expects exactly `fixRuns` fix runs, the last of which
  * publishes `files` to the same MR.
  */
@@ -475,6 +486,7 @@ function validatePublications(steps, coding) {
         'media',
         'followUp',
         'watch',
+        'acceptance',
       ]) ||
       !/^[a-z0-9.-]+$/.test(p.host ?? '') ||
       !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(p.project ?? '') ||
@@ -484,6 +496,7 @@ function validatePublications(steps, coding) {
       !validFiles(p.files) ||
       (p.media !== undefined && (!Number.isSafeInteger(p.media) || p.media < 0 || p.media > 4)) ||
       (p.followUp !== undefined && p.followUp !== true) ||
+      (p.acceptance !== undefined && p.acceptance !== true) ||
       // A follow-up needs an earlier publication; the first one is never one.
       (p.followUp === true) !== earlier ||
       step.question ||
@@ -494,7 +507,7 @@ function validatePublications(steps, coding) {
     const w = p.watch;
     if (
       w !== undefined &&
-      (coding !== 'babysit' ||
+      (!PUBLISH_CODING_MODES.includes(coding) ||
         step !== steps.at(-1) ||
         !keys(w, ['report', 'fixRuns', 'files', 'timeoutSeconds']) ||
         !Array.isArray(w.report) ||
@@ -503,8 +516,9 @@ function validatePublications(steps, coding) {
         !w.report.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 300) ||
         !Number.isSafeInteger(w.fixRuns) ||
         w.fixRuns < 0 ||
-        // The babysit stack allows this many fix runs per watch (C-R4-04).
-        w.fixRuns > BABYSIT_FIX_ATTEMPTS ||
+        // The babysit stack allows this many fix runs per watch (C-R4-04);
+        // the publish stack's repair budget is 0.
+        w.fixRuns > (coding === 'babysit' ? BABYSIT_FIX_ATTEMPTS : 0) ||
         // The files the last fix run publishes; none without a fix run.
         (w.fixRuns > 0 ? !validFiles(w.files) : w.files !== undefined) ||
         !Number.isSafeInteger(w.timeoutSeconds) ||
@@ -1468,7 +1482,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -1688,6 +1702,13 @@ export function assertPublication(inspection, fixture, observed, previous) {
     JSON.stringify(uploads) !== JSON.stringify([...e.media].sort())
   )
     throw new LiveError('published_media_missing');
+  if (
+    fixture.acceptance &&
+    (!bot.includes('Acceptance case:') ||
+      !/\*\*Before \(base revisions\):\*\* !\[/.test(bot) ||
+      !/\*\*After \(this change\):\*\* !\[/.test(bot))
+  )
+    throw new LiveError('published_acceptance_evidence_missing');
   if (fixture.followUp) {
     if (!previous) throw new LiveError('publication_followup_without_earlier_publication');
     if (previous.mrIid !== e.mrIid || previous.branch !== e.branch || previous.commit === e.commit)
@@ -2355,9 +2376,11 @@ export async function runScenario({
       !!current &&
       (value.handoff
         ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
-        : resumed
-          ? current.runId === resumed.runId
-          : current.messageTs === entry.messageTs);
+        : value.route
+          ? current.messageTs === entry.messageTs && !current.routed
+          : resumed
+            ? current.runId === resumed.runId
+            : current.messageTs === entry.messageTs);
     if (value.refused) {
       // The request must start no run and get no answer (its refusal notice is
       // ephemeral). Only explicit later changes may restore the setting.
@@ -2489,6 +2512,16 @@ export async function runScenario({
     let unmatchedQuestionPolls = 0;
     for (;;) {
       const current = await observe(rootTs, entry);
+      // The routing run: its model requests are the scenario's too.
+      if (
+        value.route &&
+        current?.routed &&
+        current.messageTs === entry.messageTs &&
+        entry.routingRunId !== current.runId
+      ) {
+        entry.routingRunId = current.runId;
+        save();
+      }
       if (own(current)) {
         if (value.question && current.delivery?.outcome === 'delivered')
           throw new LiveError('native_question_not_asked');
@@ -2993,7 +3026,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const runIds = [
       ...new Set(
         report.attempts
-          .flatMap((a) => [a.runId, ...(a.watch?.fixRuns ?? []).map((f) => f.runId)])
+          .flatMap((a) => [
+            a.routingRunId,
+            a.runId,
+            ...(a.watch?.fixRuns ?? []).map((f) => f.runId),
+          ])
           .filter(Boolean),
       ),
     ];
@@ -3011,7 +3048,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       ? catalog.models.find(({ key }) => key === report.codingModel.target)
       : undefined;
     const handedOff = new Set(
-      report.attempts.filter((a, i) => scenario.steps[i]?.handoff).map((a) => a.runId),
+      report.attempts
+        .filter((a, i) => scenario.steps[i]?.handoff || scenario.steps[i]?.route)
+        .map((a) => a.runId),
     );
     if (
       !stub &&

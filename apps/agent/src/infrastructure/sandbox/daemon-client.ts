@@ -64,6 +64,8 @@ import {
   type StopAllResult,
   type UploadResult,
   type VideoRequest,
+  type MediaImportRequest,
+  type MediaImportResult,
   type VideoResult,
   type WorkspaceReport,
   type WriteOptions,
@@ -600,6 +602,19 @@ export class DaemonClient {
   /** Records a page as H.264 MP4 into the media directory (bounded length and size). */
   video(request: VideoRequest, signal?: AbortSignal) {
     return this.ndjson<VideoResult>({ method: 'POST', path: 'v1/video', json: request, signal });
+  }
+
+  /**
+   * Converts a recording a command wrote in a checkout (`<slug>/<path>`) to
+   * H.264 MP4 in the media directory (`POST /v1/media/import`).
+   */
+  importVideo(path: string, signal?: AbortSignal) {
+    return this.ndjson<MediaImportResult>({
+      method: 'POST',
+      path: 'v1/media/import',
+      json: { path } satisfies MediaImportRequest,
+      signal,
+    });
   }
 
   /**

@@ -212,7 +212,7 @@ describe('with a sandbox provider (sandbox mode)', () => {
   it.each(['group__app.json', 'group__app.pending'])(
     'a %s record older than a watch lives no longer keeps the workspace (C-R3-05)',
     async (name) => {
-      // Say, a watch left behind when CI_FIX_MAX_ATTEMPTS went back to 0:
+      // Say, a watch left behind when CODING_PUBLISH went back to off:
       // no poller removes it, so retention stops honouring it after 24 h.
       const dir = workspace(1, 30, (root) => {
         sandbox(root, { state: 'suspended' });

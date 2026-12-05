@@ -166,7 +166,7 @@ describe('sandbox instructions with CODING_PUBLISH=on (handover B3-1)', () => {
     'publish it with publish',
     "commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls",
     'pass the names screenshot and record_video returned as media',
-    'publish refuses until every check you ran with verify has passed on exactly the current files: after any edit, run the affected checks again first.',
+    'publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first.',
     'then never publish again in this thread and tell the user that a person has to check GitLab',
     'The bottom line names the merge request, what you changed and what you verified.',
   ])('says: %s', (phrase) => {

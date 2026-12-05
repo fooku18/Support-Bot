@@ -1,0 +1,254 @@
+# Sandbox end-to-end verification and frontend recordings
+
+Status: Human review
+
+## Summary
+
+A sandbox coding run proves its change with `verify` (the repository's
+checks) and, for a visible change, with a screenshot or video the model
+chooses. Nothing ties that evidence to the reported behaviour, to the
+revisions it ran on or to the repositories the behaviour spans, and a
+later edit doesn't invalidate it. A reviewer can't tell from the merge
+request whether the defect was reproduced on the base and fixed by this
+change.
+
+Desired result:
+
+- **Acceptance case.** Every confirmed plan names one observable case:
+  its fixture, the participating services and checkouts, and the expected
+  result. The sandbox runs it on the base revisions (baseline) and on the
+  candidate. Each run records the tree digest of every checkout of the
+  case, and any later edit invalidates it.
+- **Recordings.** A frontend case scripts its browser flow and records it
+  on both sides. The merge request shows the recordings labelled Before and
+  After.
+- **Exceptions.** When the comparison doesn't apply, the case gives the
+  reason. A case whose service or fixture is missing is blocked, not
+  skipped.
+- **CI watch.** Every publication is watched. The sandbox stays running
+  while any of the thread's merge requests has CI pending, running or
+  repairable. Blockers (a manual job, a missing pipeline, exhausted
+  repairs) are reported in Slack. After that the sandbox suspends normally
+  when idle and keeps its workspace. A second merge request that is still
+  pending keeps the pod running.
+
+Scope: the agent's sandbox tools, publication, the daemon's media import,
+the CI watch lifecycle, the instructions and the tests from unit to the live
+scenarios. No production rollout was requested.
+
+The early coding handoff, assessed as feasible in the same request, is
+recorded in [coding-model.md](coding-model.md#early-route-before-the-plan).
+
+## Decisions and approach
+
+**The case is part of the plan.**
+
+- `propose_plan` requires `acceptance` with these fields: `case`,
+  `fixture`, `services`, `projects`, `expected`, `interface` (browser, api,
+  worker, cli or library) and `comparison` (`applies`, or the reason it
+  doesn't).
+- The question shows the case under the plan, and the plan hash covers
+  both. The confirmation records the case in `workspaces/<id>/acceptance.json`.
+- A revised plan with the same case keeps its runs; another case starts
+  over. A damaged record refuses publication instead of counting as no case.
+
+**One tool, three phases.** The `acceptance` tool takes `baseline`,
+`candidate` or `blocked`. It runs under the plan gate and the run's budget,
+in a checkout of the case, and every checkout the case names must be
+cloned.
+
+- **Revisions.** Each run records the slug, project, base commit and tree
+  digest of every checkout of the case: the run's own digest for the
+  command's checkout and the executor's digest for the others.
+- **Baseline at base.** A baseline records whether every checkout was
+  still unchanged against its base commit (`git status` of the mirror).
+- **Baseline refused.** A case whose comparison doesn't apply refuses a
+  baseline.
+- **Blocked.** `blocked` records the reason. A later run clears it.
+
+**Publication enforces the candidate, and names the baseline.**
+
+- Under the mirror lock, after the verify check, a checkout of the case
+  needs a candidate that passed on the current digests of every checkout of
+  the case. A backend-only edit in another repository of the case therefore
+  invalidates it, whichever of the two is published.
+- A blocked case, a missing or failed candidate, and a browser case with a
+  base comparison but no After recording refuse before any GitLab call.
+- A missing, passing, off-base or different-command baseline doesn't
+  refuse: a baseline can't be taken once the code changed. Instead the bot
+  section names it under "Acceptance exceptions", with "comparison not
+  applicable" and its reason, and a missing Before recording.
+- A checkout outside the case publishes with a note, and a thread without a
+  case says so.
+
+**Recordings come from the model's own flow.**
+
+- The model scripts the browser steps (Playwright with `recordVideo`; the
+  sandbox image has `playwright-core` in `/app/node_modules` and Chromium
+  in `/ms-playwright`) with the same fixture and viewport on both sides.
+- The flow writes the recording into the checkout's `.acceptance/`
+  directory. Untracked files there never transfer, so the recording stays
+  out of the mirror, the tree digest, the commit and the merge request.
+  A path elsewhere is refused before anything runs.
+- The daemon's additive `POST /v1/media/import` (protocol 2) reads the
+  file through the file API (no link out of the checkout, at most 16 MiB),
+  checks its first bytes (EBML or `ftyp`) and converts it from its start
+  (no `-sseof`) for at most 120 s to the same H.264 MP4 as `record_video`.
+  It keeps the result in `.media`.
+- Publication attaches the baseline's and the candidate's recordings with
+  the labels **Before (base revisions)** and **After (this change)**, next
+  to the model's own media.
+
+**Open item decided by default.** A human can't yet authorize a draft
+merge request with a blocked case. A blocked case refuses publication, and
+the model reports the blocker and keeps the case open.
+
+**CI watch (the human's decision is final).** Delegated to a separate
+branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
+
+- **Always on.** Monitoring is on whenever `CODING_PUBLISH=on`.
+  `CI_FIX_MAX_ATTEMPTS` (0–10, default 0) is only the repair budget. With
+  budget 0, a failed pipeline ends the watch with a `repair-off` report.
+  `sandbox-publish-2` and `sandbox-publish-ci-2` merged into one policy.
+- **No pipeline-wait suspension.** It is removed: the run-end suspend, the
+  `suspend` hook, `wait()`, `suspendForPipeline` and the providers'
+  `suspendUnlessBusy`.
+- **Idle sweep.** The `kubernetes-pods` idle sweep and the start-up
+  reconcile skip a workspace with watch records (`watch/*.json`,
+  `*.pending`). That covers a pending or running pipeline, a fix waiting
+  for admission, an active fix run and an end not yet reported.
+  `holdWatched()` sets `lastStepAt` on every watched hot sandbox each
+  sweep, so the idle TTL counts from the watch's end. It needs no
+  in-memory state or schema change. A record older than 24 hours no longer
+  holds the pod.
+- **Blocker reports.** They name `task merge request !<iid> (<URL>)` and
+  the blocker, say "A person must act: …", and still contain "The CI watch
+  ends". `CI passed:` is unchanged.
+- **Cancel.** A cancel still suspends.
+- **Fix prompt.** The CI fix run's prompt now also asks for the acceptance
+  candidate again when the thread's case covers the checkout.
+
+**Policy versions.** The tool set changed, so the versions moved:
+`sandbox-1` became `sandbox-2` and `sandbox-publish-3` became
+`sandbox-publish-4`. The instructions hashes changed accordingly.
+
+## Work
+
+- [x] Daemon: `POST /v1/media/import` (`Media.recordingKind`,
+      `importVideo`, `convert(…, 'start')`), `SANDBOX_SCRATCH_DIR` left out
+      of transfers; tests in `apps/sandbox/test/media.test.ts` and
+      `checkouts.test.ts`
+- [x] Agent domain: `domain/sandbox/acceptance.ts` (record, description,
+      verdict); `mirrorChanges`; `CheckoutManager.acceptance`; tests in
+      `test/domain/sandbox/acceptance.test.ts`
+- [x] Tools: required `acceptance` on `propose_plan`, the `acceptance`
+      tool, the publication check and the labelled uploads; tests in
+      `test/runtime/sandbox-tools.test.ts` and `sandbox-publish.test.ts`
+- [x] Prompts: plan, sandbox and publication sections; CI fix prompt
+- [x] CI lifecycle (delegated, merged): watch by default, no pipeline-wait
+      suspend, idle sweep honours watches, blocker reports;
+      `test/infrastructure/sandbox/watch-lifecycle.test.ts`
+- [x] T3 `sandbox` vertical: every plan has a case, candidates before each
+      in-case publication, and a routed thread recording a real Playwright
+      flow Before and After, published with both labels and no
+      `.acceptance` file in the commit
+- [x] Live: `coding-publish` records a browser case Before and After
+      (`publication.acceptance`), `coding-babysit` runs its candidate, and
+      the driver checks the labelled recordings
+- [x] Docs: `docs/sandbox.md`, `apps/sandbox/README.md`
+
+## Verification
+
+- Deterministic, on `fe1a77a9117e` (images) and `e5fb188` (the T3 vertical's
+  two test fixes), local Linux host:
+  - T0 (`typecheck:all`, `lint`, `knip`, `format:check`): pass.
+  - T1 (`test:packages`): pass, after the pinned policy hashes moved
+    (`sandbox-2`, `sandbox-publish-4`). The first run showed the three
+    expected instruction diffs.
+  - T2 (`npm test`): 236 of 236 pass, including the live driver's `route`
+    step, the `routed` inspection flag and `publication.acceptance`.
+  - T3 `application`: 91 records pass (`artifacts/native/application/bd938fad`).
+  - T3 `sandbox`, images `support-agent/{runtime,sandbox}:fe1a77a9117e`:
+    37 records pass (`artifacts/native/sandbox/d9ce6447`). They include every
+    case and candidate in the earlier threads,
+    `coding-model-an-early-route-hands-the-request-over-before-any-plan`,
+    `coding-model-the-routed-run-records-the-browser-case-before-and-after-and-publishes-both`
+    (a real Playwright flow in the sandbox, two imports converted by the
+    daemon, both labelled in the MR, no `.acceptance` file in the commit)
+    and `coding-model-a-route-a-restart-interrupted-starts-its-coding-run-on-recovery`.
+    Three earlier runs failed on the new checks' own fixture: an anchored
+    answer regex, the coder script lookup, and a base flow whose `goto` to a
+    missing file raced `setContent`. All three were fixed in the test.
+  - T4 (stub suite, `--switch-mode`, test instance
+    `/home/jakob/support-agent-mcp-test`, `NATIVE_IMAGE_TAG` moved from
+    `mcp-live-d253942` to `fe1a77a9117e`): **8 of 8 pass** on the second run.
+    - First run (`artifacts/native-live/suite-ee6ca3ba-c46c-4773-9acb-89093938c783`):
+      four scenarios passed. `stub-file-and-message-attachments-reach-the-model`
+      timed out on its third step (`native_answer_timeout_no_retry`). Its run
+      `77e0818d…` finished its model segment, but its Slack post came back
+      uncertain (`native delivery uncertain … reason=Error`). That blocked the
+      last three scenarios (`native_test_work_not_idle`) and the switch back.
+    - Settled by the operator's decision: the uncertain receipt (operation
+      `c2017515…`) was marked `withheld`, not replayed. `scripts/inspect.mjs`
+      then reported idle with nothing ambiguous.
+    - Second run (`artifacts/native-live/suite-fe5e507b-e67c-40b5-b3f7-ca05bac9d660`):
+      four scenarios skipped as passed and unchanged, four passed, including
+      the attachments scenario. The instance went back to gateway mode.
+- After merging main (#150, final answers without text), on `0f5c305`
+  (images `0f5c305cce04`), local Linux host:
+  - Merge conflicts in `agent-service.ts`, the T3 vertical and `run.mjs`:
+    `answerSteps` now takes the hand-off kind. A routing run without model
+    text answers `ROUTED_REPLY` instead of a no-answer notice, and its forced
+    step counts as neither the deadline nor the step limit.
+  - T0, T1 and T2 (237 tests): pass.
+  - T3 `application`: 92 records (`artifacts/native/application/5a842ecc`).
+    T3 `sandbox`: 37 records (`artifacts/native/sandbox/48d8c037`). In the
+    route check, the routing step now ends without text.
+  - T4 on the test instance (`NATIVE_IMAGE_TAG=0f5c305cce04`): 9 of 9 pass,
+    including main's `no-answer.json`
+    (`artifacts/native-live/suite-6c0484e8-cdd8-45a2-9ab9-f87f8c60d217`).
+    The instance is back in gateway mode, coding off.
+- CI lifecycle branch (`4685df6`, delegated): T0–T2, T3 `application`
+  (91 records, `artifacts/native/application/de0b1c4c`) and T3 `sandbox`
+  (34 records, `artifacts/native/sandbox/50d70889`) passed.
+- Live (T5): **BLOCKED**, on the test instance's tool instances.
+  - `ADMIN_CODING_SECRET_TOKEN` was empty. With the operator's approval it was
+    generated (`openssl rand -hex 32`) straight into `.env.testing`, without
+    being printed.
+  - `coding-handoff.json` then ran with `--switch-mode --gateway-ready`. It
+    stopped before Slack with `ready_gitlab_instance_required`
+    (`artifacts/native-live/a32319e6-21f2-4faa-a70c-edbc060617ff`).
+  - All three coding scenarios need a ready GitLab tool instance on
+    `E2E_GITLAB_HOST` (`gitlab.com`). The settings service lists no tool
+    instances at all, and the test channel has no assignment.
+  - Only the operator may create a tool instance and enter its credential
+    ([live-test-rules.md](../docs/live-test-rules.md)). It needs a test
+    token that can read and write `E2E_GITLAB_PROJECT`.
+  - The driver switched back to gateway mode, coding off. The instance is
+    idle with nothing ambiguous.
+  - `coding-publish.json` (browser Before and After), `coding-babysit.json`
+    (it also needs a CI runner for the project) and `coding-handoff.json`
+    (the early route) are still to run.
+  - The production `.env` is not on this host, so the "shares no Slack token
+    or tool host with production" check could not be made here. The instance
+    runs its own Slack app, separate from the other local instance's.
+
+## Rollout
+
+No production rollout requested. Ships with the next image pair (the agent
+and the sandbox share the tag; the import endpoint is additive in protocol
+2, but `.acceptance/` stays out of transfers only with this sandbox image).
+Deployment follows [production-recovery.md](../docs/production-recovery.md):
+drain first.
+
+## Open items
+
+- [ ] Operator: create a GitLab tool instance on `gitlab.com` with a test
+      token for `E2E_GITLAB_PROJECT` in the test instance's settings service.
+      Then run T5 (`--scenario … --run --switch-mode --gateway-ready`)
+      `coding-handoff.json`, `coding-publish.json` and `coding-babysit.json`.
+      Live acceptance stays BLOCKED until then.
+- [ ] A human's authorization of a draft merge request with a blocked case
+      (default for now: refuse and report).
+- [ ] `plans/k8s-coding-sandbox.md` still describes the removed
+      pipeline-wait suspend as history.

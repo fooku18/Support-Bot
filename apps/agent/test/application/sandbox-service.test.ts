@@ -79,11 +79,10 @@ function setup(
   const sandbox = {
     afterCancel: vi.fn(async () => {}),
     pass: vi.fn(async () => {}),
-    suspendForPipeline: vi.fn(async () => {}),
   };
   const coding: CodingBinding = {
     mode: 'sandbox',
-    version: 'sandbox-1',
+    version: 'sandbox-2',
     publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,
@@ -273,7 +272,7 @@ function withWatch(watched = true) {
   return {
     binding: {
       publish: true,
-      version: 'sandbox-publish-ci-2',
+      version: 'sandbox-publish-4',
       completeTasks,
       watch: { poller: poller as never, maxAttempts: 3, recheck, assigned },
     } satisfies Partial<CodingBinding>,
@@ -345,9 +344,15 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
   // The end of a watch is the task-completion check of its workspace.
   hooks.ended(s.workspaceId);
   expect(watch.recheck).toHaveBeenCalledExactlyOnceWith(s.workspaceId);
-  // The pipeline wait suspends through the lifecycle, as a sweeper.
-  await hooks.suspend(s.workspaceId);
-  expect(s.sandbox.suspendForPipeline).toHaveBeenCalledOnce();
+  // The watch never suspends: its records keep the sandbox hot.
+  expect(Object.keys(hooks).sort()).toEqual([
+    'admitFix',
+    'busy',
+    'ended',
+    'fixRun',
+    'receipt',
+    'report',
+  ]);
   await s.service.close();
 });
 
@@ -1168,7 +1173,7 @@ it("a fix run needs the agent's own delivery to the thread (C)", async () => {
   await s.service.close();
 });
 
-it('when a run of a watched thread ends, the sandbox is suspended for the pipeline wait (C, section 8b)', async () => {
+it('when a run of a watched thread ends, the sandbox stays hot for the pipeline (section 8b)', async () => {
   for (const watched of [true, false]) {
     const watch = withWatch(watched);
     const s = setup(watch.binding, {
@@ -1186,16 +1191,9 @@ it('when a run of a watched thread ends, the sandbox is suspended for the pipeli
       'SELECT pg_advisory_unlock(hashtextextended($1,1152))',
       [buildTaskKey(request)],
     );
-    if (watched) {
-      expect(s.sandbox.suspendForPipeline).toHaveBeenCalledOnce();
-      const [workspaceId, busy] = s.sandbox.suspendForPipeline.mock.calls[0] as unknown as [
-        string,
-        () => boolean,
-      ];
-      expect(workspaceId).toBe(s.workspaceId);
-      // The run is no longer registered when the suspend checks.
-      expect(busy()).toBe(false);
-    } else expect(s.sandbox.suspendForPipeline).not.toHaveBeenCalled();
+    // Nothing suspends it: the idle sweep keeps a watched sandbox hot.
+    expect(s.sandbox.afterCancel).not.toHaveBeenCalled();
+    expect(watch.poller.watched).not.toHaveBeenCalled();
   }
 });
 

@@ -7,7 +7,9 @@ import type { Logger } from './log.js';
 import {
   SANDBOX_MEDIA_MAX_BYTES,
   SANDBOX_MEDIA_NAME as MEDIA_NAME_RE,
+  SANDBOX_IMPORT_MAX_SECONDS,
   SANDBOX_VIDEO_MAX_BYTES,
+  type MediaImportResult,
   type RemoveMediaResult,
   type ScreenshotResult,
   type VideoResult,
@@ -116,6 +118,49 @@ export class Media {
   }
 
   /**
+   * `POST /v1/media/import`: a recording a command wrote (`content`, read
+   * through the file API) is staged, converted like a video (its first
+   * `SANDBOX_IMPORT_MAX_SECONDS`) and kept under a new name; the staging
+   * directory goes in every case. Only a WebM (EBML) or MP4 (`ftyp`) by its
+   * first bytes is converted (`recordingKind`, which the route also checks
+   * before its stream starts): ffmpeg never reads anything else.
+   */
+  static recordingKind(content: Buffer, source: string): 'webm' | 'mp4' {
+    if (content.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) return 'webm';
+    if (content.subarray(4, 8).toString('latin1') === 'ftyp') return 'mp4';
+    throw new RequestError(
+      400,
+      'invalid-video',
+      `${source.slice(0, 200)} is not a WebM or MP4 recording`,
+    );
+  }
+
+  async importVideo(content: Buffer, source: string): Promise<MediaImportResult> {
+    const webm = Media.recordingKind(content, source) === 'webm';
+    const staging = fs.mkdtempSync(path.join(this.deps.staging, 'import-'));
+    try {
+      const input = path.join(staging, webm ? 'source.webm' : 'source.mp4');
+      fs.writeFileSync(input, content, { mode: 0o600, flag: 'wx' });
+      const output = path.join(staging, 'video.mp4');
+      await this.convert(input, output, SANDBOX_IMPORT_MAX_SECONDS, 'start');
+      const bytes = fs.statSync(output).size;
+      if (bytes > SANDBOX_VIDEO_MAX_BYTES) {
+        throw new RequestError(
+          413,
+          'too-large',
+          `the converted recording has ${bytes} bytes, more than ${SANDBOX_VIDEO_MAX_BYTES}; record a shorter flow or a smaller viewport`,
+        );
+      }
+      const durationMs = await this.measure(output);
+      const name = this.keep(output, 'video');
+      this.deps.log('video-imported', { name, bytes, durationMs });
+      return { name, bytes, durationMs };
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  /**
    * WebM → H.264 MP4 that browsers play: yuv420p, even dimensions,
    * `+faststart`, no audio. The recording holds the page's load, then
    * `seconds` of the loaded page; `-sseof` (an input option) starts
@@ -126,15 +171,20 @@ export class Media {
    * shorter than `seconds` is kept whole (ffmpeg ignores an `-sseof` before
    * the start); `-t` bounds the MP4 to `seconds` in any case.
    */
-  private async convert(webm: string, mp4: string, seconds: number): Promise<void> {
+  private async convert(
+    webm: string,
+    mp4: string,
+    seconds: number,
+    cut: 'end' | 'start' = 'end',
+  ): Promise<void> {
     const args = [
       '-hide_banner',
       '-loglevel',
       'error',
       '-nostdin',
       '-y',
-      '-sseof',
-      `-${seconds}`,
+      // An imported recording keeps its start (the interaction from its first step).
+      ...(cut === 'end' ? ['-sseof', `-${seconds}`] : []),
       '-i',
       webm,
       '-t',
