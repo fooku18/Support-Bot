@@ -50,6 +50,7 @@ export async function nativeAgentOperations({
   active: ReadonlyMap<string, unknown>;
   state(): {
     admitted: number;
+    receiptsMayHaveChanged: boolean;
     accepting: boolean;
     fence: { owner: string; secondsLeft: number } | null;
   };
@@ -89,7 +90,7 @@ export async function nativeAgentOperations({
       )
     ).rows[0].count,
   );
-  const { admitted, accepting, fence } = state();
+  const { admitted, accepting, fence, receiptsMayHaveChanged } = state();
   return {
     undelivered,
     unknownNotices,
@@ -102,6 +103,7 @@ export async function nativeAgentOperations({
     interrupted,
     ambiguous,
     idle:
+      !receiptsMayHaveChanged &&
       admitted === 0 &&
       active.size === 0 &&
       ambiguous === 0 &&

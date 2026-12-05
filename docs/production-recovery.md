@@ -50,9 +50,10 @@ intake stopped and requires inspection; uncertainty is not permission to replay.
 An authenticated `POST /native/fence` returning 404 on the selected old pod stops the automated rollout. For the manual rollout:
 
 1. Record the old pod name and UID. Leave its Deployment running. Scale the separate adapter Deployment to zero with graceful termination. The adapter disconnects Socket Mode and joins its pending work before closing the authority and delivery listener. If termination interrupts pending work, stop for inspection.
-2. On that same pod, poll the authenticated `GET /native/status` until `idle` is true. Stop for inspection if the pod changes, status is unavailable or delivery remains uncertain.
-3. The old release can still start a handoff, restart recovery or a scheduled sandbox sweep. Its idle signal omits in-flight watch passes. If the deployment cannot quiesce those paths independently, the operator must explicitly authorize the first replacement with that residual risk or leave the rollout blocked. A 404 or idle sample alone never authorizes replacement.
-4. Record the operator's decision, drain evidence, deployed revision and rollback reference in the work plan. Restore intake after the replacement is ready.
+2. Inventory other clients that can reach the old agent with its service bearer token. This includes clients using `POST /agents/thread` to look up a thread and `/agents/start`, `/agents/followup` or `/agents/resume` to start work. Pause those callers or verify that they will stay inactive through replacement. Record any caller or access path you cannot account for.
+3. On that same pod, poll the authenticated `GET /native/status` until `idle` is true. Stop for inspection if the pod changes, status is unavailable or delivery remains uncertain.
+4. The old release can still start a handoff, restart recovery or a scheduled sandbox sweep. Its idle signal omits in-flight watch passes. For each external caller or internal work path that cannot be quiesced or verified, record the residual risk. Replacement stays blocked unless the operator explicitly authorizes proceeding with those recorded risks. A 404 or idle sample alone never authorizes replacement.
+5. Record the operator's decision, drain evidence, deployed revision and rollback reference in the work plan. Restore intake after the replacement is ready.
 
 ## 3. Backup and restore
 

@@ -187,3 +187,33 @@ it.each(['before', 'after'] as const)(
     expect(await s.service.operations()).toMatchObject({ idle: true });
   },
 );
+
+it('requires a fresh receipt read when tracked work settles during a fenced status poll', async () => {
+  vi.useFakeTimers();
+  let finishPass!: () => void;
+  const pass = new Promise<void>((resolve) => {
+    finishPass = resolve;
+  });
+  const { agent, query } = setup({ sandbox: { pass: () => pass } });
+  await vi.advanceTimersByTimeAsync(100);
+  agent.fence('1');
+  let unacknowledged = 0;
+  let first = true;
+  query.mockImplementation(async (sql) => {
+    if (!sql.includes('count(*)')) return { rows: [] };
+    if (!sql.includes("a.action LIKE 'notice:%'")) return { rows: [{ count: 0 }] };
+    const count = unacknowledged;
+    if (first) {
+      first = false;
+      unacknowledged = 1;
+      finishPass();
+      await pass;
+    }
+    return { rows: [{ count }] };
+  });
+  expect(await agent.operations()).toMatchObject({ admitted: 0, unknownNotices: 0, idle: false });
+  expect(await agent.operations()).toMatchObject({ unknownNotices: 1, idle: false });
+  unacknowledged = 0;
+  expect(await agent.operations()).toMatchObject({ unknownNotices: 0, idle: true });
+  await agent.close();
+});

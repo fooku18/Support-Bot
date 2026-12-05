@@ -113,6 +113,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const running = new Map<string, number>();
   const handoffs = new Map<string, string>();
   const pending = new Set<Promise<unknown>>();
+  let settledWork = 0;
   let closing = false;
   let lease: { owner: string; epoch: string; expiresAt: number } | undefined;
   function liveLease(now = performance.now()) {
@@ -165,10 +166,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   sandboxSweep?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
-    void work.then(
-      () => pending.delete(work),
-      () => pending.delete(work),
-    );
+    const settled = () => {
+      if (pending.delete(work)) settledWork++;
+    };
+    void work.then(settled, settled);
     return work;
   }
   function accept<T>(work: () => Promise<T>): Promise<T> {
@@ -1521,6 +1522,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     /** Operational projection of framework state. No workflow replay or parallel journal. */
     operations() {
+      const settledBeforeRead = settledWork;
       return nativeAgentOperations({
         pool: options.pool,
         storage: options.storage,
@@ -1530,6 +1532,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           const current = liveLease(now);
           return {
             admitted: pending.size,
+            receiptsMayHaveChanged: settledWork !== settledBeforeRead,
             accepting: !closing && !current,
             fence: current
               ? { owner: current.owner, secondsLeft: Math.ceil((current.expiresAt - now) / 1000) }
