@@ -185,6 +185,9 @@ export class Media {
       '-y',
       // An imported recording keeps its start (the interaction from its first step).
       ...(cut === 'end' ? ['-sseof', `-${seconds}`] : []),
+      ...(cut === 'start'
+        ? ['-threads', '1', '-filter_threads', '1', '-max_pixels', String(4096 * 2160)]
+        : []),
       '-i',
       webm,
       '-t',
@@ -192,6 +195,7 @@ export class Media {
       '-an',
       '-c:v',
       'libx264',
+      ...(cut === 'start' ? ['-threads', '1', '-fs', String(SANDBOX_VIDEO_MAX_BYTES + 1)] : []),
       '-preset',
       'veryfast',
       '-pix_fmt',

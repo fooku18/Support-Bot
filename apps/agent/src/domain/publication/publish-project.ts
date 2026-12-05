@@ -495,7 +495,8 @@ async function publishVerifiedTree(
     if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
     // The acceptance case's evidence, at exactly the trees this lock holds.
     const accepted = options.acceptance ? await options.acceptance(current, digest) : null;
-    if (accepted?.refusal) throw new CheckoutError(`publication refused: ${accepted.refusal}`);
+    if (accepted?.refusal)
+      throw new CheckoutError(`publication refused: ${options.redact(accepted.refusal)}`);
     await dropCandidates(options.paths.root, scope, digest);
     try {
       return {
@@ -669,7 +670,7 @@ async function publishVerifiedTree(
       ...(description
         ? [neutralizeMarkers(description.slice(0, MAX_PUBLISH_DESCRIPTION)), '']
         : []),
-      ...(accepted ? [neutralizeMarkers(accepted.section.join('\n')), ''] : []),
+      ...(accepted ? [neutralizeMarkers(options.redact(accepted.section.join('\n'))), ''] : []),
       ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
       `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
       neutralizeMarkers(

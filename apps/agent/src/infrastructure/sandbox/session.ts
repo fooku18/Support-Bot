@@ -909,6 +909,7 @@ export class SandboxSession {
               digest: await this.mirror(record.slug).digest(),
               refused: null,
               notes: '',
+              synced: { digests: {}, refused: {} },
             };
           throw this.wrapUnreachable(error);
         }
@@ -934,6 +935,7 @@ export class SandboxSession {
           .join('');
         return {
           result,
+          synced,
           digest: synced.digests[record.slug] ?? (await this.mirror(record.slug).digest()),
           refused: synced.refused[record.slug] ?? null,
           notes,

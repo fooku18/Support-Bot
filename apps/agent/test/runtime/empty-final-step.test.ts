@@ -206,8 +206,8 @@ it.each([
       {}, // the hand-off step: reasoning only
     ]);
     let handedOff: 'plan' | 'route' | null = null;
-    const native = runtime(10);
-    const steps = answerSteps(Date.now() + 600000, 10, () => handedOff);
+    const native = runtime(2);
+    const steps = answerSteps(Date.now() + 600000, 2, () => handedOff);
     const out = await runNativeSegment(
       await native.agent.stream('Question', {
         closeOnSuspend: true,

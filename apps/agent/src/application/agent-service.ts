@@ -997,14 +997,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       accepted: safe,
       execution_policy_hash: '',
     };
+    // A trusted handoff wraps the admitted text with two 4,000-character fields and instructions.
+    const maxText = fix && fix.owner && routedFrom(safe.eventId) ? 210_000 : 200_000;
     if (
       !/^[UW][A-Z0-9]+$/.test(safe.userId) ||
       !safe.eventId ||
       safe.eventId.length > 256 ||
       typeof accepted.text !== 'string' ||
-      accepted.text.length > 200000 ||
+      accepted.text.length > maxText ||
       typeof accepted.canonicalText !== 'string' ||
-      accepted.canonicalText.length > 200000
+      accepted.canonicalText.length > maxText
     )
       fail('invalid_input');
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
@@ -1101,6 +1103,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           // one this process isn't sending is unknown.
           if (sent) fail('answer_presentation_pending');
           fail('answer_delivery_unknown');
+        }
+        if (fix.owner) {
+          // A cancel inserts an action referencing this row. Serialize that insert with the transfer.
+          await tx.query('SELECT run_id FROM native_agents.requests WHERE run_id=$1 FOR UPDATE', [
+            current.run_id,
+          ]);
+          if (
+            (
+              await tx.query(
+                "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                [current.run_id],
+              )
+            ).rowCount
+          )
+            fail('handoff_cancelled');
         }
       }
       if (expectedOwner) {
@@ -1202,7 +1219,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const send = options.send;
     if (!send) return 'refused';
     try {
-      await stopped(r);
       if (
         (
           await options.pool.query(
@@ -1254,6 +1270,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await delivery.present(started.runId, accepted.userId, started.owner, send);
       return 'admitted';
     } catch (error) {
+      if (error instanceof CoordinatorError && error.code === 'handoff_cancelled')
+        return 'cancelled';
       options.log.warn(
         `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} refused run_id=${r.run_id} reason=${reason(error)}`,
       );
@@ -1425,7 +1443,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return { outcome: found.outcome, commit: typeof commit === 'string' ? commit : null };
       },
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
-      ended: (workspaceId) => ciWatch?.recheck(workspaceId),
+      ended: (workspaceId) => {
+        ciWatch?.recheck(workspaceId);
+        sandboxRuntime?.provider?.watchEnded?.(workspaceId);
+      },
     };
   }
   async function resume(
@@ -1490,6 +1511,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       runId,
       // The Slack message that started the run; callers correlate by it.
       messageTs: r.accepted.messageTs,
+      ...(routedFrom(r.accepted.eventId) ? { routingRunId: routedFrom(r.accepted.eventId) } : {}),
       native,
       suspended,
       actions,

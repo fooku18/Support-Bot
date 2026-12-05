@@ -486,7 +486,8 @@ A browser case scripts its flow (for example Playwright with `recordVideo`,
 same fixture and viewport on both sides and writes the recording into the
 checkout's `.acceptance/` directory, which never transfers to the mirror and
 is never published (the daemon leaves its untracked files out of every
-upload, change set and digest). `video` names that file; the daemon converts
+upload, change set and digest). `video` names an output file. Acceptance clears that
+file before each run so only the current command can supply its recording. The daemon converts
 it (`POST /v1/media/import`, from the recording's start, at most 120 s) and
 keeps it in `/workspace/.media` as a `video-…mp4`. A recording the daemon
 can't convert is reported and the run is still recorded.

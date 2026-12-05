@@ -368,6 +368,10 @@ export function acceptanceVerdict(
     if (!baseline.atBase) exceptions.push('the baseline did not run on unchanged base revisions');
     if (!sameParticipants)
       exceptions.push('the baseline ran across other checkouts than the candidate');
+    if (baseline.slug !== candidate.slug || baseline.cwd !== candidate.cwd)
+      exceptions.push(
+        'the baseline ran in a different checkout or working directory than the candidate',
+      );
     if (baseline.command !== candidate.command)
       exceptions.push('the baseline ran another command than the candidate');
     if (browser) {

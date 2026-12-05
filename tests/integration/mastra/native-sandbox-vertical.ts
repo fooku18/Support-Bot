@@ -959,7 +959,10 @@ async function client() {
     const body = [...recorded]
       .reverse()
       .find(
-        (b) => markerOf(b.messages) === base && (base === marker || b.model === 'synthetic-coder'),
+        (b) =>
+          markerOf(b.messages) === base &&
+          (!scripts[`${base}_CODER`] ||
+            b.model === (base === marker ? 'synthetic' : 'synthetic-coder')),
       );
     return historyOf(body.messages, marker);
   };
@@ -2005,6 +2008,8 @@ async function client() {
     assert.equal(rows[0].accepted.userId, 'UOWNER');
     assert.equal(rows[0].accepted.messageTs, `${baseTs}.500001`);
     const asked: any = await service.result(routedRun!.run_id, 'UOWNER', routedRun!.owner);
+    const inspected = await service.inspect(routedRun!.run_id, 'UOWNER', routedRun!.owner);
+    assert.equal(inspected.routingRunId, routingRun);
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
     // The routing answer is presented first, then the coding run's plan question.
     const order = posted.slice(from).map((p) => p.text);

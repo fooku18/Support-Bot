@@ -1752,6 +1752,40 @@ describe('the acceptance case', () => {
     expect(readAcceptance(t.paths)!.baseline).toMatchObject({ atBase: false });
   });
 
+  it('blocks acceptance when another participant cannot mirror the tree the command tested', async () => {
+    const second = 'group/second';
+    const t = await toolsFixture({
+      projects: [{ id: 77, path: second, files: { 'SECOND.md': 'second' } }],
+    });
+    t.confirm();
+    recordAcceptanceCase(t.paths, { ...ACCEPTANCE, projects: [PROJECT, second] }, 'plan');
+    await t.nextRun();
+    for (const project of [PROJECT, second]) await t.call('clone_repository', { project });
+    await expect(
+      t.call('acceptance', {
+        phase: 'candidate',
+        project: PROJECT,
+        command: 'head -c 17825792 /dev/zero > ../group__second/big.bin',
+      }),
+    ).rejects.toThrow(/could not be mirrored/);
+    expect(readAcceptance(t.paths)!.blocked).not.toBeNull();
+  });
+
+  it('requires the current case command to produce its recording', async () => {
+    const t = await ready();
+    await t.text('acceptance', {
+      phase: 'baseline',
+      command: FLOW,
+      video: '.acceptance/flow.webm',
+    });
+    await t.text('acceptance', {
+      phase: 'candidate',
+      command: 'true',
+      video: '.acceptance/flow.webm',
+    });
+    expect(readAcceptance(t.paths)!.candidate).toMatchObject({ status: 'passed', video: null });
+  });
+
   it('records a blocked case, and refuses a baseline where the comparison does not apply', async () => {
     const t = await ready({
       ...ACCEPTANCE,

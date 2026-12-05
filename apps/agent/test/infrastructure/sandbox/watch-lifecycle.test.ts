@@ -122,7 +122,7 @@ const hooks: CiWatchHooks = {
   report: async (_workspaceId, watch, key, text) => {
     reports.push({ key: `${watch.slug}:${key.split(':').at(-1)}`, text });
   },
-  ended: () => {},
+  ended: (id) => provider.watchEnded(id),
 };
 
 function newPoller(maxAttempts = 1) {
@@ -241,7 +241,8 @@ describe('the CI lifecycle after publication', () => {
     expect(reports).toEqual([]);
 
     pipelines[0]!.status = 'success';
-    await minutes(1);
+    h.clock.t += MINUTE / 2;
+    await poller.pass(hooks);
     const endedAt = h.clock.t;
     expect(reports.map((r) => r.key)).toEqual(['group__app:passed']);
     await idleAfterEnd(endedAt);

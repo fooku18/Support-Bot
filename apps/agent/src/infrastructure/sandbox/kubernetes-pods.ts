@@ -492,6 +492,18 @@ export class KubernetesPodsProvider implements SandboxProvider {
     );
   }
 
+  watchEnded(workspaceId: string): void {
+    const release = this.locks.tryLock(workspaceId);
+    if (!release) return;
+    try {
+      const record = this.options.records.read(workspaceId);
+      if (record?.owner === this.options.owner && record.state === 'hot')
+        this.save(record, { lastStepAt: this.clock.now() });
+    } finally {
+      release();
+    }
+  }
+
   /**
    * A hot sandbox whose workspace a pipeline watch holds counts as used now:
    * it stays hot while its merge requests' pipelines run or wait for a fix,

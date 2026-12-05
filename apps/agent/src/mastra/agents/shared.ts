@@ -90,19 +90,26 @@ export function answerSteps(
   const deadline = answerBefore(deadlineMs, handedOff);
   let last = -1;
   let deadlineForced = false;
+  let handoffForced = false;
   return {
     prepareStep(args: StepArgs) {
       last = args.stepNumber;
       const forced = deadline(args);
-      deadlineForced = forced !== undefined && handedOff() === null;
+      handoffForced = handedOff() !== null;
+      deadlineForced = forced !== undefined && !handoffForced;
       return forced;
     },
     /** The steps the run has taken (its last step + 1) and what forced that step. */
     ending(): { steps: number; forced: ForcedAnswer } {
       return {
         steps: last + 1,
-        forced:
-          last >= 0 && last >= maxSteps - 1 ? 'step_limit' : deadlineForced ? 'deadline' : 'none',
+        forced: handoffForced
+          ? 'none'
+          : last >= 0 && last >= maxSteps - 1
+            ? 'step_limit'
+            : deadlineForced
+              ? 'deadline'
+              : 'none',
       };
     },
   };

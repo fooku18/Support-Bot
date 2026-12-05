@@ -1171,7 +1171,7 @@ describe("the acceptance case's evidence at publication", () => {
     "mkdir -p .acceptance && printf '\\000\\000\\000\\030ftypisom a recorded flow' > .acceptance/flow.mp4 && grep -q fixed src/util.js";
   const CASE: AcceptanceCase = {
     case: 'The util export is fixed',
-    fixture: 'the default build',
+    fixture: 'the default build deployment-secret-value',
     services: ['web'],
     projects: [PROJECT],
     expected: 'The page shows fixed',
@@ -1216,6 +1216,8 @@ describe("the acceptance case's evidence at publication", () => {
       state.candidate!.video,
     ]);
     const description = t.gl.mrs[0]!.description;
+    expect(description).toContain('Fixture: the default build [redacted]');
+    expect(description).not.toContain('deployment-secret-value');
     expect(description).toContain('Acceptance case: The util export is fixed');
     expect(description).toMatch(/Baseline \(example-group\/app@[0-9a-f]{12}\): failed as expected/);
     expect(description).toMatch(/Candidate \(example-group\/app tree [0-9a-f]{12}\): passed/);

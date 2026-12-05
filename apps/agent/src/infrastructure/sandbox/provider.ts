@@ -72,6 +72,8 @@ export interface SandboxProvider {
   close(workspaceId: string): Promise<void>;
   /** On start: adopt, finish interrupted transitions, reap own orphans. */
   reconcile(): Promise<void>;
+  /** Start a hot pod's idle period when its CI watch releases it. */
+  watchEnded?(workspaceId: string): void;
   /** The periodic pass: idle TTL, park TTL, parked limit, stale intents. */
   sweep(): Promise<void>;
   /**

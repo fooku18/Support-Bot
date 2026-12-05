@@ -388,7 +388,13 @@ export interface CommandExecutor {
     /** Relative to the checkout; validated lexically before. */
     cwd?: string;
     timeoutMs: number;
-  }): Promise<{ result: WorkExecResult; digest: string; refused: string | null; notes: string }>;
+  }): Promise<{
+    result: WorkExecResult;
+    digest: string;
+    refused: string | null;
+    notes: string;
+    synced: { digests: Record<string, string>; refused: Record<string, string> };
+  }>;
   /** The checkout's mirror digest now (its last accepted state). */
   digest(record: CheckoutRecord): Promise<string>;
 }
@@ -628,18 +634,21 @@ export class CheckoutManager {
     cwd?: string;
     timeoutMs: number;
     participants: CheckoutRecord[];
-  }): Promise<{
-    outcome: CommandOutcome;
-    status: 'passed' | 'failed' | 'timed_out';
-    exitCode: number | null;
-    record: CheckoutRecord;
-    cwd: string | null;
-    revisions: Array<{ slug: string; project: string; baseCommit: string; treeDigest: string }>;
-  }> {
+  }): Promise<
+    | { mirrorRefusal: string }
+    | {
+        outcome: CommandOutcome;
+        status: 'passed' | 'failed' | 'timed_out';
+        exitCode: number | null;
+        record: CheckoutRecord;
+        cwd: string | null;
+        revisions: Array<{ slug: string; project: string; baseCommit: string; treeDigest: string }>;
+      }
+  > {
     const record = this.resolve(args.project);
     const cwd = this.cwd(record, args.cwd);
     const executor = this.executor();
-    const { result, digest, refused, notes } = await executor.run({
+    const { result, synced, refused, notes } = await executor.run({
       record,
       command: args.command,
       cwd,
@@ -647,10 +656,18 @@ export class CheckoutManager {
     });
     if (result.status === 'not_run')
       throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
+    for (const participant of args.participants) {
+      if (!synced.digests[participant.slug])
+        return {
+          mirrorRefusal:
+            synced.refused[participant.slug] ??
+            `no synchronized revision for ${participant.project}`,
+        };
+    }
     const status =
       result.status === 'timed_out'
         ? ('timed_out' as const)
-        : result.status === 'completed' && result.exitCode === 0 && refused === null
+        : result.status === 'completed' && result.exitCode === 0
           ? ('passed' as const)
           : ('failed' as const);
     const revisions = [];
@@ -659,7 +676,7 @@ export class CheckoutManager {
         slug: participant.slug,
         project: participant.project,
         baseCommit: participant.baseCommit,
-        treeDigest: participant.slug === record.slug ? digest : await executor.digest(participant),
+        treeDigest: synced.digests[participant.slug]!,
       });
     const mirrored = refused === null ? '' : `\n[changes not mirrored: ${refused}]`;
     return {

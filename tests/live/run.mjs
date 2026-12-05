@@ -1482,7 +1482,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications,routingRunId:i.routingRunId,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -2513,13 +2513,14 @@ export async function runScenario({
     for (;;) {
       const current = await observe(rootTs, entry);
       // The routing run: its model requests are the scenario's too.
+      const routingRunId = current?.routingRunId ?? (current?.routed ? current.runId : null);
       if (
         value.route &&
-        current?.routed &&
+        routingRunId &&
         current.messageTs === entry.messageTs &&
-        entry.routingRunId !== current.runId
+        entry.routingRunId !== routingRunId
       ) {
-        entry.routingRunId = current.runId;
+        entry.routingRunId = routingRunId;
         save();
       }
       if (own(current)) {

@@ -1348,12 +1348,26 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               );
             throw error;
           }
+          const selected = s.checkouts.resolve(args.project);
+          if (!participants.some((record) => record.slug === selected.slug))
+            throw new SandboxRefusal(
+              `Refused: ${selected.project} is not a checkout of the acceptance case (${acceptance.projects.join(', ')}); nothing was recorded.`,
+            );
+          if (relative !== undefined)
+            await s.daemon((client, signal) =>
+              client.remove(
+                { path: `${selected.slug}/${relative}`, directory: false, force: true },
+                signal,
+              ),
+            );
           // The baseline belongs on the base revisions: what the mirrors changed is shown.
           const changed: string[] = [];
-          if (phase === 'baseline')
+          if (phase === 'baseline') {
+            await s.syncMirror(participants.map((record) => record.slug));
             for (const record of participants)
               for (const file of await mirrorChanges(path.join(paths.checkouts, record.slug), 5))
                 changed.push(`${record.slug}/${file}`);
+          }
           const run = await s.checkouts.acceptance({
             project: args.project,
             command,
@@ -1361,12 +1375,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             timeoutMs: budget,
             participants,
           });
+          if ('mirrorRefusal' in run) {
+            recordAcceptanceBlocked(paths, run.mirrorRefusal, context.runSeq);
+            throw new SandboxRefusal(
+              `Refused: the acceptance checkouts could not be mirrored: ${run.mirrorRefusal}`,
+            );
+          }
           if (run.outcome.failedOutput !== undefined)
             s.reportFailedCommand(run.outcome.failedOutput);
-          if (!participants.some((record) => record.slug === run.record.slug))
-            throw new SandboxRefusal(
-              `Refused: ${run.record.project} is not a checkout of the acceptance case (${acceptance.projects.join(', ')}); nothing was recorded.`,
-            );
           let video: string | null = null;
           let videoNote = '';
           if (relative !== undefined) {

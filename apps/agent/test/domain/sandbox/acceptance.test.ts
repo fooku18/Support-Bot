@@ -222,6 +222,16 @@ describe('acceptanceVerdict', () => {
     );
   });
 
+  it('discloses a comparison that ran the same command in another directory', () => {
+    const p = paths();
+    recordAcceptanceCase(p, UI, 'plan');
+    recordAcceptanceRun(p, 'baseline', run({ trees: BASE, cwd: 'api', status: 'failed' }));
+    recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'after.mp4' }));
+    expect(
+      acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).section.join(' '),
+    ).toContain('different checkout or working directory');
+  });
+
   it('names a missing, unexpected or off-base baseline in the merge request instead of refusing', () => {
     const p = paths();
     recordAcceptanceCase(p, UI, 'plan');

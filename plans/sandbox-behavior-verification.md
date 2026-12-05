@@ -252,3 +252,26 @@ drain first.
       (default for now: refuse and report).
 - [ ] `plans/k8s-coding-sandbox.md` still describes the removed
       pipeline-wait suspend as history.
+
+## CodeRabbit review of b37a6e2
+
+- The routed request has room for its internal wrapper. Handoff admission
+  rechecks cancellation under the task lock. Inspection exposes the routed
+  run’s predecessor so the live budget can count both runs even after handoff.
+- Acceptance validates the selected checkout first, refreshes the baseline
+  mirrors and takes the participating revisions from the command’s synchronized
+  result. A refused participant mirror blocks the case. The MR redacts the
+  acceptance section and discloses a changed command location.
+- Each recorded flow has to write its own output. Imported video conversion
+  limits decoded pixels, threads and output size. The routing test fixture
+  distinguishes support and coding model calls. A handoff on the final
+  allowed step reports the handoff ending.
+- A watch end refreshes the hot pod’s idle timestamp. The separate claim that
+  unchanged watch and pending records keep a pod for 48 hours was incorrect:
+  the Kubernetes provider already uses the 24-hour age bound in
+  `pipelineWatched`. The longer backstop belongs to workspace retention.
+- Review verification passed T0, T1 (2,792 passed, two skipped in admin)
+  and T2 (237 tests). T3 passed tools (21
+  records, `artifacts/native/tools/522189f4`), application (92 records,
+  `artifacts/native/application/a12a37b8`) and sandbox (37 records,
+  `artifacts/native/sandbox/50f79fd4`). Live acceptance remains BLOCKED.
