@@ -15,7 +15,7 @@ export type ChartBlock = { type: 'data_visualization'; title: string; chart: Jso
 type TableCell =
   | { type: 'raw_text'; text: string }
   | { type: 'rich_text'; elements: { type: 'rich_text_section'; elements: Json[] }[] };
-type TableBlock = { type: 'table'; rows: TableCell[][] };
+type TableBlock = { type: 'table'; column_settings: { is_wrapped: true }[]; rows: TableCell[][] };
 export type ReplyPart =
   | { kind: 'text'; text: string }
   | { kind: 'chart'; block: ChartBlock }
@@ -76,6 +76,7 @@ export function replyParts(text: string): ReplyPart[] {
             text,
             block: {
               type: 'table',
+              column_settings: header.map(() => ({ is_wrapped: true })),
               rows: rows.map((row) => row.map(tableCell)),
             },
           });

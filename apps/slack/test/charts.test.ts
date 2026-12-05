@@ -269,7 +269,11 @@ describe('Markdown tables', () => {
     ['Service', 'State'],
     ['API', 'Ready'],
   ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
-  const block = { type: 'table', rows };
+  const block = {
+    type: 'table',
+    column_settings: [{ is_wrapped: true }, { is_wrapped: true }],
+    rows,
+  };
 
   it('renders a table alone, and several tables around a chart in order', () => {
     expect(replyBlocks(table)).toEqual([block]);
@@ -311,7 +315,7 @@ describe('Markdown tables', () => {
       table + '\n| Jobs |\n| Worker | Paused | overflow |\n| Shell | `ps aux | grep node` |';
     expect(replyBlocks(text)).toEqual([
       {
-        type: 'table',
+        ...block,
         rows: [
           ...rows,
           ...[
@@ -395,7 +399,7 @@ describe('Markdown tables', () => {
     const blocks = replyBlocks(formatted);
     expect(blocks).toEqual([
       {
-        type: 'table',
+        ...block,
         rows: [
           rows[0],
           [{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] }, rows[1]![1]],
@@ -419,7 +423,7 @@ describe('Markdown tables', () => {
 
   it('keeps escaped pipes inside a single cell', () => {
     expect(replyBlocks(table.replace('API', 'API\\|Worker'))).toEqual([
-      { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: 'API|Worker' }, rows[1]![1]]] },
+      { ...block, rows: [rows[0], [{ type: 'raw_text', text: 'API|Worker' }, rows[1]![1]]] },
     ]);
   });
 
@@ -440,7 +444,7 @@ describe('Markdown tables', () => {
     'keeps literal cell text %s',
     (value) => {
       expect(replyBlocks(table.replace('API', value))).toEqual([
-        { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: value }, rows[1]![1]]] },
+        { ...block, rows: [rows[0], [{ type: 'raw_text', text: value }, rows[1]![1]]] },
       ]);
     },
   );
@@ -448,7 +452,7 @@ describe('Markdown tables', () => {
   it('renders a link within bold text', () => {
     expect(replyBlocks(table.replace('API', '**See [MR !12](https://g.l/x)**'))).toMatchObject([
       {
-        type: 'table',
+        ...block,
         rows: [
           rows[0],
           [
@@ -473,7 +477,7 @@ describe('Markdown tables', () => {
 
   it('renders an HTML line break within a cell', () => {
     expect(replyBlocks(table.replace('API', 'API<br>Jobs'))).toEqual([
-      { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: 'API\nJobs' }, rows[1]![1]]] },
+      { ...block, rows: [rows[0], [{ type: 'raw_text', text: 'API\nJobs' }, rows[1]![1]]] },
     ]);
   });
 
