@@ -4,11 +4,7 @@ import type {
   ProcessLLMRequestResult,
   Processor,
 } from '@mastra/core/processors';
-import {
-  issuedRuleBlocks,
-  ruleBlocksEvicted,
-  type IssuedRuleBlock,
-} from '../../domain/publication/repository-rules.js';
+import { RULES_MESSAGE_CHARS } from '../../domain/publication/repository-rules.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type PromptMessage = Prompt[number];
@@ -38,8 +34,8 @@ export const omittedToolResult = (tokens: number) =>
 export const omittedStepResult = (tokens: number) =>
   `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
 
-export const omittedRuleFile = (file: string) =>
-  `[Repository rule file ${file} left out to fit the context budget; read it with read_file if you need it.]`;
+export const rulesMessageChars = (limit: number) =>
+  Math.min(RULES_MESSAGE_CHARS, Math.floor(limit / 4) * CHARS_PER_TOKEN);
 
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
@@ -57,21 +53,6 @@ function resultTokens(output: ToolResultOutput) {
     );
   if (output.type === 'text' || output.type === 'error-text') return textTokens(output.value);
   return textTokens(JSON.stringify(output.value ?? null));
-}
-
-function resultText(output: ToolResultOutput): string {
-  if (output.type === 'content')
-    return output.value.map((entry) => (entry.type === 'text' ? entry.text : '')).join('\n');
-  if (output.type === 'text' || output.type === 'error-text') return output.value;
-  return typeof output.value === 'string' ? output.value : '';
-}
-
-function ruleBlocks(messages: PromptMessage[]): IssuedRuleBlock[] {
-  return messages.flatMap((message) =>
-    message.role === 'tool'
-      ? message.content.flatMap((part) => issuedRuleBlocks(resultText(part.output)))
-      : [],
-  );
 }
 
 /** Estimated tokens of one provider prompt message. */
@@ -123,37 +104,15 @@ function groupPrompt(prompt: Prompt): Group[] {
   return groups;
 }
 
-type ResultPart = ToolMessage['content'][number];
-
-function shrinkPart(
-  part: ResultPart,
-  receipt: (tokens: number) => string,
-  keep: (path: string) => boolean,
-): ResultPart {
-  const rules = issuedRuleBlocks(resultText(part.output))
-    .filter((rule) => keep(rule.path))
-    .map((rule) => rule.block);
-  return {
-    ...part,
-    output: {
-      type: 'text' as const,
-      value: [receipt(resultTokens(part.output)), ...rules].join('\n'),
-    },
-  };
-}
-
-function shrinkToolResults(messages: PromptMessage[], later: Set<string>): PromptMessage[] {
-  const kept = new Set<string>();
-  const keep = (path: string) => {
-    if (later.has(path) || kept.has(path)) return false;
-    kept.add(path);
-    return true;
-  };
+function shrinkToolResults(messages: PromptMessage[]): PromptMessage[] {
   return messages.map((message) =>
     message.role === 'tool'
       ? {
           ...message,
-          content: message.content.map((part) => shrinkPart(part, omittedToolResult, keep)),
+          content: message.content.map((part) => ({
+            ...part,
+            output: { type: 'text' as const, value: omittedToolResult(resultTokens(part.output)) },
+          })),
         }
       : message,
   );
@@ -168,53 +127,20 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
     )
     .sort((a, b) => b.tokens - a.tokens);
   const messages = [...group.messages];
-  for (const { at, index } of parts) {
+  for (const { at, index, tokens } of parts) {
     if (total <= limit) break;
     const message = messages[at] as ToolMessage;
     const before = estimatePromptTokens(message);
     const content = [...message.content];
-    content[index] = shrinkPart(content[index]!, omittedStepResult, () => true);
+    content[index] = {
+      ...content[index]!,
+      output: { type: 'text' as const, value: omittedStepResult(tokens) },
+    };
     messages[at] = { ...message, content };
     total -= before - estimatePromptTokens(messages[at]);
   }
   const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
   Object.assign(group, { messages, tokens });
-  return total;
-}
-
-function dropRules(turns: Group[], total: number, limit: number): number {
-  const rules = turns
-    .flatMap((group, order) =>
-      group.dropped
-        ? []
-        : group.messages.flatMap((message, at) =>
-            message.role === 'tool'
-              ? message.content.flatMap((part, index) =>
-                  issuedRuleBlocks(resultText(part.output)).map((rule) => ({
-                    group,
-                    order,
-                    at,
-                    index,
-                    rule,
-                  })),
-                )
-              : [],
-          ),
-    )
-    .sort((a, b) => a.order - b.order || b.rule.block.length - a.rule.block.length);
-  for (const { group, at, index, rule } of rules) {
-    if (total <= limit) break;
-    const message = group.messages[at] as ToolMessage;
-    const part = message.content[index]!;
-    const value = resultText(part.output).replace(rule.block, () => omittedRuleFile(rule.path));
-    const content = [...message.content];
-    content[index] = { ...part, output: { type: 'text' as const, value } };
-    const messages = [...group.messages];
-    messages[at] = { ...message, content };
-    const tokens = messages.reduce((sum, each) => sum + estimatePromptTokens(each), 0);
-    total -= group.tokens - tokens;
-    Object.assign(group, { messages, tokens });
-  }
   return total;
 }
 
@@ -224,11 +150,9 @@ const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type:
  * Fits a provider prompt into `limit` estimated tokens without losing what the
  * user asked. The opening request of the history window, the current request
  * and the latest turn are kept. Old tool results shrink to a short receipt
- * first, oldest first, keeping the repository rule files no later result
- * repeats; only then are whole older turns left out, then the latest step's
- * results, largest first, and then rule files, oldest first. A note marks
- * each left-out range, rule files evicted from the prompt are reported, and a
- * history that opens on an assistant turn gets one in front, so the model
+ * first, oldest first; only then are whole older turns left out, and then the
+ * latest step's results, largest first. A note marks each left-out range, and
+ * a history that opens on an assistant turn gets one in front, so the model
  * never reads a gap as an empty user message.
  */
 export function fitContext(prompt: Prompt, limit: number): Prompt {
@@ -242,17 +166,10 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
 
-  const issued = new Set(ruleBlocks(prompt).map((rule) => rule.mac));
-  const later = turns.map(() => new Set<string>());
-  for (let index = turns.length - 2; index >= 0; index--)
-    later[index] = new Set([
-      ...later[index + 1]!,
-      ...ruleBlocks(turns[index + 1]!.messages).map((rule) => rule.path),
-    ]);
-  for (const [index, group] of turns.entries()) {
+  for (const group of turns) {
     if (total <= limit) break;
     if (group === latest || !group.messages.some((message) => message.role === 'tool')) continue;
-    const messages = shrinkToolResults(group.messages, later[index]!);
+    const messages = shrinkToolResults(group.messages);
     const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
     if (tokens >= group.tokens) continue;
     total -= group.tokens - tokens;
@@ -265,7 +182,6 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
     total -= group.tokens;
   }
   if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
-  if (total > limit) total = dropRules(turns, total, limit);
   if (total > limit && opening && opening !== current) {
     opening.dropped = true;
     total -= opening.tokens;
@@ -290,10 +206,6 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   }
   const first = fitted.findIndex((message) => message.role !== 'system');
   if (fitted[first]?.role === 'assistant') fitted.splice(first, 0, note(MISSING_START_NOTE));
-  if (issued.size > 0) {
-    const present = new Set(ruleBlocks(fitted).map((rule) => rule.mac));
-    ruleBlocksEvicted([...issued].filter((mac) => !present.has(mac)));
-  }
   return fitted;
 }
 
@@ -301,11 +213,22 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
 export class ContextBudgetProcessor implements Processor<'context-budget'> {
   readonly id = 'context-budget';
   readonly name = 'Context budget';
-  constructor(private readonly limit: number) {
+  constructor(
+    private readonly limit: number,
+    private readonly rules?: (maxChars: number) => string | null,
+  ) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('invalid context budget');
   }
   processLLMRequest({ prompt }: ProcessLLMRequestArgs): ProcessLLMRequestResult {
-    const fitted = fitContext(prompt, this.limit);
-    return fitted === prompt ? {} : { prompt: fitted };
+    const text = this.rules?.(rulesMessageChars(this.limit)) ?? null;
+    if (text === null) {
+      const fitted = fitContext(prompt, this.limit);
+      return fitted === prompt ? {} : { prompt: fitted };
+    }
+    const rules = note(text);
+    const fitted = [...fitContext(prompt, this.limit - estimatePromptTokens(rules))];
+    const at = fitted.findIndex((message) => message.role !== 'system');
+    fitted.splice(at < 0 ? fitted.length : at, 0, rules);
+    return { prompt: fitted };
   }
 }

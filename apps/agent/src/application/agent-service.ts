@@ -309,6 +309,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       | {
           workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
           tools: ToolsInput;
+          rules?: (maxChars: number) => string | null;
         }
       | undefined;
     /** The run's status line, once it exists (the sandbox reports its start there). */
@@ -397,7 +398,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 }
               : {}),
           });
-          coding = { tools: binding.tools };
+          coding = { tools: binding.tools, rules: binding.rules };
           onCodingClose(binding.close);
         } else
           coding = await createExploreBinding({

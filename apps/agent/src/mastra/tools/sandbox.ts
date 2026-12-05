@@ -97,7 +97,7 @@ import {
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
-import { RepositoryRules } from '../../domain/publication/repository-rules.js';
+import { RepositoryRules, type ResolvePath } from '../../domain/publication/repository-rules.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
   generateComposeOverride,
@@ -248,6 +248,7 @@ export interface SandboxToolsContext extends CodingContext {
 
 export interface SandboxBinding {
   tools: ToolsInput;
+  rules(maxChars: number): string | null;
   /** Ends the run's hold on the sandbox; call once the run has stopped. */
   close(): void;
 }
@@ -487,8 +488,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     checkoutDir: (slug) => path.join(paths.checkouts, slug),
     log: context.log,
   });
-  const withRules = async (output: string, input: unknown) =>
-    output + (await rules.forPath((input as { path?: unknown } | null)?.path));
+  const withRules = async (output: string, input: unknown, realpath: ResolvePath) =>
+    output + (await rules.forPath((input as { path?: unknown } | null)?.path, realpath));
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -609,14 +610,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     string,
     { execute(input: unknown, context: unknown): Promise<unknown> }
   >;
-  let sandboxTools: Promise<typeof mirrorTools> | null = null;
+  let sandboxTools: Promise<{ tools: typeof mirrorTools; realpath: ResolvePath }> | null = null;
   const sandboxToolsFor = (s: SandboxSession) =>
-    (sandboxTools ??= createWorkspaceTools(
-      createSandboxWorkspace(s, {
+    (sandboxTools ??= (async () => {
+      const { workspace, filesystem } = createSandboxWorkspace(s, {
         id: `sandbox-${context.workspaceId}`,
         authorize: context.authorize,
-      }).workspace,
-    ) as Promise<typeof mirrorTools>);
+      });
+      return {
+        tools: (await createWorkspaceTools(workspace)) as typeof mirrorTools,
+        realpath: (file: string) => filesystem.realpath(file),
+      };
+    })());
 
   const workspaceTools: ToolsInput = {};
   for (const name of SANDBOX_WORKSPACE_TOOLS) {
@@ -633,16 +638,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
           const output = await shape.execute(relative, toolContext);
           return RULED_TOOLS.has(name) && typeof output === 'string'
-            ? withRules(output, input)
+            ? withRules(output, input, (file) => mirrorFilesystem.realpath(file))
             : output;
         }
         return sandboxed(
           async (s) => {
-            const tool = (await sandboxToolsFor(s))[name];
+            const { tools: sandboxWorkspaceTools, realpath } = await sandboxToolsFor(s);
+            const tool = sandboxWorkspaceTools[name];
             if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
             const output = await tool.execute(input, toolContext);
             const text = typeof output === 'string' ? output : JSON.stringify(output);
-            return RULED_TOOLS.has(name) ? withRules(text, input) : text;
+            return RULED_TOOLS.has(name) ? withRules(text, input, realpath) : text;
           },
           // The workspace's own hooks authorize before and after the call.
           { authorize: false },
@@ -1448,6 +1454,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   return {
     tools,
+    rules: (maxChars) => rules.message(maxChars),
     close: () => {
       (session as SandboxSession | null)?.release();
     },

@@ -46,6 +46,7 @@ function remote() {
   fs.mkdirSync(path.join(seed, 'src'));
   fs.writeFileSync(path.join(seed, 'src', 'pricing.ts'), 'export const vat = 0.19;\n');
   fs.writeFileSync(path.join(seed, 'AGENTS.md'), 'Prices are net.\n');
+  fs.writeFileSync(path.join(seed, 'src', 'AGENTS.md'), 'Amounts are in cents.\n');
   fs.symlinkSync(secretFile, path.join(seed, 'escape'));
   git(seed, ['add', '-A']);
   git(seed, ['-c', 'user.name=t', '-c', 'user.email=t@local', 'commit', '-qm', 'seed']);
@@ -113,14 +114,14 @@ it('clones into the thread workspace and reads, but never through an escaping li
   const { explore } = await binding();
   const cloned = await clone(explore, 'group/app');
   expect(cloned.output).toContain('cloned group/app (project 7) into group__app/');
-  expect(cloned.output).toMatch(
-    /<repository-rules path="group__app\/AGENTS\.md" mac="[0-9a-f]{32}">\nPrices are net./,
-  );
+  expect(cloned.output).toContain('Repository rules updated: group__app/AGENTS.md.');
+  expect(explore.rules(32 * 1024)).toContain('Prices are net.');
   expect(checks).toBe(2);
   const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;
   const read = tools.mastra_workspace_read_file!;
   const text = JSON.stringify(await read.execute({ path: 'group__app/src/pricing.ts' }, {}));
   expect(text).toContain('export const vat = 0.19;');
+  expect(explore.rules(32 * 1024)).toContain('Amounts are in cents.');
   for (const target of ['group__app/escape', secretFile, '../outside-secret'])
     await expect(
       Promise.resolve()

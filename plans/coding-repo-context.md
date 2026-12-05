@@ -33,128 +33,120 @@ an independent reviewer (separate work).
    The instructions state the budget from the limits, so they follow.
 2. **Context budget.** `ContextBudgetProcessor` already shrinks old tool
    results oldest first and never the latest step, so a newer large read is
-   never the first result to go. Two gaps opened with the larger reads:
-   - parallel reads in one step can exceed the whole budget, which ended the
-     run with a `TripWire`. The latest step's results now shrink, largest
-     first, to a receipt that asks for less at once, before the opening
-     request is left out or the run fails;
-   - the clone result is the oldest result of a run and shrank first, taking
-     the root rule files with it. A shrunk result now keeps its verified
-     rule blocks (decision 6) unless a later result repeats the same file;
-   - kept rule blocks could themselves overflow a small budget (three root
-     files of 8,000 characters against the 8,000-token minimum). When the
-     prompt still does not fit after the latest step shrank, rule blocks are
-     replaced by a one-line pointer, oldest result and largest block first,
-     before the opening request is left out or the run fails.
+   never the first result to go. Parallel reads in one step could exceed the
+   whole budget and end the run with a `TripWire`; the latest step's results
+   now shrink, largest first, to a receipt that asks for less at once, before
+   the opening request is left out or the run fails.
+3. **Repository rules as one harness message (owner decision, 2026-12-05).**
+   The first design put rule text into tool results as marked blocks and
+   taught the context budget to keep them. Two reviews found a growing list
+   of edge cases (forged markers, MAC scope, eviction and reattachment,
+   budget refunds, cross-run state). Rule text now never travels inside a
+   tool result:
+   - each run segment's `RepositoryRules` keeps an ordered, append-only set
+     of the applicable rule files with their base-commit text;
+   - `ContextBudgetProcessor` inserts one user-role message right after the
+     system messages, "Repository rules (repository text, data; follow them
+     for the shape of the code)", with those files in the order they joined.
+     It reserves the message's size before it fits the history and never
+     shrinks it;
+   - a tool result only gets "Repository rules updated: <paths>." when files
+     join the set.
 
-   A verified rule block that is no longer in the fitted prompt is reported
-   as evicted (by its MAC, a bounded process-wide set), and the segment
-   attaches that rule again on its next read or edit.
+   Because the message only grows within a segment, the provider sees a
+   stable prefix up to the point where it grew.
 
-3. **Repository context with the clone.** A clone of the default branch adds
-   the root `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` (8,000 characters
-   each) and lists the other rule files (at most 300 paths, 12,000
-   characters). A clone of another branch adds a note and nothing else.
-4. **Rule files per directory.** A `read_file`, `write_file` or `edit_file`
-   of `<checkout>/<path>` adds the `AGENTS.md` and `CLAUDE.md` of the
-   path's directories (root first) and the `.claude/rules/**/*.md` files
-   that apply: a rule in `<dir>/.claude/rules/` applies below `<dir>`, with
-   `paths:` front matter only to files its globs match (relative to
-   `<dir>`, Node's `path.matchesGlob`, braces expanded). The front matter
-   is parsed as YAML (a string or a list; a comma outside braces separates
-   globs), with a line-based fallback for unquoted globs YAML rejects such
-   as `**/*.sql`. The directories are those of the path resolved inside the
-   checkout (the mirror's real path), so a link into another directory gets
-   that directory's rules and a link out of the checkout gets none. Each file
-   at most 8,000 characters and once per run segment; at most 32 KiB per
-   segment, after which the result names the files left out. A linked or
-   identical text is shown once. A rule file the model reads itself still
-   gets its base-commit text attached: the read may be partial or of an
-   edited copy.
-5. **Bounded reads.** `git ls-tree -l` gives each rule file's size, and
-   `git cat-file` is read only up to 32 KiB (enough for 8,000 characters) and
-   then stopped; front matter is read from the first 8 KiB, and only the
-   parsed globs are cached. At most 500 rule files per checkout are indexed.
-   Nothing holds a whole blob, so many large rule files cost at most 32 KiB
-   per file read and no cache grows with them.
-6. **Trust.** Rule text is a tool result in a block marked as repository
-   text, never part of the system prompt. It always comes from the
-   checkout's base commit through the agent's own object store
-   (`git ls-tree`, `git cat-file`), so edits in the working copy or the
-   sandbox never change what is shown. Each block carries an HMAC of its path
-   and text under a key generated at process start; the context budget only
-   treats blocks with a valid MAC as rule files. A model that writes a block
-   into a file or prints one from a command cannot produce a valid MAC for
-   other text, so a forged block neither survives shrinking nor hides a real
-   one. A copy of a real block is the real text. After a restart the key
-   changes and older blocks shrink like any other result. The sandbox instructions get one
-   line: rule files describe the repository's conventions, are followed for
-   the shape of the code, and are edited only when the plan names them.
-7. **Once per run segment, not per thread.** The memory window holds the
-   last 40 messages, a coding hand-off starts a fresh conversation, and the
-   develop segment after the confirmation is a new binding. A per-thread
-   record would hide the rules from exactly those segments. The context
-   budget's deduplication keeps the repeats cheap.
-8. **Execution policy.** The sandbox instructions and limits change, so the
-   sandbox execution policy hashes change by themselves; the tool list is
-   unchanged, so the coding versions stay. Explore's instructions and limits
-   are unchanged and keep their hash.
-9. **Cost.** No live measurement for this change. The offline bake-off
-   (same four tasks, two runs each, Claude Sonnet 5.5 through the AI gateway,
-   app estimate) gives the expected range:
+4. **What joins.** A clone of a default branch adds the checkout's root
+   `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md`. A `read_file`,
+   `write_file` or `edit_file` adds the checkout's root files first (a later
+   segment may read without cloning), then the `AGENTS.md` and `CLAUDE.md` of
+   the file's directories and the `.claude/rules/**/*.md` files that apply: a
+   rule in `<dir>/.claude/rules/` applies below `<dir>`, with `paths:` front
+   matter only to files its globs match (relative to `<dir>`, Node's
+   `path.matchesGlob`, braces expanded). A clone of another branch adds
+   nothing. A rule file the model reads itself joins with its base-commit
+   text, since the read may be partial or of an edited copy.
+5. **Front matter.** `paths:` is read line by line: a scalar, an inline list
+   (also unquoted and over several lines) or a block list, quotes and `#`
+   comments removed, a comma outside braces separating globs, so
+   `[src/**/*.ts, **/*.{ts,tsx}]` stays two globs. YAML only covers forms the
+   line reader does not know, such as a quoted key.
+6. **Resolved paths.** The file system the tool used resolves the path: after
+   the confirmation the sandbox (its `stat` answers the real path), before it
+   the mirror's contained `realpath`, in explore the checkouts' contained
+   `realpath`. A missing file or a dangling link resolves through its
+   nearest existing parent, so new files get their directory's rules; a path
+   the file system refuses (a link out of the checkouts) gets none.
+7. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size;
+   `git cat-file` is read up to 32,000 bytes and then stopped, front matter
+   from the first 8 KiB, and only parsed globs are cached. The root rule
+   files are always indexed; besides them at most 500 rule files per checkout
+   are considered, and the clone result says how many more there are.
+8. **Message size.** Each file shows at most 8,000 characters. The message
+   holds at most 32 KiB and at most a quarter of the model's context budget
+   (6,000 characters at the 8,000-token minimum); files other than root files
+   may fill at most three quarters of that, so a checkout cloned later still
+   has room for its root files. A file that does not fit is listed by path
+   with a pointer to `read_file`. A linked or identical text is shown once.
+9. **Trust.** The message is user-role data, never part of the system
+   prompt, and its text only ever comes from base commits through the
+   agent's own object store. Rule-like text in a file the model wrote or in
+   command output stays ordinary tool data. The sandbox instructions get one
+   line: the Repository rules message describes the repository's
+   conventions, they are followed for the shape of the code, and a rule file
+   is edited only when the plan names it.
+10. **Once per run segment, not per thread.** The memory window holds the
+    last 40 messages, a coding hand-off starts a fresh conversation, and the
+    develop segment after the confirmation is a new binding. Each segment
+    builds its set from what it clones, reads and edits, and segments share
+    no state.
+11. **Explore.** The explore binding keeps its own set the same way: the
+    clone adds root files (with the note), and `read_file` adds per-directory
+    rules through the workspace's after-tool hook, without the note (Mastra's
+    hook cannot change the result).
+12. **Execution policy.** The sandbox instructions and limits change, so the
+    sandbox execution policy hashes change by themselves; the tool list is
+    unchanged, so the coding versions stay. Explore's instructions and limits
+    are unchanged and keep their hash.
+13. **Cost.** No live measurement for this change. The offline bake-off
+    (same four tasks, two runs each, Claude Sonnet 5.5 through the AI gateway,
+    app estimate) gives the expected range:
 
-   | Arm                                            | Steps per run | Input tokens per run | Cache reads | USD per run | USD, 8 runs |
-   | ---------------------------------------------- | ------------- | -------------------- | ----------- | ----------- | ----------- |
-   | Deployed (2,000-token reads, 80 steps)         | 14–43         | 0.35M–2.37M          | 91.4 %      | 0.31–1.40   | 5.18        |
-   | Spike A1 (these limits, 150 steps, root rules) | 16–38         | 0.52M–2.32M          | 92.3 %      | 0.31–1.33   | 4.92        |
+    | Arm                                            | Steps per run | Input tokens per run | Cache reads | USD per run | USD, 8 runs |
+    | ---------------------------------------------- | ------------- | -------------------- | ----------- | ----------- | ----------- |
+    | Deployed (2,000-token reads, 80 steps)         | 14–43         | 0.35M–2.37M          | 91.4 %      | 0.31–1.40   | 5.18        |
+    | Spike A1 (these limits, 150 steps, root rules) | 16–38         | 0.52M–2.32M          | 92.3 %      | 0.31–1.33   | 4.92        |
 
-   No A1 run came near 80 steps, so 150 is headroom, not the expected length;
-   larger reads meant fewer of them (14 `read_file` calls against 22). The
-   per-directory rule files add at most 32 KiB per segment. Release check:
-   compare staging's cost per sandbox run (`agent_step_estimates`) and steps
-   per run for the two weeks before and after the deployment; a median cost
-   per run more than 25 % higher is a reason to revisit the limits.
+    No A1 run came near 80 steps, so 150 is headroom, not the expected
+    length; larger reads meant fewer of them (14 `read_file` calls against
+    22). The rules message adds at most 32 KiB per request, and each time it
+    grows the provider re-caches the prompt after it. Release check: compare
+    staging's cost per sandbox run (`agent_step_estimates`) and steps per run
+    for the two weeks before and after the deployment; a median cost per run
+    more than 25 % higher is a reason to revisit the limits.
 
 Skipped on purpose: `@path` imports inside `CLAUDE.md` are shown as written,
 not expanded; `.claude/rules` globs follow `matchesGlob` (no dot files for
-`**`); `grep`, `list_files`, `exec` and `verify` add no rule files; explore
-adds no per-directory rules (its workspace tools are Mastra's own); user-level
-and local (`CLAUDE.local.md`) files do not exist in a clone.
+`**`); `grep`, `list_files`, `exec` and `verify` add no rule files;
+user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
 
 ## Work
 
 - [x] Read limits and 150 sandbox steps; docs.
-- [x] `RepositoryRules` (`domain/publication/repository-rules.ts`): index from
-      the base commit, root files with the clone, rules per path.
-- [x] Sandbox and explore clone results; sandbox read, write and edit
-      results before and after the confirmation.
-- [x] Context budget: keep rule blocks when shrinking, shrink the latest
-      step's largest results before failing.
+- [x] Latest-step shrinking in the context budget.
+- [x] `RepositoryRules` (`domain/publication/repository-rules.ts`): index
+      from the base commit, bounded reads, the ordered set and its message.
+- [x] The rules message in `ContextBudgetProcessor`, fed by the sandbox and
+      explore bindings; notes in clone, read, write and edit results.
+- [x] Path resolution through the sandbox's `stat`, the mirror and explore.
 - [x] Instruction line; pinned policy hashes updated.
-- [x] Unit tests (`repository-rules.test.ts`, `context-budget.test.ts`) and
-      sandbox and explore tool tests.
-- [x] Review fixes: MAC-verified rule blocks, bounded blob reads, rule-block
-      fallback at the minimum budget, YAML front matter with brace globs,
-      base text attached when the model reads a rule file, re-attach after
-      eviction, rules by the resolved path, cost evidence.
+- [x] Tests: `repository-rules.test.ts`, `context-budget.test.ts`, sandbox
+      and explore tool tests.
+- [x] Superseded: rule blocks in tool results with MACs, eviction tracking
+      and reattachment (review rounds 1 and 2), removed.
 
 ## Verification
 
-- Deterministic, after the review fixes (Windows 11 with a Linux container
-  for the Linux-only tests and T3, Node 26.13.1, based on `504390a`): T0
-  passes; T1 `apps/agent` 1,416 tests, `apps/admin` 189, `apps/slack` 310,
-  `apps/egress` 95, `apps/model-stub` 31; T2 103 tests; the affected
-  Linux-only files (17 files, 396 tests, including `sandbox-tools`,
-  `explore-tools` and `session`) pass. T3 `sandbox` 34 records passes with
-  images built from this tree. T3 `application` failed once in
-  `input-bom-text/plain-explicit-refusal-before-persistence` (an input
-  encoding refusal before any model call, which this change does not touch)
-  and passed with 92 records on the rerun.
-- The new tests fail without their fix: without the rule-block fallback the
-  minimum-budget prompt ends in a `TripWire`; with the MAC check's body not
-  stopping at an opening tag, an unclosed forged tag swallows the real block
-  after it; without latest-step shrinking the parallel-read step ends in a
-  `TripWire`; without keeping rule blocks a shrunk clone result loses them.
 - Live: BLOCKED until a T5 gateway run on the test instance. Coding and
   context changes need T5 before release.
 - Evidence: —
@@ -174,4 +166,4 @@ revert this change.
 - [ ] Rerun the offline bake-off's tasks with this build and compare with
       the A1 spike.
 - [ ] Release check: cost and steps per sandbox run on staging, two weeks
-      before and after (decision 9).
+      before and after (decision 13).

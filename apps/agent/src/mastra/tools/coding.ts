@@ -88,6 +88,7 @@ async function resetCheckouts(paths: WorkspacePaths): Promise<void> {
 export interface ExploreBinding {
   workspace: Workspace;
   tools: ToolsInput;
+  rules(maxChars: number): string | null;
 }
 
 /** One run's explore tools over the thread's workspace (`workspaces/<id>/checkouts`). */
@@ -120,13 +121,14 @@ export async function createExploreBinding(
     checkoutDir: (slug) => path.join(paths.checkouts, slug),
     log: context.log,
   });
+  const filesystem = new BoundedFilesystem({
+    basePath: paths.checkouts,
+    contained: true,
+    allowedPaths: [],
+  });
   const workspace = new Workspace({
     id: `coding-${context.workspaceId}`,
-    filesystem: new BoundedFilesystem({
-      basePath: paths.checkouts,
-      contained: true,
-      allowedPaths: [],
-    }),
+    filesystem,
     // Only the read facilities: no writes, commands, LSP, exports or browser.
     tools: {
       enabled: false,
@@ -134,7 +136,13 @@ export async function createExploreBinding(
       ...readToolConfig(() => true),
       hooks: {
         beforeToolCall: () => context.authorize(),
-        afterToolCall: () => context.authorize(),
+        afterToolCall: async ({ workspaceToolName, input, error }) => {
+          if (error === undefined && workspaceToolName === 'mastra_workspace_read_file')
+            await rules.forPath((input as { path?: unknown } | null)?.path, (file) =>
+              filesystem.realpath(file),
+            );
+          await context.authorize();
+        },
       },
     },
   });
@@ -146,6 +154,7 @@ export async function createExploreBinding(
   };
   return {
     workspace,
+    rules: (maxChars) => rules.message(maxChars),
     tools: {
       clone_repository: createTool({
         id: 'clone_repository',

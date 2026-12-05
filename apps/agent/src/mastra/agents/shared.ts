@@ -26,6 +26,7 @@ export interface NativeAgentConfiguration {
   webSearch?: { authorize(): Promise<void> };
   /** Estimated prompt tokens per request; the selected model's catalog entry sets it. */
   contextTokens: number;
+  repositoryRules?: (maxChars: number) => string | null;
   outputTokens: number;
   maxSteps: number;
   timeoutMs: number;
@@ -207,7 +208,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       ...(forRun ? [attributionProcessor] : []),
       ...(unavailable.length > 0 ? [unavailableProcessor] : []),
       lastStepProcessor,
-      new ContextBudgetProcessor(options.contextTokens),
+      new ContextBudgetProcessor(options.contextTokens, options.repositoryRules),
     ],
     outputProcessors:
       options.model.rates || options.model.accounting ? [stepEstimates(options.model, forRun)] : [],
