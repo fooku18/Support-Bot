@@ -236,6 +236,32 @@ describe('context budget', () => {
     expect(second.slice(2, first.length)).toEqual(first.slice(2));
   });
 
+  it('counts its own notes and the rules against the budget, up to the exact limit', () => {
+    const turns = Array.from({ length: 12 }, (_, i) => [
+      user(`question ${i} ${'x'.repeat(300)}`),
+      answer(`answer ${i} ${'y'.repeat(300)}`),
+    ]).flat();
+    const rulesText = `${RULES_HEADER}\n\n== app/AGENTS.md ==\nRULES`;
+    const prompts: Prompt[] = [
+      [system, user('OPENING question'), ...turns, user('CURRENT question')],
+      [system, ...turns.slice(1), user('CURRENT question')],
+    ];
+    let checked = 0;
+    for (const prompt of prompts)
+      for (let limit = 200; limit <= 2_200; limit++) {
+        let fitted: Prompt;
+        try {
+          fitted = fit(new ContextBudgetProcessor(limit, () => rulesText), prompt);
+        } catch (error) {
+          expect(error).toBeInstanceOf(TripWire);
+          continue;
+        }
+        expect(total(fitted)).toBeLessThanOrEqual(limit);
+        checked++;
+      }
+    expect(checked).toBeGreaterThan(3_000);
+  });
+
   it('adds nothing without rules', () => {
     const prompt: Prompt = [system, user('question')];
     expect(

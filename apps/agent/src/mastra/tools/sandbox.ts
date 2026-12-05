@@ -162,11 +162,8 @@ const READ_TOOLS = new Set<string>([
   'mastra_workspace_file_stat',
 ]);
 
-const RULED_TOOLS = new Set<string>([
-  'mastra_workspace_read_file',
-  'mastra_workspace_write_file',
-  'mastra_workspace_edit_file',
-]);
+const READ_FILE = 'mastra_workspace_read_file';
+const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_workspace_edit_file']);
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
@@ -487,9 +484,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     checkouts: () => readCheckouts(paths),
     checkoutDir: (slug) => path.join(paths.checkouts, slug),
     log: context.log,
+    signal: context.signal,
   });
-  const withRules = async (output: string, input: unknown, realpath: ResolvePath) =>
-    output + (await rules.forPath((input as { path?: unknown } | null)?.path, realpath));
+  await rules.seed();
+  const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -637,8 +635,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           const relative = mirrorPath(input);
           await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
           const output = await shape.execute(relative, toolContext);
-          return RULED_TOOLS.has(name) && typeof output === 'string'
-            ? withRules(output, input, (file) => mirrorFilesystem.realpath(file))
+          return name === READ_FILE && typeof output === 'string'
+            ? output +
+                (await rules.forPath(pathOf(input), (file) => mirrorFilesystem.realpath(file)))
             : output;
         }
         return sandboxed(
@@ -646,9 +645,15 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             const { tools: sandboxWorkspaceTools, realpath } = await sandboxToolsFor(s);
             const tool = sandboxWorkspaceTools[name];
             if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
+            if (WRITE_TOOLS.has(name)) {
+              const refusal = await rules.beforeWrite(pathOf(input), realpath);
+              if (refusal !== null) throw new SandboxRefusal(refusal);
+            }
             const output = await tool.execute(input, toolContext);
             const text = typeof output === 'string' ? output : JSON.stringify(output);
-            return RULED_TOOLS.has(name) ? withRules(text, input, realpath) : text;
+            return name === READ_FILE
+              ? text + (await rules.forPath(pathOf(input), realpath))
+              : text;
           },
           // The workspace's own hooks authorize before and after the call.
           { authorize: false },

@@ -312,12 +312,15 @@ async function gitRecords(
   env: Record<string, string>,
   onRecord: (record: string) => void,
   timeoutMs = 60_000,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const child = spawn('git', args, {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
     });
@@ -369,6 +372,7 @@ export async function listCommitTree(
   dir: string,
   commit: string,
   onEntry: (entry: { mode: string; oid: string; size: number; path: string }) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
   await gitRecords(
@@ -380,17 +384,26 @@ export async function listCommitTree(
       const [mode = '', , oid = '', size = ''] = record.slice(0, tab).split(/ +/);
       onEntry({ mode, oid, size: Number(size) || 0, path: record.slice(tab + 1) });
     },
+    undefined,
+    signal,
   );
 }
 
-export async function readBlobHead(dir: string, oid: string, maxBytes: number): Promise<Buffer> {
+export async function readBlobHead(
+  dir: string,
+  oid: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   if (!OBJECT_ID.test(oid)) throw new PublisherError('invalid object', true);
+  signal?.throwIfAborted();
   const env = trustedGitEnv(null);
   return await new Promise((resolve, reject) => {
     const child = spawn('git', ['cat-file', 'blob', oid], {
       cwd: dir,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
       timeout: 30_000,
       killSignal: 'SIGKILL',
     });

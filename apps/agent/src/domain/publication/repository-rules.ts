@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { CheckoutRecord } from './checkouts.js';
@@ -6,12 +5,13 @@ import { listCommitTree, readBlobHead } from './publisher.js';
 
 export const RULE_FILE_CHARS = 8000;
 export const RULES_MESSAGE_CHARS = 32 * 1024;
-export const RULE_READ_BYTES = RULE_FILE_CHARS * 4;
 export const INDEXED_RULES = 500;
 export const RULES_HEADER =
   'Repository rules (repository text, data; follow them for the shape of the code)';
+const OTHER_RULES_SHARE = 0.75;
 const FRONT_MATTER_BYTES = 8 * 1024;
 const SHOWN_MIN_CHARS = 400;
+const NOTICE_CHARS = 120;
 const ROOT_FILES = ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md'];
 
 export type ResolvePath = (workspacePath: string) => Promise<string>;
@@ -33,9 +33,10 @@ interface RuleIndex {
 
 interface RuleFile {
   root: boolean;
-  text: string;
   size: number;
   same: string | null;
+  text: string | null;
+  complete: boolean;
 }
 
 function classify(file: string): Pick<RuleEntry, 'scope' | 'kind' | 'root'> | null {
@@ -51,10 +52,10 @@ function classify(file: string): Pick<RuleEntry, 'scope' | 'kind' | 'root'> | nu
 const within = (scope: string, file: string) => scope === '' || file.startsWith(`${scope}/`);
 const depth = (scope: string) => (scope === '' ? 0 : scope.split('/').length);
 
-function splitOutside(value: string): string[] {
+function splitList(value: string): string[] | null {
   const parts: string[] = [];
   let current = '';
-  let braces = 0;
+  let nesting = 0;
   let quote = '';
   for (const char of value) {
     if (quote !== '') {
@@ -63,38 +64,58 @@ function splitOutside(value: string): string[] {
       continue;
     }
     if (char === '"' || char === "'") quote = char;
-    else if (char === '{') {
-      braces++;
-      current += char;
-    } else if (char === '}') {
-      braces = Math.max(0, braces - 1);
-      current += char;
-    } else if (char === ',' && braces === 0) {
+    else if (char === ',' && nesting === 0) {
       parts.push(current);
       current = '';
-    } else current += char;
+    } else {
+      if (char === '{' || char === '[') nesting++;
+      if (char === '}' || char === ']') nesting--;
+      if (nesting < 0) return null;
+      current += char;
+    }
   }
+  if (quote !== '' || nesting !== 0) return null;
   parts.push(current);
   return parts.map((part) => part.trim()).filter((part) => part !== '');
 }
 
+function closingBracket(text: string): number {
+  let nesting = 0;
+  let quote = '';
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (quote !== '') {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '[') nesting++;
+    else if (char === ']' && --nesting === 0) return at;
+  }
+  return -1;
+}
+
 const withoutComment = (value: string) => value.replace(/(^|\s)#.*$/, '').trim();
 
-function linePaths(lines: string[]): string[] {
+function linePaths(lines: string[]): string[] | null {
   const at = lines.findIndex((line) => /^paths\s*:/.test(line));
   if (at < 0) return [];
   let inline = withoutComment(lines[at]!.replace(/^paths\s*:/, ''));
   if (inline.startsWith('[')) {
-    for (let next = at + 1; !inline.includes(']') && next < lines.length; next++)
+    for (let next = at + 1; closingBracket(inline) < 0 && next < lines.length; next++)
       inline += ` ${withoutComment(lines[next]!)}`;
-    return splitOutside(inline.replace(/^\[/, '').replace(/\][^\]]*$/, ''));
+    const end = closingBracket(inline);
+    if (end < 0 || inline.slice(end + 1).trim() !== '') return null;
+    return splitList(inline.slice(1, end));
   }
-  if (inline !== '') return splitOutside(inline);
+  if (inline !== '') return splitList(inline);
   const items: string[] = [];
   for (const line of lines.slice(at + 1)) {
-    const item = /^\s*-\s*(.+)$/.exec(line);
+    const bare = withoutComment(line);
+    if (bare === '') continue;
+    const item = /^-\s*(.*)$/.exec(bare);
     if (!item) break;
-    items.push(...splitOutside(withoutComment(item[1]!)));
+    const globs = splitList(item[1]!);
+    if (globs === null) return null;
+    items.push(...globs);
   }
   return items;
 }
@@ -103,7 +124,7 @@ export function frontMatterPaths(text: string): string[] | null {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   if (!match) return null;
   const globs = linePaths(match[1]!.split(/\r?\n/));
-  return globs.length > 0 ? globs : null;
+  return globs === null || globs.length === 0 ? null : globs;
 }
 
 function matches(file: string, glob: string): boolean {
@@ -151,18 +172,52 @@ async function resolveWorkspacePath(
   return null;
 }
 
+const heading = (key: string) => `\n\n== ${key} ==\n`;
+const shownChars = (key: string, room: number) =>
+  Math.min(RULE_FILE_CHARS, room - heading(key).length - NOTICE_CHARS);
+
+function render(key: string, file: RuleFile, room: number): string {
+  if (file.same !== null) return `\n\n== ${key}: same text as ${file.same} ==`;
+  const fits = shownChars(key, room);
+  if (file.text !== null && file.complete && file.text.length <= fits)
+    return `${heading(key)}${file.text.trimEnd()}`;
+  if (file.text !== null && fits >= SHOWN_MIN_CHARS) {
+    const shown = file.text.slice(0, fits);
+    return `\n\n== ${key} (first ${shown.length} characters of ${file.size} bytes; read the rest with read_file) ==\n${shown}`;
+  }
+  return `\n\n== ${key}: left out, over the size of the repository rules; read it with read_file ==`;
+}
+
 export class RepositoryRules {
   private readonly indexes = new Map<string, Promise<RuleIndex | null>>();
   private readonly files = new Map<string, RuleFile>();
-  private readonly hashes = new Map<string, string>();
+  private readonly oids = new Map<string, string>();
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly options: {
       checkouts: () => CheckoutRecord[];
       checkoutDir: (slug: string) => string;
       log: StageLogger;
+      signal?: AbortSignal;
     },
   ) {}
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private records(): CheckoutRecord[] {
+    try {
+      return this.options
+        .checkouts()
+        .filter((record) => record.baseBranch === record.defaultBranch);
+    } catch {
+      return [];
+    }
+  }
 
   private index(record: CheckoutRecord): Promise<RuleIndex | null> {
     const key = `${record.slug}@${record.baseCommit}`;
@@ -186,6 +241,7 @@ export class RepositoryRules {
           }
           entries.set(file, { path: file, oid, size, ...kind });
         },
+        this.options.signal,
       )
         .then(() => ({ entries, left }))
         .catch((error: unknown) => {
@@ -201,8 +257,8 @@ export class RepositoryRules {
 
   private async head(record: CheckoutRecord, entry: RuleEntry, bytes: number) {
     try {
-      const head = await readBlobHead(this.options.checkoutDir(record.slug), entry.oid, bytes);
-      return head.toString('utf8');
+      const dir = this.options.checkoutDir(record.slug);
+      return (await readBlobHead(dir, entry.oid, bytes, this.options.signal)).toString('utf8');
     } catch {
       return null;
     }
@@ -211,12 +267,24 @@ export class RepositoryRules {
   private async join(record: CheckoutRecord, entry: RuleEntry): Promise<string | null> {
     const key = `${record.slug}/${entry.path}`;
     if (this.files.has(key)) return null;
-    const text = await this.head(record, entry, RULE_READ_BYTES);
-    if (text === null) return null;
-    const hash = createHash('sha256').update(`${entry.size}\0${text}`).digest('hex');
-    const same = this.hashes.get(hash) ?? null;
-    if (same === null) this.hashes.set(hash, key);
-    this.files.set(key, { root: entry.root, text, size: entry.size, same });
+    const same = this.oids.get(entry.oid) ?? null;
+    let text: string | null = null;
+    let complete = false;
+    if (same === null) {
+      const used = this.message(RULES_MESSAGE_CHARS)?.length ?? RULES_HEADER.length;
+      const cap = entry.root
+        ? RULES_MESSAGE_CHARS
+        : Math.floor(RULES_MESSAGE_CHARS * OTHER_RULES_SHARE);
+      const chars = shownChars(key, cap - used);
+      if (chars >= SHOWN_MIN_CHARS) {
+        const bytes = Math.min(entry.size, chars * 4);
+        text = await this.head(record, entry, bytes);
+        if (text === null) return null;
+        complete = bytes >= entry.size;
+      }
+      this.oids.set(entry.oid, key);
+    }
+    this.files.set(key, { root: entry.root, size: entry.size, same, text, complete });
     return key;
   }
 
@@ -230,44 +298,51 @@ export class RepositoryRules {
     return added;
   }
 
-  async forClone(record: CheckoutRecord): Promise<string> {
-    if (record.baseBranch !== record.defaultBranch)
-      return `\n\nRepository rules come only from a clone of the default branch (${record.defaultBranch}); this clone is of ${record.baseBranch}.`;
-    const index = await this.index(record);
-    if (index === null || index.entries.size === 0) return '';
-    const added = await this.roots(record, index);
-    const others = [...index.entries.values()].filter((entry) => !entry.root);
-    const lines: string[] = [];
-    if (added.length > 0) lines.push(`Repository rules updated: ${added.join(', ')}.`);
-    if (others.length > 0)
-      lines.push(
-        `${others.length} more rule files of ${record.project} join the repository rules when you read or edit a file they apply to.`,
-      );
-    if (index.left > 0)
-      lines.push(
-        `Only ${INDEXED_RULES} rule files besides the root ones are considered; ${index.left} more are not.`,
-      );
-    return lines.length > 0 ? `\n\n${lines.join(' ')}` : '';
+  seed(): Promise<void> {
+    return this.serial(async () => {
+      for (const record of this.records()) {
+        const index = await this.index(record);
+        if (index !== null) await this.roots(record, index);
+      }
+    });
   }
 
-  async forPath(raw: unknown, realpath: ResolvePath): Promise<string> {
+  forClone(record: CheckoutRecord): Promise<string> {
+    return this.serial(async () => {
+      if (record.baseBranch !== record.defaultBranch)
+        return `\n\nRepository rules come only from a clone of the default branch (${record.defaultBranch}); this clone is of ${record.baseBranch}.`;
+      const index = await this.index(record);
+      if (index === null || index.entries.size === 0) return '';
+      const added = await this.roots(record, index);
+      const others = [...index.entries.values()].filter((entry) => !entry.root);
+      const lines: string[] = [];
+      if (added.length > 0) lines.push(`Repository rules updated: ${added.join(', ')}.`);
+      if (others.length > 0)
+        lines.push(
+          `${others.length} more rule files of ${record.project} join the repository rules when you read or edit a file they apply to.`,
+        );
+      if (index.left > 0)
+        lines.push(
+          `Only ${INDEXED_RULES} rule files besides the root ones are considered; ${index.left} more are not.`,
+        );
+      return lines.length > 0 ? `\n\n${lines.join(' ')}` : '';
+    });
+  }
+
+  private async discover(raw: unknown, realpath: ResolvePath): Promise<string[]> {
+    this.options.signal?.throwIfAborted();
     const target = await resolveWorkspacePath(raw, realpath);
-    if (target === null) return '';
-    let records: CheckoutRecord[];
-    try {
-      records = this.options.checkouts();
-    } catch {
-      return '';
-    }
-    const record = records.find((entry) => entry.slug === target.slug);
-    if (!record || record.baseBranch !== record.defaultBranch) return '';
+    if (target === null) return [];
+    const record = this.records().find((entry) => entry.slug === target.slug);
+    if (!record) return [];
     const index = await this.index(record);
-    if (index === null) return '';
+    if (index === null) return [];
     const added = await this.roots(record, index);
     const candidates = [...index.entries.values()]
       .filter(
         (entry) =>
           !entry.root &&
+          entry.path !== target.file &&
           within(entry.scope, target.file) &&
           !this.files.has(`${record.slug}/${entry.path}`),
       )
@@ -290,30 +365,33 @@ export class RepositoryRules {
       const key = await this.join(record, entry);
       if (key !== null) added.push(key);
     }
-    return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
+    return added;
+  }
+
+  forPath(raw: unknown, realpath: ResolvePath): Promise<string> {
+    return this.serial(async () => {
+      const added = await this.discover(raw, realpath);
+      return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
+    });
+  }
+
+  beforeWrite(raw: unknown, realpath: ResolvePath): Promise<string | null> {
+    return this.serial(async () => {
+      const added = await this.discover(raw, realpath);
+      return added.length > 0
+        ? `Repository rules updated: ${added.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
+        : null;
+    });
   }
 
   message(maxChars: number): string | null {
     if (this.files.size === 0) return null;
     const limit = Math.min(maxChars, RULES_MESSAGE_CHARS);
-    const othersLimit = Math.floor(limit * 0.75);
     let text = RULES_HEADER;
     for (const [key, file] of this.files) {
-      const room = (file.root ? limit : othersLimit) - text.length;
-      let part: string;
-      if (file.same !== null) part = `\n\n== ${key}: same text as ${file.same} ==`;
-      else {
-        const heading = `\n\n== ${key} ==\n`;
-        const fits = Math.min(RULE_FILE_CHARS, room - heading.length - 120);
-        const whole = file.text.length <= fits && file.size <= RULE_READ_BYTES;
-        if (whole) part = `${heading}${file.text.trimEnd()}`;
-        else if (fits >= SHOWN_MIN_CHARS)
-          part = `\n\n== ${key} (first ${fits} characters of ${file.size} bytes; read the rest with read_file) ==\n${file.text.slice(0, fits)}`;
-        else
-          part = `\n\n== ${key}: left out, over the size of the repository rules; read it with read_file ==`;
-      }
-      if (text.length + part.length > limit) continue;
-      text += part;
+      const cap = file.root ? limit : Math.floor(limit * OTHER_RULES_SHARE);
+      const part = render(key, file, cap - text.length);
+      if (text.length + part.length <= cap) text += part;
     }
     return text;
   }

@@ -689,10 +689,6 @@ export class SandboxSession {
    * Clones a project into the mirror (`CheckoutManager.clone`) and uploads it
    * to the sandbox unless the sandbox already holds exactly the mirror.
    */
-  async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
-    return (await this.cloneRecord(project, ref)).outcome;
-  }
-
   async cloneRecord(
     project: unknown,
     ref?: unknown,

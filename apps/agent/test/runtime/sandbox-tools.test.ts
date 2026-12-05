@@ -594,7 +594,7 @@ describe('repository rule files', () => {
   };
   const rules = (t: Awaited<ReturnType<typeof toolsFixture>>) => t.binding().rules(32 * 1024) ?? '';
 
-  it('the clone and each read or edit add rule files to the run’s rules, with a note in the result', async () => {
+  it('the clone and each read add rule files with a note; a later run starts with the root files and refuses the first write new rules apply to', async () => {
     const t = await toolsFixture({ projects: [RULES] });
     const cloned = await t.text('clone_repository', { project: 'group/rules' });
     expect(cloned).toContain('Repository rules updated: group__rules/AGENTS.md.');
@@ -615,20 +615,26 @@ describe('repository rule files', () => {
 
     t.confirm();
     await t.nextRun();
-    expect(rules(t)).toBe('');
-    const written = await t.text('mastra_workspace_write_file', {
-      path: 'group__rules/web/db/q.sql',
-      content: 'select 1;\n',
-    });
-    expect(written).toContain(
-      'Repository rules updated: group__rules/AGENTS.md, group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md.',
+    expect(rules(t)).toContain('ROOT_RULES');
+    expect(rules(t)).not.toContain('WEB_RULES');
+    const write = { path: 'group__rules/web/db/q.sql', content: 'select 1;\n' };
+    await expect(t.call('mastra_workspace_write_file', write)).rejects.toThrow(
+      'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them and repeat the write.',
     );
+    expect(rules(t)).toContain('SQL_RULES');
+    expect(await t.text('mastra_workspace_write_file', write)).toContain('Wrote 10 bytes');
     await t.call('mastra_workspace_write_file', {
       path: 'group__rules/web/AGENTS.md',
       content: 'CHANGED\n',
     });
     await t.nextRun();
-    await t.text('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' });
+    await expect(
+      t.call('mastra_workspace_edit_file', {
+        path: 'group__rules/web/db/q.sql',
+        old_string: 'select 1;',
+        new_string: 'select 2;',
+      }),
+    ).rejects.toThrow('check them and repeat the write');
     expect(rules(t)).toContain('WEB_RULES');
     expect(rules(t)).not.toContain('CHANGED');
   });

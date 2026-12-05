@@ -9,7 +9,6 @@ import {
   frontMatterPaths,
   INDEXED_RULES,
   RULE_FILE_CHARS,
-  RULE_READ_BYTES,
   RULES_HEADER,
   RULES_MESSAGE_CHARS,
   RepositoryRules,
@@ -18,17 +17,20 @@ import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { git } from './gitlab-fixtures.js';
 
 const SLUG = 'example-group__app';
+const OTHER = 'example-group__lib';
 const roots: string[] = [];
 
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-function checkout(files: Record<string, string>, links: Record<string, string> = {}) {
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'repository-rules-')));
-  roots.push(root);
-  const base = path.join(root, 'checkouts');
-  const dir = path.join(base, SLUG);
+function repository(
+  base: string,
+  slug: string,
+  files: Record<string, string>,
+  links: Record<string, string> = {},
+): CheckoutRecord {
+  const dir = path.join(base, slug);
   fs.mkdirSync(dir, { recursive: true });
   git(dir, ['init', '-q', '--initial-branch=main']);
   git(dir, ['config', 'user.email', 't@local']);
@@ -40,17 +42,17 @@ function checkout(files: Record<string, string>, links: Record<string, string> =
   }
   git(dir, ['add', '-A']);
   for (const [file, target] of Object.entries(links)) {
-    const blob = path.join(root, 'link-target');
+    const blob = path.join(base, '..', `link-${slug}`);
     fs.writeFileSync(blob, target);
     const oid = git(dir, ['hash-object', '-w', blob]);
     git(dir, ['update-index', '--add', '--cacheinfo', `120000,${oid},${file}`]);
   }
   git(dir, ['commit', '-qm', 'seed']);
-  const record: CheckoutRecord = {
+  return {
     host: '127.0.0.1',
-    project: 'example-group/app',
+    project: slug.replace('__', '/'),
     projectId: 4242,
-    slug: SLUG,
+    slug,
     defaultBranch: 'main',
     baseBranch: 'main',
     taskBranch: 'support-agent/x',
@@ -59,15 +61,24 @@ function checkout(files: Record<string, string>, links: Record<string, string> =
     clonedAtMs: 0,
     verifications: [],
   };
+}
+
+function checkout(files: Record<string, string>, links: Record<string, string> = {}) {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'repository-rules-')));
+  roots.push(root);
+  const base = path.join(root, 'checkouts');
+  const record = repository(base, SLUG, files, links);
+  const dir = path.join(base, SLUG);
   const filesystem = new LocalFilesystem({ basePath: base, contained: true, allowedPaths: [] });
   const realpath = (file: string) => filesystem.realpath(file);
-  const rules = (records: CheckoutRecord[] = [record]) =>
+  const rules = (records: CheckoutRecord[] = [record], signal?: AbortSignal) =>
     new RepositoryRules({
       checkouts: () => records,
       checkoutDir: (slug) => path.join(base, slug),
       log: createStageLogger('repository-rules-test'),
+      ...(signal ? { signal } : {}),
     });
-  return { root, dir, record, rules, realpath };
+  return { root, base, dir, record, rules, realpath };
 }
 
 const shown = (message: string | null) =>
@@ -109,7 +120,20 @@ describe('repository rules', () => {
     const segment = rules([other]);
     expect(await segment.forClone(other)).toContain('only from a clone of the default branch');
     expect(await segment.forPath(`${SLUG}/src/a.ts`, realpath)).toBe('');
+    await segment.seed();
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
+  });
+
+  it('starts a segment with the root rule files of every recorded checkout', async () => {
+    const { base, record, rules } = checkout({ 'AGENTS.md': 'APP ROOT', 'web/AGENTS.md': 'WEB' });
+    const lib = repository(base, OTHER, { 'CLAUDE.md': 'LIB ROOT' });
+    const segment = rules([record, lib]);
+    await segment.seed();
+    expect(shown(segment.message(RULES_MESSAGE_CHARS))).toEqual([
+      `${SLUG}/AGENTS.md`,
+      `${OTHER}/CLAUDE.md`,
+    ]);
+    expect(await segment.forClone(record)).not.toContain('Repository rules updated');
   });
 
   it('joins the rules of a file’s directories from the base commit, append-only, per segment', async () => {
@@ -148,6 +172,44 @@ describe('repository rules', () => {
     expect(shown(segment.message(RULES_MESSAGE_CHARS))).toHaveLength(4);
   });
 
+  it('joins shared rules once when reads run concurrently', async () => {
+    const { rules, realpath } = checkout({
+      'AGENTS.md': 'ROOT',
+      'web/AGENTS.md': 'WEB',
+      '.claude/rules/ts.md': 'TS',
+    });
+    const segment = rules();
+    const notes = await Promise.all(
+      ['web/a.ts', 'web/b.ts', 'web/c/d.ts'].map((file) =>
+        segment.forPath(`${SLUG}/${file}`, realpath),
+      ),
+    );
+    expect(notes.filter((note) => note !== '')).toHaveLength(1);
+    const message = segment.message(RULES_MESSAGE_CHARS)!;
+    expect(shown(message)).toEqual([
+      `${SLUG}/AGENTS.md`,
+      `${SLUG}/.claude/rules/ts.md`,
+      `${SLUG}/web/AGENTS.md`,
+    ]);
+    expect(message).not.toContain('same text as');
+  });
+
+  it('refuses the first write a new rule applies to, and lets the repeated write through', async () => {
+    const { record, rules, realpath } = checkout({
+      'AGENTS.md': 'ROOT',
+      'web/AGENTS.md': 'WEB',
+    });
+    const segment = rules();
+    await segment.forClone(record);
+    expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).toBe(
+      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/new.ts; check them and repeat the write.`,
+    );
+    expect(segment.message(RULES_MESSAGE_CHARS)).toContain('WEB');
+    expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).toBeNull();
+    expect(await segment.beforeWrite(`${SLUG}/web/other.ts`, realpath)).toBeNull();
+    expect(await segment.beforeWrite(`${SLUG}/top.ts`, realpath)).toBeNull();
+  });
+
   it('applies a .claude rule below its directory and by its paths globs', async () => {
     const { rules, realpath } = checkout({
       '.claude/rules/always.md': 'ALWAYS',
@@ -170,14 +232,28 @@ describe('repository rules', () => {
     expect(await joined('packages/api/db/q.sql')).toBe(`${SLUG}/packages/api/.claude/rules/sql.md`);
   });
 
-  it('skips linked rule files, shows a repeated text once, and joins a rule file the model reads itself', async () => {
+  it('applies a rule with malformed paths or front matter past its first 8 KiB everywhere', async () => {
+    const { rules, realpath } = checkout({
+      '.claude/rules/broken.md': '---\npaths: [src/**/*.ts\n---\nBROKEN',
+      '.claude/rules/long.md': `---\npaths: never/**\n${'x: y\n'.repeat(2000)}---\nLONG`,
+      '.claude/rules/never.md': '---\npaths: never/**\n---\nNEVER',
+    });
+    const segment = rules();
+    expect(await segment.forPath(`${SLUG}/other/a.ts`, realpath)).toBe(
+      `\n\nRepository rules updated: ${SLUG}/.claude/rules/broken.md, ${SLUG}/.claude/rules/long.md.`,
+    );
+  });
+
+  it('skips linked rule files, shows a repeated text once, and never joins a rule file for reading it', async () => {
     const { rules, realpath } = checkout(
       { 'web/AGENTS.md': 'SHARED', 'web/CLAUDE.md': 'SHARED', 'api/AGENTS.md': 'OWN' },
       { 'api/CLAUDE.md': '../web/AGENTS.md' },
     );
     const segment = rules();
     await segment.forPath(`${SLUG}/web/a.ts`, realpath);
-    expect(await segment.forPath(`${SLUG}/api/AGENTS.md`, realpath)).toBe(
+    expect(await segment.forPath(`${SLUG}/api/AGENTS.md`, realpath)).toBe('');
+    expect(segment.message(RULES_MESSAGE_CHARS)).not.toContain('OWN');
+    expect(await segment.forPath(`${SLUG}/api/x.ts`, realpath)).toBe(
       `\n\nRepository rules updated: ${SLUG}/api/AGENTS.md.`,
     );
     const message = segment.message(RULES_MESSAGE_CHARS)!;
@@ -226,7 +302,7 @@ describe('repository rules', () => {
     for (let i = 0; i < 6; i++)
       files[`d${i}/AGENTS.md`] = `${i}${'x'.repeat(RULE_FILE_CHARS + 50)}`;
     files['AGENTS.md'] = 'ROOT RULES';
-    const { record, rules, realpath } = checkout(files);
+    const { rules, realpath } = checkout(files);
     const segment = rules();
     let previous = '';
     for (let i = 0; i < 6; i++) {
@@ -239,10 +315,25 @@ describe('repository rules', () => {
     expect(previous).toContain('(first ');
     expect(previous).toContain('left out, over the size of the repository rules');
     expect(previous).toContain('ROOT RULES');
-    expect(record.slug).toBe(SLUG);
     const small = segment.message(6000)!;
     expect(small.length).toBeLessThanOrEqual(6000);
     expect(small).toContain('ROOT RULES');
+  });
+
+  it('keeps room for the root files of a checkout cloned after another one filled the rules', async () => {
+    const files: Record<string, string> = { 'AGENTS.md': 'APP ROOT' };
+    for (let i = 0; i < 3; i++) files[`big${i}/AGENTS.md`] = `${i}${'y'.repeat(RULE_FILE_CHARS)}`;
+    for (let i = 0; i < 150; i++) files[`small${i}/AGENTS.md`] = `small ${i}`;
+    const { base, record, rules, realpath } = checkout(files);
+    const lib = repository(base, OTHER, { 'AGENTS.md': 'LIB ROOT' });
+    const segment = rules([record, lib]);
+    for (let i = 0; i < 3; i++) await segment.forPath(`${SLUG}/big${i}/f.ts`, realpath);
+    for (let i = 0; i < 150; i++) await segment.forPath(`${SLUG}/small${i}/f.ts`, realpath);
+    await segment.forClone(lib);
+    const message = segment.message(RULES_MESSAGE_CHARS)!;
+    expect(message.length).toBeLessThanOrEqual(RULES_MESSAGE_CHARS);
+    expect(message).toContain('APP ROOT');
+    expect(message).toContain('LIB ROOT');
   });
 
   it('keeps the root rule files in a repository with more rule files than the index takes', async () => {
@@ -264,12 +355,22 @@ describe('repository rules', () => {
       files[`.claude/rules/r${i}.md`] = `---\npaths: ["never/**"]\n---\n${i}${'y'.repeat(100_000)}`;
     const { dir, rules, realpath } = checkout(files);
     const oid = git(dir, ['rev-parse', 'HEAD:.claude/rules/r0.md']);
-    expect((await readBlobHead(dir, oid, RULE_READ_BYTES)).length).toBe(RULE_READ_BYTES);
+    expect((await readBlobHead(dir, oid, 32_000)).length).toBe(32_000);
     expect((await readBlobHead(dir, oid, 9)).toString()).toBe('---\npaths');
     const segment = rules();
     expect(await segment.forPath(`${SLUG}/src/a.ts`, realpath)).toBe(
       `\n\nRepository rules updated: ${SLUG}/.claude/rules/hit.md.`,
     );
+  });
+
+  it('stops discovery when the run is cancelled', async () => {
+    const { rules, realpath } = checkout({ 'AGENTS.md': 'ROOT' });
+    const controller = new AbortController();
+    controller.abort();
+    const segment = rules(undefined, controller.signal);
+    await expect(segment.forPath(`${SLUG}/a.ts`, realpath)).rejects.toThrow();
+    await segment.seed();
+    expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
   });
 
   it('reads the paths of front matter in its usual forms', () => {
@@ -289,9 +390,28 @@ describe('repository rules', () => {
       '**/*.{ts,tsx}',
     ]);
     expect(frontMatterPaths('---\npaths: [\n  a/**,\n  b/**\n]\n---')).toEqual(['a/**', 'b/**']);
+    expect(frontMatterPaths('---\npaths: [src/[ab]/*.ts, lib/**]\n---')).toEqual([
+      'src/[ab]/*.ts',
+      'lib/**',
+    ]);
+    expect(frontMatterPaths('---\npaths: [\n  src/[ab]/*.ts,\n  lib/**\n]\n---')).toEqual([
+      'src/[ab]/*.ts',
+      'lib/**',
+    ]);
     expect(
-      frontMatterPaths('---\r\npaths:\r\n  - a/** # comment\r\n  - "b/**"\r\nother: 1\r\n---\r\n'),
+      frontMatterPaths(
+        '---\r\npaths:\r\n  # the sources\r\n  - a/** # comment\r\n\r\n  - "b/**"\r\nother: 1\r\n---\r\n',
+      ),
     ).toEqual(['a/**', 'b/**']);
     expect(frontMatterPaths('---\npaths: **/*.sql\n---\n')).toEqual(['**/*.sql']);
+  });
+
+  it('reads malformed or incomplete paths as no paths', () => {
+    expect(frontMatterPaths('---\npaths: [a/**\nother: 1\n---\n')).toBeNull();
+    expect(frontMatterPaths('---\npaths: [a/**] trailing\n---\n')).toBeNull();
+    expect(frontMatterPaths('---\npaths: a/**]\n---\n')).toBeNull();
+    expect(frontMatterPaths('---\npaths: "a/**\n---\n')).toBeNull();
+    expect(frontMatterPaths('---\npaths:\n  - [a/**\n---\n')).toBeNull();
+    expect(frontMatterPaths('---\npaths: a/**\nno end of the front matter')).toBeNull();
   });
 });

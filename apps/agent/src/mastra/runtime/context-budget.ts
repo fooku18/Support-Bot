@@ -158,12 +158,20 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const groups = groupPrompt(prompt);
   const turns = groups.filter((group) => group.role !== 'system');
   if (!turns.length) return prompt;
-  let total = groups.reduce((sum, group) => sum + group.tokens, 0);
   const opening = turns[0]!.role === 'user' ? turns[0] : undefined;
+  let total =
+    groups.reduce((sum, group) => sum + group.tokens, 0) +
+    (opening ? 0 : estimatePromptTokens(note(MISSING_START_NOTE)));
   const current = turns.findLast((group) => group.role === 'user');
   const latest = turns.at(-1)!;
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
+  const drop = (group: Group) => {
+    if (!groups[groups.indexOf(group) - 1]?.dropped)
+      total += estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
+    group.dropped = true;
+    total -= group.tokens;
+  };
 
   for (const group of turns) {
     if (total <= limit) break;
@@ -177,14 +185,10 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   for (const group of turns) {
     if (total <= limit) break;
     if (pinned.has(group)) continue;
-    group.dropped = true;
-    total -= group.tokens;
+    drop(group);
   }
   if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
-  if (total > limit && opening && opening !== current) {
-    opening.dropped = true;
-    total -= opening.tokens;
-  }
+  if (total > limit && opening && opening !== current) drop(opening);
   if (total > limit)
     throw new TripWire(
       'The current request does not fit the context budget',

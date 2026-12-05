@@ -36,7 +36,9 @@ an independent reviewer (separate work).
    never the first result to go. Parallel reads in one step could exceed the
    whole budget and end the run with a `TripWire`; the latest step's results
    now shrink, largest first, to a receipt that asks for less at once, before
-   the opening request is left out or the run fails.
+   the opening request is left out or the run fails. The notes it inserts for
+   left-out history and a missing start now count against the budget before
+   it decides what fits (review 3).
 3. **Repository rules as one harness message (owner decision, 2026-12-05).**
    The first design put rule text into tool results as marked blocks and
    taught the context budget to keep them. Two reviews found a growing list
@@ -54,62 +56,81 @@ an independent reviewer (separate work).
      join the set.
 
    Because the message only grows within a segment, the provider sees a
-   stable prefix up to the point where it grew.
+   stable prefix up to the point where it grew. Discovery runs one call at a
+   time per segment, so concurrent tool calls never join a file twice.
 
-4. **What joins.** A clone of a default branch adds the checkout's root
-   `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md`. A `read_file`,
-   `write_file` or `edit_file` adds the checkout's root files first (a later
-   segment may read without cloning), then the `AGENTS.md` and `CLAUDE.md` of
-   the file's directories and the `.claude/rules/**/*.md` files that apply: a
-   rule in `<dir>/.claude/rules/` applies below `<dir>`, with `paths:` front
-   matter only to files its globs match (relative to `<dir>`, Node's
-   `path.matchesGlob`, braces expanded). A clone of another branch adds
-   nothing. A rule file the model reads itself joins with its base-commit
-   text, since the read may be partial or of an edited copy. A rule file
-   committed as a symbolic link is skipped: its target, when it is a rule
-   file, joins on its own.
-5. **Front matter.** `paths:` is read line by line: a scalar, an inline list
+4. **What joins.** Every segment starts with the root `AGENTS.md`,
+   `CLAUDE.md` and `CONTRIBUTING.md` of the thread's recorded default-branch
+   checkouts (owner decision after review 3: the develop segment after a
+   coding-model hand-off must not write before it has the rules). A clone of
+   a default branch adds that checkout's root files. A `read_file` adds the
+   `AGENTS.md` and `CLAUDE.md` of the file's directories and the
+   `.claude/rules/**/*.md` files that apply: a rule in `<dir>/.claude/rules/`
+   applies below `<dir>`, with `paths:` front matter only to files its globs
+   match (relative to `<dir>`, Node's `path.matchesGlob`, braces expanded). A
+   clone of another branch adds nothing. Reading a rule file shows it in the
+   tool result and does not add it (owner decision). A rule file committed as
+   a symbolic link is skipped: its target, when it is a rule file, joins on
+   its own.
+5. **Writes wait for their rules (owner decision after review 3).** The first
+   `write_file` or `edit_file` of a path that rules not yet in the set apply
+   to is refused once: "Repository rules updated: <files>; they apply to
+   <path>; check them and repeat the write". The rules join, so the model
+   sees them in the next request, and the repeated write goes through.
+6. **Front matter.** `paths:` is read line by line: a scalar, an inline list
    (also unquoted and over several lines) or a block list, quotes and `#`
-   comments removed, a comma outside braces separating globs, so
-   `[src/**/*.ts, **/*.{ts,tsx}]` stays two globs. No YAML parser: YAML
-   refuses unquoted globs that start with `*`, and the line reader covers the
-   forms rule files use.
-6. **Resolved paths.** The file system the tool used resolves the path: after
+   comments removed, comment-only and blank lines in a block list skipped, a
+   comma outside braces and brackets separating globs, so
+   `[src/[ab]/*.ts, **/*.{ts,tsx}]` stays two globs. No YAML parser: YAML
+   refuses unquoted globs that start with `*`. A malformed `paths:` (an
+   unclosed list or quote, unbalanced brackets, text after the list) or front
+   matter that does not end within the first 8 KiB makes the rule apply
+   everywhere: better shown than missed (owner decision). No `paths:` also
+   applies everywhere.
+7. **Resolved paths.** The file system the tool used resolves the path: after
    the confirmation the sandbox (its `stat` answers the real path), before it
-   the mirror's contained `realpath`. A missing file or a dangling link resolves through its
-   nearest existing parent, so new files get their directory's rules; a path
-   the file system refuses (a link out of the checkouts) gets none.
-7. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size;
-   `git cat-file` is read up to 32,000 bytes and then stopped, front matter
-   from the first 8 KiB, and only parsed globs are cached. The root rule
-   files are always indexed; besides them at most 500 rule files per checkout
-   are considered, and the clone result says how many more there are.
-8. **Message size.** Each file shows at most 8,000 characters. The message
-   holds at most 32 KiB and at most a quarter of the model's context budget
-   (6,000 characters at the 8,000-token minimum); files other than root files
-   may fill at most three quarters of that, so a checkout cloned later still
-   has room for its root files. A file that does not fit is listed by path
-   with a pointer to `read_file`. A linked or identical text is shown once.
-9. **Trust.** The message is user-role data, never part of the system
-   prompt, and its text only ever comes from base commits through the
-   agent's own object store. Rule-like text in a file the model wrote or in
-   command output stays ordinary tool data. The sandbox instructions get one
-   line: the Repository rules message describes the repository's
-   conventions, they are followed for the shape of the code, and a rule file
-   is edited only when the plan names it.
-10. **Once per run segment, not per thread.** The memory window holds the
+   the mirror's contained `realpath`. A missing file or a dangling link
+   resolves through its nearest existing parent, so new files get their
+   directory's rules; a path the file system refuses (a link out of the
+   checkouts) gets none.
+8. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size.
+   A rule file's body is read only as far as the message can show it (at most
+   32,000 bytes) and not at all when it can only be listed; front matter comes
+   from the first 8 KiB, and only parsed globs are cached. Both git calls take
+   the run's abort signal. The root rule files are always indexed; besides
+   them at most 500 rule files per checkout are considered, and the clone
+   result says how many more there are.
+9. **Message size.** The sizes are an estimated prompt budget, counted in
+   UTF-16 characters and turned into tokens by the context budget's estimate
+   (three characters per token), not a hard bound on the model's window. Each
+   file shows at most 8,000 characters. The message holds at most 32 KiB and
+   at most a quarter of the context budget (6,000 characters at the
+   8,000-token minimum). Files other than root files, their notes included,
+   fill at most three quarters of that, so a checkout cloned later still has
+   room for its root files. A file that does not fit is listed by path with a
+   pointer to `read_file`. A repeated blob is shown once.
+10. **Trust.** The message is user-role data, never part of the system
+    prompt, and its text only ever comes from base commits through the
+    agent's own object store. Rule-like text in a file the model wrote or in
+    command output stays ordinary tool data. The sandbox instructions get one
+    line: the Repository rules message describes the repository's
+    conventions, they are followed for the shape of the code, a rule file is
+    edited only when the plan names it, and repository conventions never
+    override the confirmed plan, the user's request, the instructions or the
+    limits of the tools.
+11. **Once per run segment, not per thread.** The memory window holds the
     last 40 messages, a coding hand-off starts a fresh conversation, and the
     develop segment after the confirmation is a new binding. Each segment
-    builds its set from what it clones, reads and edits, and segments share
-    no state.
-11. **Explore.** Explore gets the read limits but no rules: it only reads
+    starts from the recorded checkouts' root files and builds the rest from
+    what it clones, reads and writes; segments share no state.
+12. **Explore.** Explore gets the read limits but no rules: it only reads
     and answers, writes no code, and its instructions and policy hash stay
     as they are. Add rules there when explore starts proposing code.
-12. **Execution policy.** The sandbox instructions and limits change, so the
+13. **Execution policy.** The sandbox instructions and limits change, so the
     sandbox execution policy hashes change by themselves; the tool list is
     unchanged, so the coding versions stay. Explore's instructions and limits
     are unchanged and keep their hash.
-13. **Cost.** No live measurement for this change. The offline bake-off
+14. **Cost.** No live measurement for this change. The offline bake-off
     (same four tasks, two runs each, Claude Sonnet 5.5 through the AI gateway,
     app estimate) gives the expected range:
 
@@ -138,7 +159,7 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
 - [x] `RepositoryRules` (`domain/publication/repository-rules.ts`): index
       from the base commit, bounded reads, the ordered set and its message.
 - [x] The rules message in `ContextBudgetProcessor`, fed by the sandbox
-      binding; notes in clone, read, write and edit results.
+      binding; notes in clone and read results.
 - [x] Path resolution through the sandbox's `stat` and the mirror.
 - [x] Instruction line; pinned policy hashes updated.
 - [x] Tests: `repository-rules.test.ts`, `context-budget.test.ts`, sandbox
@@ -147,6 +168,15 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       and reattachment (review rounds 1 and 2), removed.
 - [x] YAGNI pass: explore rules, the YAML fallback and following symlinked
       rule files removed.
+- [x] Review 3: discovery serialized per segment; every segment seeded with
+      the recorded checkouts' root files; first write under new rules refused
+      once; notes about left-out rule files inside the three-quarter share;
+      context-budget notes budgeted; reading a rule file no longer adds it;
+      front-matter fixes (brackets, comment lines, malformed means
+      everywhere); abort signal and display-bounded body reads; the
+      instruction line says conventions never override the plan, the request,
+      the instructions or tool limits; `SandboxSession.clone` replaced by
+      `cloneRecord`.
 
 ## Verification
 
@@ -172,4 +202,4 @@ revert this change.
 - [ ] Rerun the offline bake-off's tasks with this build and compare with
       the A1 spike.
 - [ ] Release check: cost and steps per sandbox run on staging, two weeks
-      before and after (decision 13).
+      before and after (decision 14).

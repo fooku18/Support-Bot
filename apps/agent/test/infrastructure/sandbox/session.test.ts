@@ -54,14 +54,14 @@ describe('the sandbox session', () => {
   it('clones into the mirror, uploads it and mirrors the sandbox changes', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    const cloned = await session.clone(PROJECT);
-    expect(cloned.output).toContain(`cloned ${PROJECT} (project 4242) into ${SLUG}/`);
+    const cloned = await session.cloneRecord(PROJECT);
+    expect(cloned.outcome.output).toContain(`cloned ${PROJECT} (project 4242) into ${SLUG}/`);
     expect(f.uploads()).toBe(1);
     expect(files(f.sandboxDir())).toEqual(FILES);
     // The mirror is the clone, with its .git; the sandbox has its own.
     expect(fs.existsSync(path.join(f.mirrorDir, '.git'))).toBe(true);
     // A clone of the same project again uploads nothing.
-    expect((await session.clone(PROJECT)).output).toMatch(/^already cloned/);
+    expect((await session.cloneRecord(PROJECT)).outcome.output).toMatch(/^already cloned/);
     expect(f.uploads()).toBe(1);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'edited in the sandbox\n');
     writeTree(f.sandboxDir(), { '.env': 'TOKEN=local\n', 'src/new.js': 'new\n' });
@@ -79,7 +79,7 @@ describe('the sandbox session', () => {
   it('refuses a sync it cannot apply with what to do next, keeping the last mirror', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'synced\n');
     await session.syncMirror();
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'not synced\n');
@@ -97,7 +97,7 @@ describe('the sandbox session', () => {
   it('uses a resumed sandbox whose digests equal the mirror as is', async () => {
     const f = await sessionFixture();
     const first = f.session();
-    await first.clone(PROJECT);
+    await first.cloneRecord(PROJECT);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'synced\n');
     writeTree(f.sandboxDir(), { '.env': 'SETUP=1\n' });
     await first.syncMirror();
@@ -116,7 +116,7 @@ describe('the sandbox session', () => {
   it('restores an interrupted edit with an unchanged index and an extra file to the mirror, keeping the ignored .env', async () => {
     const f = await sessionFixture();
     const first = f.session();
-    await first.clone(PROJECT);
+    await first.cloneRecord(PROJECT);
     const sandbox = f.sandboxDir();
     // The run edits a file and dies before the sync; a command left an extra file.
     fs.writeFileSync(path.join(sandbox, 'src/index.js'), 'console.log("half done");\n');
@@ -148,7 +148,7 @@ describe('the sandbox session', () => {
 
   it('re-uploads a checkout the resumed sandbox no longer has', async () => {
     const f = await sessionFixture();
-    await f.session().clone(PROJECT);
+    await f.session().cloneRecord(PROJECT);
     await f.suspend(() => fs.rmSync(f.sandboxDir(), { recursive: true }));
     const next = f.session();
     await next.ensure();
@@ -160,7 +160,7 @@ describe('the sandbox session', () => {
   it('runs the same compare when it re-adopts a hot pod', async () => {
     const f = await sessionFixture();
     const first = f.session();
-    await first.clone(PROJECT);
+    await first.cloneRecord(PROJECT);
     // An agent restart: the pod is still hot. Equal digests: used as is.
     const adopted = f.session();
     await adopted.ensure();
@@ -181,7 +181,7 @@ describe('the sandbox session', () => {
   it('recreates a lost sandbox from the mirror and says what was lost', async () => {
     const f = await sessionFixture();
     const first = f.session();
-    await first.clone(PROJECT);
+    await first.cloneRecord(PROJECT);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'accepted\n');
     await first.syncMirror();
     // A run provided a git dependency to the lost sandbox.
@@ -214,7 +214,7 @@ describe('the sandbox session', () => {
 
   it('treats a fresh claim where the mirror had one as lost, and a never-mounted one as nothing lost', async () => {
     const f = await sessionFixture();
-    await f.session().clone(PROJECT);
+    await f.session().cloneRecord(PROJECT);
     await f.provider.close(WORKSPACE_ID);
     await f.replaceClaim();
     const next = f.session();
@@ -233,7 +233,7 @@ describe('the sandbox session', () => {
   it('runs file calls, syncs and uploads of a workspace one at a time', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const order: string[] = [];
     const slow = session.files(async (client) => {
       order.push('file call starts');
@@ -263,7 +263,7 @@ describe('the sandbox session', () => {
 
   it('reports a Docker state reset and a failed delete of the old root', async () => {
     const f = await sessionFixture();
-    await f.session().clone(PROJECT);
+    await f.session().cloneRecord(PROJECT);
     const digest = (await f.client().workspace()).checkouts[SLUG]?.digest ?? null;
     f.provider.daemon = {
       ...f.provider.daemon,
@@ -288,7 +288,7 @@ describe('the sandbox session', () => {
 
   it('reports a Docker reset or a lost claim to the run that adopts the pod until a tool result carried it, also after an agent restart', async () => {
     const f = await sessionFixture();
-    await f.session().clone(PROJECT);
+    await f.session().cloneRecord(PROJECT);
     const digest = (await f.client().workspace()).checkouts[SLUG]?.digest ?? null;
     f.provider.daemon = {
       ...f.provider.daemon,
@@ -350,7 +350,7 @@ describe('the sandbox session', () => {
 
   it('refuses a dedicated sandbox holding a checkout without a record; the static sandbox, shared by every thread, is not checked', async () => {
     const f = await sessionFixture();
-    await f.session().clone(PROJECT);
+    await f.session().cloneRecord(PROJECT);
     // Rolled back to before the clone (a deleted file is refused before the acquire).
     fs.writeFileSync(path.join(f.paths.root, 'checkouts.json'), '{"version":1,"checkouts":[]}');
     const next = f.session();
@@ -380,7 +380,7 @@ describe('the sandbox session', () => {
       expect(stored('git-deps.json')).toEqual({ version: 1, dependencies: [] });
       expect(stored('checkouts.json')).toEqual({ version: 1, checkouts: [] });
       expect(stored('sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
-      await first.clone(PROJECT);
+      await first.cloneRecord(PROJECT);
       fs.rmSync(path.join(f.paths.root, name));
       const acquires = f.provider.calls.filter((call) => call.startsWith('acquire')).length;
       const refused = await f
@@ -404,7 +404,7 @@ describe('the sandbox session', () => {
   it('acquires again after the daemon stopped answering', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     await f.kill();
     const refused = await session.syncMirror().catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(SandboxSessionError);
