@@ -335,6 +335,25 @@ describe('Markdown tables', () => {
     ]);
   });
 
+  it.each([
+    ['`ps aux | grep node`', 'ps aux | grep node'],
+    ['``echo `cmd` | cat``', 'echo `cmd` | cat'],
+  ])('keeps %s in the first column', (span, code) => {
+    const [part] = replyParts(table + '\n| ' + span + ' | Lists node processes |');
+    expect(part?.kind === 'table' && part.block.rows.at(-1)).toEqual([
+      {
+        type: 'rich_text',
+        elements: [
+          {
+            type: 'rich_text_section',
+            elements: [{ type: 'text', text: code, style: { code: true } }],
+          },
+        ],
+      },
+      { type: 'raw_text', text: 'Lists node processes' },
+    ]);
+  });
+
   it.each(['a || b', '^(foo|bar)$'])('preserves the original pipes in code: %s', (code) => {
     const text = table + '\n| Example | `' + code + '` |';
     const [part] = replyParts(text);

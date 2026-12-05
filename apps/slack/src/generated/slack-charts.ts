@@ -147,8 +147,17 @@ function cellElements(source: string, bold: boolean): Json[] {
 
 function tableCells(line: string): string[] | null {
   if (!line.includes('|') || /^(?: {4}|\t)/.test(line)) return null;
-  const cells = line.trim().split(/(?<!\\)\|/);
-  if (cells.length < 2) return null;
+  const source = line.trim();
+  const cells: string[] = [];
+  let start = 0;
+  const codeSpanOrSeparator = /(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)|(?<!\\)\|/g;
+  for (const match of source.matchAll(codeSpanOrSeparator)) {
+    if (match[0] !== '|') continue;
+    cells.push(source.slice(start, match.index));
+    start = match.index + 1;
+  }
+  if (!cells.length) return null;
+  cells.push(source.slice(start));
   if (cells[0] === '') cells.shift();
   if (cells.at(-1) === '') cells.pop();
   return cells.length ? cells : null;
