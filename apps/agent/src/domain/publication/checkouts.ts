@@ -635,7 +635,7 @@ export class CheckoutManager {
     timeoutMs: number;
     participants: CheckoutRecord[];
   }): Promise<
-    | { mirrorRefusal: string }
+    | { mirrorRefusal: string; failedOutput?: string }
     | {
         outcome: CommandOutcome;
         status: 'passed' | 'failed' | 'timed_out';
@@ -659,6 +659,7 @@ export class CheckoutManager {
     for (const participant of args.participants) {
       if (!synced.digests[participant.slug])
         return {
+          ...failedOutput(result),
           mirrorRefusal:
             synced.refused[participant.slug] ??
             `no synchronized revision for ${participant.project}`,

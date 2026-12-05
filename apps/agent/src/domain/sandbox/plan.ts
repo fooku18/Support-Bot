@@ -14,6 +14,7 @@ export interface PlanConfirmation {
   /** The Slack user the resume authorization admitted for the run. */
   confirmedBy: string;
   confirmedAtMs: number;
+  requiresAcceptance?: true;
   /** The run whose question was answered. */
   runId: string;
   /** SHA-256 of the confirmed plan's text. */

@@ -28,6 +28,7 @@
  * missing or unexpected baseline is surfaced in the merge request.
  */
 import fs from 'node:fs';
+import { readPlanConfirmation } from './plan.js';
 import { findCheckout, type CheckoutRecord } from '../publication/checkouts.js';
 import path from 'node:path';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
@@ -178,6 +179,14 @@ export function readAcceptance(paths: WorkspacePaths): AcceptanceState | null {
   )
     throw new Error('the acceptance record is damaged');
   return value as unknown as AcceptanceState;
+}
+
+export function readConfirmedAcceptance(paths: WorkspacePaths): AcceptanceState | null {
+  const state = readAcceptance(paths);
+  const plan = readPlanConfirmation(paths);
+  if (plan?.requiresAcceptance && state?.planSha256 !== plan.planSha256)
+    throw new Error('the acceptance case of the confirmed plan is missing; confirm the plan again');
+  return state;
 }
 
 function write(paths: WorkspacePaths, state: AcceptanceState): void {

@@ -275,3 +275,23 @@ drain first.
   records, `artifacts/native/tools/522189f4`), application (92 records,
   `artifacts/native/application/a12a37b8`) and sandbox (37 records,
   `artifacts/native/sandbox/50f79fd4`). Live acceptance remains BLOCKED.
+
+## CodeRabbit review of 710fa56
+
+- A new confirmation requires an acceptance record for its plan hash. An
+  interrupted write blocks publication until a matching case is confirmed.
+  Legacy confirmations still allow a missing case.
+- Acceptance compares each participant's synchronized tree before and after
+  the command. A changed source tree blocks publication until the case runs
+  again. A mirror refusal preserves failed-command diagnostics for the next
+  Docker store check.
+- The import pixel limit covers the full supported 4096 × 4096 viewport.
+  A synthetic square WebM converted to an MP4 of the same dimensions.
+- The zero-repair watch guard is intentional. A pending receipt needs
+  recovery and a saved CI outcome needs delivery. Allowing a later publication
+  to replace either would lose the earlier publication's result.
+- T0, T1 (2,796 passed, two skipped in admin) and T2 (237 root tests)
+  passed. The three T3 suites passed tools (21
+  records, `artifacts/native/tools/35bd71c8`), application (92 records,
+  `artifacts/native/application/7bbbbb2f`) and sandbox (37 records,
+  `artifacts/native/sandbox/a2094cb5`).

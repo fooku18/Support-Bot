@@ -13,12 +13,14 @@ import {
   acceptanceVerdict as verdict,
   describeAcceptanceCase,
   readAcceptance,
+  readConfirmedAcceptance,
   recordAcceptanceBlocked,
   recordAcceptanceCase,
   recordAcceptanceRun,
   type AcceptanceCase,
   type AcceptanceRun,
 } from '../../../src/domain/sandbox/acceptance.js';
+import { recordPlanConfirmation } from '../../../src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
 
 const dirs: string[] = [];
@@ -78,6 +80,25 @@ function acceptanceVerdict(
 }
 
 describe('the acceptance record', () => {
+  it('requires evidence of this plan after a new confirmation, including after an interrupted write', () => {
+    const p = paths();
+    const confirmation = {
+      confirmedBy: 'U1',
+      confirmedAtMs: 1,
+      runId: 'run',
+      via: 'button' as const,
+      planSha256: 'new',
+    };
+    recordPlanConfirmation(p, confirmation);
+    expect(readConfirmedAcceptance(p)).toBeNull();
+    recordPlanConfirmation(p, { ...confirmation, requiresAcceptance: true });
+    expect(() => readConfirmedAcceptance(p)).toThrow(/confirmed plan is missing/);
+    recordAcceptanceCase(p, UI, 'old');
+    expect(() => readConfirmedAcceptance(p)).toThrow(/confirmed plan is missing/);
+    recordAcceptanceCase(p, UI, 'new');
+    expect(readConfirmedAcceptance(p)?.case).toEqual(UI);
+  });
+
   it('is kept with its runs while a revised plan keeps the case, and starts over for another case', () => {
     const p = paths();
     expect(readAcceptance(p)).toBeNull();

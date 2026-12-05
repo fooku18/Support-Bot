@@ -186,7 +186,7 @@ export class Media {
       // An imported recording keeps its start (the interaction from its first step).
       ...(cut === 'end' ? ['-sseof', `-${seconds}`] : []),
       ...(cut === 'start'
-        ? ['-threads', '1', '-filter_threads', '1', '-max_pixels', String(4096 * 2160)]
+        ? ['-threads', '1', '-filter_threads', '1', '-max_pixels', String(4096 * 4096)]
         : []),
       '-i',
       webm,

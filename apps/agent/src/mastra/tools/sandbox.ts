@@ -106,7 +106,7 @@ import {
   acceptanceVerdict,
   type AcceptanceVerdict,
   describeAcceptanceCase,
-  readAcceptance,
+  readConfirmedAcceptance,
   recordAcceptanceBlocked,
   recordAcceptanceCase,
   recordAcceptanceRun,
@@ -1025,7 +1025,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 acceptance: async (current, digest) => {
                   let state;
                   try {
-                    state = readAcceptance(paths);
+                    state = readConfirmedAcceptance(paths);
                   } catch (error) {
                     return {
                       refusal: `the acceptance evidence can't be read (${(error as Error).message})`,
@@ -1166,6 +1166,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           (resume.via === 'button' ? answer === CONFIRM_PLAN : isPlanConfirmation(answer));
         if (confirmation) {
           recordPlanConfirmation(paths, {
+            requiresAcceptance: true,
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
             runId: context.runId,
@@ -1294,7 +1295,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
         let state;
         try {
-          state = readAcceptance(paths);
+          state = readConfirmedAcceptance(paths);
         } catch (error) {
           throw new SandboxRefusal(
             `Refused: ${(error as Error).message}; tell the user that this thread's acceptance evidence can't be read.`,
@@ -1362,8 +1363,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           // The baseline belongs on the base revisions: what the mirrors changed is shown.
           const changed: string[] = [];
+          const before = await s.syncMirror(participants.map((record) => record.slug));
           if (phase === 'baseline') {
-            await s.syncMirror(participants.map((record) => record.slug));
             for (const record of participants)
               for (const file of await mirrorChanges(path.join(paths.checkouts, record.slug), 5))
                 changed.push(`${record.slug}/${file}`);
@@ -1376,6 +1377,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             participants,
           });
           if ('mirrorRefusal' in run) {
+            if (run.failedOutput !== undefined) s.reportFailedCommand(run.failedOutput);
             recordAcceptanceBlocked(paths, run.mirrorRefusal, context.runSeq);
             throw new SandboxRefusal(
               `Refused: the acceptance checkouts could not be mirrored: ${run.mirrorRefusal}`,
@@ -1383,6 +1385,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           }
           if (run.outcome.failedOutput !== undefined)
             s.reportFailedCommand(run.outcome.failedOutput);
+          const modified = run.revisions.filter(
+            (revision) => before[revision.slug] !== revision.treeDigest,
+          );
+          if (modified.length) {
+            const reason = `the acceptance command changed the source tree of ${modified.map((revision) => revision.project).join(', ')}; rerun the case against the final source and write test output under .acceptance/`;
+            recordAcceptanceBlocked(paths, reason, context.runSeq);
+            throw new SandboxRefusal(`Refused: ${reason}`);
+          }
           let video: string | null = null;
           let videoNote = '';
           if (relative !== undefined) {

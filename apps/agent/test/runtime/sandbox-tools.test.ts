@@ -512,6 +512,7 @@ describe('propose_plan', () => {
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/confirmed the plan/);
     expect(readPlanConfirmation(t.paths)).toEqual({
+      requiresAcceptance: true,
       confirmedBy: 'U1',
       confirmedAtMs: expect.any(Number),
       runId: 'run-2',
@@ -1765,10 +1766,25 @@ describe('the acceptance case', () => {
       t.call('acceptance', {
         phase: 'candidate',
         project: PROJECT,
-        command: 'head -c 17825792 /dev/zero > ../group__second/big.bin',
+        command:
+          "head -c 17825792 /dev/zero > ../group__second/big.bin; echo 'failed to get reader from content store: content digest sha256:ab not found'; exit 1",
       }),
     ).rejects.toThrow(/could not be mirrored/);
     expect(readAcceptance(t.paths)!.blocked).not.toBeNull();
+    await t.text('exec', { project: PROJECT, command: 'rm -f ../group__second/big.bin' });
+    expect(
+      t.harness().lines.some((line) => line.event === 'docker-check' && line.at === 'request'),
+    ).toBe(true);
+  });
+
+  it('blocks a passing command that changes the tested source before exiting', async () => {
+    const t = await ready();
+    await expect(
+      t.call('acceptance', { phase: 'candidate', command: 'true && touch changed.txt' }),
+    ).rejects.toThrow(/changed the source tree/);
+    expect(readAcceptance(t.paths)!.blocked).not.toBeNull();
+    await t.call('acceptance', { phase: 'candidate', command: 'test -f changed.txt' });
+    expect(readAcceptance(t.paths)!.candidate?.status).toBe('passed');
   });
 
   it('requires the current case command to produce its recording', async () => {
