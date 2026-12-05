@@ -55,7 +55,7 @@ export function createAdminConfigSync(options: {
     try {
       signal.throwIfAborted();
       response = await request(endpoint, {
-        redirect: 'error',
+        redirect: 'manual',
         headers: {
           authorization: `Bearer ${options.adminToken}`,
           ...(accepted ? { 'if-none-match': `"${accepted.adminHash}"` } : {}),

@@ -50,7 +50,7 @@ import {
   noticeOperationId,
   withdrawQuestion,
 } from './agent-delivery.js';
-import { fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
+import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
 import { handoffEventId, isHandoffEvent } from '../domain/sandbox/plan.js';
 import { modelConversationIdentity } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
@@ -216,7 +216,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
     };
   }
-  async function execute(r: IdentityRow, input: RunInput, handle: ActiveRun, started: () => void) {
+  async function execute(
+    r: IdentityRow,
+    input: RunInput,
+    handle: ActiveRun,
+    started: () => void,
+    lock: PoolClient,
+  ) {
     // Runs before the first await, so a cancellation during preparation aborts it.
     const signal = new AbortController();
     handle.abort = async () => {
@@ -238,11 +244,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       closeCoding?.();
       if (configRefused) {
         try {
-          await options.pool.query(
+          await lock.query('BEGIN');
+          await lock.query("SET LOCAL statement_timeout = '2s'");
+          await lock.query(
             "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
             [r.run_id, r.accepted.userId],
           );
+          await lock.query('COMMIT');
         } catch (error) {
+          await lock.query('ROLLBACK').catch(() => {});
           options.log.warn(
             `could not save config refusal marker run_id=${r.run_id} reason=${reason(error)}`,
           );
@@ -771,7 +781,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
-        execute(r, input, handle, done).finally(async () => {
+        execute(r, input, handle, done, lock).finally(async () => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
           const left = (running.get(workspaceId) ?? 1) - 1;
           if (left > 0) running.set(workspaceId, left);
@@ -936,7 +946,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * the task lock).
      */
     fix:
-      false | { current: () => boolean; assigned: () => Promise<boolean>; owner?: string } = false,
+      | false
+      | {
+          current: () => boolean;
+          assigned: () => Promise<boolean>;
+          owner?: string;
+          predecessorEvent?: string;
+        } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -1031,12 +1047,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A fix run continues an existing thread and never abandons a posted question.
         const current = (
           await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1' +
+              (fix.predecessorEvent ? ' FOR UPDATE OF t' : ''),
             [r.task_key],
           )
         ).rows[0];
         if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
           fail('thread_owner_required');
+        if (fix.predecessorEvent) {
+          const prior = await tx.query<{ run_id: string }>(
+            'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+            [r.task_key, fix.predecessorEvent],
+          );
+          if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id)))
+            fail('ci_fix_unpublished');
+        }
         // Also a question whose notice awaits presentation: its run left the
         // task lock before the notice was recorded (C-R9-03).
         if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
@@ -1201,9 +1226,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let started: { runId: string; owner: string };
     try {
       const slug = watch.slug;
+      const { retry, pipelineId } = watch.fix;
       started = await accept(() =>
         start(accepted, undefined, false, false, {
           current,
+          ...(retry ? { predecessorEvent: fixEventId(slug, pipelineId, retry === 2 ? 1 : 0) } : {}),
           assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
         }),
       );
@@ -1297,6 +1324,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     }
   }
+  async function retryableFix(client: Pick<PoolClient, 'query'>, runId: string) {
+    const refusal = await client.query(
+      `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
+             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome IN ('confirmed','uncertain'))
+             AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
+      [runId, 'fix-config-refusal'],
+    );
+    return Boolean(refusal.rowCount);
+  }
+
   /** The pipeline watch's view of this service (phase C). */
   function watchHooks(): CiWatchHooks {
     return {
@@ -1315,16 +1352,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const waiting =
           active.has(found.run_id) || (await openQuestion(found.run_id)) !== undefined;
         if (waiting) return { state: 'waiting', runId: found.run_id };
-        const refusal = await options.pool.query(
-          `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
-             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome='confirmed')
-             AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
-          [found.run_id, 'fix-config-refusal'],
-        );
         return {
           state: 'ended',
           runId: found.run_id,
-          ...(refusal.rowCount ? { transientConfigRefusal: true } : {}),
+          ...((await retryableFix(options.pool, found.run_id))
+            ? { transientConfigRefusal: true }
+            : {}),
         };
       },
       admitFix: startFix,
@@ -1557,10 +1590,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     async cancel(runId: string, actor: string, owner: string) {
       const r = await row(runId, actor, owner);
       await authorize(r, 'task.cancel');
-      await options.pool.query(
-        `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
-        [runId, actor],
-      );
+      if (fixRunSlug(r.accepted.eventId)) {
+        // Serialize a fix cancellation with retry admission's ownership transfer.
+        const current = await options.pool.query(
+          `WITH current_owner AS (
+             SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4 FOR SHARE
+           ), recorded AS (
+             INSERT INTO native_agents.actions(run_id,action,actor)
+             SELECT $1,'cancel',$2 FROM current_owner ON CONFLICT DO NOTHING
+           ) SELECT 1 FROM current_owner`,
+          [runId, actor, r.task_key, owner],
+        );
+        if (!current.rowCount) fail('stale_owner');
+      } else {
+        await options.pool.query(
+          `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
+          [runId, actor],
+        );
+      }
       const stopping = active.get(runId)?.completion;
       await active.get(runId)?.abort();
       const sandbox = options.coding?.sandbox;

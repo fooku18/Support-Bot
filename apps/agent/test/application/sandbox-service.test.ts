@@ -677,6 +677,47 @@ it("no fix run takes the thread from an owner's question whose notice awaits pre
   await s.service.close();
 });
 
+it.each([1, 2] as const)(
+  'checks the predecessor of retry %i under the ownership lock',
+  async (retry) => {
+    vi.useFakeTimers();
+    const watch = withWatch();
+    const saved = watchOf();
+    const base = saved.fix!.eventId;
+    saved.fix = { ...saved.fix!, retry, eventId: `${base}:r${retry}` };
+    const s = setup(watch.binding, {
+      send: async () => ({ ts: '1794740099.000001' }),
+      query: (sql) =>
+        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key')
+          ? { rows: [], rowCount: 0 }
+          : null,
+      clientQuery: (sql, values) => {
+        if (sql.includes('FOR UPDATE OF t')) return { rows: [s.row], rowCount: 1 };
+        if (
+          sql.startsWith('SELECT run_id FROM native_agents.requests') &&
+          values[1] === (retry === 1 ? base : base + ':r1')
+        )
+          return { rows: [{ run_id: 'previous' }], rowCount: 1 };
+        return null;
+      },
+    });
+    await passOnce(s);
+    expect(await watch.hooks().admitFix(s.workspaceId, saved, 'fix', () => true)).toEqual({
+      outcome: 'refused',
+      reason: 'ci_fix_unpublished',
+    });
+    expect(
+      s.client.query.mock.calls.some(
+        ([sql, args]) => sql.includes("action='cancel'") && args?.[0] === 'previous',
+      ),
+    ).toBe(true);
+    expect(
+      s.client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO native_agents.requests')),
+    ).toBe(false);
+    await s.service.close();
+  },
+);
+
 it("a fix run needs the watch's GitLab assignment in the channel, at admission and before it runs (C-R9-01)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
@@ -1401,6 +1442,7 @@ it.each([true, false])(
     });
     let marker: unknown;
     let cancelled = false;
+    let uncertain = false;
     let checkingTool = false;
     const eventId = 'ci-fix:group__app:100';
     const s = setup(
@@ -1421,6 +1463,14 @@ it.each([true, false])(
           if (checkingTool) await read();
         },
         storage: { getStore: async () => undefined },
+        clientQuery: (sql, values) => {
+          if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
+            if (!persisted) throw new Error('marker write failed');
+            marker = values[0];
+            return { rows: [], rowCount: 1 };
+          }
+          return null;
+        },
         query: (sql, values) => {
           if (sql.startsWith('SELECT owner FROM native_agents.tasks')) {
             const insert = s.client.query.mock.calls.find(([q]) =>
@@ -1433,18 +1483,16 @@ it.each([true, false])(
             sql.endsWith("action='cancel'")
           )
             return { rows: [], rowCount: 0 };
-          if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
-            if (!persisted) throw new Error('marker write failed');
-            marker = values[0];
-            return { rows: [], rowCount: 1 };
-          }
           if (sql.startsWith('SELECT run_id FROM native_agents.requests'))
             return { rows: [{ run_id: marker }], rowCount: 1 };
           if (values[1] === 'fix-config-refusal')
             return {
               rows: [{}],
               rowCount:
-                marker && values[0] === marker && !(cancelled && sql.includes("action='cancel'"))
+                marker &&
+                values[0] === marker &&
+                !(uncertain && sql.includes("'uncertain'")) &&
+                !(cancelled && sql.includes("action='cancel'"))
                   ? 1
                   : 0,
             };
@@ -1467,12 +1515,16 @@ it.each([true, false])(
         expect(s.warn).toHaveBeenCalledWith(expect.stringContaining('config refusal marker'));
         return;
       }
+      expect(s.client.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '2s'");
       expect(marker).toBe(runId);
       expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({
         state: 'ended',
         runId,
         transientConfigRefusal: true,
       });
+      uncertain = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+      uncertain = false;
       cancelled = true;
       expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
     } finally {

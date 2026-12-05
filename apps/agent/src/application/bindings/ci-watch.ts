@@ -519,6 +519,7 @@ export class CiWatchPoller {
   private async step(workspaceId: string, stored: CiWatch, hooks: CiWatchHooks): Promise<void> {
     let watch = stored;
     let retry: 0 | 1 | 2 = 0;
+    let exhausted = false;
     const mr = `!${watch.mrIid}`;
     if (this.now() - watch.publishedAtMs >= WATCH_MAX_AGE_MS)
       throw new WatchEnd(
@@ -559,11 +560,7 @@ export class CiWatchPoller {
       retry = watch.fix.retry;
       const spent = run.state === 'ended' || retry > 0;
       if (run.state === 'ended') {
-        if (retry === 2)
-          throw new WatchEnd(
-            'config-unavailable',
-            `For ${mr}, the settings service was unavailable for the fix run twice; a person must act. ${WATCH_ENDS}.`,
-          );
+        exhausted = retry === 2;
         retry = retry === 0 ? 1 : 2;
       }
       watch = { ...watch, attempts: watch.attempts - (spent ? 0 : 1), fix: null };
@@ -610,6 +607,11 @@ export class CiWatchPoller {
       return;
     }
     if (stored.fix?.pipelineId !== pipeline.id) retry = 0;
+    if (retry && exhausted)
+      throw new WatchEnd(
+        'config-unavailable',
+        `For ${mr}, the settings service was unavailable for the fix run twice; a person must act. ${WATCH_ENDS}.`,
+      );
     if (!retry && watch.attempts >= this.options.maxAttempts)
       throw new WatchEnd(
         'max-attempts',
@@ -746,6 +748,12 @@ export class CiWatchPoller {
         (!watch.fix?.retry ||
           readPending(this.options.storageDir, workspaceId, watch.slug) === undefined),
     );
+    if (admission.outcome === 'refused' && admission.reason === 'ci_fix_unpublished')
+      throw new WatchEnd(
+        'unpublished',
+        `The CI fix run for !${watch.mrIid} published no confirmed change. ${WATCH_ENDS}; a person must check the pipeline.`,
+        watch,
+      );
     if (admission.outcome === 'refused')
       throw new WatchEnd(
         'refused',

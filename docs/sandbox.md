@@ -767,8 +767,9 @@ can't be resolved isn't judged. In order:
    watch. A running or pending pipeline waits, and the sandbox is suspended
    meanwhile.
 4. `success` ends the watch. `canceled`, `skipped` and `manual` end it.
-5. `failed`: once the watch's fix runs reach `CI_FIX_MAX_ATTEMPTS`, it
-   ends. A failure outside jobs (a downstream pipeline or a configuration
+5. `failed`: once the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
+   it ends unless the same pipeline qualifies for a settings retry on its
+   existing attempt. A failure outside jobs (a downstream pipeline or a configuration
    error), more than 10 failed jobs, or a failed job whose reason is not
    `script_failure` or that deploys or releases (by name or stage) ends it:
    a code change in the sandbox can't fix them. Jobs allowed to fail don't
@@ -781,11 +782,11 @@ can't be resolved isn't judged. In order:
 
 **The fix run.** An agent-started run in the thread, admitted like a
 follow-up of the requester of the publishing run and checked against their
-current authority. The first run uses event ID `ci-fix:<slug>:<pipeline>`. An unpublished,
-uncancelled run that recorded a transient settings refusal can retry twice
-with suffixes `:r1` and `:r2`. A single repair attempt can therefore span
-up to three runs, even across restarts. The watch reconciles pending publication before
-admitting a retry. Its prompt names the
+current authority. The first run uses event ID `ci-fix:<slug>:<pipeline>`.
+A run that records a transient settings refusal can retry twice, with suffixes
+`:r1` and `:r2`. A cancellation or a confirmed or uncertain publication blocks
+retry. One repair attempt can therefore span up to three runs across restarts.
+The watch reconciles pending publication before admitting a retry. Its prompt names the
 merge request, the pipeline and the jobs, and gives the logs fenced as
 untrusted data. The run fixes the cause, verifies again (every check of the
 checkout, at the new tree) and publishes to the same merge request, which

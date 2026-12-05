@@ -118,7 +118,11 @@ it('does not follow redirects or forward the admin credential to a second servic
     foreignCalls++;
     res.end('{}');
   });
-  const adminUrl = await peer((_req, res) => res.writeHead(302, { location: foreign }).end());
+  let calls = 0;
+  const adminUrl = await peer((_req, res) => {
+    calls++;
+    res.writeHead(302, { location: foreign }).end();
+  });
   let applied = false;
   const sync = createAdminConfigSync({
     adminUrl,
@@ -127,7 +131,12 @@ it('does not follow redirects or forward the admin credential to a second servic
       applied = true;
     },
   });
-  expect(await sync.refresh()).toMatchObject({ status: 'unavailable', reason: 'fetch' });
+  expect(await sync.refresh()).toMatchObject({
+    status: 'unavailable',
+    reason: 'response',
+    code: 'HTTP_302',
+  });
+  expect(calls).toBe(1);
   expect(foreignCalls).toBe(0);
   expect(applied).toBe(false);
 });

@@ -45,6 +45,16 @@ application before PostgreSQL. Stop/recreate is not volume removal. Do not use
 `down -v`, automatic purge, or old recovery scripts. A failed drain leaves
 intake stopped and requires inspection; uncertainty is not permission to replay.
 
+### Rolling back CI fix retries
+
+Before reverting to an agent that only recognizes unsuffixed CI fix IDs,
+check for resumable retry runs. In the native store, identify retry requests
+with `SELECT run_id, event_id FROM native_agents.requests WHERE event_id ~ '^ci-fix:.*:r[12]$'`.
+Use their run IDs to check for open questions on the current agent. Have the
+requester answer or cancel any such question on that version. Repeat the
+drain and verify that no retry question can still resume before starting
+the older agent. If this cannot be verified, keep the current version.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).
