@@ -191,11 +191,10 @@ and the rebase onto #151–#153. The hand-off case (decision 7) is covered by
       had `finishReason: stop` and 1 to 14 steps. `maxSteps` is 80 for every
       run because the limits follow the process's coding mode (staging runs
       `sandbox`), as `docs/kubernetes-runtime.md` describes.
-- [ ] A segment that suspends on a question logs `noAnswer: true` with
-      `finishReason: suspended`, for example run `e508d7c4` at step 5. Any
-      dashboard or alert must count `noAnswer` only when `finishReason` isn't
-      `suspended`. Alternatively, the log could report `noAnswer` only for
-      unsuspended endings.
+- [ ] A segment that suspends on a question logged `noAnswer: true` with
+      `finishReason: suspended`, for example run `e508d7c4` at step 5. Fixed
+      in [slack-event-redelivery.md](slack-event-redelivery.md): `noAnswer`
+      counts only unsuspended endings.
 
 - [ ] A spare step or summary retry before giving up.
 - [ ] A "N steps left" heads-up.

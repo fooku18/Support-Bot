@@ -279,12 +279,10 @@ and no run had to be cancelled.
 - [ ] A natural long coding run on staging (10+ minutes, more than 8 distinct
       lines) whose status line keeps updating. Observation only; the short
       runs above showed no freeze.
-- [ ] Adapter, run 2 (`a083e09e`): the same thread reply
-      (`message_ts=1796464887.025139`) was handled twice, 0.4 s apart: first
-      "question answered", then "question answer refused … (409)". The run
-      resumed normally. The reply path in `native-application.ts` has no
-      per-message dedupe. A refused answer also calls `refuse`, which may
-      show a refusal notice. Not caused by this change; to investigate.
+- [ ] Adapter, run 2 (`a083e09e`): the same thread reply was handled twice
+      after Slack redelivered it during a slow resume, and the second attempt
+      got a 409 and a refusal notice. Not caused by this change. Fixed in
+      [slack-event-redelivery.md](slack-event-redelivery.md).
 
 - [ ] Orphan line after a failed presentation: a line among a segment's first
       8 can still post after the cleanup, as before. It is cleared by the next
