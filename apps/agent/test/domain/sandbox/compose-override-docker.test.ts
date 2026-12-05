@@ -51,12 +51,12 @@ const PROXY: Record<string, string> = {
 };
 
 /** Copies the fixture, writes the override and returns `docker compose … config` as JSON. */
-function mergedConfig(
+async function mergedConfig(
   name: string,
   files: string[],
   proxy: Record<string, string> | null,
   hasDefaultEnvFile = true,
-): { result: ComposeOverride; merged: Merged; dir: string } {
+): Promise<{ result: ComposeOverride; merged: Merged; dir: string }> {
   const dir = fs.mkdtempSync(path.join(scratch, `${name}-`));
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
   const result = generateComposeOverride(
@@ -64,17 +64,21 @@ function mergedConfig(
     { projectName: 'override-test' },
   );
   // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
-  const stored = path.join(fs.mkdtempSync(path.join(scratch, 'stored-')), 'override-test.yml');
+  const storedDir = fs.mkdtempSync(path.join(scratch, 'stored-'));
   const defaults = fileURLToPath(
     new URL('../../../../../deploy/sandbox/goprivate.env', import.meta.url),
   );
-  fs.writeFileSync(
-    stored,
-    result.yaml.replaceAll(
-      '/usr/local/share/sandbox/goprivate.env',
-      hasDefaultEnvFile ? defaults : path.join(dir, 'missing.env'),
-    ),
-  );
+  const { upArgv } = await result.store(async (id, yaml) => {
+    const file = path.join(storedDir, id + '.yml');
+    await fs.promises.writeFile(
+      file,
+      yaml.replaceAll(
+        '/usr/local/share/sandbox/goprivate.env',
+        hasDefaultEnvFile ? defaults : path.join(dir, 'missing.env'),
+      ),
+    );
+    return file;
+  });
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
@@ -82,7 +86,6 @@ function mergedConfig(
       env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
-  const { upArgv } = result.commands(stored);
   const argv = upArgv.slice(1, upArgv.indexOf('up'));
   const output = execFileSync('docker', [...argv, 'config', '--format', 'json'], {
     cwd: path.join(dir, result.cwd),
@@ -119,8 +122,8 @@ describe.skipIf(version === null)(
   () => {
     for (const [name, files] of Object.entries(FIXTURE_FILES))
       for (const proxy of [PROXY, null])
-        it(`${name}, proxy ${proxy ? 'set' : 'unset'}: host network, no ports, extra hosts, environment`, () => {
-          const { result, merged } = mergedConfig(name, files, proxy);
+        it(`${name}, proxy ${proxy ? 'set' : 'unset'}: host network, no ports, extra hosts, environment`, async () => {
+          const { result, merged } = await mergedConfig(name, files, proxy);
           const report = Object.fromEntries(result.report.services.map((s) => [s.name, s]));
           for (const [service, config] of Object.entries(merged.services)) {
             const label = `${name}/${service}`;
@@ -176,8 +179,8 @@ describe.skipIf(version === null)(
 
     it.each(['deployment.test', undefined])(
       'preserves service env_file precedence with GOPRIVATE %s',
-      (value) => {
-        const { merged } = mergedConfig(
+      async (value) => {
+        const { merged } = await mergedConfig(
           'private-modules',
           ['compose.yaml', 'override.yaml'],
           value ? { GOPRIVATE: value } : null,
@@ -188,14 +191,20 @@ describe.skipIf(version === null)(
             OTHER: 'example',
           });
         }
+        expect(merged.services.repo!.environment).toHaveProperty('LATE_SETTING', 'parent-only');
+        expect(merged.services.child!.environment).toMatchObject({
+          GOPRIVATE: 'repo.test',
+          OTHER: 'example',
+        });
+        expect(merged.services.child!.environment).not.toHaveProperty('LATE_SETTING');
         expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
         expect(merged.services.empty!.environment).toHaveProperty('GOPRIVATE', '');
         expect((merged.services.fallback!.environment as Json).GOPRIVATE).toBe(value);
       },
     );
 
-    it('can load a stack on a sandbox image without the default env file', () => {
-      const { merged } = mergedConfig(
+    it('can load a stack on a sandbox image without the default env file', async () => {
+      const { merged } = await mergedConfig(
         'private-modules',
         ['compose.yaml', 'override.yaml'],
         null,
@@ -205,8 +214,8 @@ describe.skipIf(version === null)(
       expect(merged.services.fallback!.environment).not.toHaveProperty('GOPRIVATE');
     });
 
-    it("keeps the repository's own environment values and build args", () => {
-      const { merged } = mergedConfig('env-merge', ['compose.yaml'], PROXY);
+    it("keeps the repository's own environment values and build args", async () => {
+      const { merged } = await mergedConfig('env-merge', ['compose.yaml'], PROXY);
       const app = merged.services.app!.environment as Json;
       expect(app.DATABASE_URL).toBe('postgres://db:5432/app');
       expect(app).toHaveProperty('FEATURE_FLAG');
@@ -215,7 +224,7 @@ describe.skipIf(version === null)(
       );
       expect((merged.services.db!.environment as Json).POSTGRES_PASSWORD).toBe('example');
 
-      const built = mergedConfig('build', ['compose.yaml'], PROXY);
+      const built = await mergedConfig('build', ['compose.yaml'], PROXY);
       const build = built.merged.services;
       expect(build.api!.build).toMatchObject({
         dockerfile: 'Dockerfile',
@@ -226,7 +235,7 @@ describe.skipIf(version === null)(
       expect((build.worker!.build as Json).context).toBe(path.join(built.dir, 'worker'));
       expect(build.worker!.environment).toMatchObject({ QUEUE: 'jobs' });
 
-      const multi = mergedConfig('multi', ['compose.yaml', 'compose.dev.yaml'], null).merged
+      const multi = (await mergedConfig('multi', ['compose.yaml', 'compose.dev.yaml'], null)).merged
         .services;
       expect(multi.web!.environment).toMatchObject({ LOG_LEVEL: 'debug', PORT: '5173' });
       expect(multi.cache!.image).toBe('valkey/valkey:8');

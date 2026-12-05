@@ -47,6 +47,7 @@
  * `sandbox`).
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { Document, parseDocument, Scalar, visit, type Node, type YAMLMap } from 'yaml';
 
 export const MAX_COMPOSE_FILES = 8;
@@ -198,11 +199,11 @@ export interface ComposeOverride {
   /** The directory to run `docker compose` in, relative to the checkout (`.` for its root). */
   cwd: string;
   yaml: string;
-  /**
-   * The argv with the override stored at `overrideFile` (absolute): the
-   * repository's files relative to `cwd`, then the override.
-   */
-  commands(overrideFile: string): ComposeCommands;
+  /** Store the generated files and build the commands using their returned paths. */
+  store(
+    write: (id: string, yaml: string) => Promise<string>,
+  ): Promise<ComposeCommands & { file: string }>;
+  commands(overrideFile: string, defaultsFile?: string): ComposeCommands;
   report: ComposeReport;
 }
 
@@ -277,10 +278,22 @@ export function generateComposeOverride(
   }
 
   const cwd = path.posix.dirname(paths[0]!);
-  const commands = (overrideFile: string): ComposeCommands => {
+  const needsDefaults = Object.values(rawServices).some((service) => {
+    const { env_file, extends: parent } = record(service);
+    return env_file !== undefined || parent !== undefined;
+  });
+  const commands = (overrideFile: string, defaultsFile?: string): ComposeCommands => {
     if (!path.posix.isAbsolute(overrideFile))
       throw new ComposeOverrideError('invalid-input', 'the stored override needs an absolute path');
     const base = ['docker', 'compose', '-p', options.projectName];
+    if (needsDefaults) {
+      if (!defaultsFile || !path.posix.isAbsolute(defaultsFile))
+        throw new ComposeOverrideError(
+          'invalid-input',
+          'the stored defaults need an absolute path',
+        );
+      base.push('--project-directory', '.', '-f', defaultsFile);
+    }
     for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
     base.push('-f', overrideFile);
     for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
@@ -302,6 +315,7 @@ export function generateComposeOverride(
       [...extraHosts].sort(),
       [...allNames].sort(),
     );
+    if (needsDefaults) delete override.environment.GOPRIVATE;
     overrides.set(analysis.name, override);
     reports.push({
       name: analysis.name,
@@ -317,7 +331,26 @@ export function generateComposeOverride(
   // Stable sort: per service in the order found, the stack's own notes first.
   unanalysed.sort((a, b) => compareText(a.service ?? '', b.service ?? ''));
   const report: ComposeReport = { services: reports, conflicts, unanalysed };
-  return { cwd, yaml: renderOverride(overrides, report), commands, report };
+  const yaml = renderOverride(overrides, report);
+  const store: ComposeOverride['store'] = async (write) => {
+    let defaultsFile: string | undefined;
+    if (needsDefaults) {
+      const services = Object.fromEntries(
+        names.map((name) => [
+          name,
+          {
+            env_file: [{ path: '/usr/local/share/sandbox/goprivate.env', required: false }],
+          },
+        ]),
+      );
+      const defaults = JSON.stringify({ services });
+      const digest = createHash('sha256').update(defaults).digest('hex').slice(0, 32);
+      defaultsFile = await write(`go-defaults-${digest}`, defaults);
+    }
+    const file = await write(options.projectName, yaml);
+    return { file, ...commands(file, defaultsFile) };
+  };
+  return { cwd, yaml, commands, store, report };
 }
 
 // ---------------------------------------------------------------- input
@@ -440,15 +473,10 @@ function firstOf(text: string, ...chars: string[]): number {
   return positions.length === 0 ? -1 : Math.min(...positions);
 }
 
-function envFiles(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : value == null ? [] : [value];
-}
-
 function normaliseService(service: unknown): unknown {
   return through(service, (inner) => {
     if (!isRecord(inner)) return inner;
     const out: Json = { ...inner };
-    if ('env_file' in out) out.env_file = through(out.env_file, envFiles);
     if ('environment' in out)
       out.environment = through(out.environment, (env) => keyValueMapping(env, '='));
     if ('extra_hosts' in out)
@@ -515,11 +543,6 @@ function mergeValue(base: unknown, over: unknown): unknown {
 
 function mergeInto(target: Json, over: Json): void {
   for (const [key, value] of Object.entries(over)) {
-    // Compose appends env_file sequences including duplicates; the last file wins.
-    if (key === 'env_file' && Array.isArray(target[key]) && Array.isArray(value)) {
-      target[key] = [...target[key], ...value];
-      continue;
-    }
     const next = key in target ? mergeValue(target[key], value) : mergeValue(undefined, value);
     if (next === RESET) delete target[key];
     else target[key] = next;
@@ -855,7 +878,6 @@ interface ServiceOverride {
   resets: string[];
   extraHosts: string[];
   environment: Json;
-  envFiles: unknown[];
   buildArgs: Json | null;
 }
 
@@ -899,12 +921,6 @@ function buildServiceOverride(
 
   const repoEnvironment = record(service.environment);
   const environment = proxyValues(repoEnvironment, allNames);
-  const files = envFiles(service.env_file);
-  // An external extends survives local inheritance. Only Compose knows its env files and values.
-  const externalParent = service.extends !== undefined;
-  const defaultEnvFile =
-    !externalParent && files.length > 0 && !Object.hasOwn(repoEnvironment, 'GOPRIVATE');
-  if (defaultEnvFile || externalParent) delete environment.GOPRIVATE;
   for (const key of [...PROXY_PASS_THROUGH, ...Object.keys(FIXED_ENVIRONMENT)]) {
     const repoValue = repoEnvironment[key];
     if (repoValue !== undefined && repoValue !== null && asText(repoValue) !== environment[key])
@@ -915,7 +931,7 @@ function buildServiceOverride(
   if (service.build !== undefined) {
     const repoArgs = record(record(service.build).args);
     buildArgs = proxyValues(repoArgs, allNames);
-    if (externalParent) delete buildArgs.GOPRIVATE;
+    if (service.extends !== undefined) delete buildArgs.GOPRIVATE;
     for (const key of PROXY_PASS_THROUGH)
       if (repoArgs[key] !== undefined && repoArgs[key] !== null)
         changes.push(`build arg ${key} replaced (the repository sets it)`);
@@ -926,9 +942,6 @@ function buildServiceOverride(
       extraHosts: hosts,
       environment,
       buildArgs,
-      envFiles: defaultEnvFile
-        ? [{ path: '/usr/local/share/sandbox/goprivate.env', required: false }, ...files]
-        : [],
     },
     changes,
   };
@@ -1027,11 +1040,6 @@ function renderOverride(
         'extra_hosts',
         doc.createNode(override.extraHosts.map((host) => `${host}=127.0.0.1`)),
       );
-    if (override.envFiles.length > 0) {
-      const files = doc.createNode(override.envFiles);
-      files.tag = '!override';
-      node.set('env_file', files);
-    }
     node.set('environment', doc.createNode(override.environment));
     if (override.buildArgs !== null)
       node.set('build', doc.createNode({ network: 'host', args: override.buildArgs }));

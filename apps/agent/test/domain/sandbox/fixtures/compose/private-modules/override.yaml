@@ -1,6 +1,6 @@
 services:
   repo:
-    env_file: unrelated.env
+    env_file: [unrelated.env, late.env]
   empty:
     env_file:
       - path: empty.env

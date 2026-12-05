@@ -783,10 +783,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     // Outside the checkout, in the daemon's own directory: nothing a command
     // does in the checkout can take its place or lose a file to it. One per
     // Compose project, so compose_down passes the path compose_up did.
-    const file = await s.daemon((client, signal) =>
-      client.storeComposeOverride(projectName, override.yaml, signal),
+    const stored = await override.store((id, yaml) =>
+      s.daemon((client, signal) => client.storeComposeOverride(id, yaml, signal)),
     );
-    return { record, override, file, ...override.commands(file) };
+    return { record, override, ...stored };
   };
 
   const composeCommand = async (

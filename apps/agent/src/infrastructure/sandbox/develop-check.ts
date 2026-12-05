@@ -326,8 +326,10 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
             }`,
         );
       // As the tool does: the daemon stores it outside the checkout, under the project name.
-      const stored = await client().storeComposeOverride(project, override.yaml, signal);
-      state.commands = override.commands(stored);
+      const stored = await override.store((id, yaml) =>
+        client().storeComposeOverride(id, yaml, signal),
+      );
+      state.commands = stored;
       state.composeStarted = true;
       await ok('docker compose up', compose(state.commands.upArgv), {
         cwd: composeCwd(),
@@ -360,7 +362,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
       state.stackUp = true;
       return {
         project,
-        override: stored,
+        override: stored.file,
         services: ports,
         extraHosts: override.report.services.map((s) => s.hostnames).flat(),
         unanalysed: override.report.unanalysed.length,

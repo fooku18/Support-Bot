@@ -858,9 +858,12 @@ async function main(): Promise<void> {
     await sh(client, `printf '%b' ${shellQuote(theirs)} > docker-compose.support-agent.yml`, {
       cwd: 'develop',
     });
-    const stored = await client.storeComposeOverride('contract-develop', override.yaml);
+    const {
+      file: stored,
+      upArgv,
+      downArgv,
+    } = await override.store((id, yaml) => client.storeComposeOverride(id, yaml));
     equal(stored, '/workspace/.sandbox/compose-overrides/contract-develop.yml', 'stored override');
-    const { upArgv, downArgv } = override.commands(stored);
     const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker' };
     const base = upArgv.slice(0, upArgv.indexOf('up')).join(' ');
     try {

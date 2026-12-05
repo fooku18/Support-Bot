@@ -502,7 +502,7 @@ describe('compose override: what it cannot analyse', () => {
       'child',
       'debug',
     ]);
-    const { upArgv, downArgv } = result.commands(STORED);
+    const { upArgv, downArgv } = result.commands(STORED, '/defaults.yml');
     expect(upArgv).toEqual(expect.arrayContaining(['--profile', 'debug']));
     expect(downArgv.indexOf('--profile')).toBeLessThan(downArgv.indexOf('down'));
   });

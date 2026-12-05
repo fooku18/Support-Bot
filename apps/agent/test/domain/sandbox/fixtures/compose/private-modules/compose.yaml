@@ -13,3 +13,6 @@ services:
     env_file: unrelated.env
   inherited:
     extends: external
+  child:
+    extends: repo
+    env_file: unrelated.env
