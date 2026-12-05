@@ -555,7 +555,7 @@ export class CiWatchPoller {
       if (run.state === 'ended' && !run.transientConfigRefusal)
         throw new WatchEnd(
           'unpublished',
-          `The CI fix run for ${mr} published no change. ${WATCH_ENDS}; the pipeline still fails.`,
+          `The CI fix run for ${mr} ended without a confirmed change to continue this watch. ${WATCH_ENDS}; check the task branch and merge request.`,
         );
       retry = watch.fix.retry;
       const spent = run.state === 'ended' || retry > 0;
@@ -606,7 +606,12 @@ export class CiWatchPoller {
       await this.wait(workspaceId, stored, retry ? stored : watch, hooks);
       return;
     }
-    if (stored.fix?.pipelineId !== pipeline.id) retry = 0;
+    if (retry && stored.fix?.pipelineId !== pipeline.id)
+      throw new WatchEnd(
+        'pipeline-changed',
+        `The settings retry for ${mr} belongs to pipeline ${stored.fix?.pipelineId}. Pipeline ${where} now fails. ${WATCH_ENDS}; a person must check it.`,
+      );
+
     if (retry && exhausted)
       throw new WatchEnd(
         'config-unavailable',

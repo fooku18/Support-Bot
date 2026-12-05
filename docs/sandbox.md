@@ -784,8 +784,10 @@ can't be resolved isn't judged. In order:
 follow-up of the requester of the publishing run and checked against their
 current authority. The first run uses event ID `ci-fix:<slug>:<pipeline>`.
 A run that records a transient settings refusal can retry twice, with suffixes
-`:r1` and `:r2`. A cancellation or a confirmed or uncertain publication blocks
-retry. One repair attempt can therefore span up to three runs across restarts.
+`:r1` and `:r2`. A retry belongs to the original failed pipeline. Cancellation, any
+publication receipt for that fix, or any uncertain publication in the thread
+blocks retry. Even a failed receipt can mean the branch push succeeded before
+the merge request update failed. One repair attempt can therefore span up to three runs across restarts.
 The watch reconciles pending publication before admitting a retry. Its prompt names the
 merge request, the pipeline and the jobs, and gives the logs fenced as
 untrusted data. The run fixes the cause, verifies again (every check of the

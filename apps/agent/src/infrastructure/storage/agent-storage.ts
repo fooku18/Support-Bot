@@ -7,6 +7,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
+import { ConfigUnavailable } from '../../application/configuration/native-configuration.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
 import {
@@ -228,6 +229,8 @@ export function createNativeAgentStorage(pool: Pool) {
           admitted = true;
         });
       } catch (error) {
+        if (admitted && error instanceof ConfigUnavailable)
+          throw Object.assign(error, { uncertain: true });
         // Uncertain: the receipt stays as it is, never replayed. Otherwise nothing changed for sure.
         if (admitted && !isUncertainPublication(error))
           await pool.query(

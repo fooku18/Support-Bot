@@ -1443,6 +1443,7 @@ it.each([true, false])(
     let marker: unknown;
     let cancelled = false;
     let uncertain = false;
+    let failedReceipt = false;
     let checkingTool = false;
     const eventId = 'ci-fix:group__app:100';
     const s = setup(
@@ -1491,7 +1492,12 @@ it.each([true, false])(
               rowCount:
                 marker &&
                 values[0] === marker &&
-                !(uncertain && sql.includes("'uncertain'")) &&
+                !(
+                  uncertain &&
+                  sql.includes("task_key=$3 AND outcome='uncertain'") &&
+                  values[2] === buildTaskKey(request)
+                ) &&
+                !(failedReceipt && sql.includes('WHERE run_id=$1)')) &&
                 !(cancelled && sql.includes("action='cancel'"))
                   ? 1
                   : 0,
@@ -1525,6 +1531,9 @@ it.each([true, false])(
       uncertain = true;
       expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
       uncertain = false;
+      failedReceipt = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+      failedReceipt = false;
       cancelled = true;
       expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
     } finally {

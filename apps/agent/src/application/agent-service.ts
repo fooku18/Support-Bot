@@ -1059,7 +1059,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
             [r.task_key, fix.predecessorEvent],
           );
-          if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id)))
+          if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id, r.task_key)))
             fail('ci_fix_unpublished');
         }
         // Also a question whose notice awaits presentation: its run left the
@@ -1324,12 +1324,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     }
   }
-  async function retryableFix(client: Pick<PoolClient, 'query'>, runId: string) {
+  async function retryableFix(client: Pick<PoolClient, 'query'>, runId: string, taskKey: string) {
+    // A failed receipt can follow a successful branch push and a refused MR update.
     const refusal = await client.query(
       `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
-             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome IN ('confirmed','uncertain'))
+             (SELECT 1 FROM native_agents.publications WHERE run_id=$1)
+             AND NOT EXISTS (SELECT 1 FROM native_agents.publications WHERE task_key=$3 AND outcome='uncertain')
              AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
-      [runId, 'fix-config-refusal'],
+      [runId, 'fix-config-refusal', taskKey],
     );
     return Boolean(refusal.rowCount);
   }
@@ -1355,7 +1357,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return {
           state: 'ended',
           runId: found.run_id,
-          ...((await retryableFix(options.pool, found.run_id))
+          ...((await retryableFix(options.pool, found.run_id, buildTaskKey(watch.thread)))
             ? { transientConfigRefusal: true }
             : {}),
         };

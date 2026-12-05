@@ -597,6 +597,22 @@ describe('the pipeline watch', () => {
     },
   );
 
+  it('keeps a settings retry on the originally failed pipeline', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    pipeline(101, A, 'failed');
+    jobs.set(101, [lintFailure(1001)]);
+    await p.pass({
+      ...hooks,
+      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
+    });
+    expect(admitted.size).toBe(1);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pipeline-changed`]);
+  });
+
   it('defers a retry if a pending publication appeared during the trace read', async () => {
     const p = poller();
     publish(p, A);
