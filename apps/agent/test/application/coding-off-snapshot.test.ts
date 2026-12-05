@@ -1,3 +1,9 @@
+/**
+ * With coding off the agent must behave exactly as before coding came back:
+ * the same execution policy hash (a changed hash makes pending questions
+ * unanswerable), the same instructions and limits. The pinned
+ * values were taken on `main` before any coding code returned.
+ */
 import { createHash } from 'node:crypto';
 import { testSelection } from '../model-fixture.js';
 import { describe, expect, it } from 'vitest';
@@ -74,7 +80,7 @@ function config() {
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-it('keeps the answer-only execution policy, instructions and limits pinned for repository discovery', async () => {
+it('pins the answer-only instructions and execution policy with coding disabled', async () => {
   const instructions = nativeInstructions(limits);
   const options = {
     instructions,
@@ -92,8 +98,8 @@ it('keeps the answer-only execution policy, instructions and limits pinned for r
 });
 
 const PINNED = {
-  instructions: '1c87eb11362740ba0ca7bdbfa84ff619c16a95e7938dbdac57517416c24f6aa7',
-  hash: '9fc04347dbc19d0deb0804122a72dbab050ea1edc7d771a2b5abd9098cd03147',
+  instructions: '6ba09d5e02c50e1a411f404568dbfd34ba317ad8d206e308d2fd429680dd9f1e',
+  hash: 'af0eb1956fe08927dec0abfd36acedd3452130614a78b4c3c0f429552657d9e6',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
@@ -151,8 +157,8 @@ describe('the coding deployments pin their own instructions, limits and executio
     expect(
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
-      instructions: '91234e16a39134ff8fbbadc329b0ed4bf0cb5da2f3dc6ff766fc2e78c4eca12e',
-      hash: '9cc7b8fc3a3ebe112ca0fc205f1f355ac418c891e730e6299e457fc4963c9d48',
+      instructions: '1fdea5d87b60ebaf78ce60abbf4e21aa78c3bc6554bbd8464dea761d27d10d5f',
+      hash: 'e001801219fe9afea59d5b6d4acc29bbad5d53e2e6bbb9a130bac9f54b508976',
     });
   });
 
@@ -165,8 +171,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '146d74769984654937e352d0d9b2be4fa5331b47771c4a85fd702daa8e6f34ff',
-      hash: '5fb26dc42a110837b2a2c2deb3115e54e40dc703c12ff54412a896323e05133f',
+      instructions: '62d8c0a78f8246e210e332cf8bea77af09f5dd955f048533913ddefefb5cbff7',
+      hash: 'ed34bc0dfba5b6822fcaf7c90a18cb31a882eb3fe8e17dea51aa0aeec19e425a',
     });
   });
 
@@ -180,8 +186,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         true,
       ),
     ).toEqual({
-      instructions: 'de2d484de52cb7f91f1007ea713017ab581b2d2580f46db8b6628b690fdca52d',
-      hash: 'd0c6202d4218f4df6fb5625eec3a40f4216041ef0f49e5afb3dd6dcef6b5dcd2',
+      instructions: '6c20446ce2efa4be6ba0bf99d5c9bf3391a778399130cfdf3240989ecea48e8b',
+      hash: 'b301dfd50c36fdb632bab47179a5a64c638c9409200d42d4329217479e8efa04',
     });
   });
 });

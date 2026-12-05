@@ -276,7 +276,7 @@ describe('Markdown tables', () => {
     expect(replyBlocks([table, fence(line), table].join('\n'))).toEqual([
       block,
       chartBlock(JSON.stringify(line)),
-      block,
+      { type: 'markdown', text: fallback },
     ]);
   });
 
@@ -306,13 +306,42 @@ describe('Markdown tables', () => {
     ]);
   });
 
-  it('reserves one of the 50 message blocks for the footer', () => {
-    const text = Array.from({ length: 50 }, () => table).join('\n\n');
-    expect(replyBlocks(text)).toHaveLength(50);
-    expect(replyBlocks(text, 'Done')).toEqual([
-      { type: 'markdown', text: Array.from({ length: 50 }, () => fallback).join('\n\n') },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
+  it('pads short rows and ignores extra cells', () => {
+    expect(replyBlocks(table + '\n| Jobs |\n| Worker | Paused | overflow |')).toEqual([
+      {
+        type: 'table',
+        rows: [
+          ...rows,
+          ...[
+            ['Jobs', ''],
+            ['Worker', 'Paused'],
+          ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+        ],
+      },
     ]);
+  });
+
+  it('renders links, bold and inline code in rich cells and retains the content in history', () => {
+    const formatted = table.replace('API', '**API** uses `GET` ([docs](https://x.y))');
+    const elements = [
+      { type: 'text', text: 'API', style: { bold: true } },
+      { type: 'text', text: ' uses ' },
+      { type: 'text', text: 'GET', style: { code: true } },
+      { type: 'text', text: ' (' },
+      { type: 'link', text: 'docs', url: 'https://x.y' },
+      { type: 'text', text: ')' },
+    ];
+    const blocks = replyBlocks(formatted);
+    expect(blocks).toEqual([
+      {
+        type: 'table',
+        rows: [
+          rows[0],
+          [{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] }, rows[1]![1]],
+        ],
+      },
+    ]);
+    expect(flattenOwnAnswer({ blocks })).toContain('API uses GET');
   });
 
   it('keeps table data in subsequent thread context', () => {

@@ -165,6 +165,13 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
     ['API', 'Ready'],
   ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
   expect(check([{ type: 'table', rows }]).sha256).toBe(delivery.sha256);
+  const richCell = {
+    type: 'rich_text',
+    elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'API' }] }],
+  };
+  expect(check([{ type: 'table', rows: [rows[0], [richCell, rows[1]![1]]] }]).sha256).toBe(
+    delivery.sha256,
+  );
   expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
   rows[1]![1]!.text = 'Changed';
   expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');

@@ -12,7 +12,10 @@ export const CHART_NOT_SHOWN = '_Chart not shown._';
 
 type Json = Record<string, unknown>;
 export type ChartBlock = { type: 'data_visualization'; title: string; chart: Json };
-type TableBlock = { type: 'table'; rows: { type: 'raw_text'; text: string }[][] };
+type TableCell =
+  | { type: 'raw_text'; text: string }
+  | { type: 'rich_text'; elements: { type: 'rich_text_section'; elements: Json[] }[] };
+type TableBlock = { type: 'table'; rows: TableCell[][] };
 export type ReplyPart =
   | { kind: 'text'; text: string }
   | { kind: 'chart'; block: ChartBlock }
@@ -26,7 +29,7 @@ export function replyParts(text: string): ReplyPart[] {
   const lines = text.split('\n');
   const parts: ReplyPart[] = [];
   let charts = 0;
-  let tableChars = 0;
+  let seenTable = false;
   let converted = false;
   let pending: string[] = [];
   const flush = () => {
@@ -47,14 +50,9 @@ export function replyParts(text: string): ReplyPart[] {
         i++;
         while (i + 1 < lines.length) {
           const row = tableCells(lines[i + 1] ?? '');
-          if (
-            OPENING.test(lines[i + 1] ?? '') ||
-            !row ||
-            row.length !== header.length ||
-            isDivider(lines[i + 2], row.length)
-          )
+          if (OPENING.test(lines[i + 1] ?? '') || !row || isDivider(lines[i + 2], row.length))
             break;
-          rows.push(row);
+          rows.push(header.map((_, column) => row[column] ?? ''));
           i++;
         }
         converted = true;
@@ -63,17 +61,17 @@ export function replyParts(text: string): ReplyPart[] {
           '\n',
         );
         const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
-        if (header.length <= 20 && rows.length <= 100 && tableChars + chars <= 10000) {
-          tableChars += chars;
+        if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
           parts.push({
             kind: 'table',
             text,
             block: {
               type: 'table',
-              rows: rows.map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+              rows: rows.map((row) => row.map(tableCell)),
             },
           });
         } else parts.push({ kind: 'text', text });
+        seenTable = true;
         continue;
       }
       pending.push(line);
@@ -102,6 +100,23 @@ export function replyParts(text: string): ReplyPart[] {
   }
   flush();
   return converted && parts.length ? mergeText(parts) : [{ kind: 'text', text }];
+}
+
+function tableCell(source: string): TableCell {
+  const elements: Json[] = [];
+  let end = 0;
+  const inline = /\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)|(\*\*|__)(.+?)\3|(`+)(.+?)\5/g;
+  for (const match of source.matchAll(inline)) {
+    if (match.index > end) elements.push({ type: 'text', text: source.slice(end, match.index) });
+    const [, label, url, bold, strongText, , code] = match;
+    if (url) elements.push({ type: 'link', text: label, url });
+    else if (bold) elements.push({ type: 'text', text: strongText, style: { bold: true } });
+    else elements.push({ type: 'text', text: code, style: { code: true } });
+    end = match.index + match[0].length;
+  }
+  if (!elements.length) return { type: 'raw_text', text: source };
+  if (end < source.length) elements.push({ type: 'text', text: source.slice(end) });
+  return { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] };
 }
 
 function tableCells(line: string): string[] | null {

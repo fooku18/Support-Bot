@@ -148,12 +148,7 @@ export const MAX_FOOTER_CHARS = 300;
  * the message text, so it never counts toward reply limits or feeds context.
  */
 export function replyBlocks(text: string, footer: string | null = null): unknown[] {
-  return partBlocks(messageParts(text, Number(Boolean(footer?.trim()))), footer);
-}
-
-function messageParts(text: string, reservedBlocks: number): ReplyPart[] {
-  const parts = replyParts(text);
-  return parts.length + reservedBlocks <= 50 ? parts : withoutVisualBlocks(parts);
+  return partBlocks(replyParts(text), footer);
 }
 
 function partBlocks(parts: ReplyPart[], footer?: string | null): unknown[] {
@@ -257,12 +252,7 @@ export async function postMessage(
     delivery: DeliveryMetadata;
   },
 ): Promise<PostResult> {
-  const parts = messageParts(
-    args.text,
-    Number(Boolean(args.footer?.trim())) +
-      Number(Boolean(args.choices)) +
-      Number(Boolean(args.feedbackRunId)),
-  );
+  const parts = replyParts(args.text);
   const post = (sent: ReplyPart[]) =>
     deps.webClient.chat.postMessage({
       channel: args.channel,

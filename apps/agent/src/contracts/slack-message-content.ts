@@ -222,7 +222,12 @@ function blockSegments(blocks: unknown): Segment[] {
       case 'table': {
         const rows = asArray(block.rows).map((row) =>
           asArray(row)
-            .map((cell) => (isRecord(cell) ? (asString(cell.text) ?? '') : ''))
+            .map((cell) => {
+              if (!isRecord(cell)) return '';
+              return cell.type === 'rich_text'
+                ? richTextBlock(cell.elements)
+                : (asString(cell.text) ?? '');
+            })
             .join(' | '),
         );
         if (rows.length) segments.push(segment(rows.join('\n')));

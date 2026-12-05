@@ -244,7 +244,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 
 | Scenario                 | Tools | Also needs                                  | What it shows                                                                                            |
 | ------------------------ | ----- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `answer-continuity.json` | None  |                                             | Earlier turns and a correction reach the model; another thread's do not                                  |
+| `answer-continuity.json` | None  |                                             | Slack renders a native table. The model recalls the correction only in its thread.                       |
 | `thread-followup.json`   | None  |                                             | Working indication, an unmentioned follow-up and a mention in a thread                                   |
 | `ask-resume.json`        | None  |                                             | `ask_user` suspends the run; `continue <answer>` resumes it                                              |
 | `cancel.json`            | None  |                                             | `cancel` stops a running request; no answer arrives; the next request works                              |
