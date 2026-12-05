@@ -87,10 +87,16 @@ else if(a.includes('exec')) {
 if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(fs.readFileSync(root+'/up-stderr.txt','utf8'));process.exit(1);}
 `,
   );
-  const run = (script: string, args: string[]) =>
+  const run = (script: string, args: string[], preload?: string) =>
     spawnSync(
       process.execPath,
-      ['--import', fakeDockerImport, path.join(repo, 'scripts', script), ...args],
+      [
+        '--import',
+        fakeDockerImport,
+        ...(preload ? ['--import', preload] : []),
+        path.join(repo, 'scripts', script),
+        ...args,
+      ],
       {
         env: {
           FAKE_DOCKER: path.join(dir, 'docker.cjs'),
@@ -608,9 +614,26 @@ describe('native deployment conversion', () => {
       args = ['--env-file', path.join(f.dir, '.env.testing')];
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),
-      JSON.stringify({ runtime: 'native-answer', idle: false, admitted: 1, waits: [] }),
+      JSON.stringify({
+        runtime: 'native-answer',
+        idle: false,
+        admitted: 2,
+        active: ['run-1'],
+        waits: [],
+      }),
     );
-    expect(f.run('deploy-preflight.mjs', args).status).toBe(2);
+    const clock = path.join(f.dir, 'clock.mjs');
+    fs.writeFileSync(
+      clock,
+      `let now = Date.now();
+Date.now = () => now;
+globalThis.setTimeout = (callback, ms) => { now += ms; return setImmediate(callback); };
+`,
+    );
+    const refused = f.run('deploy-preflight.mjs', args, clock);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('admitted=2 active=1');
+    expect(f.calls().filter((call) => call.args.includes('exec'))).toHaveLength(91);
     expect(fs.existsSync(f.marker)).toBe(false);
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),

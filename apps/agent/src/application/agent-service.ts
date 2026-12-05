@@ -351,8 +351,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             sandbox,
             status: (text) => reportStatus?.(text),
             handoff: async (plan: string) => {
-              if (r.accepted.phase === 'coding' || !options.send || admissionRefusal())
-                return false;
+              if (r.accepted.phase === 'coding' || !options.send || closing) return false;
               const coder = resolveChannelModel(
                 cfg,
                 r.accepted.teamId,

@@ -170,21 +170,14 @@ it.each(['before', 'after'] as const)(
     });
     try {
       await s.service.start(request);
-      expect(accepted).toBe(when === 'after');
-      expect(s.queries.some((sql) => sql.includes("VALUES($1,'plan-handoff'"))).toBe(
-        when === 'after',
-      );
-      if (when === 'after') {
-        await vi.waitFor(() => expect(codingStarted).toHaveBeenCalledOnce());
-        expect(await s.service.operations()).toMatchObject({
-          idle: false,
-          accepting: false,
-          active: [expect.any(String)],
-        });
-      } else {
-        expect(await s.service.operations()).toMatchObject({ idle: true, accepting: false });
-        expect(codingStarted).not.toHaveBeenCalled();
-      }
+      expect(accepted).toBe(true);
+      expect(s.queries.some((sql) => sql.includes("VALUES($1,'plan-handoff'"))).toBe(true);
+      await vi.waitFor(() => expect(codingStarted).toHaveBeenCalledOnce());
+      expect(await s.service.operations()).toMatchObject({
+        idle: false,
+        accepting: false,
+        active: [expect.any(String)],
+      });
     } finally {
       finishCoding();
       await s.service.close();
