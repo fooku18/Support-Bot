@@ -476,11 +476,12 @@ it('operational projection preserves waits, interrupted truth and late drain sta
     pool: { query } as unknown as NativeAgentOptions['pool'],
     storage,
     active,
-    state: () => ({ admitted, accepting }),
+    state: () => ({ admitted, accepting, fence: null }),
   });
   expect(result).toEqual({
     runtime: 'native-answer',
     accepting: false,
+    fence: null,
     admitted: 0,
     active: [],
     waits: [{ taskKey: 'task-question', runId: 'question' }],
