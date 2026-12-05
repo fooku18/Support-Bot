@@ -114,7 +114,7 @@ coding model only carried out another model's plan. Implemented now:
 
 The plan handoff stays for a support model that plans anyway (the tool
 isn't required). The live `coding-handoff` scenario now covers the route.
-The plan handoff path keeps its T3 coverage.
+The plan handoff path is covered at T3 only. The live handoff scenario exercises the early route.
 
 After the merge with #150 a run without model text ends with a notice of
 facts. A routing run that ends that way answers "The channel's coding model

@@ -28,6 +28,7 @@
  * missing or unexpected baseline is surfaced in the merge request.
  */
 import fs from 'node:fs';
+import { findCheckout, type CheckoutRecord } from '../publication/checkouts.js';
 import path from 'node:path';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 
@@ -277,7 +278,7 @@ export interface AcceptanceVerdict {
   /** The merge request's acceptance lines (also for a checkout outside the case). */
   section: string[];
   /** The recordings to attach, labelled. */
-  media: Array<{ name: string; label: string }>;
+  media: Array<{ name: string; label: string; ifMissing?: string }>;
 }
 
 /**
@@ -292,6 +293,7 @@ export function acceptanceVerdict(
   state: AcceptanceState | null,
   slug: string,
   digests: Map<string, string>,
+  checkouts: readonly Pick<CheckoutRecord, 'project' | 'projectId' | 'slug'>[],
 ): AcceptanceVerdict {
   if (state === null)
     return {
@@ -309,6 +311,17 @@ export function acceptanceVerdict(
     section: header,
     media: [],
   });
+  const participants = new Set(
+    acceptance.projects.map((project) => findCheckout(checkouts, project)?.slug),
+  );
+  if (!participants.has(slug))
+    return {
+      refusal: null,
+      section: [
+        `Acceptance: this repository is not part of the acceptance case (${oneLine(acceptance.case, 200)}); see the case's merge requests in ${acceptance.projects.join(', ')}.`,
+      ],
+      media: [],
+    };
   if (blocked !== null)
     return refuse(
       `the acceptance case is blocked: ${oneLine(blocked.reason)}. Tell the user what is missing; publication waits until the case can run (then record it with acceptance again).`,
@@ -317,15 +330,6 @@ export function acceptanceVerdict(
     return refuse(
       'the acceptance case has no candidate run. Run it with the acceptance tool (phase candidate) on the changed trees first; if a service or fixture it needs is unavailable, record that with phase blocked and tell the user.',
     );
-  const participants = new Set(candidate.revisions.map((r) => r.slug));
-  if (!participants.has(slug))
-    return {
-      refusal: null,
-      section: [
-        `Acceptance: this repository is not part of the acceptance case (${oneLine(acceptance.case, 200)}); see the case's merge requests in ${candidate.revisions.map((r) => r.project).join(', ')}.`,
-      ],
-      media: [],
-    };
   if (candidate.status !== 'passed')
     return refuse(
       `the acceptance case's candidate run ${candidate.status === 'timed_out' ? 'timed out' : 'failed'} (${commandText(candidate)}). Fix the change and run the candidate again.`,
@@ -368,7 +372,12 @@ export function acceptanceVerdict(
       exceptions.push('the baseline ran another command than the candidate');
     if (browser) {
       if (baseline.video === null) exceptions.push('no Before recording was kept');
-      else media.push({ name: baseline.video, label: 'Before (base revisions)' });
+      else
+        media.push({
+          name: baseline.video,
+          label: 'Before (base revisions)',
+          ifMissing: 'no Before recording was kept',
+        });
     }
   }
   lines.push(`Candidate (${revisionsText(candidate, 'tree')}): passed, ${commandText(candidate)}`);

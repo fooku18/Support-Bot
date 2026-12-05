@@ -1227,6 +1227,13 @@ describe("the acceptance case's evidence at publication", () => {
     expect(t.show(`${t.head()!}:src/util.js`)).toBe('export const fixed = true;');
     expect(() => t.show(`${t.head()!}:.acceptance/flow.mp4`)).toThrow();
 
+    const mediaDir = path.join(t.harness().workspace, '.media');
+    fs.unlinkSync(path.join(mediaDir, state.baseline!.video!));
+    expect(await t.text('publish', publish)).toMatch(/Published/);
+    expect(t.gl.mrs[0]!.description).toContain('no Before recording was kept');
+    expect(t.gl.mrs[0]!.description).not.toContain('**Before (base revisions):**');
+    expect(t.gl.mrs[0]!.description).toContain('**After (this change):**');
+
     // An edit after the candidate makes it stale: the next publication waits for it.
     await t.call('mastra_workspace_write_file', {
       path: `${SLUG}/src/util.js`,

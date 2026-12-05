@@ -104,6 +104,7 @@ import { ROUTE_TEXT_MAX } from '../../domain/sandbox/route.js';
 import {
   ACCEPTANCE_INTERFACES,
   acceptanceVerdict,
+  type AcceptanceVerdict,
   describeAcceptanceCase,
   readAcceptance,
   recordAcceptanceBlocked,
@@ -888,7 +889,15 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   // ---- publication (CODING_PUBLISH=on) -------------------------------------------
   /** The media files, fetched through the daemon (a sandbox that isn't hot resumes). */
-  const fetchMedia = async (names: string[]): Promise<MediaFile[]> => {
+  const fetchMedia = async (
+    names: string[],
+    acceptance: AcceptanceVerdict | null,
+  ): Promise<MediaFile[]> => {
+    const items: Array<{ name: string; label?: string; ifMissing?: string }> = [
+      ...names.map((name) => ({ name })),
+      ...(acceptance?.media ?? []),
+    ];
+    if (!items.length) return [];
     const provider = context.sandbox.provider;
     const unavailable = context.sandbox.unavailable();
     if (provider === null || unavailable !== null)
@@ -897,11 +906,15 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
     const s = sessionFor(provider);
     const files: MediaFile[] = [];
-    for (const name of names) {
+    for (const { name, label, ifMissing } of items) {
       try {
         const { content } = await s.daemon((client, signal) => client.media(name, signal));
-        files.push({ name, content });
+        files.push({ name, content, ...(label ? { label } : {}) });
       } catch (error) {
+        if (acceptance && ifMissing && daemonRefused(error, 'no-such-media')) {
+          acceptance.section.push(`Acceptance exception: ${ifMissing}.`);
+          continue;
+        }
         if (daemonRefused(error, 'no-such-media', 'invalid-media-name', 'too-large'))
           throw new SandboxRefusal(
             `Refused: the sandbox has no attachable media file ${name} (${error.message}); a lost or replaced sandbox loses its media: take the screenshot or video again. Nothing was published.`,
@@ -1007,16 +1020,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 signal: context.signal,
                 authorize: context.authorize,
                 mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
-                fetchMedia: async (recordings) =>
-                  media.length + recordings.length === 0
-                    ? []
-                    : [
-                        ...(await fetchMedia(media)),
-                        ...(await fetchMedia(recordings.map((r) => r.name))).map((file, i) => ({
-                          ...file,
-                          label: recordings[i]!.label,
-                        })),
-                      ],
+                fetchMedia: (acceptance) => fetchMedia(media, acceptance),
                 // The acceptance case's evidence, under the mirror's lock.
                 acceptance: async (current, digest) => {
                   let state;
@@ -1030,7 +1034,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                     };
                   }
                   const digests = new Map<string, string>([[current.slug, digest]]);
-                  for (const other of readCheckouts(paths))
+                  const checkouts = readCheckouts(paths);
+                  for (const other of checkouts)
                     if (other.slug !== current.slug)
                       digests.set(
                         other.slug,
@@ -1039,7 +1044,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                           SANDBOX_TREE_POLICY,
                         ),
                       );
-                  return acceptanceVerdict(state, current.slug, digests);
+                  return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
                 beforeRemote,
                 transportUrl: context.transportUrl,

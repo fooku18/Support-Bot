@@ -15,7 +15,7 @@ import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
-import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
+import { checkoutDigest, readCheckouts } from '../../src/domain/publication/checkouts.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import {
@@ -1718,7 +1718,12 @@ describe('the acceptance case', () => {
     ]);
     expect(after.video).not.toBe(base.video);
     // Both recordings are fetchable media for publish.
-    const verdict = acceptanceVerdict(readAcceptance(t.paths), SLUG, new Map([[SLUG, digest]]));
+    const verdict = acceptanceVerdict(
+      readAcceptance(t.paths),
+      SLUG,
+      new Map([[SLUG, digest]]),
+      readCheckouts(t.paths),
+    );
     expect(verdict).toMatchObject({
       refusal: null,
       media: [
@@ -1730,7 +1735,12 @@ describe('the acceptance case', () => {
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/fixed.txt`, content: 'fix 2\n' });
     const edited = await checkoutDigest(mirror, SANDBOX_TREE_POLICY);
     expect(
-      acceptanceVerdict(readAcceptance(t.paths), SLUG, new Map([[SLUG, edited]])).refusal,
+      acceptanceVerdict(
+        readAcceptance(t.paths),
+        SLUG,
+        new Map([[SLUG, edited]]),
+        readCheckouts(t.paths),
+      ).refusal,
     ).toMatch(/stale/);
   });
 

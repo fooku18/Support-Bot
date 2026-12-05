@@ -221,6 +221,19 @@ function writeCheckouts(paths: WorkspacePaths, checkouts: CheckoutRecord[]): voi
   fs.renameSync(tmp, file);
 }
 
+export function findCheckout<T extends Pick<CheckoutRecord, 'project' | 'projectId' | 'slug'>>(
+  checkouts: readonly T[],
+  project: unknown,
+): T | undefined {
+  const wanted = typeof project === 'number' ? String(project) : String(project).trim();
+  return checkouts.find(
+    (entry) =>
+      String(entry.projectId) === wanted ||
+      entry.project.toLowerCase() === wanted.toLowerCase() ||
+      entry.slug === wanted,
+  );
+}
+
 /**
  * Finds the checkout a tool call addresses: by project path (any case), ID,
  * or slug; without `project` the only checkout. Ambiguity and unknown
@@ -236,16 +249,10 @@ export function resolveCheckout(checkouts: CheckoutRecord[], project: unknown): 
       `several repositories are cloned (${cloned}); pass project to choose one`,
     );
   }
-  const wanted = typeof project === 'number' ? String(project) : String(project).trim();
-  const match = checkouts.find(
-    (entry) =>
-      String(entry.projectId) === wanted ||
-      entry.project.toLowerCase() === wanted.toLowerCase() ||
-      entry.slug === wanted,
-  );
+  const match = findCheckout(checkouts, project);
   if (match === undefined) {
     throw new CheckoutError(
-      `${wanted.slice(0, 120)} is not cloned in this task (cloned: ${cloned}); call clone_repository first`,
+      `${String(project).trim().slice(0, 120)} is not cloned in this task (cloned: ${cloned}); call clone_repository first`,
     );
   }
   return match;

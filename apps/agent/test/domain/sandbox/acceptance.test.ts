@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  acceptanceVerdict,
+  acceptanceVerdict as verdict,
   describeAcceptanceCase,
   readAcceptance,
   recordAcceptanceBlocked,
@@ -65,6 +65,17 @@ function run(overrides: Partial<AcceptanceRun> & { trees: Record<string, string>
 const BASE = { 'shop-web': 'web-base', 'shop-api': 'api-base' };
 const CHANGED = { 'shop-web': 'web-fixed', 'shop-api': 'api-base' };
 const digests = (trees: Record<string, string>) => new Map(Object.entries(trees));
+
+function acceptanceVerdict(
+  state: ReturnType<typeof readAcceptance>,
+  slug: string,
+  trees: Map<string, string>,
+) {
+  return verdict(state, slug, trees, [
+    { ...WEB, projectId: 1 },
+    { ...API, projectId: 2 },
+  ]);
+}
 
 describe('the acceptance record', () => {
   it('is kept with its runs while a revised plan keeps the case, and starts over for another case', () => {
@@ -122,7 +133,11 @@ describe('acceptanceVerdict', () => {
     const verdict = acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED));
     expect(verdict.refusal).toBeNull();
     expect(verdict.media).toEqual([
-      { name: 'video-20261204T120000Z-00000001.mp4', label: 'Before (base revisions)' },
+      {
+        name: 'video-20261204T120000Z-00000001.mp4',
+        label: 'Before (base revisions)',
+        ifMissing: 'no Before recording was kept',
+      },
       { name: 'video-20261204T121000Z-00000002.mp4', label: 'After (this change)' },
     ]);
     expect(verdict.section.join('\n')).toBe(
@@ -223,6 +238,21 @@ describe('acceptanceVerdict', () => {
       'Acceptance exceptions: the baseline passed on the base revisions: the defect was not reproduced; the baseline did not run on unchanged base revisions; the baseline ran another command than the candidate; no Before recording was kept.',
     );
   });
+
+  it.each(['blocked', 'without a candidate'])(
+    'allows a checkout outside a case that is %s',
+    (condition) => {
+      const p = paths();
+      recordAcceptanceCase(p, { ...UI, projects: ['SHOP/WEB'] }, 'plan');
+      if (condition === 'blocked') recordAcceptanceBlocked(p, 'fixture unavailable', 1);
+      const result = acceptanceVerdict(readAcceptance(p), API.slug, digests(CHANGED));
+      expect(result.refusal).toBeNull();
+      expect(result.section[0]).toContain('not part of the acceptance case');
+      expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toContain(
+        condition === 'blocked' ? 'blocked' : 'no candidate',
+      );
+    },
+  );
 
   it('a repository outside the case publishes without a check, and says so; no case at all is named too', () => {
     const p = paths();

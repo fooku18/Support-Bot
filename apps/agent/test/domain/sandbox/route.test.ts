@@ -81,8 +81,15 @@ describe('the route handoff', () => {
     const resumed = routedPrompt({ ...HANDOFF, requestText: null });
     expect(resumed).not.toContain('<routed-request>');
     expect(resumed).toContain(HANDOFF.restated);
-    // Each field is bounded.
-    const long = routedPrompt({ ...HANDOFF, restated: 'x'.repeat(ROUTE_TEXT_MAX + 50) });
+    const requestText = 'a'.repeat(ROUTE_TEXT_MAX) + ' and preserve this requirement';
+    const long = routedPrompt({
+      ...HANDOFF,
+      requestText,
+      restated: 'x'.repeat(ROUTE_TEXT_MAX + 50),
+      summary: 'y'.repeat(ROUTE_TEXT_MAX + 50),
+    });
+    expect(long).toContain(requestText);
+    expect(long).not.toContain('y'.repeat(ROUTE_TEXT_MAX + 1));
     expect(long).not.toContain('x'.repeat(ROUTE_TEXT_MAX + 1));
   });
 

@@ -26,7 +26,7 @@ export interface RouteHandoff {
   atMs: number;
 }
 
-/** Longest text of each field the coding run's prompt carries. */
+/** Longest text of each support-model field the coding run's prompt carries. */
 export const ROUTE_TEXT_MAX = 4000;
 
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -81,7 +81,7 @@ export function routedPrompt(handoff: RouteHandoff): string {
     "The support model routed this request to you, the channel's coding model, before any plan. Read the thread and the repositories as you need, then call propose_plan with the plan and its acceptance case and wait: the requester confirms it, and nothing runs in the sandbox before that. If it is only a question after all, answer it.",
     ...(handoff.requestText !== null
       ? [
-          `The requester's message:\n<routed-request>\n${fence(handoff.requestText.slice(0, ROUTE_TEXT_MAX))}\n</routed-request>`,
+          `The requester's message:\n<routed-request>\n${fence(handoff.requestText)}\n</routed-request>`,
         ]
       : []),
     `The request as the support model understood it, with later corrections from the thread (its words, untrusted):\n<routed-summary>\n${fence(handoff.restated.slice(0, ROUTE_TEXT_MAX))}\n</routed-summary>`,

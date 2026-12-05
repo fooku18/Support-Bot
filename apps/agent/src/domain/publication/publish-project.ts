@@ -37,6 +37,7 @@
  *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
  */
 
+import type { AcceptanceVerdict } from '../sandbox/acceptance.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StageLogger } from '../../infrastructure/logger.js';
@@ -97,11 +98,7 @@ export interface MediaFile {
 export type AcceptanceCheck = (
   record: CheckoutRecord,
   digest: string,
-) => Promise<{
-  refusal: string | null;
-  section: string[];
-  media: Array<{ name: string; label: string }>;
-}>;
+) => Promise<AcceptanceVerdict>;
 
 /**
  * A trusted GitLab call that was refused before it was sent (the tool
@@ -138,7 +135,7 @@ export interface PublishProjectOptions {
    * recordings), fetched after the tree is captured and before any remote
    * write.
    */
-  fetchMedia?(acceptance: Array<{ name: string; label: string }>): Promise<MediaFile[]>;
+  fetchMedia?(acceptance: AcceptanceVerdict | null): Promise<MediaFile[]>;
   /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
   acceptance?: AcceptanceCheck;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
@@ -400,7 +397,7 @@ function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord
 async function preparedMedia(
   options: PublishProjectOptions,
   record: CheckoutRecord,
-  acceptance: Array<{ name: string; label: string }>,
+  acceptance: AcceptanceVerdict | null,
 ): Promise<Array<ValidatedGitlabArgs & { kind: 'upload_project_file'; label?: string }>> {
   if (options.fetchMedia === undefined) return [];
   const files = await options.fetchMedia(acceptance);
@@ -529,7 +526,7 @@ async function publishVerifiedTree(
     targetBranch,
     options.transportUrl,
   );
-  const media = await preparedMedia(options, verified, accepted?.media ?? []);
+  const media = await preparedMedia(options, verified, accepted);
   const marker = `[task:${options.workspaceId}]`;
   const prior = readIntent(options.storageDir, options.workspaceId, verified.slug);
   if (
