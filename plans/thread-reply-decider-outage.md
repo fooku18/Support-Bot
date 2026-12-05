@@ -39,7 +39,13 @@ anyone else stay silent as before.
 
 ## Verification
 
-- Deterministic: the two new tests fail without the source change and pass with it.
+- Deterministic: the two new tests fail without the source change and pass with it. T0–T2 pass at `1ab95bae`
+  (Linux-only tests: none affected).
+- T3 `application` (Linux container): passed, 92 records, 102 s.
+- T5 `answer-continuity` (gateway, local test instance on this branch): passed. The local instance has no reply
+  decider, so it checks thread intake only; the outage path itself is covered by the tests above and the live check
+  below.
+- Live: pending, see open items.
 
 ## Rollout
 
