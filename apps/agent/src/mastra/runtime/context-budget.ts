@@ -4,7 +4,11 @@ import type {
   ProcessLLMRequestResult,
   Processor,
 } from '@mastra/core/processors';
-import { RULE_BLOCK } from '../../domain/publication/repository-rules.js';
+import {
+  issuedRuleBlocks,
+  ruleBlocksEvicted,
+  type IssuedRuleBlock,
+} from '../../domain/publication/repository-rules.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type PromptMessage = Prompt[number];
@@ -34,6 +38,9 @@ export const omittedToolResult = (tokens: number) =>
 export const omittedStepResult = (tokens: number) =>
   `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
 
+export const omittedRuleFile = (file: string) =>
+  `[Repository rule file ${file} left out to fit the context budget; read it with read_file if you need it.]`;
+
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
 function fileTokens({ data, mediaType }: FilePart) {
@@ -59,12 +66,10 @@ function resultText(output: ToolResultOutput): string {
   return typeof output.value === 'string' ? output.value : '';
 }
 
-function rulePaths(messages: PromptMessage[]): string[] {
+function ruleBlocks(messages: PromptMessage[]): IssuedRuleBlock[] {
   return messages.flatMap((message) =>
     message.role === 'tool'
-      ? message.content.flatMap((part) =>
-          [...resultText(part.output).matchAll(RULE_BLOCK)].map((match) => match[1]!),
-        )
+      ? message.content.flatMap((part) => issuedRuleBlocks(resultText(part.output)))
       : [],
   );
 }
@@ -125,9 +130,9 @@ function shrinkPart(
   receipt: (tokens: number) => string,
   keep: (path: string) => boolean,
 ): ResultPart {
-  const rules = [...resultText(part.output).matchAll(RULE_BLOCK)]
-    .filter((match) => keep(match[1]!))
-    .map((match) => match[0]);
+  const rules = issuedRuleBlocks(resultText(part.output))
+    .filter((rule) => keep(rule.path))
+    .map((rule) => rule.block);
   return {
     ...part,
     output: {
@@ -177,6 +182,42 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
   return total;
 }
 
+function dropRules(turns: Group[], total: number, limit: number): number {
+  const rules = turns
+    .flatMap((group, order) =>
+      group.dropped
+        ? []
+        : group.messages.flatMap((message, at) =>
+            message.role === 'tool'
+              ? message.content.flatMap((part, index) =>
+                  issuedRuleBlocks(resultText(part.output)).map((rule) => ({
+                    group,
+                    order,
+                    at,
+                    index,
+                    rule,
+                  })),
+                )
+              : [],
+          ),
+    )
+    .sort((a, b) => a.order - b.order || b.rule.block.length - a.rule.block.length);
+  for (const { group, at, index, rule } of rules) {
+    if (total <= limit) break;
+    const message = group.messages[at] as ToolMessage;
+    const part = message.content[index]!;
+    const value = resultText(part.output).replace(rule.block, () => omittedRuleFile(rule.path));
+    const content = [...message.content];
+    content[index] = { ...part, output: { type: 'text' as const, value } };
+    const messages = [...group.messages];
+    messages[at] = { ...message, content };
+    const tokens = messages.reduce((sum, each) => sum + estimatePromptTokens(each), 0);
+    total -= group.tokens - tokens;
+    Object.assign(group, { messages, tokens });
+  }
+  return total;
+}
+
 const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type: 'text', text }] });
 
 /**
@@ -184,8 +225,9 @@ const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type:
  * user asked. The opening request of the history window, the current request
  * and the latest turn are kept. Old tool results shrink to a short receipt
  * first, oldest first, keeping the repository rule files no later result
- * repeats; only then are whole older turns left out, and then the latest
- * step's results, largest first. A note marks each left-out range, and a
+ * repeats; only then are whole older turns left out, then the latest step's
+ * results, largest first, and then rule files, oldest first. A note marks
+ * each left-out range, rule files evicted from the prompt are reported, and a
  * history that opens on an assistant turn gets one in front, so the model
  * never reads a gap as an empty user message.
  */
@@ -200,9 +242,13 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
 
+  const issued = new Set(ruleBlocks(prompt).map((rule) => rule.mac));
   const later = turns.map(() => new Set<string>());
   for (let index = turns.length - 2; index >= 0; index--)
-    later[index] = new Set([...later[index + 1]!, ...rulePaths(turns[index + 1]!.messages)]);
+    later[index] = new Set([
+      ...later[index + 1]!,
+      ...ruleBlocks(turns[index + 1]!.messages).map((rule) => rule.path),
+    ]);
   for (const [index, group] of turns.entries()) {
     if (total <= limit) break;
     if (group === latest || !group.messages.some((message) => message.role === 'tool')) continue;
@@ -219,6 +265,7 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
     total -= group.tokens;
   }
   if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
+  if (total > limit) total = dropRules(turns, total, limit);
   if (total > limit && opening && opening !== current) {
     opening.dropped = true;
     total -= opening.tokens;
@@ -243,6 +290,10 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   }
   const first = fitted.findIndex((message) => message.role !== 'system');
   if (fitted[first]?.role === 'assistant') fitted.splice(first, 0, note(MISSING_START_NOTE));
+  if (issued.size > 0) {
+    const present = new Set(ruleBlocks(fitted).map((rule) => rule.mac));
+    ruleBlocksEvicted([...issued].filter((mac) => !present.has(mac)));
+  }
   return fitted;
 }
 

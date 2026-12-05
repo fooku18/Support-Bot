@@ -410,16 +410,27 @@ lists the project's other rule files. A read, write or edit of a file then
 adds the `AGENTS.md` and `CLAUDE.md` of the file's directories and the
 `.claude/rules/**/*.md` files that apply to it, each once per run segment: a
 rule in `<dir>/.claude/rules/` applies below `<dir>`, and with `paths:` in its
-front matter only to files those globs (relative to `<dir>`) match. The text
-always comes from the clone's base commit in the agent's object store, never
-from the working copy the model edits, and is marked as repository text in a
-`<repository-rules path="…">` block. Each file is cut at 8,000 characters,
-and a segment adds at most 32 KiB of rule files on reads and edits; past that
-the result names the files left out. A clone of another branch adds no rule
-files. The context budget keeps these blocks when it shrinks an older tool
-result, unless a later result repeats them. The instructions say to follow the
-rule files for the shape of the code and to edit one only when the plan names
-it. Explore mode adds the root files to its clone result only.
+front matter (YAML; a comma outside braces separates globs) only to files
+those globs (relative to `<dir>`) match. The directories are those of the
+file's resolved path inside the checkout; a path that resolves outside it gets
+no rules. The text always comes from the clone's base commit in the agent's
+object store, never from the working copy the model edits: at most 32 KiB of
+each blob is read, and each file is cut at 8,000 characters. A segment adds at
+most 32 KiB of rule files on reads and edits; past that the result names the
+files left out. A clone of another branch adds no rule files, and at most 500
+rule files per checkout are considered.
+
+Each rule file is a `<repository-rules path="…" mac="…">` block whose MAC the
+agent computes with a key generated at process start, so text a model writes
+into a file or a command prints is never taken for one. The context budget
+keeps verified blocks when it shrinks an older tool result, unless a later
+result repeats the same file; when the prompt still does not fit, it replaces
+blocks with a one-line pointer, oldest result and largest block first. A rule
+file evicted from the prompt is attached again on the next read or edit it
+applies to. After a restart the key changes, so blocks from before shrink like
+any other result. The instructions say to follow the rule files for the shape
+of the code and to edit one only when the plan names it. Explore mode adds the
+root files to its clone result only.
 
 The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 3,000 (`list_files`) per call.

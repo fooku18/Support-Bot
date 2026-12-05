@@ -113,8 +113,8 @@ it('clones into the thread workspace and reads, but never through an escaping li
   const { explore } = await binding();
   const cloned = await clone(explore, 'group/app');
   expect(cloned.output).toContain('cloned group/app (project 7) into group__app/');
-  expect(cloned.output).toContain(
-    '<repository-rules path="group__app/AGENTS.md">\nPrices are net.',
+  expect(cloned.output).toMatch(
+    /<repository-rules path="group__app\/AGENTS\.md" mac="[0-9a-f]{32}">\nPrices are net./,
   );
   expect(checks).toBe(2);
   const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;

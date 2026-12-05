@@ -596,13 +596,17 @@ describe('repository rule files', () => {
   it('the clone adds the root rule files; a read or edit adds those of its directories once per run', async () => {
     const t = await toolsFixture({ projects: [RULES] });
     const cloned = await t.text('clone_repository', { project: 'group/rules' });
-    expect(cloned).toContain('<repository-rules path="group__rules/AGENTS.md">\nROOT_RULES');
+    expect(cloned).toMatch(
+      /<repository-rules path="group__rules\/AGENTS\.md" mac="[0-9a-f]{32}">\nROOT_RULES/,
+    );
     expect(cloned).toContain('group__rules/web/AGENTS.md');
     expect(cloned).not.toContain('WEB_RULES');
     const read = await t.text('mastra_workspace_read_file', {
       path: 'group__rules/web/src/app.ts',
     });
-    expect(read).toContain('<repository-rules path="group__rules/web/AGENTS.md">\nWEB_RULES');
+    expect(read).toMatch(
+      /<repository-rules path="group__rules\/web\/AGENTS\.md" mac="[0-9a-f]{32}">\nWEB_RULES/,
+    );
     expect(read).not.toContain('ROOT_RULES');
     expect(read).not.toContain('SQL_RULES');
     expect(
@@ -617,8 +621,12 @@ describe('repository rule files', () => {
       path: 'group__rules/web/db/q.sql',
       content: 'select 1;\n',
     });
-    expect(written).toContain('<repository-rules path="group__rules/web/AGENTS.md">');
-    expect(written).toContain('<repository-rules path="group__rules/.claude/rules/sql.md">');
+    expect(written).toMatch(
+      /<repository-rules path="group__rules\/web\/AGENTS\.md" mac="[0-9a-f]{32}">/,
+    );
+    expect(written).toMatch(
+      /<repository-rules path="group__rules\/\.claude\/rules\/sql\.md" mac="[0-9a-f]{32}">/,
+    );
     await t.call('mastra_workspace_write_file', {
       path: 'group__rules/web/AGENTS.md',
       content: 'CHANGED\n',
