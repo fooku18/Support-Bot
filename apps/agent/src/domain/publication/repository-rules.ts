@@ -162,8 +162,7 @@ function normalizeWorkspacePath(raw: string): string | null {
 
 const notFound = (error: unknown) =>
   error instanceof Error &&
-  (error.name === 'FileNotFoundError' ||
-    error.name === 'DirectoryNotFoundError' ||
+  (['FileNotFoundError', 'DirectoryNotFoundError', 'NotDirectoryError'].includes(error.name) ||
     ['ENOENT', 'ENOTDIR'].includes((error as { code?: string }).code ?? ''));
 
 async function resolveWorkspacePath(
@@ -184,7 +183,8 @@ async function resolveWorkspacePath(
       const at = real.indexOf('/');
       return at <= 0 ? null : { slug: real.slice(0, at), file: real.slice(at + 1) };
     } catch (error) {
-      if (!notFound(error)) return null;
+      if (error instanceof Error && error.name === 'PermissionError') return null;
+      if (!notFound(error)) throw new RulesUnreadable(error);
       rest.unshift(parts.pop()!);
     }
   }
@@ -217,7 +217,6 @@ export class RepositoryRules {
   private readonly files = new Map<string, RuleFile>();
   private readonly unreadable = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
-  private seeded = false;
 
   constructor(
     private readonly options: {
@@ -356,16 +355,8 @@ export class RepositoryRules {
 
   seed(): Promise<void> {
     return this.serial(async () => {
-      if (this.seeded) return;
-      let complete = true;
-      for (const record of this.records()) {
-        const seeded = async () => {
-          await this.roots(record, await this.index(record));
-          return true;
-        };
-        complete = (await this.readable(seeded, false)) && complete;
-      }
-      this.seeded = complete;
+      for (const record of this.records())
+        await this.readable(async () => this.roots(record, await this.index(record)), []);
     });
   }
 
@@ -394,7 +385,7 @@ export class RepositoryRules {
   private async discover(
     raw: unknown,
     realpath: ResolvePath,
-  ): Promise<{ added: string[]; applicable: string[] }> {
+  ): Promise<{ added: string[]; applicable: string[]; self?: string }> {
     this.checkAborted();
     const target = await resolveWorkspacePath(raw, realpath);
     this.checkAborted();
@@ -428,13 +419,19 @@ export class RepositoryRules {
       const key = await this.join(record, entry);
       if (key !== null) added.push(key);
     }
-    return { added, applicable: applicable.filter((key) => this.files.has(key)) };
+    return {
+      added,
+      applicable: applicable.filter((key) => this.files.has(key)),
+      self: `${record.slug}/${target.file}`,
+    };
   }
 
   forPath(raw: unknown, realpath: ResolvePath): Promise<string> {
     return this.serial(() =>
       this.readable(async () => {
-        const { added } = await this.discover(raw, realpath);
+        const { added, self } = await this.discover(raw, realpath);
+        const read = self === undefined ? undefined : this.files.get(self);
+        if (read) read.shown = true;
         return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
       }, ''),
     );
@@ -460,14 +457,20 @@ export class RepositoryRules {
   }
 
   forRequest(maxChars: number): string | null {
-    for (const file of this.files.values()) file.shown = true;
-    return this.message(maxChars);
+    const composed = this.compose(maxChars);
+    for (const key of composed?.keys ?? []) this.files.get(key)!.shown = true;
+    return composed?.text ?? null;
   }
 
   message(maxChars: number): string | null {
+    return this.compose(maxChars)?.text ?? null;
+  }
+
+  private compose(maxChars: number): { text: string; keys: string[] } | null {
     if (this.files.size === 0) return null;
     const limit = Math.min(maxChars, RULES_MESSAGE_CHARS);
     const whole = new Map<string, string>();
+    const keys: string[] = [];
     let text = RULES_HEADER;
     for (const [key, file] of this.files) {
       const cap = file.root ? limit : Math.floor(limit * OTHER_RULES_SHARE);
@@ -478,8 +481,9 @@ export class RepositoryRules {
           : render(key, file, cap - text.length);
       if (text.length + rendered.part.length > cap) continue;
       text += rendered.part;
+      keys.push(key);
       if (rendered.whole) whole.set(file.oid, key);
     }
-    return text;
+    return { text, keys };
   }
 }

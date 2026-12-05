@@ -90,8 +90,10 @@ an independent reviewer (separate work).
    it (owner decision). A rule file committed as a symbolic link is skipped:
    its target, when it is a rule file, joins on its own.
 5. **Writes wait until their rules were shown (owner decisions after reviews 3
-   and 4).** Each model request marks every file of the set as shown, also
-   those listed by path or left out for size, so no write waits forever. A
+   and 4).** Each model request marks the files its message carries as shown,
+   also those listed by path or as left out for size, so no write waits
+   forever. A file the message has no room for at all stays unshown until
+   the model reads it with `read_file`, which marks it shown (review 9). A
    write passes the binding check before it discovers rules (review 6). A
    `write_file` or `edit_file` is refused while a rule file that applies to
    its path (root files included) has not been shown: "Repository rules
@@ -125,7 +127,8 @@ an independent reviewer (separate work).
    the mirror's contained `realpath`. A missing file or a dangling link
    resolves through its nearest existing parent, so new files get their
    directory's rules; a path the file system refuses (a link out of the
-   checkouts) gets none.
+   checkouts) gets none, and any other failure to resolve it refuses the write
+   like an unreadable rule (review 9).
 8. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size.
    A rule file's body is read only as far as the message can show it (at most
    32,000 bytes) and not at all when it can only be listed; front matter comes
@@ -236,15 +239,26 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       retrying and tell the user; seeding continues past a failed root file
       and repeats until complete; a rule object missing from the listing
       fails the listing instead of reading as empty.
+- [x] Review 9 (CodeRabbit): only rules the message carries, or the model
+      read, count as shown; seeding repeats every request until all root
+      files were read; a path the file system fails to resolve refuses the
+      write; a cancellation during the access check propagates.
 
 ## Verification
 
-- T0–T2 and the affected Linux-only suites pass; T3 sandbox (34 records)
-  and application (92 records) suites pass with images built from this
-  branch (2026-12-05).
+- Revision: the branch head named in the pull request description, which
+  also links its CI run; the local runs below used the same tree.
+- T0: `npm run typecheck:all`, `lint`, `knip`, `format:check`: pass.
+- T1 and T2: `npm test` in each workspace and at the root: pass; the
+  Linux-only suites (`sandbox-tools`, `session` and the other files that
+  need Linux) pass in a Linux container.
+- T3: `npm run test:native:integration -- --suite sandbox --image-tag <tag>`
+  (runtime and sandbox images built from this tree, 34 records) and
+  `--suite application` (92 records): pass (2026-12-06).
 - Live: BLOCKED until a T5 gateway run on the test instance. Coding and
   context changes need T5 before release.
-- Evidence: —
+- Evidence: the CI run linked from the pull request; the local T3 reports
+  stay on the test machine and hold no credentials.
 
 ## Rollout
 

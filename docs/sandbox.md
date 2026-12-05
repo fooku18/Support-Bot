@@ -442,8 +442,10 @@ rules updated: …").
   rules looked up. It is refused while a rule file that applies to its path
   has not been in a model request yet: "Repository rules updated: …; they
   apply to …; check them and repeat the write". Each model request marks the
-  files of the set as shown, also those listed by path or left out for size,
-  so the repeated write goes through after the model's next step. Two writes
+  files its message carries as shown, also those listed by path or as left out
+  for size, so the repeated write goes through after the model's next step. A
+  file the message has no room for at all stays unshown until the model reads
+  it with `read_file`. Two writes
   in one step are both refused. When Git fails to read the rules, the write is
   refused with "Repository rules could not be read for …; repeat the write",
   and nothing of the failed read is kept. When the same path fails a second
@@ -458,7 +460,8 @@ rules updated: …").
 - The directories are those of the path the file system resolves: the
   sandbox's own resolution after the confirmation, the mirror's before it.
   A missing file or a dangling link resolves through its nearest existing
-  parent; a path that leaves the checkouts gets no rules. Clones of another
+  parent; a path the file system refuses gets no rules, and any other failure
+  to resolve it refuses the write like an unreadable rule. Clones of another
   branch add nothing, and neither do clones of a project for which GitLab
   named no default branch.
 - The text always comes from the clone's base commit in the agent's object

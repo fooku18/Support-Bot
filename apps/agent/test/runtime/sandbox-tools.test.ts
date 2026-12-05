@@ -812,6 +812,23 @@ describe('repository rule files', () => {
       },
     });
     await expect(t.binding().rules(32 * 1024)).rejects.toThrow(/aborted/);
+    await t.nextRun({
+      gitlab: async (operation) => {
+        t.controller().abort();
+        return {
+          ok: false,
+          operation: operation.kind,
+          project: '78',
+          data: null,
+          pagination: {},
+          truncated: false,
+          warnings: [],
+          errorCategory: 'timeout',
+          error: 'timeout',
+        };
+      },
+    });
+    await expect(t.binding().rules(32 * 1024)).rejects.toThrow(/aborted/);
   });
 
   it('a run whose workspace access is gone shows none of its rules', async () => {

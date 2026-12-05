@@ -1493,7 +1493,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       };
       const authorized = () => context.authorize().then(() => true, refused);
       if (!(await authorized())) return null;
-      if (!(await accessProblem().then((problem) => problem === null, refused))) return null;
+      const passed = await accessProblem().then((problem) => problem === null, refused);
+      context.signal.throwIfAborted();
+      if (!passed) return null;
       await rules.seed();
       if (!(await authorized())) return null;
       context.signal.throwIfAborted();

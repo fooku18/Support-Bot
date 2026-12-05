@@ -519,6 +519,56 @@ describe('repository rules', () => {
     ]);
   });
 
+  it('seeds again after a clone whose root files failed, once seeding had nothing to do', async () => {
+    const { base, record } = checkout({ 'AGENTS.md': 'ROOT AGENTS' });
+    const records: CheckoutRecord[] = [];
+    let broken = true;
+    const segment = new RepositoryRules({
+      checkouts: () => records,
+      checkoutDir: (slug) => path.join(base, broken ? 'missing' : slug),
+      log: createStageLogger('repository-rules-test'),
+    });
+    await segment.seed();
+    records.push(record);
+    expect(await segment.forClone(record)).toBe('');
+    broken = false;
+    await segment.seed();
+    expect(shown(segment.message(RULES_MESSAGE_CHARS))).toEqual([`${SLUG}/AGENTS.md`]);
+  });
+
+  it('marks only rules the message shows, and a rule file the model read', async () => {
+    const { rules, realpath } = checkout({
+      'AGENTS.md': 'R'.repeat(5000),
+      'web/AGENTS.md': 'WEB',
+    });
+    const segment = rules();
+    await segment.seed();
+    expect(await segment.forPath(`${SLUG}/web/x.ts`, realpath)).toBe(
+      `\n\nRepository rules updated: ${SLUG}/web/AGENTS.md.`,
+    );
+    expect(shown(segment.forRequest(6000))).toEqual([`${SLUG}/AGENTS.md`]);
+    const refusal = `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/a.ts; check them and repeat the write.`;
+    expect(await segment.beforeWrite(`${SLUG}/web/a.ts`, realpath)).toBe(refusal);
+    segment.forRequest(6000);
+    expect(await segment.beforeWrite(`${SLUG}/web/a.ts`, realpath)).toBe(refusal);
+    expect(await segment.forPath(`${SLUG}/web/AGENTS.md`, realpath)).toBe('');
+    expect(await segment.beforeWrite(`${SLUG}/web/a.ts`, realpath)).toBeNull();
+  });
+
+  it('refuses a write whose path the file system fails to resolve, unless it refuses the path', async () => {
+    const { rules } = checkout({ 'AGENTS.md': 'ROOT' });
+    const segment = rules();
+    const failing = (name: string) => async () => {
+      const error = new Error(`${name} for the path`);
+      error.name = name;
+      throw error;
+    };
+    expect(await segment.beforeWrite(`${SLUG}/a.ts`, failing('Error'))).toBe(
+      `Repository rules could not be read for ${SLUG}/a.ts; repeat the write.`,
+    );
+    expect(await segment.beforeWrite(`${SLUG}/b.ts`, failing('PermissionError'))).toBeNull();
+  });
+
   it('reads the paths of front matter in its simple forms', () => {
     expect(frontMatterPaths('no front matter')).toBeNull();
     expect(frontMatterPaths('---\ndescription: x\n---\nbody')).toBeNull();
