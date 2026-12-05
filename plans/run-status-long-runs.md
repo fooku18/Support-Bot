@@ -279,10 +279,11 @@ and no run had to be cancelled.
 - [ ] A natural long coding run on staging (10+ minutes, more than 8 distinct
       lines) whose status line keeps updating. Observation only; the short
       runs above showed no freeze.
-- [ ] Adapter, run 2 (`a083e09e`): the same thread reply was handled twice
+- [x] Adapter, run 2 (`a083e09e`): the same thread reply was handled twice
       after Slack redelivered it during a slow resume, and the second attempt
       got a 409 and a refusal notice. Not caused by this change. Fixed in
-      [slack-event-redelivery.md](slack-event-redelivery.md).
+      [slack-event-redelivery.md](slack-event-redelivery.md),
+      deployed to staging on 2026-12-05 and observed there.
 
 - [ ] Orphan line after a failed presentation: a line among a segment's first
       8 can still post after the cleanup, as before. It is cleared by the next
