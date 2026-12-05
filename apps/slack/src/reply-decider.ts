@@ -6,7 +6,7 @@ export type ReplyDecision =
       probability?: number;
       failure?: undefined;
     }
-  | { reply: false; reason: 'decider_unavailable'; failure: string; probability?: undefined };
+  | { reply: boolean; reason: 'decider_unavailable'; failure: string; probability?: undefined };
 
 export interface ThreadMessage {
   author: 'assistant' | 'requester' | 'other';
@@ -186,7 +186,7 @@ export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null 
         : { reply: false, reason: 'empty' };
     const answer = await ask(describe(message, requester, recent), QUESTION, TIMEOUT_MS);
     if (answer.failure !== undefined)
-      return { reply: false, reason: 'decider_unavailable', failure: answer.failure };
+      return { reply: requester, reason: 'decider_unavailable', failure: answer.failure };
     return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
   };
 }

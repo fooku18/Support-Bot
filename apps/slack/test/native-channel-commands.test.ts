@@ -295,6 +295,29 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path === '/agents/cancel')).toHaveLength(1);
   });
 
+  it('starts a follow-up of the requester but not of another participant while the reply decider is down', async () => {
+    const { send, calls, responses } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
+      THREAD_REPLY_DECIDER_MODEL: 'decider-model',
+    });
+    responses.set('/v1/classify', () => new Response('no healthy upstream', { status: 503 }));
+    await send('close the MR', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: true,
+        requester: false,
+        requesterId: 'U9',
+      }),
+    );
+    await send('close the MR', { type: 'message', user: 'U2', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+  });
+
   it('lets the reply decider judge messages of other thread participants', async () => {
     const { send, calls, responses, installation } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
