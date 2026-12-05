@@ -63,7 +63,7 @@ export async function sessionFixture(
   const provider = new FakeSandboxProvider({
     endpoint: endpoint(),
     token: TOKEN,
-    health: { protocol: 2, version: '0.1.0', revision: 'rev-test' },
+    health: { protocol: 3, version: '0.1.0', revision: 'rev-test' },
     workspace: 'live',
   });
   const warnings: string[] = [];

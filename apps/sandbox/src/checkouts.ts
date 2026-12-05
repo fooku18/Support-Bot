@@ -781,6 +781,14 @@ export class Checkouts {
           .map((entryPath) => entryPath.slice(0, 1024)),
         reason: reason.slice(0, 1000),
       });
+      const scratch = `${SANDBOX_SCRATCH_DIR}/`;
+      if (
+        changed.some((entry) => entry.path.startsWith(scratch)) ||
+        deleted.some((name) => name.startsWith(scratch))
+      )
+        return incomplete(
+          `indexed changes in ${scratch} cannot be transferred; keep recordings untracked and restore any modified tracked files there`,
+        );
       if (unreadable[0] !== undefined) {
         const more = unreadable.length > 1 ? ` (and ${unreadable.length - 1} more)` : '';
         return incomplete(`${unreadable[0].message}${more}`);

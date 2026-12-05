@@ -352,6 +352,29 @@ describe('tree digests', () => {
 });
 
 describe('changes', () => {
+  it('refuses staged acceptance recordings and preserves tracked scratch files', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(
+      daemon,
+      'demo',
+      source(h.root, 'src-tree', { '.acceptance/original.txt': 'original' }),
+    );
+    const checkout = path.join(h.workspace, 'demo');
+    writeTree(checkout, { '.acceptance/after.webm': 'recording' });
+    git(checkout, 'add', '-f', '.acceptance/after.webm');
+    const refused = { complete: false, files: [], deleted: [] };
+    expect((await changesReply(daemon)).result).toMatchObject(refused);
+    git(checkout, 'reset', '--', '.acceptance/after.webm');
+    expect((await changesReply(daemon)).result).toMatchObject({
+      complete: true,
+      files: [],
+      deleted: [],
+    });
+    fs.unlinkSync(path.join(checkout, '.acceptance/original.txt'));
+    expect((await changesReply(daemon)).result).toMatchObject(refused);
+  });
+
   it('returns the transferable changes since the last upload', async () => {
     const h = harness();
     const daemon = await h.start();

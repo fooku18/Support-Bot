@@ -295,3 +295,18 @@ drain first.
   records, `artifacts/native/tools/35bd71c8`), application (92 records,
   `artifacts/native/application/7bbbbb2f`) and sandbox (37 records,
   `artifacts/native/sandbox/a2094cb5`).
+
+## CodeRabbit review of 8ea03b2
+
+- Watch admission runs before the publisher can write its journal. A
+  regression test published once, prepared a verified update, refused its
+  watch admission and compared the retained journal with the prior record.
+- Sandbox protocol 3 enforces the paired rollout before checkout transfer.
+  Untracked recordings stay in the sandbox. An indexed change or deletion
+  under the checkout's root `.acceptance/` refuses synchronization so the
+  mirror keeps its previous files.
+- T0, T1 (2,798 passed, two skipped in admin) and T2 (237 tests) passed.
+  T3 passed tools (21 records,
+  `artifacts/native/tools/8d553694`), application (92 records,
+  `artifacts/native/application/8130ce99`) and sandbox (37 records,
+  `artifacts/native/sandbox/89fa54e0`).

@@ -542,6 +542,30 @@ describe('the publish tool', () => {
     ]);
   });
 
+  it('preserves the prior publication journal when watch admission refuses the next update', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    const prior = readIntent(t.storageDir, WORKSPACE_ID, SLUG);
+    expect(prior).not.toBeNull();
+    await t.nextRun({
+      watch: {
+        begin() {
+          throw new Error('an earlier publication awaits watch recovery');
+        },
+        confirmed: vi.fn(),
+        abandon: vi.fn(),
+      },
+    });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'next update',
+    });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/pipeline watch could not record/);
+    expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toEqual(prior);
+  });
+
   it('a pending watch that cannot be written refuses before any GitLab write; an uncertain outcome keeps the pending record (C-R3-01)', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

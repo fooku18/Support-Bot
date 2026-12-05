@@ -26,8 +26,8 @@ request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
 The daemon listens only once `dockerd` is ready, so a `tcpSocket` readiness
 probe on 8080 means "ready for work".
 
-`GET /v1/health` answers `{protocol, version, revision}` (protocol 2 since
-PR B2 added the file API, the media directory and videos). The agent refuses a
+`GET /v1/health` answers `{protocol, version, revision}` (protocol 3 for
+acceptance recording import and scratch-file isolation). The agent refuses a
 daemon whose `protocol` differs from its own (the pod is deleted and both
 values are reported) and logs a different `revision`. The wire contract is
 [`apps/sandbox/src/protocol.ts`](../apps/sandbox/src/protocol.ts); the
@@ -484,9 +484,9 @@ A browser case scripts its flow (for example Playwright with `recordVideo`,
 `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` and the image's
 `/app/node_modules/playwright-core` when the repository has none) with the
 same fixture and viewport on both sides and writes the recording into the
-checkout's `.acceptance/` directory, which never transfers to the mirror and
-is never published (the daemon leaves its untracked files out of every
-upload, change set and digest). `video` names an output file. Acceptance clears that
+checkout's `.acceptance/` directory. The daemon excludes untracked recordings
+from change sets and digests. Staging a recording or changing a tracked file
+in that directory refuses synchronization. `video` names an output file. Acceptance clears that
 file before each run so only the current command can supply its recording. The daemon converts
 it (`POST /v1/media/import`, from the recording's start, at most 120 s) and
 keeps it in `/workspace/.media` as a `video-…mp4`. A recording the daemon
