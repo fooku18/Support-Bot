@@ -183,9 +183,19 @@ and the rebase onto #151–#153. The hand-off case (decision 7) is covered by
 
 ## Open items
 
-- [ ] After the deploy: check that `native.segment.ended` on staging carries
-      `steps`, `maxSteps`, `noAnswer`, `forced` and `finishReason`. No run had
-      ended since the deploy when it was checked (midnight).
+- [x] After the deploy: `native.segment.ended` on staging carries `steps`,
+      `maxSteps`, `noAnswer`, `forced` and `finishReason`. All 7 segments of
+      the staging observation on 2026-12-05 had them
+      ([run-status-long-runs.md](run-status-long-runs.md#staging-observation-not-acceptance)).
+      Every segment had `forced: none` and `maxSteps: 80`. The final segments
+      had `finishReason: stop` and 1 to 14 steps. `maxSteps` is 80 for every
+      run because the limits follow the process's coding mode (staging runs
+      `sandbox`), as `docs/kubernetes-runtime.md` describes.
+- [ ] A segment that suspends on a question logs `noAnswer: true` with
+      `finishReason: suspended`, for example run `e508d7c4` at step 5. Any
+      dashboard or alert must count `noAnswer` only when `finishReason` isn't
+      `suspended`. Alternatively, the log could report `noAnswer` only for
+      unsuspended endings.
 
 - [ ] A spare step or summary retry before giving up.
 - [ ] A "N steps left" heads-up.

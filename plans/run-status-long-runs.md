@@ -229,11 +229,62 @@ thread:
   `1c94c78f`, Helm revision 103). Not below `901185b`: the liveness probe
   uses `/livez`, which #153 added.
 
+### Staging observation (not acceptance)
+
+On 2026-12-05, 09:46 to 10:06 UTC, the rollout thread posted in `#test-1234`
+as the operator, with the operator's consent. It used only the test repo
+`code/frontend-catalog-backend/lumi-test`. Nothing was pushed or published,
+and no run had to be cancelled.
+
+- **Smoke: pass.**
+  - Run `9f68d4e9`: "Thinking…" appeared after 4 s and the answer after
+    9 s, under "✅ Done · _Claude Sonnet 5.5_".
+  - The status message and the hourglass were removed afterwards.
+- **Long coding run: partial.**
+  - Two plan-then-code runs, each handed to the channel's coding model:
+    - Run 1: planning `e508d7c4`, coding `d0615886`. 29 tool calls,
+      327 s.
+    - Run 2: planning `a083e09e`, coding `b00026bf`. 27 tool calls,
+      236 s.
+  - The status line followed the work until the answer, then was removed.
+    No line was frozen.
+  - Longest time on one line: 2.5 min of "Starting the sandbox (up to
+    2 min)…". That was accurate: the sandbox pod waited for a gVisor node
+    scale-up.
+  - Not shown: a run of 10+ minutes with more than 8 distinct lines. The
+    test repo is too small for that, and repeated commands show the same
+    label. That case stays covered by the T1 regression ("keeps updating
+    past eight lines") and needs a natural long run on staging.
+- **Fast answer to a plan question: pass.**
+  - Run 1: the reply came 4.6 s after the question was posted, not the 1–2 s
+    planned (Slack tool latency).
+  - The run resumed, answered under "✅ Done", handed off, and the coding
+    run's status line appeared.
+- **Logs: pass.**
+  - Every segment's `native.segment.ended` carries the new fields; see
+    [final-answer-without-text.md](final-answer-without-text.md#open-items).
+  - No `/native-status` refusals, no 4xx or 5xx, and no errors in the agent,
+    adapter, admin or cli-runtime logs.
+  - 0 restarts, and no run ended "⚠️ Stopped".
+- **Evidence:**
+  - The Slack threads in `#test-1234`:
+    - [smoke](https://hitmeister.slack.com/archives/C01ELRHMBV4/p1796464016341869)
+    - [run 1](https://hitmeister.slack.com/archives/C01ELRHMBV4/p1796464042019629)
+    - [run 2](https://hitmeister.slack.com/archives/C01ELRHMBV4/p1796464471254619)
+  - Agent and adapter log extracts on the dev sandbox (temporary scratchpad
+    of the rollout thread).
+
 ## Open items
 
-- [ ] Post-deploy observation (not acceptance): the operator's smoke reply in
-      the test channel and the next long coding run on staging, whose status
-      line should keep updating.
+- [ ] A natural long coding run on staging (10+ minutes, more than 8 distinct
+      lines) whose status line keeps updating. Observation only; the short
+      runs above showed no freeze.
+- [ ] Adapter, run 2 (`a083e09e`): the same thread reply
+      (`message_ts=1796464887.025139`) was handled twice, 0.4 s apart: first
+      "question answered", then "question answer refused … (409)". The run
+      resumed normally. The reply path in `native-application.ts` has no
+      per-message dedupe. A refused answer also calls `refuse`, which may
+      show a refusal notice. Not caused by this change; to investigate.
 
 - [ ] Orphan line after a failed presentation: a line among a segment's first
       8 can still post after the cleanup, as before. It is cleared by the next
