@@ -55,6 +55,7 @@ function mergedConfig(
   name: string,
   files: string[],
   proxy: Record<string, string> | null,
+  hasDefaultEnvFile = true,
 ): { result: ComposeOverride; merged: Merged; dir: string } {
   const dir = fs.mkdtempSync(path.join(scratch, `${name}-`));
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
@@ -69,7 +70,10 @@ function mergedConfig(
   );
   fs.writeFileSync(
     stored,
-    result.yaml.replaceAll('/usr/local/share/sandbox/goprivate.env', defaults),
+    result.yaml.replaceAll(
+      '/usr/local/share/sandbox/goprivate.env',
+      hasDefaultEnvFile ? defaults : path.join(dir, 'missing.env'),
+    ),
   );
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
@@ -178,11 +182,28 @@ describe.skipIf(version === null)(
           ['compose.yaml', 'override.yaml'],
           value ? { GOPRIVATE: value } : null,
         );
+        for (const name of ['external', 'inherited']) {
+          expect(merged.services[name]!.environment).toMatchObject({
+            GOPRIVATE: 'repo.test',
+            OTHER: 'example',
+          });
+        }
         expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
         expect(merged.services.empty!.environment).toHaveProperty('GOPRIVATE', '');
         expect((merged.services.fallback!.environment as Json).GOPRIVATE).toBe(value);
       },
     );
+
+    it('can load a stack on a sandbox image without the default env file', () => {
+      const { merged } = mergedConfig(
+        'private-modules',
+        ['compose.yaml', 'override.yaml'],
+        null,
+        false,
+      );
+      expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
+      expect(merged.services.fallback!.environment).not.toHaveProperty('GOPRIVATE');
+    });
 
     it("keeps the repository's own environment values and build args", () => {
       const { merged } = mergedConfig('env-merge', ['compose.yaml'], PROXY);

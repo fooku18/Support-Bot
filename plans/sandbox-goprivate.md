@@ -10,7 +10,7 @@ The sandbox image has no Go toolchain. Go runs inside containers, where private 
 
 Combine deployment and request patterns in command environments, keeping each pattern once. Pass `GOPRIVATE` by name to Docker containers and builds. Compose overrides forward it in service environments and build arguments independently, preserving repository-defined values in each.
 
-The sandbox image ships an env file containing the bare name `GOPRIVATE`. Docker reads it ahead of caller-provided env files. For a Compose service with env files, the generated override places the default first and preserves the repository file order. Compose reads the file values in the sandbox.
+The sandbox image ships an env file containing the bare name `GOPRIVATE`. Docker reads it ahead of caller-provided env files. For a Compose service with env files, the generated override places the default first and preserves the repository file order. Compose reads the file values in the sandbox. When a service inherits from an external Compose file, only Compose can see the parent's environment, build args and env files. The generator leaves GOPRIVATE and the env-file list to Compose throughout that inheritance chain. A repository that wants host pass-through for such a service can declare `GOPRIVATE` by name.
 
 ## Work
 
@@ -28,8 +28,25 @@ The sandbox image ships an env file containing the bare name `GOPRIVATE`. Docker
 - After review, the full workspace package run passed with 2,756 tests passing and two admin tests skipped.
 - CodeRabbit review at `85df9d8`: two real Compose cases and both Docker shim invocation tests failed before correcting env-file precedence. Afterward, Compose passed with the deployment value set and unset. Direct container runs confirmed that a repository value wins, an explicit empty stays empty, and a file without the key inherits the deployment pattern.
 - Env-file fix (apps tree `82add7fc6aa74f88ae41e943cce120b5be8e3389`): lint, typecheck, Knip, formatting and 237 root tests passed. Workspace packages passed 2,758 tests with two admin tests skipped. The [T3 tools report](../artifacts/native/tools/512e0c2c/summary.json) recorded 21 passes, the [T3 sandbox report](../artifacts/native/sandbox/232336a6/summary.json) recorded 34 and the rebuilt sandbox passed all 26 runc contract checks.
+- External inheritance and old-image compatibility (apps tree `e187c8138b09cfe9ee16c5492b3de8fe7213749d`): two real Compose cases failed on `85248d7`; all 41 focused Compose tests passed after the change. Static checks, 237 root tests and 2,759 package tests passed (two admin tests skipped). [T3 tools](../artifacts/native/tools/1b7d51cd/summary.json) passed 21 checks and [T3 sandbox](../artifacts/native/sandbox/41fd5b42/summary.json) passed 34.
 - Live acceptance is **BLOCKED** before release. It requires the designated test instance and Slack, both outside this work order.
+
+### Reproduce the container checks
+
+Commit `85248d7180d47b13b007e2fa956149e20774c4fb` contains the sandbox sources used to build the tested image, ID `sha256:405a84e5ab2b321c9366a3a11b69ff3990020b0e40bd93700889a7e98026e4ab`. From that revision, run the following in the checkout. The three output lines are `repo.test`, an empty line and `deployment.test`.
+
+```sh
+docker build -f deploy/Dockerfile --target sandbox -t support-agent/sandbox:wp2c-check .
+for fixture in repo empty unrelated; do
+  GOPRIVATE=deployment.test docker run --rm --entrypoint /usr/bin/printenv \
+    --env-file deploy/sandbox/goprivate.env \
+    --env-file "apps/agent/test/domain/sandbox/fixtures/compose/private-modules/$fixture.env" \
+    support-agent/sandbox:wp2c-check GOPRIVATE
+done
+```
 
 ## Rollout
 
-An operator can merge after review and deploy the rebuilt sandbox image before the updated agent. The agent references the default env file installed by that image.
+An operator deploys the rebuilt sandbox image first. For Kubernetes, update the pod template to its immutable image digest, drain active work, and let the provider suspend old hot workspaces while retaining their claims. Resume on the new template and verify each pod's image ID before using the updated agent. For the static provider, drain work and recreate the sandbox with the new image and its existing workspace volume. See [sandbox lifecycle](../docs/sandbox.md) and [deployment and recovery](../docs/production-recovery.md).
+
+Compose treats the default env file as optional. An adopted old pod can load and tear down an existing stack while it awaits replacement. Deployment-pattern forwarding for services with env files requires the new sandbox image.

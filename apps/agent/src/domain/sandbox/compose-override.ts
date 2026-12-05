@@ -546,7 +546,7 @@ function resolveExtends(
         service: name,
         reason: `extends "${parent ?? '?'}" from ${asText(spec.file) ?? 'another file'}, which is not read: inherited ports, names and environment are not analysed`,
       });
-    return own;
+    return service;
   }
   if (parent === null || !isRecord(services[parent]) || seen.includes(parent) || parent === name) {
     if (seen.length === 0)
@@ -900,8 +900,11 @@ function buildServiceOverride(
   const repoEnvironment = record(service.environment);
   const environment = proxyValues(repoEnvironment, allNames);
   const files = envFiles(service.env_file);
-  const defaultEnvFile = files.length > 0 && !Object.hasOwn(repoEnvironment, 'GOPRIVATE');
-  if (defaultEnvFile) delete environment.GOPRIVATE;
+  // An external extends survives local inheritance. Only Compose knows its env files and values.
+  const externalParent = service.extends !== undefined;
+  const defaultEnvFile =
+    !externalParent && files.length > 0 && !Object.hasOwn(repoEnvironment, 'GOPRIVATE');
+  if (defaultEnvFile || externalParent) delete environment.GOPRIVATE;
   for (const key of [...PROXY_PASS_THROUGH, ...Object.keys(FIXED_ENVIRONMENT)]) {
     const repoValue = repoEnvironment[key];
     if (repoValue !== undefined && repoValue !== null && asText(repoValue) !== environment[key])
@@ -912,6 +915,7 @@ function buildServiceOverride(
   if (service.build !== undefined) {
     const repoArgs = record(record(service.build).args);
     buildArgs = proxyValues(repoArgs, allNames);
+    if (externalParent) delete buildArgs.GOPRIVATE;
     for (const key of PROXY_PASS_THROUGH)
       if (repoArgs[key] !== undefined && repoArgs[key] !== null)
         changes.push(`build arg ${key} replaced (the repository sets it)`);
@@ -922,7 +926,9 @@ function buildServiceOverride(
       extraHosts: hosts,
       environment,
       buildArgs,
-      envFiles: defaultEnvFile ? ['/usr/local/share/sandbox/goprivate.env', ...files] : [],
+      envFiles: defaultEnvFile
+        ? [{ path: '/usr/local/share/sandbox/goprivate.env', required: false }, ...files]
+        : [],
     },
     changes,
   };

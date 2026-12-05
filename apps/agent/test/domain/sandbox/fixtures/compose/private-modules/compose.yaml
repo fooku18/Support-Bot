@@ -8,3 +8,8 @@ services:
   fallback:
     image: alpine
     env_file: unrelated.env
+  external:
+    extends: { file: base.yaml, service: base }
+    env_file: unrelated.env
+  inherited:
+    extends: external

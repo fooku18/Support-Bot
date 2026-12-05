@@ -55,13 +55,13 @@ function readOverride(yaml: string) {
   return { services, tagOf };
 }
 
-const PASS_THROUGH = {
-  GOPRIVATE: null,
+const PROXY_PASS_THROUGH = {
   HTTPS_PROXY: null,
   HTTP_PROXY: null,
   https_proxy: null,
   http_proxy: null,
 };
+const PASS_THROUGH = { ...PROXY_PASS_THROUGH, GOPRIVATE: null };
 const FIXED = { NODE_USE_ENV_PROXY: '1', NX_NATIVE_COMMAND_RUNNER: 'false', NX_TUI: 'false' };
 
 const noProxy = (entries: string) => ({
@@ -383,7 +383,10 @@ describe('compose override: environment', () => {
       expect(Object.keys(services).length).toBeGreaterThan(0);
       for (const [service, override] of Object.entries(services)) {
         const environment = override.environment as Json;
-        expect(environment, `${name}/${service}`).toMatchObject({ ...PASS_THROUGH, ...FIXED });
+        expect(environment, `${name}/${service}`).toMatchObject({
+          ...PROXY_PASS_THROUGH,
+          ...FIXED,
+        });
         expect(environment.NO_PROXY).toMatch(
           /^\$\{NO_PROXY:\+\$\{NO_PROXY\},\}.*localhost,127\.0\.0\.1/,
         );
