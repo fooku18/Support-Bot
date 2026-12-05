@@ -149,14 +149,22 @@ it.each([
   ['malformed', () => Promise.resolve(Response.json({ answers: {} }))],
   ['malformed', () => Promise.resolve(Response.json(null))],
   ['malformed', () => Promise.resolve(new Response('not json'))],
-])('stays silent when the model is unavailable: %s', async (failure, result) => {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(result);
-  await expect(createReplyDecider(env)!('and for yesterday?', false, true)).resolves.toEqual({
-    reply: false,
-    reason: 'decider_unavailable',
-    failure,
-  });
-});
+])(
+  'answers the requester and stays silent for others when the model is unavailable: %s',
+  async (failure, result) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(result);
+    await expect(createReplyDecider(env)!('and for yesterday?', false, true)).resolves.toEqual({
+      reply: true,
+      reason: 'decider_unavailable',
+      failure,
+    });
+    await expect(createReplyDecider(env)!('and for yesterday?', false, false)).resolves.toEqual({
+      reply: false,
+      reason: 'decider_unavailable',
+      failure,
+    });
+  },
+);
 
 it('bounds the message and recent history without splitting a surrogate pair', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply', 0.9));
