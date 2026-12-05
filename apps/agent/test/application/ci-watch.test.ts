@@ -527,6 +527,65 @@ describe('the pipeline watch', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
   });
 
+  it('gives back the reservation when settings refuse admission', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'busy', reason: 'CONFIG_HTTP_503' };
+    await p.pass(hooks);
+    expect(watchNow()).toMatchObject({ attempts: 0, fix: null });
+    expect(admitted.size).toBe(0);
+  });
+
+  it('retries an ended config-refused fix twice across restarts without spending another attempt', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    const refused = {
+      ...hooks,
+      fixRun: async (watch: CiWatch, eventId: string) => ({
+        ...(await hooks.fixRun(watch, eventId)),
+        transientConfigRefusal: true,
+      }),
+    };
+    for (let i = 0; i < 4; i++) await poller(1).pass(refused);
+    const base = fixEventId(SLUG, 100);
+    expect(admissions.map((a) => [a.eventId, a.attempts])).toEqual([
+      [base, 1],
+      [base + ':r1', 1],
+      [base + ':r2', 1],
+    ]);
+    expect(fixRunSlug(base + ':r2')).toBe(SLUG);
+    expect(reports[0]?.text).toContain(
+      'the settings service was unavailable for the fix run twice; a person must act',
+    );
+  });
+
+  it('defers a retry if a pending publication appeared during the trace read', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    onRead = (kind) => {
+      if (kind === 'get_job_trace') publish(p, B, true, { watched: false });
+    };
+    await p.pass({
+      ...hooks,
+      fixRun: async () => ({ state: 'ended', runId: 'old', transientConfigRefusal: true }),
+    });
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(admitted.size).toBe(1);
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: B });
+    onRead = () => {};
+    await poller().pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(0);
+    expect(watchNow()?.sha).toBe(B);
+    expect(admitted.size).toBe(1);
+  });
+
   it('ends the watch when the fix run published nothing', async () => {
     const p = poller();
     publish(p, A);

@@ -34,6 +34,7 @@ import {
   NativeInputEncodingError,
 } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
+import { ConfigUnavailable, fixConfigRefusal } from './configuration/native-configuration.js';
 import { CoordinatorError } from './errors.js';
 import type {
   IdentityRow,
@@ -223,12 +224,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
     /** Ends the run's hold on its sandbox; the run's last step. */
     let closeCoding: (() => void) | undefined;
+    let configRefused = false;
     try {
-      return await executeRun(r, input, handle, started, signal, (close) => {
-        closeCoding = close;
-      });
+      const run = () =>
+        executeRun(r, input, handle, started, signal, (close) => {
+          closeCoding = close;
+        });
+      if (!fixRunSlug(r.accepted.eventId)) return await run();
+      return await fixConfigRefusal.run(() => {
+        configRefused = true;
+      }, run);
     } finally {
       closeCoding?.();
+      if (configRefused)
+        await options.pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
+          [r.run_id, r.accepted.userId],
+        );
     }
   }
   async function executeRun(
@@ -1189,6 +1201,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }),
       );
     } catch (error) {
+      if (error instanceof ConfigUnavailable)
+        return { outcome: error.transient ? 'busy' : 'refused', reason: error.code };
       if (error instanceof CoordinatorError && error.code === 'answer_delivery_unknown')
         return { outcome: 'delivery_unknown' };
       if (error instanceof CoordinatorError)
@@ -1293,7 +1307,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // (C-R8-01).
         const waiting =
           active.has(found.run_id) || (await openQuestion(found.run_id)) !== undefined;
-        return { state: waiting ? 'waiting' : 'ended', runId: found.run_id };
+        if (waiting) return { state: 'waiting', runId: found.run_id };
+        const refusal = await options.pool.query(
+          `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
+             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome='confirmed')`,
+          [found.run_id, 'fix-config-refusal'],
+        );
+        return {
+          state: 'ended',
+          runId: found.run_id,
+          ...(refusal.rowCount ? { transientConfigRefusal: true } : {}),
+        };
       },
       admitFix: startFix,
       receipt: async (runId, project) => {
