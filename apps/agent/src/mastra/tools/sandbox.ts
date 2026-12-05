@@ -488,7 +488,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
-  let seeded: Promise<void> | null = null;
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -1495,7 +1494,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       const authorized = () => context.authorize().then(() => true, refused);
       if (!(await authorized())) return null;
       if (!(await accessProblem().then((problem) => problem === null, refused))) return null;
-      await (seeded ??= rules.seed());
+      await rules.seed();
       if (!(await authorized())) return null;
       context.signal.throwIfAborted();
       return rules.forRequest(maxChars);

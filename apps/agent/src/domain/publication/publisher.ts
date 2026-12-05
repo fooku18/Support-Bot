@@ -382,7 +382,7 @@ export async function listCommitTree(
     (record) => {
       const tab = record.indexOf('\t');
       const [mode = '', , oid = '', size = ''] = record.slice(0, tab).split(/ +/);
-      onEntry({ mode, oid, size: Number(size) || 0, path: record.slice(tab + 1) });
+      onEntry({ mode, oid, size: Number(size), path: record.slice(tab + 1) });
     },
     undefined,
     signal,

@@ -26,7 +26,11 @@ interface RuleEntry {
   globs?: string[] | null;
 }
 
-class RulesUnreadable extends Error {}
+class RulesUnreadable extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message.slice(0, 200) : 'Git failed');
+  }
+}
 
 interface RuleIndex {
   entries: Map<string, RuleEntry>;
@@ -211,7 +215,9 @@ function render(key: string, file: RuleFile, room: number): { part: string; whol
 export class RepositoryRules {
   private readonly indexes = new Map<string, Promise<RuleIndex>>();
   private readonly files = new Map<string, RuleFile>();
+  private readonly unreadable = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
+  private seeded = false;
 
   constructor(
     private readonly options: {
@@ -264,6 +270,7 @@ export class RepositoryRules {
         ({ mode, oid, size, path: file }) => {
           const kind = classify(file);
           if (kind === null || !['100644', '100755'].includes(mode)) return;
+          if (!Number.isSafeInteger(size)) throw new Error(`Git object of ${file} missing`);
           if (!kind.root) {
             if (others >= INDEXED_RULES) {
               left++;
@@ -285,7 +292,7 @@ export class RepositoryRules {
       this.options.log.warn(
         `repository rules unavailable project=${record.project} reason=${error instanceof Error ? error.name : 'error'}`,
       );
-      throw new RulesUnreadable();
+      throw new RulesUnreadable(error);
     }
   }
 
@@ -293,9 +300,9 @@ export class RepositoryRules {
     try {
       const dir = this.options.checkoutDir(record.slug);
       return (await readBlobHead(dir, entry.oid, bytes, this.options.signal)).toString('utf8');
-    } catch {
+    } catch (error) {
       this.checkAborted();
-      throw new RulesUnreadable();
+      throw new RulesUnreadable(error);
     }
   }
 
@@ -331,18 +338,34 @@ export class RepositoryRules {
 
   private async roots(record: CheckoutRecord, index: RuleIndex): Promise<string[]> {
     const added: string[] = [];
+    let failure: RulesUnreadable | null = null;
     for (const name of ROOT_FILES) {
       const entry = index.entries.get(name);
-      const key = entry ? await this.join(record, entry) : null;
-      if (key !== null) added.push(key);
+      if (!entry) continue;
+      try {
+        const key = await this.join(record, entry);
+        if (key !== null) added.push(key);
+      } catch (error) {
+        if (!(error instanceof RulesUnreadable)) throw error;
+        failure ??= error;
+      }
     }
+    if (failure !== null) throw failure;
     return added;
   }
 
   seed(): Promise<void> {
     return this.serial(async () => {
-      for (const record of this.records())
-        await this.readable(async () => this.roots(record, await this.index(record)), []);
+      if (this.seeded) return;
+      let complete = true;
+      for (const record of this.records()) {
+        const seeded = async () => {
+          await this.roots(record, await this.index(record));
+          return true;
+        };
+        complete = (await this.readable(seeded, false)) && complete;
+      }
+      this.seeded = complete;
     });
   }
 
@@ -418,18 +441,22 @@ export class RepositoryRules {
   }
 
   beforeWrite(raw: unknown, realpath: ResolvePath): Promise<string | null> {
-    return this.serial(() =>
-      this.readable(
-        async () => {
-          const { applicable } = await this.discover(raw, realpath);
-          const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
-          return unseen.length > 0
-            ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
-            : null;
-        },
-        `Repository rules could not be read for ${String(raw)}; repeat the write.`,
-      ),
-    );
+    const file = String(raw);
+    return this.serial(async () => {
+      try {
+        const { applicable } = await this.discover(raw, realpath);
+        const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
+        return unseen.length > 0
+          ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${file}; check them and repeat the write.`
+          : null;
+      } catch (error) {
+        if (!(error instanceof RulesUnreadable)) throw error;
+        if (this.unreadable.has(file))
+          return `Repository rules for ${file} cannot be read (${error.message}); do not retry this write; tell the user in your answer that this file could not be changed.`;
+        this.unreadable.add(file);
+        return `Repository rules could not be read for ${file}; repeat the write.`;
+      }
+    });
   }
 
   forRequest(maxChars: number): string | null {

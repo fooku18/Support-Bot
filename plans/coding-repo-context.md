@@ -99,7 +99,12 @@ an independent reviewer (separate work).
    Two writes in one step under the same new rule are both refused, and both
    go through after the next request. A Git read that fails during discovery
    refuses the write with "Repository rules could not be read for <path>;
-   repeat the write" and caches nothing (review 7). Rules load only through the workspace
+   repeat the write" and caches nothing (review 7). The same path failing a
+   second time in the segment gets "Repository rules for <path> cannot be
+   read (<reason>); do not retry this write; tell the user in your answer
+   that this file could not be changed" (review 8). A failed root file does
+   not stop the others, and seeding repeats at the next request until every
+   root file was read (review 8). Rules load only through the workspace
    tools: commands that change files load none, so the instructions say to
    read files before changing them through commands. That limit is accepted.
 6. **Front matter (owner decision after review 4: a strict simple grammar,
@@ -227,6 +232,10 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
 - [x] Review 7: identity fields of the wrong type or null are transient; a
       failed Git read during discovery refuses the write with a retry
       message and caches nothing.
+- [x] Review 8: a second failure for the same path tells the model to stop
+      retrying and tell the user; seeding continues past a failed root file
+      and repeats until complete; a rule object missing from the listing
+      fails the listing instead of reading as empty.
 
 ## Verification
 

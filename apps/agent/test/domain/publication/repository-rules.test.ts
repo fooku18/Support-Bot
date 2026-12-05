@@ -457,16 +457,19 @@ describe('repository rules', () => {
     };
 
     expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(retry('web/b.ts'));
+    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(
+      `Repository rules for ${SLUG}/web/b.ts cannot be read (Git transport interrupted or unavailable); do not retry this write; tell the user in your answer that this file could not be changed.`,
+    );
     expect(await segment.forPath(`${SLUG}/web/b.ts`, realpath)).toBe('');
     await segment.seed();
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
 
     broken = false;
     let restore = hidden('web/.claude/rules/only-a.md');
-    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(retry('web/b.ts'));
+    expect(await segment.beforeWrite(`${SLUG}/web/c.ts`, realpath)).toBe(retry('web/c.ts'));
     restore();
-    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(
-      updated(['AGENTS.md', 'web/AGENTS.md'], 'web/b.ts'),
+    expect(await segment.beforeWrite(`${SLUG}/web/c.ts`, realpath)).toBe(
+      updated(['AGENTS.md', 'web/AGENTS.md'], 'web/c.ts'),
     );
     segment.forRequest(RULES_MESSAGE_CHARS);
 
@@ -476,6 +479,44 @@ describe('repository rules', () => {
     expect(await segment.beforeWrite(`${SLUG}/web/api/c.ts`, realpath)).toBe(
       updated(['web/api/AGENTS.md'], 'web/api/c.ts'),
     );
+  });
+
+  it('reads a rule file whose object the listing misses as unreadable, never as empty', async () => {
+    const { dir, rules } = checkout({ 'AGENTS.md': 'ROOT AGENTS' });
+    const oid = git(dir, ['rev-parse', 'HEAD:AGENTS.md']);
+    const object = path.join(dir, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+    const segment = rules();
+    fs.renameSync(object, `${object}.hidden`);
+    await segment.seed();
+    expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
+    fs.renameSync(`${object}.hidden`, object);
+    await segment.seed();
+    expect(segment.message(RULES_MESSAGE_CHARS)).toContain('ROOT AGENTS');
+  });
+
+  it('seeds the other root files past a failed one, and seeds again until all were read', async () => {
+    const { base, record } = checkout({
+      'AGENTS.md': 'ROOT AGENTS',
+      'CLAUDE.md': 'ROOT CLAUDE',
+      'CONTRIBUTING.md': 'ROOT CONTRIBUTING',
+    });
+    let calls = 0;
+    const segment = new RepositoryRules({
+      checkouts: () => [record],
+      checkoutDir: (slug) => path.join(base, ++calls === 2 ? 'missing' : slug),
+      log: createStageLogger('repository-rules-test'),
+    });
+    await segment.seed();
+    expect(shown(segment.message(RULES_MESSAGE_CHARS))).toEqual([
+      `${SLUG}/CLAUDE.md`,
+      `${SLUG}/CONTRIBUTING.md`,
+    ]);
+    await segment.seed();
+    expect(shown(segment.message(RULES_MESSAGE_CHARS))).toEqual([
+      `${SLUG}/CLAUDE.md`,
+      `${SLUG}/CONTRIBUTING.md`,
+      `${SLUG}/AGENTS.md`,
+    ]);
   });
 
   it('reads the paths of front matter in its simple forms', () => {

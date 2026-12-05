@@ -446,7 +446,12 @@ rules updated: …").
   so the repeated write goes through after the model's next step. Two writes
   in one step are both refused. When Git fails to read the rules, the write is
   refused with "Repository rules could not be read for …; repeat the write",
-  and nothing of the failed read is kept.
+  and nothing of the failed read is kept. When the same path fails a second
+  time in the segment, the refusal names the reason, tells the model not to
+  retry the write, and to tell the user the file could not be changed. A rule
+  file whose object the listing misses fails the listing. A root file that
+  fails to read does not stop the others, and the next request seeds again
+  until every root file was read.
 - The guarantee is limited to the workspace tools: commands that change files
   load no rules, and the instructions say to read files before changing them
   through commands.
