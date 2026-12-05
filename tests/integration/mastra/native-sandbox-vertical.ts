@@ -72,6 +72,10 @@ import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitl
 import { GitlabNotSentError } from '../../../apps/agent/src/domain/publication/publish-project.js';
 import { PUBLICATION_UNCONFIRMED_LINE } from '../../../apps/agent/src/domain/delivery/long-answer.js';
 import {
+  HANDED_OFF_REPLY,
+  STOPPED_NO_ANSWER,
+} from '../../../apps/agent/src/domain/delivery/replies.js';
+import {
   BACKEND_FACT,
   CONTROL_HEADER,
   GITLAB_USER,
@@ -528,7 +532,8 @@ async function client() {
         { type: 'tool_use', id: `t3${marker}-${calls.length}`, name: next.name, input: next.input },
       ];
     } else {
-      content = [{ type: 'text', text: `SANDBOX_T3_${marker}_DONE` }];
+      // The planner's hand-off step ends without text, like a staging run.
+      content = marker === 'HPLAN' ? [] : [{ type: 'text', text: `SANDBOX_T3_${marker}_DONE` }];
       reason = 'end_turn';
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1732,7 +1737,18 @@ async function client() {
       'button',
     );
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
-    assert.equal(done.text, 'SANDBOX_T3_HPLAN_DONE', JSON.stringify(done));
+    // The hand-off step had no text: the run says the work starts, and isn't stopped.
+    assert.equal(done.text, HANDED_OFF_REPLY, JSON.stringify(done));
+    assert.equal(
+      (
+        await pool.query('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
+          started.runId,
+          STOPPED_NO_ANSWER,
+        ])
+      ).rowCount,
+      0,
+      'a hand-off is not a stop',
+    );
     assert.match(resultOf('HPLAN', 1).text, /Another model carries it out in a new run/);
     const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
     assert(
@@ -1749,7 +1765,7 @@ async function client() {
     );
     const order = posted.slice(from).map((p) => p.text);
     assert.equal(order.length, 2, JSON.stringify(order));
-    assert.equal(order[0], 'SANDBOX_T3_HPLAN_DONE', "the planner's answer goes first");
+    assert.equal(order[0], HANDED_OFF_REPLY, "the planner's answer goes first");
     assert.equal(answer.rootTs, rootTs3);
     const requests = (
       await pool.query(

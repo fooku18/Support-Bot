@@ -441,6 +441,9 @@ const peer = http.createServer(async (req, res) => {
       ];
       reason = 'tool_use';
     }
+  } else if (prompt.includes('NO_ANSWER_TARGET')) {
+    // A turn that ends without any text (a staging run).
+    content = [];
   } else if (prompt.includes('ASK_TARGET') && !prompt.includes('ANSWER_TARGET')) {
     content = [
       {
@@ -2251,6 +2254,39 @@ try {
       assert.equal((await service.deliver(l.runId, 'UOWNER', l.owner, send)).duplicate, true);
       assert.equal(sends, 2);
       return { sends };
+    });
+    await check('an-ending-without-text-delivers-a-stopped-notice-once', async () => {
+      const input = makeInput('NO_ANSWER_TARGET', '1794740091.100091', 'no-answer');
+      const h = await service.start(input);
+      const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.equal(result.noAnswer, true);
+      // This suite runs with timeoutMs 5000, under the 90 s reserved for the
+      // final answer, so the deadline forces every step to answer.
+      const notice =
+        'This run ended without a final answer as its time was running short. Mention me in this thread to ask for a summary or another attempt.';
+      assert.equal(result.text, notice);
+      const retained = await pool.query(
+        'SELECT text, outcome FROM native_agents.deliveries WHERE run_id=$1',
+        [h.runId],
+      );
+      assert.deepEqual(retained.rows, [{ text: notice, outcome: 'retained' }]);
+      const marked = await pool.query(
+        "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='stopped:no-answer'",
+        [h.runId],
+      );
+      assert.equal(marked.rowCount, 1);
+      const sent: any[] = [];
+      const send = async (value: any) => {
+        sent.push(value);
+        return { ts: '1794740000.123491' };
+      };
+      assert.equal((await service.deliver(h.runId, 'UOWNER', h.owner, send)).outcome, 'delivered');
+      assert.equal((await service.deliver(h.runId, 'UOWNER', h.owner, send)).duplicate, true);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].text, notice);
+      assert.match(sent[0].footer, /^⚠️ Stopped · \*/);
+      return { runId: h.runId, footer: sent[0].footer };
     });
   } else if (phase === 'boundary-shutdown') {
     await check('server-close-joins-admitted-native-execution', async () => {

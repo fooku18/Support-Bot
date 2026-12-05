@@ -98,6 +98,17 @@ describe('model stub server', () => {
     expect(sequence[4]!.data.delta.stop_reason).toBe('tool_use');
   });
 
+  it('streams a reply without content blocks for STUB_SILENT', async () => {
+    const url = await start();
+    const sequence = events(await (await post(url, request('STUB_SILENT'))).text());
+    expect(sequence.map((e) => e.event)).toEqual([
+      'message_start',
+      'message_delta',
+      'message_stop',
+    ]);
+    expect(sequence[1]!.data.delta.stop_reason).toBe('end_turn');
+  });
+
   it('answers non-streaming requests and token counts as JSON', async () => {
     const url = await start();
     const r = await post(url, request('STUB_REPLY plain', { stream: false }));

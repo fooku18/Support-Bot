@@ -36,10 +36,15 @@ export async function runNativeSegment(
     }
     const output = await segment.output.getFullOutput();
     rejected ||= !!output.tripwire || output.finishReason === 'tripwire';
+    // The answer is the last step's text only. `output.text` joins every
+    // step's narration (on a resume, the earlier segment's too) and is never
+    // an answer (a staging run).
     const answer = output.steps.at(-1)?.text;
+    const noAnswer = !answer?.trim();
     return {
       runId: segment.runId,
-      text: answer?.trim() ? answer : output.text,
+      text: noAnswer ? undefined : answer,
+      noAnswer,
       suspended,
       finishReason: output.finishReason,
       usage: output.usage,

@@ -95,6 +95,7 @@ async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
         authorBotId: 'BSENDER',
         runId: 'run-1',
         text,
+        editOnly: false,
         ...changes,
       }),
     });
@@ -150,6 +151,8 @@ describe('run status in the Slack adapter', () => {
     expect((await status('x'.repeat(121))).status).toBe(503);
     expect((await status('x', { messageTs: undefined })).status).toBe(503);
     expect((await status('x', { authorBotId: 7 })).status).toBe(503);
+    expect((await status('x', { editOnly: undefined })).status).toBe(503);
+    expect((await status('x', { editOnly: 'yes' })).status).toBe(503);
     // Another author than the request's (here a human instead of the bot sender).
     expect((await status('x', { authorBotId: null })).status).toBe(503);
     expect(chat.postMessage).not.toHaveBeenCalled();
@@ -169,6 +172,16 @@ describe('run status in the Slack adapter', () => {
     expect((await status('Thinking…')).status).toBe(200);
     thread.requestDeleted = true;
     expect((await status('Checking Datadog…')).status).toBe(200);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('edits a shown line with an edit-only line and never posts one', async () => {
+    const { chat, status } = await setup();
+    expect((await status('Working…', { editOnly: true })).status).toBe(200);
+    expect(chat.postMessage).not.toHaveBeenCalled();
+    expect((await status('Thinking…')).status).toBe(200);
+    expect((await status('Checking Datadog…', { editOnly: true })).status).toBe(200);
     expect(chat.postMessage).toHaveBeenCalledTimes(1);
     expect(chat.update).toHaveBeenCalledTimes(1);
   });
@@ -280,5 +293,124 @@ describe('run statuses', () => {
     ).rejects.toThrow('refused');
     await statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => slack);
     expect(chat.postMessage).toHaveBeenCalledTimes(1);
+  });
+  it('posts nothing for an edit-only line after the cleanup (send nine after a failed presentation)', async () => {
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    const authorized = vi.fn(async () => slack);
+    const statuses = createRunStatuses();
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', authorized);
+    await statuses.show('run-1', 'C1', rootTs, 'Working…', authorized, { editOnly: true });
+    expect(chat.update).toHaveBeenCalledTimes(1);
+    await statuses.clear('run-1');
+    await expect(
+      statuses.show('run-1', 'C1', rootTs, 'Working…', authorized, { editOnly: true }),
+    ).resolves.toBeUndefined();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(authorized).toHaveBeenCalledTimes(1);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(statuses.size()).toBe(0);
+  });
+
+  it('coalesces lines while Slack is slow', async () => {
+    const chat = slackChat();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    chat.update.mockImplementationOnce(async () => {
+      await held;
+      return { ok: true };
+    });
+    const slack = { webClient: { chat } } as never;
+    const statuses = createRunStatuses();
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => slack);
+    await new Promise((resolve) => setImmediate(resolve));
+    const first = statuses.show('run-1', 'C1', rootTs, 'a', async () => slack);
+    const replaced = ['b', 'c'].map((text) =>
+      statuses.show('run-1', 'C1', rootTs, text, async () => slack),
+    );
+    const latest = statuses.show('run-1', 'C1', rootTs, 'd', async () => slack);
+    for (const call of replaced) await expect(call).resolves.toBeUndefined();
+    release();
+    await first;
+    await expect(latest).resolves.toMatchObject({ ts: '1792940000.300001' });
+    expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['a', 'd']);
+  });
+
+  it('clear waits only for the operation in flight and drops the pending line', async () => {
+    const chat = slackChat();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    chat.update.mockImplementationOnce(async () => {
+      await held;
+      return { ok: true };
+    });
+    const slack = { webClient: { chat } } as never;
+    const statuses = createRunStatuses();
+    await statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => slack);
+    await new Promise((resolve) => setImmediate(resolve));
+    void statuses.show('run-1', 'C1', rootTs, 'a', async () => slack);
+    const pending = statuses.show('run-1', 'C1', rootTs, 'b', async () => slack);
+    const cleared = statuses.clear('run-1');
+    await expect(pending).resolves.toBeUndefined();
+    expect(chat.delete).not.toHaveBeenCalled();
+    release();
+    await cleared;
+    expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['a']);
+    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
+  });
+
+  it('posts a queued line with its own authorization after a refused first post', async () => {
+    const chat = slackChat();
+    const slack = { webClient: { chat } } as never;
+    let refuse!: () => void;
+    const held = new Promise<void>((resolve) => (refuse = resolve));
+    const statuses = createRunStatuses();
+    const first = statuses.show('run-1', 'C1', rootTs, 'a', async () => {
+      await held;
+      throw new Error('request deleted');
+    });
+    const replacedAuth = vi.fn(async () => slack);
+    const replaced = statuses.show('run-1', 'C1', rootTs, 'b', replacedAuth);
+    const latestAuth = vi.fn(async () => slack);
+    const latest = statuses.show('run-1', 'C1', rootTs, 'c', latestAuth);
+    await expect(replaced).resolves.toBeUndefined();
+    refuse();
+    await expect(first).rejects.toThrow('request deleted');
+    await expect(latest).resolves.toMatchObject({ ts: '1792940000.300001' });
+    expect(replacedAuth).not.toHaveBeenCalled();
+    expect(latestAuth).toHaveBeenCalledTimes(1);
+    expect(chat.postMessage.mock.calls.map(([args]) => args.text)).toEqual(['c']);
+  });
+
+  it('an edit-only line that replaces a queued postable one edits the post or posts nothing', async () => {
+    for (const outcome of ['posted', 'refused'] as const) {
+      const chat = slackChat();
+      const slack = { webClient: { chat } } as never;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const statuses = createRunStatuses();
+      const first = statuses.show('run-1', 'C1', rootTs, 'Thinking…', async () => {
+        await held;
+        if (outcome === 'refused') throw new Error('request deleted');
+        return slack;
+      });
+      void statuses.show('run-1', 'C1', rootTs, 'Working…', async () => slack);
+      const editAuth = vi.fn(async () => slack);
+      const edit = statuses.show('run-1', 'C1', rootTs, 'Checking Datadog…', editAuth, {
+        editOnly: true,
+      });
+      release();
+      await first.catch(() => undefined);
+      const shown = await edit;
+      expect(editAuth).not.toHaveBeenCalled();
+      if (outcome === 'posted') {
+        expect(shown).toMatchObject({ ts: '1792940000.300001' });
+        expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['Checking Datadog…']);
+      } else {
+        expect(shown).toBeUndefined();
+        expect(chat.postMessage).not.toHaveBeenCalled();
+        expect(chat.update).not.toHaveBeenCalled();
+      }
+    }
   });
 });

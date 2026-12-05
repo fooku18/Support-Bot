@@ -1290,3 +1290,112 @@ describe('native source authority', () => {
     expect(members).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * A question is visible in Slack before the previous segment's presentation
+ * has finished its cleanup. A resume in that window must get its own
+ * presentation: joining the finishing one would leave the resumed segment
+ * unpresented (no answer until an explicit `status`).
+ */
+describe('presentation of a resumed segment', () => {
+  const root = '1792940000.000001';
+
+  async function finishingPresentation() {
+    const t = await setup();
+    const remove = (
+      t.installation as unknown as {
+        slack: { webClient: { reactions: { remove: ReturnType<typeof vi.fn> } } };
+      }
+    ).slack.webClient.reactions.remove;
+    let releaseOld!: () => void;
+    const oldCleanup = new Promise<void>((resolve) => (releaseOld = resolve));
+    remove.mockImplementationOnce(async () => {
+      await oldCleanup;
+      return { ok: true };
+    });
+    let releaseNew!: () => void;
+    const newPresentation = new Promise<void>((resolve) => (releaseNew = resolve));
+    let presents = 0;
+    t.responses.set('/agents/present', async () => {
+      presents += 1;
+      if (presents > 1) await newPresentation;
+      return Response.json({ ok: true });
+    });
+    const presented = () => t.calls.filter((c) => c.path === '/agents/present');
+    // The first segment: a mention, presented up to its held cleanup.
+    await t.send('<@UBOT> hello', { thread_ts: root });
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    expect(presented()).toHaveLength(1);
+    t.responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'U1',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-1',
+      }),
+    );
+    t.responses.set('/agents/inspect', () =>
+      Response.json({ suspended: { toolCallId: 'tool-1' } }),
+    );
+    /** Releases the old cleanup, then `status` must join the fresh presentation. */
+    const settle = async () => {
+      releaseOld();
+      await new Promise((resolve) => setImmediate(resolve));
+      await t.send('<@UBOT> status', { thread_ts: root, ts: '1792940000.000009' });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(presented()).toHaveLength(2);
+      releaseNew();
+    };
+    return { ...t, presented, settle, releaseOld: () => releaseOld() };
+  }
+
+  it('presents a button answer afresh while the previous presentation still finishes', async () => {
+    const t = await finishingPresentation();
+    await t.interact({
+      type: 'block_actions',
+      team: { id: 'T1' },
+      user: { id: 'U1' },
+      channel: { id: 'C1' },
+      container: {
+        type: 'message',
+        channel_id: 'C1',
+        message_ts: '1792940000.000002',
+        thread_ts: root,
+      },
+      message: {
+        ts: '1792940000.000002',
+        thread_ts: root,
+        text: 'Which market?',
+        blocks: [
+          { type: 'markdown', text: 'Which market?' },
+          { type: 'actions', block_id: 'tool-1', elements: [] },
+        ],
+      },
+      actions: [
+        { type: 'button', action_id: `${QUESTION_ACTION}:1`, block_id: 'tool-1', value: 'PL' },
+      ],
+    });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);
+    await vi.waitFor(() => expect(t.presented()).toHaveLength(2));
+    await t.settle();
+  });
+
+  it('presents a `continue` answer afresh while the previous presentation still finishes', async () => {
+    const t = await finishingPresentation();
+    await t.send('<@UBOT> continue PL', { thread_ts: root, ts: '1792940000.000008' });
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);
+    await vi.waitFor(() => expect(t.presented()).toHaveLength(2));
+    await t.settle();
+  });
+
+  it('lets `status` and `cancel` join a presentation in flight', async () => {
+    const t = await finishingPresentation();
+    await t.send('<@UBOT> status', { thread_ts: root, ts: '1792940000.000008' });
+    await t.send('<@UBOT> cancel', { thread_ts: root, ts: '1792940000.000009' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(t.presented()).toHaveLength(1);
+    t.releaseOld();
+  });
+});

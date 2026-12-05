@@ -88,8 +88,40 @@ const EFFORT_WORDS: Record<ModelEffort, string> = {
  * default effort names none. The model is chosen by admins per channel; there
  * is no user switch to advertise.
  */
-export function buildAnswerFooter(label: string, effort?: ModelEffort): string {
-  return `✅ Done · *${effort ? `${label} ${EFFORT_WORDS[effort]}` : label}*`;
+export function buildAnswerFooter(
+  label: string,
+  effort?: ModelEffort,
+  { stopped = false }: { stopped?: boolean } = {},
+): string {
+  const model = effort ? `${label} ${EFFORT_WORDS[effort]}` : label;
+  return stopped ? `⚠️ Stopped · *${model}*` : `✅ Done · *${model}*`;
+}
+
+/** The action that marks a run whose answer is the no-answer notice (stopped footer). */
+export const STOPPED_NO_ANSWER = 'stopped:no-answer';
+
+/** The answer of a planning run that handed its plan off without model text. */
+export const HANDED_OFF_REPLY = 'The plan is confirmed. The work starts in a new run.';
+
+/**
+ * The answer of a run that ended without model text (for example a forced
+ * last step that returned only reasoning). Facts about this run only, never
+ * the model's step narration.
+ */
+export function noAnswerNotice({
+  forced,
+  maxSteps,
+}: {
+  forced: 'none' | 'step_limit' | 'deadline';
+  maxSteps: number;
+}): string {
+  const why =
+    forced === 'step_limit'
+      ? ` after using all of its ${maxSteps} steps`
+      : forced === 'deadline'
+        ? ' as its time was running short'
+        : '';
+  return `This run ended without a final answer${why}. Mention me in this thread to ask for a summary or another attempt.`;
 }
 
 /**

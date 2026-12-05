@@ -18,6 +18,8 @@
  *   STUB_MODEL                 STUB_MODEL <the request's model ID>
  *   STUB_SYSTEM <pattern>      every distinct match of <pattern> in the system
  *                              prompt, as STUB_SYSTEM <matches>, or STUB_NONE
+ *   STUB_SILENT                a final reply without any content (no text, no
+ *                              tool call); a STUB_ASK before it still asks first
  *   (none)                     STUB_OK <request digest>
  *
  * "The rest of the request" is every message, with the directive text block
@@ -69,7 +71,7 @@ export type Outcome = {
   directives: string[];
 };
 
-type Name = 'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM';
+type Name = 'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM' | 'SILENT';
 interface Directive {
   name: Name;
   argument: string;
@@ -131,7 +133,9 @@ function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
   const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
   for (const line of (request ?? '').split(/\r?\n/)) {
-    const match = /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM)\b[ \t]*(.*)$/.exec(line);
+    const match = /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM|SILENT)\b[ \t]*(.*)$/.exec(
+      line,
+    );
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
   }
   return found;
@@ -292,5 +296,8 @@ export function respond(request: MessagesRequest): Outcome {
       lines.push(seen.length ? `STUB_${d.name} ${seen.join('; ')}` : 'STUB_NONE');
     }
   }
+  // The model's turn ended without an answer (staging 2026-12-04): no content.
+  if (names.includes('SILENT'))
+    return { kind: 'message', content: [], stopReason: 'end_turn', holdSeconds, directives: names };
   return text(lines.length ? lines : ['STUB_EMPTY'], holdSeconds, names);
 }

@@ -354,8 +354,12 @@ export function validateScenario(value, file) {
         'sandbox',
         'publication',
         'handoff',
+        'stopped',
       ]) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
+      // Only a delivered answer has a footer.
+      (step.stopped !== undefined &&
+        (step.stopped !== true || step.question || step.wait === false || step.refused)) ||
       (step.working !== undefined && typeof step.working !== 'boolean') ||
       (step.question !== undefined && typeof step.question !== 'boolean') ||
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
@@ -1196,6 +1200,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
           .map((e) => (typeof e?.text === 'string' ? e.text : ''))
           .join(' ')
           .replace(/^:white_check_mark:/, '✅')
+          .replace(/^:warning:/, '⚠️')
           .slice(0, 300);
       else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
         const sectionText = (section) => {
@@ -2550,6 +2555,9 @@ export async function runScenario({
             )
           )
             throw new LiveError('answer_footer_model_mismatch');
+          // A run that ended without a final answer is marked Stopped, never Done.
+          if (!!value.stopped !== !!answer.footer?.startsWith('⚠️ Stopped · '))
+            throw new LiveError('answer_footer_stopped_mismatch');
           if (value.working) {
             // Presentation removes the reaction after the delivery receipt commits.
             const deadline = Date.now() + 20000;

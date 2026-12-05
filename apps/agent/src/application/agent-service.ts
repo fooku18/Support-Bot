@@ -9,7 +9,9 @@ import type { PoolClient } from 'pg';
 import { nativeAgentOperations, readNativeRun } from '../mastra/runtime/inspection.js';
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
-import { answerBefore } from '../mastra/agents/shared.js';
+import { answerSteps } from '../mastra/agents/shared.js';
+import { HANDED_OFF_REPLY, noAnswerNotice, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
+import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
@@ -553,6 +555,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await guard();
         }
       }
+      const steps = answerSteps(
+        Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
+        options.limits.maxSteps,
+        () => handoffs.has(r.run_id),
+      );
       const opts = {
         instructions,
         runId: r.run_id,
@@ -561,9 +568,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         autoResumeSuspendedTools: false,
         abortSignal: signal.signal,
         maxSteps: options.limits.maxSteps,
-        prepareStep: answerBefore(Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS, () =>
-          handoffs.has(r.run_id),
-        ),
+        prepareStep: steps.prepareStep,
         modelSettings: { maxOutputTokens: options.limits.outputTokens, maxRetries: 0 },
         toolCallConcurrency: 1,
         maxProcessorRetries: 0,
@@ -587,17 +592,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         void segment.abort('Execution deadline');
       }, options.limits.timeoutMs);
       timer.unref();
-      const status = createRunStatus(async (text) =>
-        options.status?.({
-          taskKey: r.task_key,
-          channel: r.accepted.channelId,
-          rootTs: r.accepted.rootTs,
-          messageTs: r.accepted.messageTs,
-          requesterUserId: r.accepted.userId,
-          authorBotId: r.accepted.authorBotId ?? null,
-          runId: r.run_id,
-          text,
-        }),
+      // A cancelled or timed-out segment stops its line at once.
+      const status = createRunStatus(
+        async (text, editOnly) =>
+          options.status?.({
+            taskKey: r.task_key,
+            channel: r.accepted.channelId,
+            rootTs: r.accepted.rootTs,
+            messageTs: r.accepted.messageTs,
+            requesterUserId: r.accepted.userId,
+            authorBotId: r.accepted.authorBotId ?? null,
+            runId: r.run_id,
+            text,
+            editOnly,
+          }),
+        { signal: signal.signal },
       );
       reportStatus = (text) => status.report(text, true);
       if (options.status) status.report(RUN_STATUS_START);
@@ -608,7 +617,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           options.log.info(
             `native tool step run_id=${r.run_id} tool=${name} ms=${ms ?? 'unknown'}${failed ? ' failed' : ''}`,
           ),
-      ).finally(() => status.settled());
+      ).finally(() => status.close());
       if (thread.seen && !result.uncertain) await recordThreadSeen(r, conversation);
       await guard();
       // Searches and fetches already ran, each authorized at its dispatch. Record
@@ -649,15 +658,31 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
       // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
       const publications = options.coding?.publish ? await publicationReceipts(r) : [];
-      let text = [result.text ?? '', ...publications.map(publicationLine)]
-        .filter(Boolean)
-        .join('\n\n');
+      const ending = steps.ending();
+      // A confirmed ending without model text answers with a notice of facts,
+      // decided before the publication lines are added. After a plan hand-off
+      // the work goes on in a new run, so that ending says so instead.
+      const handedOff = handoffs.has(r.run_id);
+      const stopped = !result.suspended && !result.uncertain && result.noAnswer && !handedOff;
+      const answer = stopped
+        ? noAnswerNotice({ forced: ending.forced, maxSteps: options.limits.maxSteps })
+        : result.noAnswer && handedOff
+          ? HANDED_OFF_REPLY
+          : (result.text ?? '');
+      let text = [answer, ...publications.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
           : answer;
       if (!result.suspended && !result.uncertain && text.trim()) {
         text = withConversationNotice(text);
+        // Recorded before the answer is retained: delivery reads it once its
+        // claim wins and gives the answer the stopped footer, not "Done".
+        if (stopped)
+          await options.pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+            [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
+          );
         await retain(r, text);
       }
       logger.info('native.segment.ended', {
@@ -669,6 +694,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ...(typeof result.usage?.outputTokens === 'number'
           ? { outputTokens: result.usage.outputTokens }
           : {}),
+        steps: ending.steps,
+        maxSteps: options.limits.maxSteps,
+        forced: ending.forced,
+        noAnswer: !!result.noAnswer,
+        finishReason: segmentFinishReason(result.finishReason),
       });
       return { ...result, text, owner: r.owner };
     } catch (error) {
