@@ -51,9 +51,16 @@ Before reverting to an agent that only recognizes unsuffixed CI fix IDs,
 check for resumable retry runs. In the native store, identify retry requests
 with `SELECT run_id, event_id FROM native_agents.requests WHERE event_id ~ '^ci-fix:.*:r[12]$'`.
 Use their run IDs to check for open questions on the current agent. Have the
-requester answer or cancel any such question on that version. Repeat the
-drain and verify that no retry question can still resume before starting
-the older agent. If this cannot be verified, keep the current version.
+requester answer or cancel any such question on that version.
+
+A retry can also be reserved before a request exists. Inspect the agent
+storage volume's `workspaces/<id>/watch/<slug>.json` files for a `fix.retry`
+of 1 or 2. Let the current agent finish those watches. Repeat the drain,
+stop the current agent, and check the retained watch files again while the
+poller is stopped. Start the older image only after verifying that no retry
+reservation remains and no retry question can resume. If a reservation
+appeared during drain or a record cannot be verified, keep the current
+image and reconcile it there. Preserve the watch files.
 
 ## 3. Backup and restore
 
