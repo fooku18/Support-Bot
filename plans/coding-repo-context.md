@@ -253,8 +253,11 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
   Linux-only suites (`sandbox-tools`, `session` and the other files that
   need Linux) pass in a Linux container.
 - T3: `npm run test:native:integration -- --suite sandbox --image-tag <tag>`
-  (runtime and sandbox images built from this tree, 34 records) and
-  `--suite application` (92 records): pass (2026-12-06).
+  (runtime and sandbox images built from this tree, 34 records),
+  `--suite application` (92 records) and `--suite tools --image-tag <tag>`
+  (native-answer, cli-runtime and egress images built from this tree, 21
+  records): pass (2026-12-06). CI runs `application` and `tools` again on
+  every push.
 - Live: BLOCKED until a T5 gateway run on the test instance. Coding and
   context changes need T5 before release.
 - Evidence: the CI run linked from the pull request; the local T3 reports
