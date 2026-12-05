@@ -23,8 +23,10 @@ interface RuleEntry {
   scope: string;
   kind: 'directory' | 'rules';
   root: boolean;
-  globs?: Promise<string[] | null>;
+  globs?: string[] | null;
 }
+
+class RulesUnreadable extends Error {}
 
 interface RuleIndex {
   entries: Map<string, RuleEntry>;
@@ -240,7 +242,16 @@ export class RepositoryRules {
     }
   }
 
-  private async index(record: CheckoutRecord): Promise<RuleIndex | null> {
+  private async readable<T>(work: () => Promise<T>, unreadable: T): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof RulesUnreadable) return unreadable;
+      throw error;
+    }
+  }
+
+  private async index(record: CheckoutRecord): Promise<RuleIndex> {
     const key = `${record.slug}@${record.baseCommit}`;
     let index = this.indexes.get(key);
     if (!index) {
@@ -274,7 +285,7 @@ export class RepositoryRules {
       this.options.log.warn(
         `repository rules unavailable project=${record.project} reason=${error instanceof Error ? error.name : 'error'}`,
       );
-      return null;
+      throw new RulesUnreadable();
     }
   }
 
@@ -284,7 +295,7 @@ export class RepositoryRules {
       return (await readBlobHead(dir, entry.oid, bytes, this.options.signal)).toString('utf8');
     } catch {
       this.checkAborted();
-      return null;
+      throw new RulesUnreadable();
     }
   }
 
@@ -303,7 +314,6 @@ export class RepositoryRules {
       if (chars >= SHOWN_MIN_CHARS) {
         const bytes = Math.min(entry.size, chars * 4);
         text = await this.head(record, entry, bytes);
-        if (text === null) return null;
         complete = bytes >= entry.size;
       }
     }
@@ -331,10 +341,8 @@ export class RepositoryRules {
 
   seed(): Promise<void> {
     return this.serial(async () => {
-      for (const record of this.records()) {
-        const index = await this.index(record);
-        if (index !== null) await this.roots(record, index);
-      }
+      for (const record of this.records())
+        await this.readable(async () => this.roots(record, await this.index(record)), []);
     });
   }
 
@@ -342,9 +350,9 @@ export class RepositoryRules {
     return this.serial(async () => {
       if (record.baseBranch !== record.defaultBranch)
         return `\n\nRepository rules come only from a clone of the default branch (${record.defaultBranch || 'unknown'}); this clone is of ${record.baseBranch}.`;
-      const index = await this.index(record);
+      const index = await this.readable(() => this.index(record), null);
       if (index === null || index.entries.size === 0) return '';
-      const added = await this.roots(record, index);
+      const added = await this.readable(() => this.roots(record, index), []);
       const others = [...index.entries.values()].filter((entry) => !entry.root);
       const lines: string[] = [];
       if (added.length > 0) lines.push(`Repository rules updated: ${added.join(', ')}.`);
@@ -372,7 +380,6 @@ export class RepositoryRules {
     const record = this.records().find((entry) => entry.slug === target.slug);
     if (!record) return none;
     const index = await this.index(record);
-    if (index === null) return none;
     const added = await this.roots(record, index);
     const candidates = [...index.entries.values()]
       .filter(
@@ -387,10 +394,9 @@ export class RepositoryRules {
     const applicable = ROOT_FILES.map((name) => `${record.slug}/${name}`);
     for (const entry of candidates) {
       if (entry.kind === 'rules') {
-        entry.globs ??= this.head(record, entry, FRONT_MATTER_BYTES).then((head) =>
-          head === null ? null : frontMatterPaths(head),
-        );
-        const globs = await entry.globs;
+        if (entry.globs === undefined)
+          entry.globs = frontMatterPaths(await this.head(record, entry, FRONT_MATTER_BYTES));
+        const globs = entry.globs;
         const relative =
           entry.scope === '' ? target.file : target.file.slice(entry.scope.length + 1);
         if (globs !== null && !globs.some((pattern) => matches(relative, pattern))) continue;
@@ -403,20 +409,27 @@ export class RepositoryRules {
   }
 
   forPath(raw: unknown, realpath: ResolvePath): Promise<string> {
-    return this.serial(async () => {
-      const { added } = await this.discover(raw, realpath);
-      return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
-    });
+    return this.serial(() =>
+      this.readable(async () => {
+        const { added } = await this.discover(raw, realpath);
+        return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
+      }, ''),
+    );
   }
 
   beforeWrite(raw: unknown, realpath: ResolvePath): Promise<string | null> {
-    return this.serial(async () => {
-      const { applicable } = await this.discover(raw, realpath);
-      const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
-      return unseen.length > 0
-        ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
-        : null;
-    });
+    return this.serial(() =>
+      this.readable(
+        async () => {
+          const { applicable } = await this.discover(raw, realpath);
+          const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
+          return unseen.length > 0
+            ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
+            : null;
+        },
+        `Repository rules could not be read for ${String(raw)}; repeat the write.`,
+      ),
+    );
   }
 
   forRequest(maxChars: number): string | null {

@@ -751,7 +751,13 @@ describe('repository rule files', () => {
   it('retries an access check GitLab did not answer, and keeps a refusal for the run', async () => {
     const t = await toolsFixture({ projects: [RULES] });
     await t.call('clone_repository', { project: 'group/rules' });
-    let answers: string[] = ['throw', 'timeout', 'partial'];
+    const unidentified: Record<string, unknown> = {
+      partial: { id: 78 },
+      null: { id: null, path_with_namespace: null },
+      typed: { id: '78', path_with_namespace: 'group/rules' },
+      empty: { id: 78, path_with_namespace: '' },
+    };
+    let answers: string[] = ['throw', 'timeout', ...Object.keys(unidentified)];
     let checks = 0;
     const gitlab: SandboxToolsContext['gitlab'] = async (operation) => {
       if (operation.kind !== 'get_project') return t.gitlab(operation);
@@ -759,9 +765,9 @@ describe('repository rule files', () => {
       const answer = answers.shift() ?? 'ok';
       if (answer === 'throw') throw new Error('socket hang up');
       if (answer === 'ok') return t.gitlab(operation);
-      if (answer === 'partial') {
+      if (answer in unidentified) {
         const full = await t.gitlab(operation);
-        return { ...full, data: { id: 78 } };
+        return { ...full, data: unidentified[answer] };
       }
       return {
         ok: false,
@@ -779,18 +785,18 @@ describe('repository rule files', () => {
       t.call('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' });
     await t.nextRun({ gitlab });
     expect(await rules(t)).toBe('');
-    await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
-    await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
+    for (let refused = 0; refused < 5; refused++)
+      await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
     expect(await rules(t)).toContain('ROOT_RULES');
     expect(JSON.stringify(await read())).toContain('export');
-    expect(checks).toBe(4);
+    expect(checks).toBe(7);
 
     answers = ['not_found'];
     await t.nextRun({ gitlab });
     await expect(read()).rejects.toThrow(/is not readable/);
     expect(await rules(t)).toBe('');
     await expect(read()).rejects.toThrow(/is not readable/);
-    expect(checks).toBe(5);
+    expect(checks).toBe(8);
   });
 
   it('lets a cancellation through the rules callback', async () => {

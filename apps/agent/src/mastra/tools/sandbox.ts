@@ -558,9 +558,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       }
       if (!found.ok && TRANSIENT_GITLAB.has(found.errorCategory ?? '')) return unanswered;
       const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
-      if (found.ok && (data?.id === undefined || data.path_with_namespace === undefined))
-        return unanswered;
-      if (!found.ok || data?.id !== origin.projectId || data.path_with_namespace !== origin.project)
+      const id = data?.id;
+      const fullPath = data?.path_with_namespace;
+      const identified =
+        typeof id === 'number' &&
+        Number.isSafeInteger(id) &&
+        id > 0 &&
+        typeof fullPath === 'string' &&
+        fullPath !== '';
+      if (found.ok && !identified) return unanswered;
+      if (!found.ok || id !== origin.projectId || fullPath !== origin.project)
         return final(
           `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`,
         );

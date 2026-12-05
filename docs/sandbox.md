@@ -416,8 +416,8 @@ rules updated: …").
   check its tools run on the workspace (the channel's GitLab access still
   reads every origin of the workspace). A pass or a refusal of that origin
   check holds for the run; a check GitLab did not answer (no response, a
-  timeout, a rate limit, an upstream error, or an answer without the
-  project's ID and path) is repeated at the next request or tool call. Once
+  timeout, a rate limit, an upstream error, or an answer without a positive
+  integer project ID and a non-empty path) is repeated at the next request or tool call. Once
   it passes, the set gets the root `AGENTS.md`, `CLAUDE.md` and
   `CONTRIBUTING.md` of the thread's recorded checkouts of a default branch,
   so a segment's first request already shows them; this covers the develop
@@ -444,7 +444,9 @@ rules updated: …").
   apply to …; check them and repeat the write". Each model request marks the
   files of the set as shown, also those listed by path or left out for size,
   so the repeated write goes through after the model's next step. Two writes
-  in one step are both refused.
+  in one step are both refused. When Git fails to read the rules, the write is
+  refused with "Repository rules could not be read for …; repeat the write",
+  and nothing of the failed read is kept.
 - The guarantee is limited to the workspace tools: commands that change files
   load no rules, and the instructions say to read files before changing them
   through commands.

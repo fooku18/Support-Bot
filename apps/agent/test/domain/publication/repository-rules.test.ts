@@ -432,6 +432,52 @@ describe('repository rules', () => {
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
   });
 
+  it('refuses a write while its rules cannot be read, and keeps nothing of the failed read', async () => {
+    const { base, dir, record, realpath } = checkout({
+      'AGENTS.md': 'ROOT',
+      'web/AGENTS.md': 'WEB',
+      'web/.claude/rules/only-a.md': '---\npaths: a/**\n---\nONLY_A',
+      'web/api/AGENTS.md': 'API',
+    });
+    let broken = true;
+    const segment = new RepositoryRules({
+      checkouts: () => [record],
+      checkoutDir: (slug) => path.join(base, broken ? 'missing' : slug),
+      log: createStageLogger('repository-rules-test'),
+    });
+    const retry = (file: string) =>
+      `Repository rules could not be read for ${SLUG}/${file}; repeat the write.`;
+    const updated = (files: string[], file: string) =>
+      `Repository rules updated: ${files.map((key) => `${SLUG}/${key}`).join(', ')}; they apply to ${SLUG}/${file}; check them and repeat the write.`;
+    const hidden = (file: string) => {
+      const oid = git(dir, ['rev-parse', `HEAD:${file}`]);
+      const object = path.join(dir, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+      fs.renameSync(object, `${object}.hidden`);
+      return () => fs.renameSync(`${object}.hidden`, object);
+    };
+
+    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(retry('web/b.ts'));
+    expect(await segment.forPath(`${SLUG}/web/b.ts`, realpath)).toBe('');
+    await segment.seed();
+    expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
+
+    broken = false;
+    let restore = hidden('web/.claude/rules/only-a.md');
+    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(retry('web/b.ts'));
+    restore();
+    expect(await segment.beforeWrite(`${SLUG}/web/b.ts`, realpath)).toBe(
+      updated(['AGENTS.md', 'web/AGENTS.md'], 'web/b.ts'),
+    );
+    segment.forRequest(RULES_MESSAGE_CHARS);
+
+    restore = hidden('web/api/AGENTS.md');
+    expect(await segment.beforeWrite(`${SLUG}/web/api/c.ts`, realpath)).toBe(retry('web/api/c.ts'));
+    restore();
+    expect(await segment.beforeWrite(`${SLUG}/web/api/c.ts`, realpath)).toBe(
+      updated(['web/api/AGENTS.md'], 'web/api/c.ts'),
+    );
+  });
+
   it('reads the paths of front matter in its simple forms', () => {
     expect(frontMatterPaths('no front matter')).toBeNull();
     expect(frontMatterPaths('---\ndescription: x\n---\nbody')).toBeNull();

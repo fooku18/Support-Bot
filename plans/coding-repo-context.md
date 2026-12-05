@@ -69,8 +69,8 @@ an independent reviewer (separate work).
    access; the processor hook is async). A pass or an authoritative refusal
    of the origin check holds for the run; a check GitLab did not answer is not
    kept and runs again at the next request or tool call (review 5); a
-   GitLab answer without the project's identity fields counts as not
-   answered (review 6). After collecting, the binding is checked again: a
+   GitLab answer without a positive integer ID and a non-empty path counts
+   as not answered (reviews 6 and 7). After collecting, the binding is checked again: a
    binding revoked meanwhile gets no message and marks nothing shown
    (review 6). A cancellation is never swallowed, and a cancelled request
    marks nothing shown. Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md`
@@ -97,7 +97,9 @@ an independent reviewer (separate work).
    its path (root files included) has not been shown: "Repository rules
    updated: <files>; they apply to <path>; check them and repeat the write".
    Two writes in one step under the same new rule are both refused, and both
-   go through after the next request. Rules load only through the workspace
+   go through after the next request. A Git read that fails during discovery
+   refuses the write with "Repository rules could not be read for <path>;
+   repeat the write" and caches nothing (review 7). Rules load only through the workspace
    tools: commands that change files load none, so the instructions say to
    read files before changing them through commands. That limit is accepted.
 6. **Front matter (owner decision after review 4: a strict simple grammar,
@@ -222,6 +224,9 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       transient; an unknown default branch adds no rules; an unindented
       non-key line after `paths:` is malformed; every file under
       `.claude/rules/` is a rule.
+- [x] Review 7: identity fields of the wrong type or null are transient; a
+      failed Git read during discovery refuses the write with a retry
+      message and caches nothing.
 
 ## Verification
 
