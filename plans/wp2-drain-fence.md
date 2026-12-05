@@ -12,18 +12,19 @@ Each acquisition generates a fresh epoch. The agent measures 900 seconds from ac
 
 The coordinator exempted handoffs from the fence gate so an already admitted planner can pass a confirmed plan to the coding model. Closing still blocks the handoff, and the drain waits for the coding run.
 
-The [native answer API](../docs/native-answer.md#deploy-drain) documents the wrapper contract. Compose preflight and test-stack startup allow 90 seconds for a sweep with three 30-second reads to finish. Explicit long drains keep their existing deadline.
+The [native answer API](../docs/native-answer.md#deploy-drain) documents the wrapper contract. Compose preflight and test-stack startup use a 90-second polling window for a sweep with three 30-second reads. An in-flight Docker status call uses its existing command timeout.
 
 ## Verification
 
 - On base `504390a`, all three service regressions failed and the authenticated HTTP acquisition returned 404. Local evidence is retained at `artifacts/native/application/4383d1e3/boundary-shutdown.log`.
-- On the WP2a patch, the service tests passed with a synthetic monotonic clock and a held watch promise. The PostgreSQL application suite passed 93 records, including the authenticated lease lifecycle and admission refusals. Local evidence is retained at `artifacts/native/application/63a6b5f4/summary.json`.
-- T0 passed (`typecheck:all`, `lint`, `knip`, `format:check`). T1 passed 2,752 tests with two existing admin PostgreSQL tests skipped. T2 passed all 237 root tests.
-- Review follow-up on `62800d2`: the accepted-handoff case and both single-read Compose drains failed before the fix. With the fix, the coding run stays active under the fence. A test-only mutation reverting the handoff decision and recovery row checks to closing-only failed both targeted regressions. T0 passed. T1 passed 2,755 tests with the same two admin database skips. T2 passed 239 tests. T3 application passed 93 records (`artifacts/native/application/69a3abfd/summary.json`).
-- Round 2 on `24b84fd` reproduced the fenced planner refusal and missing timeout counts. Both fence orderings now reach the coding run and keep idle false. The Compose timeout test uses a synthetic clock. T0 passed, T1 passed 2,755 tests with two existing skips, T2 passed 239 tests, and T3 application passed 93 records (`artifacts/native/application/51cfa657/summary.json`).
+- On the implementation committed as `62800d24cfc1d3553cdcf9406459a0fa414cf11d`, the service tests passed with a synthetic monotonic clock and a held watch promise. The PostgreSQL application suite passed 93 records, including the authenticated lease lifecycle and admission refusals. Local evidence is retained at `artifacts/native/application/63a6b5f4/summary.json`.
+- For `62800d2`, T0 passed (`typecheck:all`, `lint`, `knip`, `format:check`). T1 passed 2,752 tests with two existing admin PostgreSQL tests skipped. T2 passed all 237 root tests.
+- Review follow-up on `62800d2`: the accepted-handoff case and both single-read Compose drains failed before the fix. With the fix committed as `24b84fdf815396c403232f5509c28a299a829414`, the coding run stays active under the fence. A test-only mutation reverting the handoff decision and recovery row checks to closing-only failed both targeted regressions. T0 passed. T1 passed 2,755 tests with the same two admin database skips. T2 passed 239 tests. T3 application passed 93 records (`artifacts/native/application/69a3abfd/summary.json`).
+- Round 2 on `24b84fd` reproduced the fenced planner refusal and missing timeout counts. The tested implementation was committed as `a85518095a0d15dea629537253cf0728e84e9ab3`. Both fence orderings reach the coding run and keep idle false. The Compose timeout test uses a synthetic clock. T0 passed, T1 passed 2,755 tests with two existing skips, T2 passed 239 tests, and T3 application passed 93 records (`artifacts/native/application/51cfa657/summary.json`).
+- GitHub CI also passed T0–T2 and T3 application and tools on the pushed head `a855180`. [CI run](https://github.com/fooku18/Support-Bot/actions/runs/47577852565)
 - T4 is BLOCKED because the designated test instance is excluded from this work order.
 - Live acceptance is BLOCKED because the designated test instance is excluded from this work order.
 
 ## Rollout
 
-The first rollout requires the existing manual procedure. The wrapper can enable its drain job once the deployed agent serves the lease routes. Its final renewal leaves a bounded window before replacement. Operator review and rollout are pending.
+First rollout is pending operator action. An authenticated acquisition returning 404 blocks the automated deploy. Use the [manual first rollout for an agent without a fence](../docs/production-recovery.md#manual-first-rollout-for-an-agent-without-a-fence). No rollout procedure has been executed for this PR. The wrapper can enable its drain job once the deployed agent serves the lease routes. Its final renewal leaves a bounded window before replacement. Operator review and rollout are pending.

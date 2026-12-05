@@ -45,6 +45,15 @@ application before PostgreSQL. Stop/recreate is not volume removal. Do not use
 `down -v`, automatic purge, or old recovery scripts. A failed drain leaves
 intake stopped and requires inspection; uncertainty is not permission to replay.
 
+### Manual first rollout for an agent without a fence
+
+An authenticated `POST /native/fence` returning 404 on the selected old pod stops the automated rollout. For the manual rollout:
+
+1. Record the old pod name and UID. Leave its Deployment running. Scale the separate adapter Deployment to zero with graceful termination. The adapter disconnects Socket Mode and joins its pending work before closing the authority and delivery listener. If termination interrupts pending work, stop for inspection.
+2. On that same pod, poll the authenticated `GET /native/status` until `idle` is true. Stop for inspection if the pod changes, status is unavailable or delivery remains uncertain.
+3. The old release can still start a handoff, restart recovery or a scheduled sandbox sweep. Its idle signal omits in-flight watch passes. If the deployment cannot quiesce those paths independently, the operator must explicitly authorize the first replacement with that residual risk or leave the rollout blocked. A 404 or idle sample alone never authorizes replacement.
+4. Record the operator's decision, drain evidence, deployed revision and rollback reference in the work plan. Restore intake after the replacement is ready.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).

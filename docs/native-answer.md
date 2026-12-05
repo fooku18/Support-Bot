@@ -312,7 +312,7 @@ Select one pod and record its name and UID. Use `kubectl exec` into that pod for
 
 Poll every 15 seconds for `idle: true`. An active sandbox sweep, including its CI watch and task completion callbacks, keeps the agent busy. A previously accepted plan handoff drains through its coding run. Renew every 60 seconds and once more after observing idle. Leave the lease held on success. Fail on any failed renewal or pod-exec failure. After 35 minutes, release the job's own lease and fail. The lease expires 900 seconds after acquisition or the last successful renewal. A replacement process starts unfenced.
 
-Invalid credentials return HTTP 401 with an empty body. Invalid lease request bodies return `400 {"error":"invalid_body"}`. An authenticated acquisition against the old release returns HTTP 404 with an empty body. Stop and use the manual first rollout procedure.
+Invalid credentials return HTTP 401 with an empty body. Invalid lease request bodies return `400 {"error":"invalid_body"}`. An authenticated acquisition against the old release returns HTTP 404 with an empty body. Stop and follow the [manual first rollout procedure](production-recovery.md#manual-first-rollout-for-an-agent-without-a-fence).
 
 ## Bounded qualification
 
