@@ -51,9 +51,12 @@ export function replyParts(text: string): ReplyPart[] {
         const rows = [header];
         i++;
         while (i + 1 < lines.length) {
-          const row = tableCells(lines[i + 1] ?? '');
-          if (OPENING.test(lines[i + 1] ?? '') || !row || isDivider(lines[i + 2], row.length))
-            break;
+          const next = lines[i + 1] ?? '';
+          const row = tableCells(next);
+          if (!row || OPENING.test(next)) break;
+          i++;
+          if (row.length === header.length && row.every((cell) => /^:?-{3,}:?$/.test(cell.trim())))
+            continue;
           rows.push(
             header.map((_, column) =>
               cellText(
@@ -61,7 +64,6 @@ export function replyParts(text: string): ReplyPart[] {
               ),
             ),
           );
-          i++;
         }
         flush();
         const list = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(

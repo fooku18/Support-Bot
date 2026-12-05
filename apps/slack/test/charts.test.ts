@@ -284,6 +284,44 @@ describe('Markdown tables', () => {
     ]);
   });
 
+  it('keeps totals in the same table across body dividers', () => {
+    const text = [
+      '| Item | Count |',
+      '| --- | --- |',
+      '| A | 1 |',
+      '| B | 2 |',
+      '|---|---|',
+      '|:---|---:|',
+      '| **Total** | 3 |',
+    ].join('\n');
+    expect(replyBlocks(text)).toMatchObject([
+      {
+        type: 'table',
+        rows: [
+          [{ text: 'Item' }, { text: 'Count' }],
+          [{ text: 'A' }, { text: '1' }],
+          [{ text: 'B' }, { text: '2' }],
+          [{ elements: [{ elements: [{ text: 'Total', style: { bold: true } }] }] }, { text: '3' }],
+        ],
+      },
+    ]);
+  });
+
+  it('keeps single-dash placeholders as data', () => {
+    expect(replyBlocks(table + '\n| - | - |')).toEqual([
+      {
+        ...block,
+        rows: [
+          ...rows,
+          [
+            { type: 'raw_text', text: '-' },
+            { type: 'raw_text', text: '-' },
+          ],
+        ],
+      },
+    ]);
+  });
+
   it('preserves fenced examples verbatim alongside a rendered table', () => {
     const example = '~~~~md\n' + table + '\n~~~~';
     expect(replyBlocks(example + '\n' + table)).toEqual([
