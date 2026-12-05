@@ -645,7 +645,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 );
                 const detail = verdictDetail(verdict, event);
                 if (verdict.reason === 'decider_unavailable')
-                  log.warn(`thread reply decider unavailable; automatic reply skipped ${detail}`);
+                  log.warn(
+                    `thread reply decider unavailable; ${verdict.reply ? 'requester reply accepted' : 'automatic reply skipped'} ${detail}`,
+                  );
                 else
                   log.info(`automatic reply ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
                 if (!verdict.reply) return;

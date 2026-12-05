@@ -70,8 +70,11 @@ talk and messages meant for someone else stay silent.
 Files without text from the requester and the request controls above skip
 the model; files without text from others stay silent. The model is also skipped for a message that would
 not start a follow-up anyway (replies disabled, or a posted question
-awaits an answer). When the model fails or takes longer than 5 seconds, the
-message stays silent; a mention still starts a run.
+awaits an answer). When the model fails or takes longer than 5 seconds, a
+message of the requester starts the follow-up anyway, so an outage of the
+model never swallows the requester's instructions; a message of anyone else
+stays silent, and a mention still starts a run. The adapter logs
+`thread reply decider unavailable; requester reply accepted|automatic reply skipped`.
 
 The decider is any model that serves the Jev API (`POST /v1/systemone`),
 such as Jev or a self-hosted clone like clef-flash. Configure it on the
