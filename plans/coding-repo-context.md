@@ -68,16 +68,21 @@ an independent reviewer (separate work).
    (every recorded origin still readable with the channel's current GitLab
    access; the processor hook is async). A pass or an authoritative refusal
    of the origin check holds for the run; a check GitLab did not answer is not
-   kept and runs again at the next request or tool call (review 5). A
-   cancellation is never swallowed, and a cancelled request marks nothing
-   shown. Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md`
+   kept and runs again at the next request or tool call (review 5); a
+   GitLab answer without the project's identity fields counts as not
+   answered (review 6). After collecting, the binding is checked again: a
+   binding revoked meanwhile gets no message and marks nothing shown
+   (review 6). A cancellation is never swallowed, and a cancelled request
+   marks nothing shown. Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md`
    and `CONTRIBUTING.md` of the thread's recorded default-branch checkouts,
    so a segment's first request already shows them. This covers the develop
    segment after a coding-model hand-off (owner decision after review 3)
    without showing rules of a workspace whose access is gone (review 4). A
    clone of a default branch adds that
-   checkout's root files. A `read_file` adds the `AGENTS.md` and `CLAUDE.md`
-   of the file's directories and the `.claude/rules/**/*.md` files that apply:
+   checkout's root files; a checkout whose default branch GitLab did not name
+   counts as another branch (review 6). A `read_file` adds the `AGENTS.md` and `CLAUDE.md`
+   of the file's directories and the `.claude/rules` files that apply (every
+   file under a `.claude/rules/` directory, whatever its name, review 6):
    a rule in `<dir>/.claude/rules/` applies below `<dir>`, with `paths:`
    front matter only to files its globs match (relative to `<dir>`, Node's
    `path.matchesGlob`, braces expanded). A clone of another branch adds
@@ -87,6 +92,7 @@ an independent reviewer (separate work).
 5. **Writes wait until their rules were shown (owner decisions after reviews 3
    and 4).** Each model request marks every file of the set as shown, also
    those listed by path or left out for size, so no write waits forever. A
+   write passes the binding check before it discovers rules (review 6). A
    `write_file` or `edit_file` is refused while a rule file that applies to
    its path (root files included) has not been shown: "Repository rules
    updated: <files>; they apply to <path>; check them and repeat the write".
@@ -102,7 +108,8 @@ an independent reviewer (separate work).
    `[src/[ab]/*.ts, **/*.{ts,tsx}]` is two globs. `#` starts a comment
    outside quotes. The whole declaration is checked: a second `paths:` key,
    lines that continue a single glob or an inline list, or a line in a block
-   list that is no item make it malformed (review 5). Anything malformed, or
+   list that is no item make it malformed (review 5); after `paths:` the next
+   unindented line must be a key or the end of the front matter (review 6). Anything malformed, or
    front matter that does not end within the first 8 KiB, makes the rule
    apply everywhere: better shown than missed. No `paths:` also applies
    everywhere.
@@ -210,6 +217,11 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       declaration is validated; the latest step keeps results a receipt would
       not shrink; one sandbox-tools test drives two model requests through
       the processor and the rules callback.
+- [x] Review 6: writes authorize before discovery; the binding is checked
+      again after collection; a GitLab answer without identity fields is
+      transient; an unknown default branch adds no rules; an unindented
+      non-key line after `paths:` is malformed; every file under
+      `.claude/rules/` is a rule.
 
 ## Verification
 

@@ -124,6 +124,33 @@ describe('repository rules', () => {
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
   });
 
+  it('adds nothing for a checkout whose default branch GitLab did not name', async () => {
+    const { record, rules, realpath } = checkout({ 'AGENTS.md': 'ROOT', 'web/AGENTS.md': 'WEB' });
+    const unknown = { ...record, defaultBranch: '' };
+    const segment = rules([unknown]);
+    expect(await segment.forClone(unknown)).toBe(
+      '\n\nRepository rules come only from a clone of the default branch (unknown); this clone is of main.',
+    );
+    await segment.seed();
+    expect(await segment.forPath(`${SLUG}/web/a.ts`, realpath)).toBe('');
+    expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
+  });
+
+  it('treats every file under .claude/rules as a rule scoped by its front matter', async () => {
+    const { rules, realpath } = checkout({
+      '.claude/rules/AGENTS.md': 'NAMED LIKE A DIRECTORY FILE',
+      '.claude/rules/style.txt': 'PLAIN TEXT RULE',
+      '.claude/rules/scoped/CLAUDE.md': '---\npaths: never/**\n---\nSCOPED',
+    });
+    const segment = rules();
+    expect(await segment.forPath(`${SLUG}/src/a.ts`, realpath)).toBe(
+      `\n\nRepository rules updated: ${SLUG}/.claude/rules/AGENTS.md, ${SLUG}/.claude/rules/style.txt.`,
+    );
+    expect(await segment.forPath(`${SLUG}/never/b.ts`, realpath)).toBe(
+      `\n\nRepository rules updated: ${SLUG}/.claude/rules/scoped/CLAUDE.md.`,
+    );
+  });
+
   it('starts a segment with the root rule files of every recorded checkout', async () => {
     const { base, record, rules } = checkout({ 'AGENTS.md': 'APP ROOT', 'web/AGENTS.md': 'WEB' });
     const lib = repository(base, OTHER, { 'CLAUDE.md': 'LIB ROOT' });
@@ -460,6 +487,9 @@ describe('repository rules', () => {
       'paths: [a/**]\n  b/**',
       'paths: a/**\n- b/**',
       'paths:\n  - a/**\n  # fine\n  more: x',
+      'paths: a/**\nb/**',
+      'paths:\n  - a/**\nb/**',
+      'paths: [a/**]\n"quoted": x',
     ])
       expect(frontMatterPaths(`---\n${paths}\n---\n`), paths).toBeNull();
     expect(frontMatterPaths('---\npaths: a/**\nno end of the front matter')).toBeNull();

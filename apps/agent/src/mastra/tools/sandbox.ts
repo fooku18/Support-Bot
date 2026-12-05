@@ -558,6 +558,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       }
       if (!found.ok && TRANSIENT_GITLAB.has(found.errorCategory ?? '')) return unanswered;
       const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
+      if (found.ok && (data?.id === undefined || data.path_with_namespace === undefined))
+        return unanswered;
       if (!found.ok || data?.id !== origin.projectId || data.path_with_namespace !== origin.project)
         return final(
           `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`,
@@ -664,6 +666,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             const tool = sandboxWorkspaceTools[name];
             if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
             if (WRITE_TOOLS.has(name)) {
+              await context.authorize();
               const refusal = await rules.beforeWrite(pathOf(input), realpath);
               if (refusal !== null) throw new SandboxRefusal(refusal);
             }
@@ -1482,9 +1485,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         context.signal.throwIfAborted();
         return false;
       };
-      if (!(await context.authorize().then(() => true, refused))) return null;
-      if (await accessProblem().then((problem) => problem === null, refused))
-        await (seeded ??= rules.seed());
+      const authorized = () => context.authorize().then(() => true, refused);
+      if (!(await authorized())) return null;
+      if (!(await accessProblem().then((problem) => problem === null, refused))) return null;
+      await (seeded ??= rules.seed());
+      if (!(await authorized())) return null;
       context.signal.throwIfAborted();
       return rules.forRequest(maxChars);
     },

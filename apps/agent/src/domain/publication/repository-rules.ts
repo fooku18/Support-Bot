@@ -42,12 +42,12 @@ interface RuleFile {
 
 function classify(file: string): Pick<RuleEntry, 'scope' | 'kind' | 'root'> | null {
   if (ROOT_FILES.includes(file)) return { scope: '', kind: 'directory', root: true };
+  const rules = /^(?:(.*?)\/)?\.claude\/rules\/.+$/.exec(file);
+  if (rules) return { scope: rules[1] ?? '', kind: 'rules', root: false };
   const name = path.posix.basename(file);
-  const dir = path.posix.dirname(file);
-  if (name === 'AGENTS.md' || name === 'CLAUDE.md')
-    return { scope: dir, kind: 'directory', root: false };
-  const rules = /^(?:(.*)\/)?\.claude\/rules\/.+\.md$/.exec(file);
-  return rules ? { scope: rules[1] ?? '', kind: 'rules', root: false } : null;
+  return name === 'AGENTS.md' || name === 'CLAUDE.md'
+    ? { scope: path.posix.dirname(file), kind: 'directory', root: false }
+    : null;
 }
 
 const within = (scope: string, file: string) => scope === '' || file.startsWith(`${scope}/`);
@@ -120,7 +120,10 @@ function pathsOf(lines: string[]): string[] | null {
     const bare = withoutComment(line);
     if (bare === null) return null;
     if (bare.trim() === '') continue;
-    if (/^[^\s-]/.test(bare)) break;
+    if (/^[^\s-]/.test(bare)) {
+      if (/^[A-Za-z_][\w-]*\s*:/.test(bare)) break;
+      return null;
+    }
     const item = value === '' ? /^\s*-\s+(.*)$/.exec(bare) : null;
     const one = item ? glob(item[1]!) : null;
     if (one === null) return null;
@@ -338,7 +341,7 @@ export class RepositoryRules {
   forClone(record: CheckoutRecord): Promise<string> {
     return this.serial(async () => {
       if (record.baseBranch !== record.defaultBranch)
-        return `\n\nRepository rules come only from a clone of the default branch (${record.defaultBranch}); this clone is of ${record.baseBranch}.`;
+        return `\n\nRepository rules come only from a clone of the default branch (${record.defaultBranch || 'unknown'}); this clone is of ${record.baseBranch}.`;
       const index = await this.index(record);
       if (index === null || index.entries.size === 0) return '';
       const added = await this.roots(record, index);

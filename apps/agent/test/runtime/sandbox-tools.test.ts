@@ -703,10 +703,55 @@ describe('repository rule files', () => {
     expect(await rules(t)).toContain('ROOT_RULES');
   });
 
+  it('a write under a revoked binding discovers no rules', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    let revoked = false;
+    await t.nextRun({
+      authorize: async () => {
+        if (revoked) throw new Error('service_binding_revoked');
+      },
+    });
+    expect(await rules(t)).toContain('ROOT_RULES');
+    revoked = true;
+    await expect(
+      t.call('mastra_workspace_write_file', { path: 'group__rules/web/db/q.sql', content: 'x' }),
+    ).rejects.toThrow('service_binding_revoked');
+    revoked = false;
+    const after = await rules(t);
+    expect(after).not.toContain('WEB_RULES');
+    expect(after).not.toContain('SQL_RULES');
+  });
+
+  it('a binding revoked while the rules are collected shows nothing and marks nothing shown', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    let revoked = false;
+    await t.nextRun({
+      authorize: async () => {
+        if (revoked) throw new Error('service_binding_revoked');
+      },
+      gitlab: async (operation) => {
+        const result = await t.gitlab(operation);
+        if (operation.kind === 'get_project') revoked = true;
+        return result;
+      },
+    });
+    expect(await rules(t)).toBe('');
+    revoked = false;
+    await expect(
+      t.call('mastra_workspace_write_file', { path: 'group__rules/top.txt', content: 'x' }),
+    ).rejects.toThrow(
+      'Repository rules updated: group__rules/AGENTS.md; they apply to group__rules/top.txt; check them and repeat the write.',
+    );
+  });
+
   it('retries an access check GitLab did not answer, and keeps a refusal for the run', async () => {
     const t = await toolsFixture({ projects: [RULES] });
     await t.call('clone_repository', { project: 'group/rules' });
-    let answers: string[] = ['throw', 'timeout'];
+    let answers: string[] = ['throw', 'timeout', 'partial'];
     let checks = 0;
     const gitlab: SandboxToolsContext['gitlab'] = async (operation) => {
       if (operation.kind !== 'get_project') return t.gitlab(operation);
@@ -714,6 +759,10 @@ describe('repository rule files', () => {
       const answer = answers.shift() ?? 'ok';
       if (answer === 'throw') throw new Error('socket hang up');
       if (answer === 'ok') return t.gitlab(operation);
+      if (answer === 'partial') {
+        const full = await t.gitlab(operation);
+        return { ...full, data: { id: 78 } };
+      }
       return {
         ok: false,
         operation: operation.kind,
@@ -731,16 +780,17 @@ describe('repository rule files', () => {
     await t.nextRun({ gitlab });
     expect(await rules(t)).toBe('');
     await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
+    await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
     expect(await rules(t)).toContain('ROOT_RULES');
     expect(JSON.stringify(await read())).toContain('export');
-    expect(checks).toBe(3);
+    expect(checks).toBe(4);
 
     answers = ['not_found'];
     await t.nextRun({ gitlab });
     await expect(read()).rejects.toThrow(/is not readable/);
     expect(await rules(t)).toBe('');
     await expect(read()).rejects.toThrow(/is not readable/);
-    expect(checks).toBe(4);
+    expect(checks).toBe(5);
   });
 
   it('lets a cancellation through the rules callback', async () => {
