@@ -433,6 +433,7 @@ describe('repository rules', () => {
       ),
     ).toEqual(['a/**', 'b/**']);
     expect(frontMatterPaths('---\npaths:\n- a/**\n---\n')).toEqual(['a/**']);
+    expect(frontMatterPaths('---\npaths: a/**\n# note\n\ndescription: x\n---\n')).toEqual(['a/**']);
     expect(frontMatterPaths('---\npaths: **/*.sql\n---\n')).toEqual(['**/*.sql']);
   });
 
@@ -452,6 +453,13 @@ describe('repository rules', () => {
       'paths: a b',
       'paths:\n  - a/**\n  b/**',
       'paths: {a: b}',
+      'paths: a/**\npaths: b/**',
+      'paths:\n  - a/**\ndescription: x\npaths: b/**',
+      'paths: a/**\n  b/**',
+      'paths: a/**\n  - b/**',
+      'paths: [a/**]\n  b/**',
+      'paths: a/**\n- b/**',
+      'paths:\n  - a/**\n  # fine\n  more: x',
     ])
       expect(frontMatterPaths(`---\n${paths}\n---\n`), paths).toBeNull();
     expect(frontMatterPaths('---\npaths: a/**\nno end of the front matter')).toBeNull();

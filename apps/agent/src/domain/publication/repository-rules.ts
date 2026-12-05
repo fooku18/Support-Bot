@@ -110,30 +110,26 @@ function listItems(inner: string): string[] | null {
 }
 
 function pathsOf(lines: string[]): string[] | null {
-  const at = lines.findIndex((line) => /^paths\s*:/.test(line));
-  if (at < 0) return null;
+  const keys = lines.flatMap((line, at) => (/^paths\s*:/.test(line) ? [at] : []));
+  if (keys.length !== 1) return null;
+  const at = keys[0]!;
   const value = withoutComment(lines[at]!.replace(/^paths\s*:/, ''))?.trim();
   if (value === undefined) return null;
-  if (value.startsWith('[')) return value.endsWith(']') ? listItems(value.slice(1, -1)) : null;
-  if (value !== '') {
-    const one = glob(value);
-    return one === null ? null : [one];
-  }
   const items: string[] = [];
   for (const line of lines.slice(at + 1)) {
     const bare = withoutComment(line);
     if (bare === null) return null;
     if (bare.trim() === '') continue;
-    const item = /^\s*-\s+(.*)$/.exec(bare);
-    if (!item) {
-      if (/^\S/.test(bare)) break;
-      return null;
-    }
-    const one = glob(item[1]!);
+    if (/^[^\s-]/.test(bare)) break;
+    const item = value === '' ? /^\s*-\s+(.*)$/.exec(bare) : null;
+    const one = item ? glob(item[1]!) : null;
     if (one === null) return null;
     items.push(one);
   }
-  return items.length > 0 ? items : null;
+  if (value === '') return items.length > 0 ? items : null;
+  if (value.startsWith('[')) return value.endsWith(']') ? listItems(value.slice(1, -1)) : null;
+  const one = glob(value);
+  return one === null ? null : [one];
 }
 
 export function frontMatterPaths(text: string): string[] | null {

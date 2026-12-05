@@ -39,8 +39,9 @@ an independent reviewer (separate work).
    the opening request is left out or the run fails. The notes it inserts for
    left-out history and a missing start count against the budget exactly:
    one note per left-out range, the missing-start note only when the window
-   opens on an assistant turn (reviews 3 and 4). This applies to every agent
-   that uses the processor.
+   opens on an assistant turn (reviews 3 and 4). The latest step keeps a
+   result whose receipt would not be smaller (review 5). This applies to
+   every agent that uses the processor.
 3. **Repository rules as one harness message (owner decision, 2026-12-05).**
    The first design put rule text into tool results as marked blocks and
    taught the context budget to keep them. Two reviews found a growing list
@@ -61,10 +62,15 @@ an independent reviewer (separate work).
    stable prefix up to the point where it grew. Discovery runs one call at a
    time per segment, so concurrent tool calls never join a file twice.
 
-4. **What joins.** Before each model request the binding runs the workspace
-   access check its tools run (every recorded origin still readable with the
-   channel's current GitLab access, once per run; the processor hook is
-   async). Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md`
+4. **What joins.** Before each model request the binding checks the run's
+   GitLab binding (the guard every tool call runs; revoked means no rules
+   message, review 5) and runs the workspace access check its tools run
+   (every recorded origin still readable with the channel's current GitLab
+   access; the processor hook is async). A pass or an authoritative refusal
+   of the origin check holds for the run; a check GitLab did not answer is not
+   kept and runs again at the next request or tool call (review 5). A
+   cancellation is never swallowed, and a cancelled request marks nothing
+   shown. Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md`
    and `CONTRIBUTING.md` of the thread's recorded default-branch checkouts,
    so a segment's first request already shows them. This covers the develop
    segment after a coding-model hand-off (owner decision after review 3)
@@ -94,9 +100,12 @@ an independent reviewer (separate work).
    does not start with `[` or `{`, and its brackets and braces pair up
    separately; a comma separates globs only in a list and outside them, so
    `[src/[ab]/*.ts, **/*.{ts,tsx}]` is two globs. `#` starts a comment
-   outside quotes. Anything else, or front matter that does not end within
-   the first 8 KiB, makes the rule apply everywhere: better shown than
-   missed. No `paths:` also applies everywhere.
+   outside quotes. The whole declaration is checked: a second `paths:` key,
+   lines that continue a single glob or an inline list, or a line in a block
+   list that is no item make it malformed (review 5). Anything malformed, or
+   front matter that does not end within the first 8 KiB, makes the rule
+   apply everywhere: better shown than missed. No `paths:` also applies
+   everywhere.
 7. **Resolved paths.** The file system the tool used resolves the path: after
    the confirmation the sandbox (its `stat` answers the real path), before it
    the mirror's contained `realpath`. A missing file or a dangling link
@@ -195,6 +204,12 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       to text the message shows whole; exact note accounting in the context
       budget; strict front-matter grammar; cancellation propagates; the
       command-path limit documented and in the instructions.
+- [x] Review 5: the GitLab binding is checked before each rules message;
+      only a pass or an authoritative refusal of the origin check is kept;
+      cancellation passes through the rules callback; the whole `paths:`
+      declaration is validated; the latest step keeps results a receipt would
+      not shrink; one sandbox-tools test drives two model requests through
+      the processor and the rules callback.
 
 ## Verification
 

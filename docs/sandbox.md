@@ -411,21 +411,28 @@ follow them for the shape of the code)". Rule text never travels inside a tool
 result; a tool result only gets a line when files join the set ("Repository
 rules updated: …").
 
-- Before each model request the agent runs the check its tools run (the
-  channel's GitLab access still reads every origin of the workspace, once per
-  run). Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md` and
-  `CONTRIBUTING.md` of the thread's recorded checkouts of a default branch,
-  so a segment's first request already shows them; this covers the develop
-  segment after a coding-model hand-off. A workspace that fails the check
-  shows no rules. A clone of a project's default branch adds its root files.
+- Before each model request the agent checks the run's GitLab binding (the
+  same check every tool call makes; revoked means no rules message) and the
+  check its tools run on the workspace (the channel's GitLab access still
+  reads every origin of the workspace). A pass or a refusal of that origin
+  check holds for the run; a check GitLab did not answer (no response, a
+  timeout, a rate limit or an upstream error) is repeated at the next request
+  or tool call. Once it passes, the set gets the root `AGENTS.md`,
+  `CLAUDE.md` and `CONTRIBUTING.md` of the thread's recorded checkouts of a
+  default branch, so a segment's first request already shows them; this
+  covers the develop segment after a coding-model hand-off. A workspace that
+  fails the check shows no rules. A clone of a project's default branch adds
+  its root files. A cancelled request ends with an error and marks nothing
+  shown.
 - A read adds the `AGENTS.md` and `CLAUDE.md` of the file's directories and
   the `.claude/rules/**/*.md` files that apply to it: a rule in
   `<dir>/.claude/rules/` applies below `<dir>`, and with `paths:` in its front
   matter only to files those globs, relative to `<dir>`, match. `paths:` takes
   one glob, a one-line inline list or a block list, each glob quoted or
-  unquoted without spaces, with `#` comments outside quotes. Anything else,
-  or front matter that does not end within the first 8 KiB, makes the rule
-  apply everywhere. Reading a rule file shows it in the tool result and does
+  unquoted without spaces, with `#` comments outside quotes. Anything else (a
+  second `paths:` key, lines that continue a single glob or an inline list, a
+  line in a block list that is no item), or front matter that does not end
+  within the first 8 KiB, makes the rule apply everywhere. Reading a rule file shows it in the tool result and does
   not add it.
 - A write or edit is refused while a rule file that applies to its path has
   not been in a model request yet: "Repository rules updated: …; they apply to

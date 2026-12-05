@@ -136,8 +136,11 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
       ...content[index]!,
       output: { type: 'text' as const, value: omittedStepResult(tokens) },
     };
-    messages[at] = { ...message, content };
-    total -= estimatePromptTokens(message) - estimatePromptTokens(messages[at]);
+    const shrunk = { ...message, content };
+    const saved = estimatePromptTokens(message) - estimatePromptTokens(shrunk);
+    if (saved <= 0) continue;
+    messages[at] = shrunk;
+    total -= saved;
   }
   Object.assign(group, { messages, tokens: group.tokens - (before - total) });
   return total;

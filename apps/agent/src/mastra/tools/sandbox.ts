@@ -162,6 +162,7 @@ const READ_TOOLS = new Set<string>([
   'mastra_workspace_file_stat',
 ]);
 
+const TRANSIENT_GITLAB = new Set(['rate_limit', 'timeout', 'upstream', 'invalid_response']);
 const READ_FILE = 'mastra_workspace_read_file';
 const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_workspace_edit_file']);
 
@@ -505,48 +506,65 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     }));
 
   // Once per run: every origin this thread's workspace holds must still be readable.
-  let access: Promise<string | null> | null = null;
-  const accessProblem = () =>
-    (access ??= (async () => {
-      const missing = missingRecordsRefusal(missingSandboxRecords(paths));
-      if (missing !== null) return missing;
-      let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
+  let access: Promise<{ problem: string | null; final: boolean }> | null = null;
+  const accessProblem = async () => {
+    const pending = (access ??= checkAccess());
+    const settled = await pending.catch((error: unknown) => {
+      if (access === pending) access = null;
+      throw error;
+    });
+    if (!settled.final && access === pending) access = null;
+    return settled.problem;
+  };
+  const checkAccess = async (): Promise<{ problem: string | null; final: boolean }> => {
+    const final = (problem: string | null) => ({ problem, final: true });
+    const missing = missingRecordsRefusal(missingSandboxRecords(paths));
+    if (missing !== null) return final(missing);
+    let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
+    try {
+      origins = [
+        ...readCheckouts(paths).map((record) => ({
+          ...record,
+          what: 'cloned in this thread earlier',
+        })),
+        ...readGitDependencies(paths).map((record) => ({
+          ...record,
+          what: 'provided as a git dependency in this thread earlier',
+        })),
+      ];
+    } catch (error) {
+      if (error instanceof CheckoutError) return final(`Refused: ${error.message}`);
+      throw error;
+    }
+    const host = context.gitlabHost.trim().toLowerCase();
+    const unusable =
+      "so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.";
+    for (const origin of origins) {
+      // A project ID and path name another project on another instance.
+      if (origin.host !== host)
+        return final(
+          `Refused: ${origin.project} (${origin.what}) comes from another GitLab instance than this channel's current one, ${unusable}`,
+        );
+      const unanswered = {
+        problem: `Refused for now: GitLab did not answer whether ${origin.project} (${origin.what}) is still readable. Repeat the step.`,
+        final: false,
+      };
+      let found: Awaited<ReturnType<typeof context.gitlab>>;
       try {
-        origins = [
-          ...readCheckouts(paths).map((record) => ({
-            ...record,
-            what: 'cloned in this thread earlier',
-          })),
-          ...readGitDependencies(paths).map((record) => ({
-            ...record,
-            what: 'provided as a git dependency in this thread earlier',
-          })),
-        ];
-      } catch (error) {
-        if (error instanceof CheckoutError) return `Refused: ${error.message}`;
-        throw error;
+        found = await context.gitlab({ kind: 'get_project', project: String(origin.projectId) });
+      } catch {
+        context.signal.throwIfAborted();
+        return unanswered;
       }
-      const host = context.gitlabHost.trim().toLowerCase();
-      const unusable =
-        "so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.";
-      for (const origin of origins) {
-        // A project ID and path name another project on another instance.
-        if (origin.host !== host)
-          return `Refused: ${origin.project} (${origin.what}) comes from another GitLab instance than this channel's current one, ${unusable}`;
-        const found = await context.gitlab({
-          kind: 'get_project',
-          project: String(origin.projectId),
-        });
-        const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
-        if (
-          !found.ok ||
-          data?.id !== origin.projectId ||
-          data.path_with_namespace !== origin.project
-        )
-          return `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`;
-      }
-      return null;
-    })());
+      if (!found.ok && TRANSIENT_GITLAB.has(found.errorCategory ?? '')) return unanswered;
+      const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
+      if (!found.ok || data?.id !== origin.projectId || data.path_with_namespace !== origin.project)
+        return final(
+          `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`,
+        );
+    }
+    return final(null);
+  };
 
   const precheck = async (options: { authorize: boolean }) => {
     context.signal.throwIfAborted();
@@ -1460,8 +1478,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   return {
     tools,
     rules: async (maxChars) => {
-      if ((await accessProblem().catch(() => 'unchecked')) === null)
+      const refused = () => {
+        context.signal.throwIfAborted();
+        return false;
+      };
+      if (!(await context.authorize().then(() => true, refused))) return null;
+      if (await accessProblem().then((problem) => problem === null, refused))
         await (seeded ??= rules.seed());
+      context.signal.throwIfAborted();
       return rules.forRequest(maxChars);
     },
     close: () => {

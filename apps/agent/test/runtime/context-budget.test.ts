@@ -267,6 +267,32 @@ describe('context budget', () => {
     expect(checked).toBeGreaterThan(3_000);
   });
 
+  it('keeps a latest result its receipt would not shrink, up to the exact limit', () => {
+    const prompt: Prompt = [
+      system,
+      user(`OPENING ${'o'.repeat(3000)}`),
+      answer('reply'),
+      user('CURRENT question'),
+      ...reads({ big: 'BIG '.repeat(3000), one: 'TINY_ONE', two: 'TINY_TWO' }),
+    ];
+    let fits = 0;
+    for (let limit = 300; limit <= 6_000; limit++) {
+      let fitted: Prompt;
+      try {
+        fitted = fitContext(prompt, limit);
+      } catch (error) {
+        expect(error).toBeInstanceOf(TripWire);
+        continue;
+      }
+      expect(total(fitted)).toBeLessThanOrEqual(limit);
+      expect(text(fitted)).toContain('TINY_ONE');
+      expect(text(fitted)).toContain('TINY_TWO');
+      expect(fitContext(prompt, total(fitted))).toEqual(fitted);
+      if (!text(fitted).includes('OPENING') && !text(fitted).includes('BIG ')) fits++;
+    }
+    expect(fits).toBeGreaterThan(0);
+  });
+
   it('accepts a prompt that fits exactly, with its notes', () => {
     const turns = Array.from({ length: 12 }, (_, i) => [
       user(`question ${i} ${'x'.repeat(300)}`),
