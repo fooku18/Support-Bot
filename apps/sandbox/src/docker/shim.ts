@@ -84,6 +84,7 @@ if [[ $kind == container ]]; then
   extra+=(--mount "type=bind,source=$deps,target=$deps,readonly"
     -e "GIT_CONFIG_GLOBAL=$gitconfig"
     -e ${quote(`GIT_SSH_COMMAND=${CONTAINER_GIT_SSH_COMMAND}`)})
+  if [[ -n $GOPRIVATE ]]; then extra+=(-e GOPRIVATE); fi
 fi
 exec "$real" "\${args[@]:0:at}" "\${extra[@]}" "\${args[@]:at}"
 `;

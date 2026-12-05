@@ -222,12 +222,13 @@ describe('processes', () => {
 
   it('run with the fixed environment: proxy in both spellings, never the token', async () => {
     const h = harness();
-    const daemon = await h.start({ settings: { proxy: PROXY } });
+    const daemon = await h.start({ settings: { proxy: PROXY, goPrivate: '*.example.test' } });
     const { output } = await run(daemon, { command: 'env', env: { EXTRA: 'value' } });
     const env = envOf(output);
     expect(env.SANDBOX_TOKEN).toBeUndefined();
     expect(output).not.toContain('token-in-the-daemon-environment');
     expect(env).toMatchObject({
+      GOPRIVATE: '*.example.test',
       HTTP_PROXY: PROXY.http,
       http_proxy: PROXY.http,
       HTTPS_PROXY: PROXY.https,
@@ -258,6 +259,7 @@ describe('processes', () => {
     const daemon = await harness().start({ settings: { proxy: PROXY } });
     const direct = envOf((await run(daemon, { command: 'env', noProxy: true })).output);
     for (const name of [
+      'GOPRIVATE',
       'HTTP_PROXY',
       'http_proxy',
       'HTTPS_PROXY',

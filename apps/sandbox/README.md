@@ -63,6 +63,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `SANDBOX_PORT`                          | Listen port, default 8080                                                                             |
 | `SANDBOX_REVISION`                      | The image's source commit, reported by `/v1/health` (`unknown` when unset)                            |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Either spelling (upper case wins); passed in both spellings to `dockerd`, commands and the Docker CLI |
+| `GOPRIVATE`                             | Private Go module patterns passed to commands and to containers started by `docker run` or `create`   |
 | `SANDBOX_SENTINEL_TAR`                  | The sentinel image tar, default `/usr/local/share/sandbox/sentinel.tar`                               |
 
 The mounted registry configuration `/etc/sandbox/docker/config.json`, if

@@ -32,7 +32,7 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** The arguments the real CLI gets for `docker <args>`. */
 function forwarded(...args: string[]): string[] {
-  const result = spawnSync(shim, args, { encoding: 'utf8' });
+  const result = spawnSync(shim, args, { encoding: 'utf8', env: {} });
   expect(result.status).toBe(7);
   return result.stdout.split('\n').slice(0, -1);
 }
@@ -78,6 +78,22 @@ describe('docker shim', () => {
       'create',
       ...NETWORK,
       ...DEPENDENCIES,
+      'alpine',
+    ]);
+  });
+
+  it.each(['run', 'create'])('passes GOPRIVATE by name to docker %s', (command) => {
+    const result = spawnSync(shim, [command, 'alpine'], {
+      encoding: 'utf8',
+      env: { GOPRIVATE: '*.example.test' },
+    });
+    expect(result.status).toBe(7);
+    expect(result.stdout.trimEnd().split('\n')).toEqual([
+      command,
+      ...NETWORK,
+      ...DEPENDENCIES,
+      '-e',
+      'GOPRIVATE',
       'alpine',
     ]);
   });

@@ -9,6 +9,7 @@ export interface CommandEnvironment {
   tmp: string;
   gitConfig: string;
   dockerConfig: string;
+  goPrivate?: string;
   proxy: ProxySettings;
 }
 
@@ -82,6 +83,7 @@ export function commandEnv(
     LANG: 'C.UTF-8',
     GIT_CONFIG_GLOBAL: base.gitConfig,
     DOCKER_CONFIG: base.dockerConfig,
+    ...(base.goPrivate ? { GOPRIVATE: base.goPrivate } : {}),
     ...proxy,
     ...(Object.keys(proxy).length > 0 ? { NODE_USE_ENV_PROXY: '1' } : {}),
   };
