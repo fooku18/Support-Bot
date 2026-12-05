@@ -592,22 +592,23 @@ describe('repository rule files', () => {
       '.claude/rules/sql.md': '---\npaths: ["**/*.sql"]\n---\nSQL_RULES\n',
     },
   };
-  const rules = (t: Awaited<ReturnType<typeof toolsFixture>>) => t.binding().rules(32 * 1024) ?? '';
+  const rules = async (t: Awaited<ReturnType<typeof toolsFixture>>) =>
+    (await t.binding().rules(32 * 1024)) ?? '';
 
-  it('the clone and each read add rule files with a note; a later run starts with the root files and refuses the first write new rules apply to', async () => {
+  it('the clone and each read add rule files with a note; a later run shows the root files in its first request and refuses writes until their rules were shown', async () => {
     const t = await toolsFixture({ projects: [RULES] });
     const cloned = await t.text('clone_repository', { project: 'group/rules' });
     expect(cloned).toContain('Repository rules updated: group__rules/AGENTS.md.');
     expect(cloned).not.toContain('ROOT_RULES');
-    expect(rules(t)).toContain('ROOT_RULES');
-    expect(rules(t)).not.toContain('WEB_RULES');
+    expect(await rules(t)).toContain('ROOT_RULES');
+    expect(await rules(t)).not.toContain('WEB_RULES');
     const read = await t.text('mastra_workspace_read_file', {
       path: 'group__rules/web/src/app.ts',
     });
     expect(read).toContain('Repository rules updated: group__rules/web/AGENTS.md.');
     expect(read).not.toContain('WEB_RULES');
-    expect(rules(t)).toContain('WEB_RULES');
-    expect(rules(t)).not.toContain('SQL_RULES');
+    expect(await rules(t)).toContain('WEB_RULES');
+    expect(await rules(t)).not.toContain('SQL_RULES');
     expect(
       await t.text('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
     ).not.toContain('Repository rules updated');
@@ -615,14 +616,29 @@ describe('repository rule files', () => {
 
     t.confirm();
     await t.nextRun();
-    expect(rules(t)).toContain('ROOT_RULES');
-    expect(rules(t)).not.toContain('WEB_RULES');
+    const first = await rules(t);
+    expect(first).toContain('ROOT_RULES');
+    expect(first).not.toContain('WEB_RULES');
     const write = { path: 'group__rules/web/db/q.sql', content: 'select 1;\n' };
-    await expect(t.call('mastra_workspace_write_file', write)).rejects.toThrow(
-      'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them and repeat the write.',
+    const other = { path: 'group__rules/web/db/r.sql', content: 'select 2;\n' };
+    const step = await Promise.all(
+      [write, other].map((args) =>
+        t.call('mastra_workspace_write_file', args).catch((error: unknown) => error),
+      ),
     );
-    expect(rules(t)).toContain('SQL_RULES');
+    expect(step[0]).toMatchObject({
+      message: expect.stringContaining(
+        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them and repeat the write.',
+      ),
+    });
+    expect(step[1]).toMatchObject({
+      message: expect.stringContaining(
+        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/r.sql',
+      ),
+    });
+    expect(await rules(t)).toContain('SQL_RULES');
     expect(await t.text('mastra_workspace_write_file', write)).toContain('Wrote 10 bytes');
+    expect(await t.text('mastra_workspace_write_file', other)).toContain('Wrote 10 bytes');
     await t.call('mastra_workspace_write_file', {
       path: 'group__rules/web/AGENTS.md',
       content: 'CHANGED\n',
@@ -635,8 +651,40 @@ describe('repository rule files', () => {
         new_string: 'select 2;',
       }),
     ).rejects.toThrow('check them and repeat the write');
-    expect(rules(t)).toContain('WEB_RULES');
-    expect(rules(t)).not.toContain('CHANGED');
+    expect(await rules(t)).toContain('WEB_RULES');
+    expect(await rules(t)).not.toContain('CHANGED');
+  });
+
+  it('a run whose workspace access is gone shows none of its rules', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    await t.nextRun({
+      gitlab: async (operation) => ({
+        ok: false,
+        operation: operation.kind,
+        project: '78',
+        data: null,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+        error: '404 Project Not Found',
+      }),
+    });
+    expect(await rules(t)).toBe('');
+    for (const [name, args] of [
+      ['mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }],
+      ['mastra_workspace_write_file', { path: 'group__rules/web/x.ts', content: 'x' }],
+      ['exec', { command: 'true' }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(/is not readable/);
+    expect(await rules(t)).toBe('');
+    await t.nextRun({ gitlabHost: 'gitlab.example.org' });
+    expect(await rules(t)).toBe('');
+    await expect(
+      t.call('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
+    ).rejects.toThrow(/another GitLab instance/);
+    expect(await rules(t)).toBe('');
   });
 });
 

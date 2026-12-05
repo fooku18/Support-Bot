@@ -245,7 +245,7 @@ export interface SandboxToolsContext extends CodingContext {
 
 export interface SandboxBinding {
   tools: ToolsInput;
-  rules(maxChars: number): string | null;
+  rules(maxChars: number): Promise<string | null>;
   /** Ends the run's hold on the sandbox; call once the run has stopped. */
   close(): void;
 }
@@ -486,8 +486,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     log: context.log,
     signal: context.signal,
   });
-  await rules.seed();
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
+  let seeded: Promise<void> | null = null;
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -1459,7 +1459,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   return {
     tools,
-    rules: (maxChars) => rules.message(maxChars),
+    rules: async (maxChars) => {
+      if ((await accessProblem().catch(() => 'unchecked')) === null)
+        await (seeded ??= rules.seed());
+      return rules.forRequest(maxChars);
+    },
     close: () => {
       (session as SandboxSession | null)?.release();
     },

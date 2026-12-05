@@ -33,10 +33,11 @@ interface RuleIndex {
 
 interface RuleFile {
   root: boolean;
+  oid: string;
   size: number;
-  same: string | null;
   text: string | null;
   complete: boolean;
+  shown: boolean;
 }
 
 function classify(file: string): Pick<RuleEntry, 'scope' | 'kind' | 'root'> | null {
@@ -52,84 +53,97 @@ function classify(file: string): Pick<RuleEntry, 'scope' | 'kind' | 'root'> | nu
 const within = (scope: string, file: string) => scope === '' || file.startsWith(`${scope}/`);
 const depth = (scope: string) => (scope === '' ? 0 : scope.split('/').length);
 
-function splitList(value: string): string[] | null {
-  const parts: string[] = [];
-  let current = '';
-  let nesting = 0;
+function withoutComment(line: string): string | null {
   let quote = '';
-  for (const char of value) {
-    if (quote !== '') {
-      if (char === quote) quote = '';
-      else current += char;
-      continue;
-    }
-    if (char === '"' || char === "'") quote = char;
-    else if (char === ',' && nesting === 0) {
-      parts.push(current);
-      current = '';
-    } else {
-      if (char === '{' || char === '[') nesting++;
-      if (char === '}' || char === ']') nesting--;
-      if (nesting < 0) return null;
-      current += char;
-    }
-  }
-  if (quote !== '' || nesting !== 0) return null;
-  parts.push(current);
-  return parts.map((part) => part.trim()).filter((part) => part !== '');
-}
-
-function closingBracket(text: string): number {
-  let nesting = 0;
-  let quote = '';
-  for (let at = 0; at < text.length; at++) {
-    const char = text[at]!;
+  for (let at = 0; at < line.length; at++) {
+    const char = line[at]!;
     if (quote !== '') {
       if (char === quote) quote = '';
     } else if (char === '"' || char === "'") quote = char;
-    else if (char === '[') nesting++;
-    else if (char === ']' && --nesting === 0) return at;
+    else if (char === '#' && (at === 0 || /\s/.test(line[at - 1]!)))
+      return line.slice(0, at).trimEnd();
   }
-  return -1;
+  return quote === '' ? line.trimEnd() : null;
 }
 
-const withoutComment = (value: string) => value.replace(/(^|\s)#.*$/, '').trim();
-
-function linePaths(lines: string[]): string[] | null {
-  const at = lines.findIndex((line) => /^paths\s*:/.test(line));
-  if (at < 0) return [];
-  let inline = withoutComment(lines[at]!.replace(/^paths\s*:/, ''));
-  if (inline.startsWith('[')) {
-    for (let next = at + 1; closingBracket(inline) < 0 && next < lines.length; next++)
-      inline += ` ${withoutComment(lines[next]!)}`;
-    const end = closingBracket(inline);
-    if (end < 0 || inline.slice(end + 1).trim() !== '') return null;
-    return splitList(inline.slice(1, end));
+function balanced(value: string): boolean {
+  const open: string[] = [];
+  for (const char of value) {
+    if (char === '[' || char === '{') open.push(char);
+    else if (char === ']' || char === '}') {
+      if (open.pop() !== (char === ']' ? '[' : '{')) return false;
+    } else if (char === ',' && open.length === 0) return false;
   }
-  if (inline !== '') return splitList(inline);
+  return open.length === 0;
+}
+
+function glob(text: string): string | null {
+  const value = text.trim();
+  const quoted = /^(?:"([^"]*)"|'([^']*)')$/.exec(value);
+  const result = quoted ? (quoted[1] ?? quoted[2]!) : value;
+  if (result === '' || /\s/.test(result) || (!quoted && /^[[{]|["']/.test(result))) return null;
+  return balanced(result) ? result : null;
+}
+
+function listItems(inner: string): string[] | null {
+  const items: string[] = [];
+  let current = '';
+  let nesting = 0;
+  let quote = '';
+  for (const char of inner) {
+    if (quote !== '') {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '[' || char === '{') nesting++;
+    else if (char === ']' || char === '}') nesting--;
+    else if (char === ',' && nesting === 0) {
+      items.push(current);
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  if (quote !== '' || nesting !== 0) return null;
+  items.push(current);
+  const globs = items.map(glob);
+  return globs.every((item) => item !== null) ? globs : null;
+}
+
+function pathsOf(lines: string[]): string[] | null {
+  const at = lines.findIndex((line) => /^paths\s*:/.test(line));
+  if (at < 0) return null;
+  const value = withoutComment(lines[at]!.replace(/^paths\s*:/, ''))?.trim();
+  if (value === undefined) return null;
+  if (value.startsWith('[')) return value.endsWith(']') ? listItems(value.slice(1, -1)) : null;
+  if (value !== '') {
+    const one = glob(value);
+    return one === null ? null : [one];
+  }
   const items: string[] = [];
   for (const line of lines.slice(at + 1)) {
     const bare = withoutComment(line);
-    if (bare === '') continue;
-    const item = /^-\s*(.*)$/.exec(bare);
-    if (!item) break;
-    const globs = splitList(item[1]!);
-    if (globs === null) return null;
-    items.push(...globs);
+    if (bare === null) return null;
+    if (bare.trim() === '') continue;
+    const item = /^\s*-\s+(.*)$/.exec(bare);
+    if (!item) {
+      if (/^\S/.test(bare)) break;
+      return null;
+    }
+    const one = glob(item[1]!);
+    if (one === null) return null;
+    items.push(one);
   }
-  return items;
+  return items.length > 0 ? items : null;
 }
 
 export function frontMatterPaths(text: string): string[] | null {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return null;
-  const globs = linePaths(match[1]!.split(/\r?\n/));
-  return globs === null || globs.length === 0 ? null : globs;
+  return match ? pathsOf(match[1]!.split(/\r?\n/)) : null;
 }
 
-function matches(file: string, glob: string): boolean {
+function matches(file: string, pattern: string): boolean {
   try {
-    return path.posix.matchesGlob(file, glob.replace(/^\.?\//, ''));
+    return path.posix.matchesGlob(file, pattern.replace(/^\.?\//, ''));
   } catch {
     return false;
   }
@@ -176,22 +190,26 @@ const heading = (key: string) => `\n\n== ${key} ==\n`;
 const shownChars = (key: string, room: number) =>
   Math.min(RULE_FILE_CHARS, room - heading(key).length - NOTICE_CHARS);
 
-function render(key: string, file: RuleFile, room: number): string {
-  if (file.same !== null) return `\n\n== ${key}: same text as ${file.same} ==`;
+function render(key: string, file: RuleFile, room: number): { part: string; whole: boolean } {
   const fits = shownChars(key, room);
   if (file.text !== null && file.complete && file.text.length <= fits)
-    return `${heading(key)}${file.text.trimEnd()}`;
+    return { part: `${heading(key)}${file.text.trimEnd()}`, whole: true };
   if (file.text !== null && fits >= SHOWN_MIN_CHARS) {
     const shown = file.text.slice(0, fits);
-    return `\n\n== ${key} (first ${shown.length} characters of ${file.size} bytes; read the rest with read_file) ==\n${shown}`;
+    return {
+      part: `\n\n== ${key} (first ${shown.length} characters of ${file.size} bytes; read the rest with read_file) ==\n${shown}`,
+      whole: false,
+    };
   }
-  return `\n\n== ${key}: left out, over the size of the repository rules; read it with read_file ==`;
+  return {
+    part: `\n\n== ${key}: left out, over the size of the repository rules; read it with read_file ==`,
+    whole: false,
+  };
 }
 
 export class RepositoryRules {
-  private readonly indexes = new Map<string, Promise<RuleIndex | null>>();
+  private readonly indexes = new Map<string, Promise<RuleIndex>>();
   private readonly files = new Map<string, RuleFile>();
-  private readonly oids = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -209,6 +227,10 @@ export class RepositoryRules {
     return run;
   }
 
+  private checkAborted() {
+    this.options.signal?.throwIfAborted();
+  }
+
   private records(): CheckoutRecord[] {
     try {
       return this.options
@@ -219,7 +241,7 @@ export class RepositoryRules {
     }
   }
 
-  private index(record: CheckoutRecord): Promise<RuleIndex | null> {
+  private async index(record: CheckoutRecord): Promise<RuleIndex | null> {
     const key = `${record.slug}@${record.baseCommit}`;
     let index = this.indexes.get(key);
     if (!index) {
@@ -242,17 +264,19 @@ export class RepositoryRules {
           entries.set(file, { path: file, oid, size, ...kind });
         },
         this.options.signal,
-      )
-        .then(() => ({ entries, left }))
-        .catch((error: unknown) => {
-          this.options.log.warn(
-            `repository rules unavailable project=${record.project} reason=${error instanceof Error ? error.name : 'error'}`,
-          );
-          return null;
-        });
+      ).then(() => ({ entries, left }));
       this.indexes.set(key, index);
     }
-    return index;
+    try {
+      return await index;
+    } catch (error) {
+      this.indexes.delete(key);
+      this.checkAborted();
+      this.options.log.warn(
+        `repository rules unavailable project=${record.project} reason=${error instanceof Error ? error.name : 'error'}`,
+      );
+      return null;
+    }
   }
 
   private async head(record: CheckoutRecord, entry: RuleEntry, bytes: number) {
@@ -260,6 +284,7 @@ export class RepositoryRules {
       const dir = this.options.checkoutDir(record.slug);
       return (await readBlobHead(dir, entry.oid, bytes, this.options.signal)).toString('utf8');
     } catch {
+      this.checkAborted();
       return null;
     }
   }
@@ -267,10 +292,10 @@ export class RepositoryRules {
   private async join(record: CheckoutRecord, entry: RuleEntry): Promise<string | null> {
     const key = `${record.slug}/${entry.path}`;
     if (this.files.has(key)) return null;
-    const same = this.oids.get(entry.oid) ?? null;
-    let text: string | null = null;
-    let complete = false;
-    if (same === null) {
+    const copy = [...this.files.values()].find((file) => file.oid === entry.oid && file.complete);
+    let text = copy?.text ?? null;
+    let complete = copy !== undefined;
+    if (!copy) {
       const used = this.message(RULES_MESSAGE_CHARS)?.length ?? RULES_HEADER.length;
       const cap = entry.root
         ? RULES_MESSAGE_CHARS
@@ -282,9 +307,16 @@ export class RepositoryRules {
         if (text === null) return null;
         complete = bytes >= entry.size;
       }
-      this.oids.set(entry.oid, key);
     }
-    this.files.set(key, { root: entry.root, size: entry.size, same, text, complete });
+    this.checkAborted();
+    this.files.set(key, {
+      root: entry.root,
+      oid: entry.oid,
+      size: entry.size,
+      text,
+      complete,
+      shown: false,
+    });
     return key;
   }
 
@@ -329,22 +361,23 @@ export class RepositoryRules {
     });
   }
 
-  private async discover(raw: unknown, realpath: ResolvePath): Promise<string[]> {
-    this.options.signal?.throwIfAborted();
+  private async discover(
+    raw: unknown,
+    realpath: ResolvePath,
+  ): Promise<{ added: string[]; applicable: string[] }> {
+    this.checkAborted();
     const target = await resolveWorkspacePath(raw, realpath);
-    if (target === null) return [];
+    this.checkAborted();
+    const none = { added: [], applicable: [] };
+    if (target === null) return none;
     const record = this.records().find((entry) => entry.slug === target.slug);
-    if (!record) return [];
+    if (!record) return none;
     const index = await this.index(record);
-    if (index === null) return [];
+    if (index === null) return none;
     const added = await this.roots(record, index);
     const candidates = [...index.entries.values()]
       .filter(
-        (entry) =>
-          !entry.root &&
-          entry.path !== target.file &&
-          within(entry.scope, target.file) &&
-          !this.files.has(`${record.slug}/${entry.path}`),
+        (entry) => !entry.root && entry.path !== target.file && within(entry.scope, target.file),
       )
       .sort(
         (a, b) =>
@@ -352,6 +385,7 @@ export class RepositoryRules {
           (a.kind === b.kind ? 0 : a.kind === 'directory' ? -1 : 1) ||
           a.path.localeCompare(b.path),
       );
+    const applicable = ROOT_FILES.map((name) => `${record.slug}/${name}`);
     for (const entry of candidates) {
       if (entry.kind === 'rules') {
         entry.globs ??= this.head(record, entry, FRONT_MATTER_BYTES).then((head) =>
@@ -360,38 +394,52 @@ export class RepositoryRules {
         const globs = await entry.globs;
         const relative =
           entry.scope === '' ? target.file : target.file.slice(entry.scope.length + 1);
-        if (globs !== null && !globs.some((glob) => matches(relative, glob))) continue;
+        if (globs !== null && !globs.some((pattern) => matches(relative, pattern))) continue;
       }
+      applicable.push(`${record.slug}/${entry.path}`);
       const key = await this.join(record, entry);
       if (key !== null) added.push(key);
     }
-    return added;
+    return { added, applicable: applicable.filter((key) => this.files.has(key)) };
   }
 
   forPath(raw: unknown, realpath: ResolvePath): Promise<string> {
     return this.serial(async () => {
-      const added = await this.discover(raw, realpath);
+      const { added } = await this.discover(raw, realpath);
       return added.length > 0 ? `\n\nRepository rules updated: ${added.join(', ')}.` : '';
     });
   }
 
   beforeWrite(raw: unknown, realpath: ResolvePath): Promise<string | null> {
     return this.serial(async () => {
-      const added = await this.discover(raw, realpath);
-      return added.length > 0
-        ? `Repository rules updated: ${added.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
+      const { applicable } = await this.discover(raw, realpath);
+      const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
+      return unseen.length > 0
+        ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${String(raw)}; check them and repeat the write.`
         : null;
     });
+  }
+
+  forRequest(maxChars: number): string | null {
+    for (const file of this.files.values()) file.shown = true;
+    return this.message(maxChars);
   }
 
   message(maxChars: number): string | null {
     if (this.files.size === 0) return null;
     const limit = Math.min(maxChars, RULES_MESSAGE_CHARS);
+    const whole = new Map<string, string>();
     let text = RULES_HEADER;
     for (const [key, file] of this.files) {
       const cap = file.root ? limit : Math.floor(limit * OTHER_RULES_SHARE);
-      const part = render(key, file, cap - text.length);
-      if (text.length + part.length <= cap) text += part;
+      const same = whole.get(file.oid);
+      const rendered =
+        same !== undefined
+          ? { part: `\n\n== ${key}: same text as ${same} ==`, whole: false }
+          : render(key, file, cap - text.length);
+      if (text.length + rendered.part.length > cap) continue;
+      text += rendered.part;
+      if (rendered.whole) whole.set(file.oid, key);
     }
     return text;
   }

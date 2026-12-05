@@ -194,20 +194,39 @@ describe('repository rules', () => {
     expect(message).not.toContain('same text as');
   });
 
-  it('refuses the first write a new rule applies to, and lets the repeated write through', async () => {
+  it('refuses every write whose rules no model request has shown yet', async () => {
     const { record, rules, realpath } = checkout({
       'AGENTS.md': 'ROOT',
       'web/AGENTS.md': 'WEB',
     });
     const segment = rules();
     await segment.forClone(record);
-    expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).toBe(
-      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/new.ts; check them and repeat the write.`,
+    segment.forRequest(RULES_MESSAGE_CHARS);
+    const step = await Promise.all(
+      ['web/new.ts', 'web/other.ts'].map((file) =>
+        segment.beforeWrite(`${SLUG}/${file}`, realpath),
+      ),
     );
-    expect(segment.message(RULES_MESSAGE_CHARS)).toContain('WEB');
+    expect(step).toEqual([
+      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/new.ts; check them and repeat the write.`,
+      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/other.ts; check them and repeat the write.`,
+    ]);
+    expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).not.toBeNull();
+    expect(await segment.beforeWrite(`${SLUG}/top.ts`, realpath)).toBeNull();
+    expect(segment.forRequest(RULES_MESSAGE_CHARS)).toContain('WEB');
     expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).toBeNull();
     expect(await segment.beforeWrite(`${SLUG}/web/other.ts`, realpath)).toBeNull();
-    expect(await segment.beforeWrite(`${SLUG}/top.ts`, realpath)).toBeNull();
+  });
+
+  it('refuses a write in a new segment until its root rules were shown', async () => {
+    const { record, rules, realpath } = checkout({ 'AGENTS.md': 'ROOT', 'src/a.ts': 'x' });
+    const segment = rules([record]);
+    await segment.seed();
+    expect(await segment.beforeWrite(`${SLUG}/src/a.ts`, realpath)).toBe(
+      `Repository rules updated: ${SLUG}/AGENTS.md; they apply to ${SLUG}/src/a.ts; check them and repeat the write.`,
+    );
+    segment.forRequest(RULES_MESSAGE_CHARS);
+    expect(await segment.beforeWrite(`${SLUG}/src/a.ts`, realpath)).toBeNull();
   });
 
   it('applies a .claude rule below its directory and by its paths globs', async () => {
@@ -324,16 +343,19 @@ describe('repository rules', () => {
     const files: Record<string, string> = { 'AGENTS.md': 'APP ROOT' };
     for (let i = 0; i < 3; i++) files[`big${i}/AGENTS.md`] = `${i}${'y'.repeat(RULE_FILE_CHARS)}`;
     for (let i = 0; i < 150; i++) files[`small${i}/AGENTS.md`] = `small ${i}`;
+    files['late/AGENTS.md'] = 'LIB ROOT';
     const { base, record, rules, realpath } = checkout(files);
     const lib = repository(base, OTHER, { 'AGENTS.md': 'LIB ROOT' });
     const segment = rules([record, lib]);
     for (let i = 0; i < 3; i++) await segment.forPath(`${SLUG}/big${i}/f.ts`, realpath);
     for (let i = 0; i < 150; i++) await segment.forPath(`${SLUG}/small${i}/f.ts`, realpath);
+    await segment.forPath(`${SLUG}/late/f.ts`, realpath);
     await segment.forClone(lib);
     const message = segment.message(RULES_MESSAGE_CHARS)!;
     expect(message.length).toBeLessThanOrEqual(RULES_MESSAGE_CHARS);
     expect(message).toContain('APP ROOT');
-    expect(message).toContain('LIB ROOT');
+    expect(message).toContain(`== ${OTHER}/AGENTS.md ==\nLIB ROOT`);
+    expect(message).not.toContain('same text as');
   });
 
   it('keeps the root rule files in a repository with more rule files than the index takes', async () => {
@@ -363,23 +385,32 @@ describe('repository rules', () => {
     );
   });
 
-  it('stops discovery when the run is cancelled', async () => {
-    const { rules, realpath } = checkout({ 'AGENTS.md': 'ROOT' });
-    const controller = new AbortController();
-    controller.abort();
-    const segment = rules(undefined, controller.signal);
-    await expect(segment.forPath(`${SLUG}/a.ts`, realpath)).rejects.toThrow();
-    await segment.seed();
+  it('stops discovery when the run is cancelled, and never changes the set after it', async () => {
+    const { rules, realpath } = checkout({ 'AGENTS.md': 'ROOT', 'web/AGENTS.md': 'WEB' });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    const before = rules(undefined, cancelled.signal);
+    await expect(before.forPath(`${SLUG}/a.ts`, realpath)).rejects.toThrow();
+    await expect(before.seed()).rejects.toThrow();
+    expect(before.message(RULES_MESSAGE_CHARS)).toBeNull();
+
+    const during = new AbortController();
+    const segment = rules(undefined, during.signal);
+    const cancelling = async (file: string) => {
+      const real = await realpath(file);
+      during.abort();
+      return real;
+    };
+    await expect(segment.forPath(`${SLUG}/web/a.ts`, cancelling)).rejects.toThrow();
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
   });
 
-  it('reads the paths of front matter in its usual forms', () => {
+  it('reads the paths of front matter in its simple forms', () => {
     expect(frontMatterPaths('no front matter')).toBeNull();
     expect(frontMatterPaths('---\ndescription: x\n---\nbody')).toBeNull();
     expect(frontMatterPaths('---\npaths: src/**/*.ts\n---\n')).toEqual(['src/**/*.ts']);
-    expect(frontMatterPaths('---\npaths: src/**/*.{ts,tsx}, lib/*.ts\n---\n')).toEqual([
+    expect(frontMatterPaths('---\npaths: "src/**/*.{ts,tsx}" # sources\n---\n')).toEqual([
       'src/**/*.{ts,tsx}',
-      'lib/*.ts',
     ]);
     expect(frontMatterPaths('---\npaths: [\'a/**\', "b/*.{ts,tsx}"]\n---')).toEqual([
       'a/**',
@@ -389,29 +420,40 @@ describe('repository rules', () => {
       'src/**/*.ts',
       '**/*.{ts,tsx}',
     ]);
-    expect(frontMatterPaths('---\npaths: [\n  a/**,\n  b/**\n]\n---')).toEqual(['a/**', 'b/**']);
     expect(frontMatterPaths('---\npaths: [src/[ab]/*.ts, lib/**]\n---')).toEqual([
       'src/[ab]/*.ts',
       'lib/**',
     ]);
-    expect(frontMatterPaths('---\npaths: [\n  src/[ab]/*.ts,\n  lib/**\n]\n---')).toEqual([
-      'src/[ab]/*.ts',
-      'lib/**',
+    expect(frontMatterPaths('---\npaths: ["docs/#notes/**"] # quoted hash\n---')).toEqual([
+      'docs/#notes/**',
     ]);
     expect(
       frontMatterPaths(
         '---\r\npaths:\r\n  # the sources\r\n  - a/** # comment\r\n\r\n  - "b/**"\r\nother: 1\r\n---\r\n',
       ),
     ).toEqual(['a/**', 'b/**']);
+    expect(frontMatterPaths('---\npaths:\n- a/**\n---\n')).toEqual(['a/**']);
     expect(frontMatterPaths('---\npaths: **/*.sql\n---\n')).toEqual(['**/*.sql']);
   });
 
-  it('reads malformed or incomplete paths as no paths', () => {
-    expect(frontMatterPaths('---\npaths: [a/**\nother: 1\n---\n')).toBeNull();
-    expect(frontMatterPaths('---\npaths: [a/**] trailing\n---\n')).toBeNull();
-    expect(frontMatterPaths('---\npaths: a/**]\n---\n')).toBeNull();
-    expect(frontMatterPaths('---\npaths: "a/**\n---\n')).toBeNull();
-    expect(frontMatterPaths('---\npaths:\n  - [a/**\n---\n')).toBeNull();
+  it('reads anything else as no paths, so the rule applies everywhere', () => {
+    for (const paths of [
+      'paths: [a/**\nother: 1',
+      'paths: [a/**] trailing',
+      'paths: a/**]',
+      'paths: "a/**',
+      'paths:\n  - [a/**]',
+      'paths: src/**/*.ts, lib/*.ts',
+      'paths: [\n  a/**,\n  b/**\n]',
+      'paths: [src/{a]/b}]',
+      'paths: src/{a]/b}',
+      'paths: [a/**, ]',
+      'paths: []',
+      'paths: a b',
+      'paths:\n  - a/**\n  b/**',
+      'paths: {a: b}',
+    ])
+      expect(frontMatterPaths(`---\n${paths}\n---\n`), paths).toBeNull();
     expect(frontMatterPaths('---\npaths: a/**\nno end of the front matter')).toBeNull();
   });
 });

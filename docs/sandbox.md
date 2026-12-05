@@ -411,21 +411,31 @@ follow them for the shape of the code)". Rule text never travels inside a tool
 result; a tool result only gets a line when files join the set ("Repository
 rules updated: …").
 
-- Every segment, the develop segment after a coding-model hand-off included,
-  starts with the root `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` of the
-  thread's recorded checkouts of a default branch. A clone of a project's
-  default branch adds its root files.
+- Before each model request the agent runs the check its tools run (the
+  channel's GitLab access still reads every origin of the workspace, once per
+  run). Once it passes, the set gets the root `AGENTS.md`, `CLAUDE.md` and
+  `CONTRIBUTING.md` of the thread's recorded checkouts of a default branch,
+  so a segment's first request already shows them; this covers the develop
+  segment after a coding-model hand-off. A workspace that fails the check
+  shows no rules. A clone of a project's default branch adds its root files.
 - A read adds the `AGENTS.md` and `CLAUDE.md` of the file's directories and
   the `.claude/rules/**/*.md` files that apply to it: a rule in
   `<dir>/.claude/rules/` applies below `<dir>`, and with `paths:` in its front
-  matter (a string, an inline or block list; a comma outside braces and
-  brackets separates globs) only to files those globs, relative to `<dir>`,
-  match. A malformed `paths:`, or front matter that does not end within the
-  first 8 KiB, makes the rule apply everywhere. Reading a rule file shows it
-  in the tool result and does not add it.
-- The first write or edit of a file that rules not yet in the set apply to is
-  refused once: "Repository rules updated: …; they apply to …; check them and
-  repeat the write". The rules join, and the repeated write goes through.
+  matter only to files those globs, relative to `<dir>`, match. `paths:` takes
+  one glob, a one-line inline list or a block list, each glob quoted or
+  unquoted without spaces, with `#` comments outside quotes. Anything else,
+  or front matter that does not end within the first 8 KiB, makes the rule
+  apply everywhere. Reading a rule file shows it in the tool result and does
+  not add it.
+- A write or edit is refused while a rule file that applies to its path has
+  not been in a model request yet: "Repository rules updated: …; they apply to
+  …; check them and repeat the write". Each model request marks the files of
+  the set as shown, also those listed by path or left out for size, so the
+  repeated write goes through after the model's next step. Two writes in one
+  step are both refused.
+- The guarantee is limited to the workspace tools: commands that change files
+  load no rules, and the instructions say to read files before changing them
+  through commands.
 - The directories are those of the path the file system resolves: the
   sandbox's own resolution after the confirmation, the mirror's before it.
   A missing file or a dangling link resolves through its nearest existing
@@ -435,9 +445,10 @@ rules updated: …").
   store, never from the working copy. Only the part of a rule file the message
   can show is read (at most 32,000 bytes), front matter from the first 8 KiB,
   and a rule file committed as a symbolic link is skipped. A blob that repeats
-  an earlier one is shown once. Besides the root files, at most 500 rule files
-  per checkout are considered, and the clone result says how many more there
-  are. Discovery runs one call at a time and stops with the run.
+  one the same message shows whole is shown once. Besides the root files, at
+  most 500 rule files per checkout are considered, and the clone result says
+  how many more there are. Discovery runs one call at a time; a cancelled run
+  stops it with an error and leaves the set as it was.
 - The message shows the files in the order they joined and only ever grows
   within a segment, so the prompt prefix stays stable. Its sizes are an
   estimated prompt budget, counted in UTF-16 characters and turned into tokens
@@ -446,15 +457,15 @@ rules updated: …").
   and at most a quarter of the context budget's estimate, and files other than
   root files, notes about left-out files included, at most three quarters of
   that, so later root files keep room. A file past the limit is listed by
-  path. The context budget reserves the message's size, and the size of its
-  own notes about left-out history, before it fits the history, and never
+  path. The context budget reserves the message's size, and the exact size of
+  its own notes about left-out history, before it fits the history, and never
   shrinks the message.
 - Sandbox mode only; explore mode gets the read limits below but no rules.
 
 The instructions say to follow the rule files for the shape of the code, to
-edit one only when the plan names it, and that repository conventions never
+edit one only when the plan names it, that repository conventions never
 override the confirmed plan, the user's request, the instructions or the
-limits of the tools.
+limits of the tools, and to read files before changing them through commands.
 
 The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 3,000 (`list_files`) per call.

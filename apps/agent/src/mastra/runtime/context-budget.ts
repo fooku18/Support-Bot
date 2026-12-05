@@ -33,7 +33,7 @@ export const omittedToolResult = (tokens: number) =>
 export const omittedStepResult = (tokens: number) =>
   `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
 
-export type RulesMessage = (maxChars: number) => string | null;
+export type RulesMessage = (maxChars: number) => Promise<string | null>;
 
 export const rulesMessageChars = (limit: number) => Math.floor(limit / 4) * CHARS_PER_TOKEN;
 
@@ -159,16 +159,22 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const turns = groups.filter((group) => group.role !== 'system');
   if (!turns.length) return prompt;
   const opening = turns[0]!.role === 'user' ? turns[0] : undefined;
+  const missing = estimatePromptTokens(note(MISSING_START_NOTE));
   let total =
     groups.reduce((sum, group) => sum + group.tokens, 0) +
-    (opening ? 0 : estimatePromptTokens(note(MISSING_START_NOTE)));
+    (turns[0]!.role === 'assistant' ? missing : 0);
   const current = turns.findLast((group) => group.role === 'user');
   const latest = turns.at(-1)!;
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
+  const omitted = estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
   const drop = (group: Group) => {
-    if (!groups[groups.indexOf(group) - 1]?.dropped)
-      total += estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
+    const at = groups.indexOf(group);
+    const before = groups[at - 1]?.dropped === true;
+    const after = groups[at + 1]?.dropped === true;
+    if (!before && !after) total += omitted;
+    if (before && after) total -= omitted;
+    if (group === turns[0] && group.role === 'assistant') total -= missing;
     group.dropped = true;
     total -= group.tokens;
   };
@@ -222,8 +228,14 @@ export class ContextBudgetProcessor implements Processor<'context-budget'> {
   ) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('invalid context budget');
   }
-  processLLMRequest({ prompt }: ProcessLLMRequestArgs): ProcessLLMRequestResult {
-    const text = this.rules?.(rulesMessageChars(this.limit)) ?? null;
+  processLLMRequest({
+    prompt,
+  }: ProcessLLMRequestArgs): ProcessLLMRequestResult | Promise<ProcessLLMRequestResult> {
+    if (!this.rules) return this.fit(prompt, null);
+    return this.rules(rulesMessageChars(this.limit)).then((text) => this.fit(prompt, text));
+  }
+
+  private fit(prompt: Prompt, text: string | null): ProcessLLMRequestResult {
     if (text === null) {
       const fitted = fitContext(prompt, this.limit);
       return fitted === prompt ? {} : { prompt: fitted };
