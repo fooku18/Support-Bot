@@ -75,11 +75,10 @@ const upload = (fields: Record<string, unknown> = {}) =>
   });
 
 describe('the model-facing GitLab catalog (contract v8)', () => {
-  it('is byte-identical to main and holds no write', () => {
+  it('pins the model-facing read catalog and excludes writes', () => {
     const catalog = modelCatalog();
-    // Taken on main ca620ba (contract v6, reads only).
     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
-      '71930e870989298b2cfe2bac1f7961c31153ab95e909a13c6ecba5fb50c2af8f',
+      '78bafb23884ee738c4f0f14ccaa3202bb73434dea45f1f1bc096cc9570d1aa9a',
     );
     expect(GITLAB_OPERATION_METADATA.map((entry) => entry.name)).toEqual([
       ...GITLAB_READ_OPERATIONS,

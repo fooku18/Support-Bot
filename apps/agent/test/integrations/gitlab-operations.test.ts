@@ -36,6 +36,12 @@ const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
 describe('typed GitLab operations (contract v8)', () => {
+  it('directs project discovery before asking for a repository path', () => {
+    expect(
+      GITLAB_OPERATION_METADATA.find((op) => op.name === 'list_projects')?.description,
+    ).toMatch(/search.*before asking.*repository path/i);
+  });
+
   it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',

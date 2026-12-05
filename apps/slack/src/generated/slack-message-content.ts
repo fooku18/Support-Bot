@@ -226,6 +226,20 @@ function blockSegments(blocks: unknown): Segment[] {
         if (alt !== null) segments.push(segment(alt));
         break;
       }
+      case 'table': {
+        const rows = asArray(block.rows).map((row) =>
+          asArray(row)
+            .map((cell) => {
+              if (!isRecord(cell)) return '';
+              return cell.type === 'rich_text'
+                ? richTextBlock(cell.elements)
+                : (asString(cell.text) ?? '');
+            })
+            .join(' | '),
+        );
+        if (rows.length) segments.push(segment(rows.join('\n')));
+        break;
+      }
       case 'data_visualization': {
         const title = asString(block.title);
         if (title !== null) segments.push(segment(`[Chart: ${title}]`));

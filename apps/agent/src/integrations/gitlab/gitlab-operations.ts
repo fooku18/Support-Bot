@@ -1438,7 +1438,7 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   {
     name: 'list_projects',
     description:
-      'List projects the GitLab token can reach (membership), most recently active first (path_with_namespace, last_activity_at). Without a search phrase it returns the first 50: list once and pick from the result instead of guessing project names; with a phrase it filters by name/path.',
+      'List projects the GitLab token can reach (membership), most recently active first (path_with_namespace, last_activity_at). Without a search phrase it returns the first 50: list once and pick from the result instead of guessing project names; with a phrase it filters by name/path. Search here before asking for a repository path.',
   },
   {
     name: 'get_issue',
