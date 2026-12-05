@@ -194,6 +194,20 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
     - Second run (`artifacts/native-live/suite-fe5e507b-e67c-40b5-b3f7-ca05bac9d660`):
       four scenarios skipped as passed and unchanged, four passed, including
       the attachments scenario. The instance went back to gateway mode.
+- After merging main (#150, final answers without text), on `0f5c305`
+  (images `0f5c305cce04`), local Linux host:
+  - Merge conflicts in `agent-service.ts`, the T3 vertical and `run.mjs`:
+    `answerSteps` now takes the hand-off kind. A routing run without model
+    text answers `ROUTED_REPLY` instead of a no-answer notice, and its forced
+    step counts as neither the deadline nor the step limit.
+  - T0, T1 and T2 (237 tests): pass.
+  - T3 `application`: 92 records (`artifacts/native/application/5a842ecc`).
+    T3 `sandbox`: 37 records (`artifacts/native/sandbox/48d8c037`). In the
+    route check, the routing step now ends without text.
+  - T4 on the test instance (`NATIVE_IMAGE_TAG=0f5c305cce04`): 9 of 9 pass,
+    including main's `no-answer.json`
+    (`artifacts/native-live/suite-6c0484e8-cdd8-45a2-9ab9-f87f8c60d217`).
+    The instance is back in gateway mode, coding off.
 - CI lifecycle branch (`4685df6`, delegated): T0–T2, T3 `application`
   (91 records, `artifacts/native/application/de0b1c4c`) and T3 `sandbox`
   (34 records, `artifacts/native/sandbox/50d70889`) passed.

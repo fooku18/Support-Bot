@@ -166,7 +166,8 @@ counts as neither the deadline nor the step limit, like a plan hand-off.
   (`artifacts/native/sandbox/d9ce6447`) pass, including the route, the routed
   browser case and the restart recovery. T4 (stub suite): 8 of 8 pass after
   the operator settled one uncertain Slack delivery. T5 `coding-handoff.json`:
-  **BLOCKED** (`ready_gitlab_instance_required`). The test instance has no
+  **BLOCKED** (`ready_gitlab_instance_required`). After the merge with
+  main, T0 to T4 passed again on `0f5c305`. The test instance has no
   GitLab tool instance. Details in
   [sandbox-behavior-verification.md](sandbox-behavior-verification.md#verification).
 - Live (staging): pending deployment.
