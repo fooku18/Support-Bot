@@ -697,7 +697,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         steps: ending.steps,
         maxSteps: options.limits.maxSteps,
         forced: ending.forced,
-        noAnswer: !!result.noAnswer,
+        // A segment suspended on a question has no answer yet, and isn't one.
+        noAnswer: !!result.noAnswer && !result.suspended,
         finishReason: segmentFinishReason(result.finishReason),
       });
       return { ...result, text, owner: r.owner };
