@@ -256,10 +256,12 @@ describe('processes', () => {
   });
 
   it('leave the proxy out for one command with noProxy', async () => {
-    const daemon = await harness().start({ settings: { proxy: PROXY } });
+    const daemon = await harness().start({
+      settings: { proxy: PROXY, goPrivate: '*.example.test' },
+    });
     const direct = envOf((await run(daemon, { command: 'env', noProxy: true })).output);
+    expect(direct.GOPRIVATE).toBe('*.example.test');
     for (const name of [
-      'GOPRIVATE',
       'HTTP_PROXY',
       'http_proxy',
       'HTTPS_PROXY',
@@ -272,6 +274,23 @@ describe('processes', () => {
     }
     const next = envOf((await run(daemon, { command: 'env' })).output);
     expect(next.HTTPS_PROXY).toBe(PROXY.https);
+  });
+
+  it('omits GOPRIVATE when neither deployment nor request sets it', async () => {
+    const daemon = await harness().start();
+    expect(envOf((await run(daemon, { command: 'env' })).output)).not.toHaveProperty('GOPRIVATE');
+  });
+
+  it.each([
+    [undefined, 'shared.test,request.test'],
+    ['deployment.test,shared.test', 'deployment.test,shared.test,request.test'],
+  ])('merges request patterns with deployment GOPRIVATE %s', async (goPrivate, expected) => {
+    const daemon = await harness().start({ settings: { goPrivate } });
+    const { output } = await run(daemon, {
+      command: 'env',
+      env: { GOPRIVATE: 'shared.test,request.test,shared.test' },
+    });
+    expect(envOf(output).GOPRIVATE).toBe(expected);
   });
 
   it('never get a terminal', async () => {

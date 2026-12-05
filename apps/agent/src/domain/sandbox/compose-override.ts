@@ -918,6 +918,7 @@ function proxyValues(repoValues: Json, allNames: readonly string[]): Json {
   );
   const entries = [...new Set([...repoNoProxy, ...NO_PROXY_LOCAL, ...allNames])].join(',');
   const out: Json = {};
+  if (!Object.hasOwn(repoValues, 'GOPRIVATE')) out.GOPRIVATE = null;
   for (const key of PROXY_PASS_THROUGH) out[key] = null;
   for (const key of NO_PROXY_VARIABLES) out[key] = `\${${key}:+\${${key}},}${entries}`;
   Object.assign(out, FIXED_ENVIRONMENT);

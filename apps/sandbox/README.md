@@ -63,7 +63,7 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `SANDBOX_PORT`                          | Listen port, default 8080                                                                             |
 | `SANDBOX_REVISION`                      | The image's source commit, reported by `/v1/health` (`unknown` when unset)                            |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Either spelling (upper case wins); passed in both spellings to `dockerd`, commands and the Docker CLI |
-| `GOPRIVATE`                             | Private Go module patterns passed to commands and to containers started by `docker run` or `create`   |
+| `GOPRIVATE`                             | Private Go module patterns for commands and containers. Builds require Dockerfile `ARG GOPRIVATE`.    |
 | `SANDBOX_SENTINEL_TAR`                  | The sentinel image tar, default `/usr/local/share/sandbox/sentinel.tar`                               |
 
 The mounted registry configuration `/etc/sandbox/docker/config.json`, if
@@ -288,8 +288,9 @@ directory (below) followed by the daemon's own. The environment is fixed: `PATH`
 `TMPDIR`, `LANG=C.UTF-8`, the proxy variables in both spellings with
 `NODE_USE_ENV_PROXY=1`, `GIT_CONFIG_GLOBAL`, `DOCKER_CONFIG`, plus the request's
 `env` (no fixed or `SANDBOX_` name). `noProxy: true` leaves the proxy variables
-out for that command. A timeout or `DELETE` sends TERM to the group and KILL
-after 5 s. A command has ended only once its whole group has: when the
+out for that command. `GOPRIVATE` combines the deployment and request patterns,
+removing duplicates, and remains available with `noProxy: true`. A timeout
+or `DELETE` sends TERM to the group and KILL after 5 s. A command has ended only once its whole group has: when the
 `bash -c` leader exits, whatever it left in its group (a helper started with
 `&`) gets TERM, then KILL after 5 s, also for a command without a timeout;
 until the group is empty the command is `running` and the timeout, `DELETE`
@@ -520,9 +521,9 @@ type=bind,source=/workspace/.git-deps,target=/workspace/.git-deps,readonly`,
   `-e GIT_CONFIG_GLOBAL=/workspace/.git-deps/gitconfig` and `-e
 GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=5` (port 22 is
   dropped, so an SSH dependency that wasn't provided fails at once instead
-  of hanging);
+  of hanging). When set, `GOPRIVATE` is forwarded with `-e GOPRIVATE`;
 - `build`, `image build`, `builder build`, `buildx build`: adds `--network
-host`.
+host` and, when set, `--build-arg GOPRIVATE`.
 
 The added options come right after the command, ahead of the call's own,
 so an explicit `-e GIT_SSH_COMMAND=…` given by the call wins. An explicit

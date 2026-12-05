@@ -98,6 +98,21 @@ describe('docker shim', () => {
     ]);
   });
 
+  it('passes GOPRIVATE by name as a build argument', () => {
+    const result = spawnSync(shim, ['build', '.'], {
+      encoding: 'utf8',
+      env: { GOPRIVATE: 'example.test' },
+    });
+    expect(result.status).toBe(7);
+    expect(result.stdout.trimEnd().split('\n')).toEqual([
+      'build',
+      ...NETWORK,
+      '--build-arg',
+      'GOPRIVATE',
+      '.',
+    ]);
+  });
+
   it('build gets --network host, and nothing else', () => {
     expect(forwarded('build', '-t', 'app', '.')).toEqual(['build', ...NETWORK, '-t', 'app', '.']);
     for (const group of ['image', 'builder', 'buildx']) {
