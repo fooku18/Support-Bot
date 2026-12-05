@@ -12,16 +12,25 @@ export const CHART_NOT_SHOWN = '_Chart not shown._';
 
 type Json = Record<string, unknown>;
 export type ChartBlock = { type: 'data_visualization'; title: string; chart: Json };
-export type ReplyPart = { kind: 'text'; text: string } | { kind: 'chart'; block: ChartBlock };
+type TableCell =
+  | { type: 'raw_text'; text: string }
+  | { type: 'rich_text'; elements: { type: 'rich_text_section'; elements: Json[] }[] };
+type TableBlock = { type: 'table'; column_settings: { is_wrapped: true }[]; rows: TableCell[][] };
+export type ReplyPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'chart'; block: ChartBlock }
+  | { kind: 'table'; block: TableBlock; text: string };
 
 const OPENING = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /** @public */
 export function replyParts(text: string): ReplyPart[] {
-  if (!text.includes('```chart')) return [{ kind: 'text', text }];
+  if (!text.includes('```chart') && !text.includes('|')) return [{ kind: 'text', text }];
   const lines = text.split('\n');
   const parts: ReplyPart[] = [];
   let charts = 0;
+  let seenTable = false;
+  let convertedChart = false;
   let pending: string[] = [];
   const flush = () => {
     const value = pending
@@ -35,6 +44,47 @@ export function replyParts(text: string): ReplyPart[] {
     const line = lines[i] ?? '';
     const open = OPENING.exec(line);
     if (!open) {
+      const header = tableCells(line)?.map(cellText);
+      if (header && isDivider(lines[i + 1], header.length)) {
+        const start = i;
+        const rows = [header];
+        i++;
+        while (i + 1 < lines.length) {
+          const next = lines[i + 1] ?? '';
+          const row = tableCells(next);
+          if (!row || OPENING.test(next)) break;
+          i++;
+          if (row.length === header.length && row.every((cell) => /^:?-{3,}:?$/.test(cell.trim())))
+            continue;
+          rows.push(
+            header.map((_, column) =>
+              cellText(
+                column === header.length - 1 ? row.slice(column).join('|') : (row[column] ?? ''),
+              ),
+            ),
+          );
+        }
+        flush();
+        const list = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
+          '\n',
+        );
+        const source = lines.slice(start, i + 1).join('\n');
+        const text = list.length < source.length ? list : source;
+        const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
+        if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
+          seenTable = true;
+          parts.push({
+            kind: 'table',
+            text,
+            block: {
+              type: 'table',
+              column_settings: header.map(() => ({ is_wrapped: true })),
+              rows: rows.map((row) => row.map(tableCell)),
+            },
+          });
+        } else parts.push({ kind: 'text', text });
+        continue;
+      }
       pending.push(line);
       continue;
     }
@@ -49,6 +99,7 @@ export function replyParts(text: string): ReplyPart[] {
       i = close;
       continue;
     }
+    convertedChart = true;
     flush();
     const block = chartBlock(lines.slice(i + 1, close).join('\n'));
     if (!block || charts >= CHART_LIMITS.charts) pending.push(CHART_NOT_SHOWN, '');
@@ -58,8 +109,72 @@ export function replyParts(text: string): ReplyPart[] {
     }
     i = close;
   }
+  if (!parts.length && !convertedChart) return [{ kind: 'text', text }];
   flush();
-  return parts.length ? mergeText(parts) : [{ kind: 'text', text }];
+  const merged = mergeText(parts);
+  const [first] = merged;
+  if (!convertedChart && !seenTable && first?.kind === 'text' && first.text.length > text.length)
+    return [{ kind: 'text', text }];
+  return merged;
+}
+
+function tableCell(source: string): TableCell {
+  const elements = cellElements(source, false);
+  if (elements.length === 1 && elements[0]?.type === 'text' && !elements[0].style)
+    return { type: 'raw_text', text: source };
+  return { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] };
+}
+
+function cellElements(source: string, bold: boolean): Json[] {
+  const elements: Json[] = [];
+  const style = bold ? { style: { bold: true } } : {};
+  const inline =
+    /\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|(`+)(.+?)\5/gs;
+  let end = 0;
+  for (const match of source.matchAll(inline)) {
+    if (match.index > end)
+      elements.push({ type: 'text', text: source.slice(end, match.index), ...style });
+    const [, label, url, stars, underscores, , code] = match;
+    if (url) elements.push({ type: 'link', text: label, url, ...style });
+    else if (code)
+      elements.push({ type: 'text', text: code, style: { ...style.style, code: true } });
+    else if (!bold) elements.push(...cellElements(stars ?? underscores ?? '', true));
+    else elements.push({ type: 'text', text: match[0], ...style });
+    end = match.index + match[0].length;
+  }
+  if (end < source.length || !elements.length)
+    elements.push({ type: 'text', text: source.slice(end), ...style });
+  return elements;
+}
+
+function tableCells(line: string): string[] | null {
+  if (!line.includes('|') || /^(?: {4}|\t)/.test(line)) return null;
+  const source = line.trim();
+  const cells: string[] = [];
+  let start = 0;
+  const codeSpanOrSeparator = /(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)|(?<!\\)\|/g;
+  for (const match of source.matchAll(codeSpanOrSeparator)) {
+    if (match[0] !== '|') continue;
+    cells.push(source.slice(start, match.index));
+    start = match.index + 1;
+  }
+  if (!cells.length) return null;
+  cells.push(source.slice(start));
+  if (cells[0] === '') cells.shift();
+  if (cells.at(-1) === '') cells.pop();
+  return cells.length ? cells : null;
+}
+
+function cellText(cell: string): string {
+  return cell
+    .trim()
+    .replaceAll('\\|', '|')
+    .replace(/(`+).*?\1|<br\s*\/?>/gi, (token) => (token.startsWith('<') ? '\n' : token));
+}
+
+function isDivider(line: string | undefined, width: number): boolean {
+  const cells = line && tableCells(line);
+  return !!cells && cells.length === width && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
 function isClosing(line: string, marker: string): boolean {
@@ -68,21 +183,24 @@ function isClosing(line: string, marker: string): boolean {
 }
 
 /** @public */
-export function chartFreeText(parts: ReplyPart[]): string {
+export function replyFallback(parts: ReplyPart[]): string {
   return parts
-    .map((part) => (part.kind === 'text' ? part.text : `[Chart: ${part.block.title}]`))
+    .map((part) => (part.kind === 'chart' ? `[Chart: ${part.block.title}]` : part.text))
     .join('\n\n');
 }
 
 /** @public */
-export function hasCharts(parts: ReplyPart[]): boolean {
-  return parts.some((part) => part.kind === 'chart');
+export function hasVisualBlocks(parts: ReplyPart[]): boolean {
+  return parts.some((part) => part.kind !== 'text');
 }
 
 /** @public */
-export function withoutCharts(parts: ReplyPart[]): ReplyPart[] {
+export function withoutVisualBlocks(parts: ReplyPart[]): ReplyPart[] {
   return mergeText(
-    parts.map((part) => (part.kind === 'chart' ? { kind: 'text', text: CHART_NOT_SHOWN } : part)),
+    parts.map((part) => ({
+      kind: 'text',
+      text: part.kind === 'chart' ? CHART_NOT_SHOWN : part.text,
+    })),
   );
 }
 

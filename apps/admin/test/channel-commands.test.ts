@@ -81,7 +81,10 @@ describe('channel command grammar', () => {
     await commands.execute(source('help'));
     const first = (await commands.claimReceipt())!;
     expect(first.body).toContain('chart');
-    expect(first.body).not.toContain('Web search');
+    expect(first.body).toMatch(/unavailable here: .*Web search/i);
+    expect(first.body).toContain(
+      "Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.",
+    );
     await commands.reportReceipt(first.id, first.lease, 'delivered', '1792940000.123456');
     const { instance } = await store.createToolInstance('test', 'T1', {
       kind: 'webSearch',
@@ -92,7 +95,8 @@ describe('channel command grammar', () => {
     const second = (await commands.claimReceipt())!;
     expect(second.body).toContain('Web search');
     expect(second.body).toContain('official docs');
-    expect(second.body).not.toContain('GitLab');
+    expect(second.body).toMatch(/unavailable here: .*GitLab/i);
+    expect(second.body).not.toMatch(/unavailable here: .*Web search/i);
     expect(classifyChannelCommand('<@UBOT> help me debug this', 'UBOT')).toBeNull();
   });
   it('only reserves direct bot-leading commands; recognizes malformed/unknown commands without inference', () => {
