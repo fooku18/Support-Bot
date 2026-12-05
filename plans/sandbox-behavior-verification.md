@@ -181,35 +181,43 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
     missing file raced `setContent`. All three were fixed in the test.
   - T4 (stub suite, `--switch-mode`, test instance
     `/home/jakob/support-agent-mcp-test`, `NATIVE_IMAGE_TAG` moved from
-    `mcp-live-d253942` to `fe1a77a9117e`): **failed, then human review**.
-    Four scenarios passed. `stub-file-and-message-attachments-reach-the-model`
-    timed out on its third step (`native_answer_timeout_no_retry`). Its run
-    `77e0818d…` finished its model segment, but its Slack post came back
-    uncertain (`native delivery uncertain … reason=Error`). That ambiguous
-    delivery blocked the last three scenarios (`native_test_work_not_idle`)
-    and the switch back. The scenario passed in every earlier report on this
-    instance, and the change doesn't touch delivery, so this looks transient,
-    but it is unproven until a rerun. Summary:
-    `artifacts/native-live/suite-ee6ca3ba-c46c-4773-9acb-89093938c783`.
-  - **Instance state left for the operator:** stub mode, intake stopped
-    (adapter down), `scripts/inspect.mjs` reports `ambiguous: 1`,
-    `idle: false`, nothing active. Uncertainty is not permission to replay
-    ([production-recovery.md](../docs/production-recovery.md)). Once the
-    operator has settled the delivery: `npm run test:stack:down -- --instance-dir /home/jakob/support-agent-mcp-test`,
-    then `npm run test:stack:up -- --instance-dir /home/jakob/support-agent-mcp-test --model-mode gateway`;
-    then rerun T4.
+    `mcp-live-d253942` to `fe1a77a9117e`): **8 of 8 pass** on the second run.
+    - First run (`artifacts/native-live/suite-ee6ca3ba-c46c-4773-9acb-89093938c783`):
+      four scenarios passed. `stub-file-and-message-attachments-reach-the-model`
+      timed out on its third step (`native_answer_timeout_no_retry`). Its run
+      `77e0818d…` finished its model segment, but its Slack post came back
+      uncertain (`native delivery uncertain … reason=Error`). That blocked the
+      last three scenarios (`native_test_work_not_idle`) and the switch back.
+    - Settled by the operator's decision: the uncertain receipt (operation
+      `c2017515…`) was marked `withheld`, not replayed. `scripts/inspect.mjs`
+      then reported idle with nothing ambiguous.
+    - Second run (`artifacts/native-live/suite-fe5e507b-e67c-40b5-b3f7-ca05bac9d660`):
+      four scenarios skipped as passed and unchanged, four passed, including
+      the attachments scenario. The instance went back to gateway mode.
 - CI lifecycle branch (`4685df6`, delegated): T0–T2, T3 `application`
   (91 records, `artifacts/native/application/de0b1c4c`) and T3 `sandbox`
   (34 records, `artifacts/native/sandbox/50d70889`) passed.
-- Live (T5): **BLOCKED**. The test instance's `.env.testing` has an empty
-  `ADMIN_CODING_SECRET_TOKEN`, which every coding mode needs for the agent
-  to read the channel's GitLab credential. The operator sets it (and the
-  admin's matching value) before `coding-publish.json` (browser Before and
-  After), `coding-babysit.json` and `coding-handoff.json` (the early route)
-  can run. Also check: the production `.env` is not on this host, so the
-  "shares no Slack token or tool host with production" check could not be
-  made here. The instance runs its own Slack app, separate from the other
-  local instance's.
+- Live (T5): **BLOCKED**, on the test instance's tool instances.
+  - `ADMIN_CODING_SECRET_TOKEN` was empty. With the operator's approval it was
+    generated (`openssl rand -hex 32`) straight into `.env.testing`, without
+    being printed.
+  - `coding-handoff.json` then ran with `--switch-mode --gateway-ready`. It
+    stopped before Slack with `ready_gitlab_instance_required`
+    (`artifacts/native-live/a32319e6-21f2-4faa-a70c-edbc060617ff`).
+  - All three coding scenarios need a ready GitLab tool instance on
+    `E2E_GITLAB_HOST` (`gitlab.com`). The settings service lists no tool
+    instances at all, and the test channel has no assignment.
+  - Only the operator may create a tool instance and enter its credential
+    ([live-test-rules.md](../docs/live-test-rules.md)). It needs a test
+    token that can read and write `E2E_GITLAB_PROJECT`.
+  - The driver switched back to gateway mode, coding off. The instance is
+    idle with nothing ambiguous.
+  - `coding-publish.json` (browser Before and After), `coding-babysit.json`
+    (it also needs a CI runner for the project) and `coding-handoff.json`
+    (the early route) are still to run.
+  - The production `.env` is not on this host, so the "shares no Slack token
+    or tool host with production" check could not be made here. The instance
+    runs its own Slack app, separate from the other local instance's.
 
 ## Rollout
 
@@ -221,12 +229,11 @@ drain first.
 
 ## Open items
 
-- [ ] Operator: settle the ambiguous delivery of run `77e0818d…` on the test
-      instance, return it to gateway mode, rerun T4.
-- [ ] Operator: set `ADMIN_CODING_SECRET_TOKEN` for the test instance, then
-      run T5 `coding-publish.json`, `coding-babysit.json` and
-      `coding-handoff.json` (live acceptance stays BLOCKED until then).
-
+- [ ] Operator: create a GitLab tool instance on `gitlab.com` with a test
+      token for `E2E_GITLAB_PROJECT` in the test instance's settings service.
+      Then run T5 (`--scenario … --run --switch-mode --gateway-ready`)
+      `coding-handoff.json`, `coding-publish.json` and `coding-babysit.json`.
+      Live acceptance stays BLOCKED until then.
 - [ ] A human's authorization of a draft merge request with a blocked case
       (default for now: refuse and report).
 - [ ] `plans/k8s-coding-sandbox.md` still describes the removed

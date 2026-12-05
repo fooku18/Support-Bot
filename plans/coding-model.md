@@ -159,10 +159,11 @@ The plan handoff path keeps its T3 coverage.
 - Early route, on `fe1a77a9117e`/`e5fb188`: T0–T2 pass; T3 `application` 91 records
   (`artifacts/native/application/bd938fad`) and T3 `sandbox` 37 records
   (`artifacts/native/sandbox/d9ce6447`) pass, including the route, the routed
-  browser case and the restart recovery. T4 and T5: see
-  [sandbox-behavior-verification.md](sandbox-behavior-verification.md#verification)
-  (T4 human review after an ambiguous Slack delivery; T5 BLOCKED on
-  `ADMIN_CODING_SECRET_TOKEN`).
+  browser case and the restart recovery. T4 (stub suite): 8 of 8 pass after
+  the operator settled one uncertain Slack delivery. T5 `coding-handoff.json`:
+  **BLOCKED** (`ready_gitlab_instance_required`). The test instance has no
+  GitLab tool instance. Details in
+  [sandbox-behavior-verification.md](sandbox-behavior-verification.md#verification).
 - Live (staging): pending deployment.
 - Evidence: local instance `artifacts/native-live/57f2f934-…` (coding-handoff) and `7eecd56e-…`
   (coding-sandbox), earlier `4aa5583c-…` and `f4917594-…`; T3 evidence `artifacts/native/sandbox/4eff19e4`.
@@ -182,4 +183,4 @@ null: nothing changes until an admin sets a coding model.
       thread history. Today the route store and prompt tests, the T3 route,
       duplicate and restart checks and the unchanged input path cover them.
 - [ ] Early route, live: `coding-handoff.json` (now the route) on the test
-      instance; see Verification for the blocker.
+      instance, once the operator has created its GitLab tool instance.
