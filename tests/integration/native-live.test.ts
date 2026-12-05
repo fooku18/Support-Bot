@@ -1054,6 +1054,9 @@ describe('native live driver', () => {
       ],
       [{ ...ask, isolation: { ...scenario.isolation, question: true } }, 'invalid_native_scenario'],
       [{ ...ask, steps: [{ ...ask.steps[0], question: 'yes' }] }, 'invalid_native_scenario'],
+      // A footer exists only on a delivered answer.
+      [{ ...ask, steps: [{ ...ask.steps[0], stopped: true }] }, 'invalid_native_scenario'],
+      [{ ...stub, steps: [{ ...stub.steps[0], stopped: 'yes' }] }, 'invalid_native_scenario'],
     ];
     for (const [value, code] of refused)
       expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
@@ -1073,6 +1076,7 @@ describe('native live driver', () => {
       'files.json',
       'long-reply.json',
       'message-lifecycle.json',
+      'no-answer.json',
       'thread-followup.json',
     ]);
     for (const name of names) {
@@ -1609,6 +1613,8 @@ function fakeWorld(
     answerEdits?: boolean;
     /** A held run's status line shows only after this many thread reads (admission first). */
     statusAfterReads?: number;
+    /** The answer's footer as Slack returns it; `✅ Done · *<model>*` by default. */
+    footer?: (full: string, label: string) => string | undefined;
   } = {},
 ) {
   let seq = 0,
@@ -1776,7 +1782,12 @@ function fakeWorld(
           { type: 'markdown', text: shown },
           {
             type: 'context',
-            elements: [{ type: 'mrkdwn', text: `✅ Done · *${effective()}*` }],
+            elements: [
+              {
+                type: 'mrkdwn',
+                text: options.footer?.(full, effective()) ?? `✅ Done · *${effective()}*`,
+              },
+            ],
           },
         ],
         metadata: {
@@ -2155,6 +2166,43 @@ describe('stub-suite steps', () => {
         save: () => {},
       }),
     ).rejects.toThrow('missing_E2E_ADMIN_TOKEN');
+  });
+
+  it('requires the Stopped footer exactly on a step that expects it', async () => {
+    const notice =
+      'This run ended without a final answer. Mention me in this thread to ask for a summary or another attempt.';
+    const answer = (p: string, w: ReturnType<typeof fakeWorld>, m: string[]) =>
+      p === 'STUB_SILENT' ? notice : stubReply(p, w, m);
+    const run = async (stopped: boolean, footer: string) => {
+      const world = fakeWorld({
+        answer,
+        footer: (full, label) => (full === notice ? `${footer} · *${label}*` : undefined),
+      });
+      const step = { prompt: 'STUB_SILENT', contains: ['This run ended without a final answer'] };
+      const value = validateScenario({
+        ...stubScenario('no-answer.json'),
+        steps: [stopped ? { ...step, stopped: true } : step],
+      });
+      const report: { attempts: Array<{ answer?: Record<string, unknown> }> } = { attempts: [] };
+      await runScenario({
+        scenario: value,
+        slack: world.slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => world.state.get(root) ?? null,
+      });
+      return report.attempts[0]!.answer;
+    };
+    // Slack returns the emoji as its shortcode.
+    expect(await run(true, ':warning: Stopped')).toMatchObject({
+      footer: '⚠️ Stopped · *fast*',
+    });
+    await expect(run(false, ':warning: Stopped')).rejects.toThrow('answer_footer_stopped_mismatch');
+    await expect(run(true, ':white_check_mark: Done')).rejects.toThrow(
+      'answer_footer_stopped_mismatch',
+    );
   });
 
   it('checks a long answer preview, downloads answer.md and recalls past the limit', async () => {

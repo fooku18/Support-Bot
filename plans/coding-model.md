@@ -116,6 +116,11 @@ The plan handoff stays for a support model that plans anyway (the tool
 isn't required). The live `coding-handoff` scenario now covers the route.
 The plan handoff path keeps its T3 coverage.
 
+After the merge with #150 a run without model text ends with a notice of
+facts. A routing run that ends that way answers "The channel's coding model
+takes the request over in a new run." (`ROUTED_REPLY`), and its forced step
+counts as neither the deadline nor the step limit, like a plan hand-off.
+
 ## Work
 
 - [x] Admin: table (migration `0013`), store, compile, API (`codingKey` on `PUT .../model`), form, audit

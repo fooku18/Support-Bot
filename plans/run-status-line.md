@@ -2,6 +2,9 @@
 
 Status: Done
 
+The "8 per segment" cap was replaced by
+[run-status-long-runs.md](run-status-long-runs.md) (2026-12-04).
+
 ## Summary
 
 A run takes 60 to 110 s on staging. Until now the requester saw only the

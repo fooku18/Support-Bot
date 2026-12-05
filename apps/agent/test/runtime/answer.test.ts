@@ -150,7 +150,7 @@ describe('answer@2 native durable execution', () => {
     const f = await fixture(32, 'SYSTEM '.repeat(300));
     const out = await runNativeSegment(await f.agent.stream('Question', { closeOnSuspend: true }));
     expect(f.requests).toHaveLength(0);
-    expect(out.text).toBe('');
+    expect(out.text).toBeUndefined();
     expect(out.uncertain).toBe(true);
     expect(out.failure).toBe('processor_rejected');
     expect(out.receipt).toContain('fresh request');

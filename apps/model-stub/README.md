@@ -22,6 +22,7 @@ acceptance of model or tool behavior.
 | `STUB_LONG <characters>` | Exactly that many characters (100 to 20000), ending in `STUB_LONG_END <n>` |
 | `STUB_MODEL`             | `STUB_MODEL <model ID>` of the request (shows the channel's model)         |
 | `STUB_SYSTEM <pattern>`  | `STUB_SYSTEM <matches>` in the system prompt, or `STUB_NONE`               |
+| `STUB_SILENT`            | A final reply without content; a `STUB_ASK` before it still asks first     |
 | none                     | `STUB_OK <request digest>`                                                 |
 
 Each directive is one line; a message may combine several, for example

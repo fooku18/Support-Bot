@@ -250,6 +250,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 | `cancel.json`            | None  |                                             | `cancel` stops a running request; no answer arrives; the next request works                              |
 | `files.json`             | None  |                                             | A file and a bot-style message with attachment fields and blocks reach the model                         |
 | `long-reply.json`        | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit |
+| `no-answer.json`         | None  |                                             | A resumed run that ends without text delivers the no-answer notice under `⚠️ Stopped`, without narration |
 | `message-lifecycle.json` | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                |
 | `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                     |
 
@@ -780,6 +781,7 @@ Scenario fields beyond prompts and expected text:
 | `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                     |
 | `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                   |
 | `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                         |
+| `stopped`             | The answer's footer must be `⚠️ Stopped` (the run ended without a final answer); any other answer step fails with that footer                      |
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |
 | `discovery`           | A gateway step of a scenario with tools (`"mode": "tools"`) that only reads                                                                        |

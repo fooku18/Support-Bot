@@ -78,6 +78,11 @@ import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitl
 import { GitlabNotSentError } from '../../../apps/agent/src/domain/publication/publish-project.js';
 import { PUBLICATION_UNCONFIRMED_LINE } from '../../../apps/agent/src/domain/delivery/long-answer.js';
 import {
+  HANDED_OFF_REPLY,
+  ROUTED_REPLY,
+  STOPPED_NO_ANSWER,
+} from '../../../apps/agent/src/domain/delivery/replies.js';
+import {
   BACKEND_FACT,
   CONTROL_HEADER,
   GITLAB_USER,
@@ -666,7 +671,12 @@ async function client() {
         { type: 'tool_use', id: `t3${key}-${calls.length}`, name: next.name, input: next.input },
       ];
     } else {
-      content = [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
+      // A hand-off step (the planner's or the route's) ends without text, like
+      // staging run 77f59f6d.
+      content =
+        key === 'HPLAN' || key === 'RROUTE'
+          ? []
+          : [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
       reason = 'end_turn';
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1883,7 +1893,18 @@ async function client() {
       'button',
     );
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
-    assert.equal(done.text, 'SANDBOX_T3_HPLAN_DONE', JSON.stringify(done));
+    // The hand-off step had no text: the run says the work starts, and isn't stopped.
+    assert.equal(done.text, HANDED_OFF_REPLY, JSON.stringify(done));
+    assert.equal(
+      (
+        await pool.query('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
+          started.runId,
+          STOPPED_NO_ANSWER,
+        ])
+      ).rowCount,
+      0,
+      'a hand-off is not a stop',
+    );
     assert.match(resultOf('HPLAN', 1).text, /Another model carries it out in a new run/);
     const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
     assert(
@@ -1900,7 +1921,7 @@ async function client() {
     );
     const order = posted.slice(from).map((p) => p.text);
     assert.equal(order.length, 2, JSON.stringify(order));
-    assert.equal(order[0], 'SANDBOX_T3_HPLAN_DONE', "the planner's answer goes first");
+    assert.equal(order[0], HANDED_OFF_REPLY, "the planner's answer goes first");
     assert.equal(answer.rootTs, rootTs3);
     const requests = (
       await pool.query(
@@ -1962,7 +1983,7 @@ async function client() {
     const started = await service.start(input4(request, '500001'));
     routingRun = started.runId;
     const done: any = await service.result(started.runId, 'UOWNER', started.owner);
-    assert.equal(done.text, 'SANDBOX_T3_RROUTE_DONE', JSON.stringify(done));
+    assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
     assert.match(resultOf('RROUTE', 0).text, /coding model, which starts a new run/);
     const routing = recorded.filter(
       (b) => markerOf(b.messages) === 'RROUTE' && b.model === 'synthetic',
@@ -1987,7 +2008,7 @@ async function client() {
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
     // The routing answer is presented first, then the coding run's plan question.
     const order = posted.slice(from).map((p) => p.text);
-    assert.equal(order[0], 'SANDBOX_T3_RROUTE_DONE', JSON.stringify(order));
+    assert.equal(order[0], ROUTED_REPLY, "the router's answer goes first");
     const action = await pool.query(
       "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='coding-route'",
       [routingRun],

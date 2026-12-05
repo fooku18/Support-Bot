@@ -12,14 +12,45 @@ const outcomes = new Set<string>(SPAN_OUTCOMES);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const traceId = /^[a-f0-9]{32}$/i;
 const spanId = /^[a-f0-9]{16}$/i;
-const counts = new Set(['durationMs', 'inputTokens', 'outputTokens', 'totalTokens', 'errorCount']);
+const counts = new Set([
+  'durationMs',
+  'inputTokens',
+  'outputTokens',
+  'totalTokens',
+  'errorCount',
+  'steps',
+  'maxSteps',
+]);
+const flags = new Set(['noAnswer']);
+const forcedAnswers = new Set(['none', 'step_limit', 'deadline']);
+const finishReasons = [
+  'stop',
+  'length',
+  'content-filter',
+  'tool-calls',
+  'error',
+  'tripwire',
+  'suspended',
+  'other',
+] as const;
+const finishReasonSet = new Set<string>(finishReasons);
+
+/** A segment's finish reason as a fixed label (`other` for anything unknown). */
+export function segmentFinishReason(reason: unknown): (typeof finishReasons)[number] {
+  return typeof reason === 'string' && finishReasonSet.has(reason)
+    ? (reason as (typeof finishReasons)[number])
+    : 'other';
+}
 
 function safeField(key: string, value: unknown): boolean {
   if (counts.has(key)) return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (flags.has(key)) return typeof value === 'boolean';
   if (typeof value !== 'string') return false;
   if (key === 'runId') return uuid.test(value);
   if (key === 'traceId') return traceId.test(value);
   if (key === 'spanId') return spanId.test(value);
+  if (key === 'forced') return forcedAnswers.has(value);
+  if (key === 'finishReason') return finishReasonSet.has(value);
   return key === 'outcome' && outcomes.has(value);
 }
 

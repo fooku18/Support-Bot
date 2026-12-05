@@ -71,6 +71,9 @@ function setup(
       return { rows: [{ owner: row.owner }], rowCount: 1 };
     if (sql.includes("VALUES($1,'cancel',$2)")) return { rows: [], rowCount: 1 };
     if (sql.includes("accepted->>'phase'='coding'")) return { rows: [], rowCount: 0 };
+    // The stopped:no-answer marker: an answer from the model here.
+    if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2'))
+      return { rows: [], rowCount: 0 };
     throw new Error(`unexpected query: ${sql}`);
   });
   const sandbox = {

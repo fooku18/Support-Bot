@@ -24,7 +24,8 @@ export interface NativeAgentOptions {
   /** Reads the request's own thread through the adapter. */
   messages?: Pick<NativeMessageClient, 'thread'>;
   /** The run's status line. The request's message and author let the adapter
-   * check, before a run's first line, that the request still exists. */
+   * check, before a run's first line, that the request still exists.
+   * `editOnly` lines only edit a shown message and never post one. */
   status?(value: {
     taskKey: string;
     channel: string;
@@ -34,6 +35,7 @@ export interface NativeAgentOptions {
     authorBotId: string | null;
     runId: string;
     text: string;
+    editOnly: boolean;
   }): Promise<unknown>;
   pool: Pool;
   storage: MastraCompositeStore;
