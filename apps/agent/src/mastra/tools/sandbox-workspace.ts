@@ -387,7 +387,7 @@ export class SandboxFilesystem extends MastraFilesystem {
     return results;
   }
 
-  async realpath(raw: string): Promise<string> {
+  private async statInfo(raw: string) {
     await this.ensureReady();
     const target = normalize(raw);
     const info = await this.session
@@ -395,7 +395,11 @@ export class SandboxFilesystem extends MastraFilesystem {
       .catch((error: unknown) => {
         throw mastraError(error, raw, 'read');
       });
-    return info.realPath;
+    return { target, info };
+  }
+
+  async realpath(raw: string): Promise<string> {
+    return (await this.statInfo(raw)).info.realPath;
   }
 
   async exists(raw: string): Promise<boolean> {
@@ -410,13 +414,7 @@ export class SandboxFilesystem extends MastraFilesystem {
   }
 
   async stat(raw: string): Promise<FileStat> {
-    await this.ensureReady();
-    const target = normalize(raw);
-    const info = await this.session
-      .files((client, signal) => client.stat(target, signal))
-      .catch((error: unknown) => {
-        throw mastraError(error, raw, 'read');
-      });
+    const { target, info } = await this.statInfo(raw);
     const isFile = info.type !== 'directory';
     return {
       name: info.name,

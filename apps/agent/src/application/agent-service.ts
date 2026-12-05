@@ -3,6 +3,7 @@ import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/pro
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { createExploreBinding } from '../mastra/tools/coding.js';
 import { createSandboxBinding } from '../mastra/tools/sandbox.js';
+import type { RulesMessage } from '../mastra/runtime/context-budget.js';
 import { channelToolGranted } from './tool-grant.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -309,7 +310,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       | {
           workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
           tools: ToolsInput;
-          rules?: (maxChars: number) => string | null;
+          rules?: RulesMessage;
         }
       | undefined;
     /** The run's status line, once it exists (the sandbox reports its start there). */

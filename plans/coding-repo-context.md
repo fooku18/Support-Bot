@@ -21,7 +21,7 @@ and adds what the industry's coding agents do on top: rule files loaded per
 directory as files are touched.
 
 Scope: sandbox mode (`CODING_MODE=sandbox`); explore gets the read limits
-and the root files in its clone result. Out of scope: the plan contract and
+only. Out of scope: the plan contract and
 an independent reviewer (separate work).
 
 ## Decisions and approach
@@ -65,16 +65,18 @@ an independent reviewer (separate work).
    matter only to files its globs match (relative to `<dir>`, Node's
    `path.matchesGlob`, braces expanded). A clone of another branch adds
    nothing. A rule file the model reads itself joins with its base-commit
-   text, since the read may be partial or of an edited copy.
+   text, since the read may be partial or of an edited copy. A rule file
+   committed as a symbolic link is skipped: its target, when it is a rule
+   file, joins on its own.
 5. **Front matter.** `paths:` is read line by line: a scalar, an inline list
    (also unquoted and over several lines) or a block list, quotes and `#`
    comments removed, a comma outside braces separating globs, so
-   `[src/**/*.ts, **/*.{ts,tsx}]` stays two globs. YAML only covers forms the
-   line reader does not know, such as a quoted key.
+   `[src/**/*.ts, **/*.{ts,tsx}]` stays two globs. No YAML parser: YAML
+   refuses unquoted globs that start with `*`, and the line reader covers the
+   forms rule files use.
 6. **Resolved paths.** The file system the tool used resolves the path: after
    the confirmation the sandbox (its `stat` answers the real path), before it
-   the mirror's contained `realpath`, in explore the checkouts' contained
-   `realpath`. A missing file or a dangling link resolves through its
+   the mirror's contained `realpath`. A missing file or a dangling link resolves through its
    nearest existing parent, so new files get their directory's rules; a path
    the file system refuses (a link out of the checkouts) gets none.
 7. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size;
@@ -100,10 +102,9 @@ an independent reviewer (separate work).
     develop segment after the confirmation is a new binding. Each segment
     builds its set from what it clones, reads and edits, and segments share
     no state.
-11. **Explore.** The explore binding keeps its own set the same way: the
-    clone adds root files (with the note), and `read_file` adds per-directory
-    rules through the workspace's after-tool hook, without the note (Mastra's
-    hook cannot change the result).
+11. **Explore.** Explore gets the read limits but no rules: it only reads
+    and answers, writes no code, and its instructions and policy hash stay
+    as they are. Add rules there when explore starts proposing code.
 12. **Execution policy.** The sandbox instructions and limits change, so the
     sandbox execution policy hashes change by themselves; the tool list is
     unchanged, so the coding versions stay. Explore's instructions and limits
@@ -136,17 +137,22 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
 - [x] Latest-step shrinking in the context budget.
 - [x] `RepositoryRules` (`domain/publication/repository-rules.ts`): index
       from the base commit, bounded reads, the ordered set and its message.
-- [x] The rules message in `ContextBudgetProcessor`, fed by the sandbox and
-      explore bindings; notes in clone, read, write and edit results.
-- [x] Path resolution through the sandbox's `stat`, the mirror and explore.
+- [x] The rules message in `ContextBudgetProcessor`, fed by the sandbox
+      binding; notes in clone, read, write and edit results.
+- [x] Path resolution through the sandbox's `stat` and the mirror.
 - [x] Instruction line; pinned policy hashes updated.
 - [x] Tests: `repository-rules.test.ts`, `context-budget.test.ts`, sandbox
-      and explore tool tests.
+      tool tests.
 - [x] Superseded: rule blocks in tool results with MACs, eviction tracking
       and reattachment (review rounds 1 and 2), removed.
+- [x] YAGNI pass: explore rules, the YAML fallback and following symlinked
+      rule files removed.
 
 ## Verification
 
+- T0–T2 and the affected Linux-only suites pass; T3 sandbox (34 records)
+  and application (92 records) suites pass with images built from this
+  branch (2026-12-05).
 - Live: BLOCKED until a T5 gateway run on the test instance. Coding and
   context changes need T5 before release.
 - Evidence: —

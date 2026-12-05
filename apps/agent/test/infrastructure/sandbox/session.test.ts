@@ -55,13 +55,13 @@ describe('the sandbox session', () => {
     const f = await sessionFixture();
     const session = f.session();
     const cloned = await session.clone(PROJECT);
-    expect(cloned.outcome.output).toContain(`cloned ${PROJECT} (project 4242) into ${SLUG}/`);
+    expect(cloned.output).toContain(`cloned ${PROJECT} (project 4242) into ${SLUG}/`);
     expect(f.uploads()).toBe(1);
     expect(files(f.sandboxDir())).toEqual(FILES);
     // The mirror is the clone, with its .git; the sandbox has its own.
     expect(fs.existsSync(path.join(f.mirrorDir, '.git'))).toBe(true);
     // A clone of the same project again uploads nothing.
-    expect((await session.clone(PROJECT)).outcome.output).toMatch(/^already cloned/);
+    expect((await session.clone(PROJECT)).output).toMatch(/^already cloned/);
     expect(f.uploads()).toBe(1);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'edited in the sandbox\n');
     writeTree(f.sandboxDir(), { '.env': 'TOKEN=local\n', 'src/new.js': 'new\n' });

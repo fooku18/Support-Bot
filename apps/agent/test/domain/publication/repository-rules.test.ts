@@ -170,15 +170,15 @@ describe('repository rules', () => {
     expect(await joined('packages/api/db/q.sql')).toBe(`${SLUG}/packages/api/.claude/rules/sql.md`);
   });
 
-  it('shows a linked or repeated text once, and joins a rule file the model reads itself', async () => {
+  it('skips linked rule files, shows a repeated text once, and joins a rule file the model reads itself', async () => {
     const { rules, realpath } = checkout(
-      { 'web/AGENTS.md': 'SHARED', 'api/AGENTS.md': 'OWN' },
-      { 'web/CLAUDE.md': 'AGENTS.md' },
+      { 'web/AGENTS.md': 'SHARED', 'web/CLAUDE.md': 'SHARED', 'api/AGENTS.md': 'OWN' },
+      { 'api/CLAUDE.md': '../web/AGENTS.md' },
     );
     const segment = rules();
     await segment.forPath(`${SLUG}/web/a.ts`, realpath);
-    expect(await segment.forPath(`${SLUG}/api/AGENTS.md`, realpath)).toContain(
-      `${SLUG}/api/AGENTS.md`,
+    expect(await segment.forPath(`${SLUG}/api/AGENTS.md`, realpath)).toBe(
+      `\n\nRepository rules updated: ${SLUG}/api/AGENTS.md.`,
     );
     const message = segment.message(RULES_MESSAGE_CHARS)!;
     expect(message).toContain(`== ${SLUG}/web/CLAUDE.md: same text as ${SLUG}/web/AGENTS.md ==`);
@@ -293,6 +293,5 @@ describe('repository rules', () => {
       frontMatterPaths('---\r\npaths:\r\n  - a/** # comment\r\n  - "b/**"\r\nother: 1\r\n---\r\n'),
     ).toEqual(['a/**', 'b/**']);
     expect(frontMatterPaths('---\npaths: **/*.sql\n---\n')).toEqual(['**/*.sql']);
-    expect(frontMatterPaths('---\n"paths": ["x/**"]\n---\n')).toEqual(['x/**']);
   });
 });

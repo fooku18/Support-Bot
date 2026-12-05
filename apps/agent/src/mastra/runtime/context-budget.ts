@@ -4,7 +4,6 @@ import type {
   ProcessLLMRequestResult,
   Processor,
 } from '@mastra/core/processors';
-import { RULES_MESSAGE_CHARS } from '../../domain/publication/repository-rules.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type PromptMessage = Prompt[number];
@@ -34,8 +33,9 @@ export const omittedToolResult = (tokens: number) =>
 export const omittedStepResult = (tokens: number) =>
   `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
 
-export const rulesMessageChars = (limit: number) =>
-  Math.min(RULES_MESSAGE_CHARS, Math.floor(limit / 4) * CHARS_PER_TOKEN);
+export type RulesMessage = (maxChars: number) => string | null;
+
+export const rulesMessageChars = (limit: number) => Math.floor(limit / 4) * CHARS_PER_TOKEN;
 
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
@@ -127,20 +127,19 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
     )
     .sort((a, b) => b.tokens - a.tokens);
   const messages = [...group.messages];
+  const before = total;
   for (const { at, index, tokens } of parts) {
     if (total <= limit) break;
     const message = messages[at] as ToolMessage;
-    const before = estimatePromptTokens(message);
     const content = [...message.content];
     content[index] = {
       ...content[index]!,
       output: { type: 'text' as const, value: omittedStepResult(tokens) },
     };
     messages[at] = { ...message, content };
-    total -= before - estimatePromptTokens(messages[at]);
+    total -= estimatePromptTokens(message) - estimatePromptTokens(messages[at]);
   }
-  const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
-  Object.assign(group, { messages, tokens });
+  Object.assign(group, { messages, tokens: group.tokens - (before - total) });
   return total;
 }
 
@@ -215,7 +214,7 @@ export class ContextBudgetProcessor implements Processor<'context-budget'> {
   readonly name = 'Context budget';
   constructor(
     private readonly limit: number,
-    private readonly rules?: (maxChars: number) => string | null,
+    private readonly rules?: RulesMessage,
   ) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('invalid context budget');
   }

@@ -16,7 +16,7 @@ export function createNativeAgent(
     coding?: {
       workspace?: AnyWorkspace;
       tools: ToolsInput;
-      rules?: (maxChars: number) => string | null;
+      rules?: NativeAgentConfiguration['repositoryRules'];
     };
   },
 ) {
@@ -28,7 +28,7 @@ export function createNativeAgent(
   const common = nativeAgentConfiguration({
     ...options,
     beforeDispatch,
-    ...(options.coding?.rules ? { repositoryRules: options.coding.rules } : {}),
+    repositoryRules: options.coding?.rules,
   });
   return createDurableAgent({
     cleanupTimeoutMs: 0,

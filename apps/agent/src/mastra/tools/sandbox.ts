@@ -1104,7 +1104,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           return outcome.output + (await rules.forClone(record));
         }
         return sandboxed(async (s) => {
-          const { outcome, record } = await s.clone(args.project, args.ref);
+          const { outcome, record } = await s.cloneRecord(args.project, args.ref);
           return outcome.output + (await rules.forClone(record));
         });
       },

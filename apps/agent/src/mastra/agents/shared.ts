@@ -6,7 +6,7 @@ import type { MastraModelConfig } from '@mastra/core/llm';
 import { askUserTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
-import { ContextBudgetProcessor } from '../runtime/context-budget.js';
+import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
 import { createAnswerModel } from '../runtime/model.js';
 import { stepEstimates } from '../step-estimates.js';
 
@@ -26,7 +26,7 @@ export interface NativeAgentConfiguration {
   webSearch?: { authorize(): Promise<void> };
   /** Estimated prompt tokens per request; the selected model's catalog entry sets it. */
   contextTokens: number;
-  repositoryRules?: (maxChars: number) => string | null;
+  repositoryRules?: RulesMessage;
   outputTokens: number;
   maxSteps: number;
   timeoutMs: number;

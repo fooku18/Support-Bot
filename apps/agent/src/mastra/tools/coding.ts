@@ -15,7 +15,6 @@ import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
 import { CheckoutManager, withCheckoutsLock } from '../../domain/publication/checkouts.js';
-import { RepositoryRules } from '../../domain/publication/repository-rules.js';
 import {
   workspacePaths,
   type WorkspacePaths,
@@ -88,7 +87,6 @@ async function resetCheckouts(paths: WorkspacePaths): Promise<void> {
 export interface ExploreBinding {
   workspace: Workspace;
   tools: ToolsInput;
-  rules(maxChars: number): string | null;
 }
 
 /** One run's explore tools over the thread's workspace (`workspaces/<id>/checkouts`). */
@@ -116,19 +114,13 @@ export async function createExploreBinding(
     signal: context.signal,
     transportUrl: context.transportUrl,
   });
-  const rules = new RepositoryRules({
-    checkouts: () => checkouts.list(),
-    checkoutDir: (slug) => path.join(paths.checkouts, slug),
-    log: context.log,
-  });
-  const filesystem = new BoundedFilesystem({
-    basePath: paths.checkouts,
-    contained: true,
-    allowedPaths: [],
-  });
   const workspace = new Workspace({
     id: `coding-${context.workspaceId}`,
-    filesystem,
+    filesystem: new BoundedFilesystem({
+      basePath: paths.checkouts,
+      contained: true,
+      allowedPaths: [],
+    }),
     // Only the read facilities: no writes, commands, LSP, exports or browser.
     tools: {
       enabled: false,
@@ -136,13 +128,7 @@ export async function createExploreBinding(
       ...readToolConfig(() => true),
       hooks: {
         beforeToolCall: () => context.authorize(),
-        afterToolCall: async ({ workspaceToolName, input, error }) => {
-          if (error === undefined && workspaceToolName === 'mastra_workspace_read_file')
-            await rules.forPath((input as { path?: unknown } | null)?.path, (file) =>
-              filesystem.realpath(file),
-            );
-          await context.authorize();
-        },
+        afterToolCall: () => context.authorize(),
       },
     },
   });
@@ -154,7 +140,6 @@ export async function createExploreBinding(
   };
   return {
     workspace,
-    rules: (maxChars) => rules.message(maxChars),
     tools: {
       clone_repository: createTool({
         id: 'clone_repository',
@@ -164,11 +149,7 @@ export async function createExploreBinding(
           project: z.union([z.string(), z.number()]),
           ref: z.string().optional(),
         }),
-        execute: (args) =>
-          guarded(async () => {
-            const { outcome, record } = await checkouts.cloneRecord(args.project, args.ref);
-            return { ...outcome, output: outcome.output + (await rules.forClone(record)) };
-          }),
+        execute: (args) => guarded(() => checkouts.clone(args.project, args.ref)),
       }),
     },
   };

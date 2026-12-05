@@ -363,12 +363,14 @@ async function gitRecords(
   });
 }
 
+const OBJECT_ID = /^[0-9a-f]{40,64}$/;
+
 export async function listCommitTree(
   dir: string,
   commit: string,
   onEntry: (entry: { mode: string; oid: string; size: number; path: string }) => void,
 ): Promise<void> {
-  if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new PublisherError('invalid commit', true);
+  if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
   await gitRecords(
     ['ls-tree', '-rlz', '--full-tree', commit],
     dir,
@@ -382,7 +384,7 @@ export async function listCommitTree(
 }
 
 export async function readBlobHead(dir: string, oid: string, maxBytes: number): Promise<Buffer> {
-  if (!/^[0-9a-f]{40,64}$/.test(oid)) throw new PublisherError('invalid object', true);
+  if (!OBJECT_ID.test(oid)) throw new PublisherError('invalid object', true);
   const env = trustedGitEnv(null);
   return await new Promise((resolve, reject) => {
     const child = spawn('git', ['cat-file', 'blob', oid], {
@@ -392,25 +394,22 @@ export async function readBlobHead(dir: string, oid: string, maxBytes: number): 
       timeout: 30_000,
       killSignal: 'SIGKILL',
     });
+    yieldCpu(child.pid);
     const chunks: Buffer[] = [];
     let bytes = 0;
-    let enough = false;
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => {
-      if (enough) return;
+      if (bytes >= maxBytes) return;
       chunks.push(chunk.subarray(0, maxBytes - bytes));
       bytes = Math.min(maxBytes, bytes + chunk.length);
-      if (bytes >= maxBytes) {
-        enough = true;
-        child.kill('SIGKILL');
-      }
+      if (bytes >= maxBytes) child.kill('SIGKILL');
     });
     child.stderr.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-8000);
     });
     child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
     child.on('close', (code) => {
-      if (enough || code === 0) resolve(Buffer.concat(chunks));
+      if (bytes >= maxBytes || code === 0) resolve(Buffer.concat(chunks));
       else reject(classifyGitFailure(redactGitStderr(stderr, env)));
     });
   });

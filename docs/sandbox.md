@@ -425,7 +425,9 @@ rules updated: …").
   parent; a path that leaves the checkouts gets no rules.
 - The text always comes from the clone's base commit in the agent's object
   store, never from the working copy: at most 32,000 bytes of each blob are
-  read, front matter from the first 8 KiB. Besides the root files, at most
+  read, front matter from the first 8 KiB, and a rule file committed as a
+  symbolic link is skipped. A text that repeats an earlier one is shown once.
+  Besides the root files, at most
   500 rule files per checkout are considered, and the clone result says how
   many more there are.
 - The message shows the files in the order they joined and only ever grows
@@ -434,8 +436,7 @@ rules updated: …").
   the model's context budget, other rule files at most three quarters of that,
   so later root files keep room. A file past the limit is listed by path. The
   context budget reserves the message's size first and never shrinks it.
-- Explore mode does the same for its clone and `read_file` results, without
-  the note in the read result.
+- Sandbox mode only; explore mode gets the read limits below but no rules.
 
 The instructions say to follow the rule files for the shape of the code and to
 edit one only when the plan names it.
