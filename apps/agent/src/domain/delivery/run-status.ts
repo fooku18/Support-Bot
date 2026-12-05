@@ -69,23 +69,94 @@ export function toolStatus(toolName: string, args: unknown): string | undefined 
   return 'Working…';
 }
 
+/**
+ * The lines of a segment that may post the status message. Later lines only
+ * edit a shown message, so a line that arrives after the presentation's
+ * cleanup never leaves a fresh message behind.
+ */
+export const RUN_STATUS_POSTING_LINES = 8;
+
+/**
+ * A segment's status line: at most one send in flight, one replaceable
+ * pending line and one timer. Lines are throttled to one per `intervalMs`,
+ * the latest line goes out when the interval ends, and nothing is capped.
+ * An aborted `signal` closes the status.
+ */
 export function createRunStatus(
-  send: (text: string) => Promise<unknown>,
-  { intervalMs = 3000, limit = 8, now = Date.now } = {},
+  send: (text: string, editOnly: boolean) => Promise<unknown>,
+  { intervalMs = 3000, signal }: { intervalMs?: number; signal?: AbortSignal } = {},
 ) {
-  let chain: Promise<unknown> = Promise.resolve();
+  let closed = false;
   let last: string | undefined;
   let at = -Infinity;
   let sent = 0;
+  let pending: string | undefined;
+  let urgent = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inFlight: Promise<void> | undefined;
+
+  function pump() {
+    if (closed || inFlight || pending === undefined) return;
+    if (pending === last) {
+      pending = undefined;
+      urgent = false;
+      return;
+    }
+    const wait = urgent ? 0 : at + intervalMs - Date.now();
+    if (wait > 0) {
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          pump();
+        }, wait);
+        timer.unref?.();
+      }
+      return;
+    }
+    clearTimeout(timer);
+    timer = undefined;
+    const text = pending;
+    pending = undefined;
+    urgent = false;
+    last = text;
+    at = Date.now();
+    sent += 1;
+    const editOnly = sent > RUN_STATUS_POSTING_LINES;
+    // Never rejects: a failed line is dropped and may be sent again.
+    inFlight = Promise.resolve()
+      .then(() => send(text, editOnly))
+      .then(
+        () => undefined,
+        () => {
+          if (last === text) last = undefined;
+        },
+      )
+      .finally(() => {
+        inFlight = undefined;
+        pump();
+      });
+  }
+
+  function close(): Promise<void> {
+    closed = true;
+    clearTimeout(timer);
+    timer = undefined;
+    pending = undefined;
+    return inFlight ?? Promise.resolve();
+  }
+
+  if (signal?.aborted) void close();
+  else signal?.addEventListener('abort', () => void close(), { once: true });
+
   return {
     /** `urgent` skips the interval: a long wait (a sandbox start) right after a tool's line. */
-    report(text: string | undefined, urgent = false) {
-      if (!text || text === last || sent >= limit || (!urgent && now() - at < intervalMs)) return;
-      last = text;
-      at = now();
-      sent += 1;
-      chain = chain.then(() => send(text)).catch(() => undefined);
+    report(text: string | undefined, isUrgent = false) {
+      if (closed || !text) return;
+      pending = text;
+      urgent ||= isUrgent;
+      pump();
     },
-    settled: () => chain,
+    /** Stops the line; resolves (never rejects) once the send in flight ends. */
+    close,
   };
 }

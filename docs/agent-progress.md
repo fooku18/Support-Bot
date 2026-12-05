@@ -7,8 +7,12 @@ the tool it calls); the adapter deletes it after presentation, also when
 the run ends without an answer. Every post of that line needs the request's
 message, checked within the run's serialized status step: a request deleted
 before a line would be posted gets none, as it gets no answer, and the
-cleanup at the run's end waits for a step still in flight. Reactions and
-status lines are best-effort indicators. For the request's current state, use `status`
+cleanup at the run's end waits for a step still in flight. The line follows
+the run for as long as it works: at most one update every 3 s, the latest
+line always shown, with no count limit. Only a segment's first 8 lines may
+post the message. Later lines only edit it, so a line that arrives after the
+cleanup leaves nothing behind. While Slack is slow, only the latest line
+waits. Reactions and status lines are best-effort indicators. For the request's current state, use `status`
 in the same thread.
 
 Use `cancel` to stop work or `continue <answer>` to answer the agent's

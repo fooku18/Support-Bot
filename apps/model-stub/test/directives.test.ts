@@ -121,6 +121,25 @@ describe('respond', () => {
     expect(replyText(resumed)).toBe('STUB_ASK_RESULT {"answer":"teal-42"}');
   });
 
+  it('answers STUB_SILENT without content, after asking first with STUB_ASK', () => {
+    const silent = respond({ messages: [user('STUB_HOLD 2\nSTUB_REPLY ignored\nSTUB_SILENT')] });
+    expect(silent).toEqual({
+      kind: 'message',
+      content: [],
+      stopReason: 'end_turn',
+      holdSeconds: 2,
+      directives: ['HOLD', 'REPLY', 'SILENT'],
+    });
+    const prompt = user('STUB_ASK Which colour?\nSTUB_SILENT');
+    const call = toolUse(respond({ messages: [prompt], tools }));
+    expect(call).toMatchObject({ name: 'ask_user', input: { question: 'Which colour?' } });
+    const resumed = respond({
+      messages: [prompt, { role: 'assistant', content: [call] }, result(call.id, 'teal-42')],
+      tools,
+    });
+    expect(resumed).toMatchObject({ content: [], stopReason: 'end_turn' });
+  });
+
   it('holds the reply for a capped number of seconds', () => {
     const o = respond({ messages: [user('STUB_HOLD 30\nSTUB_REPLY late')] });
     expect(o.kind === 'message' && o.holdSeconds).toBe(30);

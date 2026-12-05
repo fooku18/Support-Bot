@@ -3,7 +3,7 @@ import { Mastra } from '@mastra/core/mastra';
 import { SpanType } from '@mastra/core/observability';
 import { InMemoryStore } from '@mastra/core/storage';
 import { createPrivateDiagnostics } from '../src/mastra/studio-observability.js';
-import { createNativeDiagnostics } from '../src/mastra/observability.js';
+import { createNativeDiagnostics, segmentFinishReason } from '../src/mastra/observability.js';
 
 const marker = 'SYNTHETIC_PRIVATE_CONTENT_115';
 const runId = '00000000-0000-4000-8000-000000000115';
@@ -67,6 +67,24 @@ it('logs only bounded native segment events with safe IDs, outcomes and numeric 
   expect(error.mock.calls).toEqual([['native.segment.failed', { runId, errorCount: 1 }]]);
 });
 
+it('logs how a segment ended: steps, the forced answer, no answer and a fixed finish reason', () => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const { logger } = createNativeDiagnostics();
+  const facts = {
+    runId,
+    durationMs: 25,
+    steps: 80,
+    maxSteps: 80,
+    forced: 'step_limit',
+    noAnswer: true,
+    finishReason: segmentFinishReason('stop'),
+  };
+  logger.info('native.segment.ended', facts);
+  expect(info.mock.calls).toEqual([['native.segment.ended', facts]]);
+  expect(segmentFinishReason('something-new')).toBe('other');
+  expect(segmentFinishReason(undefined)).toBe('other');
+});
+
 it('rejects free text, payloads, errors, unknown fields, child prefixes and unsafe scalar values', () => {
   const info = vi.spyOn(console, 'info').mockImplementation(() => {});
   const { logger } = createNativeDiagnostics();
@@ -76,6 +94,10 @@ it('rejects free text, payloads, errors, unknown fields, child prefixes and unsa
   logger.info('native.segment.ended', { outcome: marker });
   logger.info('native.segment.ended', { durationMs: Infinity });
   logger.info('native.segment.ended', { inputTokens: -1 });
+  logger.info('native.segment.ended', { runId, forced: marker });
+  logger.info('native.segment.ended', { runId, finishReason: marker });
+  logger.info('native.segment.ended', { runId, noAnswer: marker });
+  logger.info('native.segment.ended', { runId, steps: -1 });
   logger.info('native.segment.ended', new Error(marker));
   logger.info('native.segment.ended', { [marker]: marker });
   logger.info('native.segment.ended', { [Symbol(marker)]: marker });

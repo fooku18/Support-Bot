@@ -1,0 +1,27 @@
+{
+  "name": "stub-resumed-run-without-answer-is-stopped",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_ASK Which colour code should I use?\nSTUB_SILENT",
+      "contains": ["Which colour code should I use?"],
+      "question": true
+    },
+    {
+      "prompt": "teal-42",
+      "mention": false,
+      "contains": [
+        "This run ended without a final answer",
+        "Mention me in this thread to ask for a summary or another attempt."
+      ],
+      "excludes": ["STUB_", "teal-42", "Which colour code"],
+      "resume": true,
+      "stopped": true
+    }
+  ],
+  "isolation": {
+    "prompt": "STUB_RECALL teal-\\d+",
+    "contains": ["STUB_NONE"],
+    "excludes": ["teal-42"]
+  }
+}

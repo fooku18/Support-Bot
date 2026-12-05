@@ -263,9 +263,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     handle: { runId: string; owner: string; duplicate?: boolean },
     actor: string,
     working?: { event: MentionEvent; installation: Installation },
+    { fresh = false }: { fresh?: boolean } = {},
   ) {
     const key = `${handle.runId}:${handle.owner}`;
-    if (presentations.has(key)) return presentations.get(key)!;
+    // A resumed segment (`fresh`) never joins a presentation that is still
+    // finishing the previous segment: that one has already presented its
+    // question, so joining it would leave the resumed segment unpresented.
+    if (!fresh && presentations.has(key)) return presentations.get(key)!;
     const work = track(
       (async () => {
         const reaction =
@@ -297,7 +301,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             `native presentation unavailable run_id=${handle.runId} reason=${error instanceof NativeTransportRefusal ? error.code : error instanceof Error ? error.name : 'unknown'}; retained state requires explicit status`,
           );
         })
-        .finally(() => presentations.delete(key)),
+        // A newer presentation of the run keeps its entry.
+        .finally(() => {
+          if (presentations.get(key) === work) presentations.delete(key);
+        }),
     );
     presentations.set(key, work);
     return work;
@@ -383,6 +390,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           typeof body.text !== 'string' ||
           body.text.length > RUN_STATUS_CHARS ||
           typeof body.messageTs !== 'string' ||
+          typeof body.editOnly !== 'boolean' ||
           (body.authorBotId !== null && typeof body.authorBotId !== 'string')
         )
           throw new Error('status identity refused');
@@ -392,15 +400,23 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // serialized status step, so presentation's cleanup waits for it.
         // The installation must still be active for every line, an edit too.
         resolve(identity);
-        await statuses.show(body.runId, body.channel, body.rootTs, body.text, async () => {
-          const installation = await authority({
-            ...identity,
-            userId: body.requesterUserId,
-            messageTs: body.messageTs,
-            authorBotId: body.authorBotId,
-          });
-          return installation.slack;
-        });
+        // Past a segment's first lines, a line only edits a shown message.
+        await statuses.show(
+          body.runId,
+          body.channel,
+          body.rootTs,
+          body.text,
+          async () => {
+            const installation = await authority({
+              ...identity,
+              userId: body.requesterUserId,
+              messageTs: body.messageTs,
+              authorBotId: body.authorBotId,
+            });
+            return installation.slack;
+          },
+          { editOnly: body.editOnly },
+        );
         result = { ok: true };
       } else if (req.url === '/native-delivery') {
         const identity = parseTaskKey(body.taskKey);
@@ -725,7 +741,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       return false;
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
-    void present(current, who.actor, { event, installation });
+    void present(current, who.actor, { event, installation }, { fresh: true });
     return true;
   }
 
@@ -978,11 +994,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             via: 'reply',
           });
         }
-        void present(
-          current,
-          who.actor,
-          /^continue/i.test(command) ? { event, installation } : undefined,
-        );
+        // `continue` resumed a segment; `status` and `cancel` join a running presentation.
+        const resumed = /^continue/i.test(command);
+        void present(current, who.actor, resumed ? { event, installation } : undefined, {
+          fresh: resumed,
+        });
       } else if (
         !newThread &&
         // Only a reply in a thread can answer its question.
