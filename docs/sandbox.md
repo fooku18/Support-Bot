@@ -404,6 +404,26 @@ checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
 
+**Repository rule files.** A clone of a project's default branch adds the
+root `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md` to the tool result and
+lists the project's other rule files. A read, write or edit of a file then
+adds the `AGENTS.md` and `CLAUDE.md` of the file's directories and the
+`.claude/rules/**/*.md` files that apply to it, each once per run segment: a
+rule in `<dir>/.claude/rules/` applies below `<dir>`, and with `paths:` in its
+front matter only to files those globs (relative to `<dir>`) match. The text
+always comes from the clone's base commit in the agent's object store, never
+from the working copy the model edits, and is marked as repository text in a
+`<repository-rules path="…">` block. Each file is cut at 8,000 characters,
+and a segment adds at most 32 KiB of rule files on reads and edits; past that
+the result names the files left out. A clone of another branch adds no rule
+files. The context budget keeps these blocks when it shrinks an older tool
+result, unless a later result repeats them. The instructions say to follow the
+rule files for the shape of the code and to edit one only when the plan names
+it. Explore mode adds the root files to its clone result only.
+
+The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
+3,000 (`list_files`) per call.
+
 **Coding model.** The admin's **Coding model** (channel, else workspace;
 `codingModelKey` in the compiled document) carries a confirmed plan out. When
 it resolves to another model than the one that planned, the confirming

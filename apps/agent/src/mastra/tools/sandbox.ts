@@ -97,6 +97,7 @@ import {
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { RepositoryRules } from '../../domain/publication/repository-rules.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
   generateComposeOverride,
@@ -132,7 +133,7 @@ import {
 } from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
-import { BoundedFilesystem } from './coding.js';
+import { BoundedFilesystem, readToolConfig } from './coding.js';
 import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-workspace.js';
 
 /** Every tool sandbox mode registers, in a fixed order. */
@@ -159,6 +160,12 @@ const READ_TOOLS = new Set<string>([
   'mastra_workspace_list_files',
   'mastra_workspace_grep',
   'mastra_workspace_file_stat',
+]);
+
+const RULED_TOOLS = new Set<string>([
+  'mastra_workspace_read_file',
+  'mastra_workspace_write_file',
+  'mastra_workspace_edit_file',
 ]);
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
@@ -475,6 +482,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const confirmed = () => readPlanConfirmation(paths) !== null;
+  const rules = new RepositoryRules({
+    checkouts: () => readCheckouts(paths),
+    checkoutDir: (slug) => path.join(paths.checkouts, slug),
+    log: context.log,
+  });
+  const withRules = async (output: string, input: unknown) =>
+    output + (await rules.forPath((input as { path?: unknown } | null)?.path));
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -586,7 +600,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     tools: {
       enabled: false,
       ...Object.fromEntries(SANDBOX_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: { enabled: true, mediaTypes: false },
+      ...readToolConfig(() => true),
       hooks,
     },
   });
@@ -617,14 +631,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           await precheck({ authorize: false });
           const relative = mirrorPath(input);
           await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
-          return shape.execute(relative, toolContext);
+          const output = await shape.execute(relative, toolContext);
+          return RULED_TOOLS.has(name) && typeof output === 'string'
+            ? withRules(output, input)
+            : output;
         }
         return sandboxed(
           async (s) => {
             const tool = (await sandboxToolsFor(s))[name];
             if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
             const output = await tool.execute(input, toolContext);
-            return typeof output === 'string' ? output : JSON.stringify(output);
+            const text = typeof output === 'string' ? output : JSON.stringify(output);
+            return RULED_TOOLS.has(name) ? withRules(text, input) : text;
           },
           // The workspace's own hooks authorize before and after the call.
           { authorize: false },
@@ -1075,11 +1093,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (args) => {
         if (!confirmed()) {
           await precheck({ authorize: true });
-          const outcome = await mirror.clone(args.project, args.ref);
+          const { outcome, record } = await mirror.cloneRecord(args.project, args.ref);
           await context.authorize();
-          return outcome.output;
+          return outcome.output + (await rules.forClone(record));
         }
-        return sandboxed(async (s) => (await s.clone(args.project, args.ref)).output);
+        return sandboxed(async (s) => {
+          const { outcome, record } = await s.clone(args.project, args.ref);
+          return outcome.output + (await rules.forClone(record));
+        });
       },
     }),
 

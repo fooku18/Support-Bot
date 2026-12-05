@@ -4,6 +4,7 @@ import type {
   ProcessLLMRequestResult,
   Processor,
 } from '@mastra/core/processors';
+import { RULE_BLOCK } from '../../domain/publication/repository-rules.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type PromptMessage = Prompt[number];
@@ -30,6 +31,9 @@ export const MISSING_START_NOTE =
 export const omittedToolResult = (tokens: number) =>
   `[Tool result left out to fit the context budget (about ${tokens} tokens). Call the tool again if you need it.]`;
 
+export const omittedStepResult = (tokens: number) =>
+  `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
+
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
 function fileTokens({ data, mediaType }: FilePart) {
@@ -46,6 +50,23 @@ function resultTokens(output: ToolResultOutput) {
     );
   if (output.type === 'text' || output.type === 'error-text') return textTokens(output.value);
   return textTokens(JSON.stringify(output.value ?? null));
+}
+
+function resultText(output: ToolResultOutput): string {
+  if (output.type === 'content')
+    return output.value.map((entry) => (entry.type === 'text' ? entry.text : '')).join('\n');
+  if (output.type === 'text' || output.type === 'error-text') return output.value;
+  return typeof output.value === 'string' ? output.value : '';
+}
+
+function rulePaths(messages: PromptMessage[]): string[] {
+  return messages.flatMap((message) =>
+    message.role === 'tool'
+      ? message.content.flatMap((part) =>
+          [...resultText(part.output).matchAll(RULE_BLOCK)].map((match) => match[1]!),
+        )
+      : [],
+  );
 }
 
 /** Estimated tokens of one provider prompt message. */
@@ -97,18 +118,63 @@ function groupPrompt(prompt: Prompt): Group[] {
   return groups;
 }
 
-function shrinkToolResults(messages: PromptMessage[]): PromptMessage[] {
+type ResultPart = ToolMessage['content'][number];
+
+function shrinkPart(
+  part: ResultPart,
+  receipt: (tokens: number) => string,
+  keep: (path: string) => boolean,
+): ResultPart {
+  const rules = [...resultText(part.output).matchAll(RULE_BLOCK)]
+    .filter((match) => keep(match[1]!))
+    .map((match) => match[0]);
+  return {
+    ...part,
+    output: {
+      type: 'text' as const,
+      value: [receipt(resultTokens(part.output)), ...rules].join('\n'),
+    },
+  };
+}
+
+function shrinkToolResults(messages: PromptMessage[], later: Set<string>): PromptMessage[] {
+  const kept = new Set<string>();
+  const keep = (path: string) => {
+    if (later.has(path) || kept.has(path)) return false;
+    kept.add(path);
+    return true;
+  };
   return messages.map((message) =>
     message.role === 'tool'
       ? {
           ...message,
-          content: message.content.map((part) => ({
-            ...part,
-            output: { type: 'text' as const, value: omittedToolResult(resultTokens(part.output)) },
-          })),
+          content: message.content.map((part) => shrinkPart(part, omittedToolResult, keep)),
         }
       : message,
   );
+}
+
+function shrinkLatest(group: Group, total: number, limit: number): number {
+  const parts = group.messages
+    .flatMap((message, at) =>
+      message.role === 'tool'
+        ? message.content.map((part, index) => ({ at, index, tokens: resultTokens(part.output) }))
+        : [],
+    )
+    .sort((a, b) => b.tokens - a.tokens);
+  const messages = [...group.messages];
+  for (const { at, index } of parts) {
+    if (total <= limit) break;
+    const message = messages[at] as ToolMessage;
+    const before = estimatePromptTokens(message);
+    const content = [...message.content];
+    content[index] = shrinkPart(content[index]!, omittedStepResult, () => true);
+    messages[at] = { ...message, content };
+    total -= before - estimatePromptTokens(messages[at]);
+  }
+  const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
+  Object.assign(group, { messages, tokens });
+  return total;
 }
 
 const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type: 'text', text }] });
@@ -117,9 +183,11 @@ const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type:
  * Fits a provider prompt into `limit` estimated tokens without losing what the
  * user asked. The opening request of the history window, the current request
  * and the latest turn are kept. Old tool results shrink to a short receipt
- * first, oldest first; only then are whole older turns left out. A note marks
- * each left-out range, and a history that opens on an assistant turn gets one
- * in front, so the model never reads a gap as an empty user message.
+ * first, oldest first, keeping the repository rule files no later result
+ * repeats; only then are whole older turns left out, and then the latest
+ * step's results, largest first. A note marks each left-out range, and a
+ * history that opens on an assistant turn gets one in front, so the model
+ * never reads a gap as an empty user message.
  */
 export function fitContext(prompt: Prompt, limit: number): Prompt {
   const groups = groupPrompt(prompt);
@@ -132,10 +200,13 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
 
-  for (const group of turns) {
+  const later = turns.map(() => new Set<string>());
+  for (let index = turns.length - 2; index >= 0; index--)
+    later[index] = new Set([...later[index + 1]!, ...rulePaths(turns[index + 1]!.messages)]);
+  for (const [index, group] of turns.entries()) {
     if (total <= limit) break;
     if (group === latest || !group.messages.some((message) => message.role === 'tool')) continue;
-    const messages = shrinkToolResults(group.messages);
+    const messages = shrinkToolResults(group.messages, later[index]!);
     const tokens = messages.reduce((sum, message) => sum + estimatePromptTokens(message), 0);
     if (tokens >= group.tokens) continue;
     total -= group.tokens - tokens;
@@ -147,6 +218,7 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
     group.dropped = true;
     total -= group.tokens;
   }
+  if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
   if (total > limit && opening && opening !== current) {
     opening.dropped = true;
     total -= opening.tokens;

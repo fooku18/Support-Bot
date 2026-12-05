@@ -581,6 +581,57 @@ describe('propose_plan', () => {
   });
 });
 
+describe('repository rule files', () => {
+  const RULES = {
+    id: 78,
+    path: 'group/rules',
+    files: {
+      'AGENTS.md': 'ROOT_RULES\n',
+      'web/AGENTS.md': 'WEB_RULES\n',
+      'web/src/app.ts': 'export {};\n',
+      '.claude/rules/sql.md': '---\npaths: ["**/*.sql"]\n---\nSQL_RULES\n',
+    },
+  };
+
+  it('the clone adds the root rule files; a read or edit adds those of its directories once per run', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    const cloned = await t.text('clone_repository', { project: 'group/rules' });
+    expect(cloned).toContain('<repository-rules path="group__rules/AGENTS.md">\nROOT_RULES');
+    expect(cloned).toContain('group__rules/web/AGENTS.md');
+    expect(cloned).not.toContain('WEB_RULES');
+    const read = await t.text('mastra_workspace_read_file', {
+      path: 'group__rules/web/src/app.ts',
+    });
+    expect(read).toContain('<repository-rules path="group__rules/web/AGENTS.md">\nWEB_RULES');
+    expect(read).not.toContain('ROOT_RULES');
+    expect(read).not.toContain('SQL_RULES');
+    expect(
+      await t.text('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
+    ).not.toContain('<repository-rules');
+    expect(t.acquires()).toBe(0);
+
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: 'group/rules' });
+    const written = await t.text('mastra_workspace_write_file', {
+      path: 'group__rules/web/db/q.sql',
+      content: 'select 1;\n',
+    });
+    expect(written).toContain('<repository-rules path="group__rules/web/AGENTS.md">');
+    expect(written).toContain('<repository-rules path="group__rules/.claude/rules/sql.md">');
+    await t.call('mastra_workspace_write_file', {
+      path: 'group__rules/web/AGENTS.md',
+      content: 'CHANGED\n',
+    });
+    await t.nextRun();
+    const again = await t.text('mastra_workspace_read_file', {
+      path: 'group__rules/web/src/app.ts',
+    });
+    expect(again).toContain('WEB_RULES');
+    expect(again).not.toContain('CHANGED');
+  });
+});
+
 describe('the lifecycle in a run', () => {
   it('holds the lifecycle lock for the whole run (no acquire before its first step), and leaves the sandbox hot', async () => {
     const t = await toolsFixture();

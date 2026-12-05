@@ -15,6 +15,7 @@ import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
 import { CheckoutManager, withCheckoutsLock } from '../../domain/publication/checkouts.js';
+import { RepositoryRules } from '../../domain/publication/repository-rules.js';
 import {
   workspacePaths,
   type WorkspacePaths,
@@ -32,6 +33,21 @@ export const EXPLORE_WORKSPACE_TOOLS = [
 
 /** Largest file the read tools load (`read_file` and `grep` read whole files). */
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
+
+const READ_TOOL_LIMITS = {
+  mastra_workspace_read_file: { mediaTypes: false, maxOutputTokens: 12_000 },
+  mastra_workspace_grep: { maxOutputTokens: 6_000 },
+  mastra_workspace_list_files: { maxOutputTokens: 3_000 },
+} as const;
+
+export function readToolConfig(enabled: (name: string) => boolean) {
+  return Object.fromEntries(
+    Object.entries(READ_TOOL_LIMITS).map(([name, limits]) => [
+      name,
+      { enabled: enabled(name), ...limits },
+    ]),
+  );
+}
 
 /** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
 export class BoundedFilesystem extends LocalFilesystem {
@@ -99,6 +115,11 @@ export async function createExploreBinding(
     signal: context.signal,
     transportUrl: context.transportUrl,
   });
+  const rules = new RepositoryRules({
+    checkouts: () => checkouts.list(),
+    checkoutDir: (slug) => path.join(paths.checkouts, slug),
+    log: context.log,
+  });
   const workspace = new Workspace({
     id: `coding-${context.workspaceId}`,
     filesystem: new BoundedFilesystem({
@@ -110,7 +131,7 @@ export async function createExploreBinding(
     tools: {
       enabled: false,
       ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: { enabled: true, mediaTypes: false },
+      ...readToolConfig(() => true),
       hooks: {
         beforeToolCall: () => context.authorize(),
         afterToolCall: () => context.authorize(),
@@ -134,7 +155,11 @@ export async function createExploreBinding(
           project: z.union([z.string(), z.number()]),
           ref: z.string().optional(),
         }),
-        execute: (args) => guarded(() => checkouts.clone(args.project, args.ref)),
+        execute: (args) =>
+          guarded(async () => {
+            const { outcome, record } = await checkouts.cloneRecord(args.project, args.ref);
+            return { ...outcome, output: outcome.output + (await rules.forClone(record)) };
+          }),
       }),
     },
   };

@@ -45,6 +45,7 @@ function remote() {
   git(root, ['init', '-q', '--initial-branch=main', seed]);
   fs.mkdirSync(path.join(seed, 'src'));
   fs.writeFileSync(path.join(seed, 'src', 'pricing.ts'), 'export const vat = 0.19;\n');
+  fs.writeFileSync(path.join(seed, 'AGENTS.md'), 'Prices are net.\n');
   fs.symlinkSync(secretFile, path.join(seed, 'escape'));
   git(seed, ['add', '-A']);
   git(seed, ['-c', 'user.name=t', '-c', 'user.email=t@local', 'commit', '-qm', 'seed']);
@@ -112,6 +113,9 @@ it('clones into the thread workspace and reads, but never through an escaping li
   const { explore } = await binding();
   const cloned = await clone(explore, 'group/app');
   expect(cloned.output).toContain('cloned group/app (project 7) into group__app/');
+  expect(cloned.output).toContain(
+    '<repository-rules path="group__app/AGENTS.md">\nPrices are net.',
+  );
   expect(checks).toBe(2);
   const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;
   const read = tools.mastra_workspace_read_file!;

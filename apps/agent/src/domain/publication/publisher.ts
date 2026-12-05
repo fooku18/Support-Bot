@@ -363,6 +363,29 @@ async function gitRecords(
   });
 }
 
+export async function listCommitTree(
+  dir: string,
+  commit: string,
+  onEntry: (entry: { mode: string; oid: string; path: string }) => void,
+): Promise<void> {
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new PublisherError('invalid commit', true);
+  await gitRecords(
+    ['ls-tree', '-rz', '--full-tree', commit],
+    dir,
+    trustedGitEnv(null),
+    (record) => {
+      const tab = record.indexOf('\t');
+      const [mode = '', , oid = ''] = record.slice(0, tab).split(' ');
+      onEntry({ mode, oid, path: record.slice(tab + 1) });
+    },
+  );
+}
+
+export async function readBlob(dir: string, oid: string): Promise<string> {
+  if (!/^[0-9a-f]{40,64}$/.test(oid)) throw new PublisherError('invalid object', true);
+  return git(['cat-file', 'blob', oid], dir, trustedGitEnv(null));
+}
+
 export async function cloneApprovedProject(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string },
 ): Promise<{ baseCommit: string; baseTree: string }> {

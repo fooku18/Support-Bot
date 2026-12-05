@@ -7,7 +7,9 @@ import {
   OMITTED_HISTORY_NOTE,
   estimatePromptTokens,
   fitContext,
+  omittedStepResult,
 } from '../../src/mastra/runtime/context-budget.js';
+import { ruleBlock } from '../../src/domain/publication/repository-rules.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type Message = Prompt[number];
@@ -34,6 +36,27 @@ const step = (id: string, result: string): Message[] => [
         output: { type: 'json', value: { rows: result } },
       },
     ],
+  },
+];
+/** One step of parallel reads with text results. */
+const reads = (results: Record<string, string>): Message[] => [
+  {
+    role: 'assistant',
+    content: Object.keys(results).map((id) => ({
+      type: 'tool-call' as const,
+      toolCallId: id,
+      toolName: 'mastra_workspace_read_file',
+      input: { path: id },
+    })),
+  },
+  {
+    role: 'tool',
+    content: Object.entries(results).map(([id, value]) => ({
+      type: 'tool-result' as const,
+      toolCallId: id,
+      toolName: 'mastra_workspace_read_file',
+      output: { type: 'text' as const, value },
+    })),
   },
 ];
 const total = (prompt: Prompt) => prompt.reduce((sum, m) => sum + estimatePromptTokens(m), 0);
@@ -121,6 +144,65 @@ describe('context budget', () => {
     expect(text(fitted)).toContain('ACTIVE_RESULT');
     expect(text(fitted)).not.toContain('FIRST_RESULT');
     expect(fitted.at(-1)).toEqual(prompt.at(-1));
+    expect(paired(fitted)).toBe(true);
+  });
+
+  it('shrinks older smaller results before a newer large read', () => {
+    const prompt: Prompt = [
+      system,
+      user('OPENING change the upload limit'),
+      ...reads({ a: 'SMALL_A '.repeat(700) }),
+      ...reads({ b: 'SMALL_B '.repeat(700) }),
+      ...reads({ big: 'LARGE_READ '.repeat(2400) }),
+      ...reads({ last: 'LATEST '.repeat(100) }),
+    ];
+    const fitted = fitContext(prompt, 11_500);
+    expect(total(fitted)).toBeLessThanOrEqual(11_500);
+    expect(text(fitted)).not.toContain('SMALL_A');
+    expect(text(fitted)).toContain('SMALL_B');
+    expect(text(fitted)).toContain('LARGE_READ');
+    expect(text(fitted)).toContain('LATEST');
+    expect(paired(fitted)).toBe(true);
+  });
+
+  it('shrinks the largest results of a latest step that cannot fit instead of failing', () => {
+    const prompt: Prompt = [
+      system,
+      user('OPENING question'),
+      ...reads({
+        one: 'FILE_ONE '.repeat(3000),
+        two: 'FILE_TWO '.repeat(1000),
+        three: 'FILE_THREE '.repeat(500),
+      }),
+    ];
+    const fitted = fitContext(prompt, 6_000);
+    expect(total(fitted)).toBeLessThanOrEqual(6_000);
+    expect(text(fitted)).toContain('OPENING question');
+    expect(text(fitted)).not.toContain('FILE_ONE');
+    expect(text(fitted)).toContain(omittedStepResult(9000));
+    expect(text(fitted)).toContain('FILE_TWO');
+    expect(text(fitted)).toContain('FILE_THREE');
+    expect(paired(fitted)).toBe(true);
+  });
+
+  it('keeps the repository rule files of a shrunk result once', () => {
+    const rules = ruleBlock('app/AGENTS.md', 'ROOT_RULES');
+    const nested = ruleBlock('app/web/AGENTS.md', 'WEB_RULES');
+    const prompt: Prompt = [
+      system,
+      user('OPENING question'),
+      ...reads({ clone: `${'CLONE_BODY '.repeat(500)}\n${rules}` }),
+      ...reads({ old: `${'OLD_FILE '.repeat(2000)}\n${nested}\n${rules}` }),
+      ...reads({ later: `${'LATER_FILE '.repeat(2000)}\n${rules}` }),
+      ...reads({ last: 'LATEST' }),
+    ];
+    const fitted = fitContext(prompt, 4_000);
+    expect(total(fitted)).toBeLessThanOrEqual(4_000);
+    const all = fitted.map((message) => JSON.stringify(message)).join('');
+    expect(all).not.toContain('OLD_FILE');
+    expect(all).not.toContain('LATER_FILE');
+    expect(all.match(/WEB_RULES/g)).toHaveLength(1);
+    expect(all.match(/ROOT_RULES/g)).toHaveLength(1);
     expect(paired(fitted)).toBe(true);
   });
 

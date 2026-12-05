@@ -47,7 +47,7 @@ import type { ListEntry } from '../../../../sandbox/src/protocol.js';
 import { SANDBOX_LIST_MAX_DEPTH } from '../../../../sandbox/src/protocol.js';
 import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxSession } from '../../infrastructure/sandbox/session.js';
-import { MAX_READ_BYTES } from './coding.js';
+import { MAX_READ_BYTES, readToolConfig } from './coding.js';
 
 /** The Mastra workspace tools the sandbox offers on the working copy. */
 export const SANDBOX_WORKSPACE_TOOLS = [
@@ -442,10 +442,7 @@ export function createSandboxWorkspace(
     tools: {
       enabled: false,
       ...Object.fromEntries(tools.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: {
-        enabled: tools.includes('mastra_workspace_read_file'),
-        mediaTypes: false,
-      },
+      ...readToolConfig((name) => tools.includes(name)),
       hooks: {
         beforeToolCall: () => options.authorize(),
         afterToolCall: async () => {
