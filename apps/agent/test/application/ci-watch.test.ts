@@ -534,8 +534,35 @@ describe('the pipeline watch', () => {
     jobs.set(100, [lintFailure(1000)]);
     admitAnswer = { outcome: 'busy', reason: 'CONFIG_HTTP_503' };
     await p.pass(hooks);
+    expect(watchNow()?.fix?.retry).toBe(0);
+    pipelines[0]!.status = 'running';
+    await p.pass(hooks);
     expect(watchNow()).toMatchObject({ attempts: 0, fix: null });
     expect(admitted.size).toBe(0);
+  });
+
+  it('resumes a reserved r1 after restart and ends an unpublished retry without a refusal', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    admitAnswer = { outcome: 'busy', reason: 'task_busy' };
+    await p.pass({
+      ...hooks,
+      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
+    });
+    const retryId = fixEventId(SLUG, 100, 1);
+    expect(watchNow()?.fix?.eventId).toBe(retryId);
+    expect(admitted.has(retryId)).toBe(false);
+    admitAnswer = { outcome: 'started' };
+    const restarted = poller(1);
+    await restarted.pass(hooks);
+    expect(admitted.has(retryId)).toBe(true);
+    expect(watchNow()?.attempts).toBe(1);
+    await restarted.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:unpublished`]);
+    expect(admitted.size).toBe(2);
   });
 
   it('retries an ended config-refused fix twice across restarts without spending another attempt', async () => {

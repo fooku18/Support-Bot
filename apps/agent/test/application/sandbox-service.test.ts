@@ -110,10 +110,11 @@ function setup(
   };
   const connect = vi.fn(async () => client);
   const services = vi.fn();
+  const warn = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
-    log: { info() {}, warn() {}, error() {} },
+    log: { info() {}, warn, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,
     configuration: async () => {
       const cfg = deriveCoordinatorConfig(
@@ -150,6 +151,7 @@ function setup(
   });
   return {
     service,
+    warn,
     sandbox,
     connect,
     client,
@@ -598,6 +600,7 @@ it("a fix run suspended on a question waits while the question's notice awaits p
         )
       )
         return { rows: [{ run_id: 'run-fix' }], rowCount: 1 };
+      if (values[1] === 'fix-config-refusal') return { rows: [], rowCount: 0 };
       // Answers the actions the query asks for (also the query before C-R9-02).
       if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')) {
         const asked = ['cancel', 'notice:failure'].filter((a) => sql.includes(`'${a}'`));
@@ -1362,80 +1365,119 @@ it('defers fix admission on a transient settings refusal before inserting a requ
   await s.service.close();
 });
 
-it('records a transient settings refusal consumed by a fix tool for the watch', async () => {
+it('propagates a permanent settings error before fix admission', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
-  const fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(async () => new Response(null, { status: 503 }));
-  const read = nativeConfiguration({
-    adminUrl: 'http://admin',
-    adminToken: 'synthetic',
-    deployment: {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 5, perThread: 1 },
-      execution: { maxInferenceInvocations: 4 },
+  const error = new ConfigUnavailable('CONFIG_DOCUMENT', false);
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    configured: () => {
+      throw error;
     },
   });
-  let marker: unknown;
-  let checkingTool = false;
-  const eventId = 'ci-fix:group__app:100';
-  const s = setup(
-    {
-      ...watch.binding,
-      prepare: async ({ authorize }) => {
-        checkingTool = true;
-        await expect(authorize()).rejects.toMatchObject({
-          code: 'CONFIG_HTTP_503',
-          transient: true,
-        });
-        checkingTool = false;
-        return undefined;
-      },
-    },
-    {
-      configured: async () => {
-        if (checkingTool) await read();
-      },
-      storage: { getStore: async () => undefined },
-      query: (sql, values) => {
-        if (sql.startsWith('SELECT owner FROM native_agents.tasks')) {
-          const insert = s.client.query.mock.calls.find(([q]) =>
-            q.includes('INSERT INTO native_agents.requests'),
-          );
-          return { rows: insert ? [{ owner: insert[1]?.[3] }] : [], rowCount: insert ? 1 : 0 };
-        }
-        if (
-          sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key') ||
-          sql.includes("action='cancel'")
-        )
-          return { rows: [], rowCount: 0 };
-        if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
-          marker = values[0];
-          return { rows: [], rowCount: 1 };
-        }
-        if (sql.startsWith('SELECT run_id FROM native_agents.requests'))
-          return { rows: [{ run_id: marker }], rowCount: 1 };
-        if (values[1] === 'fix-config-refusal')
-          return { rows: [{}], rowCount: marker && values[0] === marker ? 1 : 0 };
-        return null;
-      },
-    },
+  await passOnce(s);
+  await expect(watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).rejects.toBe(
+    error,
   );
-  s.services.mockResolvedValue({ unavailable: [], enabled: new Set(), services: {}, catalog: {} });
-  try {
-    await passOnce(s);
-    const started = s.service.start({ ...request, eventId });
-    await vi.advanceTimersByTimeAsync(1000);
-    const { runId } = await started;
-    expect(marker).toBe(runId);
-    expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({
-      state: 'ended',
-      runId,
-      transientConfigRefusal: true,
-    });
-  } finally {
-    fetch.mockRestore();
-    await s.service.close();
-  }
+  await s.service.close();
 });
+
+it.each([true, false])(
+  'handles a fix tool refusal when marker persistence succeeds: %s',
+  async (persisted) => {
+    vi.useFakeTimers();
+    const watch = withWatch();
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 503 }));
+    const read = nativeConfiguration({
+      adminUrl: 'http://admin',
+      adminToken: 'synthetic',
+      deployment: {
+        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+        admission: { global: 5, perThread: 1 },
+        execution: { maxInferenceInvocations: 4 },
+      },
+    });
+    let marker: unknown;
+    let cancelled = false;
+    let checkingTool = false;
+    const eventId = 'ci-fix:group__app:100';
+    const s = setup(
+      {
+        ...watch.binding,
+        prepare: async ({ authorize }) => {
+          checkingTool = true;
+          await expect(authorize()).rejects.toMatchObject({
+            code: 'CONFIG_HTTP_503',
+            transient: true,
+          });
+          checkingTool = false;
+          return undefined;
+        },
+      },
+      {
+        configured: async () => {
+          if (checkingTool) await read();
+        },
+        storage: { getStore: async () => undefined },
+        query: (sql, values) => {
+          if (sql.startsWith('SELECT owner FROM native_agents.tasks')) {
+            const insert = s.client.query.mock.calls.find(([q]) =>
+              q.includes('INSERT INTO native_agents.requests'),
+            );
+            return { rows: insert ? [{ owner: insert[1]?.[3] }] : [], rowCount: insert ? 1 : 0 };
+          }
+          if (
+            sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key') ||
+            sql.endsWith("action='cancel'")
+          )
+            return { rows: [], rowCount: 0 };
+          if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
+            if (!persisted) throw new Error('marker write failed');
+            marker = values[0];
+            return { rows: [], rowCount: 1 };
+          }
+          if (sql.startsWith('SELECT run_id FROM native_agents.requests'))
+            return { rows: [{ run_id: marker }], rowCount: 1 };
+          if (values[1] === 'fix-config-refusal')
+            return {
+              rows: [{}],
+              rowCount:
+                marker && values[0] === marker && !(cancelled && sql.includes("action='cancel'"))
+                  ? 1
+                  : 0,
+            };
+          return null;
+        },
+      },
+    );
+    s.services.mockResolvedValue({
+      unavailable: [],
+      enabled: new Set(),
+      services: {},
+      catalog: {},
+    });
+    try {
+      await passOnce(s);
+      const started = s.service.start({ ...request, eventId });
+      await vi.advanceTimersByTimeAsync(1000);
+      const { runId } = await started;
+      if (!persisted) {
+        expect(s.warn).toHaveBeenCalledWith(expect.stringContaining('config refusal marker'));
+        return;
+      }
+      expect(marker).toBe(runId);
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({
+        state: 'ended',
+        runId,
+        transientConfigRefusal: true,
+      });
+      cancelled = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+    } finally {
+      fetch.mockRestore();
+      await s.service.close();
+    }
+  },
+);

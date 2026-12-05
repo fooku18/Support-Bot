@@ -236,11 +236,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, run);
     } finally {
       closeCoding?.();
-      if (configRefused)
-        await options.pool.query(
-          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
-          [r.run_id, r.accepted.userId],
-        );
+      if (configRefused) {
+        try {
+          await options.pool.query(
+            "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
+            [r.run_id, r.accepted.userId],
+          );
+        } catch (error) {
+          options.log.warn(
+            `could not save config refusal marker run_id=${r.run_id} reason=${reason(error)}`,
+          );
+        }
+      }
     }
   }
   async function executeRun(
@@ -1201,8 +1208,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }),
       );
     } catch (error) {
-      if (error instanceof ConfigUnavailable)
-        return { outcome: error.transient ? 'busy' : 'refused', reason: error.code };
+      if (error instanceof ConfigUnavailable && error.transient)
+        return { outcome: 'busy', reason: error.code };
       if (error instanceof CoordinatorError && error.code === 'answer_delivery_unknown')
         return { outcome: 'delivery_unknown' };
       if (error instanceof CoordinatorError)
@@ -1310,7 +1317,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (waiting) return { state: 'waiting', runId: found.run_id };
         const refusal = await options.pool.query(
           `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
-             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome='confirmed')`,
+             (SELECT 1 FROM native_agents.publications WHERE run_id=$1 AND outcome='confirmed')
+             AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
           [found.run_id, 'fix-config-refusal'],
         );
         return {

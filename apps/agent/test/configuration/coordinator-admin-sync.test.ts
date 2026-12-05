@@ -87,7 +87,9 @@ it('refuses unbacked 304, malformed or oversized documents without applying them
     ' '.repeat(1024 * 1024 + 1),
   ];
   let calls = 0;
+  let requests = 0;
   const adminUrl = await peer((_req, res) => {
+    requests++;
     const body = bodies.shift();
     if (body === null) res.writeHead(304).end();
     else res.end(body);
@@ -107,6 +109,7 @@ it('refuses unbacked 304, malformed or oversized documents without applying them
   for (let i = 0; i < 5; i++)
     expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'document' });
   expect(calls).toBe(0);
+  expect(requests).toBe(6);
 });
 
 it('does not follow redirects or forward the admin credential to a second service', async () => {
@@ -169,12 +172,15 @@ it('names a timeout and an HTTP error status of the admin service', async () => 
   });
 });
 
-it.each(['fetch', 'body', '503'])('shares a retry after %s', async (failure) => {
+it.each(['fetch', 'body', 'dropped body', '503'])('shares a retry after %s', async (failure) => {
   let calls = 0;
   const adminUrl = await peer((req, res) => {
     if (++calls > 1) res.end(JSON.stringify(document()));
     else if (failure === 'body') res.write('partial');
-    else if (failure === 'fetch') req.socket.destroy();
+    else if (failure === 'dropped body') {
+      res.write('partial');
+      setTimeout(() => res.destroy(), 30);
+    } else if (failure === 'fetch') req.socket.destroy();
     else res.writeHead(503).end();
   });
   const sync = createAdminConfigSync({

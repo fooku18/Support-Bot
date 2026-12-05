@@ -781,8 +781,11 @@ can't be resolved isn't judged. In order:
 
 **The fix run.** An agent-started run in the thread, admitted like a
 follow-up of the requester of the publishing run and checked against their
-current authority. Its event ID is `ci-fix:<slug>:<pipeline>`, so a
-pipeline gets one fix run, also across a restart. Its prompt names the
+current authority. The first run uses event ID `ci-fix:<slug>:<pipeline>`. An unpublished,
+uncancelled run that recorded a transient settings refusal can retry twice
+with suffixes `:r1` and `:r2`. A single repair attempt can therefore span
+up to three runs, even across restarts. The watch reconciles pending publication before
+admitting a retry. Its prompt names the
 merge request, the pipeline and the jobs, and gives the logs fenced as
 untrusted data. The run fixes the cause, verifies again (every check of the
 checkout, at the new tree) and publishes to the same merge request, which
@@ -792,8 +795,9 @@ waited on a question or the agent restarted. A busy thread (an active run,
 a question waiting, also one whose notice isn't posted yet, an answer not
 yet presented, a full agent) is tried again on the next pass, after the
 pipelines are judged again (a pipeline that passed meanwhile ends the
-watch, and a new one gives the attempt back); any other refusal ends the
-watch. An answer left `uncertain` (the agent stopped while sending it)
+watch, and a new one gives the attempt back). A transient settings error at
+admission counts as busy. Other settings errors keep the watch for a later
+pass. A permanent admission refusal ends the watch. An answer left `uncertain` (the agent stopped while sending it)
 may or may not have reached Slack and is never sent again, so no fix run
 may follow it: when the admission finds the thread owner's answer
 `uncertain` and no send of it is under way in the agent (a send marks it
@@ -813,8 +817,10 @@ check read; without it the run stops (`ci_fix_assignment_revoked`), so
 job logs never reach a run of a channel that lost them. While the fix run
 waits on a question (also before its notice is posted), the watch waits
 too; a question that was cancelled or withdrawn with the failure notice
-(changed settings) no longer counts. A fix run that ended without
-publishing ends the watch. When the watch ends while its fix run still
+(changed settings) no longer counts. An unpublished fix ends the watch unless it qualifies for a
+settings retry. If the second retry also records a transient settings refusal
+and publishes nothing, the watch ends with `config-unavailable` and asks a
+person to take over. When the watch ends while its fix run still
 holds a question (for example at its expiry), the question is withdrawn:
 it could not be answered without the watch. The report says so, and the
 next message in the thread starts a new request. Only that watch's fix run

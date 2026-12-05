@@ -74,37 +74,41 @@ export function createAdminConfigSync(options: {
       void response.body?.cancel().catch(() => {});
       return { status: 'unavailable', reason: 'response', code: `HTTP_${response.status}` };
     }
-    let document: CoordinatorAdminDocument;
+    if (!response.body) return { status: 'unavailable', reason: 'document' };
+    const reader = response.body.getReader();
+    readingBody = true;
+    const cancel = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
     try {
-      if (!response.body) throw new Error('missing document');
-      const reader = response.body.getReader();
-      readingBody = true;
-      const cancel = () => {
-        void reader.cancel().catch(() => {});
-      };
-      signal.addEventListener('abort', cancel, { once: true });
-      const chunks: Uint8Array[] = [];
-      let bytes = 0;
-      try {
-        signal.throwIfAborted();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          bytes += value.byteLength;
-          if (bytes > 1024 * 1024) throw new Error('document too large');
-          chunks.push(value);
-        }
-      } finally {
-        signal.removeEventListener('abort', cancel);
-        readingBody = false;
-        cancel();
+      signal.throwIfAborted();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 1024 * 1024) return { status: 'unavailable', reason: 'document' };
+        chunks.push(value);
       }
       signal.throwIfAborted();
+    } catch (error) {
+      return signal.aborted
+        ? { status: 'unavailable', reason: 'body_timeout' }
+        : { status: 'unavailable', reason: 'fetch', code: failureCode(error) };
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      readingBody = false;
+      cancel();
+    }
+    let document: CoordinatorAdminDocument;
+    try {
       document = parseCoordinatorAdminDocument(
         JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))),
       ).document;
     } catch {
-      return { status: 'unavailable', reason: signal.aborted ? 'body_timeout' : 'document' };
+      return { status: 'unavailable', reason: 'document' };
     }
     const sourceIdentity = { version: document.version, adminHash: document.hash };
     try {

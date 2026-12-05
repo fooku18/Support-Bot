@@ -746,17 +746,6 @@ export class CiWatchPoller {
         (!watch.fix?.retry ||
           readPending(this.options.storageDir, workspaceId, watch.slug) === undefined),
     );
-    if (
-      admission.outcome === 'busy' &&
-      admission.reason.startsWith('CONFIG_') &&
-      watch.fix?.retry === 0
-    )
-      this.replace(
-        workspaceId,
-        watch,
-        { ...watch, attempts: watch.attempts - 1, fix: null },
-        hooks,
-      );
     if (admission.outcome === 'refused')
       throw new WatchEnd(
         'refused',
