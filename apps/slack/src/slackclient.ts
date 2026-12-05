@@ -17,10 +17,10 @@ import {
 import { describePostError, slackErrorCode } from './slackerrors.js';
 import { dispatchedFetch } from './outbound.js';
 import {
-  chartFreeText,
-  hasCharts,
+  replyFallback,
+  hasVisualBlocks,
   replyParts,
-  withoutCharts,
+  withoutVisualBlocks,
   type ReplyPart,
 } from './generated/slack-charts.js';
 
@@ -142,13 +142,18 @@ export function previewText(text: string): string {
 export const MAX_FOOTER_CHARS = 300;
 
 /**
- * Reply blocks: the model Markdown, with each chart fence as a chart block in
+ * Reply blocks: the model Markdown, with native tables and charts in
  * its place, then the optional footer (final answers: check mark and model)
  * as a mrkdwn context line. The footer is not part of
  * the message text, so it never counts toward reply limits or feeds context.
  */
 export function replyBlocks(text: string, footer: string | null = null): unknown[] {
-  return partBlocks(replyParts(text), footer);
+  return partBlocks(messageParts(text, Number(Boolean(footer?.trim()))), footer);
+}
+
+function messageParts(text: string, reservedBlocks: number): ReplyPart[] {
+  const parts = replyParts(text);
+  return parts.length + reservedBlocks <= 50 ? parts : withoutVisualBlocks(parts);
 }
 
 function partBlocks(parts: ReplyPart[], footer?: string | null): unknown[] {
@@ -252,7 +257,12 @@ export async function postMessage(
     delivery: DeliveryMetadata;
   },
 ): Promise<PostResult> {
-  const parts = replyParts(args.text);
+  const parts = messageParts(
+    args.text,
+    Number(Boolean(args.footer?.trim())) +
+      Number(Boolean(args.choices)) +
+      Number(Boolean(args.feedbackRunId)),
+  );
   const post = (sent: ReplyPart[]) =>
     deps.webClient.chat.postMessage({
       channel: args.channel,
@@ -263,7 +273,7 @@ export async function postMessage(
       // for history-based reconciliation, never in the visible text. A text
       // above the `text` bound is sent whole in the blocks only. The footer
       // stays out of `text` and notifications.
-      text: previewText(chartFreeText(sent)),
+      text: previewText(replyFallback(sent)),
       blocks: [
         ...partBlocks(sent, args.footer),
         ...(args.choices ? [choiceBlock(args.choices)] : []),
@@ -273,8 +283,8 @@ export async function postMessage(
     });
   try {
     const result = await post(parts).catch((err: unknown) => {
-      if (!hasCharts(parts) || !BLOCK_REJECTIONS.has(slackErrorCode(err) ?? '')) throw err;
-      return post(withoutCharts(parts));
+      if (!hasVisualBlocks(parts) || !BLOCK_REJECTIONS.has(slackErrorCode(err) ?? '')) throw err;
+      return post(withoutVisualBlocks(parts));
     });
     const message = result.message as { ts?: string } | undefined;
     return { ts: typeof message?.ts === 'string' ? message.ts : undefined };

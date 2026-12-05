@@ -261,3 +261,86 @@ describe('posting charts', () => {
     }
   });
 });
+
+describe('Markdown tables', () => {
+  const table = '| Service | State |\n| --- | --- |\n| API | Ready |';
+  const fallback = 'Service, State\n- API, Ready';
+  const rows = [
+    ['Service', 'State'],
+    ['API', 'Ready'],
+  ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
+  const block = { type: 'table', rows };
+
+  it('renders a table alone, and several tables around a chart in order', () => {
+    expect(replyBlocks(table)).toEqual([block]);
+    expect(replyBlocks([table, fence(line), table].join('\n'))).toEqual([
+      block,
+      chartBlock(JSON.stringify(line)),
+      block,
+    ]);
+  });
+
+  it('preserves fenced examples verbatim alongside a rendered table', () => {
+    const example = '~~~~md\n' + table + '\n~~~~';
+    expect(replyBlocks(example + '\n' + table)).toEqual([
+      { type: 'markdown', text: example },
+      block,
+    ]);
+  });
+
+  it('uses a readable list when row, column or message cell-text limits are exceeded', () => {
+    const wide = Array.from({ length: 21 }, (_, i) => 'c' + i);
+    for (const text of [
+      table + '\n| API | Ready |'.repeat(99),
+      [wide, wide.map(() => '---'), wide].map((row) => row.join('|')).join('\n'),
+      table.replace('Ready', 'x'.repeat(10000)),
+    ]) {
+      expect(replyBlocks(text)).toEqual([
+        { type: 'markdown', text: expect.stringContaining('\n- ') },
+      ]);
+    }
+    const large = table.replace('Ready', 'x'.repeat(5500));
+    expect(replyBlocks(large + '\n\n' + large)).toMatchObject([
+      { type: 'table' },
+      { type: 'markdown' },
+    ]);
+  });
+
+  it('reserves one of the 50 message blocks for the footer', () => {
+    const text = Array.from({ length: 50 }, () => table).join('\n\n');
+    expect(replyBlocks(text)).toHaveLength(50);
+    expect(replyBlocks(text, 'Done')).toEqual([
+      { type: 'markdown', text: Array.from({ length: 50 }, () => fallback).join('\n\n') },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
+    ]);
+  });
+
+  it('keeps table data in subsequent thread context', () => {
+    expect(flattenOwnAnswer({ blocks: replyBlocks('Summary\n' + table) })).toContain('Ready');
+  });
+
+  it.each([false, true])(
+    'retries a rejected table with its list and footer (chart %s)',
+    async (chart) => {
+      const post = vi
+        .fn()
+        .mockRejectedValueOnce({ data: { error: 'invalid_blocks' } })
+        .mockResolvedValueOnce({ ok: true });
+      await postMessage(
+        { webClient: { chat: { postMessage: post } } as unknown as WebClient, botUserId: 'UBOT' },
+        {
+          text: chart ? table + '\n' + fence(line) : table,
+          footer: 'Done',
+          channel: 'C1',
+          thread_ts: '1.0',
+          delivery: { operationId: 'table', revision: 1, answer: true },
+        },
+      );
+      expect(post.mock.calls[0]?.[0].text).toContain(fallback);
+      expect(post.mock.calls[1]?.[0].blocks).toEqual([
+        { type: 'markdown', text: chart ? fallback + '\n\n' + CHART_NOT_SHOWN : fallback },
+        { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
+      ]);
+    },
+  );
+});

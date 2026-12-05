@@ -337,6 +337,7 @@ export function validateScenario(value, file) {
         'settleSeconds',
         'channelSettings',
         'longAnswer',
+        'table',
         'contains',
         'excludes',
         'mention',
@@ -356,6 +357,7 @@ export function validateScenario(value, file) {
         'handoff',
         'stopped',
       ]) ||
+      (step.table !== undefined && (step.table !== true || !stub)) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       // Only a delivered answer has a footer.
       (step.stopped !== undefined &&
@@ -1186,6 +1188,8 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
   // visible answer blocks. Recognize only bounded canonical Markdown forms;
   // every reconstructed candidate must match the retained whole-answer hash.
   const message = matches[0];
+  if (expected.table && !message.blocks?.some((block) => block.type === 'table'))
+    throw new LiveError('expected_table_missing');
   let text = message.text;
   let candidates;
   let footer;
@@ -1194,6 +1198,19 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
     for (const block of message.blocks) {
       if (block.type === 'actions') continue;
       if (block.type === 'markdown' && typeof block.text === 'string') parts.push(block.text);
+      else if (block.type === 'table' && Array.isArray(block.rows)) {
+        const rows = block.rows.map((row) => {
+          if (
+            !Array.isArray(row) ||
+            !row.every((cell) => cell?.type === 'raw_text' && typeof cell.text === 'string')
+          )
+            throw new LiveError('unsupported_table_cell');
+          return '| ' + row.map((cell) => cell.text).join(' | ') + ' |';
+        });
+        if (!rows.length) throw new LiveError('empty_table');
+        rows.splice(1, 0, '| ' + block.rows[0].map(() => '---').join(' | ') + ' |');
+        parts.push(rows.join('\n'));
+      }
       // The footer (check mark and model key) is a context line outside the answer.
       else if (block.type === 'context' && Array.isArray(block.elements) && footer === undefined)
         footer = block.elements

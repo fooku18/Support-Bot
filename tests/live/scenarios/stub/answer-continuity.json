@@ -3,8 +3,9 @@
   "model": "stub",
   "steps": [
     {
-      "prompt": "STUB_REPLY Booking CF-731 noted with timeout 20 minutes.",
-      "contains": ["Booking CF-731 noted with timeout 20 minutes."]
+      "prompt": "STUB_REPLY | Booking | Timeout |\nSTUB_REPLY | --- | --- |\nSTUB_REPLY | CF-731 | 20 minutes |",
+      "table": true,
+      "contains": ["CF-731", "20 minutes"]
     },
     {
       "prompt": "Correction: the timeout is now 45 minutes.\nSTUB_REPLY Correction noted.",

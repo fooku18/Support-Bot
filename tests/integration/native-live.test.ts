@@ -133,6 +133,43 @@ it('requires provider-annotated citations in the delivered reply and attached an
   );
 });
 
+it('qualifies the stub table only when Slack returns the cells matching the retained answer', () => {
+  const text = '| Service | State |\n| --- | --- |\n| API | Ready |';
+  const delivery = {
+    outcome: 'delivered',
+    slack_ts: '1.2',
+    operation_id: 'op',
+    sha256: hash(text),
+    bytes: Buffer.byteLength(text),
+  };
+  const expected = { table: true, contains: ['Ready'] };
+  const check = (blocks: unknown[]) =>
+    assertAnswer(
+      [
+        {
+          ts: '1.2',
+          user: 'UAPP',
+          blocks,
+          metadata: {
+            event_type: 'support_agent_delivery',
+            event_payload: { operation_id: 'op', answer: true },
+          },
+        },
+      ],
+      { delivery },
+      'UAPP',
+      expected,
+    );
+  const rows = [
+    ['Service', 'State'],
+    ['API', 'Ready'],
+  ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
+  expect(check([{ type: 'table', rows }]).sha256).toBe(delivery.sha256);
+  expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
+  rows[1]![1]!.text = 'Changed';
+  expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');
+});
+
 it('verifies canonical inline code against the retained complete answer hash', () => {
   const content = 'The `<title>` element.';
   const message = {

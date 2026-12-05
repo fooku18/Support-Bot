@@ -34,6 +34,7 @@ describe('built-in instructions', () => {
 
   it('asks only for what no tool or thread can supply', () => {
     expect(text).toMatch(/Ask one focused question only when/);
+    expect(text).toMatch(/list_projects.*before asking/i);
   });
 
   it('names owners from ownership records, not authorship', () => {

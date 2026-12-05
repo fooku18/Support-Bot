@@ -1,9 +1,3 @@
-/**
- * With coding off the agent must behave exactly as before coding came back:
- * the same execution policy hash (a changed hash makes pending questions
- * unanswerable), the same instructions and limits. The pinned
- * values were taken on `main` before any coding code returned.
- */
 import { createHash } from 'node:crypto';
 import { testSelection } from '../model-fixture.js';
 import { describe, expect, it } from 'vitest';
@@ -80,7 +74,7 @@ function config() {
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-it('keeps the answer-only execution policy, instructions and limits of main', async () => {
+it('keeps the answer-only execution policy, instructions and limits pinned for repository discovery', async () => {
   const instructions = nativeInstructions(limits);
   const options = {
     instructions,
@@ -97,10 +91,9 @@ it('keeps the answer-only execution policy, instructions and limits of main', as
   expect({ instructions: sha(instructions), hash: result.hash }).toEqual(PINNED);
 });
 
-// The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
-  instructions: '6ba09d5e02c50e1a411f404568dbfd34ba317ad8d206e308d2fd429680dd9f1e',
-  hash: 'af0eb1956fe08927dec0abfd36acedd3452130614a78b4c3c0f429552657d9e6',
+  instructions: '1c87eb11362740ba0ca7bdbfa84ff619c16a95e7938dbdac57517416c24f6aa7',
+  hash: '9fc04347dbc19d0deb0804122a72dbab050ea1edc7d771a2b5abd9098cd03147',
 };
 
 it('gives an explore deployment its own execution policy', async () => {
@@ -154,13 +147,12 @@ describe('the coding deployments pin their own instructions, limits and executio
     return { instructions: sha(instructions), hash };
   };
 
-  it('explore: as on main (40 steps / 600 s)', async () => {
-    // Taken on main 3ee7f3a (explore, built-in instructions v2); B2 leaves explore unchanged.
+  it('explore (40 steps / 600 s)', async () => {
     expect(
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
-      instructions: 'a4ad112247b7281e78afb6fe041c20539651f9394471e353b1c15c5f9716cb57',
-      hash: 'f192eeb818f6c495a33282c0b975933652a49388aebdba05a6f8003a70c79fa5',
+      instructions: '91234e16a39134ff8fbbadc329b0ed4bf0cb5da2f3dc6ff766fc2e78c4eca12e',
+      hash: '9cc7b8fc3a3ebe112ca0fc205f1f355ac418c891e730e6299e457fc4963c9d48',
     });
   });
 
@@ -173,8 +165,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
-      hash: '92e078aae8384c6908dc637724655962507af58aaf706c085883e0aa55df2344',
+      instructions: '146d74769984654937e352d0d9b2be4fa5331b47771c4a85fd702daa8e6f34ff',
+      hash: '5fb26dc42a110837b2a2c2deb3115e54e40dc703c12ff54412a896323e05133f',
     });
   });
 
@@ -188,8 +180,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         true,
       ),
     ).toEqual({
-      instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
-      hash: '7c0c9e8bbf785aa89f82f076f380c88d465dc3820718a9428d24e081e938fe81',
+      instructions: 'de2d484de52cb7f91f1007ea713017ab581b2d2580f46db8b6628b690fdca52d',
+      hash: 'd0c6202d4218f4df6fb5625eec3a40f4216041ef0f49e5afb3dd6dcef6b5dcd2',
     });
   });
 });

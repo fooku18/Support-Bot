@@ -13,16 +13,22 @@ export const CHART_NOT_SHOWN = '_Chart not shown._';
 
 type Json = Record<string, unknown>;
 export type ChartBlock = { type: 'data_visualization'; title: string; chart: Json };
-export type ReplyPart = { kind: 'text'; text: string } | { kind: 'chart'; block: ChartBlock };
+type TableBlock = { type: 'table'; rows: { type: 'raw_text'; text: string }[][] };
+export type ReplyPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'chart'; block: ChartBlock }
+  | { kind: 'table'; block: TableBlock; text: string };
 
 const OPENING = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /** @public */
 export function replyParts(text: string): ReplyPart[] {
-  if (!text.includes('```chart')) return [{ kind: 'text', text }];
+  if (!text.includes('```chart') && !text.includes('|')) return [{ kind: 'text', text }];
   const lines = text.split('\n');
   const parts: ReplyPart[] = [];
   let charts = 0;
+  let tableChars = 0;
+  let converted = false;
   let pending: string[] = [];
   const flush = () => {
     const value = pending
@@ -36,6 +42,41 @@ export function replyParts(text: string): ReplyPart[] {
     const line = lines[i] ?? '';
     const open = OPENING.exec(line);
     if (!open) {
+      const header = tableCells(line);
+      if (header && isDivider(lines[i + 1], header.length)) {
+        const rows = [header];
+        i++;
+        while (i + 1 < lines.length) {
+          const row = tableCells(lines[i + 1] ?? '');
+          if (
+            OPENING.test(lines[i + 1] ?? '') ||
+            !row ||
+            row.length !== header.length ||
+            isDivider(lines[i + 2], row.length)
+          )
+            break;
+          rows.push(row);
+          i++;
+        }
+        converted = true;
+        flush();
+        const text = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
+          '\n',
+        );
+        const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
+        if (header.length <= 20 && rows.length <= 100 && tableChars + chars <= 10000) {
+          tableChars += chars;
+          parts.push({
+            kind: 'table',
+            text,
+            block: {
+              type: 'table',
+              rows: rows.map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+            },
+          });
+        } else parts.push({ kind: 'text', text });
+        continue;
+      }
       pending.push(line);
       continue;
     }
@@ -50,6 +91,7 @@ export function replyParts(text: string): ReplyPart[] {
       i = close;
       continue;
     }
+    converted = true;
     flush();
     const block = chartBlock(lines.slice(i + 1, close).join('\n'));
     if (!block || charts >= CHART_LIMITS.charts) pending.push(CHART_NOT_SHOWN, '');
@@ -60,7 +102,21 @@ export function replyParts(text: string): ReplyPart[] {
     i = close;
   }
   flush();
-  return parts.length ? mergeText(parts) : [{ kind: 'text', text }];
+  return converted && parts.length ? mergeText(parts) : [{ kind: 'text', text }];
+}
+
+function tableCells(line: string): string[] | null {
+  if (!line.includes('|') || /^(?: {4}|\t)/.test(line)) return null;
+  const cells = line.trim().split(/(?<!\\)\|/);
+  if (cells.length < 2) return null;
+  if (cells[0] === '') cells.shift();
+  if (cells.at(-1) === '') cells.pop();
+  return cells.length ? cells.map((cell) => cell.trim().replaceAll('\\|', '|')) : null;
+}
+
+function isDivider(line: string | undefined, width: number): boolean {
+  const cells = line && tableCells(line);
+  return !!cells && cells.length === width && cells.every((cell) => /^:?-+:?$/.test(cell));
 }
 
 function isClosing(line: string, marker: string): boolean {
@@ -69,21 +125,24 @@ function isClosing(line: string, marker: string): boolean {
 }
 
 /** @public */
-export function chartFreeText(parts: ReplyPart[]): string {
+export function replyFallback(parts: ReplyPart[]): string {
   return parts
-    .map((part) => (part.kind === 'text' ? part.text : `[Chart: ${part.block.title}]`))
+    .map((part) => (part.kind === 'chart' ? `[Chart: ${part.block.title}]` : part.text))
     .join('\n\n');
 }
 
 /** @public */
-export function hasCharts(parts: ReplyPart[]): boolean {
-  return parts.some((part) => part.kind === 'chart');
+export function hasVisualBlocks(parts: ReplyPart[]): boolean {
+  return parts.some((part) => part.kind !== 'text');
 }
 
 /** @public */
-export function withoutCharts(parts: ReplyPart[]): ReplyPart[] {
+export function withoutVisualBlocks(parts: ReplyPart[]): ReplyPart[] {
   return mergeText(
-    parts.map((part) => (part.kind === 'chart' ? { kind: 'text', text: CHART_NOT_SHOWN } : part)),
+    parts.map((part) => ({
+      kind: 'text',
+      text: part.kind === 'chart' ? CHART_NOT_SHOWN : part.text,
+    })),
   );
 }
 
