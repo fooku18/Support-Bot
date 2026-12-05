@@ -1,6 +1,6 @@
 # Final answer without text
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -164,21 +164,28 @@ Committed with the status-line fix, PR
 and the rebase onto #151–#153. The hand-off case (decision 7) is covered by
 `empty-final-step.test.ts` ("counts a step forced by a plan hand-off…").
 
-- **Rollback compatibility (code read of `3ea9a56`).** The old agent reads
-  only `cancel`, `notice:failure`, `model:%`, `model-conversation:%` and the
-  `notice:%` counter in `native_agents.actions`. A retained
-  `stopped:no-answer` run is presented as an ordinary answer with "✅ Done"
-  and no error.
+- **Rollback compatibility (code reads of `3ea9a56` and of the rollback
+  target `901185b`).** Both read only fixed actions (`cancel`,
+  `notice:failure`, `notice:cancel`, `plan-handoff`, `start`, `resume:%`,
+  `model:%`, `model-conversation:%`) and the `notice:%` counter in
+  `native_agents.actions`. A retained `stopped:no-answer` run is presented as
+  an ordinary answer with "✅ Done" and no error. #153's start-up recovery
+  skips it, because it has a delivery.
 - **Log consumers of `native.segment.ended`:** the agent's console log
   (`createNativeDiagnostics`; on staging Datadog takes it as sent) and Studio
   telemetry (`studio-observability.ts`). Both go through `safeLogFilter`, so
   the allowlist covers both.
 - **Slack rendering of the notice:** covered at T4 by
-  [`no-answer.json`](../tests/live/scenarios/stub/no-answer.json) once the
-  stub suite runs on the designated test instance. A real model can't be
-  made to end without text on demand, so T5 doesn't cover it.
+  [`no-answer.json`](../tests/live/scenarios/stub/no-answer.json). A real
+  model can't be made to end without text on demand, so T5 doesn't cover it.
+- **Deployed** to staging on 2026-12-05 with the status-line fix, see
+  [Deployment](run-status-long-runs.md#deployment).
 
 ## Open items
+
+- [ ] After the deploy: check that `native.segment.ended` on staging carries
+      `steps`, `maxSteps`, `noAnswer`, `forced` and `finishReason`. No run had
+      ended since the deploy when it was checked (midnight).
 
 - [ ] A spare step or summary retry before giving up.
 - [ ] A "N steps left" heads-up.

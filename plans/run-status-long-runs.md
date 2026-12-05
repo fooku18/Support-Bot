@@ -1,6 +1,6 @@
 # Run status line for long runs
 
-Status: In progress
+Status: Done
 
 ## Summary
 
@@ -184,7 +184,7 @@ Support Agent Backend thread. Its gates, in order:
 - a drain check before the deploy;
 - the checks after the deploy.
 
-Rollback is a pin MR back to `3ea9a56`.
+Rollback: see [Deployment](#deployment).
 
 - **Version skew: keep `editOnly` required.** Staging runs one image for
   every role from one Helm release, so the agent and the adapter always move
@@ -202,7 +202,38 @@ Rollback is a pin MR back to `3ea9a56`.
   pending line. The next distinct line repairs it, and concurrent runs never
   queue behind each other.
 
+## Deployment
+
+Deployed to staging on 2026-12-05 by the Support Agent Backend rollout
+thread:
+
+- Merge: PR #150 squashed into `main` as `f8fc473` after all CI checks
+  passed.
+- Pin MR [support-agent-backend!102](https://gitlab.real-digital.de/code/support-agent-backend/app/-/merge_requests/102)
+  (commit `6a55e22`, merged as `ee8a149b` at 00:17:19 UTC) pins the runtime
+  (`sha256:c9cbc3a7…`) and sandbox (`sha256:3f8f2c95…`) images of revision
+  `f8fc473`. The branch pipeline 2873248 was green (build, scans,
+  `render:test`, `pins:check`, `config:check`, `backstop:test`).
+- Drain substitute (the agent's `/native/status` through `kubectl exec`): idle
+  at 00:17:15 and again at 00:18:24 UTC before `deploy:k8s`, with 0 admitted
+  runs and 1 wait. The wait is a retained suspended question, still present
+  after the deploy.
+- Main pipeline 2873250 succeeded: `deploy:k8s` at 00:20:34 UTC,
+  `sandbox:check` at 00:24:24 UTC. Helm revision 104 (`ee8a149b`). All five
+  app Deployments run `…/staging:ee8a149b@sha256:d582c5c5…`, Ready, with 0
+  restarts. `postgres-app` is unchanged.
+- The agent's bootstrap applied no new migration (0001 to 0004, as
+  expected). Since the deploy, the adapter, agent and admin logs show no
+  errors and no `/native-status` refusals.
+- Rollback: pin `901185b` again with `scripts/pin-support-bot.sh` (`main`
+  `1c94c78f`, Helm revision 103). Not below `901185b`: the liveness probe
+  uses `/livez`, which #153 added.
+
 ## Open items
+
+- [ ] Post-deploy observation (not acceptance): the operator's smoke reply in
+      the test channel and the next long coding run on staging, whose status
+      line should keep updating.
 
 - [ ] Orphan line after a failed presentation: a line among a segment's first
       8 can still post after the cleanup, as before. It is cleared by the next
