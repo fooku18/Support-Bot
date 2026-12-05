@@ -83,7 +83,7 @@ describe('docker shim', () => {
   });
 
   it.each(['run', 'create'])('passes GOPRIVATE by name to docker %s', (command) => {
-    const result = spawnSync(shim, [command, 'alpine'], {
+    const result = spawnSync(shim, [command, '--env-file', 'repo.env', 'alpine'], {
       encoding: 'utf8',
       env: { GOPRIVATE: '*.example.test' },
     });
@@ -92,8 +92,10 @@ describe('docker shim', () => {
       command,
       ...NETWORK,
       ...DEPENDENCIES,
-      '-e',
-      'GOPRIVATE',
+      '--env-file',
+      '/usr/local/share/sandbox/goprivate.env',
+      '--env-file',
+      'repo.env',
       'alpine',
     ]);
   });

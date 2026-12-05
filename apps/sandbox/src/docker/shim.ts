@@ -85,7 +85,7 @@ if [[ $kind == container ]]; then
   extra+=(--mount "type=bind,source=$deps,target=$deps,readonly"
     -e "GIT_CONFIG_GLOBAL=$gitconfig"
     -e ${quote(`GIT_SSH_COMMAND=${CONTAINER_GIT_SSH_COMMAND}`)})
-  if [[ -n $GOPRIVATE ]]; then extra+=(-e GOPRIVATE); fi
+  if [[ -n $GOPRIVATE ]]; then extra+=(--env-file /usr/local/share/sandbox/goprivate.env); fi
 elif [[ -n $GOPRIVATE ]]; then
   extra+=(--build-arg GOPRIVATE)
 fi

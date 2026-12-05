@@ -1,0 +1,6 @@
+services:
+  repo:
+    env_file: unrelated.env
+  empty:
+    env_file:
+      - path: empty.env

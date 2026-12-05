@@ -521,7 +521,7 @@ type=bind,source=/workspace/.git-deps,target=/workspace/.git-deps,readonly`,
   `-e GIT_CONFIG_GLOBAL=/workspace/.git-deps/gitconfig` and `-e
 GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=5` (port 22 is
   dropped, so an SSH dependency that wasn't provided fails at once instead
-  of hanging). When set, `GOPRIVATE` is forwarded with `-e GOPRIVATE`;
+  of hanging). When set, `GOPRIVATE` comes from a default env file; caller-supplied env files and `-e` take precedence;
 - `build`, `image build`, `builder build`, `buildx build`: adds `--network
 host` and, when set, `--build-arg GOPRIVATE`.
 

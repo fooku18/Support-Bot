@@ -440,10 +440,15 @@ function firstOf(text: string, ...chars: string[]): number {
   return positions.length === 0 ? -1 : Math.min(...positions);
 }
 
+function envFiles(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : value == null ? [] : [value];
+}
+
 function normaliseService(service: unknown): unknown {
   return through(service, (inner) => {
     if (!isRecord(inner)) return inner;
     const out: Json = { ...inner };
+    if ('env_file' in out) out.env_file = through(out.env_file, envFiles);
     if ('environment' in out)
       out.environment = through(out.environment, (env) => keyValueMapping(env, '='));
     if ('extra_hosts' in out)
@@ -510,6 +515,11 @@ function mergeValue(base: unknown, over: unknown): unknown {
 
 function mergeInto(target: Json, over: Json): void {
   for (const [key, value] of Object.entries(over)) {
+    // Compose appends env_file sequences including duplicates; the last file wins.
+    if (key === 'env_file' && Array.isArray(target[key]) && Array.isArray(value)) {
+      target[key] = [...target[key], ...value];
+      continue;
+    }
     const next = key in target ? mergeValue(target[key], value) : mergeValue(undefined, value);
     if (next === RESET) delete target[key];
     else target[key] = next;
@@ -845,6 +855,7 @@ interface ServiceOverride {
   resets: string[];
   extraHosts: string[];
   environment: Json;
+  envFiles: unknown[];
   buildArgs: Json | null;
 }
 
@@ -888,6 +899,9 @@ function buildServiceOverride(
 
   const repoEnvironment = record(service.environment);
   const environment = proxyValues(repoEnvironment, allNames);
+  const files = envFiles(service.env_file);
+  const defaultEnvFile = files.length > 0 && !Object.hasOwn(repoEnvironment, 'GOPRIVATE');
+  if (defaultEnvFile) delete environment.GOPRIVATE;
   for (const key of [...PROXY_PASS_THROUGH, ...Object.keys(FIXED_ENVIRONMENT)]) {
     const repoValue = repoEnvironment[key];
     if (repoValue !== undefined && repoValue !== null && asText(repoValue) !== environment[key])
@@ -903,7 +917,13 @@ function buildServiceOverride(
         changes.push(`build arg ${key} replaced (the repository sets it)`);
   }
   return {
-    override: { resets, extraHosts: hosts, environment, buildArgs },
+    override: {
+      resets,
+      extraHosts: hosts,
+      environment,
+      buildArgs,
+      envFiles: defaultEnvFile ? ['/usr/local/share/sandbox/goprivate.env', ...files] : [],
+    },
     changes,
   };
 }
@@ -1001,6 +1021,11 @@ function renderOverride(
         'extra_hosts',
         doc.createNode(override.extraHosts.map((host) => `${host}=127.0.0.1`)),
       );
+    if (override.envFiles.length > 0) {
+      const files = doc.createNode(override.envFiles);
+      files.tag = '!override';
+      node.set('env_file', files);
+    }
     node.set('environment', doc.createNode(override.environment));
     if (override.buildArgs !== null)
       node.set('build', doc.createNode({ network: 'host', args: override.buildArgs }));

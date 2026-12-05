@@ -1,0 +1,10 @@
+services:
+  repo:
+    image: alpine
+    env_file: repo.env
+  empty:
+    image: alpine
+    env_file: repo.env
+  fallback:
+    image: alpine
+    env_file: unrelated.env

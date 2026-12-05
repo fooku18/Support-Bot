@@ -64,11 +64,18 @@ function mergedConfig(
   );
   // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
   const stored = path.join(fs.mkdtempSync(path.join(scratch, 'stored-')), 'override-test.yml');
-  fs.writeFileSync(stored, result.yaml);
+  const defaults = fileURLToPath(
+    new URL('../../../../../deploy/sandbox/goprivate.env', import.meta.url),
+  );
+  fs.writeFileSync(
+    stored,
+    result.yaml.replaceAll('/usr/local/share/sandbox/goprivate.env', defaults),
+  );
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
-    if (!/^(https?|no|all)_proxy$/i.test(key) && !key.startsWith('COMPOSE_')) env[key] = value;
+    if (key !== 'GOPRIVATE' && !/^(https?|no|all)_proxy$/i.test(key) && !key.startsWith('COMPOSE_'))
+      env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
   const { upArgv } = result.commands(stored);
@@ -162,6 +169,20 @@ describe.skipIf(version === null)(
             expect(report[service], label).toBeDefined();
           }
         });
+
+    it.each(['deployment.test', undefined])(
+      'preserves service env_file precedence with GOPRIVATE %s',
+      (value) => {
+        const { merged } = mergedConfig(
+          'private-modules',
+          ['compose.yaml', 'override.yaml'],
+          value ? { GOPRIVATE: value } : null,
+        );
+        expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
+        expect(merged.services.empty!.environment).toHaveProperty('GOPRIVATE', '');
+        expect((merged.services.fallback!.environment as Json).GOPRIVATE).toBe(value);
+      },
+    );
 
     it("keeps the repository's own environment values and build args", () => {
       const { merged } = mergedConfig('env-merge', ['compose.yaml'], PROXY);
