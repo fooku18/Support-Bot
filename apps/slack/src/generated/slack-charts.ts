@@ -53,7 +53,11 @@ export function replyParts(text: string): ReplyPart[] {
           const row = tableCells(lines[i + 1] ?? '');
           if (OPENING.test(lines[i + 1] ?? '') || !row || isDivider(lines[i + 2], row.length))
             break;
-          rows.push(header.map((_, column) => row[column] ?? ''));
+          rows.push(
+            header.map((_, column) =>
+              column === header.length - 1 ? row.slice(column).join(' | ') : (row[column] ?? ''),
+            ),
+          );
           i++;
         }
         converted = true;

@@ -306,16 +306,30 @@ describe('Markdown tables', () => {
     ]);
   });
 
-  it('pads short rows and ignores extra cells', () => {
-    expect(replyBlocks(table + '\n| Jobs |\n| Worker | Paused | overflow |')).toEqual([
+  it('pads short rows and folds overflow into the final cell, including pipes in code', () => {
+    const text =
+      table + '\n| Jobs |\n| Worker | Paused | overflow |\n| Shell | `ps aux | grep node` |';
+    expect(replyBlocks(text)).toEqual([
       {
         type: 'table',
         rows: [
           ...rows,
           ...[
             ['Jobs', ''],
-            ['Worker', 'Paused'],
+            ['Worker', 'Paused | overflow'],
           ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+          [
+            { type: 'raw_text', text: 'Shell' },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [{ type: 'text', text: 'ps aux | grep node', style: { code: true } }],
+                },
+              ],
+            },
+          ],
         ],
       },
     ]);

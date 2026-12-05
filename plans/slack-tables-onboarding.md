@@ -22,7 +22,9 @@ In production scenario 9, the reported raw table followed the wrapper pin’s `m
 
 Focused tests on base 504390a reproduced the missing table rendering, retry, help and discovery instructions. The T4 driver on that revision rejected the table assertion. The existing stub continuity scenario now requires Slack to return the actual table before checking the correction in the next turn.
 
-On the second review revision based on 79940d9, `npm run typecheck:all` (including generated mirrors), `npm run lint`, `npm run knip` and `npm run format:check` passed. `npm run test:packages` passed 2,767 tests with two optional admin PostgreSQL tests skipped because their fixture URLs were unset. The root suite passed 238 tests. The T3 application suite passed 92 records and T3 tools passed 21 with checkout-built images tagged `wp10-round-two`. Local evidence is retained under `artifacts/native/application/5d1af661/summary.json` and `artifacts/native/tools/75e94b43/summary.json`.
+The overflow regression failed on `7ee3404` and passed on the round-four fix: the final cell retains both plain overflow and the inline code span `ps aux | grep node`. The verified `apps` Git tree is `dcc25eda381225b1c96498908dceca3b032f6a36` (compare with `git rev-parse HEAD:apps`). [PR #162](https://github.com/fooku18/Support-Bot/pull/162) records the verified commit SHA.
+
+On that tree, `npm run typecheck:all` (including generated mirrors), `npm run lint`, `npm run knip` and `npm run format:check` passed. `npm run test:packages` passed 2,768 tests with two optional admin PostgreSQL tests skipped because their fixture URLs were unset. The root suite passed 238 tests. The T3 application suite passed 92 records and T3 tools passed 21 with checkout-built images tagged `wp10-round-four`. Local evidence is retained under `artifacts/native/application/8497db59/summary.json` and `artifacts/native/tools/fabfb357/summary.json`.
 
 The execution-policy snapshot tests pass against the original pins on `main` for answer-only, explore, sandbox and sandbox with publication. Only the model-facing GitLab read catalog digest changed with the `list_projects` description.
 
