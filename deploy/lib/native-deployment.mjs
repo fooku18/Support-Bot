@@ -424,7 +424,7 @@ export function status(d) {
     throw new Error('native status unavailable; drain refused');
   return value;
 }
-export async function drain(d, waitMs = 0) {
+export async function drain(d, waitMs = 3000) {
   const end = Date.now() + waitMs;
   for (;;) {
     const value = status(d);

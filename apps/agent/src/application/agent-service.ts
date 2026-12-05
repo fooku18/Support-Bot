@@ -1142,7 +1142,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       let started;
       for (let attempt = 1; ; attempt++) {
         try {
-          started = await accept(() => start(accepted, undefined, false, false, guard));
+          // The planner already accepted this handoff. Its tracked continuation drains with it.
+          if (closing) throw new CoordinatorError(503, 'native_agent_closing');
+          started = await start(accepted, undefined, false, false, guard);
           break;
         } catch (error) {
           if (

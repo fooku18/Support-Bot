@@ -4,17 +4,23 @@ import type { NativeAgentOptions } from '../../src/application/agent-options.js'
 import { digest } from '../../src/application/agent-support.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 
+import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
+import * as runtime from '../../src/mastra/runtime/agent.js';
+import { request, setupSandboxService } from './sandbox-service-fixture.js';
+
 function setup(coding?: unknown) {
   const query = vi.fn(async (sql: string) => ({
     rows: sql.includes('count(*)') ? [{ count: 0 }] : [],
   }));
+  const warn = vi.fn();
   const agent = createNativeAgentService({
+    log: { warn },
     pool: { query },
     coding,
     send: vi.fn(),
     sandboxSweepMs: 100,
   } as unknown as NativeAgentOptions);
-  return { agent, query };
+  return { agent, query, warn };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -102,3 +108,89 @@ it('counts a held watch pass until its write settles and defers fix admission as
   expect(await agent.operations()).toMatchObject({ admitted: 0, idle: true });
   await agent.close();
 });
+
+it('checks the fence again when interrupted rows arrive from storage', async () => {
+  const { agent, query, warn } = setup();
+  query.mockImplementationOnce(async () => {
+    agent.fence('1');
+    return { rows: [{ run_id: 'interrupted', actor: 'U1', owner: 'owner' }] } as never;
+  });
+  await agent.recoverInterrupted();
+  expect(query).toHaveBeenCalledOnce();
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it.each(['before', 'after'] as const)(
+  'acquires the fence %s plan handoff acceptance',
+  async (when) => {
+    let owner = '';
+    let accepted: boolean | undefined;
+    let finishCoding!: () => void;
+    const coding = new Promise<void>((resolve) => {
+      finishCoding = resolve;
+    });
+    const s = setupSandboxService(
+      { prepare: async () => ({}) as never },
+      {
+        send: vi.fn(),
+        storage: { getStore: async () => undefined },
+        codingModel: true,
+        query(sql) {
+          if (sql.startsWith('SELECT owner')) return { rows: [{ owner }], rowCount: 1 };
+          if (sql.includes('count(*)')) return { rows: [{ count: 0, n: 1 }], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        clientQuery(sql, values) {
+          if (sql.startsWith('INSERT INTO native_agents.requests')) owner = values[3] as string;
+          if (sql.startsWith('SELECT r.* FROM native_agents.tasks'))
+            return { rows: [{ owner, run_id: 'planner' }], rowCount: 1 };
+          return null;
+        },
+      },
+    );
+    const codingStarted = vi.fn();
+    s.services.mockImplementation(async (identity) => {
+      if (identity.phase === 'coding') {
+        codingStarted();
+        await coding;
+        throw new Error('end synthetic coding run');
+      }
+      return { unavailable: [], enabled: new Set(), services: {}, catalog: {} };
+    });
+    const binding = vi
+      .spyOn(sandboxTools, 'createSandboxBinding')
+      .mockImplementation(async (options) => {
+        if (when === 'before') s.service.fence('1');
+        accepted = await options.handoff!('confirmed plan');
+        if (when === 'after') s.service.fence('1');
+        throw new Error('end synthetic binding');
+      });
+    const model = vi.spyOn(runtime, 'createNativeRuntime').mockImplementation(() => {
+      throw new Error('end synthetic planning run');
+    });
+    try {
+      await s.service.start(request);
+      expect(accepted).toBe(when === 'after');
+      expect(s.queries.some((sql) => sql.includes("VALUES($1,'plan-handoff'"))).toBe(
+        when === 'after',
+      );
+      if (when === 'after') {
+        await vi.waitFor(() => expect(codingStarted).toHaveBeenCalledOnce());
+        expect(await s.service.operations()).toMatchObject({
+          idle: false,
+          accepting: false,
+          active: [expect.any(String)],
+        });
+      } else {
+        expect(await s.service.operations()).toMatchObject({ idle: true, accepting: false });
+        expect(codingStarted).not.toHaveBeenCalled();
+      }
+    } finally {
+      finishCoding();
+      await s.service.close();
+      model.mockRestore();
+      binding.mockRestore();
+    }
+    expect(await s.service.operations()).toMatchObject({ idle: true });
+  },
+);
