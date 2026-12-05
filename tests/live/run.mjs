@@ -1177,7 +1177,7 @@ function sectionText(section) {
   let part = '';
   let bold = false;
   for (const node of section.elements) {
-    const nextBold = node.type === 'text' && node.style?.bold === true;
+    const nextBold = (node.type === 'text' || node.type === 'link') && node.style?.bold === true;
     if (nextBold !== bold) part += '**';
     bold = nextBold;
     if (
@@ -1203,7 +1203,7 @@ function sectionText(section) {
     if (
       node.type === 'link' &&
       typeof node.url === 'string' &&
-      !Object.values(node.style ?? {}).some(Boolean)
+      Object.entries(node.style ?? {}).every(([k, v]) => k === 'bold' || !v)
     ) {
       // Slack abbreviates bare URL labels. The retained whole-answer
       // hash below must still match; a different original cannot pass.
@@ -1264,7 +1264,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
               return cell.elements.map(sectionText).join('\n');
             throw new LiveError('unsupported_table_cell');
           });
-          return '| ' + cells.join(' | ') + ' |';
+          return '| ' + cells.map((cell) => cell.replaceAll('\n', '<br>')).join(' | ') + ' |';
         });
         if (!rows.length) throw new LiveError('empty_table');
         rows.splice(1, 0, '| ' + block.rows[0].map(() => '---').join(' | ') + ' |');

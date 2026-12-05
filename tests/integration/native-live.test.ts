@@ -143,7 +143,7 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
     bytes: Buffer.byteLength(text),
   };
   const expected = { table: true, contains: ['Ready'] };
-  const check = (blocks: unknown[]) =>
+  const check = (blocks: unknown[], source = text) =>
     assertAnswer(
       [
         {
@@ -156,7 +156,7 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
           },
         },
       ],
-      { delivery },
+      { delivery: { ...delivery, sha256: hash(source), bytes: Buffer.byteLength(source) } },
       'UAPP',
       expected,
     );
@@ -172,6 +172,22 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
   expect(check([{ type: 'table', rows: [rows[0], [richCell, rows[1]![1]]] }]).sha256).toBe(
     delivery.sha256,
   );
+  const formatted = text.replace('API', '**[API](https://x.y)**<br>Jobs');
+  const formattedCell = {
+    type: 'rich_text',
+    elements: [
+      {
+        type: 'rich_text_section',
+        elements: [
+          { type: 'link', url: 'https://x.y', text: 'API', style: { bold: true } },
+          { type: 'text', text: '\nJobs' },
+        ],
+      },
+    ],
+  };
+  expect(
+    check([{ type: 'table', rows: [rows[0], [formattedCell, rows[1]![1]]] }], formatted).sha256,
+  ).toBe(hash(formatted));
   expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
   rows[1]![1]!.text = 'Changed';
   expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');

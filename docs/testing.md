@@ -779,6 +779,7 @@ Scenario fields beyond prompts and expected text:
 | `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                     |
 | `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                   |
 | `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                         |
+| `table`               | Stub only: Slack must return a native table whose cells reconstruct the retained answer.                                                           |
 | `stopped`             | The answer's footer must be `⚠️ Stopped` (the run ended without a final answer); any other answer step fails with that footer                      |
 | `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
 | `attachments`         | Files uploaded with the mention                                                                                                                    |

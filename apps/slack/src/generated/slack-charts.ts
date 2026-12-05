@@ -63,6 +63,7 @@ export function replyParts(text: string): ReplyPart[] {
         );
         const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
         if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
+          seenTable = true;
           parts.push({
             kind: 'table',
             text,
@@ -72,7 +73,6 @@ export function replyParts(text: string): ReplyPart[] {
             },
           });
         } else parts.push({ kind: 'text', text });
-        seenTable = true;
         continue;
       }
       pending.push(line);
@@ -104,20 +104,32 @@ export function replyParts(text: string): ReplyPart[] {
 }
 
 function tableCell(source: string): TableCell {
+  const elements = cellElements(source, false);
+  if (elements.length === 1 && elements[0]?.type === 'text' && !elements[0].style)
+    return { type: 'raw_text', text: source };
+  return { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] };
+}
+
+function cellElements(source: string, bold: boolean): Json[] {
   const elements: Json[] = [];
+  const style = bold ? { style: { bold: true } } : {};
+  const inline =
+    /\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|(`+)(.+?)\5/gs;
   let end = 0;
-  const inline = /\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)|(\*\*|__)(.+?)\3|(`+)(.+?)\5/g;
   for (const match of source.matchAll(inline)) {
-    if (match.index > end) elements.push({ type: 'text', text: source.slice(end, match.index) });
-    const [, label, url, bold, strongText, , code] = match;
-    if (url) elements.push({ type: 'link', text: label, url });
-    else if (bold) elements.push({ type: 'text', text: strongText, style: { bold: true } });
-    else elements.push({ type: 'text', text: code, style: { code: true } });
+    if (match.index > end)
+      elements.push({ type: 'text', text: source.slice(end, match.index), ...style });
+    const [, label, url, stars, underscores, , code] = match;
+    if (url) elements.push({ type: 'link', text: label, url, ...style });
+    else if (code)
+      elements.push({ type: 'text', text: code, style: { ...style.style, code: true } });
+    else if (!bold) elements.push(...cellElements(stars ?? underscores ?? '', true));
+    else elements.push({ type: 'text', text: match[0], ...style });
     end = match.index + match[0].length;
   }
-  if (!elements.length) return { type: 'raw_text', text: source };
-  if (end < source.length) elements.push({ type: 'text', text: source.slice(end) });
-  return { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] };
+  if (end < source.length || !elements.length)
+    elements.push({ type: 'text', text: source.slice(end), ...style });
+  return elements;
 }
 
 function tableCells(line: string): string[] | null {
@@ -126,7 +138,14 @@ function tableCells(line: string): string[] | null {
   if (cells.length < 2) return null;
   if (cells[0] === '') cells.shift();
   if (cells.at(-1) === '') cells.pop();
-  return cells.length ? cells.map((cell) => cell.trim().replaceAll('\\|', '|')) : null;
+  return cells.length
+    ? cells.map((cell) =>
+        cell
+          .trim()
+          .replaceAll('\\|', '|')
+          .replace(/(`+).*?\1|<br\s*\/?>/gi, (token) => (token.startsWith('<') ? '\n' : token)),
+      )
+    : null;
 }
 
 function isDivider(line: string | undefined, width: number): boolean {

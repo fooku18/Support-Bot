@@ -80,7 +80,7 @@ function config() {
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-it('pins the answer-only instructions and execution policy with coding disabled', async () => {
+it('keeps the answer-only execution policy, instructions and limits of main', async () => {
   const instructions = nativeInstructions(limits);
   const options = {
     instructions,
@@ -97,6 +97,7 @@ it('pins the answer-only instructions and execution policy with coding disabled'
   expect({ instructions: sha(instructions), hash: result.hash }).toEqual(PINNED);
 });
 
+// The built-in instructions v2 (plans/prompt-v2.md); coding off must reproduce them exactly.
 const PINNED = {
   instructions: '6ba09d5e02c50e1a411f404568dbfd34ba317ad8d206e308d2fd429680dd9f1e',
   hash: 'af0eb1956fe08927dec0abfd36acedd3452130614a78b4c3c0f429552657d9e6',
@@ -153,12 +154,13 @@ describe('the coding deployments pin their own instructions, limits and executio
     return { instructions: sha(instructions), hash };
   };
 
-  it('explore (40 steps / 600 s)', async () => {
+  it('explore: as on main (40 steps / 600 s)', async () => {
+    // Taken on main 3ee7f3a (explore, built-in instructions v2); B2 leaves explore unchanged.
     expect(
       await policy('explore', { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }, 'explore-1'),
     ).toEqual({
-      instructions: '1fdea5d87b60ebaf78ce60abbf4e21aa78c3bc6554bbd8464dea761d27d10d5f',
-      hash: 'e001801219fe9afea59d5b6d4acc29bbad5d53e2e6bbb9a130bac9f54b508976',
+      instructions: 'a4ad112247b7281e78afb6fe041c20539651f9394471e353b1c15c5f9716cb57',
+      hash: 'f192eeb818f6c495a33282c0b975933652a49388aebdba05a6f8003a70c79fa5',
     });
   });
 
@@ -171,8 +173,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '62d8c0a78f8246e210e332cf8bea77af09f5dd955f048533913ddefefb5cbff7',
-      hash: 'ed34bc0dfba5b6822fcaf7c90a18cb31a882eb3fe8e17dea51aa0aeec19e425a',
+      instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
+      hash: '92e078aae8384c6908dc637724655962507af58aaf706c085883e0aa55df2344',
     });
   });
 
@@ -186,8 +188,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         true,
       ),
     ).toEqual({
-      instructions: '6c20446ce2efa4be6ba0bf99d5c9bf3391a778399130cfdf3240989ecea48e8b',
-      hash: 'b301dfd50c36fdb632bab47179a5a64c638c9409200d42d4329217479e8efa04',
+      instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
+      hash: '7c0c9e8bbf785aa89f82f076f380c88d465dc3820718a9428d24e081e938fe81',
     });
   });
 });

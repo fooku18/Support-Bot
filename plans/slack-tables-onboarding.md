@@ -8,7 +8,9 @@ Render Markdown tables in Slack answers and tell channel members how to obtain m
 
 ## Decisions and approach
 
-Slack permits 100 rows including the header, 20 cells per row and 10,000 cell characters across a message. Render the first table with raw text cells for plain values and rich text for links, bold and inline code. Use a compact list with the column names once for subsequent or oversized tables and retry a rejected visual payload once with its footer. [Slack table block](https://docs.slack.dev/reference/block-kit/blocks/table-block/) · [Slack’s one-table-per-message guidance](https://github.com/slackapi/slack-skills-plugin/blob/main/skills/block-kit/references/common-patterns.md#data-table-m)
+Slack permits 100 rows including the header, 20 cells per row and 10,000 cell characters across a message. Render the first table that fits with raw text cells for plain values and rich text for links, bold and inline code. Use a compact list with the column names once for subsequent or oversized tables and retry a rejected visual payload once with its footer. [Slack table block](https://docs.slack.dev/reference/block-kit/blocks/table-block/) · [Slack’s one-table-per-message guidance](https://github.com/slackapi/slack-skills-plugin/blob/main/skills/block-kit/references/common-patterns.md#data-table-m)
+
+In production scenario 9, the reported raw table followed the wrapper pin’s `markdown` delivery path, where Slack’s documented pipe-table rendering did not hold. [Adapter at 791b78d](https://github.com/fooku18/Support-Bot/blob/791b78d/apps/slack/src/slackclient.ts#L154-L160) · [Slack Markdown block](https://docs.slack.dev/reference/block-kit/blocks/markdown-block/)
 
 ## Work
 
@@ -20,13 +22,13 @@ Slack permits 100 rows including the header, 20 cells per row and 10,000 cell ch
 
 Focused tests on base 504390a reproduced the missing table rendering, retry, help and discovery instructions. The T4 driver on that revision rejected the table assertion. The existing stub continuity scenario now requires Slack to return the actual table before checking the correction in the next turn.
 
-On the review revision based on c09c0e1, `npm run typecheck:all` (including generated mirrors), `npm run lint`, `npm run knip` and `npm run format:check` passed. `npm run test:packages` passed 2,757 tests with two optional admin PostgreSQL tests skipped because their fixture URLs were unset. The root suite passed 238 tests. The final T3 application run passed all 92 records. Local evidence is retained under `artifacts/native/application/1d760dcc/summary.json`.
+On the second review revision based on 79940d9, `npm run typecheck:all` (including generated mirrors), `npm run lint`, `npm run knip` and `npm run format:check` passed. `npm run test:packages` passed 2,767 tests with two optional admin PostgreSQL tests skipped because their fixture URLs were unset. The root suite passed 238 tests. The T3 application suite passed 92 records and T3 tools passed 21 with checkout-built images tagged `wp10-round-two`. Local evidence is retained under `artifacts/native/application/5d1af661/summary.json` and `artifacts/native/tools/75e94b43/summary.json`.
+
+The execution-policy snapshot tests pass against the original pins on `main` for answer-only, explore, sandbox and sandbox with publication. Only the model-facing GitLab read catalog digest changed with the `list_projects` description.
 
 T4 and T5 are **BLOCKED**. This work order excludes the designated stack and Slack traffic.
 
 ## Rollout and operator checklist
-
-The repository instructions change the execution policy hash once for explore and sandbox deployments. Pending questions pinned to the previous hash cannot resume after deploy. Resolve them before rollout or start a fresh request afterward. Answer-only deployments retain their original policy hash.
 
 - [ ] Confirm Slack returns the native table in `message.blocks` in the same order as the surrounding answer content.
 - [ ] Confirm Slack accepts empty cells in a short row and displays the remaining values in the correct columns.

@@ -82,7 +82,9 @@ describe('channel command grammar', () => {
     const first = (await commands.claimReceipt())!;
     expect(first.body).toContain('chart');
     expect(first.body).toMatch(/unavailable here: .*Web search/i);
-    expect(first.body).toMatch(/workspace admin.*assign/i);
+    expect(first.body).toContain(
+      "Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.",
+    );
     await commands.reportReceipt(first.id, first.lease, 'delivered', '1792940000.123456');
     const { instance } = await store.createToolInstance('test', 'T1', {
       kind: 'webSearch',

@@ -344,6 +344,78 @@ describe('Markdown tables', () => {
     expect(flattenOwnAnswer({ blocks })).toContain('API uses GET');
   });
 
+  it('keeps non-table pipes and four-space-indented code byte identical', () => {
+    for (const text of [
+      '\n  a | b  \r\n',
+      table
+        .split('\n')
+        .map((line) => '    ' + line)
+        .join('\n'),
+    ]) {
+      expect(replyBlocks(text)).toEqual([{ type: 'markdown', text }]);
+    }
+  });
+
+  it('keeps escaped pipes inside a single cell', () => {
+    expect(replyBlocks(table.replace('API', 'API\\|Worker'))).toEqual([
+      { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: 'API|Worker' }, rows[1]![1]]] },
+    ]);
+  });
+
+  it('renders exactly 100 rows, 20 columns and 10,000 cell characters', () => {
+    const row = Array(20).fill('12345').join('|');
+    const text = [row, Array(20).fill('---').join('|'), ...Array(99).fill(row)].join('\n');
+    const parts = replyParts(text);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]?.kind === 'table' && parts[0].block.rows).toHaveLength(100);
+  });
+
+  it('keeps the native slot for a fitting table after an oversized table', () => {
+    const oversized = table.replace('Ready', 'x'.repeat(10000));
+    expect(replyBlocks(oversized + '\n\n' + table)).toMatchObject([{ type: 'markdown' }, block]);
+  });
+
+  it.each(['team__shop__api', '2 ** 3 ** 4', '*italics* and ~~strike~~'])(
+    'keeps literal cell text %s',
+    (value) => {
+      expect(replyBlocks(table.replace('API', value))).toEqual([
+        { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: value }, rows[1]![1]]] },
+      ]);
+    },
+  );
+
+  it('renders a link within bold text', () => {
+    expect(replyBlocks(table.replace('API', '**See [MR !12](https://g.l/x)**'))).toMatchObject([
+      {
+        type: 'table',
+        rows: [
+          rows[0],
+          [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'text', text: 'See ', style: { bold: true } },
+                    { type: 'link', text: 'MR !12', url: 'https://g.l/x', style: { bold: true } },
+                  ],
+                },
+              ],
+            },
+            rows[1]![1],
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it('renders an HTML line break within a cell', () => {
+    expect(replyBlocks(table.replace('API', 'API<br>Jobs'))).toEqual([
+      { type: 'table', rows: [rows[0], [{ type: 'raw_text', text: 'API\nJobs' }, rows[1]![1]]] },
+    ]);
+  });
+
   it('keeps table data in subsequent thread context', () => {
     expect(flattenOwnAnswer({ blocks: replyBlocks('Summary\n' + table) })).toContain('Ready');
   });
