@@ -169,6 +169,7 @@ function partBlocks(parts: ReplyPart[], footer?: string | null): unknown[] {
 }
 
 const BLOCK_REJECTIONS = new Set([
+  'invalid_attachments',
   'invalid_blocks',
   'invalid_blocks_format',
   'invalid_arguments',

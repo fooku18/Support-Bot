@@ -420,28 +420,29 @@ describe('Markdown tables', () => {
     expect(flattenOwnAnswer({ blocks: replyBlocks('Summary\n' + table) })).toContain('Ready');
   });
 
-  it.each([false, true])(
-    'retries a rejected table with its list and footer (chart %s)',
-    async (chart) => {
-      const post = vi
-        .fn()
-        .mockRejectedValueOnce({ data: { error: 'invalid_blocks' } })
-        .mockResolvedValueOnce({ ok: true });
-      await postMessage(
-        { webClient: { chat: { postMessage: post } } as unknown as WebClient, botUserId: 'UBOT' },
-        {
-          text: chart ? table + '\n' + fence(line) : table,
-          footer: 'Done',
-          channel: 'C1',
-          thread_ts: '1.0',
-          delivery: { operationId: 'table', revision: 1, answer: true },
-        },
-      );
-      expect(post.mock.calls[0]?.[0].text).toContain(fallback);
-      expect(post.mock.calls[1]?.[0].blocks).toEqual([
-        { type: 'markdown', text: chart ? fallback + '\n\n' + CHART_NOT_SHOWN : fallback },
-        { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
-      ]);
-    },
-  );
+  it.each([
+    { error: 'invalid_blocks', chart: false },
+    { error: 'invalid_blocks', chart: true },
+    { error: 'invalid_attachments', chart: false },
+  ])('retries $error with the table list and footer (chart $chart)', async ({ error, chart }) => {
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce({ data: { error } })
+      .mockResolvedValueOnce({ ok: true });
+    await postMessage(
+      { webClient: { chat: { postMessage: post } } as unknown as WebClient, botUserId: 'UBOT' },
+      {
+        text: chart ? table + '\n' + fence(line) : table,
+        footer: 'Done',
+        channel: 'C1',
+        thread_ts: '1.0',
+        delivery: { operationId: 'table', revision: 1, answer: true },
+      },
+    );
+    expect(post.mock.calls[0]?.[0].text).toContain(fallback);
+    expect(post.mock.calls[1]?.[0].blocks).toEqual([
+      { type: 'markdown', text: chart ? fallback + '\n\n' + CHART_NOT_SHOWN : fallback },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
+    ]);
+  });
 });

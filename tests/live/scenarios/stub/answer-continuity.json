@@ -3,7 +3,7 @@
   "model": "stub",
   "steps": [
     {
-      "prompt": "STUB_REPLY | Booking | Timeout |\nSTUB_REPLY | --- | --- |\nSTUB_REPLY | CF-731 | 20 minutes |",
+      "prompt": "STUB_REPLY | Booking | Timeout |\nSTUB_REPLY | --- | --- |\nSTUB_REPLY | CF-731 | 20 minutes |\nSTUB_REPLY | x |  |",
       "table": true,
       "contains": ["CF-731", "20 minutes"]
     },
