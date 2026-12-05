@@ -1,6 +1,6 @@
 # Slack event redelivery during a slow answer
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -74,20 +74,36 @@ suspends on a question logged `noAnswer: true`
   The fixture now gives each event its own `event_id`, as Slack does.
 
 - [x] Docs: [thread-replies.md](../docs/thread-replies.md).
-- [ ] T0–T2, T3 `application`, T4 stub suite.
+- [x] T0–T2, T3 `application`, T4 stub suite, T5 gateway.
 - [ ] PR, merge, staging deploy.
 
 ## Verification
 
-- Deterministic: both new adapter tests fail without `once` (checked by
-  turning it into a pass-through) and pass with it. Slack workspace: 310
-  tests pass.
-- The `noAnswer` change is a one-line log field. No unit harness covers the
+- Deterministic (commit `870b536`):
+  - Both new adapter tests fail without `once` (checked by turning it into
+    a pass-through) and pass with it.
+  - T0 passes. T1 passes in every workspace (agent 1888, slack 310). T2
+    passes (237).
+  - T3 `application` passes (92 records, evidence
+    `artifacts/native/application/4f9ac3f7`).
+- The `noAnswer` change is a one-line log field with no unit harness for the
   service's log. It is checked on staging after the deploy.
-- Live: a redelivery needs a resume slower than 3 s, which can't be
-  triggered on demand. T4 and T5 cover the normal path; the staging
-  observation after the deploy checks the adapter log for
-  `redelivery joined` and no further 409.
+- T4 (2026-12-05, images `870b536909ef`): all nine stub scenarios pass, run
+  one at a time with 65 s pauses in stub mode, then gateway mode was
+  restored. Reports are in the instance's `artifacts/native-live/`.
+  - During `files`, Slack really redelivered two mentions, at 11:05:36 and
+    11:05:54 UTC. Each was logged as `mention redelivery joined`, with no
+    second admission and no refusal.
+  - No `question answer refused` lines appeared during the run.
+- T5 gateway passes on the same images, the live acceptance:
+  - `--tools none`: `answer-continuity` passed (summary
+    `suite-73693563-…`).
+  - `--tools gitlab --switch-mode`: `gitlab-discovery`, `coding-explore`,
+    `coding-sandbox`, `coding-handoff`, `coding-publish` and
+    `coding-babysit` passed, 53 model requests in total (summary
+    `suite-208ed587-…`). The sandbox and hand-off scenarios answer a plan
+    question by thread reply.
+- The test instance rests in gateway mode on `870b536909ef`.
 
 ## Rollout
 
