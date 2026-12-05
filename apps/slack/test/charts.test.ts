@@ -357,6 +357,12 @@ describe('Markdown tables', () => {
     expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
   });
 
+  it('keeps neighbouring text and a compact demoted table within the original reply length', () => {
+    const source = ['Before', 'A|B|C', '-|-|-', ...Array(1996).fill('1|2|3'), 'After'].join('\n');
+    expect(source).toHaveLength(12000);
+    expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
+  });
+
   it('renders links, bold and inline code in rich cells and retains the content in history', () => {
     const formatted = table.replace('API', '**API** uses `GET` ([docs](https://x.y))');
     const elements = [

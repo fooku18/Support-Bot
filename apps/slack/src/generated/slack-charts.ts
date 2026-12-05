@@ -31,7 +31,7 @@ export function replyParts(text: string): ReplyPart[] {
   const parts: ReplyPart[] = [];
   let charts = 0;
   let seenTable = false;
-  let converted = false;
+  let convertedChart = false;
   let pending: string[] = [];
   const flush = () => {
     const value = pending
@@ -63,7 +63,6 @@ export function replyParts(text: string): ReplyPart[] {
           );
           i++;
         }
-        converted = true;
         flush();
         const list = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
           '\n',
@@ -98,7 +97,7 @@ export function replyParts(text: string): ReplyPart[] {
       i = close;
       continue;
     }
-    converted = true;
+    convertedChart = true;
     flush();
     const block = chartBlock(lines.slice(i + 1, close).join('\n'));
     if (!block || charts >= CHART_LIMITS.charts) pending.push(CHART_NOT_SHOWN, '');
@@ -108,8 +107,13 @@ export function replyParts(text: string): ReplyPart[] {
     }
     i = close;
   }
+  if (!parts.length && !convertedChart) return [{ kind: 'text', text }];
   flush();
-  return converted && parts.length ? mergeText(parts) : [{ kind: 'text', text }];
+  const merged = mergeText(parts);
+  const [first] = merged;
+  if (!convertedChart && !seenTable && first?.kind === 'text' && first.text.length > text.length)
+    return [{ kind: 'text', text }];
+  return merged;
 }
 
 function tableCell(source: string): TableCell {
