@@ -45,8 +45,9 @@ export function replyParts(text: string): ReplyPart[] {
     const line = lines[i] ?? '';
     const open = OPENING.exec(line);
     if (!open) {
-      const header = tableCells(line);
+      const header = tableCells(line)?.map(cellText);
       if (header && isDivider(lines[i + 1], header.length)) {
+        const start = i;
         const rows = [header];
         i++;
         while (i + 1 < lines.length) {
@@ -55,16 +56,20 @@ export function replyParts(text: string): ReplyPart[] {
             break;
           rows.push(
             header.map((_, column) =>
-              column === header.length - 1 ? row.slice(column).join(' | ') : (row[column] ?? ''),
+              cellText(
+                column === header.length - 1 ? row.slice(column).join('|') : (row[column] ?? ''),
+              ),
             ),
           );
           i++;
         }
         converted = true;
         flush();
-        const text = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
+        const list = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
           '\n',
         );
+        const source = lines.slice(start, i + 1).join('\n');
+        const text = list.length < source.length ? list : source;
         const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
         if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
           seenTable = true;
@@ -142,19 +147,19 @@ function tableCells(line: string): string[] | null {
   if (cells.length < 2) return null;
   if (cells[0] === '') cells.shift();
   if (cells.at(-1) === '') cells.pop();
-  return cells.length
-    ? cells.map((cell) =>
-        cell
-          .trim()
-          .replaceAll('\\|', '|')
-          .replace(/(`+).*?\1|<br\s*\/?>/gi, (token) => (token.startsWith('<') ? '\n' : token)),
-      )
-    : null;
+  return cells.length ? cells : null;
+}
+
+function cellText(cell: string): string {
+  return cell
+    .trim()
+    .replaceAll('\\|', '|')
+    .replace(/(`+).*?\1|<br\s*\/?>/gi, (token) => (token.startsWith('<') ? '\n' : token));
 }
 
 function isDivider(line: string | undefined, width: number): boolean {
   const cells = line && tableCells(line);
-  return !!cells && cells.length === width && cells.every((cell) => /^:?-+:?$/.test(cell));
+  return !!cells && cells.length === width && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
 function isClosing(line: string, marker: string): boolean {

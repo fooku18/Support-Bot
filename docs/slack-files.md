@@ -38,7 +38,7 @@ inputs and long answers. See [testing](testing.md#scenarios-and-suites).
 
 The first Markdown pipe table that fits appears as a native Slack table. It can contain up to 100 rows including the header, 20 columns and 10,000 cell characters. Links, bold text, inline code and line breaks render inside cells. Code fences preserve table examples.
 
-Notifications, oversized tables and subsequent tables use a readable list with the column names followed by the rows.
+Notifications, oversized tables and subsequent tables use a list with the column names followed by the rows when that list is shorter than the source. Otherwise they keep the original table lines.
 
 ## Charts
 
@@ -64,7 +64,7 @@ series with one finite number per category, and a pie has one series of
 positive values. A fence that breaks a limit, and every chart after the
 second, is replaced with the note "Chart not shown". When Slack rejects the
 blocks (`invalid_blocks`, so nothing was posted), the reply is posted once
-more with that note in place of charts and a readable list in place of the table. The footer stays attached.
+more with that note in place of charts and the text fallback in place of the table. The footer stays attached.
 
 The chart stays part of the answer text, so thread memory, the answer hash
 and the long-answer file keep the fence. Thread context and a later fresh

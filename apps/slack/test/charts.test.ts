@@ -335,6 +335,28 @@ describe('Markdown tables', () => {
     ]);
   });
 
+  it.each(['a || b', '^(foo|bar)$'])('preserves the original pipes in code: %s', (code) => {
+    const text = table + '\n| Example | `' + code + '` |';
+    const [part] = replyParts(text);
+    expect(part?.kind === 'table' && part.block.rows.at(-1)?.[1]).toEqual({
+      type: 'rich_text',
+      elements: [
+        {
+          type: 'rich_text_section',
+          elements: [{ type: 'text', text: code, style: { code: true } }],
+        },
+      ],
+    });
+  });
+
+  it('keeps the compact source when the list is the same size or larger', () => {
+    const equalLength = 'A|B|C\n-|-|-\n1|2|3';
+    expect(replyParts(equalLength)).toMatchObject([{ kind: 'table', text: equalLength }]);
+    const source = ['A|B|C', '-|-|-', ...Array(1998).fill('1|2|3')].join('\n');
+    expect(source).toHaveLength(11999);
+    expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
+  });
+
   it('renders links, bold and inline code in rich cells and retains the content in history', () => {
     const formatted = table.replace('API', '**API** uses `GET` ([docs](https://x.y))');
     const elements = [
