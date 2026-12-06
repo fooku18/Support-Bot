@@ -450,8 +450,7 @@ drain first.
 - New requests, follow-ups, resumes and CI fix admissions enter through
   `accept()`. A plan or route handoff continuing an admitted run remains
   tracked while fenced. Closing blocks that handoff before the coding run
-  starts. Restart recovery rechecks the fence before looking up routes
-  and before resuming each route returned by storage.
+  starts. Restart recovery rechecks the fence before resuming each route returned by storage.
 - A regression test acquired a fence during the route lookup and observed
   the recovery attempt before the fix. With the guard, both focused
   suites passed all 46 tests.
@@ -461,4 +460,11 @@ drain first.
   process test saw the backend running before its startup log appeared
   (`artifacts/native/sandbox/d83000ef`). An unchanged rerun passed all 40
   sandbox records (`artifacts/native/sandbox/88b3b156`).
+  T1 passed 2,879 package tests with two skipped in admin.
+- After release of a fence acquired during route lookup, recovery resumes that
+  route once. Both focused suites passed (46 tests), as did T0, T2 (240 tests)
+  and T3 application (94 records, `artifacts/native/application/ba74fd50`)
+  and tools (21 records, `artifacts/native/tools/357801e7`). The sandbox
+  startup-log timing check failed once (`artifacts/native/sandbox/9f52d92a`);
+  an unchanged rerun passed all 40 records (`artifacts/native/sandbox/e6292d8f`).
   T1 passed 2,879 package tests with two skipped in admin.

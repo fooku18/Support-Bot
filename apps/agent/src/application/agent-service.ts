@@ -1695,7 +1695,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // An early route whose coding run a stop left unadmitted: the routing run
     // ended (it is no longer active here) and its handoff waits on the
     // coding store. The event ID makes a second admission a duplicate.
-    if (recoveryBlocked()) return;
     const routed = await options.pool.query<IdentityRow>(
       `SELECT r.* FROM native_agents.requests r
          JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='coding-route'
