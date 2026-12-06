@@ -18,6 +18,7 @@ import { compileDocument } from '../../../admin/src/compile.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { ConfigUnavailable } from '../../src/application/configuration/native-configuration.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import {
   isUncertainPublication,
@@ -579,6 +580,26 @@ describe('the publish tool', () => {
     await expect(t.call('publish', publish)).rejects.toThrow(/Publication outcome unconfirmed/);
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
     expect(calls).toEqual([`begin ${SLUG}`]);
+  });
+
+  it('keeps publication available after a settings refusal on a reused branch before the MR write', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    const head = t.head();
+    const writes = t.gl.writes().length;
+    await t.nextRun({
+      authorize: async () => {
+        if (readIntent(t.storageDir, WORKSPACE_ID, SLUG)?.state === 'branch_confirmed')
+          throw new ConfigUnavailable('CONFIG_TIMEOUT', true);
+      },
+    });
+    await expect(t.call('publish', publish)).rejects.toThrow(ConfigUnavailable);
+    expect(t.head()).toBe(head);
+    expect(t.gl.writes()).toHaveLength(writes);
+    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed']);
+    await t.nextRun();
+    await expect(t.text('publish', publish)).resolves.toContain('merge request !1');
   });
 
   it('after a sandbox loss: publishes the same tree from the mirror without an acquire, reusing the pushed commit, and never duplicates the MR', async () => {

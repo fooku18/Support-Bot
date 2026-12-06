@@ -732,6 +732,7 @@ export async function lsRemoteHead(
  */
 export async function pushTaskBranch(
   options: PublisherOptions & {
+    beforePush?(): Promise<void>;
     stagingDir: string;
     taskBranch: string;
     expectedRemoteHead: string | null;
@@ -757,6 +758,7 @@ export async function pushTaskBranch(
   // between inspection and push, including branch creation by another writer.
   // From here on a failure the remote did not state (a transport error, a
   // timeout, a lost confirmation) may have moved the branch: uncertain.
+  await options.beforePush?.();
   let confirmed: string | null;
   try {
     await git(

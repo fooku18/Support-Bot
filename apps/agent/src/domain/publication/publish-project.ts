@@ -610,7 +610,11 @@ async function publishVerifiedTree(
     }
     persist({ commit, tree });
     await options.authorize?.();
-    await options.beforeRemote?.();
+    let beforeRemote = options.beforeRemote;
+    const admitWrite = async () => {
+      await beforeRemote?.();
+      beforeRemote = undefined;
+    };
     // A confirmed identical head needs no second push.
     const pushed =
       expectedRemoteHead === commit
@@ -623,12 +627,14 @@ async function publishVerifiedTree(
               taskBranch: verified.taskBranch,
               expectedRemoteHead,
               signal: options.signal,
+              beforePush: admitWrite,
             }),
           );
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
     for (const upload of media) {
       await options.authorize?.();
+      await admitWrite();
       const uploaded = requireOk(
         await write(options.gitlab, upload, `upload of ${upload.file_name}`),
         `upload of ${upload.file_name}`,
@@ -661,6 +667,7 @@ async function publishVerifiedTree(
       marker,
       existing?.iid ?? intent.mrIid,
     );
+    await admitWrite();
     let mr!: MrData;
     // GitLab acknowledged a merge request write: from then on every failure is uncertain.
     let wrote = false;
