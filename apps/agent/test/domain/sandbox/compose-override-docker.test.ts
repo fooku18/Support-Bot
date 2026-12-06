@@ -175,6 +175,10 @@ describe.skipIf(version === null)(
           ['compose.yaml', 'override.yaml'],
           value ? { GOPRIVATE: value } : null,
         );
+        expect(merged.services.child!.build).toHaveProperty('args.GOPRIVATE', 'repo-build.test');
+        expect(merged.services.keys!.build).toHaveProperty('args.GOPRIVATE', '');
+        expect(merged.services.keys!.environment).toHaveProperty('GOPRIVATE', 'repo-env.test');
+        if (value) expect(merged.services.repo!.build).toHaveProperty('args.GOPRIVATE', value);
         for (const name of ['external', 'inherited']) {
           expect(merged.services[name]!.environment).toMatchObject({
             GOPRIVATE: 'repo.test',

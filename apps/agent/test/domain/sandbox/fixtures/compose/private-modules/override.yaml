@@ -1,5 +1,7 @@
 services:
   repo:
+    build:
+      args: !reset {}
     env_file: !override [repo.env, unrelated.env, late.env]
   empty:
     env_file:

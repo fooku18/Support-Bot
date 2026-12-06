@@ -773,7 +773,7 @@ describe('Compose through the tool', () => {
     expect(up).toContain(`Override ${stored} (generated;`);
     expect(up).toContain(written.slice(0, 2000));
     expect(up).toContain(
-      `Command (in group__stack): 'docker' 'compose' '-p' '${name}' '-f' 'compose.yaml' '-f' 'compose.override.yaml' '-f' '${stored}' 'up'`,
+      `'docker' 'compose' '-p' '${name}' '-f' 'compose.yaml' '-f' 'compose.override.yaml' '-f' '${stored}' 'up'`,
     );
     expect(up).toMatch(/web: listens on 80\/tcp \(published 8080 → reach it on 80\/tcp\)/);
     expect(up).toMatch(/api: listens on 3000\/tcp/);

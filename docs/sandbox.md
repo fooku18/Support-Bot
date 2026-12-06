@@ -531,12 +531,13 @@ own before it listens, and checks them again on every store). It runs
 in the first compose file's directory, which stays Compose's project
 directory, so the repository's relative paths (build contexts, `env_file`,
 volumes, `.env`) resolve as before; the override has no relative path.
-For stacks with service env files or inheritance, `compose_up` reads
-`docker compose config --format json` inside the sandbox when `GOPRIVATE` is set.
-It pipes a final override into Compose that passes the variable by name only
-to services whose resolved environment lacks the key. This covers services
-declared in the supplied files. The report flags services pulled in solely
-through top-level `include` as outside the generated override.
+With a nonempty `GOPRIVATE`, `compose_up` reads the resolved project from
+`docker compose config --format json` inside the sandbox. It fills missing
+service environment and build argument keys, then starts that same model
+from stdin. Compose has already applied inheritance, env files, profiles
+and interpolation. The fallback covers services declared in the supplied
+files. The report flags services pulled in solely through top-level
+`include` as outside the generated override.
 Nothing is written into the checkout and nothing is added to git's ignore
 files, so no file in the checkout, the repository's or one a command makes
 at any moment (`docker-compose.support-agent.yml` included), is ever

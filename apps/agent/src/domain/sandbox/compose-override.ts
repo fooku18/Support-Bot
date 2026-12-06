@@ -187,23 +187,25 @@ export interface ComposeReport {
   unanalysed: ComposeUnanalysed[];
 }
 
-// Compose resolves env files, inheritance and merge tags. Only the names needing
-// a default leave jq; the repository's resolved environment stays in the pipe.
+// Use the same resolved model for the GOPRIVATE decision and startup. Its
+// environment values stay in the local pipeline, outside reports and stored overrides.
 const COMPOSE_WITH_GOPRIVATE = `set -eo pipefail
-names=$1
-count=$2
-shift 2
+project=$1
+names=$2
+count=$3
+shift 3
 base=("\${@:1:count}")
 shift "$count"
 if [[ -z $GOPRIVATE ]]; then exec "\${base[@]}" "$@"; fi
-defaults=$("\${base[@]}" config --format json | jq -ce --argjson names "$names" '
-  {services: (.services | with_entries(
-    select(.key as $name | $names | index($name)) |
-    select(.value.environment | has("GOPRIVATE") | not) |
-    .value = {environment: {GOPRIVATE: null}}
-  ))}
-')
-exec "\${base[@]}" -f - "$@" <<< "$defaults"`;
+"\${base[@]}" config --format json | jq -ce --argjson names "$names" '
+  def defaults: {GOPRIVATE: "\${GOPRIVATE}"} + .;
+  .services |= with_entries(
+    if (.key as $name | $names | index($name)) then
+      .value.environment |= defaults |
+      if .value.build then .value.build.args |= defaults else . end
+    else . end
+  )
+' | docker compose -p "$project" --project-directory . --profile "*" -f - "$@"`;
 
 export interface ComposeCommands {
   baseArgv: string[];
@@ -296,10 +298,6 @@ export function generateComposeOverride(
   }
 
   const cwd = path.posix.dirname(paths[0]!);
-  const needsDefaults = Object.values(rawServices).some((service) => {
-    const { env_file, extends: parent } = record(service);
-    return env_file !== undefined || parent !== undefined;
-  });
   const commands = (overrideFile: string): ComposeCommands => {
     if (!path.posix.isAbsolute(overrideFile))
       throw new ComposeOverrideError('invalid-input', 'the stored override needs an absolute path');
@@ -307,17 +305,16 @@ export function generateComposeOverride(
     for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
     base.push('-f', overrideFile);
     for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
-    const upBase = needsDefaults
-      ? [
-          'bash',
-          '-c',
-          COMPOSE_WITH_GOPRIVATE,
-          'compose-up',
-          JSON.stringify(names),
-          String(base.length),
-          ...base,
-        ]
-      : base;
+    const upBase = [
+      'bash',
+      '-c',
+      COMPOSE_WITH_GOPRIVATE,
+      'compose-up',
+      options.projectName,
+      JSON.stringify(names),
+      String(base.length),
+      ...base,
+    ];
     return {
       baseArgv: base,
       upArgv: [...upBase, 'up', '-d', '--build', '--remove-orphans'],
@@ -337,7 +334,6 @@ export function generateComposeOverride(
       [...extraHosts].sort(),
       [...allNames].sort(),
     );
-    if (needsDefaults) delete override.environment.GOPRIVATE;
     overrides.set(analysis.name, override);
     reports.push({
       name: analysis.name,
@@ -939,7 +935,6 @@ function buildServiceOverride(
   if (service.build !== undefined) {
     const repoArgs = record(record(service.build).args);
     buildArgs = proxyValues(repoArgs, allNames);
-    if (service.extends !== undefined) delete buildArgs.GOPRIVATE;
     for (const key of PROXY_PASS_THROUGH)
       if (repoArgs[key] !== undefined && repoArgs[key] !== null)
         changes.push(`build arg ${key} replaced (the repository sets it)`);
@@ -965,7 +960,6 @@ function proxyValues(repoValues: Json, allNames: readonly string[]): Json {
   );
   const entries = [...new Set([...repoNoProxy, ...NO_PROXY_LOCAL, ...allNames])].join(',');
   const out: Json = {};
-  if (!Object.hasOwn(repoValues, 'GOPRIVATE')) out.GOPRIVATE = null;
   for (const key of PROXY_PASS_THROUGH) out[key] = null;
   for (const key of NO_PROXY_VARIABLES) out[key] = `\${${key}:+\${${key}},}${entries}`;
   Object.assign(out, FIXED_ENVIRONMENT);

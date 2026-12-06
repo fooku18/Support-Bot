@@ -61,7 +61,6 @@ const PROXY_PASS_THROUGH = {
   https_proxy: null,
   http_proxy: null,
 };
-const PASS_THROUGH = { ...PROXY_PASS_THROUGH, GOPRIVATE: null };
 const FIXED = { NODE_USE_ENV_PROXY: '1', NX_NATIVE_COMMAND_RUNNER: 'false', NX_TUI: 'false' };
 
 const noProxy = (entries: string) => ({
@@ -76,7 +75,15 @@ describe('compose override: host networking', () => {
     const base = ['docker', 'compose', '-p', 'demo', '-f', 'compose.yaml'];
     const { upArgv, downArgv } = result.commands(STORED);
     // The stored override comes last, by its absolute path: nothing of it is in the checkout.
-    expect(upArgv).toEqual([...base, '-f', STORED, 'up', '-d', '--build', '--remove-orphans']);
+    expect(upArgv.slice(-base.length - 6)).toEqual([
+      ...base,
+      '-f',
+      STORED,
+      'up',
+      '-d',
+      '--build',
+      '--remove-orphans',
+    ]);
     expect(downArgv).toEqual([...base, '-f', STORED, 'down', '--remove-orphans']);
     expect(downArgv).not.toContain('-v');
     expect(downArgv).not.toContain('--volumes');
@@ -89,7 +96,7 @@ describe('compose override: host networking', () => {
       networks: {},
       ports: [],
       extra_hosts: ['redis=127.0.0.1'],
-      environment: { ...PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,redis,web') },
+      environment: { ...PROXY_PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,redis,web') },
     });
     expect(tagOf('web', 'ports')).toBe('!reset');
     expect(tagOf('web', 'networks')).toBe('!reset');
@@ -135,7 +142,7 @@ describe('compose override: host networking', () => {
   it('builds on the host network with the proxy and Nx settings as build args', () => {
     const result = generate(fixture('build'));
     const { services } = readOverride(result.yaml);
-    const args = { ...PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,api,worker') };
+    const args = { ...PROXY_PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,api,worker') };
     // Long (`context` + `args`) and short (`build: ./worker`) syntax alike.
     expect(services.api!.build).toEqual({ network: 'host', args });
     expect(services.worker!.build).toEqual({ network: 'host', args });
@@ -166,8 +173,8 @@ services:
     ]);
     const { services } = readOverride(result.yaml);
     expect(services.api!.environment).not.toHaveProperty('GOPRIVATE');
-    expect(services.api!.build).toHaveProperty('args.GOPRIVATE', null);
-    expect(services.worker!.environment).toHaveProperty('GOPRIVATE', null);
+    expect(services.api!.build).not.toHaveProperty('args.GOPRIVATE');
+    expect(services.worker!.environment).not.toHaveProperty('GOPRIVATE');
     expect(services.worker!.build).not.toHaveProperty('args.GOPRIVATE');
   });
 
@@ -361,12 +368,12 @@ describe('compose override: environment', () => {
     // The override carries only its own keys; Compose merges them over the repo's by key,
     // so DATABASE_URL and FEATURE_FLAG stay as the repository has them.
     expect(services.app!.environment).toEqual({
-      ...PASS_THROUGH,
+      ...PROXY_PASS_THROUGH,
       ...FIXED,
       ...noProxy('internal.example.com,localhost,127.0.0.1,app,db'),
     });
     expect(services.db!.environment).toEqual({
-      ...PASS_THROUGH,
+      ...PROXY_PASS_THROUGH,
       ...FIXED,
       ...noProxy('localhost,127.0.0.1,app,db'),
     });
@@ -411,7 +418,7 @@ describe('compose override: environment', () => {
 describe('compose override: several -f files', () => {
   it('merges the files the way Compose does for the keys it reads', () => {
     const result = generate(fixture('multi', 'app/'));
-    expect(result.commands(STORED).upArgv.slice(0, 10)).toEqual([
+    expect(result.commands(STORED).baseArgv).toEqual([
       'docker',
       'compose',
       '-p',

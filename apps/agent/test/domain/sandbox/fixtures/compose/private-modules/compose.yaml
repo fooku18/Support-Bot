@@ -1,5 +1,8 @@
 services:
   repo:
+    build:
+      context: .
+      args: { GOPRIVATE: repo-build.test }
     image: alpine
     env_file: repo.env
   empty:
@@ -16,3 +19,8 @@ services:
   child:
     extends: repo
     env_file: unrelated.env
+  keys:
+    build:
+      context: .
+      args: ['${PRIVATE_KEY:-GOPRIVATE}=']
+    environment: ['${PRIVATE_KEY:-GOPRIVATE}=repo-env.test']
