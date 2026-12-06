@@ -20,9 +20,9 @@ model in full, with the original request. The plan is the expected scope, not
 a fence: at publish the changed files are compared with it, and each
 difference needs a one-line reason that the merge request shows.
 
-Scope: sandbox mode (`CODING_MODE=sandbox`). Stacked on
-[coding-repo-context](coding-repo-context.md) (#160), which adds the commit
-tree reads in `publisher.ts` this builds on. Out of scope: the out-of-scope
+Scope: sandbox mode (`CODING_MODE=sandbox`). Builds on
+[coding-repo-context](coding-repo-context.md) (#160, merged), which added the commit
+tree reads in `publisher.ts` it uses. Out of scope: the out-of-scope
 list in CI fix prompts (needs #158, a follow-up), the independent reviewer
 and the offline eval.
 
