@@ -1879,7 +1879,8 @@ async function client() {
       ),
     );
     assert.equal(report.rootTs, rootTs2);
-    assert(!fs.existsSync(SLUG2_WATCH()), 'the watch file is gone');
+    await until('the watch file is gone', () => !fs.existsSync(SLUG2_WATCH()));
+    await until('the task-completion check', () => rechecked.length > 0);
     assert.deepEqual(rechecked, [ws2], 'the task-completion check ran at the end');
     // One report, once: later passes post nothing more.
     await new Promise((resolve) => setTimeout(resolve, 2500));

@@ -612,6 +612,61 @@ describe('the pipeline watch', () => {
     },
   );
 
+  it('reports exhausted settings retries when repair has since been disabled', async () => {
+    publish(poller(1), A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    const refused = {
+      ...hooks,
+      fixRun: async (watch: CiWatch, eventId: string) => ({
+        ...(await hooks.fixRun(watch, eventId)),
+        transientConfigRefusal: true,
+      }),
+    };
+    for (let i = 0; i < 3; i++) await poller(1).pass(refused);
+    await poller(0).pass(refused);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:config-unavailable`,
+        text: `For task merge request !7 (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('reports the changed pipeline when repair has since been disabled', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    pipeline(101, A, 'failed');
+    await poller(0).pass({
+      ...hooks,
+      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
+    });
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:pipeline-changed`,
+        text: `The settings retry for task merge request !7 (${MR_URL}) belongs to pipeline 100. Pipeline https://gitlab.example.com/p/-/pipelines/101 now fails. The CI watch ends; a person must check it.`,
+      },
+    ]);
+  });
+
+  it('reports an unpublished change discovered at admission', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'refused', reason: 'ci_fix_unpublished' };
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) published no confirmed change. The CI watch ends; a person must check the pipeline.`,
+      },
+    ]);
+  });
+
   it('keeps a settings retry on the originally failed pipeline', async () => {
     const p = poller();
     publish(p, A);

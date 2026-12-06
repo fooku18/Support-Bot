@@ -934,7 +934,9 @@ for example `Pipeline <url> of task merge request !7 (<MR URL>) waits for
 a manual job. A person must act: start the job or decide how to go on.
 The CI watch ends.` The blockers are a manual job, no pipeline within 30
 minutes, a canceled or skipped pipeline, an unfixable failure, a failure
-with automatic repair off, repairs exhausted, a fix run that published
+with automatic repair off, a different failed pipeline during a settings
+retry (`pipeline-changed`), exhausted settings retries (`config-unavailable`),
+repairs exhausted, a fix run that published
 nothing, a fix run that could not start, an unknown answer delivery and
 the expiry. A merged or closed merge request and a person's push end the
 watch too. Every report holds `The CI watch ends`. The report is stored

@@ -407,6 +407,8 @@ drain first.
 
 ## Fable review of the #163 integration
 
+- One watch per checkout at the current publication head; a superseded head's pipeline gets no report of its own.
+
 - When a failed pipeline changes or a settings retry is exhausted, the watch
   reports that reason before checking whether repair is off. All three new
   terminal reports identify the task merge request and include its URL.
@@ -427,3 +429,15 @@ drain first.
   tools (21 records, `artifacts/native/tools/9895c1a3`) and sandbox
   (40 records, `artifacts/native/sandbox/ab8d6b17`).
   T1 passed 2,856 package tests with two skipped in admin.
+
+## Fable review of the CI watch regressions
+
+- The watch tests assert the full reports for an exhausted retry and a
+  changed pipeline with repair off, and for an unpublished change found at
+  admission. The sandbox test waits for both watch removal and the
+  task-completion check after the success report.
+- All 86 focused tests, T0 and all 238 T2 tests passed. T3 passed application
+  (93 records, `artifacts/native/application/27ef8a92`), tools (21 records,
+  `artifacts/native/tools/595fad03`) and sandbox (40 records,
+  `artifacts/native/sandbox/c8685a8b`).
+  T1 passed 2,859 package tests with two skipped in admin.
