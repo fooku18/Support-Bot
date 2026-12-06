@@ -568,7 +568,8 @@ project:
     commit to the same MR through a read and an update without
     `lock_version`; the watch reads only with GETs;
 25. the next pipeline passes: one `mark_merge_request_ready` PUT (the
-    title without its prefix and the reviewer, no `lock_version`), then one
+    title without its prefix, the reviewer and the description's pipeline
+    line, no `lock_version`), then one
     `CI passed: … after 1 fix run. Marked ready; review requested from
 @t3-reviewer.` report in the thread, the record is gone and the
     task-completion check runs for the workspace; later passes report

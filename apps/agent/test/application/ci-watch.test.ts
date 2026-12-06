@@ -2677,6 +2677,48 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports.at(-1)!.text).not.toContain('stays a draft');
   });
 
+  it.each<[string, () => void]>([
+    ['manual', () => pipeline(100, A, 'manual')],
+    ['skipped', () => pipeline(100, A, 'skipped')],
+    ['no-pipeline', () => (now += WATCH_NO_PIPELINE_MS)],
+    [
+      'unfixable',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [{ ...lintFailure(1000), name: 'deploy', stage: 'deploy' }]);
+      },
+    ],
+    ['pushed', () => (mr.sha = C)],
+    [
+      'refused',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [lintFailure(1000)]);
+        admitAnswer = { outcome: 'refused', reason: 'channel_membership_required' };
+      },
+    ],
+    [
+      'delivery_unknown',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [lintFailure(1000)]);
+        admitAnswer = { outcome: 'delivery_unknown' };
+      },
+    ],
+  ])('ends %s with the draft note', async (key, arrange) => {
+    const p = draftPoller();
+    publish(p, A);
+    arrange();
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:${key}`]);
+    expect(reports[0]!.text).toMatch(
+      key === 'pushed'
+        ? /so no fix overwrites that push\. !7 stays a draft\.$/
+        : /A person must act: .*\. !7 stays a draft\.$/,
+    );
+    expect(readyCalls).toEqual([]);
+  });
+
   it('leaves every other end a draft for a person, unless the MR is no draft or merged', async () => {
     const p = draftPoller();
     publish(p, A);
