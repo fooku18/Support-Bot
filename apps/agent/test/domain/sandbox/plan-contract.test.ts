@@ -284,11 +284,11 @@ describe('rendering', () => {
         '*Checks:* `npm test` in `group__app`',
         '*Not in scope:* Other currencies.',
         '*Defaults I chose (reply to change one):* Two decimals.',
-        '*Callers checked:* 3 files for 1 symbols; changed with the plan: `group__app/src/cart.ts`.',
+        '*Callers checked:* 2 files for 1 symbols; changed with the plan: `group__app/src/cart.ts`.',
       ].join('\n'),
     );
     expect(renderPlanForSlack(full, searches, ['gap one', 'gap two'])).toMatch(
-      /\n\*Not checked:\* gap one; gap two$/,
+      /\n\*Not checked:\* 2 caller gaps the planner left open; the implementer gets them\.$/,
     );
   });
 
@@ -405,6 +405,13 @@ describe('planDrift', () => {
     expect(missing).toHaveLength(303);
     expect(section.length).toBeLessThan(4100);
     expect(section).toMatch(/\n- … and \d+ more files$/);
+  });
+
+  it("an earlier plan's files in the thread are neither beyond this plan nor owed by it", () => {
+    const inherited = [`${APP}/src/old.ts`, `${APP}/docs/price.md`];
+    expect(
+      planDrift(planned, APP, ['src/price.ts', 'src/cart.ts', 'src/old.ts'], [], inherited),
+    ).toEqual({ missing: [], section: '' });
   });
 
   it('a diff that matches the plan needs nothing', () => {

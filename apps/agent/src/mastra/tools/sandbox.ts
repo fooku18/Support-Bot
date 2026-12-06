@@ -113,8 +113,11 @@ import {
 } from '../../domain/sandbox/workspace-records.js';
 import {
   planSha256,
+  readDeviationReasons,
   readPlanConfirmation,
   readPlanRun,
+  recordDeviationReasons,
+  recordPlanCheck,
   recordPlanConfirmation,
   startPlanRun,
   takePlanRefusal,
@@ -124,6 +127,7 @@ import {
   MAX_LISTED_CALLERS,
   normalizePlan,
   planDrift,
+  plannedFiles,
   renderAcceptance,
   renderCallerCheck,
   renderPlanForImplementer,
@@ -132,6 +136,7 @@ import {
   type PlanContract,
   type PlanDeviation,
   type References,
+  workspacePath,
 } from '../../domain/sandbox/plan-contract.js';
 import {
   parseProjectRef,
@@ -186,9 +191,7 @@ const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_work
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
-/** Caller-check refusals per run before a plan is posted with its gaps marked unchecked. */
 const PLAN_CALLER_REFUSALS = 3;
-/** Publish refusals per run for files beyond the plan before they are only listed. */
 const PLAN_DEVIATION_REFUSALS = 2;
 
 const planText = (max: number) => z.string().trim().min(1).max(max);
@@ -319,9 +322,7 @@ export interface SandboxToolsContext extends CodingContext {
   deadlineAt: number;
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
-  /** The run's request, given on its first segment only. */
   request?: string;
-  /** A run a plan handoff admitted: the planning run it carries out. */
   handoffOf?: string | null;
   handoff?(plan: string): Promise<boolean>;
   sandbox: SandboxAccess;
@@ -1021,7 +1022,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const changed = await withMirrorLock(context.workspaceId, () =>
       changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
     );
-    const drift = planDrift(plan, record.slug, changed, deviations);
+    const stored = readDeviationReasons(paths);
+    const reasons = [
+      ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
+      ...deviations,
+    ];
+    const drift = planDrift(plan, record.slug, changed, reasons, confirmation.inherited);
     const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
     const count =
       drift.missing.length > 0 && implementing
@@ -1032,6 +1038,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${drift.missing.join(', ')}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
       );
     }
+    if (deviations.length > 0)
+      recordDeviationReasons(paths, {
+        ...stored,
+        ...Object.fromEntries(
+          deviations.map(({ file, reason }) => [workspacePath(file), reason.trim()]),
+        ),
+      });
     return drift.section;
   };
 
@@ -1276,6 +1289,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               ],
               '',
             );
+          recordPlanCheck(paths, context.runId, {
+            planSha256: planSha256(JSON.stringify(plan)),
+            searches: checked.searches,
+            gaps: checked.gaps,
+          });
           await agent.suspend({
             question: `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
@@ -1292,16 +1310,38 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           matches &&
           (resume.via === 'button' ? answer === CONFIRM_PLAN : isPlanConfirmation(answer));
         if (confirmation) {
-          const { searches, gaps: unchecked } = await check();
+          const hash = planSha256(JSON.stringify(plan));
+          const stored = readPlanRun(paths, context.runId).checked;
+          const { searches, gaps: unchecked } =
+            stored?.planSha256 === hash
+              ? stored
+              : await check().catch((error: unknown) => {
+                  context.signal.throwIfAborted();
+                  context.log.warn(
+                    `plan check failed at confirmation workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+                  );
+                  return {
+                    searches: [],
+                    gaps: ['The caller check could not run when the plan was confirmed.'],
+                  };
+                });
+          const previous = readPlanConfirmation(paths);
+          const inherited = [
+            ...new Set([
+              ...(previous?.inherited ?? []),
+              ...(previous?.plan ? plannedFiles(previous.plan) : []),
+            ]),
+          ];
           recordPlanConfirmation(paths, {
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
             runId: context.runId,
-            planSha256: planSha256(JSON.stringify(plan)),
+            planSha256: hash,
             via: resume.via,
             plan,
             searches,
             unchecked,
+            ...(inherited.length > 0 ? { inherited } : {}),
           });
           context.log.info(
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,

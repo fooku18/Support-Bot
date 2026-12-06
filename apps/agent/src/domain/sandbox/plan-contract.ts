@@ -60,6 +60,7 @@ export const MAX_LISTED_CALLERS = 25;
 export const REFERENCE_PATHS = 100;
 const STORED_PATHS = 40;
 const SECTION_CHARS = 4000;
+const IMPLEMENTER_CHARS = 150_000;
 
 export function workspacePath(raw: string): string {
   return normalizeWorkspacePath(raw.trim().replace(/^\/?workspace\//, '')) ?? '';
@@ -94,6 +95,10 @@ const changedCallers = (plan: PlanContract) => [
       ),
     ),
   ),
+];
+
+export const plannedFiles = (plan: PlanContract) => [
+  ...new Set([...plan.changes.map((change) => change.file), ...changedCallers(plan)]),
 ];
 
 const GENERATED =
@@ -222,12 +227,17 @@ export function renderPlanForSlack(
   if (plan.outOfScope?.length) lines.push(`*Not in scope:* ${sentence(plan.outOfScope)}`);
   if (plan.assumptions.length > 0)
     lines.push(`*Defaults I chose (reply to change one):* ${sentence(plan.assumptions)}`);
-  const files = new Set(searches.flatMap((search) => search.paths));
+  const files = new Set(
+    searches.flatMap((search) => search.paths.filter((file) => file !== search.file)),
+  );
   const changed = changedCallers(plan);
   lines.push(
     `*Callers checked:* ${files.size} files for ${searches.length} symbols${changed.length > 0 ? `; changed with the plan: ${changed.map(code).join(', ')}` : ''}.`,
   );
-  if (unchecked.length > 0) lines.push(`*Not checked:* ${sentence(unchecked)}`);
+  if (unchecked.length > 0)
+    lines.push(
+      `*Not checked:* ${unchecked.length} caller ${unchecked.length === 1 ? 'gap' : 'gaps'} the planner left open; the implementer gets them.`,
+    );
   return lines.join('\n');
 }
 
@@ -293,7 +303,10 @@ export function renderPlanForImplementer(
   if (plan.notes) parts.push(`## Notes\n\n${plan.notes}`);
   const callerCheck = renderCallerCheck(searches, unchecked);
   if (callerCheck) parts.push(callerCheck);
-  return parts.join('\n\n');
+  const text = parts.join('\n\n');
+  return text.length > IMPLEMENTER_CHARS
+    ? `${text.slice(0, IMPLEMENTER_CHARS)}\n\n[… ${text.length - IMPLEMENTER_CHARS} more characters of the plan cut]`
+    : text;
 }
 
 export function planDrift(
@@ -301,14 +314,17 @@ export function planDrift(
   slug: string,
   changed: string[],
   deviations: PlanDeviation[],
+  inherited: string[] = [],
 ): { missing: string[]; section: string } {
+  const exempt = new Set(inherited);
   const planned = new Set(
-    [...plan.changes.map((change) => change.file), ...changedCallers(plan)].filter(
-      (file) => checkoutOf(file) === slug,
-    ),
+    plannedFiles(plan).filter((file) => checkoutOf(file) === slug && !exempt.has(file)),
   );
   const diff = new Set(
-    changed.filter((file) => !isGenerated(file)).map((file) => `${slug}/${file}`),
+    changed
+      .filter((file) => !isGenerated(file))
+      .map((file) => `${slug}/${file}`)
+      .filter((file) => !exempt.has(file)),
   );
   const reasons = new Map(
     deviations.map((deviation) => [

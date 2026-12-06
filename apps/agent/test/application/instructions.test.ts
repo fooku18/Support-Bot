@@ -105,7 +105,6 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
   it.each([
     // The plan-first flow with propose_plan and the gate.
     'call propose_plan with the plan',
-    // The plan contract: facts explored, preferences asked, callers listed.
     'what the user observes when it is done (before → after, at least one end to end)',
     'each file that changes with the symbols it adds or changes and their callers',
     'Run find_references for each of them and list every match outside the changed file as a caller',

@@ -21,10 +21,10 @@ export interface PlanConfirmation {
   planSha256: string;
   /** A press of "Confirm plan", or a thread reply that says so. */
   via: 'button' | 'reply';
-  /** Absent in records confirmed before the plan contract. */
   plan?: PlanContract;
   searches?: SymbolSearch[];
   unchecked?: string[];
+  inherited?: string[];
 }
 
 const file = (paths: WorkspacePaths) => path.join(paths.root, 'plan.json');
@@ -84,6 +84,7 @@ export interface PlanRun {
   request: string | null;
   callerRefusals: number;
   deviationRefusals: number;
+  checked?: { planSha256: string; searches: SymbolSearch[]; gaps: string[] };
 }
 
 const REQUEST_CHARS = 20_000;
@@ -101,22 +102,49 @@ export function startPlanRun(paths: WorkspacePaths, runId: string, request: stri
   } satisfies PlanRun);
 }
 
-function storedRun(paths: WorkspacePaths): Partial<PlanRun> | null {
+function readJson(target: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(runFile(paths), 'utf8')) as Partial<PlanRun>;
+    return JSON.parse(fs.readFileSync(target, 'utf8')) as unknown;
   } catch {
     return null;
   }
 }
 
 export function readPlanRun(paths: WorkspacePaths, runId: string): PlanRun {
-  const value = storedRun(paths);
+  const value = readJson(runFile(paths)) as Partial<PlanRun> | null;
   return value?.runId === runId &&
     (typeof value.request === 'string' || value.request === null) &&
     typeof value.callerRefusals === 'number' &&
     typeof value.deviationRefusals === 'number'
     ? (value as PlanRun)
     : { runId, request: null, callerRefusals: 0, deviationRefusals: 0 };
+}
+
+export function recordPlanCheck(
+  paths: WorkspacePaths,
+  runId: string,
+  checked: NonNullable<PlanRun['checked']>,
+): void {
+  writeRecord(paths, runFile(paths), { ...readPlanRun(paths, runId), checked });
+}
+
+const deviationsFile = (paths: WorkspacePaths) => path.join(paths.root, 'plan-deviations.json');
+
+export function readDeviationReasons(paths: WorkspacePaths): Record<string, string> {
+  const value = readJson(deviationsFile(paths));
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+}
+
+export function recordDeviationReasons(
+  paths: WorkspacePaths,
+  reasons: Record<string, string>,
+): void {
+  writeRecord(paths, deviationsFile(paths), reasons);
 }
 
 export function takePlanRefusal(

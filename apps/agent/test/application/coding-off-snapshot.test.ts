@@ -165,7 +165,7 @@ describe('the coding deployments pin their own instructions, limits and executio
   });
 
   it('sandbox: 150 steps / 3600 s and the sandbox instructions', async () => {
-    // plans/coding-repo-context.md: 150 steps and the rule-file line; plans/coding-plan-contract.md: the plan contract.
+    // plans/coding-repo-context.md: 150 steps and the rule-file line.
     expect(
       await policy(
         'sandbox',

@@ -576,6 +576,9 @@ describe('the publish tool', () => {
     expect(mr.description).toContain(
       '- `example-group__app/src/more.js` (not in the plan): no reason given',
     );
+    expect(mr.description).toContain(
+      '- `example-group__app/src/extra.js` (not in the plan): A shared helper.',
+    );
 
     await t.nextRun({ handoffOf: 'run-2' });
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/most.js`, content: 'm\n' });

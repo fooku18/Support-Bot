@@ -1,7 +1,7 @@
 {
   "name": "native-coding-plan-names-a-caller-in-another-file",
   "covers": [
-    "the plan of a changed function lists its caller in another file, checked by the harness"
+    "the plan of a changed function lists its caller in another file and the harness checks it"
   ],
   "budget": {
     "turns": 1,

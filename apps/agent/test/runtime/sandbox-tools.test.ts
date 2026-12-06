@@ -510,7 +510,7 @@ describe('propose_plan', () => {
         question: [
           '*Goal:* Change the price label in group/app.',
           '*Changes*',
-          `• \`${SLUG}/README.md\`: Rename the label.`,
+          `• \`${SLUG}\`: Rename the label.`,
           '*Done when*',
           '• The label reads Price.',
           `*Checks:* \`npm test\` in \`${SLUG}\``,
@@ -532,9 +532,7 @@ describe('propose_plan', () => {
       );
     const { suspended } = await propose(t, CALLER_PLAN);
     expect((suspended[0] as { question: string }).question).toMatch(
-      new RegExp(
-        `\\*Callers checked:\\* 1 files for 1 symbols\\.\\n\\*Not checked:\\* .*src/index\\.js`,
-      ),
+      /\*Callers checked:\* 1 files for 1 symbols\.\n\*Not checked:\* 1 caller gap the planner left open/,
     );
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     const result = String(await answer(t, CONFIRM_PLAN, CALLER_PLAN));
@@ -576,7 +574,7 @@ describe('propose_plan', () => {
       changes: Array.from({ length: 12 }, (_, i) => ({
         ...PLAN.changes[0],
         file: `${SLUG}/doc-${i}.md`,
-        what: 'w'.repeat(250),
+        what: `${i} ${'w'.repeat(250)}`,
       })),
     };
     await expect(propose(t, long)).rejects.toThrow(/characters over its limit of 2500/);
@@ -670,6 +668,36 @@ describe('propose_plan', () => {
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     expect(readPlanConfirmation(t.paths)).toBeNull();
     expect(t.acquires()).toBe(0);
+  });
+
+  it('the confirmation records the check made when the plan was posted, without searching again', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    for (let i = 0; i < 3; i++) await propose(t, CALLER_PLAN).catch(() => undefined);
+    await propose(t, CALLER_PLAN);
+    fs.rmSync(path.join(t.mirrorDir, '.git'), { recursive: true, force: true });
+    await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+    expect(String(await answer(t, CONFIRM_PLAN, CALLER_PLAN))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      searches: [{ matches: 1, paths: [`${SLUG}/src/index.js`] }],
+      unchecked: [expect.stringMatching(/src\/index\.js/)],
+    });
+  });
+
+  it("a later plan in the thread inherits the earlier plan's files", async () => {
+    const t = await toolsFixture();
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN);
+    const second = {
+      ...PLAN,
+      changes: [{ ...PLAN.changes[0], file: `${SLUG}/src/util.js` }],
+    };
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN, second);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      plan: { changes: [{ file: `${SLUG}/src/util.js` }] },
+      inherited: [`${SLUG}/README.md`],
+    });
   });
 
   it('a handoff gets the request of the planning run and the whole plan for the implementer', async () => {
