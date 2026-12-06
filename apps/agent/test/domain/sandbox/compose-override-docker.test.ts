@@ -176,6 +176,8 @@ describe.skipIf(version === null)(
         expect(merged.services.child!.build).toHaveProperty('args.GOPRIVATE', 'repo-build.test');
         expect(merged.services.keys!.build).toHaveProperty('args.GOPRIVATE', '');
         expect(merged.services.keys!.environment).toHaveProperty('GOPRIVATE', 'repo-env.test');
+        expect(merged.services.fallback!.depends_on).toHaveProperty('repo.required', false);
+        if (value) expect(merged.services.fallback!.depends_on).not.toHaveProperty('disabled');
         if (value) expect(merged.services.repo!.build).toHaveProperty('args.GOPRIVATE', value);
         for (const name of ['external', 'inherited']) {
           expect(merged.services[name]!.environment).toMatchObject({

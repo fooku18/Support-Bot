@@ -198,7 +198,11 @@ shift "$count"
 if [[ -z $GOPRIVATE ]]; then exec "\${base[@]}" "$@"; fi
 "\${base[@]}" config --format json | jq -c '
   def defaults: {GOPRIVATE: "\${GOPRIVATE}"} + .;
+  .services as $active |
   .services[] |= (
+    if .depends_on then
+      .depends_on |= with_entries(select(.value.required != false or (.key as $dep | $active | has($dep))))
+    else . end |
     .environment |= defaults |
     if .build then .build.args |= defaults else . end
   )
