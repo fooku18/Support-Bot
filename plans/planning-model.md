@@ -115,9 +115,6 @@ The model card (channel and workspace) shows three selects with help text:
 
 ### Delivery details
 
-- **Status line.** A routed run usually ends its segment on the
-  `propose_plan` question. Question notices didn't carry `runId`, so the
-  adapter never deleted that run's status line. They carry it now.
 - **Model-change notice.** Runs admitted by a route or a plan handoff open
   their model conversation without the `:changed` mark, so neither they nor
   a follow-up after a failed routed run say "The selected model changed…":
@@ -126,18 +123,19 @@ The model card (channel and workspace) shows three selects with help text:
 
 ### YAGNI review (2026-12-06)
 
-| Item                                  | Verdict  | Why                                                                                              |
-| ------------------------------------- | -------- | ------------------------------------------------------------------------------------------------ |
-| Per-model effort                      | Defer    | One channel effort applies to all three; add when someone needs another level.                   |
-| Own route (`start_planning`)          | Drop     | #155's route does it with persistence, files and recovery.                                       |
-| Renaming `route_to_coding`            | Drop     | The name still reads as "hand the code change over"; a rename touches every route test for none. |
-| Third distinct model in the live test | Simplify | Two models: answer and coding on the channel model, planning on `alternate`.                     |
+| Item                                           | Verdict      | Why                                                                                              |
+| ---------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| Per-model effort                               | Defer        | One channel effort applies to all three; add when someone needs another level.                   |
+| Own route (`start_planning`)                   | Drop         | #155's route does it with persistence, files and recovery.                                       |
+| Renaming `route_to_coding`                     | Drop         | The name still reads as "hand the code change over"; a rename touches every route test for none. |
+| Third distinct model in the live test          | Simplify     | Two models: answer and coding on the channel model, planning on `alternate`.                     |
+| Status line under a routed run's plan question | Out of scope | #155's routed runs already leave it; a backlog item, not this change.                            |
 
 ## Tests (per tier)
 
 - **T1 agent**: resolution per phase and inheritance both ways
   (`channel-model.test.ts`); the parser; the coordinator document with the
-  field; question notices with `runId`.
+  field.
 - **T1 admin**: migration upgrade, store round trip, compile inheritance,
   API `planningKey`, form labels and inherit texts, audit.
 - **T3 `sandbox`**: #155's route cases now admit a `planning` run on the

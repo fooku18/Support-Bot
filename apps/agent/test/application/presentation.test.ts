@@ -125,7 +125,6 @@ describe('native presentation', () => {
       outcome: 'delivered',
     });
     expect(send.mock.calls[0]![0]).toMatchObject({
-      runId,
       text: 'Which?',
       choices: { toolCallId: 'call-1', options: ['DE', 'All markets'] },
     });
