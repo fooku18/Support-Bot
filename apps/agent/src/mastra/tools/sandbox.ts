@@ -53,7 +53,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
-import { createTool } from '@mastra/core/tools';
+import { createTool, validateToolInput } from '@mastra/core/tools';
 import {
   createWorkspaceTools,
   FileNotFoundError,
@@ -66,6 +66,7 @@ import {
 import { z } from 'zod';
 import {
   SANDBOX_MEDIA_NAME,
+  SANDBOX_TREE_POLICY,
   SANDBOX_VIDEO_MAX_SECONDS,
   type ProcessStatus,
 } from '../../../../sandbox/src/protocol.js';
@@ -78,7 +79,9 @@ import {
 import {
   CheckoutError,
   CheckoutManager,
+  checkoutDigest,
   readCheckouts,
+  refuseUnverified,
   relativeCwd,
   type CheckoutRecord,
   type CommandOutcome,
@@ -128,7 +131,6 @@ import {
   MAX_LISTED_CALLERS,
   normalizePlan,
   planDrift,
-  plannedFiles,
   renderAcceptance,
   renderCallerCheck,
   renderPlanForImplementer,
@@ -1006,6 +1008,28 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     return files;
   };
 
+  const changedIn = async (record: CheckoutRecord, failure: string) => {
+    try {
+      return await changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal);
+    } catch (error) {
+      context.signal.throwIfAborted();
+      context.log.warn(
+        `${failure} workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+      );
+      return null;
+    }
+  };
+
+  const changedInThread = () =>
+    withMirrorLock(context.workspaceId, async () => {
+      const files: string[] = [];
+      for (const record of readCheckouts(paths)) {
+        const found = await changedIn(record, 'plan inheritance skipped');
+        files.push(...(found?.changed ?? []).map((file) => `${record.slug}/${file}`));
+      }
+      return files;
+    });
+
   const beyondPlan = async (
     record: CheckoutRecord,
     deviations: PlanDeviation[],
@@ -1013,22 +1037,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const confirmation = readPlanConfirmation(paths);
     const plan = confirmation?.plan;
     if (!plan) return '';
+    const changed = await withMirrorLock(context.workspaceId, async () => {
+      refuseUnverified(
+        mirror.resolve(record.projectId),
+        await checkoutDigest(checkoutDir(record.slug), SANDBOX_TREE_POLICY),
+      );
+      return changedIn(record, 'plan comparison failed');
+    });
+    if (!changed)
+      return '## Changes beyond the plan\n\nThe changed files could not be compared with the plan.';
     const stored = readDeviationReasons(paths, confirmation.planSha256);
     const given = deviations
       .map(({ file, reason }) => ({ file: workspacePath(file), reason: reason.trim() }))
       .filter(({ file }) => file.startsWith(`${record.slug}/`));
-    let changed: { changed: string[]; moved: string[] };
-    try {
-      changed = await withMirrorLock(context.workspaceId, () =>
-        changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
-      );
-    } catch (error) {
-      context.signal.throwIfAborted();
-      context.log.warn(
-        `plan comparison failed workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
-      );
-      return '## Changes beyond the plan\n\nThe changed files could not be compared with the plan.';
-    }
     const reasons = [
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
       ...given,
@@ -1262,7 +1283,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (input, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        const plan: PlanContract = normalizePlan(planSchema.parse(input.plan));
+        const parsed = validateToolInput(planSchema, input.plan, 'propose_plan');
+        if (parsed.error) throw new SandboxRefusal(parsed.error.message);
+        const plan: PlanContract = normalizePlan(parsed.data);
         let searchFailed = false;
         const check = async () => {
           await precheck({ authorize: false });
@@ -1363,13 +1386,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   };
                 });
           const previous = readPlanConfirmation(paths);
-          const inherited = [
-            ...new Set([
-              ...(previous?.inherited ?? []),
-              ...(previous?.plan ? plannedFiles(previous.plan) : []),
-              ...(previous ? Object.keys(readDeviationReasons(paths, previous.planSha256)) : []),
-            ]),
-          ];
+          const inherited = previous ? await changedInThread() : [];
           recordPlanConfirmation(paths, {
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),

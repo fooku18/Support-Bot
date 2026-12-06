@@ -22,6 +22,7 @@ import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.
 import {
   planSha256,
   readPlanConfirmation,
+  readPlanRun,
   recordPlanConfirmation,
 } from '../../src/domain/sandbox/plan.js';
 import {
@@ -532,7 +533,7 @@ describe('propose_plan', () => {
       );
     const { suspended } = await propose(t, CALLER_PLAN);
     expect((suspended[0] as { question: string }).question).toMatch(
-      /\*Callers checked:\* 1 files for 1 symbols\.\n\*Not checked:\* 1 caller gap; the implementer gets the list/,
+      /\*Callers checked:\* 0 files for 1 symbols\.\n\*Not checked:\* 1 caller gap; the implementer gets the list/,
     );
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     const result = String(await answer(t, CONFIRM_PLAN, CALLER_PLAN));
@@ -716,20 +717,35 @@ describe('propose_plan', () => {
     });
   });
 
-  it("a later plan in the thread inherits the earlier plan's files", async () => {
+  it('a confirmation whose stored arguments carry null for optional fields confirms the posted plan', async () => {
     const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t, { ...PLAN, outOfScope: undefined });
+    await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+    const raw = {
+      ...PLAN,
+      outOfScope: null,
+      notes: null,
+      changes: [{ ...PLAN.changes[0], symbols: [] }],
+    };
+    expect(String(await answer(t, CONFIRM_PLAN, raw))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)?.planSha256).toBe(
+      readPlanRun(t.paths, 'run-1').checked?.planSha256,
+    );
+  });
+
+  it('a later plan inherits what the thread changed before it', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     await answer(t, CONFIRM_PLAN);
-    const second = {
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/follow.js`, content: 'f\n' });
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN, {
       ...PLAN,
       changes: [{ ...PLAN.changes[0], file: `${SLUG}/src/util.js` }],
-    };
-    await t.nextRun(resumed('button', CONFIRM_PLAN));
-    await answer(t, CONFIRM_PLAN, second);
-    expect(readPlanConfirmation(t.paths)).toMatchObject({
-      plan: { changes: [{ file: `${SLUG}/src/util.js` }] },
-      inherited: [`${SLUG}/README.md`],
     });
+    expect(readPlanConfirmation(t.paths)?.inherited).toContain(`${SLUG}/src/follow.js`);
   });
 
   it('a handoff gets the request of the planning run and the whole plan for the implementer', async () => {

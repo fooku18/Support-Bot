@@ -440,15 +440,17 @@ the gaps under "Not checked", so the check never deadlocks. Slack shows the
 goal, one line per area (checkout and top directory) with what changes
 there, "Done when", the checks, what is out of scope, "Defaults I chose" and
 a one-line caller summary ("Callers checked: N files for M symbols; changed
-with the plan: …"); the callers and notes stay out. On confirmation
+with the plan: …", counting only matches the plan lists as callers of a
+search with at most 25 matches) and the searches too broad to check, with
+their match counts; the callers and notes stay out. On confirmation
 `plan.json` also stores the plan, each search with its match count and
 paths, and the gaps, and `planSha256` is the hash of the plan's JSON. A record
 confirmed before the plan contract has no plan and still counts as confirmed.
 
 **The request.** A run's first segment stores its request (the message that
 started it, at most 20,000 characters) in `plan-run.json`. A handoff puts it
-above the plan, marked as data that the confirmed plan and later answers
-override.
+above the plan in a code fence longer than any backtick run in it, marked
+as data that the confirmed plan and later answers override.
 
 **Repository rules.** Each run segment keeps an ordered set of the rule files
 that apply to its work, and the agent shows them in one message of their own,
@@ -739,16 +741,18 @@ up to 4 media names that `screenshot` or `record_video` returned and
 2. **The mirror.** A sandbox that is hot in this run syncs its changes to
    the mirror first; a sync the mirror refuses refuses the publication. A
    sandbox that isn't hot (suspended or lost) is not acquired for the tree:
-   the mirror is what is published. Then the files the mirror changed
+   the mirror is what is published. With a confirmed plan, the checkout's
+   verification is checked next (as in step 3), so a publication refused
+   for it costs no plan refusal. Then the files the mirror changed
    against the base commit (a rename by its new path, its old path never a planned file left unchanged; lockfiles, minified
    files and source maps left out) are compared with the confirmed plan's
    changes and the callers that need a change. Each changed file the plan
    doesn't list, and each planned file left unchanged, needs a one-line
    reason in `planDeviations`; the reasons for the files the comparison
    lists are kept for the plan (`plan-deviations.json`), also when the call
-   is refused, so later publishes keep them. Files of earlier
-   plans in the thread, and files that had reasons under them, are left out
-   unless this plan lists them. In the run that confirmed the plan and in
+   is refused, so later publishes keep them. Every file the thread had
+   changed when a later plan was confirmed is left out unless this plan
+   lists it. In the run that confirmed the plan and in
    its handoff run, a missing reason refuses with the list and the plan's
    acceptance criteria, at most twice per checkout and run; follow-up runs,
    CI fix runs, the third attempt and more missing reasons than

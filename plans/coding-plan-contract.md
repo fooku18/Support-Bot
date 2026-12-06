@@ -38,7 +38,10 @@ research and after a second model's design review).
    `{ name, new, search?, callers[≤25] { path, needsChange, why } }`,
    `noSymbolsBecause?`), `checks` (≤8 `{ cwd, command }`), `outOfScope?`
    (≤3), `assumptions` (≤6, shown as "Defaults I chose") and `notes?` (≤2000,
-   implementer only). Flat, no unions.
+   implementer only). Flat, no unions. The tool validates its arguments with
+   Mastra's `validateToolInput` on every call, as Mastra does on the first:
+   an OpenAI strict-mode schema makes optional fields nullable, and Mastra
+   does not validate the arguments of a resumed call.
 2. **Harness check** (`domain/sandbox/plan-contract.ts`, `checkPlan`), before
    the suspend:
    - every change file, check `cwd` and caller path lies in a recorded
@@ -65,17 +68,19 @@ research and after a second model's design review).
    lists callers before it is proposed. The refusal stays as the backstop.
 4. **Rendering and storage.** Slack: goal, one line per area (checkout and
    top directory), "Done when", checks, not in scope, "Defaults I chose", and
-   "Callers checked: N files for M symbols; changed with the plan: …". The
-   implementer rendering is Markdown: the original request (data, overridden
-   by the plan and later answers), every plan section with a callers table,
+   "Callers checked: N files for M symbols; changed with the plan: …",
+   counting only listed callers of searches with at most 25 matches, plus
+   "Too broad to check" for the others. The implementer rendering is
+   Markdown: the original request (data in a code fence no backtick run in
+   it can close, overridden by the plan and later answers), every plan section with a callers table,
    the footprint note and the caller-check notes. A plan whose rendering
    exceeds 150,000 characters is refused when proposed, so the handoff
    carries it in full. The check made when the plan was posted is kept in
    `plan-run.json` under the plan's hash; the confirmation records it (and
    searches again only if it is missing, recording "could not run" if that
    fails), so a confirmation never fails on GitLab or git. `plan.json` stores
-   `plan`, `searches`, `unchecked` and `inherited` (the files of earlier plans
-   in the thread); `planSha256` hashes the plan's JSON. A record without a
+   `plan`, `searches`, `unchecked` and `inherited` (the files the thread had
+   changed when a later plan was confirmed); `planSha256` hashes the plan's JSON. A record without a
    plan (confirmed before this change) still counts.
 5. **The request.** `agent-service.ts` passes a run's prompt on its first
    segment; the binding stores it (at most 20,000 characters) in
@@ -84,8 +89,10 @@ research and after a second model's design review).
    (`publisher.ts`: a temporary copy of the mirror's index, `git add --all
 --intent-to-add`, `git diff --name-status -M` against the base commit) lists
    the changed files, a rename by its new path (its old path is never a planned file left unchanged). Lockfiles and minified files
-   are exempt, and so are earlier plans' files and files that had reasons
-   under them, unless this plan lists them. Each changed file the plan
+   are exempt, and so is every file the thread had changed when a later
+   plan was confirmed (a snapshot of `changedPaths` at that confirmation),
+   unless this plan lists it. The checkout's verification is checked before the
+   comparison, so a refusal for it costs no plan refusal. Each changed file the plan
    doesn't list and each planned file left unchanged needs a reason in
    `planDeviations`; reasons for the files the comparison lists are kept
    for the plan (`plan-deviations.json`), also on a refusal, so later
@@ -122,8 +129,11 @@ research and after a second model's design review).
 - `search` is optional in the schema and required by the harness only for
   existing symbols.
 - "Broad" is not a stored flag: it is `matches > 25` on the stored search.
-- A plan's own files stay owed even when an earlier plan listed them; the
-  earlier plans' other files are exempt.
+- A plan's own files stay owed even when the thread changed them before;
+  the thread's other earlier changes are exempt. The design's "earlier
+  plans' files and files with reasons" became a snapshot of every file the
+  thread had changed, which also covers follow-ups, CI fixes and legacy
+  plans.
 - "Follow-ups never refuse" is read as: any run other than the one that
   confirmed the plan and its handoff run, which covers CI fix runs too.
 - "Generated files" are lockfiles, `*.min.js`, `*.min.css` and `*.map`; no

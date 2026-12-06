@@ -499,6 +499,41 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
   });
 
+  it('checks the verification before the plan, so its refusal costs no plan refusal and keeps no reason', async () => {
+    const t = await publishFixture();
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-2',
+      planSha256: planSha256('{}'),
+      via: 'button',
+      plan: {
+        goal: 'Document it.',
+        acceptance: ['The README says so.'],
+        changes: [
+          {
+            file: `${SLUG}/README.md`,
+            what: 'Document it.',
+            symbols: [],
+            noSymbolsBecause: 'Documentation only.',
+          },
+        ],
+        checks: [],
+        assumptions: [],
+      },
+    });
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    const deviations = [{ file: `${SLUG}/src/util.js`, reason: 'The fix lives here.' }];
+    await expect(t.call('publish', { ...publish, planDeviations: deviations })).rejects.toThrow(
+      /publication refused: .* has no verification/,
+    );
+    expect(readDeviationReasons(t.paths, planSha256('{}'))).toEqual({});
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/Refusal 1 of 2/);
+  });
+
   it('compares the changed files with the confirmed plan: the run that confirmed it refuses twice with the criteria, then lists them; a follow-up and a handoff run', async () => {
     const t = await publishFixture();
     recordPlanConfirmation(t.paths, {
