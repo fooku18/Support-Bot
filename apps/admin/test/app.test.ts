@@ -1971,6 +1971,8 @@ describe('admin app', () => {
       expect(channelPage).toContain('rotates the native session');
       expect(channelPage).toContain('&quot;modelKey&quot;: &quot;sonnet&quot;');
       expect(channelPage).toContain('GitLab (renamed)');
+      expect(channelPage).toContain('switch for coding');
+      expect(channelPage).toMatch(/name="kind_codeMode"[\s\S]*?Not assigned/);
       expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
       await form(
         '/workspaces/T0TEAM1/channels/C0GENERAL/replies',
