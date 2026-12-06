@@ -67,24 +67,33 @@ research and after a second model's design review).
    "Callers checked: N files for M symbols; changed with the plan: …". The
    implementer rendering is Markdown: the original request (data, overridden
    by the plan and later answers), every plan section with a callers table,
-   the footprint note and the caller-check notes. On confirmation the check
-   reruns (it is deterministic at the base commits) and `plan.json` stores
-   `plan`, `searches` and `unchecked`; `planSha256` hashes the plan's JSON. A
-   record without a plan (confirmed before this change) still counts.
+   the footprint note and the caller-check notes, bounded at 150,000
+   characters. The check made when the plan was posted is kept in
+   `plan-run.json` under the plan's hash; the confirmation records it (and
+   searches again only if it is missing, recording "could not run" if that
+   fails), so a confirmation never fails on GitLab or git. `plan.json` stores
+   `plan`, `searches`, `unchecked` and `inherited` (the files of earlier plans
+   in the thread); `planSha256` hashes the plan's JSON. A record without a
+   plan (confirmed before this change) still counts.
 5. **The request.** `agent-service.ts` passes a run's prompt on its first
    segment; the binding stores it (at most 20,000 characters) in
    `plan-run.json` with the run ID, and the confirmation hands it off.
 6. **Plan deviations at publish.** After the mirror sync, `changedPaths`
-   (`publisher.ts`: a temporary copy of the mirror's index, untracked files
-   added as intent-to-add, `git diff --name-status -M` against the base
-   commit) lists the changed files, a rename by its new path. Lockfiles and
-   minified files are exempt. Each changed file the plan doesn't list and
-   each planned file left unchanged needs a reason in `planDeviations`. Only
-   the run that confirmed the plan and its handoff run refuse (at most twice,
-   with the acceptance criteria); follow-ups, CI fix runs and the third
-   attempt publish and list the files without a reason. The section "Changes
-   beyond the plan" joins the model's description in the bot section. No
-   stored plan: no comparison.
+   (`publisher.ts`: a temporary copy of the mirror's index, `git add --all
+--intent-to-add`, `git diff --name-only -M` against the base commit) lists
+   the changed files, a rename by its new path. Lockfiles and minified files
+   are exempt, and so are earlier plans' files and files that had reasons
+   under them, unless this plan lists them. Each changed file the plan
+   doesn't list and each planned file left unchanged needs a reason in
+   `planDeviations`; reasons are kept for the plan
+   (`plan-deviations.json`), so later publishes keep them. Only the run that
+   confirmed the plan and its handoff run refuse (at most twice per
+   checkout, listing at most 40 files, with the acceptance criteria, and
+   never when more files miss a reason than `planDeviations` takes);
+   follow-ups, CI fix runs and the third attempt publish and list the files
+   without a reason. The section "Changes beyond the plan" (at most 4,000
+   characters) joins the model's description in the bot section. No stored
+   plan: no comparison.
 7. **Planner rule.** The PLAN section asks for a decision-complete plan:
    facts (callers and consumers across the cloned repositories, cloning those
    that consume it, the tests, the check commands) are explored with
@@ -109,8 +118,8 @@ research and after a second model's design review).
 - `search` is optional in the schema and required by the harness only for
   existing symbols.
 - "Broad" is not a stored flag: it is `matches > 25` on the stored search.
-- The check reruns on confirmation instead of carrying results from suspend
-  to resume.
+- A plan's own files stay owed even when an earlier plan listed them; the
+  earlier plans' other files are exempt.
 - "Follow-ups never refuse" is read as: any run other than the one that
   confirmed the plan and its handoff run, which covers CI fix runs too.
 - "Generated files" are lockfiles, `*.min.js`, `*.min.css` and `*.map`; no

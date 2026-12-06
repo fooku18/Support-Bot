@@ -82,8 +82,7 @@ function writeRecord(paths: WorkspacePaths, target: string, record: unknown): vo
 export interface PlanRun {
   runId: string;
   request: string | null;
-  callerRefusals: number;
-  deviationRefusals: number;
+  refusals: Record<string, number>;
   checked?: { planSha256: string; searches: SymbolSearch[]; gaps: string[] };
 }
 
@@ -97,8 +96,7 @@ export function startPlanRun(paths: WorkspacePaths, runId: string, request: stri
       request.length > REQUEST_CHARS
         ? `${request.slice(0, REQUEST_CHARS)}\n[… ${request.length - REQUEST_CHARS} more characters]`
         : request,
-    callerRefusals: 0,
-    deviationRefusals: 0,
+    refusals: {},
   } satisfies PlanRun);
 }
 
@@ -110,14 +108,16 @@ function readJson(target: string): unknown {
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
 export function readPlanRun(paths: WorkspacePaths, runId: string): PlanRun {
   const value = readJson(runFile(paths)) as Partial<PlanRun> | null;
   return value?.runId === runId &&
     (typeof value.request === 'string' || value.request === null) &&
-    typeof value.callerRefusals === 'number' &&
-    typeof value.deviationRefusals === 'number'
+    isRecord(value.refusals)
     ? (value as PlanRun)
-    : { runId, request: null, callerRefusals: 0, deviationRefusals: 0 };
+    : { runId, request: null, refusals: {} };
 }
 
 export function recordPlanCheck(
@@ -128,13 +128,27 @@ export function recordPlanCheck(
   writeRecord(paths, runFile(paths), { ...readPlanRun(paths, runId), checked });
 }
 
+export function takePlanRefusal(
+  paths: WorkspacePaths,
+  runId: string,
+  key: string,
+  limit: number,
+): number | null {
+  const run = readPlanRun(paths, runId);
+  const count = run.refusals[key] ?? 0;
+  if (count >= limit) return null;
+  run.refusals[key] = count + 1;
+  writeRecord(paths, runFile(paths), run);
+  return count + 1;
+}
+
 const deviationsFile = (paths: WorkspacePaths) => path.join(paths.root, 'plan-deviations.json');
 
-export function readDeviationReasons(paths: WorkspacePaths): Record<string, string> {
+export function readDeviationReasons(paths: WorkspacePaths, plan: string): Record<string, string> {
   const value = readJson(deviationsFile(paths));
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  if (!isRecord(value) || value.planSha256 !== plan || !isRecord(value.reasons)) return {};
   return Object.fromEntries(
-    Object.entries(value).filter(
+    Object.entries(value.reasons).filter(
       (entry): entry is [string, string] => typeof entry[1] === 'string',
     ),
   );
@@ -142,20 +156,8 @@ export function readDeviationReasons(paths: WorkspacePaths): Record<string, stri
 
 export function recordDeviationReasons(
   paths: WorkspacePaths,
+  plan: string,
   reasons: Record<string, string>,
 ): void {
-  writeRecord(paths, deviationsFile(paths), reasons);
-}
-
-export function takePlanRefusal(
-  paths: WorkspacePaths,
-  runId: string,
-  kind: 'callerRefusals' | 'deviationRefusals',
-  limit: number,
-): number | null {
-  const run = readPlanRun(paths, runId);
-  if (run[kind] >= limit) return null;
-  run[kind] += 1;
-  writeRecord(paths, runFile(paths), run);
-  return run[kind];
+  writeRecord(paths, deviationsFile(paths), { planSha256: plan, reasons });
 }

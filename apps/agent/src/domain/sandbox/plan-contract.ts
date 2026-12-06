@@ -82,7 +82,7 @@ export function normalizePlan(plan: PlanContract): PlanContract {
 }
 
 const checkoutOf = (file: string) => file.split('/')[0] ?? '';
-const code = (value: string) => `\`${value.replace(/`/g, "'")}\``;
+const code = (value: string) => `\`${value.replace(/`/g, "'").replace(/[\r\n]+/g, ' ')}\``;
 const bullets = (items: string[], mark = '-') => items.map((item) => `${mark} ${item}`).join('\n');
 const checkLine = (check: { cwd: string; command: string }) =>
   `${code(check.command)} in ${code(check.cwd)}`;
@@ -316,7 +316,8 @@ export function planDrift(
   deviations: PlanDeviation[],
   inherited: string[] = [],
 ): { missing: string[]; section: string } {
-  const exempt = new Set(inherited);
+  const own = new Set(plannedFiles(plan));
+  const exempt = new Set(inherited.filter((file) => !own.has(file)));
   const planned = new Set(
     plannedFiles(plan).filter((file) => checkoutOf(file) === slug && !exempt.has(file)),
   );

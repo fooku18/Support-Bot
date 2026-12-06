@@ -193,8 +193,16 @@ const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_work
 export const PLAN_MAX_CHARS = 2500;
 const PLAN_CALLER_REFUSALS = 3;
 const PLAN_DEVIATION_REFUSALS = 2;
+const MAX_PLAN_DEVIATIONS = 100;
+const DEVIATIONS_LISTED = 40;
 
 const planText = (max: number) => z.string().trim().min(1).max(max);
+const oneLineSearch = z
+  .string()
+  .trim()
+  .min(3)
+  .max(200)
+  .refine((text) => !/[\r\n]/.test(text), 'a search is one line');
 const planSchema = z.object({
   goal: planText(300).describe('What the change achieves for the user, in one or two sentences.'),
   acceptance: z
@@ -216,11 +224,7 @@ const planSchema = z.object({
                 'A function, type, export, endpoint, route, event or config key the change adds or changes.',
               ),
               new: z.boolean().describe('True when the plan adds it.'),
-              search: z
-                .string()
-                .trim()
-                .min(3)
-                .max(200)
+              search: oneLineSearch
                 .optional()
                 .describe(
                   'Required unless new: the fixed string its callers write, such as a qualified name, a route path or an event or config key. The harness searches every cloned checkout for it at its base commit.',
@@ -1022,7 +1026,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const changed = await withMirrorLock(context.workspaceId, () =>
       changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
     );
-    const stored = readDeviationReasons(paths);
+    const stored = readDeviationReasons(paths, confirmation.planSha256);
     const reasons = [
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
       ...deviations,
@@ -1030,16 +1034,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const drift = planDrift(plan, record.slug, changed, reasons, confirmation.inherited);
     const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
     const count =
-      drift.missing.length > 0 && implementing
-        ? takePlanRefusal(paths, context.runId, 'deviationRefusals', PLAN_DEVIATION_REFUSALS)
+      drift.missing.length > 0 && drift.missing.length <= MAX_PLAN_DEVIATIONS && implementing
+        ? takePlanRefusal(paths, context.runId, `deviation:${record.slug}`, PLAN_DEVIATION_REFUSALS)
         : null;
     if (count !== null) {
+      const listed = drift.missing.slice(0, DEVIATIONS_LISTED);
+      const more = drift.missing.length - listed.length;
       throw new SandboxRefusal(
-        `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${drift.missing.join(', ')}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
+        `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
       );
     }
     if (deviations.length > 0)
-      recordDeviationReasons(paths, {
+      recordDeviationReasons(paths, confirmation.planSha256, {
         ...stored,
         ...Object.fromEntries(
           deviations.map(({ file, reason }) => [workspacePath(file), reason.trim()]),
@@ -1078,7 +1084,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               reason: z.string().trim().min(1).max(200),
             }),
           )
-          .max(100)
+          .max(MAX_PLAN_DEVIATIONS)
           .optional()
           .describe(
             "A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.",
@@ -1273,7 +1279,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           if (checked.problems.length > 0) throw refuse(checked.problems, '');
           const count =
             checked.gaps.length > 0
-              ? takePlanRefusal(paths, context.runId, 'callerRefusals', PLAN_CALLER_REFUSALS)
+              ? takePlanRefusal(paths, context.runId, 'caller', PLAN_CALLER_REFUSALS)
               : null;
           if (count !== null) {
             throw refuse(
@@ -1330,6 +1336,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             ...new Set([
               ...(previous?.inherited ?? []),
               ...(previous?.plan ? plannedFiles(previous.plan) : []),
+              ...(previous ? Object.keys(readDeviationReasons(paths, previous.planSha256)) : []),
             ]),
           ];
           recordPlanConfirmation(paths, {
@@ -1363,12 +1370,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       description:
         'List the files of every cloned checkout that contain a fixed string at the commit it was cloned at, as <checkout>/<path> (lockfiles and minified files left out). Use it for each symbol, endpoint path, route, event or config key the plan changes, and list the matches as callers; propose_plan runs the same search.',
       inputSchema: z.object({
-        search: z
-          .string()
-          .trim()
-          .min(3)
-          .max(200)
-          .describe('The fixed string as callers write it, such as a qualified name.'),
+        search: oneLineSearch.describe(
+          'The fixed string as callers write it, such as a qualified name.',
+        ),
       }),
       execute: async ({ search }) => {
         context.signal.throwIfAborted();

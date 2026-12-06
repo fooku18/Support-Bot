@@ -408,10 +408,23 @@ describe('planDrift', () => {
   });
 
   it("an earlier plan's files in the thread are neither beyond this plan nor owed by it", () => {
-    const inherited = [`${APP}/src/old.ts`, `${APP}/docs/price.md`];
+    const inherited = [`${APP}/src/old.ts`, `${APP}/src/older.ts`];
     expect(
-      planDrift(planned, APP, ['src/price.ts', 'src/cart.ts', 'src/old.ts'], [], inherited),
+      planDrift(
+        planned,
+        APP,
+        ['src/price.ts', 'src/cart.ts', 'docs/price.md', 'src/old.ts'],
+        [],
+        inherited,
+      ),
     ).toEqual({ missing: [], section: '' });
+  });
+
+  it('a file this plan lists stays owed even when an earlier plan listed it too', () => {
+    expect(
+      planDrift(planned, APP, ['src/price.ts', 'src/cart.ts'], [], [`${APP}/docs/price.md`])
+        .missing,
+    ).toEqual(['`group__app/docs/price.md` (planned, unchanged)']);
   });
 
   it('a diff that matches the plan needs nothing', () => {

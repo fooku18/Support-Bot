@@ -742,12 +742,17 @@ up to 4 media names that `screenshot` or `record_video` returned and
    files and source maps left out) are compared with the confirmed plan's
    changes and the callers that need a change. Each changed file the plan
    doesn't list, and each planned file left unchanged, needs a one-line
-   reason in `planDeviations`. In the run that confirmed the plan and in its
-   handoff run, a missing reason refuses with the list and the plan's
-   acceptance criteria, at most twice per run; follow-up runs, CI fix runs
-   and the third attempt publish anyway. The merge request's bot section
-   lists those files under "Changes beyond the plan", with the reason or "no
-   reason given". A record without a stored plan skips the comparison.
+   reason in `planDeviations`; the reasons are kept for the plan
+   (`plan-deviations.json`), so later publishes keep them. Files of earlier
+   plans in the thread, and files that had reasons under them, are left out
+   unless this plan lists them. In the run that confirmed the plan and in
+   its handoff run, a missing reason refuses with the list and the plan's
+   acceptance criteria, at most twice per checkout and run; follow-up runs,
+   CI fix runs, the third attempt and more missing reasons than
+   `planDeviations` takes (100) publish anyway. The merge request's bot
+   section lists those files under "Changes beyond the plan" (at most 4,000
+   characters), with the reason or "no reason given". A record without a
+   stored plan skips the comparison.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the
