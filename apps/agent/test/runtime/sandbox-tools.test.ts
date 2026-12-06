@@ -18,6 +18,7 @@ import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
+import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.js';
 import {
   planSha256,
   readPlanConfirmation,
@@ -578,6 +579,288 @@ describe('propose_plan', () => {
     t.controller().abort();
     await t.nextRun();
     expect(await t.text('exec', { command: 'echo again' })).toContain('again');
+  });
+});
+
+describe('repository rule files', () => {
+  const RULES = {
+    id: 78,
+    path: 'group/rules',
+    files: {
+      'AGENTS.md': 'ROOT_RULES\n',
+      'web/AGENTS.md': 'WEB_RULES\n',
+      'web/src/app.ts': 'export {};\n',
+      '.claude/rules/sql.md': '---\npaths: ["**/*.sql"]\n---\nSQL_RULES\n',
+    },
+  };
+  const rules = async (t: Awaited<ReturnType<typeof toolsFixture>>) =>
+    (await t.binding().rules(32 * 1024)) ?? '';
+
+  it('the clone and each read add rule files with a note; a later run shows the root files in its first request and refuses writes until their rules were shown', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    const cloned = await t.text('clone_repository', { project: 'group/rules' });
+    expect(cloned).toContain('Repository rules updated: group__rules/AGENTS.md.');
+    expect(cloned).not.toContain('ROOT_RULES');
+    expect(await rules(t)).toContain('ROOT_RULES');
+    expect(await rules(t)).not.toContain('WEB_RULES');
+    const read = await t.text('mastra_workspace_read_file', {
+      path: 'group__rules/web/src/app.ts',
+    });
+    expect(read).toContain('Repository rules updated: group__rules/web/AGENTS.md.');
+    expect(read).not.toContain('WEB_RULES');
+    expect(await rules(t)).toContain('WEB_RULES');
+    expect(await rules(t)).not.toContain('SQL_RULES');
+    expect(
+      await t.text('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
+    ).not.toContain('Repository rules updated');
+    expect(t.acquires()).toBe(0);
+
+    t.confirm();
+    await t.nextRun();
+    const first = await rules(t);
+    expect(first).toContain('ROOT_RULES');
+    expect(first).not.toContain('WEB_RULES');
+    const write = { path: 'group__rules/web/db/q.sql', content: 'select 1;\n' };
+    const other = { path: 'group__rules/web/db/r.sql', content: 'select 2;\n' };
+    const step = await Promise.all(
+      [write, other].map((args) =>
+        t.call('mastra_workspace_write_file', args).catch((error: unknown) => error),
+      ),
+    );
+    expect(step[0]).toMatchObject({
+      message: expect.stringContaining(
+        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
+      ),
+    });
+    expect(step[1]).toMatchObject({
+      message: expect.stringContaining(
+        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/r.sql',
+      ),
+    });
+    expect(await rules(t)).toContain('SQL_RULES');
+    expect(await t.text('mastra_workspace_write_file', write)).toContain('Wrote 10 bytes');
+    expect(await t.text('mastra_workspace_write_file', other)).toContain('Wrote 10 bytes');
+    await t.call('mastra_workspace_write_file', {
+      path: 'group__rules/web/AGENTS.md',
+      content: 'CHANGED\n',
+    });
+    await t.nextRun();
+    await expect(
+      t.call('mastra_workspace_edit_file', {
+        path: 'group__rules/web/db/q.sql',
+        old_string: 'select 1;',
+        new_string: 'select 2;',
+      }),
+    ).rejects.toThrow('read any it does not show with read_file, and repeat the write');
+    expect(await rules(t)).toContain('WEB_RULES');
+    expect(await rules(t)).not.toContain('CHANGED');
+  });
+
+  it('drives two model requests through the context budget: a write waits for the request that shows its rules', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    await t.nextRun();
+    const processor = new ContextBudgetProcessor(100_000, (maxChars) =>
+      t.binding().rules(maxChars),
+    );
+    const request = async () =>
+      JSON.stringify(
+        await processor.processLLMRequest({
+          prompt: [
+            { role: 'system', content: 'instructions' },
+            { role: 'user', content: [{ type: 'text', text: 'carry out the plan' }] },
+          ],
+        } as never),
+      );
+    const first = await request();
+    expect(first).toContain('ROOT_RULES');
+    expect(first).not.toContain('WEB_RULES');
+    expect(
+      await t.text('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
+    ).toContain('Repository rules updated: group__rules/web/AGENTS.md.');
+    const write = { path: 'group__rules/web/src/app.ts', content: 'export const a = 1;\n' };
+    await expect(t.call('mastra_workspace_write_file', write)).rejects.toThrow(
+      'Repository rules updated: group__rules/web/AGENTS.md; they apply to group__rules/web/src/app.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
+    );
+    expect(await request()).toContain('WEB_RULES');
+    expect(await t.text('mastra_workspace_write_file', write)).toContain('Wrote');
+  });
+
+  it('a revoked GitLab binding stops the rules message from the next request on', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    let revoked = false;
+    await t.nextRun({
+      authorize: async () => {
+        if (revoked) throw new Error('service_binding_revoked');
+      },
+    });
+    expect(await rules(t)).toContain('ROOT_RULES');
+    revoked = true;
+    expect(await rules(t)).toBe('');
+    revoked = false;
+    expect(await rules(t)).toContain('ROOT_RULES');
+  });
+
+  it('a write under a revoked binding discovers no rules', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    let revoked = false;
+    await t.nextRun({
+      authorize: async () => {
+        if (revoked) throw new Error('service_binding_revoked');
+      },
+    });
+    expect(await rules(t)).toContain('ROOT_RULES');
+    revoked = true;
+    await expect(
+      t.call('mastra_workspace_write_file', { path: 'group__rules/web/db/q.sql', content: 'x' }),
+    ).rejects.toThrow('service_binding_revoked');
+    revoked = false;
+    const after = await rules(t);
+    expect(after).not.toContain('WEB_RULES');
+    expect(after).not.toContain('SQL_RULES');
+  });
+
+  it('a binding revoked while the rules are collected shows nothing and marks nothing shown', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    let revoked = false;
+    await t.nextRun({
+      authorize: async () => {
+        if (revoked) throw new Error('service_binding_revoked');
+      },
+      gitlab: async (operation) => {
+        const result = await t.gitlab(operation);
+        if (operation.kind === 'get_project') revoked = true;
+        return result;
+      },
+    });
+    expect(await rules(t)).toBe('');
+    revoked = false;
+    await expect(
+      t.call('mastra_workspace_write_file', { path: 'group__rules/top.txt', content: 'x' }),
+    ).rejects.toThrow(
+      'Repository rules updated: group__rules/AGENTS.md; they apply to group__rules/top.txt; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
+    );
+  });
+
+  it('retries an access check GitLab did not answer, and keeps a refusal for the run', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    const unidentified: Record<string, unknown> = {
+      partial: { id: 78 },
+      null: { id: null, path_with_namespace: null },
+      typed: { id: '78', path_with_namespace: 'group/rules' },
+      empty: { id: 78, path_with_namespace: '' },
+    };
+    let answers: string[] = ['throw', 'timeout', ...Object.keys(unidentified)];
+    let checks = 0;
+    const gitlab: SandboxToolsContext['gitlab'] = async (operation) => {
+      if (operation.kind !== 'get_project') return t.gitlab(operation);
+      checks++;
+      const answer = answers.shift() ?? 'ok';
+      if (answer === 'throw') throw new Error('socket hang up');
+      if (answer === 'ok') return t.gitlab(operation);
+      if (answer in unidentified) {
+        const full = await t.gitlab(operation);
+        return { ...full, data: unidentified[answer] };
+      }
+      return {
+        ok: false,
+        operation: operation.kind,
+        project: '78',
+        data: null,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+        errorCategory: answer === 'timeout' ? 'timeout' : 'not_found',
+        error: answer,
+      };
+    };
+    const read = () =>
+      t.call('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' });
+    await t.nextRun({ gitlab });
+    expect(await rules(t)).toBe('');
+    for (let refused = 0; refused < 5; refused++)
+      await expect(read()).rejects.toThrow(/Refused for now: GitLab did not answer/);
+    expect(await rules(t)).toContain('ROOT_RULES');
+    expect(JSON.stringify(await read())).toContain('export');
+    expect(checks).toBe(7);
+
+    answers = ['not_found'];
+    await t.nextRun({ gitlab });
+    await expect(read()).rejects.toThrow(/is not readable/);
+    expect(await rules(t)).toBe('');
+    await expect(read()).rejects.toThrow(/is not readable/);
+    expect(checks).toBe(8);
+  });
+
+  it('lets a cancellation through the rules callback', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    await t.nextRun();
+    t.controller().abort();
+    await expect(t.binding().rules(32 * 1024)).rejects.toThrow();
+    await t.nextRun({
+      gitlab: async () => {
+        t.controller().abort();
+        throw new DOMException('This operation was aborted', 'AbortError');
+      },
+    });
+    await expect(t.binding().rules(32 * 1024)).rejects.toThrow(/aborted/);
+    await t.nextRun({
+      gitlab: async (operation) => {
+        t.controller().abort();
+        return {
+          ok: false,
+          operation: operation.kind,
+          project: '78',
+          data: null,
+          pagination: {},
+          truncated: false,
+          warnings: [],
+          errorCategory: 'timeout',
+          error: 'timeout',
+        };
+      },
+    });
+    await expect(t.binding().rules(32 * 1024)).rejects.toThrow(/aborted/);
+  });
+
+  it('a run whose workspace access is gone shows none of its rules', async () => {
+    const t = await toolsFixture({ projects: [RULES] });
+    await t.call('clone_repository', { project: 'group/rules' });
+    t.confirm();
+    await t.nextRun({
+      gitlab: async (operation) => ({
+        ok: false,
+        operation: operation.kind,
+        project: '78',
+        data: null,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+        error: '404 Project Not Found',
+      }),
+    });
+    expect(await rules(t)).toBe('');
+    for (const [name, args] of [
+      ['mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }],
+      ['mastra_workspace_write_file', { path: 'group__rules/web/x.ts', content: 'x' }],
+      ['exec', { command: 'true' }],
+    ] as Array<[string, unknown]>)
+      await expect(t.call(name, args), name).rejects.toThrow(/is not readable/);
+    expect(await rules(t)).toBe('');
+    await t.nextRun({ gitlabHost: 'gitlab.example.org' });
+    expect(await rules(t)).toBe('');
+    await expect(
+      t.call('mastra_workspace_read_file', { path: 'group__rules/web/src/app.ts' }),
+    ).rejects.toThrow(/another GitLab instance/);
+    expect(await rules(t)).toBe('');
   });
 });
 

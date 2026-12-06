@@ -540,8 +540,8 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json`, `coding-publish.json` and
-`coding-babysit.json` (T5) and only on a test instance.
+Opt-in, for `coding-sandbox.json`, `coding-rules.json`, `coding-publish.json`
+and `coding-babysit.json` (T5) and only on a test instance.
 `test:stack:up --coding-mode sandbox` (or `publish` or `babysit`) adds
 `deploy/compose.sandbox.yaml`:
 
@@ -586,6 +586,12 @@ containers, unused volumes and networks, checkouts, provided git
 dependencies, media, stored Compose overrides; images stay as a cache)
 and records the counts as `sandboxReset`. A failed reset is BLOCKED
 (`sandbox_reset_failed`).
+
+`coding-rules.json` also needs the rule files of
+[`tests/live/fixtures/gitlab-project/repository-rules/`](../tests/live/fixtures/gitlab-project/README.md)
+on the project's target branch: the agent writes `notes/SUPPORT_AGENT_RULES.md`
+without reading the rules, and the file must follow `notes/AGENTS.md` and
+`.claude/rules/notes.md`.
 
 ## Coding publish
 

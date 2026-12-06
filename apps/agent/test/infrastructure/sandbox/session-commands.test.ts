@@ -28,7 +28,7 @@ describe('commands in the sandbox', () => {
   it('runs exec in the checkout and mirrors what it changed', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const outcome = await session.exec({
       command: 'printf "made by a command\\n" > made.txt && pwd && echo done',
       timeoutMs: 5000,
@@ -44,7 +44,7 @@ describe('commands in the sandbox', () => {
   it('caps exec at SANDBOX_COMMAND_TIMEOUT_MS', async () => {
     const f = await sessionFixture({ commandTimeoutMs: 500 });
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const started = Date.now();
     const outcome = await session.exec({ command: 'sleep 10', timeoutMs: 60_000 });
     expect(outcome).toMatchObject({ ok: false, uncertain: true, failureClass: 'timeout' });
@@ -54,7 +54,7 @@ describe('commands in the sandbox', () => {
   it('runs verify past SANDBOX_COMMAND_TIMEOUT_MS up to the deadline and records the mirror digest', async () => {
     const f = await sessionFixture({ commandTimeoutMs: 300 });
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     // The check also reformats a tracked file: the record binds to the tree after it.
     const verified = await session.verify({
       command: 'sleep 1.5 && printf "readme, formatted\\n" > README.md && echo checked',
@@ -85,7 +85,7 @@ describe('commands in the sandbox', () => {
   it('kills verify at the deadline and refuses one without time left', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const started = Date.now();
     const verified = await session.verify({ command: 'sleep 10', deadlineAt: Date.now() + 1500 });
     expect(verified).toMatchObject({ ok: false, failureClass: 'timeout' });
@@ -101,7 +101,7 @@ describe('commands in the sandbox', () => {
   it('fails a passing check whose changes the mirror refused', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const before = await checkoutDigest(f.mirrorDir, SANDBOX_TREE_POLICY);
     const verified = await session.verify({
       command: 'head -c 17825792 /dev/zero > huge.bin',
@@ -119,7 +119,7 @@ describe('commands in the sandbox', () => {
   it('runs a background process through the daemon and mirrors it after its stop', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const id = await session.daemon((client, signal) =>
       client.startProcess(
         { command: 'echo generated > generated.txt; echo started; sleep 30', cwd: SLUG },
@@ -140,7 +140,7 @@ describe('commands in the sandbox', () => {
   it('refuses a cwd that is no directory in the sandbox, uncounted', async () => {
     const f = await sessionFixture();
     const session = f.session();
-    await session.clone(PROJECT);
+    await session.cloneRecord(PROJECT);
     const refused = await session
       .exec({ command: 'ls', cwd: 'no-such-dir' })
       .catch((error: unknown) => error);

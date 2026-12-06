@@ -33,6 +33,21 @@ export const EXPLORE_WORKSPACE_TOOLS = [
 /** Largest file the read tools load (`read_file` and `grep` read whole files). */
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
+const READ_TOOL_LIMITS = {
+  mastra_workspace_read_file: { mediaTypes: false, maxOutputTokens: 12_000 },
+  mastra_workspace_grep: { maxOutputTokens: 6_000 },
+  mastra_workspace_list_files: { maxOutputTokens: 3_000 },
+} as const;
+
+export function readToolConfig(enabled: (name: string) => boolean) {
+  return Object.fromEntries(
+    Object.entries(READ_TOOL_LIMITS).map(([name, limits]) => [
+      name,
+      { enabled: enabled(name), ...limits },
+    ]),
+  );
+}
+
 /** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
 export class BoundedFilesystem extends LocalFilesystem {
   override async readFile(...args: Parameters<LocalFilesystem['readFile']>) {
@@ -110,7 +125,7 @@ export async function createExploreBinding(
     tools: {
       enabled: false,
       ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: { enabled: true, mediaTypes: false },
+      ...readToolConfig(() => true),
       hooks: {
         beforeToolCall: () => context.authorize(),
         afterToolCall: () => context.authorize(),

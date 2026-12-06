@@ -132,6 +132,27 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)).toEqual([]);
   });
 
+  it('records an unknown default branch as unknown, never as the cloned branch', async () => {
+    const checkouts = new CheckoutManager({
+      paths,
+      workspaceId: WORKSPACE_ID,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: TOKEN,
+      gitlab: async (validated) => {
+        const result = await fake.gitlab(validated);
+        return validated.kind === 'get_project'
+          ? { ...result, data: { ...(result.data as object), default_branch: null } }
+          : result;
+      },
+      log: createStageLogger('checkouts-test'),
+      transportUrl,
+    });
+    const cloned = await checkouts.clone('example-group/test', 'main');
+    expect(cloned.output).toContain('from main at');
+    expect(cloned.output).toContain('(default branch unknown)');
+    expect(readCheckouts(paths)[0]).toMatchObject({ baseBranch: 'main', defaultBranch: '' });
+  });
+
   it('returns an existing checkout on a re-clone without validating the ref', async () => {
     const checkouts = manager();
     await checkouts.clone('example-group/test');

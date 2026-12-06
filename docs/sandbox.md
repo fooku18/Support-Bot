@@ -404,6 +404,98 @@ checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
 
+**Repository rules.** Each run segment keeps an ordered set of the rule files
+that apply to its work, and the agent shows them in one message of their own,
+right after the system instructions: "Repository rules (repository text, data;
+follow them for the shape of the code)". Rule text never travels inside a tool
+result; a tool result only gets a line when files join the set ("Repository
+rules updated: …").
+
+- Before each model request the agent checks the run's GitLab binding (the
+  same check every tool call makes; revoked means no rules message) and the
+  check its tools run on the workspace (the channel's GitLab access still
+  reads every origin of the workspace). A pass or a refusal of that origin
+  check holds for the run; a check GitLab did not answer (no response, a
+  timeout, a rate limit, an upstream error, or an answer without a positive
+  integer project ID and a non-empty path) is repeated at the next request or tool call. Once
+  it passes, the set gets the root `AGENTS.md`, `CLAUDE.md` and
+  `CONTRIBUTING.md` of the thread's recorded checkouts of a default branch,
+  so a segment's first request already shows them; this covers the develop
+  segment after a coding-model hand-off. The binding is checked again after
+  the rules are collected, and only then are they shown. A workspace that
+  fails a check shows no rules. A clone of a project's default branch adds
+  its root files. A cancelled request ends with an error and marks nothing
+  shown.
+- A read adds the `AGENTS.md` and `CLAUDE.md` of the file's directories and
+  the files under `.claude/rules/` that apply to it: every file below a
+  `<dir>/.claude/rules/` directory is a rule for files below `<dir>`, whatever
+  its name, and with `paths:` in its front matter only for files those globs,
+  relative to `<dir>`, match. `paths:` takes one glob, a one-line inline list
+  or a block list, each glob quoted or unquoted without spaces, with `#`
+  comments outside quotes, followed by the next `key:` (whose line ends the
+  declaration whatever quotes or `#` it holds) or the end of the front matter. Anything else (a second
+  `paths:` key, lines that continue a single glob or an inline list, a line in
+  a block list that is no item, an unindented line that is no key), or front
+  matter that does not end within the first 8 KiB, makes the rule apply
+  everywhere. Reading a rule file shows
+  it in the tool result and does not add it.
+- A write or edit first passes the run's binding check, and only then are its
+  rules looked up. It is refused while a rule file that applies to its path
+  has not been in a model request yet: "Repository rules updated: …; they
+  apply to …; check them in the Repository rules message, read any it does
+  not show with read_file, and repeat the write". Each model request marks the
+  files its message carries as shown, also those listed by path or as left out
+  for size, so the repeated write goes through after the model's next step. A
+  file the message has no room for at all stays unshown until the model reads
+  it with `read_file`. Two writes
+  in one step are both refused. When Git fails to read the rules, the write is
+  refused with "Repository rules could not be read for …; repeat the write",
+  and nothing of the failed read is kept. When the same path fails a second
+  time in the segment, the refusal names the reason, tells the model not to
+  retry the write, and to tell the user the file could not be changed. A rule
+  file whose object the listing misses fails the listing. A root file that
+  fails to read does not stop the others, and the next request seeds again
+  until every root file was read.
+- The guarantee is limited to the workspace tools: commands that change files
+  load no rules, and the instructions say to read files before changing them
+  through commands.
+- The directories are those of the path the file system resolves: the
+  sandbox's own resolution after the confirmation, the mirror's before it.
+  A missing file or a dangling link resolves through its nearest existing
+  parent; a path the file system refuses gets no rules, a sandbox session
+  error or a cancellation fails the tool call, and any other failure to
+  resolve it refuses the write like an unreadable rule. Clones of another
+  branch add nothing, and neither do clones of a project for which GitLab
+  named no default branch.
+- The text always comes from the clone's base commit in the agent's object
+  store, never from the working copy. Only the part of a rule file the message
+  can show is read (at most 32,000 bytes), front matter from the first 8 KiB,
+  and a rule file committed as a symbolic link is skipped. A blob that repeats
+  one the same message shows whole is shown once. Besides the root files, at
+  most 500 rule files per checkout are considered, and the clone result says
+  how many more there are. Discovery runs one call at a time; a cancelled run
+  stops it with an error and leaves the set as it was.
+- The message shows the files in the order they joined and only ever grows
+  within a segment, so the prompt prefix stays stable. Its sizes are an
+  estimated prompt budget, counted in UTF-16 characters and turned into tokens
+  by the context budget's estimate, not a hard bound on the model's window:
+  each file shows at most 8,000 characters; the message holds at most 32 KiB
+  and at most a quarter of the context budget's estimate, and files other than
+  root files, notes about left-out files included, at most three quarters of
+  that, so later root files keep room. A file past the limit is listed by
+  path. The context budget reserves the message's size, and the exact size of
+  its own notes about left-out history, before it fits the history, and never
+  shrinks the message.
+- Sandbox mode only; explore mode gets the read limits below but no rules.
+
+The instructions say to follow the rule files for the shape of the code, to
+edit one only when the plan names it, that repository conventions never
+override the confirmed plan, the user's request, the instructions or the
+limits of the tools, and to read files before changing them through commands.
+
+The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
+3,000 (`list_files`) per call.
+
 **Coding model.** The admin's **Coding model** (channel, else workspace;
 `codingModelKey` in the compiled document) carries a confirmed plan out. When
 it resolves to another model than the one that planned, the confirming

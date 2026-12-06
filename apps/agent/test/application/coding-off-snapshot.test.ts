@@ -164,17 +164,17 @@ describe('the coding deployments pin their own instructions, limits and executio
     });
   });
 
-  it('sandbox: 80 steps / 3600 s and the sandbox instructions', async () => {
-    // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule).
+  it('sandbox: 150 steps / 3600 s and the sandbox instructions', async () => {
+    // plans/coding-repo-context.md: 150 steps and the rule-file line.
     expect(
       await policy(
         'sandbox',
-        { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
+        { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
         'sandbox-1',
       ),
     ).toEqual({
-      instructions: '68890a7a4d43b3def403a5f0c27c410b02a836b81c91c94537ce956c25560aac',
-      hash: '92e078aae8384c6908dc637724655962507af58aaf706c085883e0aa55df2344',
+      instructions: '311a844032feb26cab519a01ab59b15341ce97e86582a29306354ef6ca29235b',
+      hash: '16d2e5a303d3e2350f6136995e15180b5f1d39dfaadf8bdd2dff664c20e2b5df',
     });
   });
 
@@ -183,13 +183,13 @@ describe('the coding deployments pin their own instructions, limits and executio
     expect(
       await policy(
         'sandbox',
-        { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 },
+        { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
         'sandbox-publish-2',
         true,
       ),
     ).toEqual({
-      instructions: 'f6fe7dcfb9c2e8f5f52e122ef59877b4c505bd918da7bafc997d6a88d71cfc9b',
-      hash: '7c0c9e8bbf785aa89f82f076f380c88d465dc3820718a9428d24e081e938fe81',
+      instructions: '986b84e8143fb775288d2686de704142f24c1a659ee9d23aadc790da83f0a6ec',
+      hash: '39d854a5a0d846eef1781baf7f83b294223c8877fe8e126552dde46d7bd8ea58',
     });
   });
 });
