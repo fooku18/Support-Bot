@@ -1023,6 +1023,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const confirmation = readPlanConfirmation(paths);
     const plan = confirmation?.plan;
     if (!plan) return '';
+    const stored = readDeviationReasons(paths, confirmation.planSha256);
+    if (deviations.length > 0)
+      recordDeviationReasons(paths, confirmation.planSha256, {
+        ...stored,
+        ...Object.fromEntries(
+          deviations.map(({ file, reason }) => [workspacePath(file), reason.trim()]),
+        ),
+      });
     let changed: string[];
     try {
       changed = await withMirrorLock(context.workspaceId, () =>
@@ -1035,7 +1043,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
       return '## Changes beyond the plan\n\nThe changed files could not be compared with the plan.';
     }
-    const stored = readDeviationReasons(paths, confirmation.planSha256);
     const reasons = [
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
       ...deviations,
@@ -1053,13 +1060,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
       );
     }
-    if (deviations.length > 0)
-      recordDeviationReasons(paths, confirmation.planSha256, {
-        ...stored,
-        ...Object.fromEntries(
-          deviations.map(({ file, reason }) => [workspacePath(file), reason.trim()]),
-        ),
-      });
     return drift.section;
   };
 
