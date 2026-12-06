@@ -33,7 +33,7 @@ export interface WatchThread {
 /** A fix run admitted (or about to be) for one failed pipeline. */
 export interface WatchFix {
   pipelineId: number;
-  /** The admission's event ID: one fix run per pipeline, also across a restart. */
+  retry: 0 | 1 | 2;
   eventId: string;
   /** The commit the failed pipeline ran for; a fix run's publication changes `sha`. */
   sha: string;
@@ -112,16 +112,15 @@ const MAX_PUBLISHED = 12;
  */
 const SLUG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,223}$/;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})$/;
+const FIX_EVENT = /^ci-fix:([A-Za-z0-9_][A-Za-z0-9._-]{0,223}):(\d{1,16})(?::r[12])?$/;
 const validSlug = (slug: string) => SLUG.test(slug) && !slug.includes('..');
 /** A run's ID, as the agent's requests table holds it. */
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // eslint-disable-next-line no-control-regex -- matches control characters on purpose
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-/** The fix run's event ID for a failed pipeline: one fix run per pipeline, also across a restart. */
-export function fixEventId(slug: string, pipelineId: number): string {
-  return `ci-fix:${slug}:${pipelineId}`;
+export function fixEventId(slug: string, pipelineId: number, retry: WatchFix['retry'] = 0): string {
+  return `ci-fix:${slug}:${pipelineId}${retry ? `:r${retry}` : ''}`;
 }
 
 /**
@@ -180,16 +179,19 @@ function asEnded(value: unknown): WatchEnded | null | undefined {
   return nonEmpty(e.key) && nonEmpty(e.text) ? { key: e.key, text: e.text } : undefined;
 }
 
-function asFix(value: unknown): WatchFix | null | undefined {
+function asFix(slug: string, value: unknown): WatchFix | null | undefined {
   if (value === null) return null;
   if (typeof value !== 'object') return undefined;
   const f = value as Record<string, unknown>;
-  return count(f.pipelineId) &&
-    nonEmpty(f.eventId) &&
+  const retry = f.retry === undefined ? 0 : f.retry;
+  return (retry === 0 || retry === 1 || retry === 2) &&
+    count(f.pipelineId) &&
+    f.eventId === fixEventId(slug, f.pipelineId, retry) &&
     typeof f.sha === 'string' &&
     SHA.test(f.sha) &&
     count(f.startedAtMs)
     ? {
+        retry,
         pipelineId: f.pipelineId,
         eventId: f.eventId,
         sha: f.sha,
@@ -209,7 +211,7 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   if (value === null || typeof value !== 'object') return null;
   const assignment = value.assignment as Record<string, unknown> | null | undefined;
   const thread = asThread(value.thread);
-  const fix = asFix(value.fix);
+  const fix = asFix(slug, value.fix);
   const ended = asEnded(value.ended);
   if (
     value.version !== 1 ||
