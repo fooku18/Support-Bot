@@ -70,8 +70,11 @@ talk and messages meant for someone else stay silent.
 Files without text from the requester and the request controls above skip
 the model; files without text from others stay silent. The model is also skipped for a message that would
 not start a follow-up anyway (replies disabled, or a posted question
-awaits an answer). When the model fails or takes longer than 5 seconds, the
-message stays silent; a mention still starts a run.
+awaits an answer). When the model fails or takes longer than 5 seconds, a
+message of the requester starts the follow-up anyway, so an outage of the
+model never swallows the requester's instructions; a message of anyone else
+stays silent, and a mention still starts a run. The adapter logs
+`thread reply decider unavailable; requester reply accepted|automatic reply skipped`.
 
 The decider is any model that serves the Jev API (`POST /v1/systemone`),
 such as Jev or a self-hosted clone like clef-flash. Configure it on the
@@ -98,6 +101,17 @@ ever removes answers. The adapter logs
 call as `new thread decider unavailable; retrying after acknowledgement`
 and a failed retry as `new thread decider unavailable after retry`. A
 restart of the adapter during the retry loses that message's run.
+
+The adapter acknowledges a mention or thread reply only after handling it.
+Answering a question waits for the resume, which can take longer than
+Slack's 3 seconds, so Slack may redeliver the event with the same
+`event_id`. The adapter remembers each event it is handling, and each it
+handled, for 15 minutes (at most 10,000 events). A redelivery waits for
+the first handling and is then acknowledged, logged as `reply|mention
+redelivery joined event_id=…`. It never resumes or starts a second time. A
+failed handling stays unacknowledged and is forgotten, so Slack's next
+delivery handles it again. The memory is per process: a redelivery after
+an adapter restart is handled again, as before.
 
 The URL must use `https`. For a follow-up the adapter sends the message text (up to 2,000
 characters) and the three thread messages before it (up to 500 characters

@@ -39,6 +39,8 @@ import {
   NativeInputEncodingError,
 } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
+import { ConfigUnavailable } from '../contracts/config-unavailable.js';
+import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { CoordinatorError } from './errors.js';
 import type {
   IdentityRow,
@@ -47,14 +49,18 @@ import type {
   SearchRun,
 } from './agent-options.js';
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
-import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
+import {
+  cancelFix,
+  createNativeAgentStorage,
+  retryableFix,
+} from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
 import {
   createNativeAgentDelivery,
   noticeOperationId,
   withdrawQuestion,
 } from './agent-delivery.js';
-import { fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
+import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
 import { handoffEventId, isCodingEvent, routedFrom, routeEventId } from '../domain/sandbox/plan.js';
 import {
   readRouteHandoff,
@@ -233,7 +239,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
     };
   }
-  async function execute(r: IdentityRow, input: RunInput, handle: ActiveRun, started: () => void) {
+  async function execute(
+    r: IdentityRow,
+    input: RunInput,
+    handle: ActiveRun,
+    started: () => void,
+    lock: PoolClient,
+  ) {
     // Runs before the first await, so a cancellation during preparation aborts it.
     const signal = new AbortController();
     handle.abort = async () => {
@@ -241,12 +253,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
     /** Ends the run's hold on its sandbox; the run's last step. */
     let closeCoding: (() => void) | undefined;
+    let configRefused = false;
     try {
-      return await executeRun(r, input, handle, started, signal, (close) => {
-        closeCoding = close;
-      });
+      const run = () =>
+        executeRun(r, input, handle, started, signal, (close) => {
+          closeCoding = close;
+        });
+      if (!fixRunSlug(r.accepted.eventId)) return await run();
+      return await fixConfigRefusal.run(() => {
+        configRefused = true;
+      }, run);
     } finally {
       closeCoding?.();
+      if (configRefused) {
+        try {
+          await lock.query('BEGIN');
+          await lock.query("SET LOCAL statement_timeout = '2s'");
+          await lock.query(
+            "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
+            [r.run_id, r.accepted.userId],
+          );
+          await lock.query('COMMIT');
+        } catch (error) {
+          await lock.query('ROLLBACK').catch(() => {});
+          options.log.warn(
+            `could not save config refusal marker run_id=${r.run_id} reason=${reason(error)}`,
+          );
+        }
+      }
     }
   }
   async function executeRun(
@@ -751,7 +785,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         steps: ending.steps,
         maxSteps: options.limits.maxSteps,
         forced: ending.forced,
-        noAnswer: !!result.noAnswer,
+        // A segment suspended on a question has no answer yet, and isn't one.
+        noAnswer: !!result.noAnswer && !result.suspended,
         finishReason: segmentFinishReason(result.finishReason),
       });
       return { ...result, text, owner: r.owner };
@@ -805,7 +840,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
-        execute(r, input, handle, done).finally(async () => {
+        execute(r, input, handle, done, lock).finally(async () => {
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
           const left = (running.get(workspaceId) ?? 1) - 1;
           if (left > 0) running.set(workspaceId, left);
@@ -965,7 +1000,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * the task lock).
      */
     fix:
-      false | { current: () => boolean; assigned: () => Promise<boolean>; owner?: string } = false,
+      | false
+      | {
+          current: () => boolean;
+          assigned: () => Promise<boolean>;
+          owner?: string;
+          predecessorEvent?: string;
+        } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -1063,12 +1104,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A fix run continues an existing thread and never abandons a posted question.
         const current = (
           await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1' +
+              (fix.predecessorEvent ? ' FOR UPDATE OF t' : ''),
             [r.task_key],
           )
         ).rows[0];
         if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
           fail('thread_owner_required');
+        if (fix.predecessorEvent) {
+          const prior = await tx.query<{ run_id: string }>(
+            'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+            [r.task_key, fix.predecessorEvent],
+          );
+          if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id, r.task_key)))
+            fail('ci_fix_unpublished');
+        }
         // Also a question whose notice awaits presentation: its run left the
         // task lock before the notice was recorded (C-R9-03).
         if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
@@ -1314,13 +1364,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let started: { runId: string; owner: string };
     try {
       const slug = watch.slug;
+      const { retry, pipelineId } = watch.fix;
       started = await accept(() =>
         start(accepted, undefined, false, false, {
           current,
+          ...(retry ? { predecessorEvent: fixEventId(slug, pipelineId, retry === 2 ? 1 : 0) } : {}),
           assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
         }),
       );
     } catch (error) {
+      if (error instanceof ConfigUnavailable && error.transient)
+        return { outcome: 'busy', reason: error.code };
       if (error instanceof CoordinatorError && error.code === 'answer_delivery_unknown')
         return { outcome: 'delivery_unknown' };
       if (error instanceof CoordinatorError)
@@ -1425,7 +1479,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // (C-R8-01).
         const waiting =
           active.has(found.run_id) || (await openQuestion(found.run_id)) !== undefined;
-        return { state: waiting ? 'waiting' : 'ended', runId: found.run_id };
+        if (waiting) return { state: 'waiting', runId: found.run_id };
+        return {
+          state: 'ended',
+          runId: found.run_id,
+          ...((await retryableFix(options.pool, found.run_id, buildTaskKey(watch.thread)))
+            ? { transientConfigRefusal: true }
+            : {}),
+        };
       },
       admitFix: startFix,
       receipt: async (runId, project) => {
@@ -1675,10 +1736,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     async cancel(runId: string, actor: string, owner: string) {
       const r = await row(runId, actor, owner);
       await authorize(r, 'task.cancel');
-      await options.pool.query(
-        `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
-        [runId, actor],
-      );
+      if (fixRunSlug(r.accepted.eventId)) {
+        await cancelFix(options.pool, runId, actor, r.task_key, owner);
+      } else {
+        await options.pool.query(
+          `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
+          [runId, actor],
+        );
+      }
       const stopping = active.get(runId)?.completion;
       await active.get(runId)?.abort();
       const sandbox = options.coding?.sandbox;

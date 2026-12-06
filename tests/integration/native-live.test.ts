@@ -133,6 +133,66 @@ it('requires provider-annotated citations in the delivered reply and attached an
   );
 });
 
+it('qualifies the stub table only when Slack returns the cells matching the retained answer', () => {
+  const text = '| Service | State |\n| --- | --- |\n| API | Ready |';
+  const delivery = {
+    outcome: 'delivered',
+    slack_ts: '1.2',
+    operation_id: 'op',
+    sha256: hash(text),
+    bytes: Buffer.byteLength(text),
+  };
+  const expected = { table: true, contains: ['Ready'] };
+  const check = (blocks: unknown[], source = text) =>
+    assertAnswer(
+      [
+        {
+          ts: '1.2',
+          user: 'UAPP',
+          blocks,
+          metadata: {
+            event_type: 'support_agent_delivery',
+            event_payload: { operation_id: 'op', answer: true },
+          },
+        },
+      ],
+      { delivery: { ...delivery, sha256: hash(source), bytes: Buffer.byteLength(source) } },
+      'UAPP',
+      expected,
+    );
+  const rows = [
+    ['Service', 'State'],
+    ['API', 'Ready'],
+  ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
+  expect(check([{ type: 'table', rows }]).sha256).toBe(delivery.sha256);
+  const richCell = {
+    type: 'rich_text',
+    elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'API' }] }],
+  };
+  expect(check([{ type: 'table', rows: [rows[0], [richCell, rows[1]![1]]] }]).sha256).toBe(
+    delivery.sha256,
+  );
+  const formatted = text.replace('API', '**[API](https://x.y)**<br>Jobs');
+  const formattedCell = {
+    type: 'rich_text',
+    elements: [
+      {
+        type: 'rich_text_section',
+        elements: [
+          { type: 'link', url: 'https://x.y', text: 'API', style: { bold: true } },
+          { type: 'text', text: '\nJobs' },
+        ],
+      },
+    ],
+  };
+  expect(
+    check([{ type: 'table', rows: [rows[0], [formattedCell, rows[1]![1]]] }], formatted).sha256,
+  ).toBe(hash(formatted));
+  expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
+  rows[1]![1]!.text = 'Changed';
+  expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');
+});
+
 it('verifies canonical inline code against the retained complete answer hash', () => {
   const content = 'The `<title>` element.';
   const message = {

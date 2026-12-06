@@ -338,6 +338,7 @@ export function validateScenario(value, file) {
         'settleSeconds',
         'channelSettings',
         'longAnswer',
+        'table',
         'contains',
         'excludes',
         'mention',
@@ -358,6 +359,7 @@ export function validateScenario(value, file) {
         'route',
         'stopped',
       ]) ||
+      (step.table !== undefined && (step.table !== true || !stub)) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       // Only a delivered answer has a footer.
       (step.stopped !== undefined &&
@@ -1181,6 +1183,63 @@ export async function threadMessages(slack, channel, ts) {
   }
   throw new LiveError('thread_pagination_bound');
 }
+function sectionText(section) {
+  if (section.type !== 'rich_text_section' || !Array.isArray(section.elements))
+    throw new LiveError(
+      `unsupported_delivery_rendering:section:${section.type}:${section.style ?? ''}`,
+    );
+  let part = '';
+  let bold = false;
+  for (const node of section.elements) {
+    const nextBold = (node.type === 'text' || node.type === 'link') && node.style?.bold === true;
+    if (nextBold !== bold) part += '**';
+    bold = nextBold;
+    if (
+      node.type === 'text' &&
+      typeof node.text === 'string' &&
+      node.style?.code === true &&
+      !/[`\r\n]/.test(node.text) &&
+      Object.entries(node.style).every(([k, v]) => k === 'code' || k === 'bold' || !v)
+    ) {
+      const code = '`' + node.text + '`';
+      part += code;
+      continue;
+    }
+    if (
+      node.type === 'text' &&
+      typeof node.text === 'string' &&
+      node.style?.bold === true &&
+      Object.entries(node.style).every(([k, v]) => k === 'bold' || !v)
+    ) {
+      part += node.text;
+      continue;
+    }
+    if (
+      node.type === 'link' &&
+      typeof node.url === 'string' &&
+      Object.entries(node.style ?? {}).every(([k, v]) => k === 'bold' || !v)
+    ) {
+      // Slack abbreviates bare URL labels. The retained whole-answer
+      // hash below must still match; a different original cannot pass.
+      part +=
+        node.truncated === true || !node.text || node.text === node.url
+          ? node.url
+          : '[' + node.text.replace(/[\\[\]]/g, '\\$&') + '](' + node.url + ')';
+      continue;
+    }
+    if (
+      node.type !== 'text' ||
+      typeof node.text !== 'string' ||
+      Object.values(node.style ?? {}).some(Boolean)
+    )
+      throw new LiveError(
+        `unsupported_delivery_rendering:node:${node.type}:${Object.keys(node.style ?? {}).join(',')}`,
+      );
+    part += node.text;
+  }
+  return bold ? part + '**' : part;
+}
+
 export function assertAnswer(messages, inspection, bot, expected, citationIds) {
   const d = inspection.delivery;
   if (!d || d.outcome !== 'delivered' || !d.slack_ts) throw new LiveError('delivery_not_confirmed');
@@ -1200,6 +1259,8 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
   // visible answer blocks. Recognize only bounded canonical Markdown forms;
   // every reconstructed candidate must match the retained whole-answer hash.
   const message = matches[0];
+  if (expected.table && !message.blocks?.some((block) => block.type === 'table'))
+    throw new LiveError('expected_table_missing');
   let text = message.text;
   let candidates;
   let footer;
@@ -1208,6 +1269,21 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
     for (const block of message.blocks) {
       if (block.type === 'actions') continue;
       if (block.type === 'markdown' && typeof block.text === 'string') parts.push(block.text);
+      else if (block.type === 'table' && Array.isArray(block.rows)) {
+        const rows = block.rows.map((row) => {
+          if (!Array.isArray(row)) throw new LiveError('unsupported_table_row');
+          const cells = row.map((cell) => {
+            if (cell?.type === 'raw_text' && typeof cell.text === 'string') return cell.text;
+            if (cell?.type === 'rich_text' && Array.isArray(cell.elements))
+              return cell.elements.map(sectionText).join('\n');
+            throw new LiveError('unsupported_table_cell');
+          });
+          return '| ' + cells.map((cell) => cell.replaceAll('\n', '<br>')).join(' | ') + ' |';
+        });
+        if (!rows.length) throw new LiveError('empty_table');
+        rows.splice(1, 0, '| ' + block.rows[0].map(() => '---').join(' | ') + ' |');
+        parts.push(rows.join('\n'));
+      }
       // The footer (check mark and model key) is a context line outside the answer.
       else if (block.type === 'context' && Array.isArray(block.elements) && footer === undefined)
         footer = block.elements
@@ -1217,62 +1293,6 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
           .replace(/^:warning:/, '⚠️')
           .slice(0, 300);
       else if (block.type === 'rich_text' && Array.isArray(block.elements)) {
-        const sectionText = (section) => {
-          if (section.type !== 'rich_text_section' || !Array.isArray(section.elements))
-            throw new LiveError(
-              `unsupported_delivery_rendering:section:${section.type}:${section.style ?? ''}`,
-            );
-          let part = '';
-          let bold = false;
-          for (const node of section.elements) {
-            const nextBold = node.type === 'text' && node.style?.bold === true;
-            if (nextBold !== bold) part += '**';
-            bold = nextBold;
-            if (
-              node.type === 'text' &&
-              typeof node.text === 'string' &&
-              node.style?.code === true &&
-              !/[`\r\n]/.test(node.text) &&
-              Object.entries(node.style).every(([k, v]) => k === 'code' || k === 'bold' || !v)
-            ) {
-              const code = '`' + node.text + '`';
-              part += code;
-              continue;
-            }
-            if (
-              node.type === 'text' &&
-              typeof node.text === 'string' &&
-              node.style?.bold === true &&
-              Object.entries(node.style).every(([k, v]) => k === 'bold' || !v)
-            ) {
-              part += node.text;
-              continue;
-            }
-            if (
-              node.type === 'link' &&
-              typeof node.url === 'string' &&
-              !Object.values(node.style ?? {}).some(Boolean)
-            ) {
-              // Slack abbreviates bare URL labels. The retained whole-answer
-              // hash below must still match; a different original cannot pass.
-              part +=
-                node.truncated === true || !node.text || node.text === node.url
-                  ? node.url
-                  : '[' + node.text.replace(/[\\[\]]/g, '\\$&') + '](' + node.url + ')';
-              continue;
-            }
-            if (
-              node.type !== 'text' ||
-              typeof node.text !== 'string' ||
-              Object.values(node.style ?? {}).some(Boolean)
-            )
-              throw new LiveError(
-                `unsupported_delivery_rendering:node:${node.type}:${Object.keys(node.style ?? {}).join(',')}`,
-              );
-            part += node.text;
-          }
-          return bold ? part + '**' : part;
-        };
         for (const section of block.elements) {
           if (
             section.type === 'rich_text_list' &&

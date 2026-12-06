@@ -1,7 +1,7 @@
 /** Persistent command state lives beside configuration, outside runtime purge stores. */
 import { createHash, randomUUID } from 'node:crypto';
 import { AdminStore, StoreError } from './store.js';
-import { TOOL_HELP_EXAMPLES, TOOL_KIND_TITLES } from './generated/tool-kinds.js';
+import { TOOL_HELP_EXAMPLES, TOOL_KINDS, TOOL_KIND_TITLES } from './generated/tool-kinds.js';
 import {
   evaluateAuthorization,
   parseAuthorizationPolicy,
@@ -302,6 +302,7 @@ export class ChannelCommands {
         const kinds = [
           ...new Set(assignment?.tools.filter((tool) => tool.ready).map((t) => t.kind)),
         ];
+        const missing = TOOL_KINDS.filter((kind) => !kinds.includes(kind));
         const examples = [
           ...kinds.map((kind) => TOOL_HELP_EXAMPLES[kind]),
           'What did we decide in this thread?',
@@ -311,6 +312,11 @@ export class ChannelCommands {
           'I can summarize this thread and make charts from numbers you share.',
           ...(kinds.length
             ? [`Tools assigned here: ${kinds.map((k) => TOOL_KIND_TITLES[k]).join(', ')}.`]
+            : []),
+          ...(missing.length
+            ? [
+                `Unavailable here: ${missing.map((k) => TOOL_KIND_TITLES[k]).join(', ')}. Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.`,
+              ]
             : []),
           ...examples.map((q) => `• ${q}`),
         ].join('\n');

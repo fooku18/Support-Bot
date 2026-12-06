@@ -47,6 +47,9 @@ import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
+/** How long, and for how many events, a handled Slack event_id is remembered. */
+const EVENT_MEMORY_MS = 15 * 60_000;
+const EVENT_MEMORY_LIMIT = 10_000;
 const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
 
 function verdictDetail(
@@ -174,6 +177,35 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       () => pending.delete(work),
     );
     return work;
+  }
+  // Slack redelivers an event it hasn't seen acknowledged within 3 s, with the
+  // same event_id. Handling acknowledges only after it ends, and answering a
+  // question waits for the resume, which can take longer. A redelivery
+  // therefore joins the handling in flight, or is acknowledged once that
+  // handling succeeded, and never resumes a second time. Staging, 2026-12-05:
+  // the duplicate resume was refused with 409, and the requester got a refusal
+  // notice although the run continued. A failed handling is forgotten, so
+  // Slack's next delivery handles the event again.
+  const events = new Map<string, { work: Promise<unknown>; at: number }>();
+  function once<T>(kind: string, eventId: string | undefined, work: () => Promise<T>) {
+    if (!eventId) return work();
+    const now = Date.now();
+    for (const [key, entry] of events) {
+      if (now - entry.at < EVENT_MEMORY_MS && events.size < EVENT_MEMORY_LIMIT) break;
+      events.delete(key);
+    }
+    const key = `${kind}:${eventId}`;
+    const seen = events.get(key);
+    if (seen) {
+      log.info(`${kind} redelivery joined event_id=${eventId}`);
+      return seen.work as Promise<T>;
+    }
+    const handling = work();
+    events.set(key, { work: handling, at: now });
+    handling.catch(() => {
+      if (events.get(key)?.work === handling) events.delete(key);
+    });
+    return handling;
   }
   const transport = async (path: string, body?: unknown) => {
     const response = await fetch(`${baseUrl}${path}`, {
@@ -521,7 +553,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           ...(env.SLACK_API_URL ? { slackApiUrl: env.SLACK_API_URL } : {}),
         },
         ...(dispatcher ? { dispatcher } : {}),
-        intake: (event, eventId, installation) => track(intake(event, eventId, installation)),
+        intake: (event, eventId, installation) =>
+          track(once('mention', eventId, () => intake(event, eventId, installation))),
         command: (event, eventId, installation, ack) =>
           track(commands.mention(event, eventId, installation, ack)),
         interaction: (envelope, installation) =>
@@ -534,7 +567,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           ),
         reply: (event, eventId, installation) =>
           track(
-            (async () => {
+            once('reply', eventId, async () => {
               if (!eventId) return;
               const answersNewThreads = installations.answersNewThreads(
                 installation.identity.teamId,
@@ -645,13 +678,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 );
                 const detail = verdictDetail(verdict, event);
                 if (verdict.reason === 'decider_unavailable')
-                  log.warn(`thread reply decider unavailable; automatic reply skipped ${detail}`);
+                  log.warn(
+                    `thread reply decider unavailable; ${verdict.reply ? 'requester reply accepted' : 'automatic reply skipped'} ${detail}`,
+                  );
                 else
                   log.info(`automatic reply ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
                 if (!verdict.reply) return;
               }
               await intake(normalized, eventId, installation, current.owner, !current.requester);
-            })(),
+            }),
           ),
       });
     }

@@ -33,8 +33,7 @@ instructions or exposed in Studio telemetry.
 4. On the same page, change the model, the channel prompt or **Answers
    without a mention** if the defaults do not fit: automatic thread replies
    are on, and answering every new thread is off.
-5. Mention the bot in the channel. `@Support Agent !help` lists the tools
-   assigned there.
+5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready instance on the channel’s **Tools** page in the settings console.
 
 The workspace itself must be paired first
 ([Slack app setup](slack-app-setup.md)).

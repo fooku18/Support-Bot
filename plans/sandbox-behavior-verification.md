@@ -385,3 +385,17 @@ drain first.
   application (92 records, `artifacts/native/application/55e4435c`), tools
   (21 records, `artifacts/native/tools/818454e2`) and sandbox (40 records,
   `artifacts/native/sandbox/57f6238a`).
+
+## Integration with main at fe4ff113
+
+- A watch keeps its sandbox hot while waiting for a pipeline. When a
+  settings retry is pending, the watch preserves the retry for the same
+  failed pipeline. Disabling automatic repair still produces a takeover
+  notice when the pipeline fails.
+- When a fix ends without a confirmed publication, its notice names the
+  merge request and asks a person to check the branch and merge request.
+- T0 passed. T1 passed 2,856 package tests with two skipped in admin.
+  T2 passed all 238 root tests. T3 passed application (93 records,
+  `artifacts/native/application/902edbaf`), tools (21 records,
+  `artifacts/native/tools/eda7acaa`) and sandbox (40 records,
+  `artifacts/native/sandbox/0cd394ba`).

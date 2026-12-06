@@ -18,6 +18,7 @@ import { compileDocument } from '../../../admin/src/compile.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import {
   isUncertainPublication,
@@ -610,6 +611,37 @@ describe('the publish tool', () => {
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
     expect(calls).toEqual([`begin ${SLUG}`]);
   });
+
+  it.each([false, true])(
+    'settings refusal after a stale MR update, with a new push %s',
+    async (push) => {
+      const t = await publishFixture();
+      await t.verifiedEdit();
+      await t.call('publish', publish);
+      let stale = false;
+      await t.nextRun({
+        authorize: async () => {
+          if (stale) throw new ConfigUnavailable('CONFIG_TIMEOUT', true);
+        },
+      });
+      if (push) {
+        await t.call('mastra_workspace_write_file', {
+          path: `${SLUG}/src/util.js`,
+          content: 'y\n',
+        });
+        await t.call('verify', { command: 'true' });
+      }
+      t.gl.answers.set('update_merge_request', (validated) => {
+        stale = true;
+        return t.gl.failed(validated, 409, 'stale');
+      });
+      await expect(t.call('publish', publish)).rejects.toThrow(ConfigUnavailable);
+      expect(t.gate.receipts.at(-1)?.outcome).toBe('failed');
+      t.gl.answers.delete('update_merge_request');
+      await t.nextRun();
+      await expect(t.text('publish', publish)).resolves.toContain('merge request !1');
+    },
+  );
 
   it('after a sandbox loss: publishes the same tree from the mirror without an acquire, reusing the pushed commit, and never duplicates the MR', async () => {
     const t = await publishFixture();

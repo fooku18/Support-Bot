@@ -98,7 +98,9 @@ async function setup(env: Record<string, string> = {}) {
     ...env,
   });
   const ack = vi.fn();
-  const send = (text: string, changes: Partial<MentionEvent> = {}) =>
+  // Slack gives every event its own event_id; a redelivery repeats it.
+  let sequence = 0;
+  const send = (text: string, changes: Partial<MentionEvent> = {}, eventId = `Ev${++sequence}`) =>
     handleEnvelope(
       {
         type: 'events_api',
@@ -106,7 +108,7 @@ async function setup(env: Record<string, string> = {}) {
         body: {
           type: 'event_callback',
           team_id: 'T1',
-          event_id: 'Ev1',
+          event_id: eventId,
           event: {
             type: 'app_mention',
             user: 'U1',
@@ -293,6 +295,29 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await reply('cancel');
     expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(2);
     expect(calls.filter((c) => c.path === '/agents/cancel')).toHaveLength(1);
+  });
+
+  it('starts a follow-up of the requester but not of another participant while the reply decider is down', async () => {
+    const { send, calls, responses } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/systemone',
+      THREAD_REPLY_DECIDER_MODEL: 'clef-flash',
+    });
+    responses.set('/v1/systemone', () => new Response('no healthy upstream', { status: 503 }));
+    await send('close the MR', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: true,
+        requester: false,
+        requesterId: 'U9',
+      }),
+    );
+    await send('close the MR', { type: 'message', user: 'U2', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path === '/v1/systemone')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
   });
 
   it('lets the reply decider judge messages of other thread participants', async () => {
@@ -544,6 +569,96 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).toHaveBeenCalledOnce();
   });
 
+  it('answers once when Slack redelivers a reply while the resume is slow, and again after a failed handling', async () => {
+    const { calls, responses, postEphemeral, ack } = await setup();
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-1',
+      }),
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    responses.set('/agents/resume', async () => {
+      await held;
+      return Response.json({ ok: true });
+    });
+    const reply = (eventId: string) =>
+      handleEnvelope(
+        {
+          type: 'events_api',
+          ack,
+          retry_num: 0,
+          body: {
+            type: 'event_callback',
+            team_id: 'T1',
+            event_id: eventId,
+            event: {
+              type: 'message',
+              user: 'U1',
+              channel: 'C1',
+              ts: '1792940000.123456',
+              thread_ts: '1792940000.000001',
+              text: 'De',
+            },
+          },
+        },
+        receiver.deps!,
+      );
+    const resumes = () => calls.filter((c) => c.path === '/agents/resume');
+    // Slack redelivers after 3 s without an acknowledgement, with the same event_id.
+    const first = reply('EvReply');
+    await vi.waitFor(() => expect(resumes()).toHaveLength(1));
+    const redelivered = reply('EvReply');
+    release();
+    await Promise.all([first, redelivered]);
+    // A later redelivery of the handled event is acknowledged as well.
+    await reply('EvReply');
+    expect(resumes()).toHaveLength(1);
+    expect(ack).toHaveBeenCalledTimes(3);
+    expect(postEphemeral).not.toHaveBeenCalled();
+
+    // A failed handling stays unacknowledged, and the next delivery handles it again.
+    ack.mockClear();
+    responses.set('/agents/thread', () => new Response('unavailable', { status: 503 }));
+    await reply('EvRetry');
+    expect(ack).not.toHaveBeenCalled();
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-1',
+      }),
+    );
+    await reply('EvRetry');
+    expect(resumes()).toHaveLength(2);
+    expect(ack).toHaveBeenCalledOnce();
+  });
+
+  it('admits a redelivered mention once while its first delivery is still in flight', async () => {
+    const { send, calls, responses } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    responses.set('/agents/start', async () => {
+      await held;
+      return Response.json({ runId: 'synthetic-run', owner: 'U1' });
+    });
+    const mentions = () => calls.filter((c) => c.path === '/agents/start');
+    const first = send('<@UBOT> hello', {}, 'EvMention');
+    await vi.waitFor(() => expect(mentions()).toHaveLength(1));
+    const redelivered = send('<@UBOT> hello', {}, 'EvMention');
+    release();
+    await Promise.all([first, redelivered]);
+    expect(mentions()).toHaveLength(1);
+  });
+
   it("answers a pending plan with the requester's explicit mention, a confirmation or feedback, as typed", async () => {
     const { send, calls, responses } = await setup();
     const thread = (requester: boolean, question?: string) =>
@@ -610,7 +725,10 @@ describe('native startup command routing at the Socket Mode call site', () => {
         }),
       );
     const started = () =>
-      calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path)).map((c) => c.body);
+      calls
+        .filter((c) => /^\/agents\/(start|followup)$/.test(c.path))
+        // Each mention is its own Slack event.
+        .map((c) => ({ ...(c.body as object), eventId: undefined }));
     const mention = (text: string) => send(text, { thread_ts: '1792940000.000001' });
     thread('tool-ask');
     await mention('<@UBOT> Confirm plan');

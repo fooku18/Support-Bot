@@ -100,7 +100,9 @@ export type FixAdmission =
   | { outcome: 'delivery_unknown' };
 
 /** The fix run of an event ID: never admitted, waiting (active or on a question), or ended. */
-export type FixRunState = { state: 'none' } | { state: 'waiting' | 'ended'; runId: string };
+export type FixRunState =
+  | { state: 'none' }
+  | { state: 'waiting' | 'ended'; runId: string; transientConfigRefusal?: boolean };
 
 export interface CiWatchHooks {
   /** Whether the workspace's thread has an active run (checked again by the admission). */
@@ -529,6 +531,8 @@ export class CiWatchPoller {
 
   private async step(workspaceId: string, stored: CiWatch, hooks: CiWatchHooks): Promise<void> {
     let watch = stored;
+    let retry: 0 | 1 | 2 = 0;
+    let exhausted = false;
     const mr = `!${watch.mrIid}`;
     if (this.now() - watch.publishedAtMs >= WATCH_MAX_AGE_MS)
       throw new WatchEnd(
@@ -561,15 +565,18 @@ export class CiWatchPoller {
       const run = await hooks.fixRun(watch, watch.fix.eventId);
       // Active, or waiting on its question: its publication continues the watch.
       if (run.state === 'waiting') return;
-      if (run.state === 'ended')
+      if (run.state === 'ended' && !run.transientConfigRefusal)
         throw new WatchEnd(
           'unpublished',
-          `The CI fix run for ${mrOf(watch)} published no change, so its pipeline still fails. ${PERSON}: fix it or take over. ${WATCH_ENDS}.`,
+          `The CI fix run for ${mrOf(watch)} ended without a confirmed change. ${PERSON}: check the task branch and merge request. ${WATCH_ENDS}.`,
         );
-      // Saved but never admitted (a busy thread, or a restart in between):
-      // the pipelines are judged again; a pipeline that still fails gets the
-      // same event ID and the same attempt.
-      watch = { ...watch, attempts: watch.attempts - 1, fix: null };
+      retry = watch.fix.retry;
+      const spent = run.state === 'ended' || retry > 0;
+      if (run.state === 'ended') {
+        exhausted = retry === 2;
+        retry = retry === 0 ? 1 : 2;
+      }
+      watch = { ...watch, attempts: watch.attempts - (spent ? 0 : 1), fix: null };
     }
 
     const pipelines = dataOf<unknown[]>(
@@ -593,7 +600,7 @@ export class CiWatchPoller {
           'no-pipeline',
           `No pipeline started for ${short(watch.sha)} on ${mrOf(watch)} within 30 minutes. ${PERSON}: check the project's CI configuration or start a pipeline. ${WATCH_ENDS}.`,
         );
-      this.wait(workspaceId, stored, watch, hooks);
+      this.wait(workspaceId, stored, retry ? stored : watch, hooks);
       return;
     }
     const where = pipeline.web_url || `pipeline ${pipeline.id}`;
@@ -610,7 +617,7 @@ export class CiWatchPoller {
       );
     // Created, pending, running, scheduled and the like: the pipeline still runs.
     if (pipeline.status !== 'failed') {
-      this.wait(workspaceId, stored, watch, hooks);
+      this.wait(workspaceId, stored, retry ? stored : watch, hooks);
       return;
     }
     if (this.options.maxAttempts === 0)
@@ -618,7 +625,18 @@ export class CiWatchPoller {
         'repair-off',
         `Pipeline ${where} of ${mrOf(watch)} failed on ${short(watch.sha)}, and automatic repair is off. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
       );
-    if (watch.attempts >= this.options.maxAttempts)
+    if (retry && stored.fix?.pipelineId !== pipeline.id)
+      throw new WatchEnd(
+        'pipeline-changed',
+        `The settings retry for ${mr} belongs to pipeline ${stored.fix?.pipelineId}. Pipeline ${where} now fails. ${WATCH_ENDS}; a person must check it.`,
+      );
+
+    if (retry && exhausted)
+      throw new WatchEnd(
+        'config-unavailable',
+        `For ${mr}, the settings service was unavailable for the fix run twice; a person must act. ${WATCH_ENDS}.`,
+      );
+    if (!retry && watch.attempts >= this.options.maxAttempts)
       throw new WatchEnd(
         'max-attempts',
         `Pipeline ${where} of ${mrOf(watch)} still fails after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'} (the limit). ${PERSON}: take over. ${WATCH_ENDS}.`,
@@ -627,10 +645,11 @@ export class CiWatchPoller {
     const failed = await this.failedJobs(watch, pipeline);
     const next: CiWatch = {
       ...watch,
-      attempts: watch.attempts + 1,
+      attempts: watch.attempts + (retry ? 0 : 1),
       fix: {
         pipelineId: pipeline.id,
-        eventId: fixEventId(watch.slug, pipeline.id),
+        retry,
+        eventId: fixEventId(watch.slug, pipeline.id, retry),
         sha: watch.sha,
         startedAtMs: stored.fix?.startedAtMs ?? this.now(),
       },
@@ -738,9 +757,21 @@ export class CiWatchPoller {
       "If the failure needs something the sandbox can't provide (secrets, a deployment, other infrastructure), publish nothing and say why in one sentence.",
     ].join('\n');
     // The trace reads took a while: the admission checks the watch again under the task lock.
-    const admission = await hooks.admitFix(workspaceId, watch, prompt, () =>
-      this.current(workspaceId, watch),
+    const admission = await hooks.admitFix(
+      workspaceId,
+      watch,
+      prompt,
+      () =>
+        this.current(workspaceId, watch) &&
+        (!watch.fix?.retry ||
+          readPending(this.options.storageDir, workspaceId, watch.slug) === undefined),
     );
+    if (admission.outcome === 'refused' && admission.reason === 'ci_fix_unpublished')
+      throw new WatchEnd(
+        'unpublished',
+        `The CI fix run for !${watch.mrIid} published no confirmed change. ${WATCH_ENDS}; a person must check the pipeline.`,
+        watch,
+      );
     if (admission.outcome === 'refused')
       throw new WatchEnd(
         'refused',

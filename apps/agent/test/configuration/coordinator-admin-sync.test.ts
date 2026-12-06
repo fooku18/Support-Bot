@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createAdminConfigSync } from '../../src/application/configuration/admin-sync.js';
 import { compileDocument } from '../../../admin/src/compile.js';
 
@@ -43,9 +43,10 @@ it('forwards the complete admin document, and caches only the acknowledged sourc
   });
   const first = sync.refresh();
   const concurrent = sync.refresh();
-  expect(first).toBe(concurrent);
+
   release();
   expect(await first).toEqual({ status: 'applied', version: 7, adminHash: sourceHash });
+  expect(await concurrent).toEqual(await first);
   expect(seen).toEqual(document());
   expect(await sync.refresh()).toEqual({ status: 'unchanged', version: 7, adminHash: sourceHash });
   expect(headers).toHaveLength(2);
@@ -86,7 +87,9 @@ it('refuses unbacked 304, malformed or oversized documents without applying them
     ' '.repeat(1024 * 1024 + 1),
   ];
   let calls = 0;
+  let requests = 0;
   const adminUrl = await peer((_req, res) => {
+    requests++;
     const body = bodies.shift();
     if (body === null) res.writeHead(304).end();
     else res.end(body);
@@ -106,6 +109,7 @@ it('refuses unbacked 304, malformed or oversized documents without applying them
   for (let i = 0; i < 5; i++)
     expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'document' });
   expect(calls).toBe(0);
+  expect(requests).toBe(6);
 });
 
 it('does not follow redirects or forward the admin credential to a second service', async () => {
@@ -114,7 +118,11 @@ it('does not follow redirects or forward the admin credential to a second servic
     foreignCalls++;
     res.end('{}');
   });
-  const adminUrl = await peer((_req, res) => res.writeHead(302, { location: foreign }).end());
+  let calls = 0;
+  const adminUrl = await peer((_req, res) => {
+    calls++;
+    res.writeHead(302, { location: foreign }).end();
+  });
   let applied = false;
   const sync = createAdminConfigSync({
     adminUrl,
@@ -123,7 +131,12 @@ it('does not follow redirects or forward the admin credential to a second servic
       applied = true;
     },
   });
-  expect(await sync.refresh()).toMatchObject({ status: 'unavailable', reason: 'fetch' });
+  expect(await sync.refresh()).toMatchObject({
+    status: 'unavailable',
+    reason: 'response',
+    code: 'HTTP_302',
+  });
+  expect(calls).toBe(1);
   expect(foreignCalls).toBe(0);
   expect(applied).toBe(false);
 });
@@ -145,7 +158,7 @@ it('refuses missing authentication or embedded URL credentials and aborts before
 });
 
 it('names a timeout and an HTTP error status of the admin service', async () => {
-  const statuses = [503];
+  const statuses = [403];
   const adminUrl = await peer((_req, res) => {
     const status = statuses.shift();
     if (status) res.writeHead(status).end();
@@ -159,11 +172,96 @@ it('names a timeout and an HTTP error status of the admin service', async () => 
   expect(await sync.refresh()).toEqual({
     status: 'unavailable',
     reason: 'response',
-    code: 'HTTP_503',
+    code: 'HTTP_403',
   });
   expect(await sync.refresh()).toEqual({
     status: 'unavailable',
     reason: 'timeout',
     code: 'TIMEOUT',
   });
+});
+
+it.each(['fetch', 'body', 'dropped body', '503'])('shares a retry after %s', async (failure) => {
+  let calls = 0;
+  const adminUrl = await peer((req, res) => {
+    if (++calls > 1) res.end(JSON.stringify(document()));
+    else if (failure === 'body') res.write('partial');
+    else if (failure === 'dropped body') {
+      res.write('partial');
+      setTimeout(() => res.destroy(), 30);
+    } else if (failure === 'fetch') req.socket.destroy();
+    else res.writeHead(503).end();
+  });
+  const sync = createAdminConfigSync({
+    adminUrl,
+    adminToken: 'synthetic',
+    timeoutMs: 200,
+    async applyDocument() {},
+  });
+  for (const result of await Promise.all([sync.refresh(), sync.refresh()]))
+    expect(result.status).toBe('applied');
+  expect(calls).toBe(2);
+});
+
+it('bounds each caller while a late apply remains the only writer', async () => {
+  vi.useFakeTimers();
+  try {
+    let release!: () => void;
+    const fetch = vi.fn(async () => Response.json(document()));
+    const sync = createAdminConfigSync({
+      adminUrl: 'http://admin',
+      adminToken: 'synthetic',
+      fetch,
+      applyDocument: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    const first = sync.refresh();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await first).toMatchObject({ status: 'unavailable', reason: 'timeout' });
+    const later = sync.refresh();
+    await vi.advanceTimersByTimeAsync(100);
+    release();
+    expect((await later).status).toBe('applied');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('exhausts three attempts with 200 ms and 400 ms backoffs', async () => {
+  vi.useFakeTimers();
+  try {
+    const times: number[] = [];
+    const start = Date.now();
+    const sync = createAdminConfigSync({
+      adminUrl: 'http://admin',
+      adminToken: 'synthetic',
+      fetch: async () => {
+        times.push(Date.now() - start);
+        return new Response(null, { status: 503 });
+      },
+      async applyDocument() {},
+    });
+    const result = sync.refresh();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await result).toEqual({ status: 'unavailable', reason: 'response', code: 'HTTP_503' });
+    expect(times).toEqual([0, 200, 600]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('classifies a body timeout separately from a malformed document', async () => {
+  const adminUrl = await peer((_req, res) => {
+    res.write('partial');
+  });
+  const sync = createAdminConfigSync({
+    adminUrl,
+    adminToken: 'synthetic',
+    timeoutMs: 200,
+    async applyDocument() {},
+  });
+  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'body_timeout' });
 });
