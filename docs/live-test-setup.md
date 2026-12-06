@@ -540,8 +540,8 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json`, `coding-rules.json`, `coding-publish.json`
-and `coding-babysit.json` (T5) and only on a test instance.
+Opt-in, for `coding-sandbox.json`, `coding-rules.json`, `coding-plan-callers.json`,
+`coding-publish.json` and `coding-babysit.json` (T5) and only on a test instance.
 `test:stack:up --coding-mode sandbox` (or `publish` or `babysit`) adds
 `deploy/compose.sandbox.yaml`:
 
@@ -592,6 +592,11 @@ and records the counts as `sandboxReset`. A failed reset is BLOCKED
 on the project's target branch: the agent writes `notes/SUPPORT_AGENT_RULES.md`
 without reading the rules, and the file must follow `notes/AGENTS.md` and
 `.claude/rules/notes.md`.
+
+`coding-plan-callers.json` needs the files of
+[`tests/live/fixtures/gitlab-project/plan-callers/`](../tests/live/fixtures/gitlab-project/README.md)
+there too: `greet` in `lib/greet.sh`, called from `bin/hello.sh`, is a function
+with a caller in another file for the plan to list.
 
 ## Coding publish
 
