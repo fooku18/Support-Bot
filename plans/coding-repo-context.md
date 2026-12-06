@@ -272,10 +272,36 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
   (native-answer, cli-runtime and egress images built from this tree, 21
   records): pass (2026-12-06). CI runs `application` and `tools` again on
   every push.
-- Live: BLOCKED until a T5 gateway run on the test instance. Coding and
-  context changes need T5 before release.
-- Evidence: the CI run linked from the pull request; the local T3 reports
-  stay on the test machine and hold no credentials.
+- T5 (2026-12-06, head `e122b1ef`, local test instance in gateway mode,
+  `claude-5.5-sonnet` through the AI gateway, images built from this tree,
+  each scenario run alone with `--run --switch-mode --gateway-ready`): pass.
+
+  | Scenario              | Result | Model requests | Evidence                                                                            |
+  | --------------------- | ------ | -------------- | ----------------------------------------------------------------------------------- |
+  | `coding-sandbox.json` | pass   | 7              | report `7a5ecdcf`, run `d0547546` (project without rule files)                      |
+  | `coding-rules.json`   | pass   | 6              | report `23431830`, run `9805b1c6`                                                   |
+  | `coding-handoff.json` | pass   | 9 (5 + 4 opus) | report `1852709e`, runs `af28aacf`, `ff568086`                                      |
+  | `coding-publish.json` | pass   | 13             | report `0dd302fa`, test project MR !155, commits `25c68add`, `913467c9`             |
+  | `coding-sandbox.json` | pass   | 7              | report `312cd522`, run `660605ce` (project with the rule fixtures, rerun with them) |
+
+  `coding-rules.json` is new: the live-test project got the
+  `repository-rules/` fixture files on its target branch (root `AGENTS.md`,
+  `notes/AGENTS.md`, `.claude/rules/notes.md` with `paths: notes/*.md`), and
+  the agent writes `notes/SUPPORT_AGENT_RULES.md` without reading any rule
+  file. The develop segment made no `read_file` call; its first
+  `write_file` was refused with "Repository rules updated:
+  …/.claude/rules/notes.md, …/notes/AGENTS.md; they apply to
+  …/notes/SUPPORT_AGENT_RULES.md …"; the repeated write produced a file that
+  starts with the line the `.claude/rules` file requires and ends with the
+  one `notes/AGENTS.md` requires. Clone results named the root `AGENTS.md`
+  and the two rule files still to join. A first run (report `90fadf41`)
+  showed the same behaviour but failed in the driver, which cannot read a
+  code block in the answer (`unsupported_delivery_rendering`); the prompt now
+  asks for plain text without code blocks. The gateway reports no cost; the
+  model request counts are the cost ledger's.
+
+- Evidence: the CI run linked from the pull request; the local T3 and T5
+  reports stay on the test machine and hold no credentials.
 
 ## Rollout
 
@@ -287,8 +313,8 @@ revert this change.
 
 ## Open items
 
-- [ ] T5 gateway acceptance of a sandbox coding run in a repository with
-      nested rule files.
+- [x] T5 gateway acceptance of a sandbox coding run in a repository with
+      nested rule files (`coding-rules.json`, 2026-12-06).
 - [ ] Rerun the offline bake-off's tasks with this build and compare with
       the A1 spike.
 - [ ] Release check: cost and steps per sandbox run on staging, two weeks
