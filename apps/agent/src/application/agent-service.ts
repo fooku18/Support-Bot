@@ -386,7 +386,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return next !== undefined && !sameModelConversation(next, model);
     };
     const handsOff = () => r.accepted.phase !== 'coding' && otherModel('coding');
-    const routes = (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
+    const routes = () => (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
     // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
       identity: r.accepted,
@@ -438,7 +438,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             },
             // An answer run of a channel with another planning model may route
             // the request before any plan.
-            ...(routes
+            ...(routes()
               ? {
                   route: async ({ request, summary }: { request: string; summary: string }) => {
                     if (closing) fail('agent_stopping');
@@ -1082,25 +1082,31 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ).channel;
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
-    const threadHas = async (phase: RunPhase, action: string) =>
-      (channel.codingModelKey !== null || channel.planningModelKey !== null) &&
-      !newThread &&
-      !!(
-        await options.pool.query(
-          `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'=$2
-             OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id AND a.action=$3)) LIMIT 1`,
-          [r.task_key, phase, action],
-        )
-      ).rowCount;
     const role = (phase: RunPhase) =>
       resolveChannelModel(admissionConfig, safe.teamId, safe.channelId, phase);
-    const planner = role('planning');
-    const coder = role('coding');
-    const plansWhereItCodes = !!planner && !!coder && sameModelConversation(planner, coder);
-    if (routedFrom(safe.eventId) !== null) safe.phase = plansWhereItCodes ? 'coding' : 'planning';
-    else if (isHandoffEvent(safe.eventId) || (await threadHas('coding', 'plan-handoff')))
-      safe.phase = 'coding';
-    else if (await threadHas('planning', 'coding-route')) safe.phase = 'planning';
+    const threadPhase = async (): Promise<RunPhase | undefined> => {
+      if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
+        return undefined;
+      const { rows } = await options.pool.query<{ coding: boolean; planning: boolean }>(
+        `SELECT bool_or(r.accepted->>'phase'='coding' OR a.action='plan-handoff') AS coding,
+                bool_or(r.accepted->>'phase'='planning' OR a.action='coding-route') AS planning
+           FROM native_agents.requests r
+           LEFT JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action IN ('plan-handoff','coding-route')
+          WHERE r.task_key=$1`,
+        [r.task_key],
+      );
+      return rows[0]?.coding ? 'coding' : rows[0]?.planning ? 'planning' : undefined;
+    };
+    if (routedFrom(safe.eventId) !== null) {
+      const planner = role('planning');
+      const coder = role('coding');
+      safe.phase =
+        planner && coder && sameModelConversation(planner, coder) ? 'coding' : 'planning';
+    } else if (isHandoffEvent(safe.eventId)) safe.phase = 'coding';
+    else {
+      const pinned = await threadPhase();
+      if (pinned) safe.phase = pinned;
+    }
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (

@@ -64,6 +64,7 @@ import {
   readRouteHandoff,
   writeRouteHandoff,
 } from '../../../apps/agent/src/domain/sandbox/route.js';
+import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import {
   createSandboxProvider,
@@ -1714,10 +1715,14 @@ async function client() {
     ...input(text, micros),
     rootTs: rootTs2,
   });
-  const until = async <T>(what: string, probe: () => T | undefined | false, ms = 180_000) => {
+  const until = async <T>(
+    what: string,
+    probe: () => T | undefined | false | Promise<T | undefined | false>,
+    ms = 180_000,
+  ) => {
     const deadline = Date.now() + ms;
     for (;;) {
-      const value = probe();
+      const value = await probe();
       if (value) return value;
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -2322,17 +2327,17 @@ async function client() {
       );
       const done: any = await service.result(started.runId, 'UOWNER', started.owner);
       assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
-      let planner: any;
-      for (let i = 0; i < 600 && !planner; i++) {
-        planner = (
-          await pool.query(
-            'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
-            [`coding-route:${started.runId}`],
-          )
-        ).rows[0];
-        if (!planner) await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-      assert.equal(planner?.accepted.phase, 'planning');
+      const planner: any = await until(
+        'the routed planning run',
+        async () =>
+          (
+            await pool.query(
+              'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
+              [routeEventId(started.runId)],
+            )
+          ).rows[0],
+      );
+      assert.equal(planner.accepted.phase, 'planning');
       const asked: any = await service.result(planner.run_id, 'UOWNER', planner.owner);
       assert(asked.suspended?.toolCallId, JSON.stringify(asked));
       const planning = recorded.filter((b) => markerOf(b.messages) === 'PROUTE');

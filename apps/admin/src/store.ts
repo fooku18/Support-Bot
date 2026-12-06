@@ -1121,11 +1121,11 @@ export class AdminStore {
           409,
         );
       }
-      const model = change.model === undefined ? before.model : change.model;
-      const codingModel =
-        change.codingModel === undefined ? before.codingModel : change.codingModel;
-      const planningModel =
-        change.planningModel === undefined ? before.planningModel : change.planningModel;
+      const models = CHANNEL_MODEL_ROLES.map(([field, table]) => ({
+        field,
+        table,
+        key: change[field] === undefined ? before[field] : change[field],
+      })).filter(({ field, key }) => key !== before[field]);
       const effort = change.effort === undefined ? before.effort : change.effort;
       const prompt = change.prompt === undefined ? before.prompt : checkPrompt(change.prompt);
       const autoReplies = change.autoReplies ?? before.autoReplies;
@@ -1134,30 +1134,18 @@ export class AdminStore {
       const newThreads = change.newThreads ?? before.newThreads;
       if (typeof newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
-      if (model !== before.model) checkModelKey(model, allowed);
-      if (codingModel !== before.codingModel) checkModelKey(codingModel, allowed);
-      if (planningModel !== before.planningModel) checkModelKey(planningModel, allowed);
+      for (const { key } of models) checkModelKey(key, allowed);
       if (effort !== before.effort) checkEffort(effort);
       if (
-        model === before.model &&
-        codingModel === before.codingModel &&
-        planningModel === before.planningModel &&
+        models.length === 0 &&
         effort === before.effort &&
         prompt === before.prompt &&
         autoReplies === before.autoReplies &&
         newThreads === before.newThreads
       )
         return { document: (await this.currentDocument())!, changed: false };
-      if (model !== before.model) await this.storeModelAssignment(teamId, channelId, model);
-      if (codingModel !== before.codingModel)
-        await this.storeModelAssignment(teamId, channelId, codingModel, 'coding_model_assignments');
-      if (planningModel !== before.planningModel)
-        await this.storeModelAssignment(
-          teamId,
-          channelId,
-          planningModel,
-          'planning_model_assignments',
-        );
+      for (const { table, key } of models)
+        await this.storeModelAssignment(teamId, channelId, key, table);
       if (effort !== before.effort) await this.storeEffortAssignment(teamId, channelId, effort);
       if (prompt !== before.prompt) await this.storePromptAssignment(teamId, channelId, prompt);
       // An explicit save stores the choice, so a later default change never flips it.
@@ -1202,28 +1190,12 @@ export class AdminStore {
           { autoReplies },
           document.version,
         );
-      if (model !== before.model)
+      for (const { field, key } of models)
         await this.audit(
           actor,
-          'channel.model',
+          `channel.${field}`,
           `${teamId}/${channelId}`,
-          { key: model },
-          document.version,
-        );
-      if (codingModel !== before.codingModel)
-        await this.audit(
-          actor,
-          'channel.codingModel',
-          `${teamId}/${channelId}`,
-          { key: codingModel },
-          document.version,
-        );
-      if (planningModel !== before.planningModel)
-        await this.audit(
-          actor,
-          'channel.planningModel',
-          `${teamId}/${channelId}`,
-          { key: planningModel },
+          { key },
           document.version,
         );
       if (effort !== before.effort)
@@ -1923,6 +1895,12 @@ export class AdminStore {
 }
 
 type ModelTable = 'model_assignments' | 'coding_model_assignments' | 'planning_model_assignments';
+
+const CHANNEL_MODEL_ROLES = [
+  ['model', 'model_assignments'],
+  ['codingModel', 'coding_model_assignments'],
+  ['planningModel', 'planning_model_assignments'],
+] as const satisfies ReadonlyArray<readonly [string, ModelTable]>;
 
 /**
  * A new choice must be a valid key of the deployment allowlist (when one is

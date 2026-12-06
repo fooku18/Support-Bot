@@ -52,11 +52,6 @@ export function routedFrom(eventId: string): string | null {
   return eventId.startsWith(ROUTE_EVENT) ? eventId.slice(ROUTE_EVENT.length) : null;
 }
 
-/** A run admitted by a handoff: after a confirmed plan or before planning. */
-export function isHandoverEvent(eventId: string): boolean {
-  return isHandoffEvent(eventId) || routedFrom(eventId) !== null;
-}
-
 export function planSha256(plan: string): string {
   return createHash('sha256').update(plan).digest('hex');
 }

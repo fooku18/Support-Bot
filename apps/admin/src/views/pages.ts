@@ -726,13 +726,6 @@ function modelPanel(
   level: 'channel' | 'workspace',
 ): Raw {
   if (view.keys.length === 0) return html``;
-  const stored = level === 'channel' ? view.channel : view.workspace;
-  const inherited =
-    level === 'channel'
-      ? view.workspace !== null
-        ? `workspace default: ${view.workspace}`
-        : `deployment default: ${view.deployment ?? '—'}`
-      : `deployment default: ${view.deployment ?? '—'}`;
   const storedEffort = level === 'channel' ? view.channelEffort : view.workspaceEffort;
   const inheritedEffort =
     level === 'channel' && view.workspaceEffort !== null
@@ -791,16 +784,14 @@ function modelPanel(
             </p>`
           : html``
       }
-      <label class="field"
-        >Model (answers)
-        <select name="key" aria-label="Model (answers)">
-          <option value="inherit" ${stored === null ? 'selected' : ''}>
-            Inherit (${inherited})
-          </option>
-          ${choices(stored)}
-        </select></label
-      >
-      <p class="muted small">Answers questions, investigates and diagnoses.</p>
+      ${roleSelect(
+        'key',
+        'Model (answers)',
+        view.channel,
+        view.workspace,
+        `deployment default: ${view.deployment ?? '—'}`,
+        'Answers questions, investigates and diagnoses.',
+      )}
       <label class="field"
         >Effort
         <select name="effort" aria-label="Effort">
