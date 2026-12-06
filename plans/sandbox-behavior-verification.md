@@ -383,6 +383,7 @@ drain marker). Deploy only when `waits` is empty and the drain has completed. Se
   A lost Before file is reported on its own or alongside an off-base exception.
 - Cross-project recording attachments retain the existing rule for #155.
   The requester deferred the cross-project audience policy.
+  Destination-specific text filtering is deferred, so redacted case-wide evidence in each participating MR on the internal GitLab may disclose another project’s details to its readers.
 - T0 passed lint, typechecking, Knip and formatting. T1 passed 2,804
   package tests with two skipped in admin. T2 passed all 237 root tests.
   T3 passed application (92 records, `artifacts/native/application/61dd6ca3`),
