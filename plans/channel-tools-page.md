@@ -44,7 +44,7 @@ or agent behaviour changes.
 - Independent review: the 768 to 1100 px overflow and four summary wordings
   (publication needs `CODING_PUBLISH`, Code Mode runs in an isolate and not in
   the coding sandbox, web fetch transports, Slack search) were fixed.
-- Live: after deployment, the #test-1234 tools page on staging.
+- Live: BLOCKED until the image with this change is deployed to staging; then check the #test-1234 tools page there.
 
 ## Rollout
 
