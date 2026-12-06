@@ -105,6 +105,18 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
   it.each([
     // The plan-first flow with propose_plan and the gate.
     'call propose_plan with the plan',
+    'its acceptance case: one observable check of the reported behaviour with its fixture, the participating services and checkouts and the expected result',
+    'each file that changes with the symbols it adds or changes and their callers',
+    'Run find_references for each of them and list every match outside the changed file as a caller',
+    'when the code leaves a fact open, ask with the candidates you found',
+    'a single question with its options as buttons, several questions together in one text question without options, each naming its options and your recommended default',
+    'A default you take without asking goes under assumptions.',
+    'Its files are the expected footprint, not a fence: change another file when the work needs it.',
+    'Make the plan decision complete: facts are explored, preferences are asked.',
+    'the callers and consumers of each changed symbol, endpoint path, route name, event or config key, across the cloned repositories, cloning the ones that consume it',
+    'Never ask the user a fact and never leave one as an assumption;',
+    'Ask preferences (a limit, wording, a choice between behaviours) in one ask_user',
+    'propose_plan runs the same search and refuses a plan that misses one',
     'Then stop and wait.',
     'The user confirms with the Confirm plan button or a reply "Confirm plan"',
     'any other answer is feedback: revise the plan and call propose_plan again',
@@ -171,6 +183,7 @@ describe('sandbox instructions with CODING_PUBLISH=on (handover B3-1)', () => {
     "commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls",
     'Pass the names screenshot and record_video returned as media',
     'publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first.',
+    "in planDeviations a one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged",
     'then never publish again in this thread and tell the user that a person has to check GitLab',
     'The bottom line names the merge request, what you changed and what you verified.',
   ])('says: %s', (phrase) => {

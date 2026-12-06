@@ -63,7 +63,7 @@ import {
   activeVerifications,
   CheckoutError,
   preexistingAt,
-  verificationReadiness,
+  refuseUnverified,
   type CheckoutManager,
   type CheckoutRecord,
   type TrustedGitlab,
@@ -568,8 +568,7 @@ async function publishVerifiedTree(
       (built) =>
         ` files=${built.manifest.files.length} bytes=${built.manifest.files.reduce((total, file) => total + file.size, 0)}`,
     );
-    const readiness = verificationReadiness(current, digest);
-    if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
+    refuseUnverified(current, digest);
     // The acceptance case's evidence, at exactly the trees this lock holds.
     const accepted = options.acceptance ? await options.acceptance(current, digest) : null;
     if (accepted?.refusal)

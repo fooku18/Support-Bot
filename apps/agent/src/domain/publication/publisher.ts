@@ -313,6 +313,7 @@ async function gitRecords(
   onRecord: (record: string) => void,
   timeoutMs = 60_000,
   signal?: AbortSignal,
+  emptyExitCode?: number,
 ): Promise<void> {
   signal?.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
@@ -355,6 +356,7 @@ async function gitRecords(
     child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
     child.on('close', (code) => {
       if (stopped !== null) return reject(stopped);
+      if (code === emptyExitCode) return resolve();
       if (code !== 0) return reject(classifyGitFailure(redactGitStderr(stderr, env)));
       try {
         if (pending.length > 0) onRecord(pending.toString('utf8'));
@@ -422,6 +424,63 @@ export async function listCommitTree(
     undefined,
     signal,
   );
+}
+
+export async function grepCommit(
+  dir: string,
+  commit: string,
+  pattern: string,
+  onPath: (path: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
+  const prefix = `${commit}:`;
+  await gitRecords(
+    ['grep', '-F', '-I', '-l', '-z', '-e', pattern, commit, '--'],
+    dir,
+    trustedGitEnv(null),
+    (record) => onPath(record.startsWith(prefix) ? record.slice(prefix.length) : record),
+    undefined,
+    signal,
+    1,
+  );
+}
+
+export async function changedPaths(
+  dir: string,
+  commit: string,
+  signal?: AbortSignal,
+): Promise<{ changed: string[]; moved: string[] }> {
+  if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-paths-'));
+  const index = path.join(scratch, 'index');
+  const env = { ...trustedGitEnv(null), GIT_INDEX_FILE: index };
+  try {
+    const current = path.join(dir, '.git', 'index');
+    if (fs.existsSync(current)) fs.copyFileSync(current, index);
+    else await git(['read-tree', commit], dir, env, 60_000, undefined, signal);
+    await git(['add', '--all', '--intent-to-add'], dir, env, 60_000, undefined, signal);
+    const records: string[] = [];
+    await gitRecords(
+      ['diff', '--name-status', '-z', '-M', '--no-ext-diff', commit, '--'],
+      dir,
+      env,
+      (record) => {
+        if (record) records.push(record);
+      },
+      undefined,
+      signal,
+    );
+    const changed: string[] = [];
+    const moved: string[] = [];
+    for (let i = 0; i < records.length; i++) {
+      if (records[i]!.startsWith('R')) moved.push(records[++i]!);
+      changed.push(records[++i]!);
+    }
+    return { changed, moved };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function readBlobHead(

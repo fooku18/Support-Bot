@@ -65,6 +65,7 @@ describe('run status lines', () => {
     ['mastra_workspace_list_files', 'Reading the code…'],
     ['mastra_workspace_file_stat', 'Reading the code…'],
     ['mastra_workspace_grep', 'Searching the code…'],
+    ['find_references', 'Searching the code…'],
   ])('sandbox step %s reads %s', (name, line) => {
     expect(toolStatus(name, {})).toBe(line);
   });

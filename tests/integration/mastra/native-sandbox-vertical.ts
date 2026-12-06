@@ -263,9 +263,11 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL)\b/.exec(
-              p.text,
-            )?.[1] ?? marker;
+            [
+              ...p.text.matchAll(
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL)\b/g,
+              ),
+            ].at(-1)?.[1] ?? marker;
     }
     return marker;
   };
@@ -315,8 +317,33 @@ async function client() {
     () => ({
       name: 'propose_plan',
       input: {
-        plan: 'Implement greet(name) in greet.js and run the tests in the sandbox.',
-        acceptance: PLAN_CASE,
+        plan: {
+          goal: 'Implement greet(name) in greet.js and run the tests in the sandbox.',
+          acceptance: PLAN_CASE,
+          changes: [
+            {
+              file: `${SLUG}/greet.js`,
+              what: 'Greet the name, or a stranger without one.',
+              symbols: [
+                {
+                  name: 'greet',
+                  new: false,
+                  search: 'greet(',
+                  callers: [
+                    {
+                      path: `${SLUG}/test/greet.test.js`,
+                      needsChange: false,
+                      why: 'The tests already expect the new greeting.',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          checks: [{ cwd: SLUG, command: 'npm test --silent' }],
+          outOfScope: [],
+          assumptions: [],
+        },
       },
     }),
     () => ({ name: 'exec', input: { command: 'node --version && git status --short && ls' } }),
@@ -503,7 +530,23 @@ async function client() {
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({
       name: 'propose_plan',
-      input: { plan: 'Add babysit.txt and publish it.', acceptance: BABYSIT_CASE },
+      input: {
+        plan: {
+          goal: 'Add babysit.txt and publish it.',
+          acceptance: BABYSIT_CASE,
+          changes: [
+            {
+              file: `${SLUG2}/babysit.txt`,
+              what: 'Add the babysit fact.',
+              symbols: [],
+              noSymbolsBecause: 'A new text file without code.',
+            },
+          ],
+          checks: [],
+          outOfScope: [],
+          assumptions: [],
+        },
+      },
     }),
     // A trailing blank: the lint job of the pipeline fails on it.
     () => babysat('BABYSIT_FACT \n'),
@@ -528,15 +571,32 @@ async function client() {
     babysitCandidate,
     babysitPublish,
   ];
+  const handoffPlan = (callers: unknown[]) => ({
+    name: 'propose_plan',
+    input: {
+      plan: {
+        goal: 'SANDBOX_T3_HCODE write handoff.txt',
+        acceptance: { ...BABYSIT_CASE, case: 'HANDOFF_ACCEPT_t3: handoff.txt names the fact' },
+        changes: [
+          {
+            file: `${SLUG2}/second.txt`,
+            what: 'Keep the placeholder; handoff.txt is written next to it.',
+            symbols: [{ name: 'the fixture title', new: false, search: 'Second fixture', callers }],
+          },
+        ],
+        checks: [],
+        outOfScope: [],
+        assumptions: [],
+      },
+    },
+  });
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-    () => ({
-      name: 'propose_plan',
-      input: {
-        plan: 'SANDBOX_T3_HCODE write handoff.txt',
-        acceptance: { ...BABYSIT_CASE, case: 'handoff.txt names the fact' },
-      },
-    }),
+    () => handoffPlan([]),
+    () =>
+      handoffPlan([
+        { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
+      ]),
   ];
   const HCODE = [
     () => ({
@@ -605,7 +665,23 @@ async function client() {
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({
       name: 'propose_plan',
-      input: { plan: 'Add route.html with the route fact.', acceptance: ROUTE_CASE },
+      input: {
+        plan: {
+          goal: 'Add route.html with the route fact.',
+          acceptance: ROUTE_CASE,
+          changes: [
+            {
+              file: `${SLUG2}/route.html`,
+              what: 'Show the route fact.',
+              symbols: [],
+              noSymbolsBecause: 'A new static page without code.',
+            },
+          ],
+          checks: [{ cwd: SLUG2, command: 'grep -q ROUTE_FACT_t3 route.html' }],
+          outOfScope: [],
+          assumptions: [],
+        },
+      },
     }),
     () => routeFlow('baseline'),
     () => ({
@@ -2011,7 +2087,13 @@ async function client() {
       0,
       'a hand-off is not a stop',
     );
-    assert.match(resultOf('HPLAN', 1).text, /Another model carries it out in a new run/);
+    const refused = resultOf('HPLAN', 1);
+    assert(refused.error, refused.text);
+    assert.match(
+      refused.text,
+      new RegExp(`also matches \`${SLUG2}/README\\.md\`[\\s\\S]*Caller check 1 of 3`),
+    );
+    assert.match(resultOf('HPLAN', 2).text, /Another model carries it out in a new run/);
     const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
     assert(
       planning.every((b) => b.model === 'synthetic'),
@@ -2048,7 +2130,10 @@ async function client() {
     assert(coding.length > 0 && coding.every((b) => b.model === 'synthetic-coder'));
     const prompt = JSON.stringify(coding[0].messages);
     assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
-    assert(!prompt.includes('SANDBOX_T3_HPLAN'), "the planner's conversation stays behind");
+    assert(prompt.includes('HANDOFF_ACCEPT_t3'), 'the coding run gets the acceptance criteria');
+    assert(prompt.includes(`| ${SLUG2}/README.md | no |`), 'and the callers');
+    assert(prompt.includes('SANDBOX_T3_HPLAN hand it off'), 'and the request');
+    assert(!prompt.includes('Caller check 1 of 3'), "the planner's conversation stays behind");
     const made = resultOf('HCODE', 0);
     assert.equal(made.error, false, made.text);
     assert.match(made.text, /HANDOFF_FACT_t3/);

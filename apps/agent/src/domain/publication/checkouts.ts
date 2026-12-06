@@ -415,6 +415,11 @@ export function verificationReadiness(
   return { ready: true, preexisting, detail: `${record.project} verified` };
 }
 
+export function refuseUnverified(record: CheckoutRecord, digest: string): void {
+  const readiness = verificationReadiness(record, digest);
+  if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
+}
+
 /** Summary used for the completion's verification field. */
 export function verificationSummary(
   records: CheckoutRecord[],

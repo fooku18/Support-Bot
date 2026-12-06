@@ -172,15 +172,15 @@ describe('the coding deployments pin their own instructions, limits and executio
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
-        'sandbox-2',
+        'sandbox-3',
       ),
     ).toEqual({
-      instructions: '92f3c2f74fcbeadb6a083e6f737443167d7a0025083340f51654b36ef303bb51',
-      hash: '24b9f6eed88786506fc1ca3f4eb94c0aeb5e00774e4177ab21dec60f91eef1d0',
+      instructions: '75efd41ba33719b7521e37f9f1bfd54da7f7a6395bf096a8e4deb99c814d07e4',
+      hash: '17634ddc22e36ec4e2e806ee2e5c18e90cb029b8f29a638b6b19e2d52fc1d33c',
     });
   });
 
-  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-5)', async () => {
+  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-6)', async () => {
     // B3-1: the publication section replaces the no-merge-request ending; off stays as above.
     // Publication always watches its pipelines (-3: the publish tool's watch line);
     // -4: the acceptance case gates publication and attaches its recordings;
@@ -189,12 +189,12 @@ describe('the coding deployments pin their own instructions, limits and executio
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
-        'sandbox-publish-5',
+        'sandbox-publish-6',
         true,
       ),
     ).toEqual({
-      instructions: '481c029f7520bdae74d2b68869235bcfd4a2c99d9ff9a69ae2c8ccf4b0c2c7ce',
-      hash: '87b4396969cb9acce1c49716b639c869632762b0f7f8100fcfeb1405ee52288b',
+      instructions: '5decb1258951c86c63e039eff297cfb4b28fef3398f33a508522639fedc8146c',
+      hash: '2d18680e7ab2d548b614984c0879ad0b1444d1685b448842ac5544b0a2cce5c8',
     });
   });
 });

@@ -38,6 +38,7 @@ const WORKSPACE_STATUS: Record<string, string> = {
   mastra_workspace_list_files: 'Reading the code…',
   mastra_workspace_file_stat: 'Reading the code…',
   mastra_workspace_grep: 'Searching the code…',
+  find_references: 'Searching the code…',
 };
 
 export function toolStatus(toolName: string, args: unknown): string | undefined {

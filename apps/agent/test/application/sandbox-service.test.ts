@@ -170,7 +170,7 @@ function withWatch(watched = true) {
   return {
     binding: {
       publish: true,
-      version: 'sandbox-publish-5',
+      version: 'sandbox-publish-6',
       completeTasks,
       watch: { poller: poller as never, maxAttempts: 3, recheck, assigned },
     } satisfies Partial<CodingBinding>,
