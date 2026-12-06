@@ -1512,9 +1512,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     answerable: fixAnswerable,
   });
   const createdAt = new Date();
-  async function recoverInterrupted() {
+  let deferredRecovery: NodeJS.Timeout | undefined;
+  function recoveryBlocked() {
+    if (closing) return true;
+    const now = performance.now();
+    const current = liveLease(now);
+    if (!current) return false;
+    deferredRecovery ??= setTimeout(recoverInterrupted, Math.ceil(current.expiresAt - now)).unref();
+    return true;
+  }
+  function recoverInterrupted() {
+    clearTimeout(deferredRecovery);
+    deferredRecovery = undefined;
+    return track(
+      presentInterrupted().catch((error: unknown) =>
+        options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
+      ),
+    );
+  }
+  async function presentInterrupted() {
     const send = options.send;
-    if (!send || admissionRefusal()) return;
+    if (!send || recoveryBlocked()) return;
     const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
       `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
          FROM native_agents.tasks t
@@ -1529,7 +1547,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       [createdAt.toISOString()],
     );
     for (const row of rows) {
-      if (admissionRefusal() || active.has(row.run_id)) continue;
+      if (recoveryBlocked()) return;
+      if (active.has(row.run_id)) continue;
       options.log.warn(`native interrupted run presented run_id=${row.run_id}`);
       await delivery
         .present(row.run_id, row.actor, row.owner, send)
@@ -1559,15 +1578,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const current = liveLease();
       if ('owner' in request && current && current.owner !== request.owner) fail('fence_held');
       lease = undefined;
+      if (deferredRecovery) void recoverInterrupted();
       return { ok: true };
     },
-    recoverInterrupted() {
-      return track(
-        recoverInterrupted().catch((error: unknown) =>
-          options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
-        ),
-      );
-    },
+    recoverInterrupted,
     async selectedModel(teamId: unknown, channelId: unknown) {
       if (
         typeof teamId !== 'string' ||
@@ -1621,6 +1635,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     async close() {
       closing = true;
+      clearTimeout(deferredRecovery);
       clearInterval(retention);
       clearInterval(sandboxSweep);
       // Native execution already has an abortable deadline. Join it rather than

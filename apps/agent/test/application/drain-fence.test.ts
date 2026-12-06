@@ -124,6 +124,34 @@ it('checks the fence again when interrupted rows arrive from storage', async () 
   expect(warn).not.toHaveBeenCalled();
 });
 
+it.each(['release', 'expiry'])(
+  'retries deferred restart recovery once on lease %s',
+  async (end) => {
+    vi.useFakeTimers();
+    const { agent, query, warn } = setup();
+    let epoch = '';
+    const rows = [{ run_id: 'interrupted', actor: 'U1', owner: 'owner' }];
+    query.mockImplementationOnce(async () => {
+      epoch = agent.fence('1').epoch;
+      return { rows } as never;
+    });
+    query.mockImplementationOnce(async () => ({ rows }) as never);
+    await agent.recoverInterrupted();
+    await vi.advanceTimersByTimeAsync(300_000);
+    await agent.recoverInterrupted();
+    agent.renewFence('1', epoch);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(warn).not.toHaveBeenCalled();
+    if (end === 'release') agent.unfence({ owner: '1' });
+    else await vi.advanceTimersByTimeAsync(300_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warn).toHaveBeenCalledWith('native interrupted run presented run_id=interrupted');
+    await vi.advanceTimersByTimeAsync(900_000);
+    expect(query.mock.calls.filter(([sql]) => sql.includes('AS actor'))).toHaveLength(2);
+    await agent.close();
+  },
+);
+
 it.each([
   'fence before acceptance',
   'fence after acceptance',
