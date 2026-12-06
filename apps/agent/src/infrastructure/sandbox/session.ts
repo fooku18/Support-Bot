@@ -689,7 +689,10 @@ export class SandboxSession {
    * Clones a project into the mirror (`CheckoutManager.clone`) and uploads it
    * to the sandbox unless the sandbox already holds exactly the mirror.
    */
-  async clone(project: unknown, ref?: unknown): Promise<CommandOutcome> {
+  async cloneRecord(
+    project: unknown,
+    ref?: unknown,
+  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
     // Acquired first, so the sandbox's checkouts are compared with the records before this
     // clone adds one: a new record must never make an unrecorded checkout of its slug count.
     await this.ensure();
@@ -711,7 +714,7 @@ export class SandboxSession {
         throw this.wrapUnreachable(error);
       }
     });
-    return outcome;
+    return { outcome, record };
   }
 
   /**

@@ -33,7 +33,7 @@ afterEach(async () => {
 async function workspaceFixture() {
   const f = await sessionFixture();
   const session = f.session();
-  await session.clone(PROJECT);
+  await session.cloneRecord(PROJECT);
   const guard: string[] = [];
   const { workspace, filesystem } = createSandboxWorkspace(session, {
     id: 'sandbox-test',

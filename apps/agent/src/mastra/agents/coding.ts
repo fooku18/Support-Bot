@@ -16,6 +16,7 @@ export function createNativeAgent(
     coding?: {
       workspace?: AnyWorkspace;
       tools: ToolsInput;
+      rules?: NativeAgentConfiguration['repositoryRules'];
     };
   },
 ) {
@@ -24,7 +25,11 @@ export function createNativeAgent(
     allowed = undefined;
     await options.beforeDispatch();
   };
-  const common = nativeAgentConfiguration({ ...options, beforeDispatch });
+  const common = nativeAgentConfiguration({
+    ...options,
+    beforeDispatch,
+    repositoryRules: options.coding?.rules,
+  });
   return createDurableAgent({
     cleanupTimeoutMs: 0,
     maxSteps: options.maxSteps,

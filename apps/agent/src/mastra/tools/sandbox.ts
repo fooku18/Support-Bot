@@ -97,6 +97,7 @@ import {
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
 import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { RepositoryRules, type ResolvePath } from '../../domain/publication/repository-rules.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
   generateComposeOverride,
@@ -132,7 +133,7 @@ import {
 } from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
-import { BoundedFilesystem } from './coding.js';
+import { BoundedFilesystem, readToolConfig } from './coding.js';
 import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-workspace.js';
 
 /** Every tool sandbox mode registers, in a fixed order. */
@@ -160,6 +161,10 @@ const READ_TOOLS = new Set<string>([
   'mastra_workspace_grep',
   'mastra_workspace_file_stat',
 ]);
+
+const TRANSIENT_GITLAB = new Set(['rate_limit', 'timeout', 'upstream', 'invalid_response']);
+const READ_FILE = 'mastra_workspace_read_file';
+const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_workspace_edit_file']);
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
@@ -241,6 +246,7 @@ export interface SandboxToolsContext extends CodingContext {
 
 export interface SandboxBinding {
   tools: ToolsInput;
+  rules(maxChars: number): Promise<string | null>;
   /** Ends the run's hold on the sandbox; call once the run has stopped. */
   close(): void;
 }
@@ -475,6 +481,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const confirmed = () => readPlanConfirmation(paths) !== null;
+  const rules = new RepositoryRules({
+    checkouts: () => readCheckouts(paths),
+    checkoutDir: (slug) => path.join(paths.checkouts, slug),
+    log: context.log,
+    signal: context.signal,
+  });
+  const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -492,48 +505,74 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     }));
 
   // Once per run: every origin this thread's workspace holds must still be readable.
-  let access: Promise<string | null> | null = null;
-  const accessProblem = () =>
-    (access ??= (async () => {
-      const missing = missingRecordsRefusal(missingSandboxRecords(paths));
-      if (missing !== null) return missing;
-      let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
+  let access: Promise<{ problem: string | null; final: boolean }> | null = null;
+  const accessProblem = async () => {
+    const pending = (access ??= checkAccess());
+    const settled = await pending.catch((error: unknown) => {
+      if (access === pending) access = null;
+      throw error;
+    });
+    if (!settled.final && access === pending) access = null;
+    return settled.problem;
+  };
+  const checkAccess = async (): Promise<{ problem: string | null; final: boolean }> => {
+    const final = (problem: string | null) => ({ problem, final: true });
+    const missing = missingRecordsRefusal(missingSandboxRecords(paths));
+    if (missing !== null) return final(missing);
+    let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
+    try {
+      origins = [
+        ...readCheckouts(paths).map((record) => ({
+          ...record,
+          what: 'cloned in this thread earlier',
+        })),
+        ...readGitDependencies(paths).map((record) => ({
+          ...record,
+          what: 'provided as a git dependency in this thread earlier',
+        })),
+      ];
+    } catch (error) {
+      if (error instanceof CheckoutError) return final(`Refused: ${error.message}`);
+      throw error;
+    }
+    const host = context.gitlabHost.trim().toLowerCase();
+    const unusable =
+      "so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.";
+    for (const origin of origins) {
+      // A project ID and path name another project on another instance.
+      if (origin.host !== host)
+        return final(
+          `Refused: ${origin.project} (${origin.what}) comes from another GitLab instance than this channel's current one, ${unusable}`,
+        );
+      const unanswered = {
+        problem: `Refused for now: GitLab did not answer whether ${origin.project} (${origin.what}) is still readable. Repeat the step.`,
+        final: false,
+      };
+      let found: Awaited<ReturnType<typeof context.gitlab>>;
       try {
-        origins = [
-          ...readCheckouts(paths).map((record) => ({
-            ...record,
-            what: 'cloned in this thread earlier',
-          })),
-          ...readGitDependencies(paths).map((record) => ({
-            ...record,
-            what: 'provided as a git dependency in this thread earlier',
-          })),
-        ];
-      } catch (error) {
-        if (error instanceof CheckoutError) return `Refused: ${error.message}`;
-        throw error;
+        found = await context.gitlab({ kind: 'get_project', project: String(origin.projectId) });
+      } catch {
+        context.signal.throwIfAborted();
+        return unanswered;
       }
-      const host = context.gitlabHost.trim().toLowerCase();
-      const unusable =
-        "so this thread's workspace can't be used. Tell the user; a new thread starts from scratch.";
-      for (const origin of origins) {
-        // A project ID and path name another project on another instance.
-        if (origin.host !== host)
-          return `Refused: ${origin.project} (${origin.what}) comes from another GitLab instance than this channel's current one, ${unusable}`;
-        const found = await context.gitlab({
-          kind: 'get_project',
-          project: String(origin.projectId),
-        });
-        const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
-        if (
-          !found.ok ||
-          data?.id !== origin.projectId ||
-          data.path_with_namespace !== origin.project
-        )
-          return `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`;
-      }
-      return null;
-    })());
+      if (!found.ok && TRANSIENT_GITLAB.has(found.errorCategory ?? '')) return unanswered;
+      const data = found.data as { id?: unknown; path_with_namespace?: unknown } | null;
+      const id = data?.id;
+      const fullPath = data?.path_with_namespace;
+      const identified =
+        typeof id === 'number' &&
+        Number.isSafeInteger(id) &&
+        id > 0 &&
+        typeof fullPath === 'string' &&
+        fullPath !== '';
+      if (found.ok && !identified) return unanswered;
+      if (!found.ok || id !== origin.projectId || fullPath !== origin.project)
+        return final(
+          `Refused: ${origin.project} (${origin.what}) is not readable with this channel's current GitLab access any more, ${unusable}`,
+        );
+    }
+    return final(null);
+  };
 
   const precheck = async (options: { authorize: boolean }) => {
     context.signal.throwIfAborted();
@@ -586,7 +625,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     tools: {
       enabled: false,
       ...Object.fromEntries(SANDBOX_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: { enabled: true, mediaTypes: false },
+      ...readToolConfig(() => true),
       hooks,
     },
   });
@@ -595,14 +634,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     string,
     { execute(input: unknown, context: unknown): Promise<unknown> }
   >;
-  let sandboxTools: Promise<typeof mirrorTools> | null = null;
+  let sandboxTools: Promise<{ tools: typeof mirrorTools; realpath: ResolvePath }> | null = null;
   const sandboxToolsFor = (s: SandboxSession) =>
-    (sandboxTools ??= createWorkspaceTools(
-      createSandboxWorkspace(s, {
+    (sandboxTools ??= (async () => {
+      const { workspace, filesystem } = createSandboxWorkspace(s, {
         id: `sandbox-${context.workspaceId}`,
         authorize: context.authorize,
-      }).workspace,
-    ) as Promise<typeof mirrorTools>);
+      });
+      return {
+        tools: (await createWorkspaceTools(workspace)) as typeof mirrorTools,
+        realpath: (file: string) => filesystem.realpath(file),
+      };
+    })());
 
   const workspaceTools: ToolsInput = {};
   for (const name of SANDBOX_WORKSPACE_TOOLS) {
@@ -617,14 +660,27 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           await precheck({ authorize: false });
           const relative = mirrorPath(input);
           await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
-          return shape.execute(relative, toolContext);
+          const output = await shape.execute(relative, toolContext);
+          return name === READ_FILE && typeof output === 'string'
+            ? output +
+                (await rules.forPath(pathOf(input), (file) => mirrorFilesystem.realpath(file)))
+            : output;
         }
         return sandboxed(
           async (s) => {
-            const tool = (await sandboxToolsFor(s))[name];
+            const { tools: sandboxWorkspaceTools, realpath } = await sandboxToolsFor(s);
+            const tool = sandboxWorkspaceTools[name];
             if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
+            if (WRITE_TOOLS.has(name)) {
+              await context.authorize();
+              const refusal = await rules.beforeWrite(pathOf(input), realpath);
+              if (refusal !== null) throw new SandboxRefusal(refusal);
+            }
             const output = await tool.execute(input, toolContext);
-            return typeof output === 'string' ? output : JSON.stringify(output);
+            const text = typeof output === 'string' ? output : JSON.stringify(output);
+            return name === READ_FILE
+              ? text + (await rules.forPath(pathOf(input), realpath))
+              : text;
           },
           // The workspace's own hooks authorize before and after the call.
           { authorize: false },
@@ -1075,11 +1131,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (args) => {
         if (!confirmed()) {
           await precheck({ authorize: true });
-          const outcome = await mirror.clone(args.project, args.ref);
+          const { outcome, record } = await mirror.cloneRecord(args.project, args.ref);
           await context.authorize();
-          return outcome.output;
+          return outcome.output + (await rules.forClone(record));
         }
-        return sandboxed(async (s) => (await s.clone(args.project, args.ref)).output);
+        return sandboxed(async (s) => {
+          const { outcome, record } = await s.cloneRecord(args.project, args.ref);
+          return outcome.output + (await rules.forClone(record));
+        });
       },
     }),
 
@@ -1427,6 +1486,21 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   return {
     tools,
+    rules: async (maxChars) => {
+      const refused = () => {
+        context.signal.throwIfAborted();
+        return false;
+      };
+      const authorized = () => context.authorize().then(() => true, refused);
+      if (!(await authorized())) return null;
+      const passed = await accessProblem().then((problem) => problem === null, refused);
+      context.signal.throwIfAborted();
+      if (!passed) return null;
+      await rules.seed();
+      if (!(await authorized())) return null;
+      context.signal.throwIfAborted();
+      return rules.forRequest(maxChars);
+    },
     close: () => {
       (session as SandboxSession | null)?.release();
     },

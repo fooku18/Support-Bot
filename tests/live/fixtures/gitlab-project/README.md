@@ -7,12 +7,14 @@ implementer preparing the test instance, commits them to the project once.
 The support-bot repository's `docs/live-test-setup.md` describes the scenarios
 that use them.
 
-| File           | Purpose                                                                                                                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `compose.yaml` | One service on the sandbox's preloaded sentinel image (`support-agent/sentinel:1`, `pull_policy: never`, host networking), so a scenario can start a Compose stack in the coding sandbox without pulling from a registry. |
-| `ci/lint.yml`  | A `lint` job for merge request pipelines only. It fails when a tracked text file has trailing whitespace. Phase C (babysit) reuses it: a task MR's pipeline can be made to fail and be fixed.                             |
+| File                | Purpose                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `compose.yaml`      | One service on the sandbox's preloaded sentinel image (`support-agent/sentinel:1`, `pull_policy: never`, host networking), so a scenario can start a Compose stack in the coding sandbox without pulling from a registry.                                                                                                                                    |
+| `ci/lint.yml`       | A `lint` job for merge request pipelines only. It fails when a tracked text file has trailing whitespace. Phase C (babysit) reuses it: a task MR's pipeline can be made to fail and be fixed.                                                                                                                                                                |
+| `repository-rules/` | Rule files for `coding-rules.json`: a root `AGENTS.md`, `notes/AGENTS.md` and `.claude/rules/notes.md` (`paths: notes/*.md`). A sandbox run that writes under `notes/` must have the nested two shown before its write goes through, and the scenario checks that the reply carries the marker lines both rules require (it does not assert their position). |
 
-To install them, copy both files to the project's root, keeping `ci/`, and
+To install them, copy `compose.yaml` and `ci/` to the project's root, copy the
+contents of `repository-rules/` (dot directory included) to the project's root, and
 make three changes to the project's existing `.gitlab-ci.yml`:
 
 - allow merge request pipelines next to the target branch's own, in its
