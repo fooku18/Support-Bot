@@ -228,7 +228,7 @@ describe('acceptanceVerdict', () => {
     });
   });
 
-  it('an unavailable fixture is blocked, not missing: publication refuses with the blocker until the case runs', () => {
+  it('requires a fresh candidate after a blocker even when the baseline and publication use the same mirrors', () => {
     const p = paths();
     recordAcceptanceCase(p, UI, 'plan');
     recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'old.mp4' }));
@@ -237,13 +237,12 @@ describe('acceptanceVerdict', () => {
     expect(blocked.refusal).toMatch(
       /blocked: the payment sandbox the cart needs is not reachable\. Tell the user/,
     );
-    expect(readAcceptance(p)?.candidate).toBeNull();
-    recordAcceptanceRun(p, 'baseline', run({ trees: BASE, status: 'failed', exitCode: 1 }));
+    recordAcceptanceRun(p, 'baseline', run({ trees: CHANGED, status: 'failed', exitCode: 1 }));
+    expect(readAcceptance(p)?.blocked).toBeNull();
     expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toMatch(
       /no candidate run/,
     );
     recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'video-a.mp4' }));
-    expect(readAcceptance(p)?.blocked).toBeNull();
     expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toBeNull();
   });
 
