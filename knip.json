@@ -7,7 +7,7 @@
     "deploy/lib/model-catalog.mjs",
     "tests/fixtures/repository/**"
   ],
-  "ignoreBinaries": ["ffmpeg", "ffprobe", "mkfifo", "openssl"],
+  "ignoreBinaries": ["ffmpeg", "ffprobe", "jq", "mkfifo", "openssl"],
   "workspaces": {
     ".": {
       "entry": [

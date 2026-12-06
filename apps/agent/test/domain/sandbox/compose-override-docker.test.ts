@@ -7,7 +7,7 @@
  * paths still resolve against the first compose file's directory. `config` needs only the Compose CLI plugin, no
  * daemon; without the plugin the suite is skipped and says why.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +33,7 @@ function composeVersion(): string | null {
 }
 
 const version = composeVersion();
+const hasJq = spawnSync('jq', ['--version'], { stdio: 'ignore' }).status === 0;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'compose-override-'));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -164,7 +165,7 @@ describe.skipIf(version === null)(
           }
         });
 
-    it.each(['deployment.test', undefined])(
+    it.skipIf(!hasJq).each(['deployment.test', undefined])(
       'preserves service env_file precedence with GOPRIVATE %s',
       (value) => {
         const { merged } = mergedConfig(

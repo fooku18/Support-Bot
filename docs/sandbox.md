@@ -547,14 +547,12 @@ files and runs `down` with the same path, so it uses the override of the
 matching `compose_up` (the same YAML for the same files and profiles, and
 one that still matches the repository's files if they changed since). The
 daemon keeps the 32 stored last. The result shows the YAML, its path and
-the underlying Compose command. For custom settings, put only the settings
-you need to change in a file outside the checkout (for example in `$TMPDIR`).
-Run the displayed command with `exec`, adding `-f <that file>` after the
-generated override and before `up`. That command skips the sandbox
-`GOPRIVATE` defaults; set `GOPRIVATE` in your file for the services and
-build args that need it.
-
-The generated override sets host networking, maps the
+the command; the model can't edit the stored file. A change belongs in the
+repository's compose files or environment, or in a file of the model's own
+outside the checkout (for example in `$TMPDIR`) that it adds with another
+`-f` after the override when it runs the shown command itself with `exec`.
+That command skips the sandbox `GOPRIVATE` defaults; the file sets
+`GOPRIVATE` for the services and build args that need it. The override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and
 `NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
 and resets `networks`, `ports`, `links`, `external_links` and `mac_address`

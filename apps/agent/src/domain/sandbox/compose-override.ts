@@ -1002,9 +1002,10 @@ function headerComment(report: ComposeReport): string {
   lines.push(
     '',
     "To change a setting, change the repository's compose files or environment, or put the",
-    'change in a file outside the checkout (for example in $TMPDIR) and run the displayed',
-    'command with exec, adding -f <that file> after this one. That command skips the sandbox',
-    'GOPRIVATE defaults; set GOPRIVATE in your file for the services and build args that need it.',
+    'change in a file outside the checkout (for example in $TMPDIR) and run the docker compose',
+    'command compose_up reported with exec, adding -f <that file> after this one.',
+    'That command skips the sandbox GOPRIVATE defaults; set GOPRIVATE in your file for the',
+    'services and build args that need it.',
   );
   return lines
     .join('\n')
