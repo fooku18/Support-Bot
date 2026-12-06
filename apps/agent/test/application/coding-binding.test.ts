@@ -390,9 +390,12 @@ describe('the task-completion sweep of the binding', () => {
   it('watches every publication; CI_FIX_MAX_ATTEMPTS is only the repair budget', () => {
     for (const ciFix of [0, 1, 10]) {
       const { coding } = fixture({ publish: true, ciFix });
-      expect(coding.version).toBe('sandbox-publish-4');
+      expect(coding.version).toBe('sandbox-publish-5');
       expect(coding.watch?.maxAttempts).toBe(ciFix);
     }
+    const drafts = fixture({ publish: true, ciFix: 0, draft: true }).coding;
+    expect(drafts.version).toBe('sandbox-publish-draft-1');
+    expect(drafts.watch?.maxAttempts).toBe(0);
     const off = fixture({ publish: false }).coding;
     expect(off.version).toBe('sandbox-2');
     expect(off.watch).toBeUndefined();

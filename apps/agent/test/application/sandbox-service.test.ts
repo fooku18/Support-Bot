@@ -247,6 +247,7 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
     'admitFix',
     'busy',
     'ended',
+    'exclusive',
     'fixRun',
     'receipt',
     'report',

@@ -948,7 +948,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends.`,
       },
     ]);
   });
@@ -2223,7 +2223,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for !${IID} ended without a confirmed new commit to continue this watch. The CI watch ends; check the task branch and merge request. !${IID} stays a draft; a person decides.`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
   });
@@ -2302,7 +2302,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(readyCalls).toEqual([]);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pipeline-changed`]);
     expect(reports[0]!.text).toMatch(
-      /^The settings retry for !7 belongs to pipeline 100\. .* !7 stays a draft; a person decides\.$/,
+      /^The settings retry for task merge request !7 \(.*\) belongs to pipeline 100\. .* !7 stays a draft\.$/,
     );
   });
 
@@ -2321,10 +2321,70 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for !${IID} published no confirmed change. The CI watch ends; a person must check the pipeline. !${IID} stays a draft; a person decides.`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) published no confirmed change. The CI watch ends; a person must check the pipeline. !${IID} stays a draft.`,
       },
     ]);
     expect(watchNow()).toBeNull();
+  });
+
+  it('with no repair budget: a settings outage keeps the watch, a failure leaves the draft, a pass marks it ready', async () => {
+    let p = draftPoller(['codereviewer'], 0);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    onRead = (kind) => {
+      if (kind === 'get_merge_request') throw new ConfigUnavailable('CONFIG_HTTP_503', true);
+    };
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()).not.toBeNull();
+    onRead = () => {};
+    await p.pass(hooks);
+    expect(admissions).toEqual([]);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:repair-off`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !${IID} (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. A person must act: fix the failure. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+    p = draftPoller(['codereviewer'], 0);
+    publish(p, B);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([expect.objectContaining({ expected_sha: B })]);
+    expect(reports.at(-1)!.text).toContain(
+      'Marked ready; review requested from @codereviewer. The CI watch ends.',
+    );
+  });
+
+  it('after a restart that lost the saved end of an accepted ready write: one report, no second change', async () => {
+    publish(draftPoller(), A);
+    pipeline(100, A, 'success');
+    mr = { ...mr, draft: false, title: 'Fix' };
+    const restarted = draftPoller();
+    await restarted.pass(hooks);
+    await restarted.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:passed`,
+        text: `CI passed: pipeline https://gitlab.example.com/p/-/pipelines/100 of !${IID} succeeded on ${A.slice(0, 12)}. !${IID} is ready; review requested from @codereviewer. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('starts no watch and no ready write after a restart when the publication stayed unconfirmed', async () => {
+    const p = draftPoller();
+    publish(p, A, false, { watched: false });
+    pipeline(100, A, 'success');
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'uncertain', commit: null });
+    await draftPoller().pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(0);
+    expect(watchNow()).toBeNull();
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
   });
 
   it('leaves the draft for a person when settings refused every fix retry', async () => {
@@ -2341,7 +2401,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:config-unavailable`,
-        text: `For !${IID}, the settings service was unavailable for the fix run twice; a person must act. The CI watch ends. !${IID} stays a draft; a person decides.`,
+        text: `For task merge request !${IID} (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
   });
@@ -2407,7 +2467,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:ready-refused`,
-        text: `CI passed: pipeline of !${IID} succeeded on ${A.slice(0, 12)}, but it was not marked ready (merge request ready not sent: the reviewer @x is not a GitLab user). The CI watch ends. !${IID} stays a draft; a person decides.`,
+        text: `CI passed: pipeline of task merge request !${IID} (${MR_URL}) succeeded on ${A.slice(0, 12)}, but it was not marked ready (merge request ready not sent: the reviewer @x is not a GitLab user). A person must act: mark it ready and request its review. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
   });
@@ -2522,7 +2582,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`,
-        text: `CI passed: pipeline of !${IID} succeeded on ${A.slice(0, 12)}, but ${why}. The CI watch ends.`,
+        text: `CI passed: pipeline of task merge request !${IID} (${MR_URL}) succeeded on ${A.slice(0, 12)}, but ${why}. A person must act: check the merge request. The CI watch ends.`,
       },
     ]);
   });
@@ -2552,7 +2612,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
       key: `${SLUG}:${A.slice(0, 12)}:ready-refused`,
       text: expect.stringContaining('but GitLab refused to mark it ready ([forbidden]'),
     });
-    expect(reports.at(-1)!.text).toMatch(/!7 stays a draft; a person decides\.$/);
+    expect(reports.at(-1)!.text).toMatch(/!7 stays a draft\.$/);
   });
 
   it('claims a draft only for a merge request it saw as one', async () => {
@@ -2585,14 +2645,16 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     pipeline(100, A, 'canceled');
     await p.pass(hooks);
     expect(reports.at(-1)!.text).toMatch(
-      /is canceled\. The CI watch ends\. !7 stays a draft; a person decides\.$/,
+      /was canceled\. A person must act: run it again or decide how to go on\. The CI watch ends\. !7 stays a draft\.$/,
     );
     mr = { ...mr, draft: false, title: 'Fix' };
     publish(p, B);
     mr.sha = B;
     pipeline(101, B, 'canceled');
     await p.pass(hooks);
-    expect(reports.at(-1)!.text).toMatch(/is canceled\. The CI watch ends\.$/);
+    expect(reports.at(-1)!.text).toMatch(
+      /was canceled\. A person must act: run it again or decide how to go on\. The CI watch ends\.$/,
+    );
     mr = { ...mr, draft: true, title: 'Draft: Fix', state: 'merged' };
     publish(p, C);
     await p.pass(hooks);
