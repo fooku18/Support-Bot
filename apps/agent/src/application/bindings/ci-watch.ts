@@ -620,21 +620,21 @@ export class CiWatchPoller {
       this.wait(workspaceId, stored, retry ? stored : watch, hooks);
       return;
     }
-    if (this.options.maxAttempts === 0)
-      throw new WatchEnd(
-        'repair-off',
-        `Pipeline ${where} of ${mrOf(watch)} failed on ${short(watch.sha)}, and automatic repair is off. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
-      );
     if (retry && stored.fix?.pipelineId !== pipeline.id)
       throw new WatchEnd(
         'pipeline-changed',
-        `The settings retry for ${mr} belongs to pipeline ${stored.fix?.pipelineId}. Pipeline ${where} now fails. ${WATCH_ENDS}; a person must check it.`,
+        `The settings retry for ${mrOf(watch)} belongs to pipeline ${stored.fix?.pipelineId}. Pipeline ${where} now fails. ${WATCH_ENDS}; a person must check it.`,
       );
 
     if (retry && exhausted)
       throw new WatchEnd(
         'config-unavailable',
-        `For ${mr}, the settings service was unavailable for the fix run twice; a person must act. ${WATCH_ENDS}.`,
+        `For ${mrOf(watch)}, the settings service was unavailable for the fix run twice; a person must act. ${WATCH_ENDS}.`,
+      );
+    if (this.options.maxAttempts === 0)
+      throw new WatchEnd(
+        'repair-off',
+        `Pipeline ${where} of ${mrOf(watch)} failed on ${short(watch.sha)}, and automatic repair is off. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
       );
     if (!retry && watch.attempts >= this.options.maxAttempts)
       throw new WatchEnd(
@@ -769,7 +769,7 @@ export class CiWatchPoller {
     if (admission.outcome === 'refused' && admission.reason === 'ci_fix_unpublished')
       throw new WatchEnd(
         'unpublished',
-        `The CI fix run for !${watch.mrIid} published no confirmed change. ${WATCH_ENDS}; a person must check the pipeline.`,
+        `The CI fix run for ${mrOf(watch)} published no confirmed change. ${WATCH_ENDS}; a person must check the pipeline.`,
         watch,
       );
     if (admission.outcome === 'refused')

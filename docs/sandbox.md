@@ -855,8 +855,8 @@ can't be resolved isn't judged. In order:
    meanwhile (see below).
 4. `success` ends the watch. `canceled`, `skipped` and `manual` (a manual
    job waits) end it.
-5. `failed`: with automatic repair disabled, the watch ends. Otherwise, once
-   the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
+5. `failed`: with `CI_FIX_MAX_ATTEMPTS=0` (automatic repair is off), the watch
+   ends. Otherwise, once the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
    it ends unless the same pipeline qualifies for a settings retry on its
    existing attempt. A failure outside jobs (a downstream pipeline or a configuration
    error), more than 10 failed jobs, or a failed job whose reason is not

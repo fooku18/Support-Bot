@@ -242,6 +242,11 @@ drain first.
 
 ## Open items
 
+- [ ] Defer to #158’s follow-up on uncertain GitLab writes. If a GitLab write
+      takes effect before the agent confirms its receipt, restart recovery
+      drops the pending watch without reading GitLab. The publication then
+      goes unwatched.
+
 - [ ] Operator: create a GitLab tool instance on `gitlab.com` with a test
       token for `E2E_GITLAB_PROJECT` in the test instance's settings service.
       Then run T5 (`--scenario … --run --switch-mode --gateway-ready`)
@@ -399,3 +404,19 @@ drain first.
   `artifacts/native/application/902edbaf`), tools (21 records,
   `artifacts/native/tools/eda7acaa`) and sandbox (40 records,
   `artifacts/native/sandbox/0cd394ba`).
+
+## Fable review of the #163 integration
+
+- When a failed pipeline changes or a settings retry is exhausted, the watch
+  reports that reason before checking whether repair is off. All three new
+  terminal reports identify the task merge request and include its URL.
+- T4 is blocked for this verification because the designated test stack
+  must remain untouched.
+- T0 passed lint, typechecking, Knip and formatting. T2 passed all 238 root
+  tests. T3 passed application (93 records, `artifacts/native/application/3df6367f`)
+  and tools (21 records, `artifacts/native/tools/c1d835a0`). The first sandbox
+  run observed the success report before the watch file was removed
+  (`artifacts/native/sandbox/1ef1857e`). An unchanged rerun passed all 40
+  sandbox records (`artifacts/native/sandbox/052f2938`).
+- T1 passed 2,856 package tests with two skipped in admin. The focused
+  CI-watch suite also passed all 83 tests.
