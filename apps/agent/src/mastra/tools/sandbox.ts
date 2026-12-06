@@ -1026,8 +1026,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     }
   };
 
-  const changedInThread = () =>
-    withMirrorLock(context.workspaceId, async () => {
+  const changedInThread = async () => {
+    const hot = session as SandboxSession | null;
+    const note = hot?.started ? await syncNote(hot) : '';
+    if (note)
+      context.log.warn(
+        `plan inheritance without a sync workspace=${context.workspaceId.slice(0, 16)} ${note.trim().slice(0, 200)}`,
+      );
+    return withMirrorLock(context.workspaceId, async () => {
       const files: string[] = [];
       for (const record of readCheckouts(paths)) {
         const found = await changedIn(record, 'plan inheritance skipped');
@@ -1035,6 +1041,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       }
       return files;
     });
+  };
 
   const beyondPlan = async (
     record: CheckoutRecord,

@@ -91,7 +91,7 @@ research and after a second model's design review).
    the changed files, a rename by its new path (its old path is never a planned file left unchanged). Lockfiles and minified files
    are exempt, and so are earlier plans' files, files that had reasons under
    them and every file the thread had changed when a later plan was
-   confirmed (a snapshot of `changedPaths` at that confirmation), unless
+   confirmed (a snapshot of `changedPaths` at that confirmation, after a hot sandbox synced), unless
    this plan lists them. The checkout's verification is checked before the
    comparison, so a refusal for it costs no plan refusal. Each changed file the plan
    doesn't list and each planned file left unchanged needs a reason in
