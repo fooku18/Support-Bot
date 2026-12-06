@@ -1637,6 +1637,7 @@ async function client() {
     log,
   });
   const cancelDuringPresentationRoot = `${baseTs}.590002`;
+  const uncertainPresentationRoot = `${baseTs}.590003`;
   let cancelledDuringPresentation: string | undefined;
   /** The publishing service; the restart below creates a second one like it. */
   const publishingService = () =>
@@ -1657,6 +1658,8 @@ async function client() {
       {
         sandboxSweepMs: 1000,
         send: async (value) => {
+          if (value.rootTs === uncertainPresentationRoot && value.text === ROUTED_REPLY)
+            throw new Error('routing answer delivery uncertain');
           if (value.rootTs === cancelDuringPresentationRoot && value.text === ROUTED_REPLY) {
             const runId = value.feedbackRunId!;
             const { rows } = await pool.query(
@@ -2143,6 +2146,33 @@ async function client() {
       return { routingRun: started.runId };
     },
   );
+
+  await check('coding-model-uncertain-routing-answer-retains-handoff', async () => {
+    const { runId } = await service.start({
+      ...input('SANDBOX_T3_RROUTE change it with uncertain delivery', '590003'),
+      rootTs: uncertainPresentationRoot,
+    });
+    await until('coding route refused after uncertain delivery', () =>
+      logs.some((line) =>
+        line.includes(`coding route refused run_id=${runId} reason=answer_delivery_unknown`),
+      ),
+    );
+    const delivery = await pool.query(
+      'SELECT outcome FROM native_agents.deliveries WHERE run_id=$1',
+      [runId],
+    );
+    assert.deepEqual(delivery.rows, [{ outcome: 'uncertain' }]);
+    const routed = await pool.query('SELECT run_id FROM native_agents.requests WHERE event_id=$1', [
+      `coding-route:${runId}`,
+    ]);
+    assert.equal(routed.rowCount, 0);
+    const request = await pool.query(
+      'SELECT task_key FROM native_agents.requests WHERE run_id=$1',
+      [runId],
+    );
+    assert(readRouteHandoff(workspacePaths(storageDir, digest(request.rows[0].task_key)), runId));
+    return { routingRun: runId };
+  });
 
   await check('coding-model-cancelled-routing-skips-admission-and-recovery', async () => {
     let finishing = false;

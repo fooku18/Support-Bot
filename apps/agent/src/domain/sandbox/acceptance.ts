@@ -406,6 +406,8 @@ export function acceptanceVerdict(
       label: 'After (this change)',
       ...(acceptance.comparison.applies ? {} : { ifMissing: 'no After recording was kept' }),
     });
+  else if (acceptance.interface === 'browser' && !acceptance.comparison.applies)
+    exceptions.push('no After recording was kept');
   if (exceptions.length > 0) lines.push(`Acceptance exceptions: ${exceptions.join('; ')}.`);
   return { refusal: null, section: lines, media };
 }

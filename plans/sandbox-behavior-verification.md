@@ -371,3 +371,17 @@ drain first.
   T3 passed application (92 records, `artifacts/native/application/61dd6ca3`),
   tools (21 records, `artifacts/native/tools/4a3aef55`) and sandbox
   (39 records, `artifacts/native/sandbox/03f57313`).
+
+## Fable review of 11fd9a9
+
+- T3 exercises an uncertain routing reply without cancellation. Admission
+  logs `answer_delivery_unknown`, the delivery stays uncertain, the handoff
+  remains available and no coding request is created.
+- When a browser case has no base comparison and the candidate recorded no
+  video, the merge request discloses the missing After recording. Publication
+  is still permitted.
+- T0 passed lint, typechecking, Knip and formatting. T1 passed 2,804 package
+  tests with two skipped in admin. All 237 T2 tests passed. T3 passed
+  application (92 records, `artifacts/native/application/55e4435c`), tools
+  (21 records, `artifacts/native/tools/818454e2`) and sandbox (40 records,
+  `artifacts/native/sandbox/57f6238a`).

@@ -211,6 +211,14 @@ describe('acceptanceVerdict', () => {
     const browser = { ...api, interface: 'browser' as const };
     expect(describeAcceptanceCase(browser)).toContain('browser (recorded After)');
     recordAcceptanceCase(p, browser, 'browser-plan');
+    recordAcceptanceRun(p, 'candidate', { ...candidate, video: null });
+    const withoutVideo = acceptanceVerdict(
+      readAcceptance(p),
+      API.slug,
+      digests({ 'shop-api': 'api-new' }),
+    );
+    expect(withoutVideo.refusal).toBeNull();
+    expect(withoutVideo.section.at(-1)).toContain('no After recording was kept');
     recordAcceptanceRun(p, 'candidate', { ...candidate, video: 'after.mp4' });
     expect(
       acceptanceVerdict(readAcceptance(p), API.slug, digests({ 'shop-api': 'api-new' })),
