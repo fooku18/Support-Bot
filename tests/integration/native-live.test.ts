@@ -188,6 +188,11 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
   expect(
     check([{ type: 'table', rows: [rows[0], [formattedCell, rows[1]![1]]] }], formatted).sha256,
   ).toBe(hash(formatted));
+  const blank = text.replace('API', '');
+  const emptyCell = { type: 'rich_text', elements: [] };
+  expect(check([{ type: 'table', rows: [rows[0], [emptyCell, rows[1]![1]]] }], blank).sha256).toBe(
+    hash(blank),
+  );
   expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
   rows[1]![1]!.text = 'Changed';
   expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');

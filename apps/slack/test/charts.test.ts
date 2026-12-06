@@ -348,7 +348,7 @@ describe('Markdown tables', () => {
     ]);
   });
 
-  it('pads short rows and folds overflow into the final cell, including pipes in code', () => {
+  it('pads short rows with empty rich text and folds overflow into the final cell, including pipes in code', () => {
     const text =
       table + '\n| Jobs |\n| Worker | Paused | overflow |\n| Shell | `ps aux | grep node` |';
     expect(replyBlocks(text)).toEqual([
@@ -356,10 +356,14 @@ describe('Markdown tables', () => {
         ...block,
         rows: [
           ...rows,
-          ...[
-            ['Jobs', ''],
-            ['Worker', 'Paused | overflow'],
-          ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+          [
+            { type: 'raw_text', text: 'Jobs' },
+            { type: 'rich_text', elements: [] },
+          ],
+          [
+            { type: 'raw_text', text: 'Worker' },
+            { type: 'raw_text', text: 'Paused | overflow' },
+          ],
           [
             { type: 'raw_text', text: 'Shell' },
             {
