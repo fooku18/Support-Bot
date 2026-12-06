@@ -227,6 +227,13 @@ export function recordAcceptanceCase(
   });
 }
 
+export function clearAcceptanceCandidate(paths: WorkspacePaths): (() => void) | undefined {
+  const state = readAcceptance(paths);
+  if (!state?.candidate) return;
+  write(paths, { ...state, candidate: null });
+  return () => write(paths, state);
+}
+
 /** Records a baseline or candidate run; a run that took place clears a blocker. */
 export function recordAcceptanceRun(
   paths: WorkspacePaths,

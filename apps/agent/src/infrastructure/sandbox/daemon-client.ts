@@ -530,8 +530,14 @@ export class DaemonClient {
   async exec(
     request: StartProcessRequest & { timeoutMs: number },
     signal?: AbortSignal,
+    beforeStart?: () => (() => void) | undefined,
   ): Promise<ExecResult> {
-    const id = await this.startProcess(request, signal);
+    if (beforeStart) signal?.throwIfAborted();
+    const restoreOnRefusal = beforeStart?.();
+    const id = await this.startProcess(request, signal).catch((error: unknown) => {
+      if (daemonRefused(error)) restoreOnRefusal?.();
+      throw error;
+    });
     let output = '';
     let offset = 0;
     let truncated = false;

@@ -387,6 +387,7 @@ export interface CommandExecutor {
     command: string;
     /** Relative to the checkout; validated lexically before. */
     cwd?: string;
+    beforeStart?: () => (() => void) | undefined;
     timeoutMs: number;
   }): Promise<{
     result: WorkExecResult;
@@ -633,6 +634,7 @@ export class CheckoutManager {
     command: string;
     cwd?: string;
     timeoutMs: number;
+    beforeStart?: () => (() => void) | undefined;
     participants: CheckoutRecord[];
   }): Promise<
     | { mirrorRefusal: string; failedOutput?: string }
@@ -652,6 +654,7 @@ export class CheckoutManager {
       record,
       command: args.command,
       cwd,
+      beforeStart: args.beforeStart,
       timeoutMs: args.timeoutMs,
     });
     if (result.status === 'not_run')

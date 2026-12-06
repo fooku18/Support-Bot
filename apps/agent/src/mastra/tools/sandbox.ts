@@ -109,6 +109,7 @@ import {
   type AcceptanceVerdict,
   describeAcceptanceCase,
   readConfirmedAcceptance,
+  clearAcceptanceCandidate,
   recordAcceptanceBlocked,
   recordAcceptanceCase,
   recordAcceptanceRun,
@@ -1463,6 +1464,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 changed.push(`${record.slug}/${file}`);
           }
           const run = await s.checkouts.acceptance({
+            beforeStart: phase === 'candidate' ? () => clearAcceptanceCandidate(paths) : undefined,
             project: args.project,
             command,
             cwd: args.cwd,

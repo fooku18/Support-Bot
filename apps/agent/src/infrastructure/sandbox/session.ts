@@ -878,7 +878,7 @@ export class SandboxSession {
   /** The commands of `CheckoutManager` run here: in the sandbox, then a sync of every checkout. */
   private executor(): CommandExecutor {
     return {
-      run: async ({ record, command, cwd, timeoutMs }) => {
+      run: async ({ record, command, cwd, timeoutMs, beforeStart }) => {
         const client = await this.serialized(() => this.readyLocked());
         const signal = AbortSignal.any(
           [this.options.signal, AbortSignal.timeout(timeoutMs + COMMAND_GRACE_MS)].filter(
@@ -891,6 +891,7 @@ export class SandboxSession {
           exec = await client.exec(
             { command, cwd: cwd === undefined ? record.slug : `${record.slug}/${cwd}`, timeoutMs },
             signal,
+            beforeStart,
           );
         } catch (error) {
           if (daemonRefused(error, 'invalid-cwd'))

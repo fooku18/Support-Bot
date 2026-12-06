@@ -50,6 +50,7 @@ import {
   replaceBotSection,
   taskMarkerOf,
 } from '../../src/integrations/gitlab/mr-bot-section.js';
+import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
@@ -1309,6 +1310,34 @@ describe("the acceptance case's evidence at publication", () => {
     const writes = t.gl.writes().length;
     await expect(t.call('publish', publish)).rejects.toThrow(/candidate run is stale/);
     expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('requires a new passing candidate after a rerun is interrupted on the same mirrors', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    recordAcceptanceCase(t.paths, { ...CASE, interface: 'api' }, 'plan');
+    const candidate = { phase: 'candidate', command: 'true' };
+    expect(await t.text('acceptance', candidate)).toMatch(/candidate passed/);
+    const previous = readAcceptance(t.paths)!.candidate!;
+
+    await expect(t.call('acceptance', { ...candidate, cwd: 'absent' })).rejects.toThrow(/cwd/);
+    expect(readAcceptance(t.paths)!.candidate).toEqual(previous);
+
+    vi.spyOn(DaemonClient.prototype, 'processStatus').mockImplementationOnce(async () => {
+      const error = new Error('interrupted during candidate rerun');
+      t.controller().abort(error);
+      throw error;
+    });
+    await expect(t.call('acceptance', candidate)).rejects.toThrow(
+      /interrupted during candidate rerun/,
+    );
+    await t.nextRun();
+    await expect(t.call('publish', publish)).rejects.toThrow(/no candidate run/);
+    expect(t.gl.writes()).toHaveLength(0);
+
+    expect(await t.text('acceptance', candidate)).toMatch(/candidate passed/);
+    expect(readAcceptance(t.paths)!.candidate!.revisions).toEqual(previous.revisions);
+    expect(await t.text('publish', publish)).toMatch(/Published/);
   });
 
   it('publishes with an exception when the optional After file is lost', async () => {

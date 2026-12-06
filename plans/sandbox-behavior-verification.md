@@ -65,7 +65,8 @@ cloned.
 - **Baseline refused.** A case whose comparison doesn't apply refuses a
   baseline.
 - **Blocked.** `blocked` records the reason and discards the previous candidate.
-  A later run clears the blocker. Publication requires a fresh passing candidate.
+  A later run clears the blocker. Publication requires a fresh passing candidate
+  after a blocker or the start of a candidate rerun.
 
 **Publication enforces the candidate, and names the baseline.**
 
