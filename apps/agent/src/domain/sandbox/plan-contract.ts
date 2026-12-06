@@ -139,7 +139,7 @@ export async function searchBase(
 export async function checkPlan(
   plan: PlanContract,
   slugs: Set<string>,
-  search: (text: string) => Promise<References>,
+  search: (text: string) => Promise<References | null>,
 ): Promise<PlanCheck> {
   const problems: string[] = [];
   const gaps: string[] = [];
@@ -179,6 +179,10 @@ export async function checkPlan(
       }
       if (!slugs.has(checkoutOf(change.file))) continue;
       const found = await search(symbol.search);
+      if (found === null) {
+        gaps.push(`${label}: its search ${code(symbol.search)} could not run.`);
+        continue;
+      }
       searches.push({
         file: change.file,
         symbol: symbol.name,

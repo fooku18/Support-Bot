@@ -157,6 +157,21 @@ describe('checkPlan', () => {
     expect(missing.searches).toEqual([]);
   });
 
+  it('a search that could not run is a gap, not a failure', async () => {
+    const result = await checkPlan(
+      normalizePlan(plan([formatPrice([])])),
+      new Set([APP, WEB]),
+      async () => null,
+    );
+    expect(result).toEqual({
+      problems: [],
+      gaps: [
+        'symbol `formatPrice` in `group__app/src/price.ts`: its search `formatPrice(` could not run.',
+      ],
+      searches: [],
+    });
+  });
+
   it('a new symbol needs no search', async () => {
     const w = workspace(FILES);
     const result = await w.check(

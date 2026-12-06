@@ -1023,9 +1023,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const confirmation = readPlanConfirmation(paths);
     const plan = confirmation?.plan;
     if (!plan) return '';
-    const changed = await withMirrorLock(context.workspaceId, () =>
-      changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
-    );
+    let changed: string[];
+    try {
+      changed = await withMirrorLock(context.workspaceId, () =>
+        changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
+      );
+    } catch (error) {
+      context.signal.throwIfAborted();
+      context.log.warn(
+        `plan comparison failed workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+      );
+      return '## Changes beyond the plan\n\nThe changed files could not be compared with the plan.';
+    }
     const stored = readDeviationReasons(paths, confirmation.planSha256);
     const reasons = [
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
@@ -1258,7 +1267,15 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         const check = async () => {
           await precheck({ authorize: false });
           const slugs = new Set(readCheckouts(paths).map((record) => record.slug));
-          return checkPlan(plan, slugs, findReferences);
+          return checkPlan(plan, slugs, (text) =>
+            findReferences(text).catch((error: unknown) => {
+              context.signal.throwIfAborted();
+              context.log.warn(
+                `plan search failed workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+              );
+              return null;
+            }),
+          );
         };
         const agent = (
           toolContext as {

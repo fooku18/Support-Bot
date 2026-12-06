@@ -423,7 +423,7 @@ the recorded checkouts:
    `search`.
 3. Each search runs as `git grep -F -I -l` at each recorded checkout's base
    commit, so edits made since never count; lockfiles, minified files and
-   source maps are left out. A search that matches nothing is a gap. With at
+   source maps are left out. A search that matches nothing, or could not run, is a gap. With at
    most 25 matches, every match outside the change's own file must be listed
    in the symbol's `callers` as `<checkout>/<path>`; more matches are
    accepted as too many to list, with the count and the first 40 paths
@@ -752,7 +752,7 @@ up to 4 media names that `screenshot` or `record_video` returned and
    `planDeviations` takes (100) publish anyway. The merge request's bot
    section lists those files under "Changes beyond the plan" (at most 4,000
    characters), with the reason or "no reason given". A record without a
-   stored plan skips the comparison.
+   stored plan skips the comparison, and one that git could not make says so in the section.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the

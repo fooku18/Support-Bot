@@ -93,7 +93,7 @@ research and after a second model's design review).
    follow-ups, CI fix runs and the third attempt publish and list the files
    without a reason. The section "Changes beyond the plan" (at most 4,000
    characters) joins the model's description in the bot section. No stored
-   plan: no comparison.
+   plan: no comparison; a comparison git could not make is noted in the section, and a search that could not run is a caller-check gap.
 7. **Planner rule.** The PLAN section asks for a decision-complete plan:
    facts (callers and consumers across the cloned repositories, cloning those
    that consume it, the tests, the check commands) are explored with
