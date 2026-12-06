@@ -419,6 +419,12 @@ export function createApp(deps: AppDeps): AdminApp {
     const workspaceEffort = await store.effortAssignment(teamId, null);
     const channelCoding = settings?.codingModel ?? null;
     const workspaceCoding = await store.modelAssignment(teamId, null, 'coding_model_assignments');
+    const channelPlanning = settings?.planningModel ?? null;
+    const workspacePlanning = await store.modelAssignment(
+      teamId,
+      null,
+      'planning_model_assignments',
+    );
     return {
       fingerprint: settings?.fingerprint ?? null,
       effective,
@@ -430,6 +436,8 @@ export function createApp(deps: AppDeps): AdminApp {
       workspaceEffort,
       channelCoding,
       workspaceCoding,
+      channelPlanning,
+      workspacePlanning,
       // Show missing keys explicitly so an admin can correct the assignment.
       available: effective === null || (config.models?.keys.includes(effective) ?? false),
       keys: config.models?.keys ?? [],
@@ -468,7 +476,7 @@ export function createApp(deps: AppDeps): AdminApp {
     return value;
   };
 
-  const parseCodingKey = (value: unknown): string | null | undefined =>
+  const parseRoleKey = (value: unknown): string | null | undefined =>
     value === undefined ? undefined : parseModelKey(value);
 
   const parseEffort = (value: unknown): string | null | undefined => {
@@ -843,7 +851,8 @@ export function createApp(deps: AppDeps): AdminApp {
         parseModelKey(req.body.key),
         config.models?.keys ?? null,
         parseEffort(req.body.effort),
-        parseCodingKey(req.body.codingKey),
+        parseRoleKey(req.body.codingKey),
+        parseRoleKey(req.body.planningKey),
       );
       json(res, 200, { ...(await modelView(teamId, null)), configVersion: document.version });
       return true;
@@ -906,7 +915,8 @@ export function createApp(deps: AppDeps): AdminApp {
           req.body.fingerprint,
           {
             model: parseModelKey(req.body.key),
-            codingModel: parseCodingKey(req.body.codingKey),
+            codingModel: parseRoleKey(req.body.codingKey),
+            planningModel: parseRoleKey(req.body.planningKey),
             effort: parseEffort(req.body.effort),
           },
           config.models?.keys ?? null,
@@ -1341,7 +1351,8 @@ export function createApp(deps: AppDeps): AdminApp {
               parseModelKey(req.body.key),
               config.models?.keys ?? null,
               parseEffort(req.body.effort),
-              parseCodingKey(req.body.codingKey),
+              parseRoleKey(req.body.codingKey),
+              parseRoleKey(req.body.planningKey),
             );
             return `Workspace model saved (config v${document.version}).`;
           });
@@ -1481,7 +1492,8 @@ export function createApp(deps: AppDeps): AdminApp {
                 req.body.fingerprint,
                 {
                   model: parseModelKey(req.body.key),
-                  codingModel: parseCodingKey(req.body.codingKey),
+                  codingModel: parseRoleKey(req.body.codingKey),
+                  planningModel: parseRoleKey(req.body.planningKey),
                   effort: parseEffort(req.body.effort),
                 },
                 config.models?.keys ?? null,

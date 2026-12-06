@@ -80,7 +80,7 @@ const fence = (text: string) =>
 /** The coding run's prompt: the request once, the restatement and the account as data. */
 export function routedPrompt(handoff: RouteHandoff): string {
   return [
-    "The support model routed this request to you, the channel's coding model, before any plan. Read the thread and the repositories as you need, then call propose_plan with the plan and its acceptance case and wait: the requester confirms it, and nothing runs in the sandbox before that. If it is only a question after all, answer it.",
+    "The support model routed this request to you, the channel's planning model, before any plan. Read the thread and the repositories as you need, then call propose_plan with the plan and its acceptance case and wait: the requester confirms it, and nothing runs in the sandbox before that. If it is only a question after all, answer it.",
     ...(handoff.requestText !== null
       ? [
           `The requester's message:\n<routed-request>\n${fence(handoff.requestText)}\n</routed-request>`,

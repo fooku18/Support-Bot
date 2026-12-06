@@ -2216,6 +2216,100 @@ describe('admin app', () => {
       ]);
     });
 
+    it('resolves the planning model channel → workspace → none apart from the coding model', async () => {
+      const channelPlanning = async (planningKey: unknown): Promise<Response> =>
+        await api('/installations/T0TEAM1/channels/C0GENERAL/model', 'PUT', {
+          key: null,
+          planningKey,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        });
+      const compiled = async () =>
+        (
+          (await (await api('/installations/T0TEAM1/channels/C0GENERAL/tools')).json()) as {
+            compiled: { planningModelKey: string | null; codingModelKey: string | null } | null;
+          }
+        ).compiled;
+      expect(await compiled()).not.toHaveProperty('planningModelKey');
+
+      const workspace = await api('/installations/T0TEAM1/model', 'PUT', {
+        key: null,
+        planningKey: 'opus',
+      });
+      expect(await workspace.json()).toMatchObject({ workspacePlanning: 'opus' });
+      expect(await compiled()).toMatchObject({ planningModelKey: 'opus', codingModelKey: null });
+
+      expect((await channelPlanning('sonnet')).status).toBe(200);
+      expect(await compiled()).toMatchObject({ planningModelKey: 'sonnet', codingModelKey: null });
+      expect((await view()).model).toMatchObject({
+        channelPlanning: 'sonnet',
+        workspacePlanning: 'opus',
+      });
+      await api('/installations/T0TEAM1/model', 'PUT', { key: 'opus', codingKey: 'sonnet' });
+      expect(await store.modelAssignment('T0TEAM1', null, 'planning_model_assignments')).toBe(
+        'opus',
+      );
+      expect(await compiled()).toMatchObject({
+        planningModelKey: 'sonnet',
+        codingModelKey: 'sonnet',
+      });
+
+      expect((await channelPlanning('inherit')).status).toBe(200);
+      expect((await compiled())?.planningModelKey).toBe('opus');
+      for (const planningKey of ['gpt', 'default', 7])
+        expect((await channelPlanning(planningKey)).status).toBe(400);
+
+      const actions = (await store.listAudit(30)).map((row) => [
+        row.action,
+        row.target,
+        row.detail,
+      ]);
+      expect(actions).toContainEqual([
+        'channel.planningModel',
+        'T0TEAM1/C0GENERAL',
+        { key: 'sonnet' },
+      ]);
+      expect(actions).toContainEqual(['channel.planningModel', 'T0TEAM1/C0GENERAL', { key: null }]);
+      expect(actions).toContainEqual([
+        'workspace.model',
+        'T0TEAM1',
+        { key: null, planningKey: 'opus' },
+      ]);
+    });
+
+    it('labels each model select by what it does', async () => {
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+      for (const ui of [
+        '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+        '/workspaces/T0TEAM1/tools',
+      ]) {
+        const page = await (await call(ui, { headers: { cookie } })).text();
+        expect(page).toContain('aria-label="Model (answers)"');
+        expect(page).toContain('aria-label="Planning model"');
+        expect(page).toContain('aria-label="Coding model"');
+        expect(page).toContain('name="planningKey"');
+      }
+      const page = await (
+        await call('/workspaces/T0TEAM1/channels/C0GENERAL/tools', { headers: { cookie } })
+      ).text();
+      const csrf = /name="csrf" value="([^"]+)"/.exec(page)![1]!;
+      const fingerprint = /name="fingerprint" value="([^"]+)"/.exec(page)![1]!;
+      await form(
+        '/workspaces/T0TEAM1/channels/C0GENERAL/model',
+        {
+          csrf,
+          fingerprint,
+          key: 'inherit',
+          effort: 'inherit',
+          planningKey: 'opus',
+          codingKey: 'inherit',
+        },
+        cookie,
+      );
+      expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).planningModel).toBe('opus');
+    });
+
     it('refuses keys outside the allowlist, "default", malformed bodies and unknown channels', async () => {
       for (const key of ['gpt', 'default', 'Opus', 7]) {
         expect((await channelModel(key)).status).toBe(400);

@@ -139,6 +139,7 @@ export interface CoordinatorRunConfiguration {
     name: string | null;
     modelKey: string | null;
     codingModelKey: string | null;
+    planningModelKey: string | null;
     effort: ModelEffort | null;
     workspacePrompt: string | null;
     systemPrompt: string | null;
@@ -162,6 +163,7 @@ export function coordinatorRunConfiguration(
       name: channel?.channelName ?? null,
       modelKey: channel?.modelKey ?? null,
       codingModelKey: channel?.codingModelKey ?? null,
+      planningModelKey: channel?.planningModelKey ?? null,
       effort: (channel?.effort ?? null) as ModelEffort | null,
       workspacePrompt: channel?.workspacePrompt ?? null,
       systemPrompt: channel?.systemPrompt ?? null,
@@ -173,19 +175,23 @@ export function coordinatorRunConfiguration(
   };
 }
 
-export type RunPhase = 'planning' | 'coding';
+export type RunPhase = 'answer' | 'planning' | 'coding';
 
 export function resolveChannelModel(
   config: CoordinatorConfig,
   teamId: string,
   channelId: string,
-  phase: RunPhase = 'planning',
+  phase: RunPhase = 'answer',
 ): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
+  const roles =
+    phase === 'coding'
+      ? [channel.codingModelKey, channel.planningModelKey]
+      : phase === 'planning'
+        ? [channel.planningModelKey, channel.codingModelKey]
+        : [];
   const key =
-    (phase === 'coding' ? channel.codingModelKey : null) ??
-    channel.modelKey ??
-    config.modelPolicy.defaultKey;
+    roles.find((role) => role !== null) ?? channel.modelKey ?? config.modelPolicy.defaultKey;
   const model = config.modelPolicy.models.find((entry) => entry.key === key);
   return model && channel.effort ? { ...model, effort: channel.effort } : model;
 }

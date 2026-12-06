@@ -58,6 +58,17 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   PRIMARY KEY (team_id, channel_id)
 )`),
   },
+  {
+    name: '0014-planning-model-assignments',
+    up: (db) =>
+      db.exec(`CREATE TABLE planning_model_assignments (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  model_key TEXT NOT NULL,
+  updated_at ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

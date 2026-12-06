@@ -16,7 +16,7 @@ const SANDBOX_STATUS: Record<string, string> = {
   exec: 'Running a command in the sandbox…',
   verify: 'Running checks in the sandbox…',
   acceptance: 'Running the acceptance case in the sandbox…',
-  route_to_coding: 'Handing the request to the coding model…',
+  route_to_coding: 'Handing the request to the planning model…',
   start_process: 'Starting a process in the sandbox…',
   process_logs: 'Checking a process in the sandbox…',
   stop_process: 'Stopping a process in the sandbox…',

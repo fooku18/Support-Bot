@@ -240,6 +240,12 @@ export function modelConversationIdentity(model: ResolvedModel) {
   return [model.route, model.model, model.connection];
 }
 
+export function sameModelConversation(a: ResolvedModel, b: ResolvedModel): boolean {
+  return (
+    JSON.stringify(modelConversationIdentity(a)) === JSON.stringify(modelConversationIdentity(b))
+  );
+}
+
 export const MODEL_STUB_ORIGIN = 'http://model-stub:9877';
 export const MODEL_STUB_KEY = 'stub-key-2';
 

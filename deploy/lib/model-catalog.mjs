@@ -192,6 +192,11 @@ function modelEgressHosts(catalog, env) {
 function modelConversationIdentity(model) {
   return [model.route, model.model, model.connection];
 }
+function sameModelConversation(a, b) {
+  return (
+    JSON.stringify(modelConversationIdentity(a)) === JSON.stringify(modelConversationIdentity(b))
+  );
+}
 const MODEL_STUB_ORIGIN = 'http://model-stub:9877';
 const MODEL_STUB_KEY = 'stub-key-2';
 function stubModelCatalog(catalog) {
@@ -219,6 +224,7 @@ export {
   modelConversationIdentity,
   modelEgressHosts,
   parseModelCatalog,
+  sameModelConversation,
   stubModelCatalog,
   validModelKey,
   vertexModelLocation,

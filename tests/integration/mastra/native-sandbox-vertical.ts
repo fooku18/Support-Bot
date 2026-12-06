@@ -64,6 +64,7 @@ import {
   readRouteHandoff,
   writeRouteHandoff,
 } from '../../../apps/agent/src/domain/sandbox/route.js';
+import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import {
   createSandboxProvider,
@@ -262,7 +263,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -625,6 +626,29 @@ async function client() {
       },
     }),
   ];
+  // ---- the planning model: route, plan on a third model, hand the plan to the coding model ----
+  const PROUTE = [
+    () => ({
+      name: 'route_to_coding',
+      input: { request: 'Write planned.txt with the planned fact.', summary: '' },
+    }),
+  ];
+  const PROUTE_PLANNER = [
+    () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+    () => ({
+      name: 'propose_plan',
+      input: {
+        plan: 'SANDBOX_T3_PCODE write planned.txt',
+        acceptance: { ...BABYSIT_CASE, case: 'planned.txt names the fact' },
+      },
+    }),
+  ];
+  const PCODE = [
+    () => ({
+      name: 'exec',
+      input: { command: 'echo PLANNED_FACT_t3 > planned.txt && cat planned.txt' },
+    }),
+  ];
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
@@ -646,6 +670,9 @@ async function client() {
     RLOST_CODER: [],
     RCANCEL: RROUTE,
     RCANCEL_CODER: [],
+    PROUTE,
+    PROUTE_PLANNER,
+    PCODE,
   };
 
   const model = http.createServer(async (req, res) => {
@@ -659,9 +686,11 @@ async function client() {
       heldModel?.();
       return;
     }
-    // The coding model's run of a thread has its own script where one exists.
-    const key =
-      body.model === 'synthetic-coder' && scripts[`${marker}_CODER`] ? `${marker}_CODER` : marker;
+    // The coding or planning model's run of a thread has its own script where one exists.
+    const role = { 'synthetic-coder': 'CODER', 'synthetic-architect': 'PLANNER' }[
+      body.model as string
+    ];
+    const key = role && scripts[`${marker}_${role}`] ? `${marker}_${role}` : marker;
     const calls = historyOf(body.messages, key ?? 'NONE');
     if (key === 'RCANCEL' && calls.length > 0) {
       heldModel?.();
@@ -680,7 +709,7 @@ async function client() {
       // A hand-off step (the planner's or the route's) ends without text, like
       // staging run 77f59f6d.
       content =
-        key === 'HPLAN' || key === 'RROUTE'
+        key === 'HPLAN' || key === 'RROUTE' || key === 'PROUTE' || key === 'PROUTE_PLANNER'
           ? []
           : [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
       reason = 'end_turn';
@@ -728,6 +757,7 @@ async function client() {
   const CHANNEL = 'CSANDBOX';
   const INSTANCE = 'ti_4242000000000001';
   let codingModelKey: string | null = null;
+  let planningModelKey: string | null = null;
   const configuration = async () =>
     deriveCoordinatorConfig(
       compileDocument(1, {
@@ -769,11 +799,18 @@ async function client() {
         codingModelAssignments: codingModelKey
           ? [{ teamId: TEAM, channelId: null, modelKey: codingModelKey }]
           : [],
+        planningModelAssignments: planningModelKey
+          ? [{ teamId: TEAM, channelId: null, modelKey: planningModelKey }]
+          : [],
       } as never),
       {
         modelPolicy: {
           defaultKey: 'test',
-          models: [testSelection('test', 'synthetic'), testSelection('coder', 'synthetic-coder')],
+          models: [
+            testSelection('test', 'synthetic'),
+            testSelection('coder', 'synthetic-coder'),
+            testSelection('architect', 'synthetic-architect'),
+          ],
         },
         admission: { global: 5, perThread: 1 },
         execution: { maxInferenceInvocations: 1 },
@@ -960,16 +997,14 @@ async function client() {
   };
   /** Each call of a run's script with its result, from the last model request of that run. */
   const callsOf = (marker: string) => {
-    // A `_CODER` script is the coding model's run of its marker's thread.
-    const base = marker.replace(/_CODER$/, '');
+    // A `_CODER` or `_PLANNER` script is that model's run of its marker's thread.
+    const role = /_(CODER|PLANNER)$/.exec(marker)?.[1];
+    const base = marker.replace(/_(CODER|PLANNER)$/, '');
+    const model = { CODER: 'synthetic-coder', PLANNER: 'synthetic-architect' }[role ?? ''];
+    const roles = !!(scripts[`${base}_CODER`] || scripts[`${base}_PLANNER`]);
     const body = [...recorded]
       .reverse()
-      .find(
-        (b) =>
-          markerOf(b.messages) === base &&
-          (!scripts[`${base}_CODER`] ||
-            b.model === (base === marker ? 'synthetic' : 'synthetic-coder')),
-      );
+      .find((b) => markerOf(b.messages) === base && (!roles || b.model === (model ?? 'synthetic')));
     return historyOf(body.messages, marker);
   };
   const resultOf = (marker: string, index: number) => {
@@ -1680,10 +1715,14 @@ async function client() {
     ...input(text, micros),
     rootTs: rootTs2,
   });
-  const until = async <T>(what: string, probe: () => T | undefined | false, ms = 180_000) => {
+  const until = async <T>(
+    what: string,
+    probe: () => T | undefined | false | Promise<T | undefined | false>,
+    ms = 180_000,
+  ) => {
     const deadline = Date.now() + ms;
     for (;;) {
-      const value = probe();
+      const value = await probe();
       if (value) return value;
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -2008,7 +2047,7 @@ async function client() {
     routingRun = started.runId;
     const done: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
-    assert.match(resultOf('RROUTE', 0).text, /coding model, which starts a new run/);
+    assert.match(resultOf('RROUTE', 0).text, /planning model, which starts a new run/);
     const routing = recorded.filter(
       (b) => markerOf(b.messages) === 'RROUTE' && b.model === 'synthetic',
     );
@@ -2025,7 +2064,7 @@ async function client() {
     }
     assert.equal(rows.length, 1, 'one coding run per route');
     routedRun = rows[0];
-    assert.equal(rows[0].accepted.phase, 'coding');
+    assert.equal(rows[0].accepted.phase, 'coding', 'without a planning model the coder plans');
     assert.equal(rows[0].accepted.userId, 'UOWNER');
     assert.equal(rows[0].accepted.messageTs, `${baseTs}.500001`);
     const asked: any = await service.result(routedRun!.run_id, 'UOWNER', routedRun!.owner);
@@ -2273,6 +2312,86 @@ async function client() {
         1,
       );
       return { routingRun: started.runId };
+    },
+  );
+
+  planningModelKey = 'architect';
+  const rootTs6 = `${baseTs}.700001`;
+  const input6 = (text: string, micros: string) => ({ ...input(text, micros), rootTs: rootTs6 });
+  await check(
+    'planning-model-a-route-plans-on-the-planning-model-and-codes-on-the-coding-model',
+    async () => {
+      const from = posted.length;
+      const started = await service.start(
+        input6('SANDBOX_T3_PROUTE write the planned fact', '700001'),
+      );
+      const done: any = await service.result(started.runId, 'UOWNER', started.owner);
+      assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
+      const planner: any = await until(
+        'the routed planning run',
+        async () =>
+          (
+            await pool.query(
+              'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
+              [routeEventId(started.runId)],
+            )
+          ).rows[0],
+      );
+      assert.equal(planner.accepted.phase, 'planning');
+      const asked: any = await service.result(planner.run_id, 'UOWNER', planner.owner);
+      assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+      const planning = recorded.filter((b) => markerOf(b.messages) === 'PROUTE');
+      const offered = (model: string) =>
+        planning.filter((b) => b.model === model).map((b) => b.tools.map((t: any) => t.name));
+      assert(offered('synthetic')[0]?.includes('route_to_coding'), 'the answer model routed');
+      assert(offered('synthetic-architect').length > 0, 'the planning model planned');
+      assert(
+        offered('synthetic-architect').every((tools) => !tools.includes('route_to_coding')),
+        'a planning run routes no further',
+      );
+      assert.equal(offered('synthetic-coder').length, 0, 'the coding model did not plan');
+      await service.resume(
+        planner.run_id,
+        'UOWNER',
+        asked.owner,
+        asked.suspended.toolCallId,
+        'Confirm plan',
+        'button',
+      );
+      const confirmed: any = await service.result(planner.run_id, 'UOWNER', asked.owner);
+      assert.equal(confirmed.text, HANDED_OFF_REPLY, JSON.stringify(confirmed));
+      const answer = await until("the coding run's answer", () =>
+        posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_PCODE_DONE')),
+      );
+      assert(!answer.text.includes('The selected model changed'), answer.text);
+      assert.equal(posted.slice(from)[0]!.text, ROUTED_REPLY, "the route's answer goes first");
+      const coder = (
+        await pool.query('SELECT accepted FROM native_agents.requests WHERE event_id=$1', [
+          `plan-handoff:${planner.run_id}`,
+        ])
+      ).rows;
+      assert.equal(coder.length, 1, 'one coding run per confirmed plan');
+      assert.equal(coder[0].accepted.phase, 'coding');
+      const coding = recorded.filter((b) => markerOf(b.messages) === 'PCODE');
+      assert(coding.length > 0 && coding.every((b) => b.model === 'synthetic-coder'));
+      assert(
+        coding.every((b) => !b.tools.some((t: any) => t.name === 'route_to_coding')),
+        'a coding run routes no further',
+      );
+      const made = resultOf('PCODE', 0);
+      assert.equal(made.error, false, made.text);
+      assert.match(made.text, /PLANNED_FACT_t3/);
+      const epochs = await pool.query(
+        `SELECT a.action FROM native_agents.actions a JOIN native_agents.requests r ON r.run_id=a.run_id
+       WHERE r.event_id = ANY($1) AND a.action LIKE 'model-conversation:%'`,
+        [[`coding-route:${started.runId}`, `plan-handoff:${planner.run_id}`]],
+      );
+      assert.equal(epochs.rowCount, 2);
+      assert(
+        epochs.rows.every((row: { action: string }) => !row.action.endsWith(':changed')),
+        'a routed or handed-off run leaves no pending model-change notice',
+      );
+      return { routingRun: started.runId, planningRun: planner.run_id };
     },
   );
 

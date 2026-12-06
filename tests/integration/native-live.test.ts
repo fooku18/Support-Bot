@@ -5890,6 +5890,24 @@ it.each(['assign', 'remove', 'off', 'other-channel', 'schema-drift'])(
   },
 );
 
+it('accepts a planning route scenario only with an alternate planning model in sandbox mode', () => {
+  const scenario = JSON.parse(
+    fs.readFileSync(path.resolve('tests/live/scenarios/coding-planning.json'), 'utf8'),
+  );
+  expect(() => validateScenario(scenario)).not.toThrow();
+  const [routed, confirmed] = scenario.steps;
+  for (const invalid of [
+    { ...scenario, planningModel: undefined },
+    { ...scenario, planningModel: 'opus' },
+    { ...scenario, codingModel: 'alternate' },
+    { ...scenario, coding: 'explore' },
+    { ...scenario, steps: [{ ...routed, question: undefined }, confirmed] },
+    { ...scenario, steps: [{ ...routed, route: 'yes' }, confirmed] },
+    { ...scenario, steps: [routed, { ...confirmed, route: true }] },
+  ])
+    expect(() => validateScenario(invalid)).toThrow(exactly('invalid_native_scenario'));
+});
+
 it('accepts a coding route scenario only with an alternate coding model in sandbox mode', () => {
   const scenario = JSON.parse(
     fs.readFileSync(path.resolve('tests/live/scenarios/coding-handoff.json'), 'utf8'),

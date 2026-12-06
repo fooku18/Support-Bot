@@ -110,7 +110,8 @@ coding model only carried out another model's plan. Implemented now:
   can't be read admits nothing; the thread stays on the coding model and the
   next message runs there with the thread as context. Recovery needs the
   coding store on the binding (`CodingBinding.storageDir`).
-- **No new model setting.**
+- **No new model setting.** A planning model came later: the route goes to
+  it when one is set ([planning-model.md](planning-model.md)).
 
 The plan handoff stays for a support model that plans anyway (the tool
 isn't required). The live `coding-handoff` scenario now covers the route.

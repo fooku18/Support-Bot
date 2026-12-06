@@ -297,6 +297,10 @@ export class AdminStore {
         undefined,
         'coding_model_assignments',
       ),
+      planningModelAssignments: await this.listModelAssignments(
+        undefined,
+        'planning_model_assignments',
+      ),
       effortAssignments: await this.listEffortAssignments(),
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
@@ -451,6 +455,7 @@ export class AdminStore {
         await this.run('DELETE FROM channel_tools WHERE team_id = ?', teamId);
         await this.run('DELETE FROM model_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM coding_model_assignments WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM planning_model_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM effort_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
@@ -513,6 +518,7 @@ export class AdminStore {
           'channel_tools',
           'model_assignments',
           'coding_model_assignments',
+          'planning_model_assignments',
           'effort_assignments',
           'prompt_assignments',
           'channel_reply_settings',
@@ -995,7 +1001,7 @@ export class AdminStore {
     return row === undefined ? null : String(row.effort);
   }
 
-  /** Sets (or with null clears) a workspace's default model; an omitted effort or coding model stays unchanged. */
+  /** Sets (or with null clears) a workspace's default model; an omitted effort, planning or coding model stays unchanged. */
   async setWorkspaceModel(
     actor: string,
     teamId: string,
@@ -1003,22 +1009,31 @@ export class AdminStore {
     allowed: readonly string[] | null,
     effort?: string | null,
     codingKey?: string | null,
+    planningKey?: string | null,
   ): Promise<CompiledDocument> {
     checkModelKey(key, allowed);
     if (effort !== undefined) checkEffort(effort);
+    const roles: Array<[string | null | undefined, ModelTable]> = [
+      [codingKey, 'coding_model_assignments'],
+      [planningKey, 'planning_model_assignments'],
+    ];
     return (
-      await this.mutate(actor, 'workspace.model', teamId, { key, effort, codingKey }, async () => {
-        await this.requireInstallation(teamId);
-        if (
-          codingKey !== undefined &&
-          codingKey !== (await this.modelAssignment(teamId, null, 'coding_model_assignments'))
-        )
-          checkModelKey(codingKey, allowed);
-        await this.storeModelAssignment(teamId, '', key);
-        if (effort !== undefined) await this.storeEffortAssignment(teamId, '', effort);
-        if (codingKey !== undefined)
-          await this.storeModelAssignment(teamId, '', codingKey, 'coding_model_assignments');
-      })
+      await this.mutate(
+        actor,
+        'workspace.model',
+        teamId,
+        { key, effort, codingKey, planningKey },
+        async () => {
+          await this.requireInstallation(teamId);
+          for (const [role, table] of roles)
+            if (role !== undefined && role !== (await this.modelAssignment(teamId, null, table)))
+              checkModelKey(role, allowed);
+          await this.storeModelAssignment(teamId, '', key);
+          if (effort !== undefined) await this.storeEffortAssignment(teamId, '', effort);
+          for (const [role, table] of roles)
+            if (role !== undefined) await this.storeModelAssignment(teamId, '', role, table);
+        },
+      )
     ).document;
   }
 
@@ -1028,6 +1043,7 @@ export class AdminStore {
     channelId: string,
   ): Promise<{
     model: string | null;
+    planningModel: string | null;
     codingModel: string | null;
     effort: string | null;
     prompt: string | null;
@@ -1039,24 +1055,15 @@ export class AdminStore {
       `SELECT
         (SELECT model_key FROM model_assignments WHERE team_id = ? AND channel_id = ?) AS model,
         (SELECT model_key FROM coding_model_assignments WHERE team_id = ? AND channel_id = ?) AS coding,
+        (SELECT model_key FROM planning_model_assignments WHERE team_id = ? AND channel_id = ?) AS planning,
         (SELECT effort FROM effort_assignments WHERE team_id = ? AND channel_id = ?) AS effort,
         (SELECT text FROM prompt_assignments WHERE team_id = ? AND channel_id = ?) AS prompt,
         (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies,
         (SELECT COUNT(*) FROM channel_new_threads WHERE team_id = ? AND channel_id = ?) AS threads`,
-      teamId,
-      channelId,
-      teamId,
-      channelId,
-      teamId,
-      channelId,
-      teamId,
-      channelId,
-      teamId,
-      channelId,
-      teamId,
-      channelId,
+      ...Array.from({ length: 7 }, () => [teamId, channelId]).flat(),
     );
     const model = typeof row?.model === 'string' ? row.model : null;
+    const planningModel = typeof row?.planning === 'string' ? row.planning : null;
     const codingModel = typeof row?.coding === 'string' ? row.coding : null;
     const effort = typeof row?.effort === 'string' ? row.effort : null;
     const prompt = typeof row?.prompt === 'string' ? row.prompt : null;
@@ -1064,13 +1071,24 @@ export class AdminStore {
     const newThreads = Number(row?.threads ?? 0) > 0;
     return {
       model,
+      planningModel,
       codingModel,
       effort,
       prompt,
       autoReplies,
       newThreads,
       fingerprint: createHash('sha256')
-        .update(JSON.stringify([model, prompt, autoReplies, newThreads, effort, codingModel]))
+        .update(
+          JSON.stringify([
+            model,
+            prompt,
+            autoReplies,
+            newThreads,
+            effort,
+            codingModel,
+            planningModel,
+          ]),
+        )
         .digest('hex'),
     };
   }
@@ -1083,6 +1101,7 @@ export class AdminStore {
     expected: unknown,
     change: {
       model?: string | null;
+      planningModel?: string | null;
       codingModel?: string | null;
       effort?: string | null;
       prompt?: unknown;
@@ -1102,9 +1121,11 @@ export class AdminStore {
           409,
         );
       }
-      const model = change.model === undefined ? before.model : change.model;
-      const codingModel =
-        change.codingModel === undefined ? before.codingModel : change.codingModel;
+      const models = CHANNEL_MODEL_ROLES.map(([field, table]) => ({
+        field,
+        table,
+        key: change[field] === undefined ? before[field] : change[field],
+      })).filter(({ field, key }) => key !== before[field]);
       const effort = change.effort === undefined ? before.effort : change.effort;
       const prompt = change.prompt === undefined ? before.prompt : checkPrompt(change.prompt);
       const autoReplies = change.autoReplies ?? before.autoReplies;
@@ -1113,21 +1134,18 @@ export class AdminStore {
       const newThreads = change.newThreads ?? before.newThreads;
       if (typeof newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
-      if (model !== before.model) checkModelKey(model, allowed);
-      if (codingModel !== before.codingModel) checkModelKey(codingModel, allowed);
+      for (const { key } of models) checkModelKey(key, allowed);
       if (effort !== before.effort) checkEffort(effort);
       if (
-        model === before.model &&
-        codingModel === before.codingModel &&
+        models.length === 0 &&
         effort === before.effort &&
         prompt === before.prompt &&
         autoReplies === before.autoReplies &&
         newThreads === before.newThreads
       )
         return { document: (await this.currentDocument())!, changed: false };
-      if (model !== before.model) await this.storeModelAssignment(teamId, channelId, model);
-      if (codingModel !== before.codingModel)
-        await this.storeModelAssignment(teamId, channelId, codingModel, 'coding_model_assignments');
+      for (const { table, key } of models)
+        await this.storeModelAssignment(teamId, channelId, key, table);
       if (effort !== before.effort) await this.storeEffortAssignment(teamId, channelId, effort);
       if (prompt !== before.prompt) await this.storePromptAssignment(teamId, channelId, prompt);
       // An explicit save stores the choice, so a later default change never flips it.
@@ -1172,20 +1190,12 @@ export class AdminStore {
           { autoReplies },
           document.version,
         );
-      if (model !== before.model)
+      for (const { field, key } of models)
         await this.audit(
           actor,
-          'channel.model',
+          `channel.${field}`,
           `${teamId}/${channelId}`,
-          { key: model },
-          document.version,
-        );
-      if (codingModel !== before.codingModel)
-        await this.audit(
-          actor,
-          'channel.codingModel',
-          `${teamId}/${channelId}`,
-          { key: codingModel },
+          { key },
           document.version,
         );
       if (effort !== before.effort)
@@ -1884,7 +1894,13 @@ export class AdminStore {
   }
 }
 
-type ModelTable = 'model_assignments' | 'coding_model_assignments';
+type ModelTable = 'model_assignments' | 'coding_model_assignments' | 'planning_model_assignments';
+
+const CHANNEL_MODEL_ROLES = [
+  ['model', 'model_assignments'],
+  ['codingModel', 'coding_model_assignments'],
+  ['planningModel', 'planning_model_assignments'],
+] as const satisfies ReadonlyArray<readonly [string, ModelTable]>;
 
 /**
  * A new choice must be a valid key of the deployment allowlist (when one is

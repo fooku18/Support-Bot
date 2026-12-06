@@ -480,6 +480,7 @@ export interface ChannelToolAssignment {
    */
   modelKey: string | null;
   codingModelKey: string | null;
+  planningModelKey?: string;
   effort: string | null;
   workspacePrompt: string | null;
   /**

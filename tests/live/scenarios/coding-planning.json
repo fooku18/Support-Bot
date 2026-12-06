@@ -1,0 +1,30 @@
+{
+  "name": "native-coding-planning-route-plan-on-the-planning-model",
+  "covers": [
+    "a change request goes to a new run on the planning model and the confirmed plan goes back to the coding model"
+  ],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 45
+  },
+  "mode": "tools",
+  "coding": "sandbox",
+  "planningModel": "alternate",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Please add a file SUPPORT_AGENT_CHECK.md with one line of text to GitLab project {{gitlab.project}} in the coding sandbox, then run exactly this with exec: printf coding-planning | sha256sum && git status --short. Clone the project with clone_repository first; the plan's first line names the branch the clone started from. Its acceptance case is that command's output, observed on the command line, with no base comparison because the file is new. Run nothing before the plan is confirmed. After the confirmation, reply in plain text with the first 12 characters of the hash and the status line of SUPPORT_AGENT_CHECK.md. Do not publish, push or change anything else.",
+      "contains": ["Confirm plan", "{{gitlab.targetBranch}}", "Acceptance case:"],
+      "question": true,
+      "route": true
+    },
+    {
+      "prompt": "Confirm plan",
+      "mention": false,
+      "resume": true,
+      "handoff": true,
+      "contains": ["70e7ddacb0bf", "SUPPORT_AGENT_CHECK.md"],
+      "sandbox": true
+    }
+  ]
+}

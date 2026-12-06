@@ -9,6 +9,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
+import { isHandoffEvent, routedFrom } from '../../domain/sandbox/plan.js';
 import {
   isUncertainPublication,
   PUBLICATION_UNCERTAIN_REFUSAL,
@@ -158,7 +159,13 @@ export function createNativeAgentStorage(pool: Pool) {
     );
     const last = previous.rows[0]?.action;
     const sameConversation = last?.startsWith(prefix) ?? false;
-    const nextAction = sameConversation ? last! : prefix + r.run_id + (last ? ':changed' : '');
+    const nextAction = sameConversation
+      ? last!
+      : prefix +
+        r.run_id +
+        (last && !isHandoffEvent(r.accepted.eventId) && routedFrom(r.accepted.eventId) === null
+          ? ':changed'
+          : '');
     await pool.query('INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)', [
       r.run_id,
       nextAction,

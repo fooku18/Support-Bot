@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
 
-function document() {
+function document(planning = true) {
   return compileDocument(7, {
     installations: [
       {
@@ -21,6 +21,9 @@ function document() {
     channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true, name: 'team-support' }],
     modelAssignments: [{ teamId: 'TTEAM', channelId: 'CCHAN', modelKey: 'small' }],
     codingModelAssignments: [{ teamId: 'TTEAM', channelId: null, modelKey: 'large' }],
+    planningModelAssignments: planning
+      ? [{ teamId: 'TTEAM', channelId: 'CCHAN', modelKey: 'planner' }]
+      : [],
     effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
     promptAssignments: [
       { teamId: 'TTEAM', channelId: null, text: 'Exact workspace instructions' },
@@ -68,6 +71,7 @@ it('retains every compiled admin section, source identity and exact channel choi
     channelName: 'team-support',
     modelKey: 'small',
     codingModelKey: 'large',
+    planningModelKey: 'planner',
     effort: 'high',
     workspacePrompt: 'Exact workspace instructions',
     systemPrompt: 'Exact channel instructions',
@@ -117,6 +121,12 @@ it('refuses malformed or omitted sections even when their document hash is recom
       v.toolAssignments[0]!.codingModelKey = 'default';
     },
     (v) => {
+      v.toolAssignments[0]!.planningModelKey = 'default';
+    },
+    (v) => {
+      (v.toolAssignments[0] as { planningModelKey: unknown }).planningModelKey = null;
+    },
+    (v) => {
       v.toolAssignments[0]!.channelName = '#Team Support';
     },
     (v) => {
@@ -152,4 +162,10 @@ it('accepts the real empty-admin deny-all document without inventing grants', ()
   const parsed = parseCoordinatorAdminDocument(source);
   expect(parsed.document).toEqual(source);
   expect(parsed.trustedEditSenders).toEqual([]);
+});
+
+it('leaves planningModelKey out of a channel without a planning model, as before it existed', () => {
+  const source = document(false);
+  expect(source.toolAssignments[0]).not.toHaveProperty('planningModelKey');
+  expect(parseCoordinatorAdminDocument(source).document).toEqual(source);
 });
