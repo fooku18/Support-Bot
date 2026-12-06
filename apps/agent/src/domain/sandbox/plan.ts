@@ -39,6 +39,10 @@ export function isHandoffEvent(eventId: string): boolean {
   return eventId.startsWith(HANDOFF_EVENT);
 }
 
+export function handoffPlanningRun(eventId: string): string | null {
+  return isHandoffEvent(eventId) ? eventId.slice(HANDOFF_EVENT.length) : null;
+}
+
 export function planSha256(plan: string): string {
   return createHash('sha256').update(plan).digest('hex');
 }
@@ -65,9 +69,65 @@ export function readPlanConfirmation(paths: WorkspacePaths): PlanConfirmation | 
 }
 
 export function recordPlanConfirmation(paths: WorkspacePaths, record: PlanConfirmation): void {
+  writeRecord(paths, file(paths), record);
+}
+
+function writeRecord(paths: WorkspacePaths, target: string, record: unknown): void {
   fs.mkdirSync(paths.root, { recursive: true });
-  const target = file(paths);
   const temporary = `${target}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, target);
+}
+
+export interface PlanRun {
+  runId: string;
+  request: string | null;
+  callerRefusals: number;
+  deviationRefusals: number;
+}
+
+const REQUEST_CHARS = 20_000;
+const runFile = (paths: WorkspacePaths) => path.join(paths.root, 'plan-run.json');
+
+export function startPlanRun(paths: WorkspacePaths, runId: string, request: string): void {
+  writeRecord(paths, runFile(paths), {
+    runId,
+    request:
+      request.length > REQUEST_CHARS
+        ? `${request.slice(0, REQUEST_CHARS)}\n[… ${request.length - REQUEST_CHARS} more characters]`
+        : request,
+    callerRefusals: 0,
+    deviationRefusals: 0,
+  } satisfies PlanRun);
+}
+
+function storedRun(paths: WorkspacePaths): Partial<PlanRun> | null {
+  try {
+    return JSON.parse(fs.readFileSync(runFile(paths), 'utf8')) as Partial<PlanRun>;
+  } catch {
+    return null;
+  }
+}
+
+export function readPlanRun(paths: WorkspacePaths, runId: string): PlanRun {
+  const value = storedRun(paths);
+  return value?.runId === runId &&
+    (typeof value.request === 'string' || value.request === null) &&
+    typeof value.callerRefusals === 'number' &&
+    typeof value.deviationRefusals === 'number'
+    ? (value as PlanRun)
+    : { runId, request: null, callerRefusals: 0, deviationRefusals: 0 };
+}
+
+export function takePlanRefusal(
+  paths: WorkspacePaths,
+  runId: string,
+  kind: 'callerRefusals' | 'deviationRefusals',
+  limit: number,
+): number | null {
+  const run = readPlanRun(paths, runId);
+  if (run[kind] >= limit) return null;
+  run[kind] += 1;
+  writeRecord(paths, runFile(paths), run);
+  return run[kind];
 }

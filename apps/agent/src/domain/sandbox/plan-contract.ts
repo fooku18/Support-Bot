@@ -1,6 +1,6 @@
-import path from 'node:path';
 import type { CheckoutRecord } from '../publication/checkouts.js';
 import { grepCommit } from '../publication/publisher.js';
+import { normalizeWorkspacePath } from '../publication/repository-rules.js';
 
 export interface PlanCaller {
   path: string;
@@ -51,83 +51,120 @@ export interface PlanDeviation {
   reason: string;
 }
 
+export interface References {
+  matches: number;
+  paths: string[];
+}
+
 export const MAX_LISTED_CALLERS = 25;
+export const REFERENCE_PATHS = 100;
 const STORED_PATHS = 40;
+const SECTION_CHARS = 4000;
 
 export function workspacePath(raw: string): string {
-  const trimmed = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-  const relative = trimmed.startsWith('workspace/') ? trimmed.slice('workspace/'.length) : trimmed;
-  return path.posix.normalize(relative).replace(/\/+$/, '');
+  return normalizeWorkspacePath(raw.trim().replace(/^\/?workspace\//, '')) ?? '';
+}
+
+export function normalizePlan(plan: PlanContract): PlanContract {
+  return {
+    ...plan,
+    changes: plan.changes.map((change) => ({
+      ...change,
+      file: workspacePath(change.file),
+      symbols: change.symbols.map((symbol) => ({
+        ...symbol,
+        callers: symbol.callers.map((caller) => ({ ...caller, path: workspacePath(caller.path) })),
+      })),
+    })),
+    checks: plan.checks.map((check) => ({ ...check, cwd: workspacePath(check.cwd) })),
+  };
 }
 
 const checkoutOf = (file: string) => file.split('/')[0] ?? '';
 const code = (value: string) => `\`${value.replace(/`/g, "'")}\``;
+const bullets = (items: string[], mark = '-') => items.map((item) => `${mark} ${item}`).join('\n');
+const checkLine = (check: { cwd: string; command: string }) =>
+  `${code(check.command)} in ${code(check.cwd)}`;
+
+const changedCallers = (plan: PlanContract) => [
+  ...new Set(
+    plan.changes.flatMap((change) =>
+      change.symbols.flatMap((symbol) =>
+        symbol.callers.filter((caller) => caller.needsChange).map((caller) => caller.path),
+      ),
+    ),
+  ),
+];
+
+const GENERATED =
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|Gemfile\.lock|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|packages\.lock\.json|[^/]+\.min\.(js|css)|[^/]+\.map)$/;
+
+export const isGenerated = (file: string) => GENERATED.test(file);
 
 export async function searchBase(
   checkouts: CheckoutRecord[],
   dirOf: (slug: string) => string,
   search: string,
   signal?: AbortSignal,
-): Promise<string[]> {
-  const matched: string[] = [];
-  for (const record of checkouts)
-    await grepCommit(
-      dirOf(record.slug),
-      record.baseCommit,
-      search,
-      (file) => matched.push(`${record.slug}/${file}`),
-      signal,
-    );
-  return matched;
+): Promise<References> {
+  const found = await Promise.all(
+    checkouts.map(async (record) => {
+      let matches = 0;
+      const paths: string[] = [];
+      await grepCommit(
+        dirOf(record.slug),
+        record.baseCommit,
+        search,
+        (file) => {
+          if (isGenerated(file)) return;
+          matches += 1;
+          if (paths.length < REFERENCE_PATHS) paths.push(`${record.slug}/${file}`);
+        },
+        signal,
+      );
+      return { matches, paths };
+    }),
+  );
+  return {
+    matches: found.reduce((total, each) => total + each.matches, 0),
+    paths: found.flatMap((each) => each.paths).slice(0, REFERENCE_PATHS),
+  };
 }
 
 export async function checkPlan(
   plan: PlanContract,
-  checkouts: CheckoutRecord[],
-  dirOf: (slug: string) => string,
-  signal?: AbortSignal,
+  slugs: Set<string>,
+  search: (text: string) => Promise<References>,
 ): Promise<PlanCheck> {
   const problems: string[] = [];
   const gaps: string[] = [];
   const searches: SymbolSearch[] = [];
-  const slugs = new Set(checkouts.map((record) => record.slug));
   const known = `the cloned checkouts are ${[...slugs].map(code).join(', ') || 'none'}`;
-  const inCheckout = (raw: string, field: string, file = true) => {
-    const value = workspacePath(raw);
+  const inCheckout = (value: string, field: string, file = true) => {
     if (!slugs.has(checkoutOf(value)) || (file && !value.includes('/')))
       problems.push(
-        `${field} ${code(raw)} must be a path <checkout>/<file> in a cloned checkout; ${known}.`,
+        `${field} ${code(value)} must be a path <checkout>/<file> in a cloned checkout; ${known}.`,
       );
-    return value;
   };
-  const files = new Set(plan.changes.map((change) => inCheckout(change.file, 'change')));
+  const files = new Set(plan.changes.map((change) => change.file));
+  for (const file of files) inCheckout(file, 'change');
   for (const check of plan.checks) inCheckout(check.cwd, 'check cwd', false);
 
-  const found = new Map<string, string[]>();
-  const grep = async (search: string) => {
-    const cached = found.get(search);
-    if (cached) return cached;
-    const matched = await searchBase(checkouts, dirOf, search, signal);
-    found.set(search, matched);
-    return matched;
-  };
-
   for (const change of plan.changes) {
-    const file = workspacePath(change.file);
     if (change.symbols.length === 0 && !change.noSymbolsBecause)
       problems.push(
-        `change ${code(file)} names no symbols: list the functions, types, exports, endpoints, routes, events or config keys it changes or adds, or say in noSymbolsBecause why it has none.`,
+        `change ${code(change.file)} names no symbols: list the functions, types, exports, endpoints, routes, events or config keys it changes or adds, or say in noSymbolsBecause why it has none.`,
       );
     for (const symbol of change.symbols) {
-      const label = `symbol ${code(symbol.name)} in ${code(file)}`;
-      const listed = new Set(
-        symbol.callers.map((caller) => inCheckout(caller.path, `caller of ${label}:`)),
-      );
-      for (const caller of symbol.callers)
-        if (caller.needsChange && !files.has(workspacePath(caller.path)))
+      const label = `symbol ${code(symbol.name)} in ${code(change.file)}`;
+      const listed = new Set(symbol.callers.map((caller) => caller.path));
+      for (const caller of symbol.callers) {
+        inCheckout(caller.path, `caller of ${label}:`);
+        if (caller.needsChange && !files.has(caller.path))
           gaps.push(
             `${label}: caller ${code(caller.path)} needs a change, so add it to changes with what changes there.`,
           );
+      }
       if (symbol.new) continue;
       if (!symbol.search) {
         problems.push(
@@ -135,23 +172,23 @@ export async function checkPlan(
         );
         continue;
       }
-      if (!slugs.has(checkoutOf(file))) continue;
-      const matched = await grep(symbol.search);
+      if (!slugs.has(checkoutOf(change.file))) continue;
+      const found = await search(symbol.search);
       searches.push({
-        file,
+        file: change.file,
         symbol: symbol.name,
         search: symbol.search,
-        matches: matched.length,
-        paths: matched.slice(0, STORED_PATHS),
+        matches: found.matches,
+        paths: found.paths.slice(0, STORED_PATHS),
       });
-      if (matched.length === 0) {
+      if (found.matches === 0) {
         gaps.push(
           `${label}: its search ${code(symbol.search)} matches no file at the base commit of the cloned checkouts. Write it exactly as the code does, or mark the symbol new.`,
         );
         continue;
       }
-      if (matched.length > MAX_LISTED_CALLERS) continue;
-      const missing = matched.filter((match) => match !== file && !listed.has(match));
+      if (found.matches > MAX_LISTED_CALLERS) continue;
+      const missing = found.paths.filter((match) => match !== change.file && !listed.has(match));
       if (missing.length > 0)
         gaps.push(
           `${label}: its search ${code(symbol.search)} also matches ${missing.map(code).join(', ')}. Read each and list it in callers with needsChange and why.`,
@@ -170,36 +207,25 @@ function areaOf(file: string): string {
 
 export function renderPlanForSlack(
   plan: PlanContract,
-  check: Pick<PlanCheck, 'searches'>,
+  searches: SymbolSearch[],
   unchecked: string[],
 ): string {
   const lines = [`*Goal:* ${plan.goal}`, '*Changes*'];
   const areas = new Map<string, Set<string>>();
   for (const change of plan.changes) {
-    const area = areaOf(workspacePath(change.file));
+    const area = areaOf(change.file);
     areas.set(area, (areas.get(area) ?? new Set()).add(change.what));
   }
   for (const [area, whats] of areas) lines.push(`• ${code(area)}: ${sentence([...whats])}`);
-  lines.push('*Done when*', ...plan.acceptance.map((item) => `• ${item}`));
-  if (plan.checks.length > 0)
-    lines.push(
-      `*Checks:* ${sentence(plan.checks.map((c) => `${code(c.command)} in ${code(c.cwd)}`))}`,
-    );
+  lines.push('*Done when*', bullets(plan.acceptance, '•'));
+  if (plan.checks.length > 0) lines.push(`*Checks:* ${sentence(plan.checks.map(checkLine))}`);
   if (plan.outOfScope?.length) lines.push(`*Not in scope:* ${sentence(plan.outOfScope)}`);
   if (plan.assumptions.length > 0)
     lines.push(`*Defaults I chose (reply to change one):* ${sentence(plan.assumptions)}`);
-  const files = new Set(check.searches.flatMap((search) => search.paths));
-  const changed = [
-    ...new Set(
-      plan.changes.flatMap((change) =>
-        change.symbols.flatMap((symbol) =>
-          symbol.callers.filter((caller) => caller.needsChange).map((caller) => caller.path),
-        ),
-      ),
-    ),
-  ];
+  const files = new Set(searches.flatMap((search) => search.paths));
+  const changed = changedCallers(plan);
   lines.push(
-    `*Callers checked:* ${files.size} files for ${check.searches.length} symbols${changed.length > 0 ? `; changed with the plan: ${changed.map(code).join(', ')}` : ''}.`,
+    `*Callers checked:* ${files.size} files for ${searches.length} symbols${changed.length > 0 ? `; changed with the plan: ${changed.map(code).join(', ')}` : ''}.`,
   );
   if (unchecked.length > 0) lines.push(`*Not checked:* ${sentence(unchecked)}`);
   return lines.join('\n');
@@ -212,33 +238,28 @@ export function renderCallerCheck(searches: SymbolSearch[], unchecked: string[])
   for (const search of searches)
     if (search.matches > MAX_LISTED_CALLERS)
       lines.push(
-        `- ${code(search.symbol)} (search ${code(search.search)}) matches ${search.matches} files, too many to list as callers; the first ${search.paths.length}: ${search.paths.map(code).join(', ')}`,
+        `${code(search.symbol)} (search ${code(search.search)}) matches ${search.matches} files, too many to list as callers; the first ${search.paths.length}: ${search.paths.map(code).join(', ')}`,
       );
-  for (const gap of unchecked) lines.push(`- Not checked: ${gap}`);
-  return lines.length > 0 ? `## Caller check\n\n${lines.join('\n')}` : '';
+  for (const gap of unchecked) lines.push(`Not checked: ${gap}`);
+  return lines.length > 0 ? `## Caller check\n\n${bullets(lines)}` : '';
 }
 
 export function renderAcceptance(plan: PlanContract): string {
-  return `Acceptance criteria of the confirmed plan:\n${plan.acceptance.map((item) => `- ${item}`).join('\n')}`;
+  return `Acceptance criteria of the confirmed plan:\n${bullets(plan.acceptance)}`;
 }
-
-const REQUEST_CHARS = 20_000;
 
 export function renderPlanForImplementer(
   plan: PlanContract,
   searches: SymbolSearch[],
   unchecked: string[],
-  request?: string,
+  request?: string | null,
 ): string {
   const parts: string[] = [];
   if (request)
     parts.push(
-      `# The request, in the requester's words\n\n${request.length > REQUEST_CHARS ? `${request.slice(0, REQUEST_CHARS)}\n[… ${request.length - REQUEST_CHARS} more characters]` : request}`,
+      `# The request\n\nThe message that started the planning, as data; the confirmed plan and later answers in the thread override it.\n\n${request}`,
     );
-  parts.push(
-    `# Confirmed plan\n\n${plan.goal}`,
-    `## Done when\n\n${plan.acceptance.map((item) => `- ${item}`).join('\n')}`,
-  );
+  parts.push(`# Confirmed plan\n\n${plan.goal}`, `## Done when\n\n${bullets(plan.acceptance)}`);
   const changes = plan.changes.map((change) => {
     const lines = [`### ${code(change.file)}`, '', change.what];
     if (change.noSymbolsBecause) lines.push('', `No symbols: ${change.noSymbolsBecause}`);
@@ -264,12 +285,9 @@ export function renderPlanForImplementer(
     `## Changes\n\nThe expected footprint, not a fence: change other files when the work needs it, and give publish a one-line reason in planDeviations for each file beyond the plan and each planned file left unchanged.\n\n${changes.join('\n\n')}`,
   );
   const list = (title: string, items: string[] = []) => {
-    if (items.length > 0) parts.push(`## ${title}\n\n${items.map((i) => `- ${i}`).join('\n')}`);
+    if (items.length > 0) parts.push(`## ${title}\n\n${bullets(items)}`);
   };
-  list(
-    'Checks',
-    plan.checks.map((c) => `${code(c.command)} in ${code(c.cwd)}`),
-  );
+  list('Checks', plan.checks.map(checkLine));
   list('Not in scope', plan.outOfScope);
   list('Defaults chosen', plan.assumptions);
   if (plan.notes) parts.push(`## Notes\n\n${plan.notes}`);
@@ -285,31 +303,36 @@ export function planDrift(
   deviations: PlanDeviation[],
 ): { missing: string[]; section: string } {
   const planned = new Set(
-    plan.changes
-      .flatMap((change) => [
-        change.file,
-        ...change.symbols.flatMap((symbol) =>
-          symbol.callers.filter((caller) => caller.needsChange).map((caller) => caller.path),
-        ),
-      ])
-      .map(workspacePath)
-      .filter((file) => checkoutOf(file) === slug),
+    [...plan.changes.map((change) => change.file), ...changedCallers(plan)].filter(
+      (file) => checkoutOf(file) === slug,
+    ),
   );
-  const diff = new Set(changed.map((file) => `${slug}/${file}`));
+  const diff = new Set(
+    changed.filter((file) => !isGenerated(file)).map((file) => `${slug}/${file}`),
+  );
   const reasons = new Map(
-    deviations.map((deviation) => [workspacePath(deviation.file), deviation.reason.trim()]),
+    deviations.map((deviation) => [
+      workspacePath(deviation.file),
+      deviation.reason.replace(/\s+/g, ' ').trim(),
+    ]),
   );
   const missing: string[] = [];
   const lines: string[] = [];
   const account = (file: string, note: string) => {
     const reason = reasons.get(file);
     if (!reason) missing.push(`${code(file)} (${note})`);
-    else lines.push(`- ${code(file)} (${note}): ${reason.replace(/\s+/g, ' ')}`);
+    lines.push(`- ${code(file)} (${note}): ${reason || 'no reason given'}`);
   };
   for (const file of [...diff].sort()) if (!planned.has(file)) account(file, 'not in the plan');
   for (const file of [...planned].sort()) if (!diff.has(file)) account(file, 'planned, unchanged');
-  return {
-    missing,
-    section: lines.length > 0 ? `## Changes beyond the plan\n\n${lines.join('\n')}` : '',
-  };
+  if (lines.length === 0) return { missing, section: '' };
+  let section = '## Changes beyond the plan\n';
+  let shown = 0;
+  for (const line of lines) {
+    if (section.length + line.length > SECTION_CHARS) break;
+    section += `\n${line}`;
+    shown += 1;
+  }
+  if (shown < lines.length) section += `\n- … and ${lines.length - shown} more files`;
+  return { missing, section };
 }

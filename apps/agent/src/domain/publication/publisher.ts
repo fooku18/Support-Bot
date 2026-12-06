@@ -356,7 +356,7 @@ async function gitRecords(
     child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
     child.on('close', (code) => {
       if (stopped !== null) return reject(stopped);
-      if (code === emptyExitCode && pending.length === 0) return resolve();
+      if (code === emptyExitCode) return resolve();
       if (code !== 0) return reject(classifyGitFailure(redactGitStderr(stderr, env)));
       try {
         if (pending.length > 0) onRecord(pending.toString('utf8'));
@@ -409,6 +409,37 @@ export async function grepCommit(
     signal,
     1,
   );
+}
+
+export async function changedPaths(
+  dir: string,
+  commit: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-paths-'));
+  const index = path.join(scratch, 'index');
+  const env = { ...trustedGitEnv(null), GIT_INDEX_FILE: index };
+  try {
+    const current = path.join(dir, '.git', 'index');
+    if (fs.existsSync(current)) fs.copyFileSync(current, index);
+    else await git(['read-tree', commit], dir, env, 60_000, undefined, signal);
+    await git(['add', '--all', '--intent-to-add'], dir, env, 60_000, undefined, signal);
+    const changed: string[] = [];
+    await gitRecords(
+      ['diff', '--name-only', '-z', '-M', '--no-ext-diff', commit, '--'],
+      dir,
+      env,
+      (record) => {
+        if (record) changed.push(record);
+      },
+      undefined,
+      signal,
+    );
+    return changed;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function readBlobHead(

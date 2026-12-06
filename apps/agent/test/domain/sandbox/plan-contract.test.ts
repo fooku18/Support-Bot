@@ -3,10 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CheckoutRecord } from '../../../src/domain/publication/checkouts.js';
+import { changedPaths } from '../../../src/domain/publication/publisher.js';
 import {
   checkPlan,
+  normalizePlan,
+  planDrift,
   renderPlanForImplementer,
   renderPlanForSlack,
+  searchBase,
   workspacePath,
   type PlanContract,
   type PlanSymbol,
@@ -58,7 +62,10 @@ function workspace(repositories: Record<string, Record<string, string>>) {
   const dirOf = (slug: string) => path.join(root, slug);
   return {
     dirOf,
-    check: (plan: PlanContract) => checkPlan(plan, records, dirOf),
+    check: (plan: PlanContract) =>
+      checkPlan(normalizePlan(plan), new Set(records.map((record) => record.slug)), (text) =>
+        searchBase(records, dirOf, text),
+      ),
   };
 }
 
@@ -67,6 +74,8 @@ const FILES = {
     'src/price.ts': 'export function formatPrice(cents: number) {\n  return cents;\n}\n',
     'src/cart.ts': "import { formatPrice } from './price';\nformatPrice(1);\n",
     'logo.png': `\0binary formatPrice(\n`,
+    'package-lock.json': '{"formatPrice(": 1}\n',
+    'dist/app.min.js': 'formatPrice(5);\n',
   },
   [WEB]: {
     'slot.js': 'api.formatPrice(2);\n',
@@ -265,7 +274,7 @@ describe('rendering', () => {
   ];
 
   it('Slack shows decisions and the caller summary, not caller detail or notes', () => {
-    expect(renderPlanForSlack(full, { searches }, [])).toBe(
+    expect(renderPlanForSlack(full, searches, [])).toBe(
       [
         '*Goal:* Show prices in euros.',
         '*Changes*',
@@ -278,14 +287,18 @@ describe('rendering', () => {
         '*Callers checked:* 3 files for 1 symbols; changed with the plan: `group__app/src/cart.ts`.',
       ].join('\n'),
     );
-    expect(renderPlanForSlack(full, { searches }, ['gap one', 'gap two'])).toMatch(
+    expect(renderPlanForSlack(full, searches, ['gap one', 'gap two'])).toMatch(
       /\n\*Not checked:\* gap one; gap two$/,
     );
   });
 
-  it('the implementer gets every section with the callers table and the gaps', () => {
-    const text = renderPlanForImplementer(full, searches, ['a gap']);
+  it('the implementer gets the request, every section with the callers table and the gaps', () => {
+    const text = renderPlanForImplementer(full, searches, ['a gap'], 'Please show euros.');
+    expect(text.startsWith('# The request\n\n')).toBe(true);
+    expect(text.indexOf('Please show euros.')).toBeLessThan(text.indexOf('# Confirmed plan'));
+    expect(renderPlanForImplementer(full, searches, [], null)).not.toContain('# The request');
     for (const part of [
+      'The expected footprint, not a fence',
       '# Confirmed plan\n\nShow prices in euros.',
       '## Done when\n\n- The cart shows 1,00 €.',
       '### `group__app/src/price.ts`\n\nFormat cents as euros.',
@@ -300,5 +313,104 @@ describe('rendering', () => {
       '## Caller check\n\n- Not checked: a gap',
     ])
       expect(text).toContain(part);
+  });
+});
+
+describe('changedPaths', () => {
+  it('lists modified, added and deleted files against the base commit, a rename by its new path, never ignored files', async () => {
+    const w = workspace({
+      [APP]: {
+        '.gitignore': 'build/\n',
+        'a.ts': 'a\n',
+        'b.ts': 'b\n',
+        'old.ts': 'a file long enough for rename detection to pair it up\n',
+      },
+    });
+    const dir = w.dirOf(APP);
+    const base = git(dir, ['rev-parse', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'changed\n');
+    fs.rmSync(path.join(dir, 'b.ts'));
+    fs.renameSync(path.join(dir, 'old.ts'), path.join(dir, 'new.ts'));
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'added.ts'), 'added\n');
+    fs.mkdirSync(path.join(dir, 'build'));
+    fs.writeFileSync(path.join(dir, 'build', 'out.js'), 'ignored\n');
+    const status = git(dir, ['status', '--porcelain']);
+    expect((await changedPaths(dir, base)).sort()).toEqual([
+      'a.ts',
+      'b.ts',
+      'new.ts',
+      'src/added.ts',
+    ]);
+    expect(git(dir, ['status', '--porcelain'])).toBe(status);
+  });
+});
+
+describe('planDrift', () => {
+  const planned = plan([], {
+    changes: [
+      {
+        file: `${APP}/src/price.ts`,
+        what: 'x',
+        symbols: [formatPrice([caller(`${APP}/src/cart.ts`, true)])],
+      },
+      {
+        file: `${APP}/docs/price.md`,
+        what: 'x',
+        symbols: [],
+        noSymbolsBecause: 'Documentation only.',
+      },
+      {
+        file: `${WEB}/slot.js`,
+        what: 'x',
+        symbols: [],
+        noSymbolsBecause: 'Another checkout entirely.',
+      },
+    ],
+  });
+
+  it('needs a reason for each file beyond the plan and each planned file left unchanged, in this checkout only; lockfiles and minified files are exempt', () => {
+    const changed = [
+      'src/price.ts',
+      'src/cart.ts',
+      'src/extra.ts',
+      'package-lock.json',
+      'web/app.min.js',
+    ];
+    expect(planDrift(planned, APP, changed, [])).toEqual({
+      missing: [
+        '`group__app/src/extra.ts` (not in the plan)',
+        '`group__app/docs/price.md` (planned, unchanged)',
+      ],
+      section: [
+        '## Changes beyond the plan',
+        '',
+        '- `group__app/src/extra.ts` (not in the plan): no reason given',
+        '- `group__app/docs/price.md` (planned, unchanged): no reason given',
+      ].join('\n'),
+    });
+    const given = planDrift(planned, APP, changed, [
+      { file: `/workspace/${APP}/src/extra.ts`, reason: 'A shared\nhelper.' },
+      { file: `${APP}/docs/price.md`, reason: 'Docs live in the wiki.' },
+    ]);
+    expect(given.missing).toEqual([]);
+    expect(given.section).toContain(
+      '- `group__app/src/extra.ts` (not in the plan): A shared helper.',
+    );
+  });
+
+  it('the merge request section stays within its budget and counts the rest', () => {
+    const many = Array.from({ length: 300 }, (_, i) => `gen/file-${i}.ts`);
+    const { missing, section } = planDrift(planned, APP, many, []);
+    expect(missing).toHaveLength(303);
+    expect(section.length).toBeLessThan(4100);
+    expect(section).toMatch(/\n- … and \d+ more files$/);
+  });
+
+  it('a diff that matches the plan needs nothing', () => {
+    expect(planDrift(planned, APP, ['src/price.ts', 'src/cart.ts', 'docs/price.md'], [])).toEqual({
+      missing: [],
+      section: '',
+    });
   });
 });

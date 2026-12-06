@@ -96,7 +96,7 @@ import {
   publishCheckout,
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
-import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { bundleApprovedProject, changedPaths } from '../../domain/publication/publisher.js';
 import { RepositoryRules, type ResolvePath } from '../../domain/publication/repository-rules.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
@@ -114,15 +114,24 @@ import {
 import {
   planSha256,
   readPlanConfirmation,
+  readPlanRun,
   recordPlanConfirmation,
+  startPlanRun,
+  takePlanRefusal,
 } from '../../domain/sandbox/plan.js';
 import {
   checkPlan,
   MAX_LISTED_CALLERS,
+  normalizePlan,
+  planDrift,
+  renderAcceptance,
   renderCallerCheck,
   renderPlanForImplementer,
   renderPlanForSlack,
+  searchBase,
   type PlanContract,
+  type PlanDeviation,
+  type References,
 } from '../../domain/sandbox/plan-contract.js';
 import {
   parseProjectRef,
@@ -147,6 +156,7 @@ import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-works
 /** Every tool sandbox mode registers, in a fixed order. */
 export const SANDBOX_TOOLS = [
   'propose_plan',
+  'find_references',
   'clone_repository',
   ...SANDBOX_WORKSPACE_TOOLS,
   'exec',
@@ -178,6 +188,8 @@ const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_work
 export const PLAN_MAX_CHARS = 2500;
 /** Caller-check refusals per run before a plan is posted with its gaps marked unchecked. */
 const PLAN_CALLER_REFUSALS = 3;
+/** Publish refusals per run for files beyond the plan before they are only listed. */
+const PLAN_DEVIATION_REFUSALS = 2;
 
 const planText = (max: number) => z.string().trim().min(1).max(max);
 const planSchema = z.object({
@@ -307,6 +319,10 @@ export interface SandboxToolsContext extends CodingContext {
   deadlineAt: number;
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
+  /** The run's request, given on its first segment only. */
+  request?: string;
+  /** A run a plan handoff admitted: the planning run it carries out. */
+  handoffOf?: string | null;
   handoff?(plan: string): Promise<boolean>;
   sandbox: SandboxAccess;
   /** The run's status line. */
@@ -581,7 +597,20 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
-  let callerRefusals = 0;
+  if (context.request !== undefined) startPlanRun(paths, context.runId, context.request);
+  const checkoutDir = (slug: string) => path.join(paths.checkouts, slug);
+  const references = new Map<string, Promise<References>>();
+  const findReferences = (text: string) => {
+    const checkouts = readCheckouts(paths);
+    const key = JSON.stringify([checkouts.map((record) => record.slug), text]);
+    let found = references.get(key);
+    if (!found) {
+      found = searchBase(checkouts, checkoutDir, text, context.signal);
+      found.catch(() => references.delete(key));
+      references.set(key, found);
+    }
+    return found;
+  };
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -982,6 +1011,30 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     return files;
   };
 
+  const beyondPlan = async (
+    record: CheckoutRecord,
+    deviations: PlanDeviation[],
+  ): Promise<string> => {
+    const confirmation = readPlanConfirmation(paths);
+    const plan = confirmation?.plan;
+    if (!plan) return '';
+    const changed = await withMirrorLock(context.workspaceId, () =>
+      changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
+    );
+    const drift = planDrift(plan, record.slug, changed, deviations);
+    const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
+    const count =
+      drift.missing.length > 0 && implementing
+        ? takePlanRefusal(paths, context.runId, 'deviationRefusals', PLAN_DEVIATION_REFUSALS)
+        : null;
+    if (count !== null) {
+      throw new SandboxRefusal(
+        `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${drift.missing.join(', ')}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
+      );
+    }
+    return drift.section;
+  };
+
   const publishTool = (publication: PublicationGate) =>
     createTool({
       id: 'publish',
@@ -1004,6 +1057,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .optional()
           .describe(
             'Names screenshot or record_video returned, shown in the merge request description.',
+          ),
+        planDeviations: z
+          .array(
+            z.object({
+              file: z.string().min(1).max(300).describe('<checkout>/<path>'),
+              reason: z.string().trim().min(1).max(200),
+            }),
+          )
+          .max(100)
+          .optional()
+          .describe(
+            "A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.",
           ),
       }),
       execute: async (args) => {
@@ -1061,6 +1126,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 throw error;
               }
             }
+            const beyond = await beyondPlan(record, args.planDeviations ?? []);
+            const description = [
+              args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - beyond.length - 2),
+              beyond,
+            ]
+              .filter(Boolean)
+              .join('\n\n');
             return publishCheckout(
               {
                 paths,
@@ -1081,7 +1153,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 beforeRemote,
                 transportUrl: context.transportUrl,
               },
-              { project: record.projectId, title: args.title, description: args.description },
+              { project: record.projectId, title: args.title, description },
             );
           });
         } catch (error) {
@@ -1163,15 +1235,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (input, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        const plan: PlanContract = planSchema.parse(input.plan);
+        const plan: PlanContract = normalizePlan(planSchema.parse(input.plan));
         const check = async () => {
           await precheck({ authorize: false });
-          return checkPlan(
-            plan,
-            readCheckouts(paths),
-            (slug) => path.join(paths.checkouts, slug),
-            context.signal,
-          );
+          const slugs = new Set(readCheckouts(paths).map((record) => record.slug));
+          return checkPlan(plan, slugs, findReferences);
         };
         const agent = (
           toolContext as {
@@ -1190,14 +1258,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               `Refused: fix the plan and call propose_plan again.\n${problems.map((p) => `- ${p}`).join('\n')}${after}`,
             );
           if (checked.problems.length > 0) throw refuse(checked.problems, '');
-          if (checked.gaps.length > 0 && callerRefusals < PLAN_CALLER_REFUSALS) {
-            callerRefusals += 1;
+          const count =
+            checked.gaps.length > 0
+              ? takePlanRefusal(paths, context.runId, 'callerRefusals', PLAN_CALLER_REFUSALS)
+              : null;
+          if (count !== null) {
             throw refuse(
               checked.gaps,
-              `\nCaller check ${callerRefusals} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+              `\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
-          const shown = renderPlanForSlack(plan, checked, checked.gaps);
+          const shown = renderPlanForSlack(plan, checked.searches, checked.gaps);
           if (shown.length > PLAN_MAX_CHARS)
             throw refuse(
               [
@@ -1236,13 +1307,37 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,
           );
           await context.authorize();
-          if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked)))
+          const { request } = readPlanRun(paths, context.runId);
+          if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked, request)))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
           const notes = renderCallerCheck(searches, unchecked);
           return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.${notes ? `\n\n${notes}` : ''}`;
         }
         await context.authorize();
         return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nRevise the plan with that feedback (ask with ask_user if it is unclear) and call propose_plan again; the sandbox tools stay shut until a plan is confirmed.`;
+      },
+    }),
+
+    find_references: createTool({
+      id: 'find_references',
+      description:
+        'List the files of every cloned checkout that contain a fixed string at the commit it was cloned at, as <checkout>/<path> (lockfiles and minified files left out). Use it for each symbol, endpoint path, route, event or config key the plan changes, and list the matches as callers; propose_plan runs the same search.',
+      inputSchema: z.object({
+        search: z
+          .string()
+          .trim()
+          .min(3)
+          .max(200)
+          .describe('The fixed string as callers write it, such as a qualified name.'),
+      }),
+      execute: async ({ search }) => {
+        context.signal.throwIfAborted();
+        await context.authorize();
+        await precheck({ authorize: false });
+        const { matches, paths: shown } = await findReferences(search);
+        await context.authorize();
+        if (matches === 0) return `No file of the cloned checkouts contains ${search}.`;
+        return `${matches} files contain ${search}${matches > shown.length ? ` (the first ${shown.length})` : ''}:\n${shown.join('\n')}`;
       },
     }),
 

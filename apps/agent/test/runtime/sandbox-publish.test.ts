@@ -495,6 +495,94 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
   });
 
+  it('compares the changed files with the confirmed plan: the run that confirmed it refuses twice with the criteria, then lists them; a follow-up and a handoff run', async () => {
+    const t = await publishFixture();
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-2',
+      planSha256: planSha256('{}'),
+      via: 'button',
+      plan: {
+        goal: 'Export fixed from util.',
+        acceptance: ['util.js exports nothing → it exports fixed.'],
+        changes: [
+          {
+            file: `${SLUG}/src/util.js`,
+            what: 'Export fixed.',
+            symbols: [],
+            noSymbolsBecause: 'A new constant without callers.',
+          },
+          {
+            file: `${SLUG}/README.md`,
+            what: 'Document it.',
+            symbols: [],
+            noSymbolsBecause: 'Documentation only.',
+          },
+        ],
+        checks: [],
+        assumptions: [],
+      },
+    });
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/extra.js`, content: 'e\n' });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/package-lock.json`,
+      content: '{}\n',
+    });
+    await t.call('exec', { command: 'mv src/index.js src/main.js' });
+    await t.call('verify', { command: 'true' });
+    const missing =
+      /differ from the confirmed plan; nothing was published[\s\S]*`example-group__app\/src\/extra\.js` \(not in the plan\), `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)/;
+    await expect(t.call('publish', publish)).rejects.toThrow(missing);
+    expect(t.results.at(-1)).toMatch(
+      /Refusal 1 of 2[\s\S]*Acceptance criteria of the confirmed plan:\n- util\.js exports nothing → it exports fixed\./,
+    );
+    expect(t.gl.writes()).toEqual([]);
+    await expect(
+      t.call('publish', {
+        ...publish,
+        planDeviations: [{ file: `${SLUG}/src/extra.js`, reason: 'A shared helper.' }],
+      }),
+    ).rejects.toThrow(/Refusal 2 of 2/);
+    expect(t.gate.receipts).toEqual([]);
+    await t.call('publish', {
+      ...publish,
+      planDeviations: [
+        { file: `/workspace/${SLUG}/src/extra.js`, reason: 'A shared helper.' },
+        { file: `${SLUG}/src/main.js`, reason: 'Renamed to match the entry point.' },
+      ],
+    });
+    const mr = t.gl.mrs[0]!;
+    expect(mr.description).toContain(
+      [
+        'Changes util.js.',
+        '',
+        '## Changes beyond the plan',
+        '',
+        '- `example-group__app/src/extra.js` (not in the plan): A shared helper.',
+        '- `example-group__app/src/main.js` (not in the plan): Renamed to match the entry point.',
+        '- `example-group__app/README.md` (planned, unchanged): no reason given',
+      ].join('\n'),
+    );
+    expect(mr.description).not.toContain('package-lock.json');
+
+    await t.nextRun();
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/more.js`, content: 'm\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', { ...publish, description: 'Adds more.' });
+    expect(mr.description).toContain(
+      '- `example-group__app/src/more.js` (not in the plan): no reason given',
+    );
+
+    await t.nextRun({ handoffOf: 'run-2' });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/most.js`, content: 'm\n' });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/Refusal 1 of 2/);
+  });
+
   it('a CI fix run publishes only the checkout of its watched merge request; the watch starts before the push and is confirmed after (C)', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

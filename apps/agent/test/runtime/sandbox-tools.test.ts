@@ -178,6 +178,7 @@ describe('the sandbox tool list', () => {
     expect(sandbox).toEqual({
       tools: [
         'propose_plan',
+        'find_references',
         'clone_repository',
         'mastra_workspace_read_file',
         'mastra_workspace_write_file',
@@ -553,6 +554,16 @@ describe('propose_plan', () => {
     });
   });
 
+  it('counts caller-check refusals per run across its segments, such as an ask_user resume', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
+    await t.nextRun({ runId: 'run-1' });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 2 of 3/);
+    await t.nextRun({ runId: 'run-new', request: 'Another request.' });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
+  });
+
   it('refuses a plan outside the cloned checkouts and one too long for Slack every time', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
@@ -661,22 +672,44 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBe(0);
   });
 
-  it('a handoff gets the whole plan for the implementer', async () => {
+  it('a handoff gets the request of the planning run and the whole plan for the implementer', async () => {
     const t = await toolsFixture();
     const handed: string[] = [];
+    await t.nextRun({ runId: 'run-plan', request: 'Rename the price label, please.' });
     await t.nextRun({
+      runId: 'run-plan',
       ...resumed('button', CONFIRM_PLAN),
       handoff: async (plan) => (handed.push(plan), true),
     });
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/Another model carries it out/);
     expect(handed).toHaveLength(1);
     for (const part of [
+      '# The request\n\n',
+      'Rename the price label, please.',
       '# Confirmed plan\n\nChange the price label in group/app.',
       '## Done when\n\n- The label reads Price.',
       `### \`${SLUG}/README.md\`\n\nRename the label.\n\nNo symbols: Only documentation text changes.`,
       `## Checks\n\n- \`npm test\` in \`${SLUG}\``,
     ])
       expect(handed[0]).toContain(part);
+  });
+
+  it('find_references lists the files that contain a string at the base commit, before and after the confirmation', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    expect(await t.text('find_references', { search: 'console.log(' })).toBe(
+      `1 files contain console.log(:\n${SLUG}/src/index.js`,
+    );
+    expect(await t.text('find_references', { search: 'nowhere at all' })).toBe(
+      'No file of the cloned checkouts contains nowhere at all.',
+    );
+    t.confirm();
+    await t.nextRun();
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/later.js`,
+      content: 'console.log(2);\n',
+    });
+    expect(await t.text('find_references', { search: 'console.log(' })).toMatch(/^1 files/);
   });
 
   it('a confirmation recorded before the plan contract, without the plan, still opens the sandbox', async () => {

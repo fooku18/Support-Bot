@@ -173,8 +173,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         'sandbox-2',
       ),
     ).toEqual({
-      instructions: '0b4833d9ea5da9aad38b3a362381bfdbd25e30f7808364161d74a28102844e5c',
-      hash: 'e86fdc829a6d6880f731c5f536b6d49eea88a9c441bd1c04d7d0a2869e7161d9',
+      instructions: '2ddb055117786fac6a820a6abd6e68d1dce848369fb1c0ec9e642d95d4941b01',
+      hash: 'b570d6ccd80806353fefa4e30bf38f0e97f0c9c37e7b587747ad9c1808b61b71',
     });
   });
 
@@ -188,8 +188,8 @@ describe('the coding deployments pin their own instructions, limits and executio
         true,
       ),
     ).toEqual({
-      instructions: '78f49b2105214c02c8329a6fe5689197ff0ba537bcc41e1f987c5484a8e98f05',
-      hash: 'c525ce7773123f285b4caa7088b389ab19578cb460073d6f5fb09b4ff67a4965',
+      instructions: '39819d4b398546f5a90870ee3cf0d3148b1d19df53cf90b462c4df84a1328185',
+      hash: '56fceca1ed8be6dce3c64f2674c3c3101b4497d0a48d07cc35922e5713cde532',
     });
   });
 });
