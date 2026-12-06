@@ -607,7 +607,7 @@ describe('the pipeline watch', () => {
       expect(reports[0]?.text).toContain(
         status === 'success'
           ? 'CI passed'
-          : 'the settings service was unavailable for the fix run twice; a person must act',
+          : `For task merge request !7 (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act.`,
       );
     },
   );

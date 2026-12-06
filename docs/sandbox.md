@@ -897,9 +897,9 @@ may follow it: when the admission finds the thread owner's answer
 `uncertain` when it takes the retained answer, before it calls Slack, and
 the admission then waits as busy; a presentation that finds it taken
 already, after a `status` mention, sends nothing and doesn't count),
-the watch ends at once (`delivery_unknown`) and reports "The
-delivery of the answer for task merge request !<iid> is unknown, so CI
-fixes have stopped. The CI watch ends." An answer still `retained` can be
+the watch ends at once (`delivery_unknown`) and reports
+`The delivery of the answer for task merge request !<iid> (<MR URL>) is unknown, so CI fixes have stopped. A person must act: check its pipeline. The CI watch ends.`
+An answer still `retained` can be
 presented later and keeps the admission waiting as busy. Under
 the thread's task lock, the admission checks that the watch is still the
 one the pass read and that the channel still has the GitLab

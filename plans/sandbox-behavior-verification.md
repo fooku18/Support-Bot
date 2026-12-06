@@ -420,3 +420,10 @@ drain first.
   sandbox records (`artifacts/native/sandbox/052f2938`).
 - T1 passed 2,856 package tests with two skipped in admin. The focused
   CI-watch suite also passed all 83 tests.
+- The settings-retry test checks the merge request URL in the terminal report.
+  The sandbox documentation quotes the delivery-unknown report, including
+  the URL and the request to check the pipeline. T0 and all 238 T2 tests
+  passed. T3 passed application (93 records, `artifacts/native/application/367ffecb`),
+  tools (21 records, `artifacts/native/tools/9895c1a3`) and sandbox
+  (40 records, `artifacts/native/sandbox/ab8d6b17`).
+  T1 passed 2,856 package tests with two skipped in admin.
