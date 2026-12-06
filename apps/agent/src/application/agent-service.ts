@@ -34,7 +34,8 @@ import {
   NativeInputEncodingError,
 } from '../mastra/runtime/native-inputs.js';
 import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
-import { ConfigUnavailable, fixConfigRefusal } from './configuration/native-configuration.js';
+import { ConfigUnavailable } from '../contracts/config-unavailable.js';
+import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { CoordinatorError } from './errors.js';
 import type {
   IdentityRow,

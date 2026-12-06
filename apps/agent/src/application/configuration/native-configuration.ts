@@ -1,3 +1,4 @@
+import { ConfigUnavailable } from '../../contracts/config-unavailable.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createAdminConfigSync, transientConfigFailure } from './admin-sync.js';
 import {
@@ -9,15 +10,6 @@ import {
 // A tool can consume a refusal as its result. Record it for the executing fix
 // even when the binding handles the error before returning to the run.
 export const fixConfigRefusal = new AsyncLocalStorage<() => void>();
-
-export class ConfigUnavailable extends Error {
-  constructor(
-    readonly code: string,
-    readonly transient: boolean,
-  ) {
-    super('current admin configuration unavailable');
-  }
-}
 
 /** Reuse the trusted writer's validation/ETag transport without its legacy config
  * table. Each authority boundary revalidates the current admin document. An

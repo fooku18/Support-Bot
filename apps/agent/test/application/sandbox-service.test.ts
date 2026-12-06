@@ -5,10 +5,8 @@
  * resume (the plan's confirmation) is admitted only for the run's requester
  * and owner; the lifecycle's sweep runs periodically.
  */
-import {
-  ConfigUnavailable,
-  nativeConfiguration,
-} from '../../src/application/configuration/native-configuration.js';
+import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
+import { nativeConfiguration } from '../../src/application/configuration/native-configuration.js';
 import { testModel, testSelection } from '../model-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';

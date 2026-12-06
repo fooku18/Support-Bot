@@ -37,6 +37,7 @@
  *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
  */
 
+import { ConfigUnavailable } from '../../contracts/config-unavailable.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StageLogger } from '../../infrastructure/logger.js';
@@ -542,6 +543,7 @@ async function publishVerifiedTree(
     Object.assign(intent, patch);
     writeIntent(options.storageDir, options.workspaceId, verified.slug, intent);
   };
+  let remoteChanged = false;
   persist({});
   const stagingParent = path.join(options.paths.root, 'publication', 'staging', verified.slug);
   const stagingDir = path.join(stagingParent, `run-${options.run.runSeq}`);
@@ -618,7 +620,7 @@ async function publishVerifiedTree(
     // A confirmed identical head needs no second push.
     const pushed =
       expectedRemoteHead === commit
-        ? { remoteHead: commit }
+        ? { remoteHead: commit, alreadyPresent: true }
         : await timedPhase(options.log, 'push', verified.project, () =>
             pushTaskBranch({
               identity,
@@ -630,6 +632,7 @@ async function publishVerifiedTree(
               beforePush: admitWrite,
             }),
           );
+    remoteChanged = !pushed.alreadyPresent;
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
     for (const upload of media) {
@@ -639,6 +642,7 @@ async function publishVerifiedTree(
         await write(options.gitlab, upload, `upload of ${upload.file_name}`),
         `upload of ${upload.file_name}`,
       );
+      remoteChanged = true;
       attached.push(uploadedMarkdown(uploaded, verified));
     }
     const description = options.redact(args.description ?? '').trim();
@@ -802,10 +806,19 @@ async function publishVerifiedTree(
       );
     const message = err instanceof Error ? err.message.slice(0, 500) : 'publication failed';
     try {
-      persist({ state: 'failed', lastError: message });
+      if (
+        err instanceof ConfigUnavailable &&
+        !remoteChanged &&
+        prior?.state === 'completed' &&
+        intent.expectedRemoteHead === prior.expectedRemoteHead
+      )
+        writeIntent(options.storageDir, options.workspaceId, verified.slug, prior);
+      else persist({ state: 'failed', lastError: message });
     } catch {
       // The visible failure below is authoritative.
     }
+    if (err instanceof ConfigUnavailable && remoteChanged)
+      throw Object.assign(err, { uncertain: true });
     throw err;
   }
 }
