@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { PlanContract, SymbolSearch } from './plan-contract.js';
 
 export interface PlanConfirmation {
   /** The Slack user the resume authorization admitted for the run. */
@@ -16,10 +17,14 @@ export interface PlanConfirmation {
   confirmedAtMs: number;
   /** The run whose question was answered. */
   runId: string;
-  /** SHA-256 of the confirmed plan's text. */
+  /** SHA-256 of the confirmed plan's canonical JSON. */
   planSha256: string;
   /** A press of "Confirm plan", or a thread reply that says so. */
   via: 'button' | 'reply';
+  /** Absent in records confirmed before the plan contract. */
+  plan?: PlanContract;
+  searches?: SymbolSearch[];
+  unchecked?: string[];
 }
 
 const file = (paths: WorkspacePaths) => path.join(paths.root, 'plan.json');

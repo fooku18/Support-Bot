@@ -105,6 +105,13 @@ describe('sandbox instructions (handover B2-2: spike 8.2, 8.9, 8.10, 8.16; decis
   it.each([
     // The plan-first flow with propose_plan and the gate.
     'call propose_plan with the plan',
+    // The plan contract: facts explored, preferences asked, callers listed.
+    'each file that changes with the symbols it adds or changes and their callers',
+    'Make the plan decision complete: facts are explored, preferences are asked.',
+    'the callers and consumers of each changed symbol, endpoint path, route name, event or config key, across the cloned repositories, cloning the ones that consume it',
+    'Never ask the user a fact and never leave one as an assumption.',
+    'Ask preferences (a limit, wording, a choice between behaviours) with ask_user, or choose a default and list it under assumptions.',
+    'refuses a plan that misses a caller: read each file it names and list it',
     'Then stop and wait.',
     'The user confirms with the Confirm plan button or a reply "Confirm plan"',
     'any other answer is feedback: revise the plan and call propose_plan again',

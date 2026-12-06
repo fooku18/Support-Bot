@@ -291,7 +291,35 @@ async function client() {
     () => ({ name: 'mastra_workspace_read_file', input: { path: `${SLUG}/AGENTS.md` } }),
     () => ({
       name: 'propose_plan',
-      input: { plan: 'Implement greet(name) in greet.js and run the tests in the sandbox.' },
+      input: {
+        plan: {
+          goal: 'Implement greet(name) in greet.js and run the tests in the sandbox.',
+          acceptance: ['npm test passes.'],
+          changes: [
+            {
+              file: `${SLUG}/greet.js`,
+              what: 'Greet the name, or a stranger without one.',
+              symbols: [
+                {
+                  name: 'greet',
+                  new: false,
+                  search: 'greet(',
+                  callers: [
+                    {
+                      path: `${SLUG}/test/greet.test.js`,
+                      needsChange: false,
+                      why: 'The tests already expect the new greeting.',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          checks: [{ cwd: SLUG, command: 'npm test --silent' }],
+          outOfScope: [],
+          assumptions: [],
+        },
+      },
     }),
     () => ({ name: 'exec', input: { command: 'node --version && git status --short && ls' } }),
     () => ({
@@ -460,7 +488,26 @@ async function client() {
   });
   const BPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-    () => ({ name: 'propose_plan', input: { plan: 'Add babysit.txt and publish it.' } }),
+    () => ({
+      name: 'propose_plan',
+      input: {
+        plan: {
+          goal: 'Add babysit.txt and publish it.',
+          acceptance: ['babysit.txt holds the babysit fact.'],
+          changes: [
+            {
+              file: `${SLUG2}/babysit.txt`,
+              what: 'Add the babysit fact.',
+              symbols: [],
+              noSymbolsBecause: 'A new text file without code.',
+            },
+          ],
+          checks: [],
+          outOfScope: [],
+          assumptions: [],
+        },
+      },
+    }),
     // A trailing blank: the lint job of the pipeline fails on it.
     () => babysat('BABYSIT_FACT \n'),
     babysitCheck,
@@ -482,9 +529,32 @@ async function client() {
     }),
     babysitPublish,
   ];
+  const handoffPlan = (callers: unknown[]) => ({
+    name: 'propose_plan',
+    input: {
+      plan: {
+        goal: 'SANDBOX_T3_HCODE write handoff.txt',
+        acceptance: ['HANDOFF_ACCEPT_t3: handoff.txt holds the handoff fact.'],
+        changes: [
+          {
+            file: `${SLUG2}/second.txt`,
+            what: 'Keep the placeholder; handoff.txt is written next to it.',
+            symbols: [{ name: 'the fixture title', new: false, search: 'Second fixture', callers }],
+          },
+        ],
+        checks: [],
+        outOfScope: [],
+        assumptions: [],
+      },
+    },
+  });
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-    () => ({ name: 'propose_plan', input: { plan: 'SANDBOX_T3_HCODE write handoff.txt' } }),
+    () => handoffPlan([]),
+    () =>
+      handoffPlan([
+        { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
+      ]),
   ];
   const HCODE = [
     () => ({
@@ -1749,7 +1819,13 @@ async function client() {
       0,
       'a hand-off is not a stop',
     );
-    assert.match(resultOf('HPLAN', 1).text, /Another model carries it out in a new run/);
+    const refused = resultOf('HPLAN', 1);
+    assert(refused.error, refused.text);
+    assert.match(
+      refused.text,
+      new RegExp(`also matches \`${SLUG2}/README\\.md\`[\\s\\S]*Caller check 1 of 3`),
+    );
+    assert.match(resultOf('HPLAN', 2).text, /Another model carries it out in a new run/);
     const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
     assert(
       planning.every((b) => b.model === 'synthetic'),
@@ -1786,6 +1862,8 @@ async function client() {
     assert(coding.length > 0 && coding.every((b) => b.model === 'synthetic-coder'));
     const prompt = JSON.stringify(coding[0].messages);
     assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
+    assert(prompt.includes('HANDOFF_ACCEPT_t3'), 'the coding run gets the acceptance criteria');
+    assert(prompt.includes(`| ${SLUG2}/README.md | no |`), 'and the callers');
     assert(!prompt.includes('SANDBOX_T3_HPLAN'), "the planner's conversation stays behind");
     const made = resultOf('HCODE', 0);
     assert.equal(made.error, false, made.text);

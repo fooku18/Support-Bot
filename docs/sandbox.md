@@ -396,13 +396,46 @@ needs an answer after it). It answers as the participant who sent it, never in t
 requester's name. A confirmation must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
-the plan's hash and how (`button` or `reply`). The confirmation holds for the
+the plan's hash and how (`button` or `reply`), with the plan itself and the
+caller check (below). The confirmation holds for the
 thread: follow-up runs, and runs after a cancel, use the sandbox without a
 new plan. Before it, the read tools read only the mirror's recorded
 checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 (a clone interrupted before its record) is refused by name and left out of
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
+
+**Plan contract.** `propose_plan` takes a structured plan: a goal, 1 to 8
+acceptance criteria, 1 to 20 changes, the checks to run (`cwd` and
+`command`), what is out of scope, the assumptions (preferences the planner
+chose as defaults) and notes for the implementer only. A change names its
+file as `<checkout>/<path>` and up to 6 symbols (a function, type, export,
+endpoint, route, event or config key) it adds or changes, or says in
+`noSymbolsBecause` why it has none. An existing symbol (`new: false`) needs a
+`search`: the fixed string its callers write. Before the question is posted,
+the harness checks the plan against the recorded checkouts:
+
+1. Every change, check `cwd` and caller lies in a recorded checkout.
+2. A change without symbols gives `noSymbolsBecause`; an existing symbol a
+   `search`.
+3. Each search runs as `git grep -F -I -l` at each recorded checkout's base
+   commit, so edits made since never count. A search that matches nothing is
+   a gap. With at most 25 matches, every match outside the change's own file
+   must be listed in the symbol's `callers`; more matches are accepted as too
+   many to list, with the count and the first 40 paths stored.
+4. A caller with `needsChange: true` is a change of its own.
+5. The plan as posted in Slack stays within 2,500 characters.
+
+A failure refuses the call and says what to fix. Gaps of checks 3 and 4
+refuse at most three times per run; the fourth call posts the plan with the
+gaps under "Not checked", so the check never deadlocks. Slack shows the goal,
+one line per change, "Done when", the checks, what is out of scope, the
+assumptions and a one-line caller summary ("Callers checked: N files for M
+symbols; changed with the plan: …"); the callers and notes stay out. On
+confirmation `plan.json` also stores the plan, each search with its match
+count and paths, and the gaps, and `planSha256` is the hash of the plan's
+JSON. A record confirmed before the plan contract has no plan and still
+counts as confirmed.
 
 **Repository rules.** Each run segment keeps an ordered set of the rule files
 that apply to its work, and the agent shows them in one message of their own,
@@ -504,7 +537,8 @@ the planner to stop; its next step allows no tool call, and it answers in one
 line. After that segment the agent presents the answer and admits a coding run
 in the thread as the same requester, while the planning run still owns the
 thread and its answer has gone out, with event ID `plan-handoff:<planning
-run>` (a second admission is a duplicate) and the plan as its prompt, and
+run>` (a second admission is a duplicate) and the whole plan as Markdown,
+callers and caller-check notes included, as its prompt, and
 presents its answer itself, like a CI fix run's. The coding run starts a fresh
 model conversation (its answer carries the notice) and sees the thread only
 before the original request, so `propose_plan` asks for a self-contained plan.
@@ -676,9 +710,9 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-2`). With `off`, sandbox mode stays
-exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
-watch](#the-pipeline-watch) (policy `sandbox-publish-ci-2`).
+own execution policy (`sandbox-publish-3`). With `off`, sandbox mode stays
+exactly as above (`sandbox-2`). `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-3`).
 
 `publish` takes a project, a title, a description (at most 8000 characters)
 and up to 4 media names that `screenshot` or `record_video` returned. In

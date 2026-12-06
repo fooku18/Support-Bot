@@ -117,6 +117,14 @@ import {
   recordPlanConfirmation,
 } from '../../domain/sandbox/plan.js';
 import {
+  checkPlan,
+  MAX_LISTED_CALLERS,
+  renderCallerCheck,
+  renderPlanForImplementer,
+  renderPlanForSlack,
+  type PlanContract,
+} from '../../domain/sandbox/plan-contract.js';
+import {
   parseProjectRef,
   type MergeRequestStateEvent,
 } from '../../integrations/gitlab/gitlab-operations.js';
@@ -168,6 +176,91 @@ const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_work
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
+/** Caller-check refusals per run before a plan is posted with its gaps marked unchecked. */
+const PLAN_CALLER_REFUSALS = 3;
+
+const planText = (max: number) => z.string().trim().min(1).max(max);
+const planSchema = z.object({
+  goal: planText(300).describe('What the change achieves for the user, in one or two sentences.'),
+  acceptance: z
+    .array(planText(300))
+    .min(1)
+    .max(5)
+    .describe(
+      'What the user observes where they meet the change (UI text, API response, log line, job result), each written as before → after; at least one end to end.',
+    ),
+  changes: z
+    .array(
+      z.object({
+        file: planText(300).describe('The file to change or create, as <checkout>/<path>.'),
+        what: planText(300).describe('What changes in it.'),
+        symbols: z
+          .array(
+            z.object({
+              name: planText(200).describe(
+                'A function, type, export, endpoint, route, event or config key the change adds or changes.',
+              ),
+              new: z.boolean().describe('True when the plan adds it.'),
+              search: z
+                .string()
+                .trim()
+                .min(3)
+                .max(200)
+                .optional()
+                .describe(
+                  'Required unless new: the fixed string its callers write, such as a qualified name, a route path or an event or config key. The harness searches every cloned checkout for it at its base commit.',
+                ),
+              callers: z
+                .array(
+                  z.object({
+                    path: planText(300).describe('<checkout>/<path> of a file that uses it.'),
+                    needsChange: z.boolean(),
+                    why: planText(200).describe('Why it does or does not need a change.'),
+                  }),
+                )
+                .max(MAX_LISTED_CALLERS)
+                .describe(
+                  "Every file the search matches outside this change's file. A caller that needs a change is also a change of its own.",
+                ),
+            }),
+          )
+          .max(6),
+        noSymbolsBecause: z
+          .string()
+          .trim()
+          .min(20)
+          .max(200)
+          .optional()
+          .describe('Why the change has no symbols (docs, a fixture); only with no symbols.'),
+      }),
+    )
+    .min(1)
+    .max(20),
+  checks: z
+    .array(
+      z.object({
+        cwd: planText(300).describe('The checkout or a directory in it, as <checkout>[/<path>].'),
+        command: planText(200),
+      }),
+    )
+    .max(8)
+    .describe("The repository's own checks and tests that prove the change."),
+  outOfScope: z
+    .array(planText(300))
+    .max(3)
+    .optional()
+    .describe('Only what would otherwise likely be done by mistake.'),
+  assumptions: z
+    .array(planText(300))
+    .max(6)
+    .describe('Preferences you chose as defaults; the user can change them.'),
+  notes: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .describe('Facts the implementer needs that fit no field; not shown in Slack.'),
+});
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
 /** A screenshot larger than this is stored but not shown to the model. */
@@ -488,6 +581,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
+  let callerRefusals = 0;
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -1055,24 +1149,30 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     propose_plan: createTool({
       id: 'propose_plan',
       description:
-        'Post your development plan in the thread as a question and wait for the user. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is feedback to revise the plan with. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
+        'Post your development plan in the thread as a question and wait for the user. The harness first searches the cloned checkouts for each existing symbol at its base commit and refuses a plan whose callers are incomplete. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is feedback to revise the plan with. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
       inputSchema: z.object({
-        plan: z
-          .string()
-          .min(1)
-          .max(PLAN_MAX_CHARS)
-          .describe(
-            'The plan: repositories, how they connect, the changes, how to test them. Make it self-contained: include every answer and decision from this thread it depends on, since another model may carry it out with only the plan.',
-          ),
+        plan: planSchema.describe(
+          'The plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on.',
+        ),
       }),
       suspendSchema: z.object({
         question: z.string(),
         options: z.array(z.object({ label: z.string() })),
       }),
       resumeSchema: z.string(),
-      execute: async ({ plan }, toolContext) => {
+      execute: async (input, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
+        const plan: PlanContract = planSchema.parse(input.plan);
+        const check = async () => {
+          await precheck({ authorize: false });
+          return checkPlan(
+            plan,
+            readCheckouts(paths),
+            (slug) => path.join(paths.checkouts, slug),
+            context.signal,
+          );
+        };
         const agent = (
           toolContext as {
             agent?: {
@@ -1084,8 +1184,29 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         )?.agent;
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
+          const checked = await check();
+          const refuse = (problems: string[], after: string) =>
+            new SandboxRefusal(
+              `Refused: fix the plan and call propose_plan again.\n${problems.map((p) => `- ${p}`).join('\n')}${after}`,
+            );
+          if (checked.problems.length > 0) throw refuse(checked.problems, '');
+          if (checked.gaps.length > 0 && callerRefusals < PLAN_CALLER_REFUSALS) {
+            callerRefusals += 1;
+            throw refuse(
+              checked.gaps,
+              `\nCaller check ${callerRefusals} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+            );
+          }
+          const shown = renderPlanForSlack(plan, checked, checked.gaps);
+          if (shown.length > PLAN_MAX_CHARS)
+            throw refuse(
+              [
+                `The plan as posted in Slack is ${shown.length - PLAN_MAX_CHARS} characters over its limit of ${PLAN_MAX_CHARS}: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes.`,
+              ],
+              '',
+            );
           await agent.suspend({
-            question: `${plan.trim()}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;
@@ -1100,20 +1221,25 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           matches &&
           (resume.via === 'button' ? answer === CONFIRM_PLAN : isPlanConfirmation(answer));
         if (confirmation) {
+          const { searches, gaps: unchecked } = await check();
           recordPlanConfirmation(paths, {
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
             runId: context.runId,
-            planSha256: planSha256(plan),
+            planSha256: planSha256(JSON.stringify(plan)),
             via: resume.via,
+            plan,
+            searches,
+            unchecked,
           });
           context.log.info(
-            `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via}`,
+            `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,
           );
           await context.authorize();
-          if (await context.handoff?.(plan))
+          if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked)))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
-          return 'The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.';
+          const notes = renderCallerCheck(searches, unchecked);
+          return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.${notes ? `\n\n${notes}` : ''}`;
         }
         await context.authorize();
         return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nRevise the plan with that feedback (ask with ask_user if it is unclear) and call propose_plan again; the sandbox tools stay shut until a plan is confirmed.`;

@@ -12,7 +12,7 @@
   "requires": ["gitlab"],
   "steps": [
     {
-      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository and read one of its top-level files. Then call propose_plan with a short plan whose first line names the branch the clone started from, and which says you will add a file SUPPORT_AGENT_CHECK.md with one line of text and run one command in the sandbox. Run nothing before the plan is confirmed. After the confirmation: write SUPPORT_AGENT_CHECK.md in the checkout, then run exactly this with exec: printf coding-sandbox | sha256sum && git status --short. Reply in plain text with the first 12 characters of the hash and the status line of SUPPORT_AGENT_CHECK.md. Do not publish, push or change anything else.",
+      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository and read one of its top-level files. Then call propose_plan with a short plan whose goal names the branch the clone started from, and which says you will add a file SUPPORT_AGENT_CHECK.md with one line of text and run one command in the sandbox. Run nothing before the plan is confirmed. After the confirmation: write SUPPORT_AGENT_CHECK.md in the checkout, then run exactly this with exec: printf coding-sandbox | sha256sum && git status --short. Reply in plain text with the first 12 characters of the hash and the status line of SUPPORT_AGENT_CHECK.md. Do not publish, push or change anything else.",
       "contains": ["Confirm plan", "{{gitlab.targetBranch}}"],
       "question": true
     },

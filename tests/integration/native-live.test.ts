@@ -3828,6 +3828,19 @@ describe('sandbox scenarios', () => {
     JSON.parse(fs.readFileSync('tests/live/scenarios/coding-sandbox.json', 'utf8'));
   const id = (n: number) => String(n).repeat(64);
 
+  it('validates the plan-callers scenario: one plan question that names the checked callers', () => {
+    const value = JSON.parse(
+      fs.readFileSync('tests/live/scenarios/coding-plan-callers.json', 'utf8'),
+    );
+    expect(validateScenario(value)).toEqual(value);
+    expect(value.steps).toEqual([
+      expect.objectContaining({
+        question: true,
+        contains: expect.arrayContaining(['Callers checked:', 'changed with the plan:']),
+      }),
+    ]);
+  });
+
   it('validates the shipped sandbox scenario: plan question, a plain "Confirm plan" reply, a sandbox step', () => {
     const value = scenario();
     expect(validateScenario(value)).toEqual(value);
