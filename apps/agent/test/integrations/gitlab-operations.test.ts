@@ -35,7 +35,7 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
-describe('typed GitLab operations (contract v8)', () => {
+describe('typed GitLab operations (contract v9)', () => {
   it('directs project discovery before asking for a repository path', () => {
     expect(
       GITLAB_OPERATION_METADATA.find((op) => op.name === 'list_projects')?.description,
@@ -56,8 +56,21 @@ describe('typed GitLab operations (contract v8)', () => {
       expect(isGitlabOperationName(name)).toBe(false);
   });
 
+  it('looks a user up by username (GET /users) for controller code only', () => {
+    expect(isGitlabOperationName('find_user')).toBe(false);
+    expect(request('find_user', { username: 'reviewer.bot' })).toMatchObject({
+      operation: 'find_user',
+      method: 'GET',
+      endpoint: 'users?username=reviewer.bot',
+    });
+    expect(() => validateGitlabOperation('find_user', {})).toThrow(/username is required/);
+    expect(() => validateGitlabOperation('find_user', { username: '@someone' })).toThrow(
+      /one GitLab username/,
+    );
+  });
+
   it('serves get_current_user (GET /user) to controller code only, never as a model tool', () => {
-    expect(GITLAB_CONTROLLER_OPERATIONS).toEqual(['get_current_user']);
+    expect(GITLAB_CONTROLLER_OPERATIONS).toEqual(['get_current_user', 'find_user']);
     expect(isGitlabOperationName('get_current_user')).toBe(false);
     expect(isGitlabTransportOperationName('get_current_user')).toBe(true);
     expect(isGitlabTransportOperationName('get_project')).toBe(true);
@@ -800,6 +813,30 @@ describe('typed GitLab operations (contract v8)', () => {
         operationScopeLabel(validateGitlabOperation('search', { scope: 'projects', search: 'x' })),
       ).toBe('instance');
       expect(operationScopeLabel(validateGitlabOperation('get_project', { project: 9 }))).toBe('9');
+    });
+
+    it("names a missing commit only for GitLab's own commit 404", () => {
+      const notFound = (operation: 'get_commit' | 'get_merge_request', output: string) =>
+        normalizeGitlabOutput({
+          operation,
+          project: '42',
+          httpStatus: 404,
+          status: 'failed',
+          output,
+        });
+      expect(notFound('get_commit', '{"message":"404 Commit Not Found"}')).toMatchObject({
+        ok: false,
+        errorCategory: 'not_found',
+        notFound: 'commit',
+      });
+      for (const output of ['{"message":"404 Not found"}', '', '<html>404</html>'])
+        expect(notFound('get_commit', output)).not.toHaveProperty('notFound');
+      expect(notFound('get_commit', '{"message":"404 Project Not Found"}')).not.toHaveProperty(
+        'notFound',
+      );
+      expect(
+        notFound('get_merge_request', '{"message":"404 Commit Not Found"}'),
+      ).not.toHaveProperty('notFound');
     });
 
     it('projects people, milestone, and the new merge request and issue fields', () => {

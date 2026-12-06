@@ -153,6 +153,49 @@ const cases: Case[] = [
     refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
   },
   {
+    name: 'draft merge requests with a repair budget',
+    env: {
+      ...sandbox,
+      CODING_PUBLISH: 'on',
+      CI_FIX_MAX_ATTEMPTS: '2',
+      CODING_MR_DRAFT: 'on',
+      CODING_MR_REVIEWERS: 'codereviewer, jane.doe',
+    },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'draft merge requests with no repair budget',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_DRAFT: 'on' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'draft merge requests without publish',
+    env: { ...sandbox, CODING_MR_DRAFT: 'on' },
+    refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'an unknown draft value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '2', CODING_MR_DRAFT: 'yes' },
+    refused: 'CODING_MR_DRAFT must be one of off, on',
+  },
+  {
+    name: 'reviewers without drafts',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '2', CODING_MR_REVIEWERS: 'x' },
+    refused: 'CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on',
+  },
+  ...['@jane', 'a,b,c,d,e,f', 'jane,Jane', 'has space'].map((value) => ({
+    name: `reviewers ${value}`,
+    env: {
+      ...sandbox,
+      CODING_PUBLISH: 'on',
+      CI_FIX_MAX_ATTEMPTS: '2',
+      CODING_MR_DRAFT: 'on',
+      CODING_MR_REVIEWERS: value,
+    },
+    refused:
+      'CODING_MR_REVIEWERS must be a comma list of at most 5 distinct GitLab usernames (without @)',
+  })),
+  {
     name: 'sandbox without the CLI runtime',
     env: { ...sandbox, CLI_RUNTIME_URL: '', CLI_RUNTIME_TOKEN: '' },
     refused: 'CODING_MODE=sandbox requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN',
@@ -430,6 +473,20 @@ describe('the coding switches', () => {
         { cli: true },
       ),
     ).toMatchObject({ mode: 'sandbox', publish: true, ciFixMaxAttempts: 3 });
+  });
+
+  it('reports draft merge requests and their reviewers: off and none by default', () => {
+    const watch = { ...service, ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '2' };
+    expect(codingConfiguration(watch, { cli: true })).toMatchObject({
+      mrDraft: false,
+      mrReviewers: [],
+    });
+    expect(
+      codingConfiguration(
+        { ...watch, CODING_MR_DRAFT: 'on', CODING_MR_REVIEWERS: ' codereviewer , jane.doe ,' },
+        { cli: true },
+      ),
+    ).toMatchObject({ mrDraft: true, mrReviewers: ['codereviewer', 'jane.doe'] });
   });
 
   it('prints no configured value', () => {

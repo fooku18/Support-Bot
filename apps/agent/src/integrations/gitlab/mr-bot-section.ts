@@ -68,3 +68,12 @@ export function replaceBotSection(description: string, section: string): string 
   if (end < start) return null;
   return `${description.slice(0, start)}${section}${description.slice(end + BOT_END.length)}`;
 }
+
+export const PIPELINE_RUNNING_LINE =
+  'Pipeline: running; this merge request stays a draft until it passes.';
+
+export function readySection(section: string, sha: string): string | null {
+  const at = section.lastIndexOf(PIPELINE_RUNNING_LINE);
+  if (at < 0) return null;
+  return `${section.slice(0, at)}Pipeline: passed on ${sha.slice(0, 12)}; marked ready.${section.slice(at + PIPELINE_RUNNING_LINE.length)}`;
+}

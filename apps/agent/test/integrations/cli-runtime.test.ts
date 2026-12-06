@@ -743,7 +743,8 @@ describe('isolated tool runtime (GitLab REST; scoped Atlassian REST)', () => {
     const aborted = new AbortController();
     aborted.abort();
     expect(await run(() => jsonAnswer({}), {}, aborted.signal)).toMatchObject({
-      status: 'timed_out',
+      status: 'not_run',
+      refused: 'GitLab request not sent: the call ran out of time',
     });
     // A cut-off 2xx answer is a failure, never data.
     const dropped = await run(() => droppedAnswer('{"id":1}'));

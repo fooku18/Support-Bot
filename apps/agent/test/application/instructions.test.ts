@@ -169,11 +169,29 @@ describe('sandbox instructions with CODING_PUBLISH=on (handover B3-1)', () => {
   it.each([
     'publish it with publish',
     "commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls",
-    'pass the names screenshot and record_video returned as media',
+    'Pass the names screenshot and record_video returned as media',
     'publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first.',
     'then never publish again in this thread and tell the user that a person has to check GitLab',
     'The bottom line names the merge request, what you changed and what you verified.',
   ])('says: %s', (phrase) => {
     expect(on).toContain(phrase);
+  });
+});
+
+describe('sandbox instructions with draft merge requests', () => {
+  const draft = nativeInstructions(
+    { maxSteps: 80, timeoutMs: 3_600_000 },
+    { coding: 'sandbox', publish: true, draft: true },
+  );
+
+  it.each([
+    'opens its one task merge request as a draft, or updates it on later calls (one already marked ready stays ready).',
+    'The bottom line names the merge request and whether it is a draft, as publish reported it, what you changed and what you verified.',
+  ])('says: %s', (phrase) => {
+    expect(draft).toContain(phrase);
+  });
+
+  it('does not claim that every merge request stays a draft', () => {
+    expect(draft).not.toContain('stays a draft');
   });
 });

@@ -20,12 +20,21 @@
  */
 
 import {
+  GITLAB_LOCKED_WRITES,
+  isDraftMergeRequest,
   isGitlabWriteOperation,
+  mergeRequestTitle,
   MERGE_REQUEST_STATE_CHANGES,
+  withoutDraftPrefix,
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
-import { currentBotSection, replaceBotSection, taskMarkerOf } from './mr-bot-section.js';
+import {
+  currentBotSection,
+  readySection,
+  replaceBotSection,
+  taskMarkerOf,
+} from './mr-bot-section.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -125,11 +134,14 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  * An `update_merge_request` needs the merge request as the runtime read it
  * (`readMergeRequestForUpdate`):
  * the section replaces the agent's part of the description, the rest is sent
- * back as read, and the title is set only while it is still the expected one.
+ * back as read, and the title is set only while it is still the expected one
+ * (both compared without a draft prefix); the merge request keeps its draft
+ * state. A `mark_merge_request_ready` needs the change its read decided
+ * (`readMergeRequestForReady`).
  */
 export function buildGitlabRequest(
   validated: ValidatedGitlabArgs,
-  current?: MergeRequestForUpdate | MergeRequestStateCheck,
+  current?: MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange,
 ): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
@@ -147,6 +159,11 @@ export function buildGitlabRequest(
     resourceIdentity: string,
   ): GitlabRequest => ({ ...get(endpoint, resourceIdentity), method, body });
   if (validated.kind === 'get_current_user') return get('user', 'current user');
+  if (validated.kind === 'find_user')
+    return get(
+      `users${query({ username: validated.username })}`,
+      `user ${validated.username.slice(0, 64)}`,
+    );
   if (validated.kind === 'list_projects') {
     return get(
       `projects${query({ membership: true, simple: true, order_by: 'last_activity_at', sort: 'desc', search: validated.search, page: validated.page, per_page: validated.per_page })}`,
@@ -318,7 +335,7 @@ export function buildGitlabRequest(
           value: {
             source_branch: validated.source_branch,
             target_branch: validated.target_branch,
-            title: validated.title,
+            title: mergeRequestTitle(validated.title, validated.draft === true),
             remove_source_branch: false,
             ...(validated.description !== undefined ? { description: validated.description } : {}),
           },
@@ -333,8 +350,10 @@ export function buildGitlabRequest(
       if (description === null)
         throw new Error("update_merge_request: the description's section markers are ambiguous");
       const title =
-        validated.title !== undefined && current.title === validated.expected_title
-          ? validated.title
+        validated.title !== undefined &&
+        validated.expected_title !== undefined &&
+        withoutDraftPrefix(current.title) === withoutDraftPrefix(validated.expected_title)
+          ? mergeRequestTitle(validated.title, current.draft)
           : undefined;
       return write(
         'PUT',
@@ -369,6 +388,15 @@ export function buildGitlabRequest(
           },
         },
         `merge_request !${validated.merge_request_iid} ${validated.state_event}${at}`,
+      );
+    case 'mark_merge_request_ready':
+      if (current === undefined || !('body' in current))
+        throw new Error('mark_merge_request_ready: the merge request was not checked');
+      return write(
+        'PUT',
+        `${base}/merge_requests/${validated.merge_request_iid}`,
+        { kind: 'json', value: current.body },
+        `merge_request !${validated.merge_request_iid} ready${at}`,
       );
     case 'upload_project_file':
       return write(
@@ -410,6 +438,7 @@ export interface GitlabHttpResult {
   error?: string;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
+  unsent?: true;
 }
 
 /** Bound of the merge request read before an update: GitLab caps a description at 1,048,576 characters. */
@@ -419,6 +448,7 @@ const MR_UPDATE_READ_BYTES = 8 * 1024 * 1024;
 export interface MergeRequestForUpdate {
   description: string;
   title: string;
+  draft: boolean;
   /**
    * GitLab's version of the title and description (GitLab 19.7 and later);
    * the PUT sends it, so a later edit answers 409. Null from an earlier
@@ -429,15 +459,34 @@ export interface MergeRequestForUpdate {
 
 type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
 type MergeRequestStateChange = Extract<ValidatedGitlabArgs, { kind: 'set_merge_request_state' }>;
+type MergeRequestReady = Extract<ValidatedGitlabArgs, { kind: 'mark_merge_request_ready' }>;
 
 export interface MergeRequestStateCheck {
   stateEvent: MergeRequestStateChange['state_event'];
   lockVersion: number | null;
 }
 
+export interface MergeRequestReadyChange {
+  body: Record<string, unknown>;
+}
+
 type ReadOptions = { timeoutMs: number; signal?: AbortSignal; fetchImpl?: GitlabFetch };
 
 const UNREADABLE = { refused: 'its description could not be read whole' };
+
+export interface Refusal {
+  refused: string;
+  final?: true;
+}
+
+const refusal = (refused: string, final: boolean): Refusal =>
+  final ? { refused, final: true } : { refused };
+
+const deniedStatus = (httpStatus: number | null) => httpStatus === 401 || httpStatus === 403;
+
+const positiveId = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
+
+const named = (value: unknown) => typeof value === 'string' && value !== '';
 
 async function readWholeMergeRequest(
   project: string,
@@ -446,8 +495,14 @@ async function readWholeMergeRequest(
   token: string,
   options: ReadOptions,
 ): Promise<
-  | { mr: Record<string, unknown>; description: string; title: string; lockVersion: number | null }
-  | { refused: string }
+  | {
+      mr: Record<string, unknown>;
+      description: string;
+      title: string;
+      draft: boolean;
+      lockVersion: number | null;
+    }
+  | Refusal
 > {
   const read = await sendGitlabRequest(
     buildGitlabRequest({ kind: 'get_merge_request', project, merge_request_iid: iid }),
@@ -455,6 +510,8 @@ async function readWholeMergeRequest(
     token,
     { ...options, maxOutputBytes: MR_UPDATE_READ_BYTES, followRedirects: false },
   );
+  if (deniedStatus(read.httpStatus))
+    return refusal(`GitLab refused the read (HTTP ${read.httpStatus})`, true);
   if (read.status !== 'completed' || read.truncated) return UNREADABLE;
   let mr: Record<string, unknown>;
   try {
@@ -467,17 +524,29 @@ async function readWholeMergeRequest(
   const description = mr.description === null ? '' : mr.description;
   if (typeof description !== 'string' || typeof mr.title !== 'string') return UNREADABLE;
   if (mr.iid !== iid || (/^[0-9]+$/.test(project) && mr.project_id !== Number(project)))
-    return { refused: 'GitLab answered another merge request' };
+    return refusal(
+      'GitLab answered another merge request',
+      positiveId(mr.iid) && positiveId(mr.project_id),
+    );
   // A fork's merge request into the project shows another repository's changes.
   if (mr.source_project_id !== mr.project_id || mr.target_project_id !== mr.project_id)
-    return { refused: 'the merge request comes from another project' };
+    return refusal(
+      'the merge request comes from another project',
+      positiveId(mr.source_project_id) && positiveId(mr.target_project_id),
+    );
   // GitLab 19.7 and later answer the version the PUT then sends. An earlier
   // GitLab answers none and has no check: the update goes without it, right
   // after this read (docs/gitlab.md names the remaining window).
   // Only an absent field means such a GitLab; any value present must be a version.
   const lockVersion = 'lock_version' in mr ? mr.lock_version : null;
   if ('lock_version' in mr && !Number.isSafeInteger(lockVersion)) return UNREADABLE;
-  return { mr, description, title: mr.title, lockVersion: lockVersion as number | null };
+  return {
+    mr,
+    description,
+    title: mr.title,
+    draft: isDraftMergeRequest(mr),
+    lockVersion: lockVersion as number | null,
+  };
 }
 
 function notTheTaskMergeRequest(
@@ -485,15 +554,16 @@ function notTheTaskMergeRequest(
   description: string,
   workspaceId: string,
   expectedTargetBranch: string,
-): string | null {
-  if (mr.target_branch !== expectedTargetBranch) return 'the merge request was retargeted';
+): Refusal | null {
+  if (mr.target_branch !== expectedTargetBranch)
+    return refusal('the merge request was retargeted', named(mr.target_branch));
   if (mr.source_branch !== `support-agent/${workspaceId.slice(0, 16)}`)
-    return 'the merge request is not the task merge request';
+    return refusal('the merge request is not the task merge request', named(mr.source_branch));
   // The task MR's own section ends with this task's marker. A marker quoted
   // elsewhere, e.g. in another MR on the branch, doesn't make it the task's.
   const current = currentBotSection(description);
   if (current === null || taskMarkerOf(current)?.workspaceId !== workspaceId)
-    return "its description no longer carries the task's section";
+    return refusal("its description no longer carries the task's section", true);
   return null;
 }
 
@@ -537,8 +607,8 @@ export async function readMergeRequestForUpdate(
     task.workspaceId,
     validated.expected_target_branch,
   );
-  if (notTask !== null) return { refused: notTask };
-  return { description, title: read.title, lockVersion: read.lockVersion };
+  if (notTask !== null) return notTask;
+  return { description, title: read.title, draft: read.draft, lockVersion: read.lockVersion };
 }
 
 export async function readMergeRequestForStateChange(
@@ -562,7 +632,7 @@ export async function readMergeRequestForStateChange(
     validated.task,
     validated.expected_target_branch,
   );
-  if (notTask !== null) return { refused: notTask };
+  if (notTask !== null) return notTask;
   if (mr.state !== MERGE_REQUEST_STATE_CHANGES[validated.state_event].from)
     return { refused: `the merge request is ${stateOf(mr)}` };
   if (validated.state_event === 'reopen') {
@@ -587,6 +657,121 @@ export async function readMergeRequestForStateChange(
       return { refused: 'a person closed the merge request, so only a person reopens it' };
   }
   return { stateEvent: validated.state_event, lockVersion: read.lockVersion };
+}
+
+async function reviewerId(
+  username: string,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<number | Refusal> {
+  const name = username.slice(0, 64);
+  const found = await sendGitlabRequest(
+    buildGitlabRequest({ kind: 'find_user', username }),
+    host,
+    token,
+    { ...options, maxOutputBytes: 65_536, followRedirects: false },
+  );
+  if (deniedStatus(found.httpStatus))
+    return refusal(
+      `GitLab refused the lookup of the reviewer @${name} (HTTP ${found.httpStatus})`,
+      true,
+    );
+  let users: unknown;
+  try {
+    users = found.status === 'completed' && !found.truncated ? JSON.parse(found.output) : null;
+  } catch {
+    users = null;
+  }
+  const wellFormed = (entry: unknown): entry is { id: number; username: string; state: string } =>
+    typeof entry === 'object' &&
+    entry !== null &&
+    positiveId((entry as { id?: unknown }).id) &&
+    named((entry as { username?: unknown }).username) &&
+    named((entry as { state?: unknown }).state);
+  if (!Array.isArray(users) || !users.every(wellFormed))
+    return refusal(`the reviewer @${name} could not be looked up`, false);
+  const user = users.find((entry) => entry.username.toLowerCase() === username.toLowerCase());
+  if (user === undefined) return refusal(`the reviewer @${name} is not a GitLab user`, true);
+  if (user.state !== 'active') return refusal(`the reviewer @${name} is not an active user`, true);
+  return user.id;
+}
+
+const READY_ANSWER_FIELDS = [
+  'id',
+  'iid',
+  'project_id',
+  'title',
+  'state',
+  'draft',
+  'source_branch',
+  'target_branch',
+  'source_project_id',
+  'target_project_id',
+  'sha',
+  'web_url',
+  'reviewers',
+] as const;
+
+export async function readMergeRequestForReady(
+  validated: MergeRequestReady,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<MergeRequestReadyChange | { unchanged: Record<string, unknown> } | Refusal> {
+  const requested: number[] = [];
+  for (const username of validated.reviewers) {
+    const id = await reviewerId(username, host, token, options);
+    if (typeof id !== 'number') return id;
+    if (!requested.includes(id)) requested.push(id);
+  }
+  const read = await readWholeMergeRequest(
+    validated.project,
+    validated.merge_request_iid,
+    host,
+    token,
+    options,
+  );
+  if ('refused' in read) return read;
+  const { mr, description } = read;
+  const notTask = notTheTaskMergeRequest(
+    mr,
+    description,
+    validated.task,
+    validated.expected_target_branch,
+  );
+  if (notTask !== null) return notTask;
+  if (mr.state !== 'opened')
+    return refusal(
+      `the merge request is ${stateOf(mr)}`,
+      mr.state === 'closed' || mr.state === 'merged',
+    );
+  if (mr.sha !== validated.expected_sha)
+    return refusal(
+      'the merge request has another head commit than the one whose pipeline passed',
+      typeof mr.sha === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(mr.sha),
+    );
+  const current = Array.isArray(mr.reviewers) ? (mr.reviewers as unknown[]) : null;
+  const currentIds = (current ?? []).map((entry) => (entry as { id?: unknown } | null)?.id);
+  if (current === null || !currentIds.every(positiveId))
+    return { refused: 'its reviewers could not be read' };
+  const ids = currentIds as number[];
+  const added = requested.filter((id) => !ids.includes(id));
+  const title = read.draft ? mergeRequestTitle(read.title, false) : null;
+  if (title?.trim() === '') return refusal('its title has no text besides the draft mark', true);
+  const section = currentBotSection(description);
+  const passed = section === null ? null : readySection(section, validated.expected_sha);
+  const updated = passed === null ? null : replaceBotSection(description, passed);
+  if (title === null && added.length === 0 && updated === null)
+    return { unchanged: pick(mr, READY_ANSWER_FIELDS) };
+  return {
+    body: {
+      ...(title !== null ? { title } : {}),
+      ...(added.length > 0 ? { reviewer_ids: [...ids, ...added] } : {}),
+      ...(updated !== null ? { description: updated } : {}),
+      ...(read.lockVersion !== null ? { lock_version: read.lockVersion } : {}),
+    },
+  };
 }
 
 /**
@@ -703,6 +888,15 @@ export async function sendGitlabRequest(
     truncated: false,
     error,
   });
+  if (signal.aborted)
+    return {
+      status: 'timed_out',
+      httpStatus: null,
+      output: '',
+      truncated: false,
+      error: 'GitLab request not sent: its time ran out first',
+      unsent: true,
+    };
   const payload = request.body === null ? null : requestBody(request.body);
   let response: Response;
   for (let redirects = 0; ; redirects += 1) {
@@ -736,12 +930,17 @@ export async function sendGitlabRequest(
   }
   if (!response.ok) {
     const body = boundedCollector(Math.min(options.maxOutputBytes, MAX_ERROR_BODY_BYTES));
+    let complete = true;
     try {
       await readBody(response, body.push);
     } catch {
-      // The status alone classifies the failure.
+      complete = false;
     }
-    return { status: 'failed', httpStatus: response.status, ...body.finish() };
+    return {
+      status: 'failed',
+      httpStatus: response.status,
+      ...(complete ? body.finish() : { output: '', truncated: false }),
+    };
   }
   const incomplete = 'GitLab closed the connection before the response was complete';
   if (request.retain !== null) {
@@ -876,6 +1075,7 @@ export interface GitlabNormalizedResult {
   truncated: boolean;
   warnings: string[];
   errorCategory?: GitlabErrorCategory;
+  notFound?: 'commit';
   /** Short sanitized error for model delivery (no credentials). */
   error?: string;
   /**
@@ -955,12 +1155,16 @@ type GitlabAnswer = Parameters<typeof normalizeAnswer>[0];
 export function normalizeGitlabOutput(args: GitlabAnswer): GitlabNormalizedResult {
   const result = normalizeAnswer(args);
   if (result.ok || !isGitlabWriteOperation(args.operation)) return result;
-  const refused =
-    args.status === 'failed' &&
-    args.httpStatus !== null &&
-    args.httpStatus >= 300 &&
-    args.httpStatus < 500;
-  return refused ? result : { ...result, uncertain: true };
+  return isGitlabRefusal(args) ? result : { ...result, uncertain: true };
+}
+
+export function isGitlabRefusal(answer: { status: string; httpStatus: number | null }): boolean {
+  return (
+    answer.status === 'failed' &&
+    answer.httpStatus !== null &&
+    answer.httpStatus >= 300 &&
+    answer.httpStatus < 500
+  );
 }
 
 function normalizeAnswer(args: {
@@ -1259,7 +1463,7 @@ function classifyHttpFailure(
   httpStatus: number | null,
   output: string,
   operation: string,
-): { errorCategory: GitlabErrorCategory; error: string } {
+): { errorCategory: GitlabErrorCategory; error: string; notFound?: 'commit' } {
   if (httpStatus === null)
     return { errorCategory: 'upstream', error: 'GitLab could not be reached' };
   if (httpStatus === 401)
@@ -1269,6 +1473,12 @@ function classifyHttpFailure(
       errorCategory: 'forbidden',
       error: 'GitLab refused the request (forbidden for this token)',
     };
+  if (
+    httpStatus === 404 &&
+    operation === 'get_commit' &&
+    /^\s*\{\s*"message"\s*:\s*"404 Commit Not Found"\s*\}\s*$/.test(output)
+  )
+    return { errorCategory: 'not_found', error: 'GitLab commit was not found', notFound: 'commit' };
   if (httpStatus === 404)
     return {
       errorCategory: 'not_found',
@@ -1277,10 +1487,7 @@ function classifyHttpFailure(
         : 'GitLab resource was not found (or is not visible to this token)',
     };
   // An update carries the lock_version it read: 409 means a person saved since.
-  if (
-    httpStatus === 409 &&
-    (operation === 'update_merge_request' || operation === 'set_merge_request_state')
-  )
+  if (httpStatus === 409 && GITLAB_LOCKED_WRITES.includes(operation))
     return {
       errorCategory: 'stale',
       error: 'GitLab refused the update: the merge request changed since it was read',
@@ -1484,6 +1691,7 @@ function boundEntry(
     case 'create_merge_request':
     case 'update_merge_request':
     case 'set_merge_request_state':
+    case 'mark_merge_request_ready':
       return pick(bounded, MR_FIELDS);
     case 'upload_project_file':
       return normalizeUpload(bounded);

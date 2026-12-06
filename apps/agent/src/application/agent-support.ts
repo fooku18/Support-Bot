@@ -39,3 +39,28 @@ export function atMostEvery(ms: number, now = () => performance.now()) {
     last = now();
   };
 }
+
+export async function underTaskLock<Lock, T>(
+  locks: {
+    taskLock(taskKey: string, waitMs: number): Promise<Lock>;
+    unlock(lock: Lock, taskKey: string): Promise<void>;
+  },
+  taskKey: string,
+  action: () => Promise<T>,
+  warn: (line: string) => void,
+): Promise<{ held: true; value: T } | { held: false; reason: string }> {
+  let lock: Lock;
+  try {
+    lock = await locks.taskLock(taskKey, Number.POSITIVE_INFINITY);
+  } catch (error) {
+    if (error instanceof CoordinatorError) return { held: false, reason: error.code };
+    throw error;
+  }
+  try {
+    return { held: true, value: await action() };
+  } finally {
+    await locks
+      .unlock(lock, taskKey)
+      .catch((error: unknown) => warn(`task unlock failed reason=${reason(error)}`));
+  }
+}

@@ -27,13 +27,13 @@
  * retargeted MR that stop publication, and a second project whose MR create
  * times out: its receipt stays uncertain and nothing is published again.
  *
- * Then a second thread with `CI_FIX_MAX_ATTEMPTS=2` (C) against the fake
- * GitLab as release 19.6: a publication starts the pipeline watch and the
- * sandbox is suspended while the pipeline runs; the failed pipeline's lint
- * log starts one fix run in the thread, which resumes the sandbox and
- * publishes the fix to the same MR through the checked update (no
- * `lock_version` before 19.7); the next pipeline passes, and the watch ends
- * with one report in the thread and the task-completion check.
+ * Then a second thread with `CI_FIX_MAX_ATTEMPTS=2` (C) and draft merge
+ * requests against the fake GitLab as release 19.6: a publication opens a
+ * draft and starts the pipeline watch; the failed pipeline's lint log starts
+ * one fix run in the thread, which publishes the fix to the same MR through
+ * the checked update (no `lock_version` before 19.7); the next pipeline passes, the watch marks
+ * the draft ready and requests review, and ends with one report in the
+ * thread and the task-completion check.
  */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
@@ -85,6 +85,7 @@ import {
 import {
   BACKEND_FACT,
   CONTROL_HEADER,
+  GITLAB_REVIEWER,
   GITLAB_USER,
   PROBE_ANSWER,
   SANDBOX_PROJECT,
@@ -1237,7 +1238,7 @@ async function client() {
   installRuntime(true);
   // The agent's Git and API traffic leaves through the egress proxy from here on.
   configureOutbound('http://egress-sandbox:3128');
-  service = agentService({ ...coding, version: 'sandbox-publish-4', publish: true });
+  service = agentService({ ...coding, version: 'sandbox-publish-5', publish: true });
   const workspaceId = path.basename(workspaceDir());
   const branch = `support-agent/${workspaceId.slice(0, 16)}`;
   const marker = `[task:${workspaceId}]`;
@@ -1335,7 +1336,7 @@ async function client() {
       assert.equal(mr.target_branch, SANDBOX_PROJECT.branch);
       assert.equal(mr.state, 'opened');
       assert.equal(mr.sha, first);
-      assert.equal(mr.title, 'support-agent: Publish the T3 fact');
+      assert.equal(mr.title, 'Publish the T3 fact');
       assert.equal(mr.description.split(marker).length, 2, 'the marker once');
       const bot =
         /<!-- support-agent:start -->([\s\S]*)<!-- support-agent:end -->/.exec(
@@ -1366,6 +1367,8 @@ async function client() {
         mrUrl,
         media: [shot],
         lastError: null,
+        created: true,
+        draft: false,
       });
       assert.equal(typeof receipt.evidence.tree, 'string');
       const inspected: any = await service.inspect(run.runId, 'UOWNER', run.owner);
@@ -1635,6 +1638,7 @@ async function client() {
     maxAttempts: 2,
     gitlab: (_assignment, _host, operation) => trustedGitlab(operation),
     log,
+    ready: { reviewers: [GITLAB_REVIEWER.username] },
   });
   const cancelDuringPresentationRoot = `${baseTs}.590002`;
   const uncertainPresentationRoot = `${baseTs}.590003`;
@@ -1644,7 +1648,13 @@ async function client() {
     agentService(
       {
         ...coding,
-        version: 'sandbox-publish-4',
+        version: 'sandbox-publish-draft-1',
+        async prepare(args) {
+          const context = await coding.prepare(args);
+          return (
+            context && { ...context, draftMergeRequests: { reviewers: [GITLAB_REVIEWER.username] } }
+          );
+        },
         publish: true,
         watch: {
           poller: watchPoller,
@@ -1739,6 +1749,10 @@ async function client() {
       published.text,
       /The agent now watches this merge request's pipeline: if it fails, a fix run starts in this thread \(at most 2 more\)/,
     );
+    assert.match(
+      published.text,
+      /^Opened draft merge request !\d+ .* It stays a draft until the agent sees its pipeline pass; then it marks it ready and requests review from @t3-reviewer\./,
+    );
     const ws2 = path.basename(babysitDir());
     const state = await fakeState();
     const mr = state.mrs.find(
@@ -1747,6 +1761,8 @@ async function client() {
         m.source_branch === `support-agent/${ws2.slice(0, 16)}`,
     );
     assert(mr, JSON.stringify(state.mrs));
+    assert.equal(mr.title, 'Draft: Publish the babysit fact');
+    assert(mr.description.includes('this merge request stays a draft until it passes'));
     babysitIid = mr.iid;
     babysitFirst = mr.sha!;
     const watch = readWatch();
@@ -1875,9 +1891,19 @@ async function client() {
     assert.match(
       report.text,
       new RegExp(
-        `^CI passed: pipeline https://gitlab\\.example\\.com/${SECOND_PROJECT.path}/-/pipelines/502 of !${babysitIid} succeeded on [0-9a-f]{12} after 1 fix run\\. The CI watch ends\\.$`,
+        `^CI passed: pipeline https://gitlab\\.example\\.com/${SECOND_PROJECT.path}/-/pipelines/502 of !${babysitIid} succeeded on [0-9a-f]{12} after 1 fix run\\. Marked ready; review requested from @t3-reviewer\\. The CI watch ends\\.$`,
       ),
     );
+    const readied = (await fakeState()).mrs.find(
+      (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
+    )!;
+    assert.equal(readied.title, 'Publish the babysit fact');
+    assert.deepEqual(readied.reviewer_ids, [GITLAB_REVIEWER.id]);
+    const ready = served().filter((e) => e.operation === 'mark_merge_request_ready');
+    assert.equal(ready.length, 1, JSON.stringify(ready));
+    assert.deepEqual(ready[0]!.body, ['description', 'reviewer_ids', 'title']);
+    assert.match(readied.description, /\nPipeline: passed on [0-9a-f]{12}; marked ready\.\n/);
+    assert(!readied.description.includes('stays a draft until it passes'), readied.description);
     assert.equal(report.rootTs, rootTs2);
     await until('the watch file is gone', () => !fs.existsSync(SLUG2_WATCH()));
     await until('the task-completion check', () => rechecked.length > 0);

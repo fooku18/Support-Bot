@@ -114,6 +114,7 @@ export interface GitlabTransportResponse {
   error?: string;
   truncated: boolean;
   refused?: string;
+  final?: true;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
 }
@@ -346,7 +347,7 @@ export async function gitlabViaRuntime(
     throw new RuntimeAnswerError('isolated tool runtime returned an invalid GitLab result', 200);
   }
   if (
-    typeof parsed.output !== 'string' ||
+    typeof parsed?.output !== 'string' ||
     !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
   ) {
     throw new RuntimeAnswerError('isolated tool runtime returned an invalid GitLab result', 200);
@@ -358,6 +359,7 @@ export async function gitlabViaRuntime(
     error: typeof parsed.error === 'string' ? parsed.error.slice(0, 200) : undefined,
     truncated: parsed.truncated === true,
     refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
+    final: parsed.status === 'not_run' && parsed.final === true ? true : undefined,
     textMeta: parseTextMeta(parsed.textMeta),
   };
 }

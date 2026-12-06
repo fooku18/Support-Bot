@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v8).
+ * Typed GitLab operations over the REST API (contract v9).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -17,16 +17,19 @@
  * Names are the agent's GitLab tool names. They are
  * inspired by GitLab's MCP catalog but this contract is application-owned.
  *
- * The model gets the reads only. Four writes serve the agent's trusted
+ * The model gets the reads only. Five writes serve the agent's trusted
  * publication path and are never model tools (the model reaches
  * `set_merge_request_state` only through its close and reopen tools, for the
- * thread's own task merge requests): `create_merge_request`,
+ * thread's own task merge requests): `create_merge_request` (as a draft on
+ * request),
  * `update_merge_request` (the title while it is still the agent's, and the
  * agent's section of the description, which the runtime replaces in the
  * description it reads, after checking that the merge request is still the
  * open task merge request),
  * `set_merge_request_state` (closes a task merge request, or reopens one the
- * token's user closed, after the same check) and
+ * token's user closed, after the same check),
+ * `mark_merge_request_ready` (drops the draft prefix and adds reviewers once
+ * the pipeline of the expected commit passed, after the same check) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
  * Merging, closing or reopening any other merge request, branch or tag
@@ -36,7 +39,7 @@
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 8;
+export const GITLAB_CONTRACT_VERSION = 9;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -68,7 +71,7 @@ export const GITLAB_READ_OPERATIONS = [
  * Controller-only reads: the tool runtime's readiness probe calls them, but
  * they are never model tools. `get_current_user` is the token's own user.
  */
-export const GITLAB_CONTROLLER_OPERATIONS = ['get_current_user'] as const;
+export const GITLAB_CONTROLLER_OPERATIONS = ['get_current_user', 'find_user'] as const;
 
 /**
  * Trusted-only writes: the agent's publication path calls them through the
@@ -78,8 +81,15 @@ export const GITLAB_WRITE_OPERATIONS = [
   'create_merge_request',
   'update_merge_request',
   'set_merge_request_state',
+  'mark_merge_request_ready',
   'upload_project_file',
 ] as const;
+
+export const GITLAB_LOCKED_WRITES: readonly string[] = [
+  'update_merge_request',
+  'set_merge_request_state',
+  'mark_merge_request_ready',
+] satisfies readonly GitlabWriteOperationName[];
 
 export type GitlabReadOperationName = (typeof GITLAB_READ_OPERATIONS)[number];
 export type GitlabOperationName = GitlabReadOperationName;
@@ -149,8 +159,47 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 /** Major brands of an MP4 (ISO base media) file; HEIF, AVIF and QuickTime brands are not MP4. */
 const MP4_BRANDS = /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash)$/;
 
+export const MAX_MR_REVIEWERS = 5;
+
+const DRAFT_TITLE_PREFIX = 'Draft: ';
+const DRAFT_MARK = /^[ \t\n\v\f\r]*(?:\[draft\]|\(draft\)|draft:)\s*/i;
+
+export function isDraftTitle(title: string): boolean {
+  return DRAFT_MARK.test(title);
+}
+
+export function withoutDraftPrefix(title: string): string {
+  let rest = title;
+  while (DRAFT_MARK.test(rest)) rest = rest.replace(DRAFT_MARK, '');
+  return rest;
+}
+
+export function mergeRequestTitle(title: string, draft: boolean): string {
+  return `${draft ? DRAFT_TITLE_PREFIX : ''}${withoutDraftPrefix(title)}`.slice(
+    0,
+    MAX_TITLE_LENGTH,
+  );
+}
+
 /** GitLab's own username rule (filters take one username each, never a user ID). */
 export const GITLAB_USERNAME_PATTERN = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,254}$/;
+
+export const isDraftMergeRequest = (mr: { draft?: unknown; title?: unknown }): boolean =>
+  mr.draft === true || (typeof mr.title === 'string' && isDraftTitle(mr.title));
+
+export const mentions = (names: readonly string[]): string =>
+  names.map((name) => `@${name}`).join(', ');
+
+export function parseReviewers(names: unknown): string[] | null {
+  if (
+    !Array.isArray(names) ||
+    names.length > MAX_MR_REVIEWERS ||
+    !names.every((name) => typeof name === 'string' && GITLAB_USERNAME_PATTERN.test(name)) ||
+    new Set(names.map((name: string) => name.toLowerCase())).size !== names.length
+  )
+    return null;
+  return [...(names as string[])];
+}
 /** RFC 3339 timestamp with a mandatory time and offset, e.g. 2026-09-01T00:00:00Z. */
 export const RFC3339_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -342,6 +391,13 @@ function parsePath(
     throw new GitlabOperationError(`${operation}: ${field} contains unsupported characters`);
   }
   return value;
+}
+
+function parseTitle(value: unknown, operation: string, required: boolean): string | undefined {
+  const title = parseText(value, operation, 'title', MAX_TITLE_LENGTH, required);
+  if (title !== undefined && withoutDraftPrefix(title).trim() === '')
+    throw new GitlabOperationError(`${operation}: title must have text besides a draft mark`);
+  return title;
 }
 
 function parseText(
@@ -647,6 +703,7 @@ interface DateRangeFilters {
 
 export type ValidatedGitlabArgs =
   | { kind: 'get_current_user' }
+  | { kind: 'find_user'; username: string }
   | { kind: 'get_project'; project: string }
   | { kind: 'list_projects'; search?: string; page: number; per_page: number }
   | { kind: 'get_issue'; project: string; issue_iid: number }
@@ -782,6 +839,7 @@ export type ValidatedGitlabArgs =
       target_branch: string;
       title: string;
       description?: string;
+      draft?: boolean;
     }
   | {
       kind: 'update_merge_request';
@@ -802,6 +860,15 @@ export type ValidatedGitlabArgs =
       state_event: MergeRequestStateEvent;
       task: string;
       expected_target_branch: string;
+    }
+  | {
+      kind: 'mark_merge_request_ready';
+      project: string;
+      merge_request_iid: number;
+      task: string;
+      expected_target_branch: string;
+      expected_sha: string;
+      reviewers: string[];
     }
   | {
       kind: 'upload_project_file';
@@ -867,6 +934,12 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
     case 'get_current_user': {
       assertNoUnknownKeys(input, [], operation);
       return { kind: 'get_current_user' };
+    }
+    case 'find_user': {
+      assertNoUnknownKeys(input, ['username'], operation);
+      const username = parseUsername(input.username, operation, 'username');
+      if (username === undefined) throw new GitlabOperationError('find_user: username is required');
+      return { kind: 'find_user', username };
     }
     case 'get_project': {
       assertNoUnknownKeys(input, ['project'], operation);
@@ -1207,9 +1280,11 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
     case 'create_merge_request': {
       assertNoUnknownKeys(
         input,
-        ['project', 'source_branch', 'target_branch', 'title', 'description'],
+        ['project', 'source_branch', 'target_branch', 'title', 'description', 'draft'],
         operation,
       );
+      if (input.draft !== undefined && typeof input.draft !== 'boolean')
+        throw new GitlabOperationError('create_merge_request: draft must be a boolean');
       const sourceBranch = parseRef(
         input.source_branch,
         operation,
@@ -1253,8 +1328,9 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         project: project(),
         source_branch: sourceBranch,
         target_branch: targetBranch,
-        title: parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, true) as string,
+        title: parseTitle(input.title, operation, true) as string,
         ...(description !== undefined ? { description } : {}),
+        ...(input.draft === true ? { draft: true } : {}),
       };
     }
     case 'update_merge_request': {
@@ -1272,7 +1348,7 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
       );
       const mrProject = project();
       const iid = requireIid(input, 'merge_request_iid', operation);
-      const title = parseText(input.title, operation, 'title', MAX_TITLE_LENGTH, false);
+      const title = parseTitle(input.title, operation, false);
       const expectedTitle = parseText(
         input.expected_title,
         operation,
@@ -1353,6 +1429,54 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           true,
           'expected_target_branch',
         ) as string,
+      };
+    }
+    case 'mark_merge_request_ready': {
+      assertNoUnknownKeys(
+        input,
+        [
+          'project',
+          'merge_request_iid',
+          'task',
+          'expected_target_branch',
+          'expected_sha',
+          'reviewers',
+        ],
+        operation,
+      );
+      const target = project();
+      if (!/^[1-9][0-9]{0,15}$/.test(target))
+        throw new GitlabOperationError(
+          'mark_merge_request_ready: project must be the numeric project ID',
+        );
+      const iid = requireIid(input, 'merge_request_iid', operation);
+      if (typeof input.task !== 'string' || !/^[0-9a-f]{32,64}$/.test(input.task))
+        throw new GitlabOperationError('mark_merge_request_ready: task must be a workspace ID');
+      if (
+        typeof input.expected_sha !== 'string' ||
+        !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(input.expected_sha)
+      )
+        throw new GitlabOperationError(
+          'mark_merge_request_ready: expected_sha must be a full commit SHA',
+        );
+      const reviewers = parseReviewers(input.reviewers ?? []);
+      if (reviewers === null)
+        throw new GitlabOperationError(
+          `mark_merge_request_ready: reviewers must be up to ${MAX_MR_REVIEWERS} distinct GitLab usernames`,
+        );
+      return {
+        kind: 'mark_merge_request_ready',
+        project: target,
+        merge_request_iid: iid,
+        task: input.task,
+        expected_target_branch: parseRef(
+          input.expected_target_branch,
+          operation,
+          true,
+          'expected_target_branch',
+        ) as string,
+        expected_sha: input.expected_sha,
+        reviewers,
       };
     }
     case 'upload_project_file': {

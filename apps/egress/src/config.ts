@@ -6,7 +6,9 @@
  * - `EGRESS_MODE=sandbox`: one allowlist for every client (policy.ts). The
  *   settings are strict, because a misconfigured sandbox proxy must not start:
  *   an invalid host, an empty allowlist or an invalid EGRESS_PROXY_PORT
- *   refuses startup.
+ *   refuses startup. `EGRESS_MAX_TUNNELS_PER_CLIENT` (default 256) limits
+ *   the open tunnels of one client address (one sandbox), `EGRESS_MAX_TUNNELS`
+ *   (default 1024) all of them; an invalid value takes the default.
  * - Any other `EGRESS_MODE` refuses startup.
  */
 
@@ -19,14 +21,23 @@ import {
 } from './policy.js';
 
 const DEFAULT_PROXY_PORT = 3128;
+export const DEFAULT_TUNNELS_PER_CLIENT = 256;
+export const DEFAULT_TUNNELS_TOTAL = 1024;
+const MAX_TUNNEL_SETTING = 65_535;
+
+export interface TunnelLimits {
+  perClient: number;
+  total: number;
+}
 
 export type EgressConfig =
   | { mode: 'subnet'; policy: Policy; port: number }
-  | { mode: 'sandbox'; policy: SandboxPolicy; port: number };
+  | { mode: 'sandbox'; policy: SandboxPolicy; port: number; tunnels: TunnelLimits };
 
 export function positiveIntOr(raw: string | undefined, fallback: number, max: number): number {
-  const parsed = Number.parseInt((raw ?? '').trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= max ? parsed : fallback;
+  const trimmed = (raw ?? '').trim();
+  const parsed = /^\d{1,16}$/.test(trimmed) ? Number(trimmed) : 0;
+  return parsed > 0 && parsed <= max ? parsed : fallback;
 }
 
 function strictPort(raw: string | undefined, name: string): number {
@@ -54,5 +65,13 @@ export function egressConfigFromEnv(get: PolicyEnv): EgressConfig {
     mode: 'sandbox',
     policy: sandboxPolicyFromEnv(get),
     port: strictPort(get('EGRESS_PROXY_PORT'), 'EGRESS_PROXY_PORT'),
+    tunnels: {
+      perClient: positiveIntOr(
+        get('EGRESS_MAX_TUNNELS_PER_CLIENT'),
+        DEFAULT_TUNNELS_PER_CLIENT,
+        MAX_TUNNEL_SETTING,
+      ),
+      total: positiveIntOr(get('EGRESS_MAX_TUNNELS'), DEFAULT_TUNNELS_TOTAL, MAX_TUNNEL_SETTING),
+    },
   };
 }

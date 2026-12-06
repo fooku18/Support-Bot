@@ -9,14 +9,14 @@ import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
 import * as runtime from '../../src/mastra/runtime/agent.js';
 import { request, setupSandboxService } from './sandbox-service-fixture.js';
 
-function setup(coding?: unknown) {
+function setup(coding?: unknown, pool: object = {}) {
   const query = vi.fn(async (sql: string) => ({
     rows: sql.includes('count(*)') ? [{ count: 0 }] : [],
   }));
   const warn = vi.fn();
   const agent = createNativeAgentService({
     log: { warn },
-    pool: { query },
+    pool: { query, ...pool },
     coding,
     send: vi.fn(),
     sandboxSweepMs: 100,
@@ -280,3 +280,66 @@ it('requires a fresh receipt read when tracked work settles during a fenced stat
   expect(await agent.operations()).toMatchObject({ unknownNotices: 0, idle: true });
   await agent.close();
 });
+
+it.each(['fenced', 'closing'] as const)(
+  'counts the watch pass around a ready write and refuses to start one while %s',
+  async (state) => {
+    vi.useFakeTimers();
+    let finishPass!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finishPass = resolve;
+    });
+    let hooks!: CiWatchHooks;
+    const lockQueries: string[] = [];
+    const { agent } = setup(
+      {
+        sandbox: { pass: async (after: (provider: unknown) => Promise<void>) => after({}) },
+        watch: {
+          poller: {
+            pass: async (h: CiWatchHooks) => {
+              hooks = h;
+              await held;
+            },
+          },
+        },
+      },
+      {
+        options: { max: 10 },
+        connect: async () => ({
+          query: async (sql: string) => {
+            lockQueries.push(sql);
+            return { rows: [{ held: true }] };
+          },
+          on: () => {},
+          off: () => {},
+          release: () => {},
+        }),
+      },
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    const closed = state === 'closing' ? agent.close() : undefined;
+    if (state === 'fenced') agent.fence('1');
+    expect(await agent.operations()).toMatchObject({ admitted: 1, idle: false });
+    const watch = {
+      thread: { installationId: 'I1', teamId: 'T1', channelId: 'C1', rootTs: '1.0' },
+    } as never;
+    const action = vi.fn(async () => 'sent');
+    expect(await hooks.exclusive(digest('v1:I1:T1:C1:1.0'), watch, action)).toEqual({
+      held: false,
+      reason: state === 'closing' ? 'native_agent_closing' : 'native_agent_fenced',
+    });
+    expect(action).not.toHaveBeenCalled();
+    expect(lockQueries).toEqual([]);
+    if (state === 'fenced') {
+      agent.unfence({ owner: '1' });
+      expect(await hooks.exclusive(digest('v1:I1:T1:C1:1.0'), watch, action)).toEqual({
+        held: true,
+        value: 'sent',
+      });
+      expect(lockQueries).toHaveLength(2);
+    }
+    finishPass();
+    await (closed ?? agent.close());
+    expect(await agent.operations()).toMatchObject({ admitted: 0 });
+  },
+);

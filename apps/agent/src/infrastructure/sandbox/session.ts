@@ -857,6 +857,7 @@ export class SandboxSession {
     /** Epoch milliseconds: the command is killed then. */
     deadlineAt: number;
     replaces?: VerificationReplacement;
+    preexisting?: { reason: string };
   }): Promise<CommandOutcome> {
     const timeoutMs = args.deadlineAt - Date.now();
     if (timeoutMs < 1000)
@@ -871,6 +872,7 @@ export class SandboxSession {
       command: args.command,
       cwd: args.cwd,
       replaces: args.replaces,
+      preexisting: args.preexisting,
       timeoutMs,
     });
   }
@@ -878,7 +880,7 @@ export class SandboxSession {
   /** The commands of `CheckoutManager` run here: in the sandbox, then a sync of every checkout. */
   private executor(): CommandExecutor {
     return {
-      run: async ({ record, command, cwd, timeoutMs, beforeStart }) => {
+      run: async ({ record, command, cwd, timeoutMs, beforeStart, onResult }) => {
         const client = await this.serialized(() => this.readyLocked());
         const signal = AbortSignal.any(
           [this.options.signal, AbortSignal.timeout(timeoutMs + COMMAND_GRACE_MS)].filter(
@@ -931,6 +933,7 @@ export class SandboxSession {
               : exec.output,
           truncated: exec.outputTruncated,
         };
+        onResult?.(result);
         // A command may change any checkout (`cd ../other`): all of them are synced.
         const synced = await this.serialized(() => this.syncLocked());
         const notes = Object.entries(synced.refused)

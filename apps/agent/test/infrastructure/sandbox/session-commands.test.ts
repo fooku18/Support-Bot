@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../../sandbox/test/helpers.js';
 import {
@@ -114,6 +114,29 @@ describe('commands in the sandbox', () => {
     const executed = await session.exec({ command: 'echo still here' });
     expect(executed.ok).toBe(true);
     expect(executed.output).toMatch(/^still here\n\n\[changes not mirrored: .*huge\.bin/s);
+  });
+
+  it('records a failed check before the sync after it, so a lost sandbox keeps publication on hold', async () => {
+    const f = await sessionFixture();
+    const session = f.session();
+    await session.cloneRecord(PROJECT);
+    await session.verify({ command: 'npm test || true', deadlineAt: Date.now() + 30_000 });
+    const lost = new SandboxSessionError('unreachable', 'The sandbox stopped answering');
+    const sync = vi
+      .spyOn(session as unknown as { syncLocked: () => Promise<unknown> }, 'syncLocked')
+      .mockRejectedValue(lost);
+    await expect(session.exec({ command: 'npm test', timeoutMs: 5000 })).rejects.toBe(lost);
+    await expect(
+      session.verify({ command: 'exit 1 # npm test', deadlineAt: Date.now() + 30_000 }),
+    ).rejects.toBe(lost);
+    sync.mockRestore();
+    const record = readCheckouts(f.paths)[0]!;
+    const tree = await checkoutDigest(f.mirrorDir, SANDBOX_TREE_POLICY);
+    expect(record.failedChecks).toEqual([
+      expect.objectContaining({ command: 'npm test', treeDigest: tree }),
+      expect.objectContaining({ command: 'exit 1 # npm test', treeDigest: tree }),
+    ]);
+    expect(verificationReadiness(record, tree).ready).toBe(false);
   });
 
   it('runs a background process through the daemon and mirrors it after its stop', async () => {

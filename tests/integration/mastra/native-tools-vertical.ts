@@ -49,6 +49,7 @@ import {
   GITLAB_FILE_TEXT,
   GITLAB_HOST,
   GITLAB_MR_IID,
+  GITLAB_REVIEWER,
   GITLAB_PROJECT,
   GITLAB_RELEASE_BRANCH,
   GITLAB_TASK_BRANCH,
@@ -533,6 +534,17 @@ async function client(): Promise<void> {
       },
     ],
     [
+      'mark_merge_request_ready',
+      {
+        project: 4242,
+        merge_request_iid: GITLAB_MR_IID,
+        task: GITLAB_TASK_ID,
+        expected_target_branch: 'main',
+        expected_sha: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
+        reviewers: [GITLAB_REVIEWER.username],
+      },
+    ],
+    [
       'upload_project_file',
       {
         project: GITLAB_PROJECT,
@@ -621,11 +633,22 @@ async function client(): Promise<void> {
         `POST ${mrPath} 201`,
         `PUT ${mrPath}/${GITLAB_MR_IID} 200`,
         `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
+        `PUT /api/v4/projects/4242/merge_requests/${GITLAB_MR_IID} 200`,
         `POST ${uploadPath} 201`,
         `POST ${uploadPath} 201`,
       ],
     );
     assert.equal((results.set_merge_request_state as Record<string, unknown>).state, 'closed');
+    assert.deepEqual(
+      [
+        (results.mark_merge_request_ready as Record<string, unknown>).draft,
+        (results.mark_merge_request_ready as Record<string, unknown>).reviewers,
+      ],
+      [
+        false,
+        [{ id: GITLAB_REVIEWER.id, username: GITLAB_REVIEWER.username, name: 'Tools Reviewer' }],
+      ],
+    );
     assert(
       upstream()
         .slice(before)
