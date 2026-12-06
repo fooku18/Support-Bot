@@ -1,6 +1,6 @@
 # Plan as contract for sandbox coding
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -167,7 +167,7 @@ research and after a second model's design review).
       caller, then accepted; the coding run's prompt has the acceptance
       criteria and the callers table
 - [x] T5 prompts: `coding-sandbox`, `-handoff`, `-publish`, `-babysit`; new
-      `coding-plan-callers.json`
+      `coding-plan-callers.json` and its fixture `plan-callers/`
 
 ## Verification
 
@@ -180,9 +180,25 @@ research and after a second model's design review).
     including the handoff plan refused for an unlisted caller and then
     accepted, and a coding run whose prompt has the request, the acceptance
     criteria and the callers table.
-- Live: BLOCKED until a T5 run on the test instance (`coding-sandbox`,
-  `coding-handoff`, `coding-publish`, `coding-babysit`,
-  `coding-plan-callers`).
+- T5 (2026-12-06, head `7f35cecd`, local test instance in gateway mode,
+  `claude-5.5-sonnet` through the AI gateway, images built from this tree,
+  each scenario run alone with `--run --switch-mode --gateway-ready`): pass.
+
+  | Scenario                   | Result | Model requests | Evidence                                                   |
+  | -------------------------- | ------ | -------------- | ---------------------------------------------------------- |
+  | `coding-plan-callers.json` | pass   | 6              | report `99e45730`, run `b2be1959`                          |
+  | `coding-sandbox.json`      | pass   | 8              | report `90ac198e`, run `07e28b12`                          |
+  | `coding-rules.json`        | pass   | 6              | report `16180490`, run `e8fd462e`                          |
+  | `coding-handoff.json`      | pass   | 8              | report `03477308`, runs `e6d93f9d`, `35f96c19`             |
+  | `coding-publish.json`      | pass   | 13             | report `e836ab0c`, test project MR !157, commit `67a3a82e` |
+
+  `coding-plan-callers.json` needed a function with a caller in another
+  file, which the live-test project lacked: the `plan-callers/` fixture
+  (`greet` in `lib/greet.sh`, called from `bin/hello.sh`) is now on its
+  target branch. The posted plan carried `Callers checked:` with at least
+  one file and no `Not checked:`. The publish run changed only planned
+  files, so its merge request has no "Changes beyond the plan" section.
+  `coding-babysit.json` was not run.
 
 ## Rollout
 
@@ -190,6 +206,6 @@ Deploy when no plan question is waiting (the policy hash changes).
 
 ## Open items
 
-- [ ] T5 gateway runs on the test instance
+- [ ] T5 `coding-babysit.json`
 - [ ] After #158: the stored out-of-scope list in CI fix prompts, and the
       version bump on top of `sandbox-publish-ci-draft`
