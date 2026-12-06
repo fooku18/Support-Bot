@@ -103,7 +103,7 @@ export const STOPPED_NO_ANSWER = 'stopped:no-answer';
 /** The answer of a planning run that handed its plan off without model text. */
 export const HANDED_OFF_REPLY = 'The plan is confirmed. The work starts in a new run.';
 /** The same for a request routed to the channel's coding model before any plan. */
-export const ROUTED_REPLY = "The channel's coding model takes the request over in a new run.";
+export const ROUTED_REPLY = "The channel's planning model takes the request over in a new run.";
 
 /**
  * The answer of a run that ended without model text (for example a forced

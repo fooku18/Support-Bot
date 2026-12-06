@@ -15,12 +15,7 @@ import {
   writeRouteHandoff,
   type RouteHandoff,
 } from '../../../src/domain/sandbox/route.js';
-import {
-  isCodingEvent,
-  routedFrom,
-  routeEventId,
-  handoffEventId,
-} from '../../../src/domain/sandbox/plan.js';
+import { routedFrom, routeEventId, handoffEventId } from '../../../src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
 
 const RUN = '0b6c1f9e-3d1a-4a52-9c1e-6f2b7a8d9e01';
@@ -95,13 +90,10 @@ describe('the route handoff', () => {
     expect(long).not.toContain('x'.repeat(ROUTE_TEXT_MAX + 1));
   });
 
-  it('has its own event, apart from the plan handoff, and both admit on the coding model', () => {
+  it('has its own event, apart from the plan handoff', () => {
     expect(routeEventId(RUN)).toBe(`coding-route:${RUN}`);
     expect(routedFrom(routeEventId(RUN))).toBe(RUN);
     expect(routedFrom(handoffEventId(RUN))).toBeNull();
     expect(routedFrom('Ev123')).toBeNull();
-    expect(isCodingEvent(routeEventId(RUN))).toBe(true);
-    expect(isCodingEvent(handoffEventId(RUN))).toBe(true);
-    expect(isCodingEvent('Ev123')).toBe(false);
   });
 });

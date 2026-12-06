@@ -57,7 +57,7 @@ function answerNow(systemMessages: StepArgs['systemMessages'], content = LAST_ST
 }
 
 const ROUTED =
-  "The request goes to the channel's coding model, which starts a new run in this thread. No more tool calls are possible: reply in one short sentence that the coding model takes the request over.";
+  "The request goes to the channel's planning model, which starts a new run in this thread. No more tool calls are possible: reply in one short sentence that the planning model takes the request over.";
 
 export function answerBefore(
   deadlineMs: number,

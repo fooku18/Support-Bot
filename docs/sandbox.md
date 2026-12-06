@@ -361,7 +361,7 @@ execution policy don't depend on a plan's state:
 | `propose_plan`                                                            | Posts the plan and its acceptance case as a thread question with the buttons "Confirm plan" and "Change it", and waits        |
 | `acceptance`                                                              | Runs the confirmed plan's acceptance case (baseline, candidate) or records it as blocked; below                               |
 | `find_references`                                                         | Lists the files of the recorded checkouts that contain a fixed string at their base commit, before and after the confirmation |
-| `route_to_coding`                                                         | Only in a planning run of a channel with another coding model: hands the request to that model before any plan                |
+| `route_to_coding`                                                         | Only in an answer run of a channel with another planning model: hands the request to that model before any plan               |
 | `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox          |
 | `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                              |
 | `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                           |
@@ -548,8 +548,21 @@ limits of the tools, and to read files before changing them through commands.
 The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 3,000 (`list_files`) per call.
 
-**Coding model.** The admin's **Coding model** (channel, else workspace;
-`codingModelKey` in the compiled document) carries a confirmed plan out. When
+**Planning model.** The admin's **Planning model** (channel, else workspace;
+`planningModelKey` in the compiled document, absent without one) explores and
+plans code changes; **Model (answers)** answers everything else. Without a
+planning model the coding model plans, else the answer model. Each role resolves
+channel, then workspace, before falling back to the other role: a workspace
+planning model also plans for a channel that sets only its own coding model. A run's model
+follows its phase (`accepted.phase`, pinned at admission): `answer`,
+`planning` (a run admitted by the early route while the planning and coding
+models differ, and every later run of its thread) or `coding` (a run admitted
+by a plan handoff, or by the route when one model plans and codes, and every
+later run of its thread). The channel's effort applies to all three models.
+
+**Coding model.** The admin's **Coding model** (channel, else workspace,
+else the planning model; `codingModelKey` in the compiled document) carries a
+confirmed plan out. When
 it resolves to another model than the one that planned, the confirming
 `propose_plan` records a `plan-handoff` action on the planning run and tells
 the planner to stop; its next step allows no tool call, and it answers in one
@@ -564,15 +577,15 @@ model conversation (its answer carries the notice) and sees the thread only
 before the original request, so `propose_plan` asks for a self-contained plan.
 Every later run of a thread with a handoff (the action or a coding run) is a
 coding run too (`accepted.phase`, pinned at admission): it uses the coding
-model and keeps its conversation. The channel's effort applies to both models.
+model and keeps its conversation.
 Without a coding model, or with the same model, the planning run carries the
 plan out itself as before. A handoff that is never admitted (a restart, or a
 reply that took the thread first) leaves the plan confirmed, and the
 requester's next message runs on the coding model. A cancelled planning run
 hands nothing off.
 
-**Early route.** In a channel whose coding model is another model, a
-planning run also has `route_to_coding`. The instructions send a request to
+**Early route.** In a channel whose planning model is another model than
+its answer model, an answer run also has `route_to_coding`. The instructions send a request to
 change code there before the support model explores or plans; questions,
 investigations and diagnoses stay with it. The tool takes the request as the
 user stated it with every later correction (`request`) and what the support
@@ -583,23 +596,26 @@ and routing acquires no sandbox. The handoff goes to the coding store
 (`workspaces/<id>/route/<routing run>.json`, fsynced) before the run records
 a `coding-route` action; the next step allows no tool call, and the support
 model answers in one line. After the segment the agent presents that answer
-and admits the coding run as the plan handoff does, with event ID
+and admits a run on the planning model as the plan handoff does, with event ID
 `coding-route:<routing run>` (a redelivery is a duplicate). Its prompt
 carries the admitted request text when the routing segment had it (the
 request row doesn't store it), the restatement and the account as fenced,
-untrusted data, and asks the coding model to read the thread, propose the
+untrusted data, and asks the planning model to read the thread, propose the
 plan with its acceptance case and wait. It also carries the routing
-request's own files, which the coding run acquires again with the same
+request's own files, which the routed run acquires again with the same
 authorization and bounds, as it does for the thread's attachments: a new
-model conversation hasn't seen them. The coding run proposes the plan, and
-the confirmation and every later message of the thread run on the coding
-model. A cancelled routing run hands nothing over. A stop between the
-route and the admission leaves the file: the next start's recovery
-admits the coding run from it (a route recorded within the last 6 hours,
-not cancelled, without its coding run). A file that can't be read admits
-nothing; the thread stays on the coding model and the requester's next
+model conversation hasn't seen them. The routed run proposes the plan, and
+the confirmation and every later message of the thread run on the planning
+model, until a confirmed plan hands the thread to another coding model. A
+cancelled routing run hands nothing over. A stop between the route and the
+admission leaves the file: the next start's recovery admits the routed run
+from it (a route recorded within the last 6 hours, not cancelled, without its
+routed run). A file that can't be read admits
+nothing; the thread stays on the planning model and the requester's next
 message runs there with the thread as context. With the same model, or none,
-the tool is absent and nothing changes.
+the tool is absent and nothing changes. A run admitted by the route leaves
+out the "selected model changed" notice: the routing answer already said who
+takes over.
 
 **Acceptance case.** The plan's `acceptance` is its acceptance case: one
 observable check (`case`), its `fixture`, the participating `services` and

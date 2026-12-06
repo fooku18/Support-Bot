@@ -2173,7 +2173,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           route_to_coding: createTool({
             id: 'route_to_coding',
             description:
-              "Hand this request to the channel's coding model before you plan, when the user asks to fix, change or build something in code. Not for questions, investigations, diagnoses or explanations: answer those yourself. The coding model reads the thread and repositories, proposes the plan, takes the feedback and carries the confirmed plan out in a new run of this thread. Call it as soon as the request is clearly a code change; then make no more tool calls.",
+              "Hand this request to the channel's planning model before you plan, when the user asks to fix, change or build something in code. Not for questions, investigations, diagnoses or explanations: answer those yourself. In a new run of this thread the planning model reads the thread and repositories, proposes the plan and takes the feedback, and the confirmed plan is carried out. Call it as soon as the request is clearly a code change; then make no more tool calls.",
             inputSchema: z.object({
               request: z
                 .string()
@@ -2186,7 +2186,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 .string()
                 .max(ROUTE_TEXT_MAX)
                 .describe(
-                  'What you established so far that the coding model needs: decisions, answers the user gave, and the sources you read (repository paths, links). Empty when you read nothing.',
+                  'What you established so far that the planning model needs: decisions, answers the user gave, and the sources you read (repository paths, links). Empty when you read nothing.',
                 ),
             }),
             execute: async (args) => {
@@ -2198,7 +2198,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 );
               await context.route!({ request: args.request, summary: args.summary });
               await context.authorize();
-              return "The request goes to the channel's coding model, which starts a new run in this thread now. Make no more tool calls; reply in one short sentence that the coding model takes the request over.";
+              return "The request goes to the channel's planning model, which starts a new run in this thread now. Make no more tool calls; reply in one short sentence that the planning model takes the request over.";
             },
           }),
         }

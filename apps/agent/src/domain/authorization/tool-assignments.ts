@@ -181,6 +181,9 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     const codingModelKey = entry.codingModelKey ?? null;
     if (codingModelKey !== null && !validModelKey(codingModelKey))
       fail(`${where}.codingModelKey must be null or a model key`);
+    const planningModelKey = entry.planningModelKey;
+    if (planningModelKey !== undefined && !validModelKey(planningModelKey))
+      fail(`${where}.planningModelKey must be a model key`);
     const effort = entry.effort ?? null;
     if (effort !== null && !isModelEffort(effort))
       fail(`${where}.effort must be null or a model effort`);
@@ -214,6 +217,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       channelName,
       modelKey,
       codingModelKey,
+      ...(planningModelKey !== undefined ? { planningModelKey } : {}),
       effort,
       workspacePrompt,
       systemPrompt,

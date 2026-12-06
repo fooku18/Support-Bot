@@ -170,7 +170,7 @@ export async function startNativeAnswerProcess(
       const cfg = await configuration();
       const document = coordinatorAdminSnapshot(cfg).document;
       for (const channel of document.toolAssignments) {
-        for (const key of [channel.modelKey, channel.codingModelKey])
+        for (const key of [channel.modelKey, channel.planningModelKey, channel.codingModelKey])
           if (key && !cfg.modelPolicy.models.some((model) => model.key === key))
             throw new Error('an assigned model key is missing from MODEL_CATALOG');
       }

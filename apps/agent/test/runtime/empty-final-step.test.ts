@@ -197,7 +197,7 @@ it('counts the durable steps across a resume and delivers no narration from eith
 
 it.each([
   ['plan', 'another model carries it out'],
-  ['route', "goes to the channel's coding model"],
+  ['route', "goes to the channel's planning model"],
 ] as const)(
   'counts a step forced by a %s hand-off as neither the deadline nor the step limit',
   async (kind, instruction) => {

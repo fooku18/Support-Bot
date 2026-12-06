@@ -2163,7 +2163,7 @@ describe('a broken Docker store (decision 89)', () => {
   });
 });
 
-describe('the early route to the coding model', () => {
+describe('the early route to the planning model', () => {
   it('is a tool only where the run may route; it hands the request over without the sandbox', async () => {
     const t = await toolsFixture();
     expect(Object.keys(t.binding().tools)).not.toContain('route_to_coding');
@@ -2175,7 +2175,9 @@ describe('the early route to the coding model', () => {
         request: 'Make the button grey for an empty cart',
         summary: 'The button is in src/Cart.tsx.',
       }),
-    ).toMatch(/coding model, which starts a new run in this thread now\. Make no more tool calls/);
+    ).toMatch(
+      /planning model, which starts a new run in this thread now\. Make no more tool calls/,
+    );
     expect(routed).toEqual([
       {
         request: 'Make the button grey for an empty cart',
