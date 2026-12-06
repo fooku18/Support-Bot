@@ -775,6 +775,8 @@ describe('Compose through the tool', () => {
     expect(up).toContain(
       `Command (in group__stack): 'docker' 'compose' '-p' '${name}' '-f' 'compose.yaml' '-f' 'compose.override.yaml' '-f' '${stored}' 'up'`,
     );
+    expect(up).toContain('rerun compose_up with all repository Compose files in order');
+    expect(up).not.toContain('run the command above with exec');
     expect(up).toMatch(/web: listens on 80\/tcp \(published 8080 → reach it on 80\/tcp\)/);
     expect(up).toMatch(/api: listens on 3000\/tcp/);
     expect(composeCalls(t)).toContainEqual([

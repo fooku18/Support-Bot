@@ -528,7 +528,7 @@ describe('compose override: output', () => {
     expect(header).toContain('outside the checkout');
     expect(header).toContain('# Port conflicts: none detected.');
     expect(header).toContain('#   web: 8080 -> 3000/tcp');
-    expect(header).toContain('adding -f <that file> after this one');
+    expect(header).toContain('rerun compose_up with all repository Compose files in order');
     // No path at all: the YAML is the same wherever it is stored.
     expect(header).not.toContain('docker compose -p');
   });

@@ -1001,9 +1001,8 @@ function headerComment(report: ComposeReport): string {
   );
   lines.push(
     '',
-    "To change a setting, change the repository's compose files or environment, or put the",
-    'change in a file of your own and run the docker compose command compose_up reported',
-    'with exec, adding -f <that file> after this one.',
+    'For custom settings, rerun compose_up with all repository Compose files in order',
+    'in the files argument, including your checkout-relative override last.',
   );
   return lines
     .join('\n')
