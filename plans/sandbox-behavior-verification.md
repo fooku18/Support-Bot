@@ -329,3 +329,16 @@ drain first.
   `artifacts/native/tools/3b50e8ac`), application (92 records,
   `artifacts/native/application/c4ada7a4`) and sandbox (37 records,
   `artifacts/native/sandbox/613f4dd7`).
+
+## CodeRabbit review of 89f5ccf
+
+- An off-base Before recording is labelled **Before (modified checkout)**.
+  Its baseline summary identifies the measured tree digests. A missing or
+  off-base baseline remains an exception the merge request discloses.
+- Kept the agreed recording scope. A browser case with a base comparison
+  requires After evidence. A case whose confirmed comparison does not apply
+  gives its reason and still needs a passing candidate on the current trees.
+- T0, T1 (2,802 passed, two skipped in admin) and T2 (237 tests) passed.
+  T3 passed tools (21 records, `artifacts/native/tools/6f4e0ead`),
+  application (92 records, `artifacts/native/application/8110a9b9`) and
+  sandbox (37 records, `artifacts/native/sandbox/8b867ea9`).

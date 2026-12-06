@@ -703,9 +703,9 @@ this order:
    acceptance case, its baseline and candidate with their revisions, and
    its exceptions (no base comparison and why, no baseline, a baseline that
    passed, ran on changed revisions or ran another command, no Before
-   recording) follow the description, and a browser case's recordings are
-   attached labelled **Before (base revisions)** and **After (this
-   change)**; a description that holds the section
+   recording) follow the description. The Before label identifies either
+   **Before (base revisions)** or **Before (modified checkout)**. The candidate
+   recording is labelled **After (this change)**. A description that holds the section
    markers more than once stops the update, and a person fixes it on
    GitLab. A merged, closed or retargeted task merge request stops
    publication; a person decides how to go on.

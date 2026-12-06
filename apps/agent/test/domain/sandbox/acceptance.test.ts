@@ -266,8 +266,25 @@ describe('acceptanceVerdict', () => {
     );
     recordAcceptanceRun(p, 'baseline', run({ trees: BASE, command: 'npm test', atBase: false }));
     expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).section.at(-1)).toBe(
-      'Acceptance exceptions: the baseline passed on the base revisions: the defect was not reproduced; the baseline did not run on unchanged base revisions; the baseline ran another command than the candidate; no Before recording was kept.',
+      'Acceptance exceptions: the baseline passed: the defect was not reproduced; the baseline did not run on unchanged base revisions; the baseline ran another command than the candidate; no Before recording was kept.',
     );
+  });
+
+  it('labels an off-base recording with the checkout state that produced it', () => {
+    const p = paths();
+    recordAcceptanceCase(p, UI, 'plan');
+    recordAcceptanceRun(
+      p,
+      'baseline',
+      run({ trees: BASE, atBase: false, video: 'video-before.mp4' }),
+    );
+    recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'video-after.mp4' }));
+    const result = acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED));
+    expect(result.refusal).toBeNull();
+    expect(result.media[0]?.label).toBe('Before (modified checkout)');
+    expect(
+      result.section.some((line) => line.startsWith('Baseline (') && line.includes(' tree ')),
+    ).toBe(true);
   });
 
   it.each(['blocked', 'without a candidate'])(

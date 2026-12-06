@@ -370,10 +370,10 @@ export function acceptanceVerdict(
         ? 'passed: the reported behaviour was not reproduced'
         : `${baseline.status === 'timed_out' ? 'timed out' : 'failed'} as expected`;
     lines.push(
-      `Baseline (${revisionsText(baseline, 'base')}): ${outcome}, ${commandText(baseline)}`,
+      `Baseline (${revisionsText(baseline, baseline.atBase ? 'base' : 'tree')}): ${outcome}, ${commandText(baseline)}`,
     );
     if (baseline.status === 'passed')
-      exceptions.push('the baseline passed on the base revisions: the defect was not reproduced');
+      exceptions.push('the baseline passed: the defect was not reproduced');
     if (!baseline.atBase) exceptions.push('the baseline did not run on unchanged base revisions');
     if (!sameParticipants)
       exceptions.push('the baseline ran across other checkouts than the candidate');
@@ -388,7 +388,7 @@ export function acceptanceVerdict(
       else
         media.push({
           name: baseline.video,
-          label: 'Before (base revisions)',
+          label: baseline.atBase ? 'Before (base revisions)' : 'Before (modified checkout)',
           ifMissing: 'no Before recording was kept',
         });
     }
