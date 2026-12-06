@@ -81,6 +81,7 @@ import {
   CheckoutError,
   CheckoutManager,
   checkoutDigest,
+  findCheckout,
   readCheckouts,
   relativeCwd,
   type CheckoutRecord,
@@ -995,7 +996,15 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             const hot = session as SandboxSession | null;
             if (hot?.started) {
               try {
-                await hot.syncMirror([record.slug]);
+                const state = readConfirmedAcceptance(paths);
+                const checkouts = readCheckouts(paths);
+                const participants = state?.case.projects.flatMap((project) => {
+                  const checkout = findCheckout(checkouts, project);
+                  return checkout ? [checkout.slug] : [];
+                });
+                await hot.syncMirror(
+                  participants?.includes(record.slug) ? participants : [record.slug],
+                );
               } catch (error) {
                 if (error instanceof SandboxSessionError && error.kind === 'mirror')
                   throw new SandboxRefusal(

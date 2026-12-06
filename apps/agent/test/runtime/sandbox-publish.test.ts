@@ -295,8 +295,8 @@ function memoryGate() {
   return { gate, receipts, calls: () => calls };
 }
 
-async function publishFixture() {
-  const f = await sessionFixture();
+async function publishFixture(options?: Parameters<typeof sessionFixture>[0]) {
+  const f = await sessionFixture(options);
   const gl = publishingGitlab(f.gitlab);
   const gate = memoryGate();
   const logged: string[] = [];
@@ -1269,6 +1269,26 @@ describe("the acceptance case's evidence at publication", () => {
     const writes = t.gl.writes().length;
     await expect(t.call('publish', publish)).rejects.toThrow(/candidate run is stale/);
     expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('refuses publication when another checkout of the case changed only in the sandbox', async () => {
+    const second = 'group/second';
+    const t = await publishFixture({
+      projects: [{ id: 77, path: second, files: { 'README.md': 'second' } }],
+    });
+    await t.verifiedEdit();
+    await t.call('clone_repository', { project: second });
+    recordAcceptanceCase(
+      t.paths,
+      { ...CASE, projects: [PROJECT, second], interface: 'api' },
+      'plan',
+    );
+    await t.call('acceptance', { phase: 'candidate', project: PROJECT, command: 'true' });
+    fs.writeFileSync(path.join(t.harness().workspace, 'group__second', 'README.md'), 'changed');
+    await expect(t.call('publish', { ...publish, project: PROJECT })).rejects.toThrow(
+      /candidate run is stale/,
+    );
+    expect(t.gl.writes()).toHaveLength(0);
   });
 
   it('a blocked case refuses publication with its blocker', async () => {

@@ -255,17 +255,31 @@ export function mediaRoutes(deps: {
   log: Logger;
 }): Route[] {
   const { browser, media, files, log, keepAliveIntervalMs: interval } = deps;
+  let importing = false;
   return [
     {
       method: 'POST',
       pattern: /^\/v1\/media\/import$/,
       handle: async ({ req, res }) => {
         const body = (await readJson(req)) as { path?: unknown } | null;
-        // Read (and its path checked) before the stream starts: a refusal is a plain error.
-        const { content } = files.read(body?.path);
-        const source = String(body?.path);
-        Media.recordingKind(content, source);
-        await ndjson(res, interval, log, () => media.importVideo(content, source));
+        if (importing)
+          throw new RequestError(409, 'import-busy', 'a video import is already running');
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        res.once('close', abort);
+        importing = true;
+        try {
+          if (res.destroyed) return;
+          const { content } = files.read(body?.path);
+          const source = String(body?.path);
+          Media.recordingKind(content, source);
+          await ndjson(res, interval, log, () =>
+            media.importVideo(content, source, controller.signal),
+          );
+        } finally {
+          importing = false;
+          res.off('close', abort);
+        }
       },
     },
     {

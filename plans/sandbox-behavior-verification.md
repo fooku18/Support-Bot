@@ -310,3 +310,22 @@ drain first.
   `artifacts/native/tools/8d553694`), application (92 records,
   `artifacts/native/application/8130ce99`) and sandbox (37 records,
   `artifacts/native/sandbox/89fa54e0`).
+
+## CodeRabbit review of bb7c890
+
+- Before publishing a participant from a running sandbox, synchronize every
+  checkout in its acceptance case. A refused sync blocks publication and a
+  changed digest makes the candidate stale. The sandbox guide explains why
+  recordings need a real scratch directory and a path without symlinks.
+- Retention cleans up saved and temporary route handoffs older than the
+  six-hour recovery window, including in workspaces kept for other reasons.
+- The daemon admits one recording import at a time. A disconnected client
+  stops its converter or probe, releases the slot and loses the partial
+  recording.
+- Kept the agreed watch lifecycle. A saved terminal outcome holds the pod
+  until reporting, subject to the 24-hour record-age bound. The report
+  backstop does not extend that Kubernetes bound.
+- T0, T1 (2,801 passed, two skipped in admin) and T2 (237 tests) passed. T3 passed tools (21 records,
+  `artifacts/native/tools/3b50e8ac`), application (92 records,
+  `artifacts/native/application/c4ada7a4`) and sandbox (37 records,
+  `artifacts/native/sandbox/613f4dd7`).

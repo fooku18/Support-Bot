@@ -485,7 +485,9 @@ A browser case scripts its flow (for example Playwright with `recordVideo`,
 `/app/node_modules/playwright-core` when the repository has none) with the
 same fixture and viewport on both sides and writes the recording into the
 checkout's `.acceptance/` directory. The daemon excludes untracked recordings
-from change sets and digests. Staging a recording or changing a tracked file
+from change sets and digests. Use a real directory and a recording path with
+no symlink components. A link to another directory can write the recording
+under a transferable path before import refuses it. Staging a recording or changing a tracked file
 in that directory refuses synchronization. `video` names an output file. Acceptance clears that
 file before each run so only the current command can supply its recording. The daemon converts
 it (`POST /v1/media/import`, from the recording's start, at most 120 s) and

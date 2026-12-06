@@ -135,14 +135,18 @@ export class Media {
     );
   }
 
-  async importVideo(content: Buffer, source: string): Promise<MediaImportResult> {
+  async importVideo(
+    content: Buffer,
+    source: string,
+    signal: AbortSignal,
+  ): Promise<MediaImportResult> {
     const webm = Media.recordingKind(content, source) === 'webm';
     const staging = fs.mkdtempSync(path.join(this.deps.staging, 'import-'));
     try {
       const input = path.join(staging, webm ? 'source.webm' : 'source.mp4');
       fs.writeFileSync(input, content, { mode: 0o600, flag: 'wx' });
       const output = path.join(staging, 'video.mp4');
-      await this.convert(input, output, SANDBOX_IMPORT_MAX_SECONDS, 'start');
+      await this.convert(input, output, SANDBOX_IMPORT_MAX_SECONDS, 'start', signal);
       const bytes = fs.statSync(output).size;
       if (bytes > SANDBOX_VIDEO_MAX_BYTES) {
         throw new RequestError(
@@ -151,7 +155,8 @@ export class Media {
           `the converted recording has ${bytes} bytes, more than ${SANDBOX_VIDEO_MAX_BYTES}; record a shorter flow or a smaller viewport`,
         );
       }
-      const durationMs = await this.measure(output);
+      const durationMs = await this.measure(output, signal);
+      signal.throwIfAborted();
       const name = this.keep(output, 'video');
       this.deps.log('video-imported', { name, bytes, durationMs });
       return { name, bytes, durationMs };
@@ -176,6 +181,7 @@ export class Media {
     mp4: string,
     seconds: number,
     cut: 'end' | 'start' = 'end',
+    signal?: AbortSignal,
   ): Promise<void> {
     const args = [
       '-hide_banner',
@@ -206,16 +212,17 @@ export class Media {
       '+faststart',
       mp4,
     ];
-    await this.tool('ffmpeg', this.deps.ffmpeg, args, FFMPEG_TIMEOUT_MS);
+    await this.tool('ffmpeg', this.deps.ffmpeg, args, FFMPEG_TIMEOUT_MS, signal);
   }
 
   /** The MP4's length in whole milliseconds, as `ffprobe` reads it from the container. */
-  private async measure(mp4: string): Promise<number> {
+  private async measure(mp4: string, signal?: AbortSignal): Promise<number> {
     const out = await this.tool(
       'ffprobe',
       this.deps.ffprobe,
       ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', mp4],
       FFPROBE_TIMEOUT_MS,
+      signal,
     );
     const seconds = Number(out.trim());
     if (out.trim() === '' || !Number.isFinite(seconds) || seconds <= 0) {
@@ -229,9 +236,18 @@ export class Media {
   }
 
   /** Runs ffmpeg or ffprobe (bounded in time and output); resolves its stdout. */
-  private tool(what: string, binary: string, args: string[], timeoutMs: number): Promise<string> {
+  private tool(
+    what: string,
+    binary: string,
+    args: string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const abort = () => child.kill('SIGKILL');
+      signal?.addEventListener('abort', abort, { once: true });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk: Buffer) => {
@@ -247,10 +263,11 @@ export class Media {
         clearTimeout(timer);
         fail(err.message);
       });
-      child.on('close', (exitCode, signal) => {
+      child.on('close', (exitCode, termination) => {
+        signal?.removeEventListener('abort', abort);
         clearTimeout(timer);
         if (exitCode === 0) resolve(stdout);
-        else fail(stderr.trim() || `exit ${exitCode ?? signal}`);
+        else fail(stderr.trim() || `exit ${exitCode ?? termination}`);
       });
     });
   }

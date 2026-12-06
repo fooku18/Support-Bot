@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Daemon } from '../src/daemon.js';
 import {
   SANDBOX_IMPORT_MAX_SECONDS,
@@ -384,6 +384,32 @@ describe('POST /v1/media/import', () => {
     fs.rmSync(source, { recursive: true, force: true });
     return { h, daemon };
   }
+
+  it('admits one import and stops its converter when the requester disconnects', async () => {
+    const { h, daemon } = await withCheckout();
+    const binary = path.join(h.root, 'ffmpeg');
+    const original = fs.readFileSync(binary);
+    fs.writeFileSync(binary, '#!/bin/sh\nexec sleep 60\n');
+    const controller = new AbortController();
+    const json = { path: 'app/test-results/flow/video.webm' };
+    try {
+      const first = await fetch(`http://127.0.0.1:${daemon.port}/v1/media/import`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify(json),
+        signal: controller.signal,
+      });
+      expect(first.status).toBe(200);
+      expect((await importVideo(daemon, json)).status).toBe(409);
+    } finally {
+      controller.abort();
+      fs.writeFileSync(binary, original);
+    }
+    await vi.waitFor(() =>
+      expect(fs.readdirSync(path.join(h.workspace, '.sandbox', 'staging'))).toEqual([]),
+    );
+    expect((await importVideo(daemon, json)).status).toBe(200);
+  });
 
   it("converts a command's recording from its start and keeps it as a new video", async () => {
     const { h, daemon } = await withCheckout();

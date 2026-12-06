@@ -54,6 +54,19 @@ it('removes a workspace idle past the TTL and keeps a recent one', async () => {
   expect(fs.readdirSync(path.join(store, 'workspaces'))).toEqual([id(2)]);
 });
 
+it('expires interrupted handoff files after the recovery window even in a retained workspace', async () => {
+  const dir = path.join(workspace(1, 0), 'route');
+  const stale = path.join(dir, '11111111-1111-1111-1111-111111111111.json');
+  const recent = path.join(dir, '22222222-2222-2222-2222-222222222222.json');
+  for (const file of [stale, stale + '.123.tmp', recent]) {
+    json(file, {});
+    const at = new Date(file === recent ? NOW : NOW - DAY);
+    fs.utimesSync(file, at, at);
+  }
+  await sweep();
+  expect(fs.readdirSync(dir)).toEqual([path.basename(recent)]);
+});
+
 it('keeps the workspace of a running thread', async () => {
   const dir = workspace(1, 30);
   expect(await sweep((candidate) => candidate === id(1))).toEqual([]);
