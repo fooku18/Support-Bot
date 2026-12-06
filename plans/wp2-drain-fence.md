@@ -10,7 +10,7 @@ The wrapper needs to pause new admissions on the running pod while admitted work
 
 Each acquisition generates a fresh epoch. The agent measures 900 seconds from acquisition or successful renewal using its monotonic clock. The lease lives only in the agent process. Admission, restart recovery and sandbox sweep scheduling consult the same gate. A sweep remains admitted through the watch and task completion callbacks.
 
-The coordinator exempted handoffs from the fence gate so an already admitted planner can pass a confirmed plan to the coding model. Closing still blocks the handoff, and the drain waits for the coding run. Requester cancellation remains available while fenced, so a cancellation after the idle sample can leave a notice in flight at replacement, an accepted risk of the best-effort drain.
+The coordinator exempted handoffs from the fence gate so an already admitted planner can pass a confirmed plan to the coding model. Closing still blocks the handoff, and the drain waits for the coding run. Requester cancellation and `status` remain available while fenced. Either can start a one-shot notice after the idle sample, and replacement can interrupt its acknowledgment. The best-effort drain accepts that risk.
 
 The [native answer API](../docs/native-answer.md#deploy-drain) documents the wrapper contract. Compose preflight and test-stack startup use a 90-second polling window for a sweep with three 30-second reads. An in-flight Docker status call uses its existing command timeout.
 
