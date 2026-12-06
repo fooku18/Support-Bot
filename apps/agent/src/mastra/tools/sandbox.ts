@@ -124,6 +124,7 @@ import {
 } from '../../domain/sandbox/plan.js';
 import {
   checkPlan,
+  IMPLEMENTER_CHARS,
   MAX_LISTED_CALLERS,
   normalizePlan,
   planDrift,
@@ -1013,13 +1014,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const plan = confirmation?.plan;
     if (!plan) return '';
     const stored = readDeviationReasons(paths, confirmation.planSha256);
-    if (deviations.length > 0)
-      recordDeviationReasons(paths, confirmation.planSha256, {
-        ...stored,
-        ...Object.fromEntries(
-          deviations.map(({ file, reason }) => [workspacePath(file), reason.trim()]),
-        ),
-      });
+    const given = deviations
+      .map(({ file, reason }) => ({ file: workspacePath(file), reason: reason.trim() }))
+      .filter(({ file }) => file.startsWith(`${record.slug}/`));
+    const remember = (files: Set<string>) => {
+      const kept = given.filter(({ file }) => files.has(file));
+      if (kept.length > 0)
+        recordDeviationReasons(paths, confirmation.planSha256, {
+          ...stored,
+          ...Object.fromEntries(kept.map(({ file, reason }) => [file, reason])),
+        });
+    };
     let changed: string[];
     try {
       changed = await withMirrorLock(context.workspaceId, () =>
@@ -1027,6 +1032,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
     } catch (error) {
       context.signal.throwIfAborted();
+      remember(new Set(given.map(({ file }) => file)));
       context.log.warn(
         `plan comparison failed workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
       );
@@ -1034,9 +1040,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     }
     const reasons = [
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
-      ...deviations,
+      ...given,
     ];
     const drift = planDrift(plan, record.slug, changed, reasons, confirmation.inherited);
+    remember(new Set(drift.files));
     const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
     const count =
       drift.missing.length > 0 && drift.missing.length <= MAX_PLAN_DEVIATIONS && implementing
@@ -1118,18 +1125,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
-            if (ciWatch) {
-              try {
-                // Before the push: a restart after it finds who published and since when.
-                ciWatch.begin(record.slug, record.project, Date.now());
-                began = true;
-              } catch (error) {
-                watchFailed(error);
-                throw new SandboxRefusal(
-                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
-                );
-              }
-            }
             // This run's hot sandbox: its last changes reach the mirror first.
             const hot = session as SandboxSession | null;
             if (hot?.started) {
@@ -1150,6 +1145,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             ]
               .filter(Boolean)
               .join('\n\n');
+            if (ciWatch) {
+              try {
+                // Before the push: a restart after it finds who published and since when.
+                ciWatch.begin(record.slug, record.project, Date.now());
+                began = true;
+              } catch (error) {
+                watchFailed(error);
+                throw new SandboxRefusal(
+                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
+                );
+              }
+            }
             return publishCheckout(
               {
                 paths,
@@ -1300,6 +1307,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             throw refuse(
               [
                 `The plan as posted in Slack is ${shown.length - PLAN_MAX_CHARS} characters over its limit of ${PLAN_MAX_CHARS}: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes.`,
+              ],
+              '',
+            );
+          const handed = renderPlanForImplementer(
+            plan,
+            checked.searches,
+            checked.gaps,
+            readPlanRun(paths, context.runId).request,
+          ).length;
+          if (handed > IMPLEMENTER_CHARS)
+            throw refuse(
+              [
+                `The plan as handed to the implementer is ${handed - IMPLEMENTER_CHARS} characters over its limit of ${IMPLEMENTER_CHARS}: shorten callers' why and notes.`,
               ],
               '',
             );

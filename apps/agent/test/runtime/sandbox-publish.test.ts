@@ -28,7 +28,11 @@ import {
   type PublishRecord,
 } from '../../src/domain/publication/publication-record.js';
 import { readIntent } from '../../src/domain/publication/publisher.js';
-import { planSha256, recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
+import {
+  planSha256,
+  readDeviationReasons,
+  recordPlanConfirmation,
+} from '../../src/domain/sandbox/plan.js';
 import {
   operationScopeLabel,
   type ValidatedGitlabArgs,
@@ -544,12 +548,19 @@ describe('the publish tool', () => {
     await expect(
       t.call('publish', {
         ...publish,
-        planDeviations: [{ file: `${SLUG}/src/extra.js`, reason: 'A shared helper.' }],
+        planDeviations: [
+          { file: `${SLUG}/src/extra.js`, reason: 'A shared helper.' },
+          { file: `${SLUG}/src/never.js`, reason: 'Not changed at all.' },
+          { file: 'group__other/x.js', reason: 'Another checkout.' },
+        ],
       }),
     ).rejects.toThrow(
       /each of: `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)\. \(Refusal 2 of 2/,
     );
     expect(t.gate.receipts).toEqual([]);
+    expect(Object.keys(readDeviationReasons(t.paths, planSha256('{}')))).toEqual([
+      `${SLUG}/src/extra.js`,
+    ]);
     await t.call('publish', {
       ...publish,
       planDeviations: [

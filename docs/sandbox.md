@@ -429,7 +429,9 @@ the recorded checkouts:
    accepted as too many to list, with the count and the first 40 paths
    stored.
 4. A caller with `needsChange: true` is a change of its own.
-5. The plan as posted in Slack stays within 2,500 characters.
+5. The plan as posted in Slack stays within 2,500 characters, and the plan
+   as handed to the implementer (with the request) within 150,000, so a
+   handoff always carries it in full.
 
 A failure refuses the call and says what to fix. Gaps of checks 3 and 4
 refuse at most three times per run, counted in `workspaces/<id>/plan-run.json`
@@ -865,8 +867,8 @@ watches each task merge request's pipeline after the agent publishes to it
 and lets the agent fix a failed one. The publish tool's result then says so,
 and the answer tells the thread.
 
-**The record.** Before its push, inside the publication gate, a
-publication writes a pending record
+**The record.** Before its push, inside the publication gate and after the
+mirror sync and the plan comparison, a publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
 time); if it can't, the publication is refused before anything reaches
 GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`

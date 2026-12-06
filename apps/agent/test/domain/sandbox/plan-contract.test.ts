@@ -397,6 +397,7 @@ describe('planDrift', () => {
         '`group__app/src/extra.ts` (not in the plan)',
         '`group__app/docs/price.md` (planned, unchanged)',
       ],
+      files: [`${APP}/src/extra.ts`, `${APP}/docs/price.md`],
       section: [
         '## Changes beyond the plan',
         '',
@@ -432,7 +433,7 @@ describe('planDrift', () => {
         [],
         inherited,
       ),
-    ).toEqual({ missing: [], section: '' });
+    ).toEqual({ missing: [], files: [], section: '' });
   });
 
   it('a file this plan lists stays owed even when an earlier plan listed it too', () => {
@@ -445,7 +446,27 @@ describe('planDrift', () => {
   it('a diff that matches the plan needs nothing', () => {
     expect(planDrift(planned, APP, ['src/price.ts', 'src/cart.ts', 'docs/price.md'], [])).toEqual({
       missing: [],
+      files: [],
       section: '',
     });
+  });
+
+  it('a planned lockfile is never owed, changed or not', () => {
+    const withLock = plan([], {
+      changes: [
+        ...planned.changes,
+        {
+          file: `${APP}/package-lock.json`,
+          what: 'x',
+          symbols: [],
+          noSymbolsBecause: 'The lockfile follows package.json.',
+        },
+      ],
+    });
+    for (const changed of [
+      ['src/price.ts', 'src/cart.ts', 'docs/price.md'],
+      ['src/price.ts', 'src/cart.ts', 'docs/price.md', 'package-lock.json'],
+    ])
+      expect(planDrift(withLock, APP, changed, []).missing).toEqual([]);
   });
 });

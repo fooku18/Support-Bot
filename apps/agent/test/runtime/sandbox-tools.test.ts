@@ -591,6 +591,25 @@ describe('propose_plan', () => {
       })),
     };
     await expect(propose(t, long)).rejects.toThrow(/characters over its limit of 2500/);
+    const wide = {
+      ...PLAN,
+      changes: Array.from({ length: 3 }, (_, c) => ({
+        file: `${SLUG}/src/wide-${c}.js`,
+        what: 'Add helpers.',
+        symbols: Array.from({ length: 6 }, (_, s) => ({
+          name: `helper${c}${s}`,
+          new: true,
+          callers: Array.from({ length: 25 }, (_, k) => ({
+            path: `${SLUG}/src/${'c'.repeat(250)}-${c}-${s}-${k}.js`,
+            needsChange: false,
+            why: 'w'.repeat(200),
+          })),
+        })),
+      })),
+    };
+    await expect(propose(t, wide)).rejects.toThrow(
+      /The plan as handed to the implementer is \d+ characters over its limit of 150000/,
+    );
     expect(readPlanConfirmation(t.paths)).toBeNull();
   });
 

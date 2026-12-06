@@ -60,7 +60,7 @@ export const MAX_LISTED_CALLERS = 25;
 export const REFERENCE_PATHS = 100;
 const STORED_PATHS = 40;
 const SECTION_CHARS = 4000;
-const IMPLEMENTER_CHARS = 150_000;
+export const IMPLEMENTER_CHARS = 150_000;
 
 export function workspacePath(raw: string): string {
   return normalizeWorkspacePath(raw.trim().replace(/^\/?workspace\//, '')) ?? '';
@@ -309,10 +309,7 @@ export function renderPlanForImplementer(
   if (plan.notes) parts.push(`## Notes\n\n${plan.notes}`);
   const callerCheck = renderCallerCheck(searches, unchecked);
   if (callerCheck) parts.push(callerCheck);
-  const text = parts.join('\n\n');
-  return text.length > IMPLEMENTER_CHARS
-    ? `${text.slice(0, IMPLEMENTER_CHARS)}\n\n[… ${text.length - IMPLEMENTER_CHARS} more characters of the plan cut]`
-    : text;
+  return parts.join('\n\n');
 }
 
 export function planDrift(
@@ -321,11 +318,13 @@ export function planDrift(
   changed: string[],
   deviations: PlanDeviation[],
   inherited: string[] = [],
-): { missing: string[]; section: string } {
+): { missing: string[]; files: string[]; section: string } {
   const own = new Set(plannedFiles(plan));
   const exempt = new Set(inherited.filter((file) => !own.has(file)));
   const planned = new Set(
-    plannedFiles(plan).filter((file) => checkoutOf(file) === slug && !exempt.has(file)),
+    plannedFiles(plan).filter(
+      (file) => checkoutOf(file) === slug && !exempt.has(file) && !isGenerated(file),
+    ),
   );
   const diff = new Set(
     changed
@@ -340,15 +339,17 @@ export function planDrift(
     ]),
   );
   const missing: string[] = [];
+  const files: string[] = [];
   const lines: string[] = [];
   const account = (file: string, note: string) => {
+    files.push(file);
     const reason = reasons.get(file);
     if (!reason) missing.push(`${code(file)} (${note})`);
     lines.push(`- ${code(file)} (${note}): ${reason || 'no reason given'}`);
   };
   for (const file of [...diff].sort()) if (!planned.has(file)) account(file, 'not in the plan');
   for (const file of [...planned].sort()) if (!diff.has(file)) account(file, 'planned, unchanged');
-  if (lines.length === 0) return { missing, section: '' };
+  if (lines.length === 0) return { missing, files, section: '' };
   let section = '## Changes beyond the plan\n';
   let shown = 0;
   for (const line of lines) {
@@ -357,5 +358,5 @@ export function planDrift(
     shown += 1;
   }
   if (shown < lines.length) section += `\n- … and ${lines.length - shown} more files`;
-  return { missing, section };
+  return { missing, files, section };
 }

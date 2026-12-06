@@ -68,8 +68,9 @@ research and after a second model's design review).
    "Callers checked: N files for M symbols; changed with the plan: …". The
    implementer rendering is Markdown: the original request (data, overridden
    by the plan and later answers), every plan section with a callers table,
-   the footprint note and the caller-check notes, bounded at 150,000
-   characters. The check made when the plan was posted is kept in
+   the footprint note and the caller-check notes. A plan whose rendering
+   exceeds 150,000 characters is refused when proposed, so the handoff
+   carries it in full. The check made when the plan was posted is kept in
    `plan-run.json` under the plan's hash; the confirmation records it (and
    searches again only if it is missing, recording "could not run" if that
    fails), so a confirmation never fails on GitLab or git. `plan.json` stores
