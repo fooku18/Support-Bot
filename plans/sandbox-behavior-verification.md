@@ -218,7 +218,7 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
   - `coding-handoff.json` then ran with `--switch-mode --gateway-ready`. It
     stopped before Slack with `ready_gitlab_instance_required`
     (`artifacts/native-live/a32319e6-21f2-4faa-a70c-edbc060617ff`).
-  - All three coding scenarios need a ready GitLab tool instance on
+  - All five coding scenarios listed under [Open items](#open-items) need a ready GitLab tool instance on
     `E2E_GITLAB_HOST` (`gitlab.com`). The settings service lists no tool
     instances at all, and the test channel has no assignment.
   - Only the operator may create a tool instance and enter its credential
@@ -227,8 +227,9 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
   - The driver switched back to gateway mode, coding off. The instance is
     idle with nothing ambiguous.
   - `coding-publish.json` (browser Before and After), `coding-babysit.json`
-    (it also needs a CI runner for the project) and `coding-handoff.json`
-    (the early route) are still to run.
+    (it also needs a CI runner for the project), `coding-handoff.json`
+    (the early route), `coding-rules.json` and `coding-sandbox.json` still
+    need to pass on the combined pin.
   - The production `.env` is not on this host, so the "shares no Slack token
     or tool host with production" check could not be made here. The instance
     runs its own Slack app, separate from the other local instance's.
@@ -242,8 +243,9 @@ The sandbox execution policy hash changes again for `sandbox-2` and
 `sandbox-publish-4` because the acceptance and early-route instructions and
 the tool list change. A sandbox question still suspended at deployment is
 withdrawn with `execution_policy_changed_start_fresh` when resumed. Before
-deploying, list the suspended questions reported by preflight. Deploy only
-when none is waiting and the drain has completed. See
+deploying, run `node scripts/inspect.mjs --env-file .env` and read `waits`
+(preflight passes with questions waiting and records only their count in the
+drain marker). Deploy only when `waits` is empty and the drain has completed. See
 [deployment and recovery](../docs/production-recovery.md).
 
 ## Open items
