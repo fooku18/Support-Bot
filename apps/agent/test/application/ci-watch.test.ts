@@ -949,7 +949,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends.`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
       },
     ]);
   });
@@ -2224,7 +2224,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
     expect(readyCalls).toEqual([]);
@@ -2397,12 +2397,12 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     ]);
   });
 
-  it('starts no watch and no ready write after a restart when the publication stayed unconfirmed', async () => {
+  it('drops an unconfirmed publication at the next idle pass: no watch, no ready write', async () => {
     const p = draftPoller();
     publish(p, A, false, { watched: false });
     pipeline(100, A, 'success');
     receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'uncertain', commit: null });
-    await draftPoller().pass(hooks);
+    await p.pass(hooks);
     expect(listPending(storageDir, WS)).toHaveLength(0);
     expect(watchNow()).toBeNull();
     expect(readyCalls).toEqual([]);
@@ -2749,6 +2749,21 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     );
     expect(readyCalls).toEqual([]);
   });
+
+  it.each(['merged', 'closed'])(
+    'ends at a %s draft without the draft note or a ready write',
+    async (state) => {
+      const p = draftPoller();
+      publish(p, A);
+      mr = { ...mr, state };
+      pipeline(100, A, 'success');
+      await p.pass(hooks);
+      expect(reports.map((r) => r.text)).toEqual([
+        `Task merge request !${IID} was ${state}. The CI watch ends.`,
+      ]);
+      expect(readyCalls).toEqual([]);
+    },
+  );
 
   it('leaves every other end a draft for a person, unless the MR is no draft or merged', async () => {
     const p = draftPoller();

@@ -639,7 +639,7 @@ export class CiWatchPoller {
       if (run.state === 'ended' && !run.transientConfigRefusal)
         throw new WatchEnd(
           'unpublished',
-          `The CI fix run for ${mrOf(watch)} ended without a confirmed new commit. ${PERSON}: check the task branch and merge request. ${WATCH_ENDS}.`,
+          `The CI fix run for ${mrOf(watch)} ended without a confirmed change. ${PERSON}: check the task branch and merge request. ${WATCH_ENDS}.`,
         );
       retry = watch.fix.retry;
       const spent = run.state === 'ended' || retry > 0;

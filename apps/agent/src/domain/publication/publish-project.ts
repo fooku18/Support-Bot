@@ -721,11 +721,12 @@ async function publishVerifiedTree(
           : []),
         ...(accepted ? [neutralizeMarkers(options.redact(accepted.section.join('\n'))), ''] : []),
         ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
+        `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
+        '',
         neutralizeMarkers(
           verificationSection(verified, digest, draft && options.draft === true, options.redact),
         ),
         '',
-        `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
         // The task line is the section's last line before BOT_END (taskMarkerOf).
         marker,
         BOT_END,

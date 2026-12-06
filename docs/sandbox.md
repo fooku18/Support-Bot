@@ -802,14 +802,14 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    are the checkout's project, never a fork. The bot section of its
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown
-   (uploaded to that project only), a `## How I verified` table (each
+   (uploaded to that project only), the task, run, commit and tree, a
+   `## How I verified` table (each
    `verify` command, its result and its tree, then the failures declared
    pre-existing with their reasons, and on a draft "Pipeline: running; this
    merge request stays a draft until it passes."; each command, directory
    and reason redacted like the description before it is cut; at most
    8,000 characters, failures and the newest checks first, then "… and N
-   more checks"), the task, run, commit
-   and tree, and the task marker as its last line. The title and that
+   more checks"), and the task marker as its last line. The title and that
    description, with room for the media, are checked against GitLab's
    limits before the branch is pushed. Follow-ups replace only
    that section, keep the title a person changed and keep the merge
@@ -1195,14 +1195,15 @@ unconfirmed outcome (also a failed check after the write was sent, unless
 GitLab refused the write with a 3xx or 4xx) ends it saying so, without
 claiming the draft state. The watch saves the end of a ready write before
 it releases the task lock, so a run that starts next cannot make it send
-the write again. A failure before the call (the
+the write again; an end whose save fails stays decided in memory and is
+saved on the next pass. A failure before the call (the
 task lock, the admin settings read, the channel's assignment, the CLI
 runtime's readiness) keeps the watch for the next pass, as for a read, and so
 does a head commit the watch's own read of the merge request answers missing
 or malformed. A pipeline that passes while a settings retry of its fix run is
 pending is marked ready like any other pass. Every end but a pass, a merge, a
-close and an unconfirmed ready write adds "!N stays a draft." when the
-watch saw the merge request as a draft, among them `repair-off`,
+close, an unconfirmed ready write and an expiry adds "!N stays a draft." when
+the watch's read of that pass saw the merge request as a draft, among them `repair-off`,
 `config-unavailable` and `pipeline-changed`; the report itself says what a
 person must do. A failed ready write names the merge request with its link
 like the watch's other blocker reports.
