@@ -27,7 +27,7 @@ try {
     const found = requireNativeProject(d);
     if (!found.some((c) => c.service === 'native-answer' && c.running))
       throw new Error('native application is not running; drain cannot be established');
-    const value = await drain(d, values['wait-idle'] ? 35 * 60 * 1000 : 0);
+    const value = await drain(d, values['wait-idle'] ? 35 * 60 * 1000 : undefined);
     marker(d, value);
     console.log('Native application idle; retained waits preserved; drain marker written.');
   }
