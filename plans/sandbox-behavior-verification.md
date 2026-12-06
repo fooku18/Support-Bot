@@ -235,10 +235,16 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
 
 ## Rollout
 
-No production rollout requested. Ship the agent and sandbox images with the same tag.
+No production rollout requested. Ship #160 and #155 in the same release pin,
+with the agent and sandbox images on the same tag.
 The agent requires protocol 3 and replaces pods running the older protocol.
-Deployment follows [production-recovery.md](../docs/production-recovery.md):
-drain first.
+The sandbox execution policy hash changes again for `sandbox-2` and
+`sandbox-publish-4` because the acceptance and early-route instructions and
+the tool list change. A sandbox question still suspended at deployment is
+withdrawn with `execution_policy_changed_start_fresh` when resumed. Before
+deploying, list the suspended questions reported by preflight. Deploy only
+when none is waiting and the drain has completed. See
+[deployment and recovery](../docs/production-recovery.md).
 
 ## Open items
 
@@ -250,7 +256,9 @@ drain first.
 - [ ] Operator: create a GitLab tool instance on `gitlab.com` with a test
       token for `E2E_GITLAB_PROJECT` in the test instance's settings service.
       Then run T5 (`--scenario … --run --switch-mode --gateway-ready`)
-      `coding-handoff.json`, `coding-publish.json` and `coding-babysit.json`.
+      for `coding-handoff.json`, `coding-publish.json`, `coding-babysit.json`,
+      `coding-rules.json` and `coding-sandbox.json`. The last two also exercise
+      `propose_plan` with an acceptance case.
       Live acceptance stays BLOCKED until then.
 - [ ] A human's authorization of a draft merge request with a blocked case
       (default for now: refuse and report).

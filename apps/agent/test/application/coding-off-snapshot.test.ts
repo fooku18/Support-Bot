@@ -167,6 +167,7 @@ describe('the coding deployments pin their own instructions, limits and executio
   it('sandbox: 150 steps / 3600 s and the sandbox instructions', async () => {
     // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule);
     // -2: the acceptance case, its tool and the early route to the coding model.
+    // plans/coding-repo-context.md: 150 steps and the rule-file line.
     expect(
       await policy(
         'sandbox',
