@@ -110,6 +110,7 @@ export class FakeSandboxProvider implements SandboxProvider {
     let held = true;
     return {
       acquire: (acquireSignal) => this.acquire(workspaceId, acquireSignal),
+      hotWorkspace: async () => (this.states.get(workspaceId) === 'hot' ? this.report() : null),
       release: () => {
         if (!held) return;
         held = false;

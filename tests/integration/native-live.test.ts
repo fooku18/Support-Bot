@@ -11,6 +11,7 @@ import {
   assertSandbox,
   assertPublication,
   assertPublicationProject,
+  codingRunIds,
   publicationEvidence,
   sandboxReset,
   inCodingMode,
@@ -3995,6 +3996,19 @@ describe('sandbox scenarios', () => {
   });
 });
 
+it('counts coding runs and repairs after routing, while the predecessor and a separate thread use the support model', () => {
+  const ids = codingRunIds(
+    [{}, { route: true }, {}],
+    [
+      { rootTs: 'a', runId: 'earlier' },
+      { rootTs: 'a', runId: 'coder', routingRunId: 'router' },
+      { rootTs: 'a', runId: 'coder', watch: { fixRuns: [{ runId: 'repair' }] } },
+      { rootTs: 'b', runId: 'isolated' },
+    ],
+  );
+  expect([...ids]).toEqual(['coder', 'repair']);
+});
+
 describe('publish scenarios', () => {
   type Loose = Record<string, unknown>;
   type Step = Loose & { publication: Loose & { files: Loose[] } };
@@ -4337,11 +4351,26 @@ describe('publish scenarios', () => {
       `**Before (base revisions):** ${upload(1)}`,
       '**After (this change):** ![after](https://example.com/after.mp4)',
     ]);
-    expect(() => assertPublication(inspection(), accepting, labelled, undefined)).not.toThrow();
-    labelled.mr!.description = String(labelled.mr!.description).replace('**After', 'After');
     expect(() => assertPublication(inspection(), accepting, labelled, undefined)).toThrow(
       'published_acceptance_evidence_missing',
     );
+    const verifyVideos = (before: number, after: number) => {
+      const video = (n: number) =>
+        `${n === 1 ? '!' : ''}[flow](/uploads/${String(n).repeat(32)}/flow-${n}.mp4)`;
+      const seen = observed(commit(1), [
+        'Acceptance case: the page shows the fact',
+        `**Before (base revisions):** ${video(before)}`,
+        `**After (this change):** ${video(after)}`,
+      ]);
+      return assertPublication(
+        inspection({ media: [`flow-${before}.mp4`, `flow-${after}.mp4`] }),
+        accepting,
+        seen,
+        undefined,
+      );
+    };
+    expect(() => verifyVideos(1, 2)).not.toThrow();
+    expect(() => verifyVideos(1, 1)).toThrow();
     for (const change of [
       (o: Observed) => (o.files[0]!.file_path = 'OTHER.md'),
       (o: Observed) => (o.files[0]!.commit_id = commit(2)),

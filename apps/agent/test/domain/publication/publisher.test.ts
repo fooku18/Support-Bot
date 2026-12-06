@@ -17,6 +17,7 @@ import {
   buildStagingCommit,
   cloneApprovedProject,
   lsRemoteHead,
+  mirrorChanges,
   pushTaskBranch,
   readIntent,
   writeIntent,
@@ -95,6 +96,18 @@ describe('trusted Git transport (real Git remotes)', () => {
     );
     return { manifest, read: (rel: string) => fs.createReadStream(path.join(dir, rel)) };
   };
+
+  it('keeps bounded, unquoted status paths and observes cancellation', async () => {
+    const seed = path.join(path.dirname(remote.remoteDir), 'seed');
+    const filename = 'a\nと';
+    fs.writeFileSync(path.join(seed, filename), '');
+    const nested = path.join(seed, ...Array<string>(10).fill('界'.repeat(75)));
+    fs.mkdirSync(nested, { recursive: true });
+    // Git's quoted porcelain would exceed the 8 MiB buffered transport limit.
+    for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(nested, String(i)), '');
+    expect(await mirrorChanges(seed, 1)).toEqual([filename]);
+    await expect(mirrorChanges(seed, 1, AbortSignal.abort())).rejects.toThrow();
+  });
 
   it('clones the approved project, pins the base, and publishes the exact verified tree', async () => {
     const checkout = path.join(work, 'checkout');

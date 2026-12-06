@@ -320,9 +320,9 @@ import (`POST /v1/media/import`) reads the recording through the file API
 (no link out of the checkout, at most 16 MiB), checks its first bytes (EBML
 or `ftyp`) and converts it as below, without `-sseof`: a scripted flow's
 recording is kept from its start. Untracked files in a checkout's root
-`.acceptance/` directory (`SANDBOX_SCRATCH_DIR`) never transfer: an
-acceptance flow writes its recording there, so it stays out of the
-checkout's uploads, changes and digest. A video
+`.acceptance/` directory (`SANDBOX_SCRATCH_DIR`) are excluded from the sandbox's changes
+and tree digest. An acceptance flow writes its recording there. A file already
+present in the agent-side mirror can still be uploaded to the sandbox. A video
 opens the URL in headless Chromium with Playwright's `recordVideo` (viewport
 and video size `width` × `height`, default 1280 × 800), waits `seconds`
 (1–30, `SANDBOX_VIDEO_MAX_SECONDS`) after the page loaded, closes the page

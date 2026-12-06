@@ -252,19 +252,20 @@ export function recordAcceptanceBlocked(
   return next;
 }
 
-const oneLine = (value: string, max = 300) => value.replace(/\s+/g, ' ').trim().slice(0, max);
+const inline = (value: string) => value.replace(/\s+/g, ' ').trim();
+const oneLine = (value: string, max = 300) => inline(value).slice(0, max);
 
 /** The case as the plan's question and the coding run's prompt show it. */
 export function describeAcceptanceCase(acceptance: AcceptanceCase): string {
   return [
-    `Acceptance case: ${oneLine(acceptance.case)}`,
-    `- Fixture: ${oneLine(acceptance.fixture)}`,
-    `- Services: ${acceptance.services.map((s) => oneLine(s, 80)).join(', ') || 'none'}; checkouts: ${acceptance.projects.map((p) => oneLine(p, 120)).join(', ')}`,
-    `- Expected: ${oneLine(acceptance.expected)}`,
+    `Acceptance case: ${inline(acceptance.case)}`,
+    `- Fixture: ${inline(acceptance.fixture)}`,
+    `- Services: ${acceptance.services.map(inline).join(', ') || 'none'}; checkouts: ${acceptance.projects.map(inline).join(', ')}`,
+    `- Expected: ${inline(acceptance.expected)}`,
     `- Observed through: ${acceptance.interface}${acceptance.interface === 'browser' ? (acceptance.comparison.applies ? ' (recorded Before and After)' : ' (recorded After)') : ''}`,
     acceptance.comparison.applies
       ? '- Base comparison: reproduce it on the base revisions before the first edit'
-      : `- Base comparison: not applicable (${oneLine(acceptance.comparison.reason)})`,
+      : `- Base comparison: not applicable (${inline(acceptance.comparison.reason)})`,
   ].join('\n');
 }
 
@@ -332,9 +333,7 @@ export function acceptanceVerdict(
   if (!participants.has(slug))
     return {
       refusal: null,
-      section: [
-        `Acceptance: this repository is not part of the acceptance case (${oneLine(acceptance.case, 200)}); see the case's merge requests in ${acceptance.projects.join(', ')}.`,
-      ],
+      section: ['Acceptance: this repository is not part of the acceptance case.'],
       media: [],
     };
   if (blocked !== null)

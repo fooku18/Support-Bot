@@ -372,8 +372,13 @@ async function gitRecords(
  * empty means the checkout is at its base revision. The mirror's `.git` is
  * the agent's own clone; no hook or credential is involved.
  */
-export async function mirrorChanges(checkoutDir: string, max = 20): Promise<string[]> {
-  const out = await git(
+export async function mirrorChanges(
+  checkoutDir: string,
+  max = 20,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const paths: string[] = [];
+  await gitRecords(
     [
       '-c',
       'core.fsmonitor=false',
@@ -381,17 +386,19 @@ export async function mirrorChanges(checkoutDir: string, max = 20): Promise<stri
       'core.hooksPath=/dev/null',
       'status',
       '--porcelain=v1',
+      '-z',
       '--untracked-files=all',
       '--no-renames',
     ],
     checkoutDir,
     trustedGitEnv(null),
+    (record) => {
+      if (paths.length < max) paths.push(record.slice(3));
+    },
+    30_000,
+    signal,
   );
-  return out
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .slice(0, max)
-    .map((line) => line.slice(3));
+  return paths;
 }
 
 const OBJECT_ID = /^[0-9a-f]{40,64}$/;

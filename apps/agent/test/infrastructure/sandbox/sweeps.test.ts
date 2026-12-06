@@ -455,6 +455,20 @@ describe('stale intents and busy workspaces', () => {
 });
 
 describe("a run's lease (B2-2: a run holds the lifecycle lock)", () => {
+  it('reads a hot workspace under its lease without starting an absent or suspended pod', async () => {
+    const provider = h.provider();
+    const lease = await provider.lease(ws(1));
+    expect(await lease.hotWorkspace()).toBeNull();
+    const hot = await lease.acquire();
+    expect(await lease.hotWorkspace()).toEqual(hot.workspace);
+    lease.release();
+    await provider.suspend(ws(1));
+    const parked = await provider.lease(ws(1));
+    expect(await parked.hotWorkspace()).toBeNull();
+    expect(h.record(1)?.state).toBe('suspended');
+    parked.release();
+  });
+
   it('holds the lock for the whole run: the sweepers skip it; at its end the idle TTL starts', async () => {
     const provider = h.provider({ idleTtlSeconds: 600 });
     const lease = await provider.lease(ws(1));

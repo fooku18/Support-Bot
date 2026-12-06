@@ -87,6 +87,7 @@ import {
   type CheckoutRecord,
   type CommandOutcome,
 } from '../../domain/publication/checkouts.js';
+import { LONG_ANSWER_PREVIEW_CHARS } from '../../domain/delivery/long-answer.js';
 import { identityFromProject } from '../../domain/publication/gitlab-policy.js';
 import {
   isUncertainPublication,
@@ -183,7 +184,6 @@ const TRANSIENT_GITLAB = new Set(['rate_limit', 'timeout', 'upstream', 'invalid_
 const READ_FILE = 'mastra_workspace_read_file';
 const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_workspace_edit_file']);
 
-/** The longest plan `propose_plan` posts: it, its acceptance case and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
 
 /** `propose_plan`'s acceptance case (`domain/sandbox/acceptance.ts`). */
@@ -1056,7 +1056,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               }
             }
             // This run's hot sandbox: its last changes reach the mirror first.
-            const hot = session as SandboxSession | null;
+            const hot =
+              (session as SandboxSession | null) ??
+              (context.sandbox.provider && context.sandbox.unavailable() === null
+                ? sessionFor(context.sandbox.provider)
+                : null);
+            const lease = await hot?.hold();
             if (hot?.started) {
               try {
                 let state;
@@ -1125,7 +1130,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                           SANDBOX_TREE_POLICY,
                         ),
                       );
-                  return acceptanceVerdict(state, current.slug, digests, checkouts);
+                  const verdict = acceptanceVerdict(state, current.slug, digests, checkouts);
+                  if (verdict.refusal || hot?.started || !needed.has(current.slug)) return verdict;
+                  if (!lease)
+                    throw new SandboxRefusal(
+                      'Refused: the sandbox is unavailable to check the acceptance trees; try again once it is available.',
+                    );
+                  const live = await lease.hotWorkspace(context.signal);
+                  if (live) {
+                    for (const slug of needed)
+                      if (live.checkouts[slug]?.digest !== digests.get(slug)) digests.delete(slug);
+                    return acceptanceVerdict(state, current.slug, digests, checkouts);
+                  }
+                  return verdict;
                 },
                 beforeRemote,
                 transportUrl: context.transportUrl,
@@ -1219,6 +1236,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         await context.authorize();
         const accepted = acceptance as AcceptanceCase;
         const shown = `${plan.trim()}\n\n${describeAcceptanceCase(accepted)}`;
+        const question = `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`;
+        if (question.length > LONG_ANSWER_PREVIEW_CHARS)
+          throw new SandboxRefusal(
+            `Shorten the plan or acceptance case so the complete confirmation question fits in ${LONG_ANSWER_PREVIEW_CHARS} characters.`,
+          );
         const agent = (
           toolContext as {
             agent?: {
@@ -1231,7 +1253,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
           await agent.suspend({
-            question: `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;
@@ -1450,7 +1472,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           const before = await s.syncMirror(participants.map((record) => record.slug));
           if (phase === 'baseline') {
             for (const record of participants)
-              for (const file of await mirrorChanges(path.join(paths.checkouts, record.slug), 5))
+              for (const file of await mirrorChanges(
+                path.join(paths.checkouts, record.slug),
+                5,
+                context.signal,
+              ))
                 changed.push(`${record.slug}/${file}`);
           }
           const run = await s.checkouts.acceptance({

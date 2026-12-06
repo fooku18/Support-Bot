@@ -761,8 +761,9 @@ this order:
    before any GitLab call, acquire or push.
 2. **The mirror.** A sandbox that is hot in this run syncs its changes to
    the mirror first; a sync the mirror refuses refuses the publication. A
-   sandbox that isn't hot (suspended or lost) is not acquired for the tree:
-   the mirror is what is published.
+   fresh binding checks a still-running sandbox's participant digests against
+   the accepted mirrors without uploading files. When the sandbox is suspended
+   or lost, publication uses the mirror without acquiring the sandbox.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the

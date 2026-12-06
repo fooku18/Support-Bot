@@ -335,7 +335,9 @@ describe('acceptanceVerdict', () => {
     );
     const other = acceptanceVerdict(readAcceptance(p), 'shop-docs', digests(CHANGED));
     expect(other.refusal).toBeNull();
-    expect(other.section[0]).toMatch(/not part of the acceptance case/);
+    expect(other.section).toEqual([
+      'Acceptance: this repository is not part of the acceptance case.',
+    ]);
     expect(acceptanceVerdict(null, WEB.slug, digests(CHANGED))).toEqual({
       refusal: null,
       section: ['Acceptance: no acceptance case was declared with the confirmed plan.'],

@@ -234,6 +234,22 @@ export class KubernetesPodsProvider implements SandboxProvider {
     const release = await this.locks.lock(workspaceId, signal);
     let held = true;
     return {
+      hotWorkspace: async (signal) => {
+        if (!held) throw new SandboxError('busy', 'the run no longer holds its sandbox');
+        const record = this.loadOwn(workspaceId);
+        if (record.state !== 'hot' && record.intent !== 'acquiring') return null;
+        const object = await this.kube.getPod(record.podName);
+        if (!object || !ownedBy(object.metadata, record.owner, workspace16(workspaceId)))
+          return null;
+        const pod = podView(object);
+        if (!podIsLive(pod) || pod.terminating) return null;
+        const outcome = await this.waitReady(record, pod, false, signal);
+        if (outcome.ok) return outcome.workspace;
+        signal?.throwIfAborted();
+        if (outcome.kind === 'claimLost' || (outcome.kind === 'podLost' && !outcome.pod))
+          return null;
+        throw new SandboxError('unavailable', outcome.detail);
+      },
       acquire: async (acquireSignal) => {
         if (!held) throw new SandboxError('busy', 'the run no longer holds its sandbox');
         try {

@@ -495,3 +495,30 @@ drain marker). Deploy only when `waits` is empty and the drain has completed. Se
   `artifacts/native/tools/26258a29`) and sandbox (40 records,
   `artifacts/native/sandbox/51ec06c3`).
   T1 passed 2,928 package tests with two skipped in admin.
+
+## CodeRabbit review of 0473591
+
+- A publication from a fresh binding reads the participant digests under the
+  sandbox lease. A live tree that differs from its accepted mirror makes the
+  candidate stale. Checking it leaves the live files intact. After a confirmed
+  sandbox loss, the accepted mirrors can still publish.
+- The requester sees the complete acceptance case before confirming. An
+  oversized question returns to the model for shortening. An unrelated
+  checkout's MR only says that the checkout falls outside the case.
+- Baseline status streams Git's NUL-delimited paths, keeps the requested
+  sample, and honors cancellation. The live driver checks for two distinct
+  receipt-backed MP4s and attributes a routed thread's CI repairs to its
+  coding model.
+- The scratch-directory transfer rule applies to untracked files created in
+  the sandbox. A scratch file already in the mirror can be uploaded. The
+  existing checkout test uploads such a file and verifies that its deletion
+  causes synchronization to refuse.
+- The acceptance tool deletes the requested video path before each command.
+  The existing 24-hour pod-protection limit and 48-hour report retry window
+  apply independently, as recorded in the review of bb7c890.
+- T0 passed, T1 passed 2,933 package tests (two skipped in admin), and T2
+  passed all 241 tests. T3 passed application (94 records,
+  `artifacts/native/application/26ab755f`), tools (21 records,
+  `artifacts/native/tools/267142f0`) and sandbox (40 records,
+  `artifacts/native/sandbox/6a4c161a`). T5 remains BLOCKED on the
+  prerequisites listed under Open items.

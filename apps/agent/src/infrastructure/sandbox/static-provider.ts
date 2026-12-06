@@ -150,9 +150,14 @@ export class StaticSandboxProvider implements SandboxProvider {
     };
   }
 
-  /** One fixed daemon has no lifecycle to hold: the lease only acquires. */
+  /** The fixed daemon has no per-workspace lifecycle lock. */
   async lease(workspaceId: string): Promise<SandboxLease> {
-    return { acquire: (signal) => this.acquire(workspaceId, signal), release: () => {} };
+    return {
+      acquire: (signal) => this.acquire(workspaceId, signal),
+      hotWorkspace: async (signal) =>
+        this.holders.has(workspaceId) ? (await this.ready(signal)).workspace : null,
+      release: () => {},
+    };
   }
 
   /** Nothing of a static sandbox belongs to one workspace: a sweeper's close changes nothing. */

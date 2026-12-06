@@ -1335,24 +1335,43 @@ describe("the acceptance case's evidence at publication", () => {
     expect(description).not.toContain('**After (');
   });
 
-  it('refuses publication when another checkout of the case changed only in the sandbox', async () => {
-    const second = 'group/second';
-    const t = await publishFixture({
-      projects: [{ id: 77, path: second, files: { 'README.md': 'second' } }],
-    });
+  it.each([false, true])(
+    'refuses publication when another checkout changed only in the sandbox (fresh binding: %s)',
+    async (fresh) => {
+      const second = 'group/second';
+      const t = await publishFixture({
+        projects: [{ id: 77, path: second, files: { 'README.md': 'second' } }],
+      });
+      await t.verifiedEdit();
+      await t.call('clone_repository', { project: second });
+      recordAcceptanceCase(
+        t.paths,
+        { ...CASE, projects: [PROJECT, second], interface: 'api' },
+        'plan',
+      );
+      await t.call('acceptance', { phase: 'candidate', project: PROJECT, command: 'true' });
+      if (fresh) await t.nextRun();
+      const file = path.join(t.harness().workspace, 'group__second', 'README.md');
+      fs.writeFileSync(file, 'changed');
+      await expect(t.call('publish', { ...publish, project: PROJECT })).rejects.toThrow(
+        /candidate run is stale/,
+      );
+      expect(t.gl.writes()).toHaveLength(0);
+      expect(fs.readFileSync(file, 'utf8')).toBe('changed');
+    },
+  );
+
+  it('publishes the accepted mirrors after claim loss without acquiring a replacement', async () => {
+    const t = await publishFixture();
     await t.verifiedEdit();
-    await t.call('clone_repository', { project: second });
-    recordAcceptanceCase(
-      t.paths,
-      { ...CASE, projects: [PROJECT, second], interface: 'api' },
-      'plan',
-    );
-    await t.call('acceptance', { phase: 'candidate', project: PROJECT, command: 'true' });
-    fs.writeFileSync(path.join(t.harness().workspace, 'group__second', 'README.md'), 'changed');
-    await expect(t.call('publish', { ...publish, project: PROJECT })).rejects.toThrow(
-      /candidate run is stale/,
-    );
-    expect(t.gl.writes()).toHaveLength(0);
+    recordAcceptanceCase(t.paths, { ...CASE, interface: 'api' }, 'plan');
+    await t.call('acceptance', { phase: 'candidate', command: 'true' });
+    t.provider.loseClaim(WORKSPACE_ID, { cause: 'claimLost', dataLost: true });
+    await t.replaceClaim();
+    await t.nextRun();
+    const before = t.acquires();
+    expect(await t.text('publish', publish)).toMatch(/Published/);
+    expect(t.acquires()).toBe(before);
   });
 
   it('a blocked case refuses publication with its blocker', async () => {

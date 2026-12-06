@@ -508,6 +508,25 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBe(0);
   });
 
+  it('shows complete case and project names, and refuses an oversized question before suspension', async () => {
+    const t = await toolsFixture();
+    const acceptance = {
+      ...ACCEPTANCE,
+      case: 'a'.repeat(399) + '!',
+      projects: ['p'.repeat(199) + 'z'],
+    };
+    const suspend = vi.fn();
+    const show = (plan: string) =>
+      t.call('propose_plan', { plan, acceptance }, { agent: { suspend } });
+    await show('Implement the case.');
+    const question = suspend.mock.calls[0]?.[0].question;
+    expect(question).toContain(acceptance.case);
+    expect(question).toContain(acceptance.projects[0]);
+    await expect(show('p'.repeat(2500))).rejects.toThrow(/Shorten the plan or acceptance case/);
+    expect(suspend).toHaveBeenCalledTimes(1);
+    expect(readPlanConfirmation(t.paths)).toBeNull();
+  });
+
   it('the button path: a press of Confirm plan records the confirmation', async () => {
     const t = await toolsFixture();
     await t.nextRun(resumed('button', CONFIRM_PLAN));

@@ -1722,13 +1722,21 @@ export function assertPublication(inspection, fixture, observed, previous) {
     JSON.stringify(uploads) !== JSON.stringify([...e.media].sort())
   )
     throw new LiveError('published_media_missing');
-  if (
-    fixture.acceptance &&
-    (!bot.includes('Acceptance case:') ||
-      !/\*\*Before \(base revisions\):\*\* !\[/.test(bot) ||
-      !/\*\*After \(this change\):\*\* !\[/.test(bot))
-  )
-    throw new LiveError('published_acceptance_evidence_missing');
+  if (fixture.acceptance) {
+    const recordings = new Map();
+    for (const line of bot.split('\n')) {
+      const match =
+        /^\*\*(Before \(base revisions\)|After \(this change\)):\*\* !?\[[^\]\n]*\]\(\/uploads\/[0-9a-f]{10,64}\/([A-Za-z0-9._-]+\.mp4)\)$/.exec(
+          line,
+        );
+      if (match && e.media.includes(match[2])) {
+        if (recordings.has(match[1])) throw new LiveError('published_acceptance_evidence_missing');
+        recordings.set(match[1], match[2]);
+      }
+    }
+    if (!bot.includes('Acceptance case:') || new Set(recordings.values()).size !== 2)
+      throw new LiveError('published_acceptance_evidence_missing');
+  }
   if (fixture.followUp) {
     if (!previous) throw new LiveError('publication_followup_without_earlier_publication');
     if (previous.mrIid !== e.mrIid || previous.branch !== e.branch || previous.commit === e.commit)
@@ -2846,6 +2854,19 @@ function driverEvidence(report) {
       : {}),
   };
 }
+export function codingRunIds(steps, attempts) {
+  const codingThreads = new Set();
+  const handedOff = new Set();
+  for (const [i, attempt] of attempts.entries()) {
+    if (steps[i]?.handoff || steps[i]?.route) codingThreads.add(attempt.rootTs);
+    if (codingThreads.has(attempt.rootTs)) {
+      handedOff.add(attempt.runId);
+      for (const fix of attempt.watch?.fixRuns ?? []) handedOff.add(fix.runId);
+    }
+  }
+  return handedOff;
+}
+
 export async function runOne({ root, file, values, skipPassed = false, deps = {} }) {
   const output = path.join(root, 'artifacts', 'native-live', randomUUID());
   fs.mkdirSync(output, { recursive: true, mode: 0o700 });
@@ -3068,11 +3089,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     const coder = report.codingModel
       ? catalog.models.find(({ key }) => key === report.codingModel.target)
       : undefined;
-    const handedOff = new Set(
-      report.attempts
-        .filter((a, i) => scenario.steps[i]?.handoff || scenario.steps[i]?.route)
-        .map((a) => a.runId),
-    );
+    const handedOff = codingRunIds(scenario.steps, report.attempts);
     if (
       !stub &&
       (!Array.isArray(inference) ||
