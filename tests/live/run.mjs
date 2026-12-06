@@ -1976,12 +1976,13 @@ export async function runScenario({
     const alternate =
       now.keys.find((k) => models[k] && models[k] !== from) ?? fail('alternate_model_required');
     const target = scenario.planningModel ? now.effectiveModel : alternate;
+    const planning = scenario.steps.some((s) => s.route) ? alternate : now.effectiveModel;
     report.codingModel = { original: now.codingModel, target, restored: false };
-    report.planningModel = { original: now.planningModel, target: alternate };
+    report.planningModel = { original: now.planningModel, target: planning };
     save();
-    await admin.setModel(now.model, now.fingerprint, target, alternate);
+    await admin.setModel(now.model, now.fingerprint, target, planning);
     const set = await admin.settings();
-    report.codingModel.set = set.codingModel === target && set.planningModel === alternate;
+    report.codingModel.set = set.codingModel === target && set.planningModel === planning;
     save();
     if (!report.codingModel.set) fail('coding_model_unconfirmed');
   }

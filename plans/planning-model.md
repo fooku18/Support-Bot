@@ -38,13 +38,14 @@ and codes.
 
 - `coding`: a `plan-handoff:` event, or a thread with a coding run or a
   `plan-handoff` action.
-- `planning`: a `coding-route:` event, or a thread with a planning run or a
-  `coding-route` action.
+- `planning`: a `coding-route:` event while the planning and coding models
+  differ, or a thread with a planning run or a `coding-route` action.
 - `answer`: everything else.
 
-Under #155 a routed run was `coding`. It is `planning` now; without a
-planning model that resolves to the coding model, so nothing changes for such
-a channel. The lookups run only when the channel has a planning or coding
+A routed run is `coding` as under #155 when the planning model is the coding
+model (always so without a planning model): its thread stays on the coding
+model even if an admin sets a planning model later. The thread lookups run
+only for other events and only when the channel has a planning or coding
 model.
 
 ### Which runs route and hand off
@@ -147,7 +148,9 @@ The model card (channel and workspace) shows three selects with help text:
 - **T5**: `coding-planning.json` (planning on `alternate`, answer and coding
   on the channel model: route, plan, plan handoff back) and #155's
   `coding-handoff.json` (coding on `alternate`; the harness sets the planning
-  model to the same model, so the route goes there whatever the channel had).
+  model to the same model, so the route goes there whatever the channel had;
+  a `codingModel` scenario without a route step plans on the channel model
+  and hands off).
 
 ## Rollout and rollback
 
@@ -169,7 +172,10 @@ After release: #test-1234 plans with `opus`; Model and Coding model stay
 - [x] T3 sandbox vertical
 - [x] Live harness (`planningModel`) and `coding-planning.json`
 - [x] Docs
-- [ ] Review of the design on #155 (Gemini Neon)
+- [x] Review of the design on #155 (Gemini Neon): nothing blocking; fixed
+      the phase of a routed run when planner and coder are one model, the
+      harness's planning model for a handoff-only scenario, T3 checks of
+      which runs get the route and a stale comment
 - [ ] Rebase onto `main` after #165
 
 ## Verification

@@ -506,9 +506,10 @@ The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 plans code changes; **Model (answers)** answers everything else. Without a
 planning model the coding model plans, else the answer model. A run's model
 follows its phase (`accepted.phase`, pinned at admission): `answer`,
-`planning` (a run admitted by the early route, and every later run of its
-thread) or `coding` (a run admitted by a plan handoff, and every later run of
-its thread). The channel's effort applies to all three models.
+`planning` (a run admitted by the early route while the planning and coding
+models differ, and every later run of its thread) or `coding` (a run admitted
+by a plan handoff, or by the route when one model plans and codes, and every
+later run of its thread). The channel's effort applies to all three models.
 
 **Coding model.** The admin's **Coding model** (channel, else workspace,
 else the planning model; `codingModelKey` in the compiled document) carries a

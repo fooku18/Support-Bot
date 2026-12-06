@@ -2059,11 +2059,7 @@ async function client() {
     }
     assert.equal(rows.length, 1, 'one coding run per route');
     routedRun = rows[0];
-    assert.equal(
-      rows[0].accepted.phase,
-      'planning',
-      'without a planning model it plans on the coder',
-    );
+    assert.equal(rows[0].accepted.phase, 'coding', 'without a planning model the coder plans');
     assert.equal(rows[0].accepted.userId, 'UOWNER');
     assert.equal(rows[0].accepted.messageTs, `${baseTs}.500001`);
     const asked: any = await service.result(routedRun!.run_id, 'UOWNER', routedRun!.owner);
@@ -2296,7 +2292,7 @@ async function client() {
         ])
       ).rows;
       assert.equal(rows.length, 1);
-      assert.equal(rows[0].accepted.phase, 'planning');
+      assert.equal(rows[0].accepted.phase, 'coding');
       assert.equal(readRouteHandoff(store, started.runId), null, 'the handoff is consumed');
       // A second recovery pass admits nothing more.
       await service.recoverInterrupted();
@@ -2340,15 +2336,15 @@ async function client() {
       const asked: any = await service.result(planner.run_id, 'UOWNER', planner.owner);
       assert(asked.suspended?.toolCallId, JSON.stringify(asked));
       const planning = recorded.filter((b) => markerOf(b.messages) === 'PROUTE');
+      const offered = (model: string) =>
+        planning.filter((b) => b.model === model).map((b) => b.tools.map((t: any) => t.name));
+      assert(offered('synthetic')[0]?.includes('route_to_coding'), 'the answer model routed');
+      assert(offered('synthetic-architect').length > 0, 'the planning model planned');
       assert(
-        planning.some((b) => b.model === 'synthetic'),
-        'the answer model routed',
+        offered('synthetic-architect').every((tools) => !tools.includes('route_to_coding')),
+        'a planning run routes no further',
       );
-      assert(
-        planning.some((b) => b.model === 'synthetic-architect'),
-        'the planning model planned',
-      );
-      assert(!planning.some((b) => b.model === 'synthetic-coder'), 'the coding model did not plan');
+      assert.equal(offered('synthetic-coder').length, 0, 'the coding model did not plan');
       await service.resume(
         planner.run_id,
         'UOWNER',
@@ -2373,6 +2369,10 @@ async function client() {
       assert.equal(coder[0].accepted.phase, 'coding');
       const coding = recorded.filter((b) => markerOf(b.messages) === 'PCODE');
       assert(coding.length > 0 && coding.every((b) => b.model === 'synthetic-coder'));
+      assert(
+        coding.every((b) => !b.tools.some((t: any) => t.name === 'route_to_coding')),
+        'a coding run routes no further',
+      );
       const made = resultOf('PCODE', 0);
       assert.equal(made.error, false, made.text);
       assert.match(made.text, /PLANNED_FACT_t3/);

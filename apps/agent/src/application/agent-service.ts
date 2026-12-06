@@ -437,8 +437,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               return true;
             },
             // An answer run of a channel with another planning model may route
-            // the request before any plan. Pinned with the run's phase and
-            // policy, so every segment of the run has the same tools.
+            // the request before any plan.
             ...(routes
               ? {
                   route: async ({ request, summary }: { request: string; summary: string }) => {
@@ -1093,10 +1092,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [r.task_key, phase, action],
         )
       ).rowCount;
-    if (isHandoffEvent(safe.eventId) || (await threadHas('coding', 'plan-handoff')))
+    const role = (phase: RunPhase) =>
+      resolveChannelModel(admissionConfig, safe.teamId, safe.channelId, phase);
+    const planner = role('planning');
+    const coder = role('coding');
+    const plansWhereItCodes = !!planner && !!coder && sameModelConversation(planner, coder);
+    if (routedFrom(safe.eventId) !== null) safe.phase = plansWhereItCodes ? 'coding' : 'planning';
+    else if (isHandoffEvent(safe.eventId) || (await threadHas('coding', 'plan-handoff')))
       safe.phase = 'coding';
-    else if (routedFrom(safe.eventId) !== null || (await threadHas('planning', 'coding-route')))
-      safe.phase = 'planning';
+    else if (await threadHas('planning', 'coding-route')) safe.phase = 'planning';
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
