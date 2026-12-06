@@ -1,6 +1,6 @@
 # Empty cells in native Slack tables
 
-Status: In progress
+Status: Human review
 
 ## Summary
 
@@ -45,15 +45,26 @@ table as plain Markdown. The stub `answer-continuity` scenario failed with
 - [x] Fix in `tableCell` and regenerated mirror
 - [x] The live verifier test accepts an empty rich-text cell against the
       retained answer
-- [ ] T0 to T3 `application`
-- [ ] T4 stub suite
-- [ ] T5 gateway `answer-continuity`
+- [x] T0 to T3 `application`
+- [x] T4 stub suite
+- [x] T5 gateway `answer-continuity`
 
 ## Verification
 
-- Deterministic: pending
-- Live: pending
-- Evidence: pending
+- Deterministic: on `dc5129b5`, T0 and T1 passed; T2 passed except
+  `native-deployment.test.ts` ("writes a native drain marker only for
+  authenticated idle status"), which fails on Windows and passes all 32 tests
+  in a Linux container, untouched by this change. `native-live.test.ts` passed
+  in Linux. T3 `application` passed (94 test records, Linux container).
+- Stub (T4): all 9 scenarios passed on the designated test instance with
+  images from `dc5129b5`. `stub-answer-continuity-correction-and-isolation`,
+  whose table has an empty cell, failed `expected_table_missing` on
+  `0a74190f`. It now passes its table and answer-hash checks.
+- Live (T5): `answer-continuity` passed through the gateway with
+  `claude-5.5-sonnet`, 4 model requests, on the same images. The scenario
+  carries no table. The deterministic delivery path is covered by T4.
+- Evidence: local test instance reports `suite-6f334f04` (T4) and
+  `aff0d679` (T5); not retained in Git.
 
 ## Rollout
 
@@ -61,4 +72,4 @@ Ships with the next digest bump of the deployment repository.
 
 ## Open items
 
-- [ ] Record test results and live verification before merge
+- [ ] Merge, then deploy with the next digest bump; set Status to Done
