@@ -260,7 +260,7 @@ export function createNativeAgentDelivery(
             try {
               const sent = await send({
                 operationId: noticeOperationId(runId, action),
-                ...(question ? {} : { runId }),
+                runId,
                 taskKey: r.task_key,
                 channel: r.accepted.channelId,
                 rootTs: r.accepted.rootTs,
