@@ -348,6 +348,30 @@ describe('Markdown tables', () => {
     ]);
   });
 
+  it('sends one space for each blank cell and reads it back as empty', () => {
+    const source =
+      '| A | B | C |\n| --- | --- | --- |\n|  | b | c |\n| a |  | c |\n| a | b |  |\n|  |  |  |';
+    const blocks = replyBlocks(source);
+    expect(blocks).toMatchObject([
+      {
+        type: 'table',
+        rows: [
+          ['A', 'B', 'C'],
+          [' ', 'b', 'c'],
+          ['a', ' ', 'c'],
+          ['a', 'b', ' '],
+          [' ', ' ', ' '],
+        ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+      },
+    ]);
+    expect(flattenOwnAnswer({ blocks })).toBe('A | B | C\n | b | c\na |  | c\na | b | \n |  |');
+  });
+
+  it('counts blank cells toward the Slack character limit', () => {
+    const source = '| A | B |\n| --- | --- |\n| ' + 'x'.repeat(9998) + ' |  |';
+    expect(replyParts(source)[0]?.kind).toBe('text');
+  });
+
   it('pads short rows and folds overflow into the final cell, including pipes in code', () => {
     const text =
       table + '\n| Jobs |\n| Worker | Paused | overflow |\n| Shell | `ps aux | grep node` |';
@@ -357,7 +381,7 @@ describe('Markdown tables', () => {
         rows: [
           ...rows,
           ...[
-            ['Jobs', ''],
+            ['Jobs', ' '],
             ['Worker', 'Paused | overflow'],
           ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
           [

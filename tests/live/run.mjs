@@ -1259,7 +1259,8 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
         const rows = block.rows.map((row) => {
           if (!Array.isArray(row)) throw new LiveError('unsupported_table_row');
           const cells = row.map((cell) => {
-            if (cell?.type === 'raw_text' && typeof cell.text === 'string') return cell.text;
+            if (cell?.type === 'raw_text' && typeof cell.text === 'string')
+              return cell.text === ' ' ? '' : cell.text;
             if (cell?.type === 'rich_text' && Array.isArray(cell.elements))
               return cell.elements.map(sectionText).join('\n');
             throw new LiveError('unsupported_table_cell');

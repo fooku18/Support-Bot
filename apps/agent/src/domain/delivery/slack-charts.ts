@@ -70,7 +70,10 @@ export function replyParts(text: string): ReplyPart[] {
         );
         const source = lines.slice(start, i + 1).join('\n');
         const text = list.length < source.length ? list : source;
-        const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
+        const chars = rows.reduce(
+          (sum, row) => row.reduce((n, cell) => n + Math.max(1, cell.length), sum),
+          0,
+        );
         if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
           seenTable = true;
           parts.push({
@@ -121,7 +124,7 @@ export function replyParts(text: string): ReplyPart[] {
 function tableCell(source: string): TableCell {
   const elements = cellElements(source, false);
   if (elements.length === 1 && elements[0]?.type === 'text' && !elements[0].style)
-    return { type: 'raw_text', text: source };
+    return { type: 'raw_text', text: source || ' ' };
   return { type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] };
 }
 

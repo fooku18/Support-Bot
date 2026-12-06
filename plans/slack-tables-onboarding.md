@@ -30,6 +30,14 @@ The execution-policy snapshot tests pass against the original pins on `main` for
 
 T4 and T5 are **BLOCKED**. This work order excludes the designated stack and Slack traffic.
 
+### Blank-cell release fix
+
+T4 on `4c9cc8e` caught Slack rejecting the final empty cell in the continuity fixture. The adapter retried with text. The release gate retains the rejection in `artifacts/release-4c9cc8e/table-slack-rejection.log`.
+
+A blank cell now contributes one ASCII space to the native table and its character budget. History and the verification driver decode that exact value as empty. Slack's [blocks.validate](https://docs.slack.dev/reference/methods/blocks.validate/) accepted the generated table with blanks in each column and an all-blank row. The empty-string control failed with a minimum length of one. Both requests used synthetic data without credentials. Live delivery on the fixed revision awaits the release gate owner.
+
+T0 passed. T1 passed 2,868 tests with two optional PostgreSQL tests skipped. T2 passed 240 tests. T3 application passed 94 checks (`artifacts/native/application/5a9007f1/summary.json`).
+
 ## Rollout and operator checklist
 
 - [ ] Confirm Slack returns the native table in `message.blocks` in the same order as the surrounding answer content.

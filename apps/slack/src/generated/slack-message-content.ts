@@ -230,7 +230,7 @@ function blockSegments(blocks: unknown): Segment[] {
         const rows = asArray(block.rows).map((row) =>
           asArray(row)
             .map((cell) => {
-              if (!isRecord(cell)) return '';
+              if (!isRecord(cell) || (cell.type === 'raw_text' && cell.text === ' ')) return '';
               return cell.type === 'rich_text'
                 ? richTextBlock(cell.elements)
                 : (asString(cell.text) ?? '');

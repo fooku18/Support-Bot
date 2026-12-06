@@ -165,6 +165,11 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
     ['API', 'Ready'],
   ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
   expect(check([{ type: 'table', rows }]).sha256).toBe(delivery.sha256);
+  const withBlanks = text + '\n|  |  |';
+  const emptyRow = Array.from({ length: 2 }, () => ({ type: 'raw_text', text: ' ' }));
+  expect(check([{ type: 'table', rows: [...rows, emptyRow] }], withBlanks).sha256).toBe(
+    hash(withBlanks),
+  );
   const richCell = {
     type: 'rich_text',
     elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'API' }] }],
