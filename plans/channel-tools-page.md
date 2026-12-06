@@ -31,7 +31,12 @@ or agent behaviour changes.
 
 ## Verification
 
-- Deterministic: T0 to T2 on the branch (results in the pull request).
+- Deterministic: at `62c05dcc` T0 (typecheck, lint, knip, format) and the
+  admin package tests (189 passed) pass on Windows. The full T0 to T2 run
+  before the review fixes passed except
+  `tests/integration/native-deployment.test.ts` ("writes a native drain marker
+  only for authenticated idle status"), which this admin-only change does not
+  touch: it fails on Windows and passes on Linux (32 of 32).
 - Visual: the page rendered with fixture data at 390 px (light), 820 px,
   1100 px and 1440 px (dark): no row wider than the card, no horizontal
   scroll. Below 1100 px the select and lamp take their own line under the
