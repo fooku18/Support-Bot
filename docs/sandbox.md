@@ -504,7 +504,9 @@ The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 **Planning model.** The admin's **Planning model** (channel, else workspace;
 `planningModelKey` in the compiled document, absent without one) explores and
 plans code changes; **Model (answers)** answers everything else. Without a
-planning model the coding model plans, else the answer model. A run's model
+planning model the coding model plans, else the answer model. Each role resolves
+channel, then workspace, before falling back to the other role: a workspace
+planning model also plans for a channel that sets only its own coding model. A run's model
 follows its phase (`accepted.phase`, pinned at admission): `answer`,
 `planning` (a run admitted by the early route while the planning and coding
 models differ, and every later run of its thread) or `coding` (a run admitted

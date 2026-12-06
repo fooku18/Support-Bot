@@ -158,7 +158,10 @@ Ships with the next digest bump after #155, #158 and #165. Migration `0014`
 adds an empty table; the compiled document stays unchanged until an admin
 sets a planning model. Rollback: revert the digest; the old admin's startup
 recompile drops `planningModelKey`, the table stays and is ignored, and a
-thread pinned to `planning` runs on the coding model again.
+later run of a thread pinned to `planning` runs on the coding model again. A
+routed run waiting on its plan question at the rollback resolves the answer
+model on the old agent, so its question is withdrawn
+(`execution_policy_changed_start_fresh`) and the requester asks again.
 
 After release: #test-1234 plans with `opus`; Model and Coding model stay
 `gemini-neon`.
