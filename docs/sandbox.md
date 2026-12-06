@@ -353,17 +353,18 @@ reports it again.
 assignment these tools, always all of them, so the tool list and the
 execution policy don't depend on a plan's state:
 
-| Tool                                                                      | What it does                                                                                                         |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `propose_plan`                                                            | Posts the plan as a thread question with the buttons "Confirm plan" and "Change it", and waits                       |
-| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox |
-| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                     |
-| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                  |
-| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget             |
-| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                      |
-| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                     |
-| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                     |
-| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access        |
+| Tool                                                                      | What it does                                                                                                                  |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `propose_plan`                                                            | Posts the plan as a thread question with the buttons "Confirm plan" and "Change it", and waits                                |
+| `find_references`                                                         | Lists the files of the recorded checkouts that contain a fixed string at their base commit, before and after the confirmation |
+| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox          |
+| `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                              |
+| `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                           |
+| `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget                      |
+| `start_process`, `process_logs`, `stop_process`, `wait_for_port`          | Background work (installs, dev servers) and its ports; a stopped process's changes are mirrored                               |
+| `compose_up`, `compose_down`                                              | A repository's Compose stack with the generated override (below)                                                              |
+| `screenshot`, `record_video`                                              | A page in headless Chromium: a PNG to the model, or an MP4 of 1–30 s kept in `/workspace/.media`                              |
+| `provide_git_dependency`                                                  | Another repository the tooling clones by itself, as a `git bundle` the agent clones with the channel's access                 |
 
 Web search is offered in every sandbox run whose model has it; web fetch only
 with a ready web-fetch assignment in the channel, as in answers.
@@ -396,13 +397,60 @@ needs an answer after it). It answers as the participant who sent it, never in t
 requester's name. A confirmation must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
-the plan's hash and how (`button` or `reply`). The confirmation holds for the
+the plan's hash and how (`button` or `reply`), with the plan itself and the
+caller check (below). The confirmation holds for the
 thread: follow-up runs, and runs after a cancel, use the sandbox without a
 new plan. Before it, the read tools read only the mirror's recorded
 checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 (a clone interrupted before its record) is refused by name and left out of
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
+
+**Plan contract.** `propose_plan` takes a structured plan: a goal, 1 to 5
+acceptance criteria (what the user observes, before → after, at least one
+end to end), 1 to 20 changes, the checks to run (`cwd` and `command`), up to
+3 things out of scope, the assumptions (defaults the planner chose) and notes
+for the implementer only. A change names its file as `<checkout>/<path>` and
+up to 6 symbols (a function, type, export, endpoint, route, event or config
+key) it adds or changes, or says in `noSymbolsBecause` why it has none. An
+existing symbol (`new: false`) needs a `search`: the fixed string its callers
+write. `find_references` runs that search for the planner before it
+proposes. Before the question is posted, the harness checks the plan against
+the recorded checkouts:
+
+1. Every change, check `cwd` and caller lies in a recorded checkout.
+2. A change without symbols gives `noSymbolsBecause`; an existing symbol a
+   `search`.
+3. Each search runs as `git grep -F -I -l` at each recorded checkout's base
+   commit, so edits made since never count; lockfiles, minified files and
+   source maps are left out. A search that matches nothing, or could not run, is a gap. With at
+   most 25 matches, every match outside the change's own file must be listed
+   in the symbol's `callers` as `<checkout>/<path>`; more matches are
+   accepted as too many to list, with the count and the first 40 paths
+   stored.
+4. A caller with `needsChange: true` is a change of its own.
+5. The plan as posted in Slack stays within 2,500 characters, and the plan
+   as handed to the implementer (with the request) within 150,000, so a
+   handoff always carries it in full.
+
+A failure refuses the call and says what to fix. Gaps of checks 3 and 4
+refuse at most three times per run, counted in `workspaces/<id>/plan-run.json`
+so an `ask_user` resume keeps the count; the fourth call posts the plan with
+the gaps under "Not checked", so the check never deadlocks. Slack shows the
+goal, one line per area (checkout and top directory) with what changes
+there, "Done when", the checks, what is out of scope, "Defaults I chose" and
+a one-line caller summary ("Callers checked: N files for M symbols; changed
+with the plan: …", counting only matches the plan lists as callers of a
+search with at most 25 matches) and the searches too broad to check, with
+their match counts; the callers and notes stay out. On confirmation
+`plan.json` also stores the plan, each search with its match count and
+paths, and the gaps, and `planSha256` is the hash of the plan's JSON. A record
+confirmed before the plan contract has no plan and still counts as confirmed.
+
+**The request.** A run's first segment stores its request (the message that
+started it, at most 20,000 characters) in `plan-run.json`. A handoff puts it
+above the plan in a code fence longer than any backtick run in it, marked
+as data that the confirmed plan and later answers override.
 
 **Repository rules.** Each run segment keeps an ordered set of the rule files
 that apply to its work, and the agent shows them in one message of their own,
@@ -504,7 +552,9 @@ the planner to stop; its next step allows no tool call, and it answers in one
 line. After that segment the agent presents the answer and admits a coding run
 in the thread as the same requester, while the planning run still owns the
 thread and its answer has gone out, with event ID `plan-handoff:<planning
-run>` (a second admission is a duplicate) and the plan as its prompt, and
+run>` (a second admission is a duplicate) and the planning run's request and
+the whole plan as Markdown, callers and caller-check notes included, as its
+prompt, and
 presents its answer itself, like a CI fix run's. The coding run starts a fresh
 model conversation (its answer carries the notice) and sees the thread only
 before the original request, so `propose_plan` asks for a self-contained plan.
@@ -676,13 +726,13 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-2`). With `off`, sandbox mode stays
-exactly as above. `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
-watch](#the-pipeline-watch) (policy `sandbox-publish-ci-2`).
+own execution policy (`sandbox-publish-3`). With `off`, sandbox mode stays
+exactly as above (`sandbox-2`). `CI_FIX_MAX_ATTEMPTS` above 0 adds [the pipeline
+watch](#the-pipeline-watch) (policy `sandbox-publish-ci-3`).
 
-`publish` takes a project, a title, a description (at most 8000 characters)
-and up to 4 media names that `screenshot` or `record_video` returned. In
-this order:
+`publish` takes a project, a title, a description (at most 8000 characters),
+up to 4 media names that `screenshot` or `record_video` returned and
+`planDeviations`. In this order:
 
 1. **Refusals before anything happens.** A cancelled run, a plan that isn't
    confirmed, a media name that isn't `screenshot-…png` or `video-…mp4` and
@@ -691,7 +741,28 @@ this order:
 2. **The mirror.** A sandbox that is hot in this run syncs its changes to
    the mirror first; a sync the mirror refuses refuses the publication. A
    sandbox that isn't hot (suspended or lost) is not acquired for the tree:
-   the mirror is what is published.
+   the mirror is what is published. With a confirmed plan, the checkout's
+   verification is checked next (as in step 3), so a publication refused
+   for it costs no plan refusal. Then the files the mirror changed
+   against the base commit (a rename by its new path, its old path never a planned file left unchanged; lockfiles, minified
+   files and source maps left out) are compared with the confirmed plan's
+   changes and the callers that need a change. Each changed file the plan
+   doesn't list, and each planned file left unchanged, needs a one-line
+   reason in `planDeviations`; the reasons for the files the comparison
+   lists are kept for the plan (`plan-deviations.json`), also when the call
+   is refused, so later publishes keep them. Files of earlier plans in the
+   thread, files that had reasons under them and every file the thread had
+   changed when a later plan was confirmed are left out unless this plan
+   lists them. In the run that confirmed the plan and in
+   its handoff run, a missing reason refuses with the list and the plan's
+   acceptance criteria, at most twice per checkout and run; follow-up runs,
+   CI fix runs, the third attempt and more missing reasons than
+   `planDeviations` takes (100) publish anyway. The merge request's bot
+   section lists those files under "Changes beyond the plan" (at most 4,000
+   characters), with the reason or "no reason given". A record without a
+   stored plan skips the comparison, and one that git could not make says so in
+   the section and keeps no reason, so a reason can never exempt a file the
+   comparison didn't list.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the
@@ -802,8 +873,8 @@ watches each task merge request's pipeline after the agent publishes to it
 and lets the agent fix a failed one. The publish tool's result then says so,
 and the answer tells the thread.
 
-**The record.** Before its push, inside the publication gate, a
-publication writes a pending record
+**The record.** Before its push, inside the publication gate and after the
+mirror sync and the plan comparison, a publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
 time); if it can't, the publication is refused before anything reaches
 GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`

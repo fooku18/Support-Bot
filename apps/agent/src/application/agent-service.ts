@@ -57,7 +57,7 @@ import {
   withdrawQuestion,
 } from './agent-delivery.js';
 import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
-import { handoffEventId, isHandoffEvent } from '../domain/sandbox/plan.js';
+import { handoffEventId, handoffPlanningRun, isHandoffEvent } from '../domain/sandbox/plan.js';
 import { modelConversationIdentity } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
@@ -375,6 +375,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             authorize: () => guard('gitlab'),
             // The run's budget less the time its final answer needs.
             deadlineAt: Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
+            ...('prompt' in input ? { request: input.prompt } : {}),
+            handoffOf: handoffPlanningRun(r.accepted.eventId),
             ...('answer' in input
               ? {
                   resume: {

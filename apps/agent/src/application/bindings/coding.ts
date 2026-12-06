@@ -266,7 +266,7 @@ export function nativeCoding(options: {
       ? {
           mode: 'sandbox' as const,
           // The pipeline watch changes what publish answers and starts fix runs.
-          version: watch ? 'sandbox-publish-ci-2' : publish ? 'sandbox-publish-2' : 'sandbox-1',
+          version: watch ? 'sandbox-publish-ci-3' : publish ? 'sandbox-publish-3' : 'sandbox-2',
           sandbox,
         }
       : { mode: 'explore' as const, version: 'explore-1' }),

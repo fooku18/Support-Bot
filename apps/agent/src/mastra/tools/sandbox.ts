@@ -53,7 +53,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
-import { createTool } from '@mastra/core/tools';
+import { createTool, validateToolInput } from '@mastra/core/tools';
 import {
   createWorkspaceTools,
   FileNotFoundError,
@@ -66,6 +66,7 @@ import {
 import { z } from 'zod';
 import {
   SANDBOX_MEDIA_NAME,
+  SANDBOX_TREE_POLICY,
   SANDBOX_VIDEO_MAX_SECONDS,
   type ProcessStatus,
 } from '../../../../sandbox/src/protocol.js';
@@ -78,7 +79,9 @@ import {
 import {
   CheckoutError,
   CheckoutManager,
+  checkoutDigest,
   readCheckouts,
+  refuseUnverified,
   relativeCwd,
   type CheckoutRecord,
   type CommandOutcome,
@@ -96,7 +99,7 @@ import {
   publishCheckout,
   type MediaFile,
 } from '../../domain/publication/publish-project.js';
-import { bundleApprovedProject } from '../../domain/publication/publisher.js';
+import { bundleApprovedProject, changedPaths } from '../../domain/publication/publisher.js';
 import { RepositoryRules, type ResolvePath } from '../../domain/publication/repository-rules.js';
 import { changeTaskMrState } from '../../domain/publication/task-mr-state.js';
 import {
@@ -113,9 +116,31 @@ import {
 } from '../../domain/sandbox/workspace-records.js';
 import {
   planSha256,
+  readDeviationReasons,
   readPlanConfirmation,
+  readPlanRun,
+  recordDeviationReasons,
+  recordPlanCheck,
   recordPlanConfirmation,
+  startPlanRun,
+  takePlanRefusal,
 } from '../../domain/sandbox/plan.js';
+import {
+  checkPlan,
+  IMPLEMENTER_CHARS,
+  MAX_LISTED_CALLERS,
+  normalizePlan,
+  plannedFiles,
+  planDrift,
+  renderAcceptance,
+  renderCallerCheck,
+  renderPlanForImplementer,
+  renderPlanForSlack,
+  searchBase,
+  type PlanContract,
+  type PlanDeviation,
+  workspacePath,
+} from '../../domain/sandbox/plan-contract.js';
 import {
   parseProjectRef,
   type MergeRequestStateEvent,
@@ -139,6 +164,7 @@ import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-works
 /** Every tool sandbox mode registers, in a fixed order. */
 export const SANDBOX_TOOLS = [
   'propose_plan',
+  'find_references',
   'clone_repository',
   ...SANDBOX_WORKSPACE_TOOLS,
   'exec',
@@ -168,6 +194,100 @@ const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_work
 
 /** The longest plan `propose_plan` posts: it and the confirmation line fit one question. */
 export const PLAN_MAX_CHARS = 2500;
+const PLAN_CALLER_REFUSALS = 3;
+const PLAN_DEVIATION_REFUSALS = 2;
+const MAX_PLAN_DEVIATIONS = 100;
+const DEVIATIONS_LISTED = 40;
+
+const planText = (max: number) => z.string().trim().min(1).max(max);
+const oneLineSearch = z
+  .string()
+  .trim()
+  .min(3)
+  .max(200)
+  .refine((text) => !/[\r\n]/.test(text), 'a search is one line');
+const planSchema = z.object({
+  goal: planText(300).describe('What the change achieves for the user, in one or two sentences.'),
+  acceptance: z
+    .array(planText(300))
+    .min(1)
+    .max(5)
+    .describe(
+      'What the user observes where they meet the change (UI text, API response, log line, job result), each written as before → after; at least one end to end.',
+    ),
+  changes: z
+    .array(
+      z.object({
+        file: planText(300).describe('The file to change or create, as <checkout>/<path>.'),
+        what: planText(300).describe('What changes in it.'),
+        symbols: z
+          .array(
+            z.object({
+              name: planText(200).describe(
+                'A function, type, export, endpoint, route, event or config key the change adds or changes.',
+              ),
+              new: z.boolean().describe('True when the plan adds it.'),
+              search: oneLineSearch
+                .optional()
+                .describe(
+                  'Required unless new: the fixed string its callers write, such as a qualified name, a route path or an event or config key. The harness searches every cloned checkout for it at its base commit.',
+                ),
+              callers: z
+                .array(
+                  z.object({
+                    path: planText(300).describe('<checkout>/<path> of a file that uses it.'),
+                    needsChange: z.boolean(),
+                    why: planText(200).describe('Why it does or does not need a change.'),
+                  }),
+                )
+                .max(MAX_LISTED_CALLERS)
+                .describe(
+                  "Every file the search matches outside this change's file. A caller that needs a change is also a change of its own.",
+                ),
+            }),
+          )
+          .max(6),
+        noSymbolsBecause: z
+          .string()
+          .trim()
+          .min(20)
+          .max(200)
+          .optional()
+          .describe('Why the change has no symbols (docs, a fixture); only with no symbols.'),
+      }),
+    )
+    .min(1)
+    .max(20),
+  checks: z
+    .array(
+      z.object({
+        cwd: planText(300).describe('The checkout or a directory in it, as <checkout>[/<path>].'),
+        command: planText(200),
+      }),
+    )
+    .max(8)
+    .describe("The repository's own checks and tests that prove the change."),
+  outOfScope: z
+    .array(planText(300))
+    .max(3)
+    .optional()
+    .describe('Only what would otherwise likely be done by mistake.'),
+  assumptions: z
+    .array(planText(300))
+    .max(6)
+    .describe('Preferences you chose as defaults; the user can change them.'),
+  notes: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .describe('Facts the implementer needs that fit no field; not shown in Slack.'),
+});
+const proposeInput = z.object({
+  plan: planSchema.describe(
+    'The plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on.',
+  ),
+});
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
 /** A screenshot larger than this is stored but not shown to the model. */
@@ -214,6 +334,8 @@ export interface SandboxToolsContext extends CodingContext {
   deadlineAt: number;
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
+  request?: string;
+  handoffOf?: string | null;
   handoff?(plan: string): Promise<boolean>;
   sandbox: SandboxAccess;
   /** The run's status line. */
@@ -488,6 +610,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
+  if (context.request !== undefined) startPlanRun(paths, context.runId, context.request);
+  const checkoutDir = (slug: string) => path.join(paths.checkouts, slug);
+  const findReferences = (text: string) =>
+    searchBase(readCheckouts(paths), checkoutDir, text, context.signal);
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
@@ -888,6 +1014,89 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     return files;
   };
 
+  const changedIn = async (record: CheckoutRecord, failure: string) => {
+    try {
+      return await changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal);
+    } catch (error) {
+      context.signal.throwIfAborted();
+      context.log.warn(
+        `${failure} workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+      );
+      return null;
+    }
+  };
+
+  const changedInThread = async () => {
+    const hot = session as SandboxSession | null;
+    const note = hot?.started ? await syncNote(hot) : '';
+    if (note)
+      context.log.warn(
+        `plan inheritance without a sync workspace=${context.workspaceId.slice(0, 16)} ${note.trim().slice(0, 200)}`,
+      );
+    return withMirrorLock(context.workspaceId, async () => {
+      const files: string[] = [];
+      for (const record of readCheckouts(paths)) {
+        const found = await changedIn(record, 'plan inheritance skipped');
+        files.push(...(found?.changed ?? []).map((file) => `${record.slug}/${file}`));
+      }
+      return files;
+    });
+  };
+
+  const beyondPlan = async (
+    record: CheckoutRecord,
+    deviations: PlanDeviation[],
+  ): Promise<string> => {
+    const confirmation = readPlanConfirmation(paths);
+    const plan = confirmation?.plan;
+    if (!plan) return '';
+    const changed = await withMirrorLock(context.workspaceId, async () => {
+      refuseUnverified(
+        mirror.resolve(record.projectId),
+        await checkoutDigest(checkoutDir(record.slug), SANDBOX_TREE_POLICY),
+      );
+      return changedIn(record, 'plan comparison failed');
+    });
+    if (!changed)
+      return '## Changes beyond the plan\n\nThe changed files could not be compared with the plan.';
+    const stored = readDeviationReasons(paths, confirmation.planSha256);
+    const given = deviations
+      .map(({ file, reason }) => ({ file: workspacePath(file), reason: reason.trim() }))
+      .filter(({ file }) => file.startsWith(`${record.slug}/`));
+    const reasons = [
+      ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
+      ...given,
+    ];
+    const drift = planDrift(
+      plan,
+      record.slug,
+      changed.changed,
+      reasons,
+      confirmation.inherited,
+      changed.moved,
+    );
+    const accounted = new Set(drift.files);
+    const kept = given.filter(({ file }) => accounted.has(file));
+    if (kept.length > 0)
+      recordDeviationReasons(paths, confirmation.planSha256, {
+        ...stored,
+        ...Object.fromEntries(kept.map(({ file, reason }) => [file, reason])),
+      });
+    const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
+    const count =
+      drift.missing.length > 0 && drift.missing.length <= MAX_PLAN_DEVIATIONS && implementing
+        ? takePlanRefusal(paths, context.runId, `deviation:${record.slug}`, PLAN_DEVIATION_REFUSALS)
+        : null;
+    if (count !== null) {
+      const listed = drift.missing.slice(0, DEVIATIONS_LISTED);
+      const more = drift.missing.length - listed.length;
+      throw new SandboxRefusal(
+        `Refused: the changed files differ from the confirmed plan; nothing was published. Call publish again with a one-line reason in planDeviations for each of: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}. (Refusal ${count} of ${PLAN_DEVIATION_REFUSALS}; after the last one the files are listed without a reason.)\n\n${renderAcceptance(plan)}`,
+      );
+    }
+    return drift.section;
+  };
+
   const publishTool = (publication: PublicationGate) =>
     createTool({
       id: 'publish',
@@ -910,6 +1119,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .optional()
           .describe(
             'Names screenshot or record_video returned, shown in the merge request description.',
+          ),
+        planDeviations: z
+          .array(
+            z.object({
+              file: z.string().min(1).max(300).describe('<checkout>/<path>'),
+              reason: z.string().trim().min(1).max(200),
+            }),
+          )
+          .max(MAX_PLAN_DEVIATIONS)
+          .optional()
+          .describe(
+            "A one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged; shown in the merge request.",
           ),
       }),
       execute: async (args) => {
@@ -942,18 +1163,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
-            if (ciWatch) {
-              try {
-                // Before the push: a restart after it finds who published and since when.
-                ciWatch.begin(record.slug, record.project, Date.now());
-                began = true;
-              } catch (error) {
-                watchFailed(error);
-                throw new SandboxRefusal(
-                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
-                );
-              }
-            }
             // This run's hot sandbox: its last changes reach the mirror first.
             const hot = session as SandboxSession | null;
             if (hot?.started) {
@@ -965,6 +1174,24 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                     `Refused: ${error.message}\nPublication commits the mirror; nothing was published.`,
                   );
                 throw error;
+              }
+            }
+            const beyond = await beyondPlan(record, args.planDeviations ?? []);
+            const description = beyond
+              ? [args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - beyond.length - 2), beyond]
+                  .filter(Boolean)
+                  .join('\n\n')
+              : args.description;
+            if (ciWatch) {
+              try {
+                // Before the push: a restart after it finds who published and since when.
+                ciWatch.begin(record.slug, record.project, Date.now());
+                began = true;
+              } catch (error) {
+                watchFailed(error);
+                throw new SandboxRefusal(
+                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
+                );
               }
             }
             return publishCheckout(
@@ -987,7 +1214,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 beforeRemote,
                 transportUrl: context.transportUrl,
               },
-              { project: record.projectId, title: args.title, description: args.description },
+              { project: record.projectId, title: args.title, description },
             );
           });
         } catch (error) {
@@ -1055,24 +1282,34 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     propose_plan: createTool({
       id: 'propose_plan',
       description:
-        'Post your development plan in the thread as a question and wait for the user. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is feedback to revise the plan with. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
-      inputSchema: z.object({
-        plan: z
-          .string()
-          .min(1)
-          .max(PLAN_MAX_CHARS)
-          .describe(
-            'The plan: repositories, how they connect, the changes, how to test them. Make it self-contained: include every answer and decision from this thread it depends on, since another model may carry it out with only the plan.',
-          ),
-      }),
+        'Post your development plan in the thread as a question and wait for the user. The harness first searches the cloned checkouts for each existing symbol at its base commit and refuses a plan whose callers are incomplete. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is feedback to revise the plan with. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
+      inputSchema: proposeInput,
       suspendSchema: z.object({
         question: z.string(),
         options: z.array(z.object({ label: z.string() })),
       }),
       resumeSchema: z.string(),
-      execute: async ({ plan }, toolContext) => {
+      execute: async (input, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
+        const parsed = validateToolInput(proposeInput, input, 'propose_plan');
+        if (parsed.error) throw new SandboxRefusal(parsed.error.message);
+        const plan: PlanContract = normalizePlan(parsed.data.plan);
+        let searchFailed = false;
+        const check = async () => {
+          await precheck({ authorize: false });
+          const slugs = new Set(readCheckouts(paths).map((record) => record.slug));
+          return checkPlan(plan, slugs, (text) =>
+            findReferences(text).catch((error: unknown) => {
+              context.signal.throwIfAborted();
+              searchFailed = true;
+              context.log.warn(
+                `plan search failed workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+              );
+              return null;
+            }),
+          );
+        };
         const agent = (
           toolContext as {
             agent?: {
@@ -1084,8 +1321,50 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         )?.agent;
         if (agent?.resumeData === undefined) {
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
+          const checked = await check();
+          const refuse = (problems: string[], after: string) =>
+            new SandboxRefusal(
+              `Refused: fix the plan and call propose_plan again.\n${problems.map((p) => `- ${p}`).join('\n')}${after}`,
+            );
+          if (checked.problems.length > 0) throw refuse(checked.problems, '');
+          const count =
+            checked.gaps.length > 0
+              ? takePlanRefusal(paths, context.runId, 'caller', PLAN_CALLER_REFUSALS)
+              : null;
+          if (count !== null) {
+            throw refuse(
+              checked.gaps,
+              `${searchFailed ? '\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+            );
+          }
+          const shown = renderPlanForSlack(plan, checked.searches, checked.gaps);
+          if (shown.length > PLAN_MAX_CHARS)
+            throw refuse(
+              [
+                `The plan as posted in Slack is ${shown.length - PLAN_MAX_CHARS} characters over its limit of ${PLAN_MAX_CHARS}: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes.`,
+              ],
+              '',
+            );
+          const handed = renderPlanForImplementer(
+            plan,
+            checked.searches,
+            checked.gaps,
+            readPlanRun(paths, context.runId).request,
+          ).length;
+          if (handed > IMPLEMENTER_CHARS)
+            throw refuse(
+              [
+                `The plan as handed to the implementer is ${handed - IMPLEMENTER_CHARS} characters over its limit of ${IMPLEMENTER_CHARS}: shorten callers' why and notes.`,
+              ],
+              '',
+            );
+          recordPlanCheck(paths, context.runId, {
+            planSha256: planSha256(JSON.stringify(plan)),
+            searches: checked.searches,
+            gaps: checked.gaps,
+          });
           await agent.suspend({
-            question: `${plan.trim()}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;
@@ -1100,23 +1379,75 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           matches &&
           (resume.via === 'button' ? answer === CONFIRM_PLAN : isPlanConfirmation(answer));
         if (confirmation) {
+          const hash = planSha256(JSON.stringify(plan));
+          const stored = readPlanRun(paths, context.runId).checked;
+          const { searches, gaps: unchecked } =
+            stored?.planSha256 === hash
+              ? stored
+              : await check().catch((error: unknown) => {
+                  context.signal.throwIfAborted();
+                  context.log.warn(
+                    `plan check failed at confirmation workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+                  );
+                  return {
+                    searches: [],
+                    gaps: ['The caller check could not run when the plan was confirmed.'],
+                  };
+                });
+          const previous = readPlanConfirmation(paths);
+          const inherited = previous
+            ? [
+                ...new Set([
+                  ...(await changedInThread()),
+                  ...(previous.inherited ?? []),
+                  ...(previous.plan ? plannedFiles(previous.plan) : []),
+                  ...Object.keys(readDeviationReasons(paths, previous.planSha256)),
+                ]),
+              ]
+            : [];
           recordPlanConfirmation(paths, {
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
             runId: context.runId,
-            planSha256: planSha256(plan),
+            planSha256: hash,
             via: resume.via,
+            plan,
+            searches,
+            unchecked,
+            ...(inherited.length > 0 ? { inherited } : {}),
           });
           context.log.info(
-            `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via}`,
+            `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,
           );
           await context.authorize();
-          if (await context.handoff?.(plan))
+          const { request } = readPlanRun(paths, context.runId);
+          if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked, request)))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
-          return 'The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.';
+          const notes = renderCallerCheck(searches, unchecked);
+          return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread.${notes ? `\n\n${notes}` : ''}`;
         }
         await context.authorize();
         return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nRevise the plan with that feedback (ask with ask_user if it is unclear) and call propose_plan again; the sandbox tools stay shut until a plan is confirmed.`;
+      },
+    }),
+
+    find_references: createTool({
+      id: 'find_references',
+      description:
+        'List the files of every cloned checkout that contain a fixed string at the commit it was cloned at, as <checkout>/<path> (lockfiles and minified files left out). Use it for each symbol, endpoint path, route, event or config key the plan changes, and list the matches as callers; propose_plan runs the same search.',
+      inputSchema: z.object({
+        search: oneLineSearch.describe(
+          'The fixed string as callers write it, such as a qualified name.',
+        ),
+      }),
+      execute: async ({ search }) => {
+        context.signal.throwIfAborted();
+        await context.authorize();
+        await precheck({ authorize: false });
+        const { matches, paths: shown } = await findReferences(search);
+        await context.authorize();
+        if (matches === 0) return `No file of the cloned checkouts contains ${search}.`;
+        return `${matches} files contain ${search}${matches > shown.length ? ` (the first ${shown.length})` : ''}:\n${shown.join('\n')}`;
       },
     }),
 

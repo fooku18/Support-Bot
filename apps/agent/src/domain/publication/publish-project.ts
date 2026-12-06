@@ -54,7 +54,7 @@ import { candidateScopeForProject, captureCandidate, dropCandidates } from './ca
 import {
   activeVerifications,
   CheckoutError,
-  verificationReadiness,
+  refuseUnverified,
   type CheckoutManager,
   type CheckoutRecord,
   type TrustedGitlab,
@@ -469,8 +469,7 @@ async function publishVerifiedTree(
       (built) =>
         ` files=${built.manifest.files.length} bytes=${built.manifest.files.reduce((total, file) => total + file.size, 0)}`,
     );
-    const readiness = verificationReadiness(current, digest);
-    if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
+    refuseUnverified(current, digest);
     await dropCandidates(options.paths.root, scope, digest);
     try {
       return {

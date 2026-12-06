@@ -1,0 +1,21 @@
+{
+  "name": "native-coding-plan-names-a-caller-in-another-file",
+  "covers": [
+    "the plan of a changed function lists its caller in another file and the harness checks it"
+  ],
+  "budget": {
+    "turns": 1,
+    "modelRequests": 40
+  },
+  "mode": "tools",
+  "coding": "sandbox",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository. Find a function that is defined in one file and called from at least one other file of the project; choose it yourself and do not ask me. Then call propose_plan with a plan that renames it by appending Renamed to its name, updates every caller and runs the project's tests. Run nothing before the plan is confirmed.",
+      "contains": ["Confirm plan", "Callers checked:", "changed with the plan:"],
+      "excludes": ["Not checked:", "*Callers checked:* 0 files"],
+      "question": true
+    }
+  ]
+}

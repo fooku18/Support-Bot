@@ -22,6 +22,7 @@ import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.
 import {
   planSha256,
   readPlanConfirmation,
+  readPlanRun,
   recordPlanConfirmation,
 } from '../../src/domain/sandbox/plan.js';
 import {
@@ -178,6 +179,7 @@ describe('the sandbox tool list', () => {
     expect(sandbox).toEqual({
       tools: [
         'propose_plan',
+        'find_references',
         'clone_repository',
         'mastra_workspace_read_file',
         'mastra_workspace_write_file',
@@ -444,8 +446,35 @@ describe('a sandbox that holds more than this thread recorded', () => {
 });
 
 describe('propose_plan', () => {
+  const PLAN = {
+    goal: 'Change the price label in group/app.',
+    acceptance: ['The label reads Price.'],
+    changes: [
+      {
+        file: `${SLUG}/README.md`,
+        what: 'Rename the label.',
+        symbols: [],
+        noSymbolsBecause: 'Only documentation text changes.',
+      },
+    ],
+    checks: [{ cwd: SLUG, command: 'npm test' }],
+    outOfScope: [],
+    assumptions: [],
+  };
+  const CALLER_PLAN = {
+    ...PLAN,
+    changes: [
+      {
+        file: `${SLUG}/src/util.js`,
+        what: 'Add a logger.',
+        symbols: [{ name: 'console.log', new: false, search: 'console.log(', callers: [] }],
+      },
+    ],
+  };
+  const QUESTION_END =
+    '\n\nTo start, press *Confirm plan* or reply `Confirm plan`. To change it, press *Change it* or reply with what to change.';
   /** propose_plan as the agent runs it: first the suspend, then the resume. */
-  async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan = 'the plan') {
+  async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan: object = PLAN) {
     const suspended: unknown[] = [];
     const result = await t.call(
       'propose_plan',
@@ -459,8 +488,11 @@ describe('propose_plan', () => {
     );
     return { result, suspended };
   }
-  const answer = (t: Awaited<ReturnType<typeof toolsFixture>>, value: string, plan = 'the plan') =>
-    t.call('propose_plan', { plan }, { agent: { toolCallId: 'call-plan', resumeData: value } });
+  const answer = (
+    t: Awaited<ReturnType<typeof toolsFixture>>,
+    value: string,
+    plan: object | string = PLAN,
+  ) => t.call('propose_plan', { plan }, { agent: { toolCallId: 'call-plan', resumeData: value } });
   const resumed = (
     via: PlanResume['via'],
     value: string,
@@ -471,12 +503,20 @@ describe('propose_plan', () => {
 
   it('posts the plan as a question with both ways to confirm and the button choices', async () => {
     const t = await toolsFixture();
-    const { result, suspended } = await propose(t, 'Change the price label in group/app.');
+    await t.call('clone_repository', { project: PROJECT });
+    const { result, suspended } = await propose(t);
     expect(result).toBeUndefined();
     expect(suspended).toEqual([
       {
-        question:
-          'Change the price label in group/app.\n\nTo start, press *Confirm plan* or reply `Confirm plan`. To change it, press *Change it* or reply with what to change.',
+        question: [
+          '*Goal:* Change the price label in group/app.',
+          '*Changes*',
+          `• \`${SLUG}\`: Rename the label.`,
+          '*Done when*',
+          '• The label reads Price.',
+          `*Checks:* \`npm test\` in \`${SLUG}\``,
+          `*Callers checked:* 0 files for 0 symbols.${QUESTION_END}`,
+        ].join('\n'),
         options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
       },
     ]);
@@ -484,7 +524,97 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBe(0);
   });
 
-  it('the button path: a press of Confirm plan records the confirmation', async () => {
+  it('refuses a plan that misses a caller three times per run, then posts it with the gap marked as not checked', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    for (const attempt of [1, 2, 3])
+      await expect(propose(t, CALLER_PLAN)).rejects.toThrow(
+        new RegExp(`also matches \`${SLUG}/src/index\\.js\`[\\s\\S]*Caller check ${attempt} of 3`),
+      );
+    const { suspended } = await propose(t, CALLER_PLAN);
+    expect((suspended[0] as { question: string }).question).toMatch(
+      /\*Callers checked:\* 0 files for 1 symbols\.\n\*Not checked:\* 1 caller gap; the implementer gets the list/,
+    );
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    const result = String(await answer(t, CONFIRM_PLAN, CALLER_PLAN));
+    expect(result).toMatch(
+      /confirmed the plan[\s\S]*## Caller check\n\n- Not checked: .*src\/index\.js/,
+    );
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      searches: [
+        {
+          file: `${SLUG}/src/util.js`,
+          search: 'console.log(',
+          matches: 1,
+          paths: [`${SLUG}/src/index.js`],
+        },
+      ],
+      unchecked: [expect.stringMatching(/src\/index\.js/)],
+    });
+  });
+
+  it('counts caller-check refusals per run across its segments, such as an ask_user resume', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
+    await t.nextRun({ runId: 'run-1' });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 2 of 3/);
+    await t.nextRun({ runId: 'run-new', request: 'Another request.' });
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
+  });
+
+  it('marks a search that could not run as a gap and tells only the planner to retry it', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await expect(propose(t, CALLER_PLAN)).rejects.not.toThrow(/not a fault of the plan/);
+    const file = path.join(t.paths.root, 'checkouts.json');
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    state.checkouts[0].baseCommit = '0'.repeat(40);
+    fs.writeFileSync(file, JSON.stringify(state));
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(
+      /its search `console\.log\(` could not run, so its callers are not checked\.\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it\.\nCaller check 2 of 3/,
+    );
+  });
+
+  it('refuses a plan outside the cloned checkouts and one too long for Slack every time', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    for (let i = 0; i < 4; i++)
+      await expect(
+        propose(t, { ...PLAN, changes: [{ ...PLAN.changes[0], file: 'other/README.md' }] }),
+      ).rejects.toThrow(/must be a path <checkout>\/<file> in a cloned checkout/);
+    const long = {
+      ...PLAN,
+      changes: Array.from({ length: 12 }, (_, i) => ({
+        ...PLAN.changes[0],
+        file: `${SLUG}/doc-${i}.md`,
+        what: `${i} ${'w'.repeat(250)}`,
+      })),
+    };
+    await expect(propose(t, long)).rejects.toThrow(/characters over its limit of 2500/);
+    const wide = {
+      ...PLAN,
+      changes: Array.from({ length: 3 }, (_, c) => ({
+        file: `${SLUG}/src/wide-${c}.js`,
+        what: 'Add helpers.',
+        symbols: Array.from({ length: 6 }, (_, s) => ({
+          name: `helper${c}${s}`,
+          new: true,
+          callers: Array.from({ length: 25 }, (_, k) => ({
+            path: `${SLUG}/src/${'c'.repeat(250)}-${c}-${s}-${k}.js`,
+            needsChange: false,
+            why: 'w'.repeat(200),
+          })),
+        })),
+      })),
+    };
+    await expect(propose(t, wide)).rejects.toThrow(
+      /The plan as handed to the implementer is \d+ characters over its limit of 150000/,
+    );
+    expect(readPlanConfirmation(t.paths)).toBeNull();
+  });
+
+  it('the button path: a press of Confirm plan records the confirmation with the plan', async () => {
     const t = await toolsFixture();
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/confirmed the plan/);
@@ -492,8 +622,11 @@ describe('propose_plan', () => {
       confirmedBy: 'U1',
       confirmedAtMs: expect.any(Number),
       runId: 'run-2',
-      planSha256: planSha256('the plan'),
+      planSha256: planSha256(JSON.stringify(PLAN)),
       via: 'button',
+      plan: PLAN,
+      searches: [],
+      unchecked: [],
     });
     // The sandbox tools now run.
     await t.call('clone_repository', { project: PROJECT });
@@ -568,6 +701,104 @@ describe('propose_plan', () => {
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     expect(readPlanConfirmation(t.paths)).toBeNull();
     expect(t.acquires()).toBe(0);
+  });
+
+  it('the confirmation records the check made when the plan was posted, without searching again', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    for (let i = 0; i < 3; i++) await propose(t, CALLER_PLAN).catch(() => undefined);
+    await propose(t, CALLER_PLAN);
+    fs.rmSync(path.join(t.mirrorDir, '.git'), { recursive: true, force: true });
+    await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+    expect(String(await answer(t, CONFIRM_PLAN, CALLER_PLAN))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      searches: [{ matches: 1, paths: [`${SLUG}/src/index.js`] }],
+      unchecked: [expect.stringMatching(/src\/index\.js/)],
+    });
+  });
+
+  it('a confirmation whose stored arguments carry null for optional fields confirms the posted plan', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const symbol = { name: 'label', new: true, callers: [] };
+    await propose(t, {
+      ...PLAN,
+      outOfScope: undefined,
+      changes: [{ ...PLAN.changes[0], symbols: [symbol] }],
+    });
+    await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+    const raw = JSON.stringify({
+      ...PLAN,
+      outOfScope: null,
+      notes: null,
+      changes: [{ ...PLAN.changes[0], symbols: [{ ...symbol, search: null }] }],
+    });
+    expect(String(await answer(t, CONFIRM_PLAN, raw))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)?.planSha256).toBe(
+      readPlanRun(t.paths, 'run-1').checked?.planSha256,
+    );
+  });
+
+  it('a later plan inherits what the thread changed before it', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/follow.js`, content: 'f\n' });
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN, {
+      ...PLAN,
+      changes: [{ ...PLAN.changes[0], file: `${SLUG}/src/util.js` }],
+    });
+    expect(readPlanConfirmation(t.paths)?.inherited).toContain(`${SLUG}/src/follow.js`);
+  });
+
+  it('a handoff gets the request of the planning run and the whole plan for the implementer', async () => {
+    const t = await toolsFixture();
+    const handed: string[] = [];
+    await t.nextRun({ runId: 'run-plan', request: 'Rename the price label, please.' });
+    await t.nextRun({
+      runId: 'run-plan',
+      ...resumed('button', CONFIRM_PLAN),
+      handoff: async (plan) => (handed.push(plan), true),
+    });
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/Another model carries it out/);
+    expect(handed).toHaveLength(1);
+    for (const part of [
+      '# The request\n\n',
+      'Rename the price label, please.',
+      '# Confirmed plan\n\nChange the price label in group/app.',
+      '## Done when\n\n- The label reads Price.',
+      `### \`${SLUG}/README.md\`\n\nRename the label.\n\nNo symbols: Only documentation text changes.`,
+      `## Checks\n\n- \`npm test\` in \`${SLUG}\``,
+    ])
+      expect(handed[0]).toContain(part);
+  });
+
+  it('find_references lists the files that contain a string at the base commit, before and after the confirmation', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    expect(await t.text('find_references', { search: 'console.log(' })).toBe(
+      `1 files contain console.log(:\n${SLUG}/src/index.js`,
+    );
+    expect(await t.text('find_references', { search: 'nowhere at all' })).toBe(
+      'No file of the cloned checkouts contains nowhere at all.',
+    );
+    t.confirm();
+    await t.nextRun();
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/later.js`,
+      content: 'console.log(2);\n',
+    });
+    expect(await t.text('find_references', { search: 'console.log(' })).toMatch(/^1 files/);
+  });
+
+  it('a confirmation recorded before the plan contract, without the plan, still opens the sandbox', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    expect(readPlanConfirmation(t.paths)).not.toHaveProperty('plan');
+    await t.call('clone_repository', { project: PROJECT });
+    expect(await t.text('exec', { command: 'echo legacy' })).toContain('legacy');
   });
 
   it('holds for the thread: a follow-up run and a run after a cancel use the sandbox without a new plan', async () => {

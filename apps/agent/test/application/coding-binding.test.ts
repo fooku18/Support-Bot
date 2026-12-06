@@ -269,7 +269,7 @@ it('sandbox mode without a ready assignment: no coding context, zero sandbox acq
     token: 'fixture-cli-token',
     sandbox,
   });
-  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-1' });
+  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-2' });
   const context = await coding.prepare({
     identity,
     signal: new AbortController().signal,

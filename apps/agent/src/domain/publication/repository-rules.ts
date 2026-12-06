@@ -152,7 +152,7 @@ function matches(file: string, pattern: string): boolean {
   }
 }
 
-function normalizeWorkspacePath(raw: string): string | null {
+export function normalizeWorkspacePath(raw: string): string | null {
   const normalized = path.posix.normalize(raw.replace(/\\/g, '/').replace(/^\/+/, '') || '.');
   if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) return null;
   return normalized.replace(/\/+$/, '');
