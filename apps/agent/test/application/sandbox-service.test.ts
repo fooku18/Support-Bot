@@ -5,6 +5,9 @@
  * resume (the plan's confirmation) is admitted only for the run's requester
  * and owner; the lifecycle's sweep runs periodically.
  */
+import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
+import { nativeConfiguration } from '../../src/application/configuration/native-configuration.js';
+import { testSelection } from '../model-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { digest } from '../../src/application/agent-support.js';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
@@ -23,6 +26,34 @@ it("a user's cancel suspends the thread's sandbox after the run stopped, outside
   // Tracked work: closing the service waits for it.
   await service.close();
   expect(sandbox.afterCancel).toHaveBeenCalledExactlyOnceWith(workspaceId);
+});
+
+it('records a fix cancellation only while its requester still owns the task', async () => {
+  let owned = true;
+  const cancel = vi.fn((..._values: unknown[]) => ({
+    rows: owned ? [{}] : [],
+    rowCount: Number(owned),
+  }));
+  const s = setup(
+    {},
+    {
+      query: (sql, values) =>
+        sql.includes('WITH current_owner AS') && sql.includes('FOR SHARE')
+          ? cancel(...values)
+          : null,
+    },
+  );
+  s.row.accepted = { ...s.row.accepted, eventId: 'ci-fix:group__app:100' };
+  try {
+    await expect(s.service.cancel(RUN, 'U1', 'owner-1')).resolves.toMatchObject({ runId: RUN });
+    owned = false;
+    await expect(s.service.cancel(RUN, 'U1', 'owner-1')).rejects.toMatchObject({
+      code: 'stale_owner',
+    });
+    expect(cancel.mock.calls).toEqual(Array(2).fill([RUN, 'U1', s.row.task_key, 'owner-1']));
+  } finally {
+    await s.service.close();
+  }
 });
 
 it('admits a resume (the plan confirmation) only for the run’s requester and owner', async () => {
@@ -96,7 +127,13 @@ function watchOf(workspaceThread = request): CiWatch {
     publishedAtMs: 1,
     startedAtMs: 1,
     attempts: 1,
-    fix: { pipelineId: 100, eventId: 'ci-fix:group__app:100', sha: 'a'.repeat(40), startedAtMs: 1 },
+    fix: {
+      retry: 0,
+      pipelineId: 100,
+      eventId: 'ci-fix:group__app:100',
+      sha: 'a'.repeat(40),
+      startedAtMs: 1,
+    },
     thread: {
       installationId: workspaceThread.installationId,
       teamId: workspaceThread.teamId,
@@ -448,6 +485,7 @@ it("a fix run suspended on a question waits while the question's notice awaits p
         )
       )
         return { rows: [{ run_id: 'run-fix' }], rowCount: 1 };
+      if (values[1] === 'fix-config-refusal') return { rows: [], rowCount: 0 };
       // Answers the actions the query asks for (also the query before C-R9-02).
       if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')) {
         const asked = ['cancel', 'notice:failure'].filter((a) => sql.includes(`'${a}'`));
@@ -523,6 +561,47 @@ it("no fix run takes the thread from an owner's question whose notice awaits pre
   ).toBe(false);
   await s.service.close();
 });
+
+it.each([1, 2] as const)(
+  'checks the predecessor of retry %i under the ownership lock',
+  async (retry) => {
+    vi.useFakeTimers();
+    const watch = withWatch();
+    const saved = watchOf();
+    const base = saved.fix!.eventId;
+    saved.fix = { ...saved.fix!, retry, eventId: `${base}:r${retry}` };
+    const s = setup(watch.binding, {
+      send: async () => ({ ts: '1794740099.000001' }),
+      query: (sql) =>
+        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key')
+          ? { rows: [], rowCount: 0 }
+          : null,
+      clientQuery: (sql, values) => {
+        if (sql.includes('FOR UPDATE OF t')) return { rows: [s.row], rowCount: 1 };
+        if (
+          sql.startsWith('SELECT run_id FROM native_agents.requests') &&
+          values[1] === (retry === 1 ? base : base + ':r1')
+        )
+          return { rows: [{ run_id: 'previous' }], rowCount: 1 };
+        return null;
+      },
+    });
+    await passOnce(s);
+    expect(await watch.hooks().admitFix(s.workspaceId, saved, 'fix', () => true)).toEqual({
+      outcome: 'refused',
+      reason: 'ci_fix_unpublished',
+    });
+    expect(
+      s.client.query.mock.calls.some(
+        ([sql, args]) => sql.includes("action='cancel'") && args?.[0] === 'previous',
+      ),
+    ).toBe(true);
+    expect(
+      s.client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO native_agents.requests')),
+    ).toBe(false);
+    await s.service.close();
+  },
+);
 
 it("a fix run needs the watch's GitLab assignment in the channel, at admission and before it runs (C-R9-01)", async () => {
   vi.useFakeTimers();
@@ -1189,3 +1268,162 @@ function insertActions(actions: Set<string>, sql: string, values: unknown[]) {
     });
   return { rows, rowCount: rows.length };
 }
+
+it('defers fix admission on a transient settings refusal before inserting a request', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    configured: () => {
+      throw new ConfigUnavailable('CONFIG_TIMEOUT', true);
+    },
+  });
+  await passOnce(s);
+  expect(await watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).toEqual({
+    outcome: 'busy',
+    reason: 'CONFIG_TIMEOUT',
+  });
+  expect(
+    s.client.query.mock.calls.some(([sql]) =>
+      String(sql).includes('INSERT INTO native_agents.requests'),
+    ),
+  ).toBe(false);
+  await s.service.close();
+});
+
+it('propagates a permanent settings error before fix admission', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const error = new ConfigUnavailable('CONFIG_DOCUMENT', false);
+  const s = setup(watch.binding, {
+    send: async () => ({ ts: '1794740099.000001' }),
+    configured: () => {
+      throw error;
+    },
+  });
+  await passOnce(s);
+  await expect(watch.hooks().admitFix(s.workspaceId, watchOf(), 'fix', () => true)).rejects.toBe(
+    error,
+  );
+  await s.service.close();
+});
+
+it.each([true, false])(
+  'handles a fix tool refusal when marker persistence succeeds: %s',
+  async (persisted) => {
+    vi.useFakeTimers();
+    const watch = withWatch();
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 503 }));
+    const read = nativeConfiguration({
+      adminUrl: 'http://admin',
+      adminToken: 'synthetic',
+      deployment: {
+        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+        admission: { global: 5, perThread: 1 },
+        execution: { maxInferenceInvocations: 4 },
+      },
+    });
+    let marker: unknown;
+    let cancelled = false;
+    let uncertain = false;
+    let failedReceipt = false;
+    let checkingTool = false;
+    const eventId = 'ci-fix:group__app:100';
+    const s = setup(
+      {
+        ...watch.binding,
+        prepare: async ({ authorize }) => {
+          checkingTool = true;
+          await expect(authorize()).rejects.toMatchObject({
+            code: 'CONFIG_HTTP_503',
+            transient: true,
+          });
+          checkingTool = false;
+          return undefined;
+        },
+      },
+      {
+        configured: async () => {
+          if (checkingTool) await read();
+        },
+        storage: { getStore: async () => undefined },
+        clientQuery: (sql, values) => {
+          if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
+            if (!persisted) throw new Error('marker write failed');
+            marker = values[0];
+            return { rows: [], rowCount: 1 };
+          }
+          return null;
+        },
+        query: (sql, values) => {
+          if (sql.startsWith('SELECT owner FROM native_agents.tasks')) {
+            const insert = s.client.query.mock.calls.find(([q]) =>
+              q.includes('INSERT INTO native_agents.requests'),
+            );
+            return { rows: insert ? [{ owner: insert[1]?.[3] }] : [], rowCount: insert ? 1 : 0 };
+          }
+          if (
+            sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key') ||
+            sql.endsWith("action='cancel'")
+          )
+            return { rows: [], rowCount: 0 };
+          if (sql.startsWith('SELECT run_id FROM native_agents.requests'))
+            return { rows: [{ run_id: marker }], rowCount: 1 };
+          if (values[1] === 'fix-config-refusal')
+            return {
+              rows: [{}],
+              rowCount:
+                marker &&
+                values[0] === marker &&
+                !(
+                  uncertain &&
+                  sql.includes("task_key=$3 AND outcome='uncertain'") &&
+                  values[2] === buildTaskKey(request)
+                ) &&
+                !(failedReceipt && sql.includes('WHERE run_id=$1)')) &&
+                !(cancelled && sql.includes("action='cancel'"))
+                  ? 1
+                  : 0,
+            };
+          return null;
+        },
+      },
+    );
+    s.services.mockResolvedValue({
+      unavailable: [],
+      enabled: new Set(),
+      services: {},
+      catalog: {},
+    });
+    try {
+      await passOnce(s);
+      const started = s.service.start({ ...request, eventId });
+      await vi.advanceTimersByTimeAsync(1000);
+      const { runId } = await started;
+      if (!persisted) {
+        expect(s.warn).toHaveBeenCalledWith(expect.stringContaining('config refusal marker'));
+        return;
+      }
+      expect(s.client.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '2s'");
+      expect(marker).toBe(runId);
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({
+        state: 'ended',
+        runId,
+        transientConfigRefusal: true,
+      });
+      uncertain = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+      uncertain = false;
+      failedReceipt = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+      failedReceipt = false;
+      cancelled = true;
+      expect(await watch.hooks().fixRun(watchOf(), eventId)).toEqual({ state: 'ended', runId });
+    } finally {
+      fetch.mockRestore();
+      await s.service.close();
+    }
+  },
+);

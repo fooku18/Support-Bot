@@ -18,6 +18,42 @@ import {
 
 const ignoreHeldConnectionError = () => undefined;
 
+export async function cancelFix(
+  client: Pick<PoolClient, 'query'>,
+  runId: string,
+  actor: string,
+  taskKey: string,
+  owner: string,
+) {
+  // Serialize a fix cancellation with retry admission's ownership transfer.
+  const current = await client.query(
+    `WITH current_owner AS (
+      SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4 FOR SHARE
+    ), recorded AS (
+      INSERT INTO native_agents.actions(run_id,action,actor)
+      SELECT $1,'cancel',$2 FROM current_owner ON CONFLICT DO NOTHING
+    ) SELECT 1 FROM current_owner`,
+    [runId, actor, taskKey, owner],
+  );
+  if (!current.rowCount) fail('stale_owner');
+}
+
+export async function retryableFix(
+  client: Pick<PoolClient, 'query'>,
+  runId: string,
+  taskKey: string,
+) {
+  // A failed receipt can follow a successful branch push and a refused MR update.
+  const refusal = await client.query(
+    `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
+             (SELECT 1 FROM native_agents.publications WHERE run_id=$1)
+             AND NOT EXISTS (SELECT 1 FROM native_agents.publications WHERE task_key=$3 AND outcome='uncertain')
+             AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
+    [runId, 'fix-config-refusal', taskKey],
+  );
+  return Boolean(refusal.rowCount);
+}
+
 /** Application receipts and segment leases only. Framework execution stays in Mastra.
  * The caller retains the advisory-lock connection across admission and execution. */
 export function createNativeAgentStorage(pool: Pool) {

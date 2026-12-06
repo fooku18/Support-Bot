@@ -261,3 +261,291 @@ describe('posting charts', () => {
     }
   });
 });
+
+describe('Markdown tables', () => {
+  const table = '| Service | State |\n| --- | --- |\n| API | Ready |';
+  const fallback = 'Service, State\n- API, Ready';
+  const rows = [
+    ['Service', 'State'],
+    ['API', 'Ready'],
+  ].map((row) => row.map((text) => ({ type: 'raw_text', text })));
+  const block = {
+    type: 'table',
+    column_settings: [{ is_wrapped: true }, { is_wrapped: true }],
+    rows,
+  };
+
+  it('renders a table alone, and several tables around a chart in order', () => {
+    expect(replyBlocks(table)).toEqual([block]);
+    expect(replyBlocks([table, fence(line), table].join('\n'))).toEqual([
+      block,
+      chartBlock(JSON.stringify(line)),
+      { type: 'markdown', text: fallback },
+    ]);
+  });
+
+  it('keeps totals in the same table across body dividers', () => {
+    const text = [
+      '| Item | Count |',
+      '| --- | --- |',
+      '| A | 1 |',
+      '| B | 2 |',
+      '|---|---|',
+      '|:---|---:|',
+      '| **Total** | 3 |',
+    ].join('\n');
+    expect(replyBlocks(text)).toMatchObject([
+      {
+        type: 'table',
+        rows: [
+          [{ text: 'Item' }, { text: 'Count' }],
+          [{ text: 'A' }, { text: '1' }],
+          [{ text: 'B' }, { text: '2' }],
+          [{ elements: [{ elements: [{ text: 'Total', style: { bold: true } }] }] }, { text: '3' }],
+        ],
+      },
+    ]);
+  });
+
+  it('keeps single-dash placeholders as data', () => {
+    expect(replyBlocks(table + '\n| - | - |')).toEqual([
+      {
+        ...block,
+        rows: [
+          ...rows,
+          [
+            { type: 'raw_text', text: '-' },
+            { type: 'raw_text', text: '-' },
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it('preserves fenced examples verbatim alongside a rendered table', () => {
+    const example = '~~~~md\n' + table + '\n~~~~';
+    expect(replyBlocks(example + '\n' + table)).toEqual([
+      { type: 'markdown', text: example },
+      block,
+    ]);
+  });
+
+  it('uses a readable list when row, column or message cell-text limits are exceeded', () => {
+    const wide = Array.from({ length: 21 }, (_, i) => 'c' + i);
+    for (const text of [
+      table + '\n| API | Ready |'.repeat(99),
+      [wide, wide.map(() => '---'), wide].map((row) => row.join('|')).join('\n'),
+      table.replace('Ready', 'x'.repeat(10000)),
+    ]) {
+      expect(replyBlocks(text)).toEqual([
+        { type: 'markdown', text: expect.stringContaining('\n- ') },
+      ]);
+    }
+    const large = table.replace('Ready', 'x'.repeat(5500));
+    expect(replyBlocks(large + '\n\n' + large)).toMatchObject([
+      { type: 'table' },
+      { type: 'markdown' },
+    ]);
+  });
+
+  it('pads short rows and folds overflow into the final cell, including pipes in code', () => {
+    const text =
+      table + '\n| Jobs |\n| Worker | Paused | overflow |\n| Shell | `ps aux | grep node` |';
+    expect(replyBlocks(text)).toEqual([
+      {
+        ...block,
+        rows: [
+          ...rows,
+          ...[
+            ['Jobs', ''],
+            ['Worker', 'Paused | overflow'],
+          ].map((row) => row.map((text) => ({ type: 'raw_text', text }))),
+          [
+            { type: 'raw_text', text: 'Shell' },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [{ type: 'text', text: 'ps aux | grep node', style: { code: true } }],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    ['`ps aux | grep node`', 'ps aux | grep node'],
+    ['``echo `cmd` | cat``', 'echo `cmd` | cat'],
+  ])('keeps %s in the first column', (span, code) => {
+    const [part] = replyParts(table + '\n| ' + span + ' | Lists node processes |');
+    expect(part?.kind === 'table' && part.block.rows.at(-1)).toEqual([
+      {
+        type: 'rich_text',
+        elements: [
+          {
+            type: 'rich_text_section',
+            elements: [{ type: 'text', text: code, style: { code: true } }],
+          },
+        ],
+      },
+      { type: 'raw_text', text: 'Lists node processes' },
+    ]);
+  });
+
+  it.each(['a || b', '^(foo|bar)$'])('preserves the original pipes in code: %s', (code) => {
+    const text = table + '\n| Example | `' + code + '` |';
+    const [part] = replyParts(text);
+    expect(part?.kind === 'table' && part.block.rows.at(-1)?.[1]).toEqual({
+      type: 'rich_text',
+      elements: [
+        {
+          type: 'rich_text_section',
+          elements: [{ type: 'text', text: code, style: { code: true } }],
+        },
+      ],
+    });
+  });
+
+  it('keeps the compact source when the list is the same size or larger', () => {
+    const equalLength = 'A|B|C\n-|-|-\n1|2|3';
+    expect(replyParts(equalLength)).toMatchObject([{ kind: 'table', text: equalLength }]);
+    const source = ['A|B|C', '-|-|-', ...Array(1998).fill('1|2|3')].join('\n');
+    expect(source).toHaveLength(11999);
+    expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
+  });
+
+  it('keeps neighbouring text and a compact demoted table within the original reply length', () => {
+    const source = ['Before', 'A|B|C', '-|-|-', ...Array(1996).fill('1|2|3'), 'After'].join('\n');
+    expect(source).toHaveLength(12000);
+    expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
+  });
+
+  it('renders links, bold and inline code in rich cells and retains the content in history', () => {
+    const formatted = table.replace('API', '**API** uses `GET` ([docs](https://x.y))');
+    const elements = [
+      { type: 'text', text: 'API', style: { bold: true } },
+      { type: 'text', text: ' uses ' },
+      { type: 'text', text: 'GET', style: { code: true } },
+      { type: 'text', text: ' (' },
+      { type: 'link', text: 'docs', url: 'https://x.y' },
+      { type: 'text', text: ')' },
+    ];
+    const blocks = replyBlocks(formatted);
+    expect(blocks).toEqual([
+      {
+        ...block,
+        rows: [
+          rows[0],
+          [{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] }, rows[1]![1]],
+        ],
+      },
+    ]);
+    expect(flattenOwnAnswer({ blocks })).toContain('API uses GET');
+  });
+
+  it('keeps non-table pipes and four-space-indented code byte identical', () => {
+    for (const text of [
+      '\n  a | b  \r\n',
+      table
+        .split('\n')
+        .map((line) => '    ' + line)
+        .join('\n'),
+    ]) {
+      expect(replyBlocks(text)).toEqual([{ type: 'markdown', text }]);
+    }
+  });
+
+  it('keeps escaped pipes inside a single cell', () => {
+    expect(replyBlocks(table.replace('API', 'API\\|Worker'))).toEqual([
+      { ...block, rows: [rows[0], [{ type: 'raw_text', text: 'API|Worker' }, rows[1]![1]]] },
+    ]);
+  });
+
+  it('renders exactly 100 rows, 20 columns and 10,000 cell characters', () => {
+    const row = Array(20).fill('12345').join('|');
+    const text = [row, Array(20).fill('---').join('|'), ...Array(99).fill(row)].join('\n');
+    const parts = replyParts(text);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]?.kind === 'table' && parts[0].block.rows).toHaveLength(100);
+  });
+
+  it('keeps the native slot for a fitting table after an oversized table', () => {
+    const oversized = table.replace('Ready', 'x'.repeat(10000));
+    expect(replyBlocks(oversized + '\n\n' + table)).toMatchObject([{ type: 'markdown' }, block]);
+  });
+
+  it.each(['team__shop__api', '2 ** 3 ** 4', '*italics* and ~~strike~~'])(
+    'keeps literal cell text %s',
+    (value) => {
+      expect(replyBlocks(table.replace('API', value))).toEqual([
+        { ...block, rows: [rows[0], [{ type: 'raw_text', text: value }, rows[1]![1]]] },
+      ]);
+    },
+  );
+
+  it('renders a link within bold text', () => {
+    expect(replyBlocks(table.replace('API', '**See [MR !12](https://g.l/x)**'))).toMatchObject([
+      {
+        ...block,
+        rows: [
+          rows[0],
+          [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'text', text: 'See ', style: { bold: true } },
+                    { type: 'link', text: 'MR !12', url: 'https://g.l/x', style: { bold: true } },
+                  ],
+                },
+              ],
+            },
+            rows[1]![1],
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it('renders an HTML line break within a cell', () => {
+    expect(replyBlocks(table.replace('API', 'API<br>Jobs'))).toEqual([
+      { ...block, rows: [rows[0], [{ type: 'raw_text', text: 'API\nJobs' }, rows[1]![1]]] },
+    ]);
+  });
+
+  it('keeps table data in subsequent thread context', () => {
+    expect(flattenOwnAnswer({ blocks: replyBlocks('Summary\n' + table) })).toContain('Ready');
+  });
+
+  it.each([
+    { error: 'invalid_blocks', chart: false },
+    { error: 'invalid_blocks', chart: true },
+    { error: 'invalid_attachments', chart: false },
+  ])('retries $error with the table list and footer (chart $chart)', async ({ error, chart }) => {
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce({ data: { error } })
+      .mockResolvedValueOnce({ ok: true });
+    await postMessage(
+      { webClient: { chat: { postMessage: post } } as unknown as WebClient, botUserId: 'UBOT' },
+      {
+        text: chart ? table + '\n' + fence(line) : table,
+        footer: 'Done',
+        channel: 'C1',
+        thread_ts: '1.0',
+        delivery: { operationId: 'table', revision: 1, answer: true },
+      },
+    );
+    expect(post.mock.calls[0]?.[0].text).toContain(fallback);
+    expect(post.mock.calls[1]?.[0].blocks).toEqual([
+      { type: 'markdown', text: chart ? fallback + '\n\n' + CHART_NOT_SHOWN : fallback },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: 'Done' }] },
+    ]);
+  });
+});

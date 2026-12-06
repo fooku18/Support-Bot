@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 const fixtureSdkToken = randomBytes(24).toString('hex');
@@ -18,6 +18,10 @@ const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
 )('pg');
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
+import {
+  cancelFix,
+  retryableFix,
+} from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
 import { nativeStore } from '../../../apps/agent/src/infrastructure/storage/native-store.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
@@ -1658,6 +1662,72 @@ try {
       return { handle: a.handle, actions, result };
     });
   } else if (phase === 'boundary-busy') {
+    await check('ci-fix-cancellation-and-retry-serialize-in-both-lock-orders', async () => {
+      const first = await pool.connect();
+      const second = await pool.connect();
+      try {
+        for (const cancelFirst of [true, false]) {
+          const runId = randomUUID();
+          const owner = randomUUID();
+          const taskKey = 'fix-race-' + runId;
+          await first.query('BEGIN');
+          await first.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+            taskKey,
+            owner,
+          ]);
+          await first.query(
+            `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+            VALUES($1,$2,'ci-fix:group__app:100',$3,'{}','synthetic')`,
+            [runId, taskKey, owner],
+          );
+          await first.query(
+            "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal','UOWNER')",
+            [runId],
+          );
+          await first.query('COMMIT');
+          await first.query('BEGIN');
+          await second.query('BEGIN');
+          await second.query("SET LOCAL statement_timeout = '10s'");
+          const lock = 'SELECT owner FROM native_agents.tasks WHERE task_key=$1 FOR UPDATE';
+          if (cancelFirst) await cancelFix(first, runId, 'UOWNER', taskKey, owner);
+          else {
+            await first.query(lock, [taskKey]);
+            assert(await retryableFix(first, runId, taskKey));
+            await first.query('UPDATE native_agents.tasks SET owner=$2 WHERE task_key=$1', [
+              taskKey,
+              randomUUID(),
+            ]);
+          }
+          const contender = cancelFirst
+            ? second.query(lock, [taskKey])
+            : assert.rejects(cancelFix(second, runId, 'UOWNER', taskKey, owner), {
+                code: 'stale_owner',
+              });
+          // Observe the wait before releasing the winning transaction.
+          try {
+            for (let attempt = 0; ; attempt++) {
+              const { rows } = await first.query(
+                'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked',
+                [second.processID],
+              );
+              if (rows[0].blocked) break;
+              assert(attempt < 100, 'second session did not wait for the ownership lock');
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+          } finally {
+            await first.query('COMMIT');
+            await contender;
+          }
+          assert.equal(await retryableFix(second, runId, taskKey), !cancelFirst);
+          await second.query('COMMIT');
+        }
+        return { cancelFirst: 'retry refused', retryFirst: 'stale_owner' };
+      } finally {
+        await Promise.all([first.query('ROLLBACK'), second.query('ROLLBACK')]);
+        first.release();
+        second.release();
+      }
+    });
     await check('busy-refusal-preserves-active-owner-and-followup-retry', async () => {
       const input = makeInput('HOLD_BOUNDARY', '1794740050.100050', 'busy-active');
       const started = new Promise<void>((resolve) => {

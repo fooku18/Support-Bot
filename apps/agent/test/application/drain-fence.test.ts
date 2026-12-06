@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { digest } from '../../src/application/agent-support.js';
+import { fixEventId } from '../../src/domain/publication/ci-watch.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 
 import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
@@ -92,17 +93,20 @@ it('counts a held watch pass until its write settles and defers fix admission as
   await vi.advanceTimersByTimeAsync(500);
   expect(pass).toHaveBeenCalledTimes(1);
   expect(await agent.operations()).toMatchObject({ admitted: 1, idle: false });
-  expect(
-    await hooks.admitFix(
-      digest('v1:I1:T1:C1:1.0'),
-      {
-        fix: { eventId: 'fix' },
-        thread: { installationId: 'I1', teamId: 'T1', channelId: 'C1', rootTs: '1.0' },
-      } as never,
-      'fix',
-      () => true,
-    ),
-  ).toEqual({ outcome: 'busy', reason: 'native_agent_fenced' });
+  for (const retry of [0, 1, 2] as const) {
+    expect(
+      await hooks.admitFix(
+        digest('v1:I1:T1:C1:1.0'),
+        {
+          slug: 'group__app',
+          fix: { retry, pipelineId: 100, eventId: fixEventId('group__app', 100, retry) },
+          thread: { installationId: 'I1', teamId: 'T1', channelId: 'C1', rootTs: '1.0' },
+        } as never,
+        'fix',
+        () => true,
+      ),
+    ).toEqual({ outcome: 'busy', reason: 'native_agent_fenced' });
+  }
   finishWrite();
   await vi.advanceTimersByTimeAsync(100);
   expect(await agent.operations()).toMatchObject({ admitted: 0, idle: true });

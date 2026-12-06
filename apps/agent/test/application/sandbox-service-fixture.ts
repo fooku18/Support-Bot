@@ -96,10 +96,11 @@ export function setupSandboxService(
   };
   const connect = vi.fn(async () => client);
   const services = vi.fn();
+  const warn = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
-    log: { info() {}, warn() {}, error() {} },
+    log: { info() {}, warn, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,
     configuration: async () => {
       const cfg = deriveCoordinatorConfig(
@@ -129,7 +130,7 @@ export function setupSandboxService(
           execution: { maxInferenceInvocations: 4 },
         },
       );
-      more.configured?.(cfg);
+      await more.configured?.(cfg);
       return cfg;
     },
     authority: vi.fn().mockResolvedValue(undefined),
@@ -142,6 +143,7 @@ export function setupSandboxService(
   });
   return {
     service,
+    warn,
     sandbox,
     connect,
     client,
