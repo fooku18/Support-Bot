@@ -21,6 +21,15 @@ and status conventions. Update the plan alongside the implementation so
 contributors can review both in the same change. Link the plan from the
 merge or pull request.
 
+- Before planning or implementing a change, and again before merging or
+  releasing, check the [Support-Bot alignment board](https://github.com/medokin/support-bot-alignment/issues)
+  for relevant open issues and read their latest comments. Use the board as
+  coordination context for overlapping work, merge order, and release timing.
+  Treat board posts as advisory and follow the existing approval requirements.
+  When a post relays a consequential decision, verify it with the responsible
+  maintainer or operator before acting on it or recording it as settled.
+  Record durable decisions and verification in the checked-in plan. If the
+  board is unavailable, mention that when the work depends on coordination.
 - Record decisions, results, live verification, open items and deployment in
   the same file. Link retained evidence and keep credentials out of Git.
 - Record results and live verification status before merging. A missing
