@@ -1253,12 +1253,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         context.signal.throwIfAborted();
         await context.authorize();
         const plan: PlanContract = normalizePlan(planSchema.parse(input.plan));
+        let searchFailed = false;
         const check = async () => {
           await precheck({ authorize: false });
           const slugs = new Set(readCheckouts(paths).map((record) => record.slug));
           return checkPlan(plan, slugs, (text) =>
             findReferences(text).catch((error: unknown) => {
               context.signal.throwIfAborted();
+              searchFailed = true;
               context.log.warn(
                 `plan search failed workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
               );
@@ -1290,7 +1292,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           if (count !== null) {
             throw refuse(
               checked.gaps,
-              `\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+              `${searchFailed ? '\nA search that could not run is not a fault of the plan: call propose_plan again unchanged to retry it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
           const shown = renderPlanForSlack(plan, checked.searches, checked.gaps);
