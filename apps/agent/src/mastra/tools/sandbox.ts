@@ -135,7 +135,6 @@ import {
   searchBase,
   type PlanContract,
   type PlanDeviation,
-  type References,
   workspacePath,
 } from '../../domain/sandbox/plan-contract.js';
 import {
@@ -604,18 +603,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
   if (context.request !== undefined) startPlanRun(paths, context.runId, context.request);
   const checkoutDir = (slug: string) => path.join(paths.checkouts, slug);
-  const references = new Map<string, Promise<References>>();
-  const findReferences = (text: string) => {
-    const checkouts = readCheckouts(paths);
-    const key = JSON.stringify([checkouts.map((record) => record.slug), text]);
-    let found = references.get(key);
-    if (!found) {
-      found = searchBase(checkouts, checkoutDir, text, context.signal);
-      found.catch(() => references.delete(key));
-      references.set(key, found);
-    }
-    return found;
-  };
+  const findReferences = (text: string) =>
+    searchBase(readCheckouts(paths), checkoutDir, text, context.signal);
 
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>

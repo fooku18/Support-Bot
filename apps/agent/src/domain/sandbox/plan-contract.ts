@@ -51,7 +51,7 @@ export interface PlanDeviation {
   reason: string;
 }
 
-export interface References {
+interface References {
   matches: number;
   paths: string[];
 }
