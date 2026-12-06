@@ -69,11 +69,10 @@ export function setupSandboxService(
   const sandbox = {
     afterCancel: vi.fn(async () => {}),
     pass: vi.fn(async () => {}),
-    suspendForPipeline: vi.fn(async () => {}),
   };
   const coding: CodingBinding = {
     mode: 'sandbox',
-    version: 'sandbox-1',
+    version: 'sandbox-2',
     publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,

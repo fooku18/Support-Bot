@@ -2,9 +2,12 @@
  * Phase C's pipeline watch and fix loop (handover C1) against a stubbed
  * GitLab that answers like GitLab 19.6 (only reads that exist there): pass,
  * fail → fix, max attempts, a person's push, unfixable jobs, the end of a
- * watch (one report, the file removed, the task-completion check), the
- * suspend while the pipeline runs, and the watch's resume after a restart
- * (merged or closed MRs and watches older than 24 hours are dropped).
+ * watch (one report, the file removed, the task-completion check; a
+ * blocker's names the MR and says a person must act), the repair budget 0
+ * (the watch reports, no fix run), a new head superseding an earlier
+ * result, and the watch's resume after a restart (merged or closed MRs and
+ * watches older than 24 hours are dropped). The watch never suspends the
+ * sandbox: its records keep it hot (`watch-lifecycle.test.ts`).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,6 +55,7 @@ const THREAD: WatchThread = {
   userId: 'UREQUESTER',
   authorBotId: null,
 };
+const MR_URL = `https://gitlab.example.com/group/app/-/merge_requests/${IID}`;
 const sha = (c: string) => c.repeat(40);
 const A = sha('a');
 const B = sha('b');
@@ -92,7 +96,6 @@ let reports: Array<{ key: string; text: string }>;
 let rawKeys: string[];
 /** Report calls that fail before anything was admitted (C-R6-03). */
 let reportFailures: number;
-let suspends: number;
 let ended: number;
 let busy: boolean;
 
@@ -115,7 +118,6 @@ beforeEach(() => {
   reports = [];
   rawKeys = [];
   reportFailures = 0;
-  suspends = 0;
   ended = 0;
   busy = false;
 });
@@ -253,10 +255,6 @@ const hooks: CiWatchHooks = {
     rawKeys.push(key);
     reports.push({ key: `${watch.slug}:${key.slice(start.length)}`, text });
   },
-  suspend: async (workspaceId) => {
-    expect(workspaceId).toBe(WS);
-    suspends += 1;
-  },
   ended: (workspaceId) => {
     expect(workspaceId).toBe(WS);
     ended += 1;
@@ -297,7 +295,7 @@ function publish(
     runSeq: 1,
     state: 'completed',
     mrIid: IID,
-    mrUrl: `https://gitlab.example.com/group/app/-/merge_requests/${IID}`,
+    mrUrl: MR_URL,
     mrTitle: 'Fix',
     lastError: null,
     updatedAtMs: now,
@@ -332,16 +330,16 @@ const lintFailure = (
 });
 
 describe('the pipeline watch', () => {
-  it('starts with a confirmed publication, suspends the sandbox while the pipeline runs and ends once it passed', async () => {
+  it('starts with a confirmed publication, waits while the pipeline runs and ends once it passed', async () => {
     const p = poller();
     expect(publish(p, A)).toContain('watches this merge request');
     expect(watchNow()).toMatchObject({ sha: A, published: [A], attempts: 0, fix: null });
 
-    // No pipeline yet, then a running one: the sandbox is suspended, nothing else happens.
+    // No pipeline yet, then a running one: the watch waits, nothing else happens.
     await p.pass(hooks);
     pipeline(100, A, 'running');
     await p.pass(hooks);
-    expect(suspends).toBe(2);
+    expect(p.watched(WS)).toBe(true);
     expect(reports).toEqual([]);
     expect(watchNow()).not.toBeNull();
 
@@ -357,6 +355,7 @@ describe('the pipeline watch', () => {
     ]);
     expect(watchNow()).toBeNull();
     expect(fs.readdirSync(path.join(storageDir, 'workspaces', WS, 'watch'))).toEqual([]);
+    expect(p.watched(WS)).toBe(false);
     expect(ended).toBe(1);
     expect(admissions).toEqual([]);
     // Only the reads GitLab 19.6 has; never a write.
@@ -432,7 +431,7 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${B.slice(0, 12)}:max-attempts`,
-        text: expect.stringContaining('still fails after 1 fix run (the limit)'),
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/101 of task merge request !7 (${MR_URL}) still fails after 1 fix run (the limit). A person must act: take over. The CI watch ends.`,
       },
     ]);
     expect(watchNow()).toBeNull();
@@ -492,12 +491,23 @@ describe('the pipeline watch', () => {
     expect(ended).toBe(1);
   });
 
-  it.each(['canceled', 'skipped', 'manual'])('stops at a %s pipeline', async (status) => {
+  it.each([
+    ['canceled', 'was canceled. A person must act: run it again or decide how to go on.'],
+    ['skipped', 'was skipped. A person must act: run it again or decide how to go on.'],
+    ['manual', 'waits for a manual job. A person must act: start the job or decide how to go on.'],
+  ])('stops at a %s pipeline and names the MR and the blocker', async (status, blocker) => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, status);
     await p.pass(hooks);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:${status}`]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:${status}`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) ${blocker} The CI watch ends.`,
+      },
+    ]);
+    expect(admissions).toEqual([]);
+    expect(p.watched(WS)).toBe(false);
   });
 
   it('stops when no pipeline runs for the published commit within 30 minutes', async () => {
@@ -510,7 +520,12 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([]);
     now += 1;
     await p.pass(hooks);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:no-pipeline`]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:no-pipeline`,
+        text: `No pipeline started for ${A.slice(0, 12)} on task merge request !7 (${MR_URL}) within 30 minutes. A person must act: check the project's CI configuration or start a pipeline. The CI watch ends.`,
+      },
+    ]);
   });
 
   it('takes a merged results pipeline, which runs on a merge commit', async () => {
@@ -592,10 +607,65 @@ describe('the pipeline watch', () => {
       expect(reports[0]?.text).toContain(
         status === 'success'
           ? 'CI passed'
-          : 'the settings service was unavailable for the fix run twice; a person must act',
+          : `For task merge request !7 (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act.`,
       );
     },
   );
+
+  it('reports exhausted settings retries when repair has since been disabled', async () => {
+    publish(poller(1), A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    const refused = {
+      ...hooks,
+      fixRun: async (watch: CiWatch, eventId: string) => ({
+        ...(await hooks.fixRun(watch, eventId)),
+        transientConfigRefusal: true,
+      }),
+    };
+    for (let i = 0; i < 3; i++) await poller(1).pass(refused);
+    await poller(0).pass(refused);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:config-unavailable`,
+        text: `For task merge request !7 (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('reports the changed pipeline when repair has since been disabled', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    pipeline(101, A, 'failed');
+    await poller(0).pass({
+      ...hooks,
+      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
+    });
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:pipeline-changed`,
+        text: `The settings retry for task merge request !7 (${MR_URL}) belongs to pipeline 100. Pipeline https://gitlab.example.com/p/-/pipelines/101 now fails. The CI watch ends; a person must check it.`,
+      },
+    ]);
+  });
+
+  it('reports an unpublished change discovered at admission', async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'refused', reason: 'ci_fix_unpublished' };
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) published no confirmed change. The CI watch ends; a person must check the pipeline.`,
+      },
+    ]);
+  });
 
   it('keeps a settings retry on the originally failed pipeline', async () => {
     const p = poller();
@@ -678,7 +748,7 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:refused`,
-        text: 'The CI fix run for !7 could not start (channel_membership_required). The CI watch ends.',
+        text: `The CI fix run for task merge request !7 (${MR_URL}) could not start (channel_membership_required), so its pipeline still fails. A person must act: fix the failure. The CI watch ends.`,
       },
     ]);
   });
@@ -693,7 +763,7 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:delivery_unknown`,
-        text: 'The delivery of the answer for task merge request !7 is unknown, so CI fixes have stopped. The CI watch ends.',
+        text: `The delivery of the answer for task merge request !7 (${MR_URL}) is unknown, so CI fixes have stopped. A person must act: check its pipeline. The CI watch ends.`,
       },
     ]);
     expect(admitted.size).toBe(0);
@@ -752,6 +822,107 @@ describe('the pipeline watch', () => {
       ),
     ).toBe(true);
     expect(reports).toEqual([]);
+  });
+});
+
+describe('the pipeline watch: blockers, the repair budget and a new head', () => {
+  it('watches with a repair budget of 0: a failed pipeline is a reported blocker, with no fix run', async () => {
+    const p = poller(0);
+    const line = publish(p, A);
+    expect(line).toContain("The agent now watches this merge request's pipeline");
+    expect(line).toContain('automatic repair is off');
+    pipeline(100, A, 'running');
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(p.watched(WS)).toBe(true);
+    pipelines[0]!.status = 'failed';
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:repair-off`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. A person must act: fix the failure. The CI watch ends.`,
+      },
+    ]);
+    expect(admissions).toEqual([]);
+    // No job or log is read for a fix that can't start.
+    expect(new Set(reads)).toEqual(new Set(['get_merge_request', 'get_merge_request_pipelines']));
+    expect(watchNow()).toBeNull();
+    expect(p.watched(WS)).toBe(false);
+    expect(ended).toBe(1);
+  });
+
+  it('names the MR and says a person must act when the fix run published nothing', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('names the MR and the job of an unfixable failure', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [{ ...lintFailure(1000), name: 'deploy', stage: 'deploy' }]);
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unfixable`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed in job deploy (a deploy or release job), which needs more than a code change in the sandbox. A person must act: fix the failure. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('names the MR at the expiry', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'running');
+    now += WATCH_MAX_AGE_MS;
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:expired`,
+        text: `No pipeline result for task merge request !7 (${MR_URL}) within 24 hours of the last publication. A person must act: check its pipeline. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it("a new head supersedes the earlier head's green pipeline, before and after its report", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    // A follow-up publishes B before a pass saw A's result.
+    publish(p, B);
+    mr.sha = B;
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toMatchObject({ sha: B, ended: null });
+    expect(p.watched(WS)).toBe(true);
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${B.slice(0, 12)}:passed`]);
+    expect(p.watched(WS)).toBe(false);
+
+    // After a reported green end, the next head starts its own watch: B's
+    // green pipeline doesn't count for C.
+    publish(p, C);
+    mr.sha = C;
+    await p.pass(hooks);
+    expect(reports).toHaveLength(1);
+    expect(watchNow()).toMatchObject({ sha: C, ended: null });
+    expect(p.watched(WS)).toBe(true);
+    pipeline(102, C, 'failed');
+    jobs.set(102, [lintFailure(1020)]);
+    await p.pass(hooks);
+    expect(admissions.map((a) => a.eventId)).toEqual([`ci-fix:${SLUG}:102`]);
   });
 });
 
@@ -954,7 +1125,7 @@ describe('the pipeline watch after a restart', () => {
     publish(poller(), A);
     fs.utimesSync(record, new Date(now), new Date(now));
     markWorkspaceUsed(paths, now - 10 * DAY);
-    // After a rollback to CI_FIX_MAX_ATTEMPTS=0 no poller ends it: 24 hours, as before.
+    // After a rollback to CODING_PUBLISH=off no poller ends it: 24 hours, as before.
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
@@ -1155,7 +1326,7 @@ describe('the pipeline watch and the runs around it', () => {
     await p.pass(hooks);
     expect(reports).toEqual([]);
     expect(admissions).toEqual([]);
-    expect(suspends).toBe(1);
+    expect(watchNow()).toMatchObject({ sha: A, ended: null });
   });
 
   it('reads every page of a large pipeline before it judges the failed jobs', async () => {
@@ -1261,7 +1432,7 @@ describe('the pipeline watch and the runs around it', () => {
     pipeline(101, A, 'running');
     await p.pass(hooks);
     expect(watchNow()).toMatchObject({ attempts: 0, fix: null });
-    expect(suspends).toBe(1);
+    expect(reports).toEqual([]);
   });
 
   it('names the checkout in the event ID of a fix run, and nothing else is one', () => {
@@ -1295,7 +1466,6 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     });
     expect(listPending(storageDir, WS)).toEqual([]);
     expect(lines.some((line) => line.includes('ci watch recovered'))).toBe(true);
-    expect(suspends).toBe(1);
   });
 
   it("continues the watch with a fix run's publication whose watch update a restart lost", async () => {
@@ -1520,7 +1690,6 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
         p.pass({
           ...hooks,
           report: async (workspaceId) => record('report')(workspaceId),
-          suspend: async (workspaceId) => record('suspend')(workspaceId),
           ended: record('ended'),
         }),
       ).resolves.toBeUndefined();
@@ -1812,7 +1981,7 @@ function watchOf(slug: string): CiWatch {
     projectId: PROJECT,
     canonicalPath: 'group/app',
     mrIid: IID,
-    mrUrl: `https://gitlab.example.com/group/app/-/merge_requests/${IID}`,
+    mrUrl: MR_URL,
     taskBranch: 'support-agent/x',
     assignment: ASSIGNMENT,
     sha: A,

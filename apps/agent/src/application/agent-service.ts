@@ -11,7 +11,12 @@ import { nativeAgentOperations, readNativeRun } from '../mastra/runtime/inspecti
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerSteps } from '../mastra/agents/shared.js';
-import { HANDED_OFF_REPLY, noAnswerNotice, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
+import {
+  HANDED_OFF_REPLY,
+  noAnswerNotice,
+  ROUTED_REPLY,
+  STOPPED_NO_ANSWER,
+} from '../domain/delivery/replies.js';
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
@@ -57,7 +62,15 @@ import {
   withdrawQuestion,
 } from './agent-delivery.js';
 import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
-import { handoffEventId, isHandoffEvent } from '../domain/sandbox/plan.js';
+import { handoffEventId, isCodingEvent, routedFrom, routeEventId } from '../domain/sandbox/plan.js';
+import {
+  readRouteHandoff,
+  removeRouteHandoff,
+  routedPrompt,
+  ROUTED_PROMPT_MAX,
+  writeRouteHandoff,
+} from '../domain/sandbox/route.js';
+import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { modelConversationIdentity } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
@@ -118,7 +131,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const actionTokens = createActionTokenMemory();
   /** Threads (workspace IDs) with a registered run; retention never removes them. */
   const running = new Map<string, number>();
-  const handoffs = new Map<string, string>();
+  /**
+   * Runs that hand their thread to the coding model once they end: a
+   * confirmed plan (the plan's text) or an early route (its handoff is on
+   * the coding store).
+   */
+  const handoffs = new Map<string, { kind: 'plan'; plan: string } | { kind: 'route' }>();
   const pending = new Set<Promise<unknown>>();
   let settledWork = 0;
   let closing = false;
@@ -347,6 +365,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
+    /**
+     * A planning run hands its thread to the channel's coding model when that
+     * is another model (and an adapter delivers the coding run's answer).
+     */
+    const handsOff = () => {
+      if (r.accepted.phase === 'coding' || !options.send) return false;
+      const coder = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, 'coding');
+      return (
+        coder !== undefined &&
+        JSON.stringify(modelConversationIdentity(coder)) !==
+          JSON.stringify(modelConversationIdentity(model))
+      );
+    };
     // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
       identity: r.accepted,
@@ -388,31 +419,47 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             sandbox,
             status: (text) => reportStatus?.(text),
             handoff: async (plan: string) => {
-              if (r.accepted.phase === 'coding' || !options.send || closing) return false;
-              const coder = resolveChannelModel(
-                cfg,
-                r.accepted.teamId,
-                r.accepted.channelId,
-                'coding',
-              );
-              if (
-                !coder ||
-                JSON.stringify(modelConversationIdentity(coder)) ===
-                  JSON.stringify(modelConversationIdentity(model))
-              )
-                return false;
+              if (!handsOff() || closing) return false;
               await options.pool.query(
                 "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
                 [r.run_id, r.accepted.userId],
               );
-              handoffs.set(r.run_id, plan);
+              handoffs.set(r.run_id, { kind: 'plan', plan });
               return true;
             },
+            // A planning run of a channel with another coding model may route
+            // the request before any plan. Pinned with the run's phase and
+            // policy, so every segment of the run has the same tools.
+            ...(handsOff()
+              ? {
+                  route: async ({ request, summary }: { request: string; summary: string }) => {
+                    if (closing) fail('agent_stopping');
+                    // On the coding store before the route is recorded: a restart
+                    // between the two runs admits the coding run from it.
+                    writeRouteHandoff(
+                      workspacePaths(codingContext.storageDir, digest(r.task_key)),
+                      {
+                        version: 1,
+                        runId: r.run_id,
+                        requestText: 'prompt' in input ? input.prompt : null,
+                        restated: request,
+                        summary,
+                        atMs: Date.now(),
+                      },
+                    );
+                    await options.pool.query(
+                      "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route',$2) ON CONFLICT DO NOTHING",
+                      [r.run_id, r.accepted.userId],
+                    );
+                    handoffs.set(r.run_id, { kind: 'route' });
+                  },
+                }
+              : {}),
             // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
             ...(options.coding?.publish
               ? { publication: publicationGate(r, () => guard('gitlab')) }
               : {}),
-            // CI_FIX_MAX_ATTEMPTS above 0: a confirmed publication starts the pipeline watch.
+            // A confirmed publication starts the pipeline watch.
             ...(ciWatch
               ? {
                   // A fix run (its event ID, durable) publishes only its checkout.
@@ -541,7 +588,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         timer = setTimeout(() => signal.abort(), options.limits.timeoutMs);
         timer.unref();
         await admit(r, 'input-acquire');
-        const prior = await inputReceipts(r);
+        // A routed coding run starts a fresh conversation on another model:
+        // the files the thread showed the support model are reacquired for it
+        // (each source authorized again, within this run's bounds) instead of
+        // counting as already exposed.
+        const prior = routedFrom(r.accepted.eventId) !== null ? [] : await inputReceipts(r);
         const union = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
         for (const file of own) {
           const key = `${file.id}:${file.sourceTs}`;
@@ -607,7 +658,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const steps = answerSteps(
         Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
         options.limits.maxSteps,
-        () => handoffs.has(r.run_id),
+        () => handoffs.get(r.run_id)?.kind ?? null,
       );
       const opts = {
         instructions,
@@ -710,13 +761,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const ending = steps.ending();
       // A confirmed ending without model text answers with a notice of facts,
       // decided before the publication lines are added. After a plan hand-off
-      // the work goes on in a new run, so that ending says so instead.
-      const handedOff = handoffs.has(r.run_id);
+      // or the early route the work goes on in a new run, so that ending says
+      // so instead.
+      const handedOff = handoffs.get(r.run_id)?.kind ?? null;
       const stopped = !result.suspended && !result.uncertain && result.noAnswer && !handedOff;
       const answer = stopped
         ? noAnswerNotice({ forced: ending.forced, maxSteps: options.limits.maxSteps })
         : result.noAnswer && handedOff
-          ? HANDED_OFF_REPLY
+          ? handedOff === 'route'
+            ? ROUTED_REPLY
+            : HANDED_OFF_REPLY
           : (result.text ?? '');
       let text = [answer, ...publications.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
@@ -807,16 +861,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           if (left > 0) running.set(workspaceId, left);
           else running.delete(workspaceId);
           await unlock(lock, r.task_key);
-          const plan = handoffs.get(r.run_id);
-          if (plan !== undefined) {
+          const handoff = handoffs.get(r.run_id);
+          if (handoff !== undefined) {
             handoffs.delete(r.run_id);
-            void track(handOff(r, plan));
+            void track(handoff.kind === 'plan' ? handOff(r, handoff.plan) : handOffRoute(r));
           }
-          // Section 8b: the sandbox is suspended while the published pipeline runs.
-          if (ciWatch && sandboxRuntime && ciWatch.poller.watched(workspaceId))
-            void track(
-              sandboxRuntime.suspendForPipeline(workspaceId, () => running.has(workspaceId)),
-            );
         }),
       );
       handle.completion = completion;
@@ -1005,14 +1054,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       accepted: safe,
       execution_policy_hash: '',
     };
+    // A trusted handoff wraps the admitted text with two 4,000-character fields and instructions.
+    const maxText = fix && fix.owner && routedFrom(safe.eventId) ? ROUTED_PROMPT_MAX : 200_000;
     if (
       !/^[UW][A-Z0-9]+$/.test(safe.userId) ||
       !safe.eventId ||
       safe.eventId.length > 256 ||
       typeof accepted.text !== 'string' ||
-      accepted.text.length > 200000 ||
+      accepted.text.length > maxText ||
       typeof accepted.canonicalText !== 'string' ||
-      accepted.canonicalText.length > 200000
+      accepted.canonicalText.length > maxText
     )
       fail('invalid_input');
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
@@ -1024,13 +1075,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
     if (
-      isHandoffEvent(safe.eventId) ||
+      isCodingEvent(safe.eventId) ||
       (channel.codingModelKey !== null &&
         !newThread &&
         (
           await options.pool.query(
             `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'='coding'
-               OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id AND a.action='plan-handoff')) LIMIT 1`,
+               OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND a.action IN ('plan-handoff','coding-route'))) LIMIT 1`,
             [r.task_key],
           )
         ).rowCount)
@@ -1108,6 +1160,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         } finally {
           sent = await sends.end();
         }
+        if (fix.owner) {
+          // A cancel inserts an action referencing this row. Serialize that insert with the transfer.
+          await tx.query('SELECT run_id FROM native_agents.requests WHERE run_id=$1 FOR UPDATE', [
+            current.run_id,
+          ]);
+          if (
+            (
+              await tx.query(
+                "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                [current.run_id],
+              )
+            ).rowCount
+          )
+            fail('handoff_cancelled');
+        }
         if (answer?.outcome === 'retained') fail('answer_presentation_pending');
         if (answer?.outcome === 'uncertain') {
           // A send marks it `uncertain` before it calls Slack: a send of this
@@ -1171,10 +1238,66 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
   }
   async function handOff(r: IdentityRow, plan: string) {
+    const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.\n\n${plan}`;
+    await admitCodingRun(r, 'plan', handoffEventId(r.run_id), prompt, false);
+  }
+  /**
+   * The early route: the coding run starts with the request (its admitted
+   * text when the routing segment had it, the support model's restatement
+   * and account) and the request's own files, which it acquires again. A
+   * handoff the coding store can't give back starts nothing: the thread
+   * stays on the coding model, and the requester's next message runs there.
+   */
+  async function handOffRoute(r: IdentityRow) {
+    const storageDir = options.coding?.storageDir;
+    const paths = storageDir ? workspacePaths(storageDir, digest(r.task_key)) : null;
+    const handoff = paths ? readRouteHandoff(paths, r.run_id) : null;
+    if (paths === null || handoff === null) {
+      options.log.warn(
+        `native coding route lost run_id=${r.run_id}: no handoff on the coding store`,
+      );
+      return;
+    }
+    const outcome = await admitCodingRun(
+      r,
+      'route',
+      routeEventId(r.run_id),
+      routedPrompt(handoff),
+      true,
+    );
+    if (outcome !== 'refused') removeRouteHandoff(paths, r.run_id);
+  }
+  /**
+   * Presents the handing run's answer, then admits the coding run in its
+   * thread as the same requester, while the handing run still owns the
+   * thread (the fix run's guard), and presents the coding run's answer. A
+   * second admission of the same event is a duplicate. A handing run the
+   * requester stopped hands nothing over (its thread stays on the coding
+   * model for the next message).
+   */
+  async function admitCodingRun(
+    r: IdentityRow,
+    kind: 'plan' | 'route',
+    eventId: string,
+    prompt: string,
+    withFiles: boolean,
+  ): Promise<'admitted' | 'cancelled' | 'refused'> {
     const send = options.send;
-    if (!send) return;
+    if (!send) return 'refused';
     try {
-      await stopped(r);
+      if (
+        (
+          await options.pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+            [r.run_id],
+          )
+        ).rowCount
+      ) {
+        options.log.info(
+          `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} cancelled run_id=${r.run_id}`,
+        );
+        return 'cancelled';
+      }
       await delivery
         .present(r.run_id, r.accepted.userId, r.owner, send)
         .catch((error: unknown) =>
@@ -1182,18 +1305,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             `native handoff presentation refused run_id=${r.run_id} reason=${reason(error)}`,
           ),
         );
-      const prompt = `The requester confirmed this plan in the thread. Carry it out now with the sandbox tools; the confirmation holds for this thread, so don't propose it again. The repositories cloned while planning are in the workspace.\n\n${plan}`;
       const accepted: NativeAgentInput = {
         ...inputIdentity(r.accepted),
-        eventId: handoffEventId(r.run_id),
+        eventId,
         text: prompt,
         canonicalText: prompt,
+        // The request's own files, acquired again for the coding model.
+        ...(withFiles && r.accepted.files?.length ? { files: r.accepted.files } : {}),
       };
       const guard = { owner: r.owner, current: () => true, assigned: async () => true };
       let started;
       for (let attempt = 1; ; attempt++) {
         try {
-          // The planner already accepted this handoff. Its tracked continuation drains with it.
+          // The originating run already passed admission. Its tracked handoff drains with it.
           if (closing) throw new CoordinatorError(503, 'native_agent_closing');
           started = await start(accepted, undefined, false, false, guard);
           break;
@@ -1207,10 +1331,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
       }
-      options.log.info(`native plan handoff run_id=${r.run_id} coding_run_id=${started.runId}`);
-      await delivery.present(started.runId, accepted.userId, started.owner, send);
+      options.log.info(
+        `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} run_id=${r.run_id} coding_run_id=${started.runId}${'duplicate' in started ? ' duplicate' : ''}`,
+      );
+      if (!('duplicate' in started))
+        await delivery.present(started.runId, accepted.userId, started.owner, send);
+      return 'admitted';
     } catch (error) {
-      options.log.warn(`native plan handoff refused run_id=${r.run_id} reason=${reason(error)}`);
+      if (error instanceof CoordinatorError && error.code === 'handoff_cancelled')
+        return 'cancelled';
+      options.log.warn(
+        `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} refused run_id=${r.run_id} reason=${reason(error)}`,
+      );
+      return 'refused';
     }
   }
   /**
@@ -1389,10 +1522,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return { outcome: found.outcome, commit: typeof commit === 'string' ? commit : null };
       },
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
-      suspend: async (workspaceId) => {
-        await sandboxRuntime?.suspendForPipeline(workspaceId, () => running.has(workspaceId));
+      ended: (workspaceId) => {
+        ciWatch?.recheck(workspaceId);
+        sandboxRuntime?.provider?.watchEnded?.(workspaceId);
       },
-      ended: (workspaceId) => ciWatch?.recheck(workspaceId),
     };
   }
   async function resume(
@@ -1457,6 +1590,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       runId,
       // The Slack message that started the run; callers correlate by it.
       messageTs: r.accepted.messageTs,
+      ...(routedFrom(r.accepted.eventId) ? { routingRunId: routedFrom(r.accepted.eventId) } : {}),
       native,
       suspended,
       actions,
@@ -1559,6 +1693,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             `native interrupted run presentation refused run_id=${row.run_id} reason=${reason(error)}`,
           ),
         );
+    }
+    // An early route whose coding run a stop left unadmitted: the routing run
+    // ended (it is no longer active here) and its handoff waits on the
+    // coding store. The event ID makes a second admission a duplicate.
+    const routed = await options.pool.query<IdentityRow>(
+      `SELECT r.* FROM native_agents.requests r
+         JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='coding-route'
+        WHERE a.created_at BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions x WHERE x.run_id=r.run_id AND x.action='cancel')
+          AND NOT EXISTS (SELECT 1 FROM native_agents.requests c
+                          WHERE c.task_key=r.task_key AND c.event_id='coding-route:' || r.run_id::text)`,
+      [createdAt.toISOString()],
+    );
+    for (const row of routed.rows) {
+      if (recoveryBlocked()) return;
+      if (active.has(row.run_id)) continue;
+      options.log.warn(`native interrupted coding route resumed run_id=${row.run_id}`);
+      await handOffRoute(row);
     }
   }
   return {

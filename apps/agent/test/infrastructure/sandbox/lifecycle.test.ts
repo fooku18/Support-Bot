@@ -43,7 +43,7 @@ describe('acquire = resume or create', () => {
       nodeName: 'node-a',
       resumed: false,
       adopted: false,
-      health: { protocol: 2, revision: 'rev-a' },
+      health: { protocol: 3, revision: 'rev-a' },
       loss: null,
     });
     expect(handle.readyMs).toBeGreaterThan(0);
@@ -234,11 +234,11 @@ describe('limits, readiness and the protocol check', () => {
   });
 
   it('a protocol mismatch deletes the pod and names both values', async () => {
-    h.daemon.defaults = { protocol: 1 };
+    h.daemon.defaults = { protocol: 2 };
     const provider = h.provider();
     await expect(provider.acquire(ws(W))).rejects.toMatchObject({
       kind: 'protocolMismatch',
-      message: "sandbox protocol 1 does not match the agent's protocol 2",
+      message: "sandbox protocol 2 does not match the agent's protocol 3",
     });
     expect(h.kube.pods.has(podOf(W))).toBe(false);
     expect(h.record(W)).toMatchObject({ state: 'suspended' });

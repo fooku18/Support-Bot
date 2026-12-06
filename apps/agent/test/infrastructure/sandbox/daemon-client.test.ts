@@ -61,7 +61,7 @@ async function stub(handler: http.RequestListener) {
 describe('against the daemon', () => {
   it('authenticates every call and names the refusal', async () => {
     const client = await daemon();
-    expect((await client.health()).protocol).toBe(2);
+    expect((await client.health()).protocol).toBe(3);
     const wrong = new DaemonClient(client.endpoint, 'x'.repeat(40));
     const error = await wrong.health().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DaemonError);

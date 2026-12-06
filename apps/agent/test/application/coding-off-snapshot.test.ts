@@ -165,31 +165,35 @@ describe('the coding deployments pin their own instructions, limits and executio
   });
 
   it('sandbox: 150 steps / 3600 s and the sandbox instructions', async () => {
+    // B3 changed the sandbox instructions (B2-R7-01: a confirmed plan and the routing rule);
+    // -2: the acceptance case, its tool and the early route to the coding model.
     // plans/coding-repo-context.md: 150 steps and the rule-file line.
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
-        'sandbox-1',
+        'sandbox-2',
       ),
     ).toEqual({
-      instructions: '311a844032feb26cab519a01ab59b15341ce97e86582a29306354ef6ca29235b',
-      hash: '16d2e5a303d3e2350f6136995e15180b5f1d39dfaadf8bdd2dff664c20e2b5df',
+      instructions: '92f3c2f74fcbeadb6a083e6f737443167d7a0025083340f51654b36ef303bb51',
+      hash: '24b9f6eed88786506fc1ca3f4eb94c0aeb5e00774e4177ab21dec60f91eef1d0',
     });
   });
 
-  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-2)', async () => {
+  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-4)', async () => {
     // B3-1: the publication section replaces the no-merge-request ending; off stays as above.
+    // Publication always watches its pipelines (-3: the publish tool's watch line);
+    // -4: the acceptance case gates publication and attaches its recordings.
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
-        'sandbox-publish-2',
+        'sandbox-publish-4',
         true,
       ),
     ).toEqual({
-      instructions: '986b84e8143fb775288d2686de704142f24c1a659ee9d23aadc790da83f0a6ec',
-      hash: '39d854a5a0d846eef1781baf7f83b294223c8877fe8e126552dde46d7bd8ea58',
+      instructions: '2d822b85a4471c23c4b889b257d8d6c1e168204ff39fef6e7644aae08b4ad053',
+      hash: '202c463f31e8227e98815cd6196122b5b9619de6106252caa7e9029eb0fdd3f1',
     });
   });
 });

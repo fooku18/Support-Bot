@@ -16,7 +16,7 @@ function fixture(options: { create?: () => FakeSandboxProvider } = {}) {
   const provider = new FakeSandboxProvider({
     endpoint: 'http://127.0.0.1:1/',
     token: 't',
-    health: { protocol: 2, version: '0', revision: 'r' },
+    health: { protocol: 3, version: '0', revision: 'r' },
     workspace: {
       freeBytes: 1,
       networkStateReset: false,

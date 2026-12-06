@@ -72,6 +72,55 @@ YAGNI review (2026-12-04), cuts taken:
 | Suppressing the "selected model changed" notice on the coding run's answer | Drop     | It is true there, and the planner's answer already says who takes over.                                                                                                                                                             |
 | Studio support                                                             | Defer    | Until someone replays a coding handoff in Studio.                                                                                                                                                                                   |
 
+### Early route before the plan
+
+The feasibility check (assessed against `901185b`) found the plan handoff
+too late. The support model explored and planned on its own model, so the
+coding model only carried out another model's plan. Implemented now:
+
+- **Route before `propose_plan`.** A planning run in a channel whose
+  coding model is another model gets `route_to_coding`. The instructions
+  send a request to change code there before exploring or planning;
+  questions, investigations and diagnoses stay with the support model. With
+  the same model or none the tool is absent and nothing changes.
+- **The receiving run plans and confirms itself.** The coding run explores,
+  calls `propose_plan` with its acceptance case and waits. Routing grants
+  nothing: the confirmation stays the only grant of sandbox execution, and
+  the tool refuses once the thread has a confirmed plan.
+- **The request travels with the route.** The request row doesn't store the
+  admitted text. The routing segment's text (when it had it), the support
+  model's restatement with later corrections and its account of decisions
+  and sources go to `workspaces/<id>/route/<run>.json`, fsynced, before the
+  `coding-route` action. The coding run's prompt carries them fenced, as
+  untrusted data, at most 4000 characters each.
+- **Attachments.** The coding run gets the routing request's own files and
+  starts with no input receipts, so it acquires them and the thread's
+  attachments again. Each source is authorized again within the run's
+  bounds, instead of being refused as already exposed to another model's
+  conversation.
+- **Admission.** As the plan handoff: present the routing answer, then
+  admit under the fix run's guard with event ID `coding-route:<run>` (a
+  redelivery is a duplicate). The phase pins `coding` for the event and for
+  every later message of the thread (`plan-handoff` or `coding-route`
+  action). A cancelled routing run hands nothing over.
+- **Interrupted handoff.** A stop between the route and the admission
+  leaves the file. The next start's recovery (a route within the last 6
+  hours, not cancelled, without its coding run) admits the coding run from
+  it, so the original request reaches the coding model in full. A file that
+  can't be read admits nothing; the thread stays on the coding model and the
+  next message runs there with the thread as context. Recovery needs the
+  coding store on the binding (`CodingBinding.storageDir`).
+- **No new model setting.**
+
+The plan handoff stays for a support model that plans anyway (the tool
+isn't required). The live `coding-handoff` scenario now covers the route.
+The plan handoff path is covered at T3 only. The live handoff scenario exercises the early route.
+
+After the merge with #150 a run without model text ends with a notice of
+facts. A routing run that ends that way answers "The channel's coding model
+takes the request over in a new run." (`ROUTED_REPLY`), and its forced step
+counts as neither the deadline nor the step limit, like a plan hand-off.
+
 ## Work
 
 - [x] Admin: table (migration `0013`), store, compile, API (`codingKey` on `PUT .../model`), form, audit
@@ -82,6 +131,18 @@ YAGNI review (2026-12-04), cuts taken:
 - [x] Live harness: `codingModel: "alternate"` on a sandbox scenario, `handoff: true` on its resume step;
       `tests/live/scenarios/coding-handoff.json`
 - [x] Docs: `docs/sandbox.md`
+- [x] Early route: `route_to_coding`, `domain/sandbox/route.ts`, the service's
+      `handOffRoute` and recovery, the phase from `coding-route`, the
+      reacquired inputs; tests in `test/domain/sandbox/route.test.ts`,
+      `test/runtime/sandbox-tools.test.ts` and the T3 `sandbox` vertical: the
+      route, a duplicate delivery and a restart between the runs. A root
+      request with an image, an in-thread correction, a change after an
+      investigation and unavailable history are covered by the routed
+      prompt's parts and the unchanged input path, not by a T3 check of
+      their own.
+- [x] Live harness: `route: true` on a request step (the routing run is
+      told apart by its `coding-route` action and counted on the channel
+      model); `coding-handoff.json` routes
 
 ## Verification
 
@@ -100,6 +161,15 @@ YAGNI review (2026-12-04), cuts taken:
     failed the harness's model check, which expected the channel model for every run; fixed in the harness.
   - Again on the final code (`a14f080`, after the review fixes): `coding-handoff.json` passed (5 requests on
     `claude-5.5-sonnet`, 4 on `claude-5.5-opus`), `coding-sandbox.json` passed. T0 to T3 passed again.
+- Early route, on `fe1a77a9117e`/`e5fb188`: T0–T2 pass; T3 `application` 91 records
+  (`artifacts/native/application/bd938fad`) and T3 `sandbox` 37 records
+  (`artifacts/native/sandbox/d9ce6447`) pass, including the route, the routed
+  browser case and the restart recovery. T4 (stub suite): 8 of 8 pass after
+  the operator settled one uncertain Slack delivery. T5 `coding-handoff.json`:
+  **BLOCKED** (`ready_gitlab_instance_required`). After the merge with
+  main, T0 to T4 passed again on `0f5c305`. The test instance has no
+  GitLab tool instance. Details in
+  [sandbox-behavior-verification.md](sandbox-behavior-verification.md#verification).
 - Live (staging): pending deployment.
 - Evidence: local instance `artifacts/native-live/57f2f934-…` (coding-handoff) and `7eecd56e-…`
   (coding-sandbox), earlier `4aa5583c-…` and `f4917594-…`; T3 evidence `artifacts/native/sandbox/4eff19e4`.
@@ -113,3 +183,10 @@ null: nothing changes until an admin sets a coding model.
 ## Open items
 
 - [ ] Live check on staging after deployment.
+- [ ] Early route, service-level tests of their own for a routed root
+      request with an image (reacquired once by the coding run), an in-thread
+      correction, a change requested after an investigation and unavailable
+      thread history. Today the route store and prompt tests, the T3 route,
+      duplicate and restart checks and the unchanged input path cover them.
+- [ ] Early route, live: `coding-handoff.json` (now the route) on the test
+      instance, once the operator has created its GitLab tool instance.

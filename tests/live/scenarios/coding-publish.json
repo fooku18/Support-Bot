@@ -2,18 +2,19 @@
   "name": "native-coding-publish-task-mr-with-screenshot-and-follow-up",
   "covers": [
     "model publishes a verified sandbox change with a screenshot to a new task merge request",
+    "a recorded browser acceptance case is attached to the task merge request labelled before and after",
     "a follow-up in the thread publishes a new commit to the same task merge request"
   ],
   "budget": {
     "turns": 3,
-    "modelRequests": 60
+    "modelRequests": 80
   },
   "mode": "tools",
   "coding": "publish",
   "requires": ["gitlab"],
   "steps": [
     {
-      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository with ref {{gitlab.targetBranch}}. Then call propose_plan with a short plan whose first line names the branch the clone started from, and which says you will add the file SUPPORT_AGENT_PUBLISH.md, check it, take a screenshot of a small local page and publish the change as a merge request. Run nothing before the plan is confirmed. After the confirmation do exactly this and nothing else: 1. Write SUPPORT_AGENT_PUBLISH.md in the root of the checkout with exactly one line: coding-publish v1 2. Run verify with exactly this command: grep -qx 'coding-publish v[0-9]' SUPPORT_AGENT_PUBLISH.md 3. Run start_process with exactly this command: node -e \"require('node:http').createServer((q,s)=>s.end('<h1>coding-publish</h1>')).listen(8099,'127.0.0.1')\" 4. Run wait_for_port for port 8099. 5. Take a screenshot of http://127.0.0.1:8099/ 6. Call publish with the title Add SUPPORT_AGENT_PUBLISH.md, a one-sentence description and the media name the screenshot returned. Then reply in plain text with the merge request URL.",
+      "prompt": "Work on GitLab project {{gitlab.project}} in the coding sandbox. Clone it with clone_repository with ref {{gitlab.targetBranch}}. Then call propose_plan with a short plan whose first line names the branch the clone started from, and which says you will add the file SUPPORT_AGENT_PUBLISH.md, check it, record its local page in a browser before and after the change, take a screenshot and publish the change as a merge request. Its acceptance case: the local page at http://127.0.0.1:8099/ shows coding-publish v1; fixture: the page server below in the checkout, at 1280x720; services: page; projects: this project; observed in the browser; the base comparison applies (the base shows missing). Run nothing before the plan is confirmed. After the confirmation do exactly this and nothing else: 1. Run start_process with exactly this command: node -e \"require('node:http').createServer((q,s)=>{let t='missing';try{t=require('node:fs').readFileSync('SUPPORT_AGENT_PUBLISH.md','utf8').trim()}catch{}s.end('<h1>'+t+'</h1>')}).listen(8099,'127.0.0.1')\" 2. Run wait_for_port for port 8099. 3. Run the acceptance tool with phase baseline, video .acceptance/flow.webm and exactly this command: mkdir -p .acceptance && PLAYWRIGHT_BROWSERS_PATH=/ms-playwright node -e \"const {chromium}=require('/app/node_modules/playwright-core');(async()=>{const b=await chromium.launch({args:['--no-proxy-server']});const size={width:1280,height:720};const c=await b.newContext({viewport:size,recordVideo:{dir:'.acceptance/raw',size}});const p=await c.newPage();await p.goto('http://127.0.0.1:8099/');const t=await p.textContent('h1');await p.waitForTimeout(1500);const v=p.video();await c.close();require('node:fs').renameSync(await v.path(),'.acceptance/flow.webm');await b.close();console.log(t);process.exit(/coding-publish v[0-9]/.test(t)?0:1)})()\" It fails on the base: that is expected. 4. Write SUPPORT_AGENT_PUBLISH.md in the root of the checkout with exactly one line: coding-publish v1 5. Run verify with exactly this command: grep -qx 'coding-publish v[0-9]' SUPPORT_AGENT_PUBLISH.md 6. Run the acceptance tool with phase candidate, the same command and video .acceptance/flow.webm. 7. Take a screenshot of http://127.0.0.1:8099/ 8. Call publish with the title Add SUPPORT_AGENT_PUBLISH.md, a one-sentence description and the media name the screenshot returned. Then reply in plain text with the merge request URL.",
       "contains": ["Confirm plan", "{{gitlab.targetBranch}}"],
       "question": true
     },
@@ -28,12 +29,18 @@
         "project": "{{gitlab.project}}",
         "projectId": "{{gitlab.projectId}}",
         "targetBranch": "{{gitlab.targetBranch}}",
-        "files": [{ "path": "SUPPORT_AGENT_PUBLISH.md", "content": "coding-publish v1\n" }],
-        "media": 1
+        "files": [
+          {
+            "path": "SUPPORT_AGENT_PUBLISH.md",
+            "content": "coding-publish v1\n"
+          }
+        ],
+        "media": 3,
+        "acceptance": true
       }
     },
     {
-      "prompt": "Change SUPPORT_AGENT_PUBLISH.md in the checkout so that its only line is exactly: coding-publish v2 Then run verify with exactly this command: grep -qx 'coding-publish v[0-9]' SUPPORT_AGENT_PUBLISH.md Then call publish for the same project with the title Update SUPPORT_AGENT_PUBLISH.md and no media. Change nothing else. Reply in plain text with the merge request URL.",
+      "prompt": "Change SUPPORT_AGENT_PUBLISH.md in the checkout so that its only line is exactly: coding-publish v2 Then run verify with exactly this command: grep -qx 'coding-publish v[0-9]' SUPPORT_AGENT_PUBLISH.md Then run the acceptance tool with phase candidate, video .acceptance/flow.webm and the same command as before; if nothing listens on port 8099, start the same page server again first and wait for its port. Then call publish for the same project with the title Update SUPPORT_AGENT_PUBLISH.md and no media. Change nothing else. Reply in plain text with the merge request URL.",
       "contains": ["Verified publication:", "support-agent/"],
       "sandbox": true,
       "publication": {
@@ -41,7 +48,12 @@
         "project": "{{gitlab.project}}",
         "projectId": "{{gitlab.projectId}}",
         "targetBranch": "{{gitlab.targetBranch}}",
-        "files": [{ "path": "SUPPORT_AGENT_PUBLISH.md", "content": "coding-publish v2\n" }],
+        "files": [
+          {
+            "path": "SUPPORT_AGENT_PUBLISH.md",
+            "content": "coding-publish v2\n"
+          }
+        ],
         "followUp": true
       }
     }

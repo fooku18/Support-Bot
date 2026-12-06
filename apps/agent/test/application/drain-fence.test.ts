@@ -124,6 +124,28 @@ it('checks the fence again when interrupted rows arrive from storage', async () 
   expect(warn).not.toHaveBeenCalled();
 });
 
+it('defers route recovery when the fence is acquired during its lookup', async () => {
+  vi.useFakeTimers();
+  const { agent, query, warn } = setup();
+  const rows = [{ run_id: 'routed' }];
+  query.mockResolvedValueOnce({ rows: [] }).mockImplementationOnce(async () => {
+    agent.fence('1');
+    return { rows } as never;
+  });
+  await agent.recoverInterrupted();
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(warn).not.toHaveBeenCalled();
+  query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows } as never);
+  agent.unfence({ owner: '1' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(
+    warn.mock.calls.filter(
+      ([line]) => line === 'native interrupted coding route resumed run_id=routed',
+    ),
+  ).toHaveLength(1);
+  await agent.close();
+});
+
 it.each(['release', 'expiry'])(
   'retries deferred restart recovery once on lease %s',
   async (end) => {

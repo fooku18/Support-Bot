@@ -47,7 +47,11 @@ export type CodingConfiguration =
       sandbox: SandboxConfiguration;
       /** `CODING_PUBLISH=on`: the `publish` tool and the GitLab writes. */
       publish: boolean;
-      /** `CI_FIX_MAX_ATTEMPTS` (phase C): fix runs per pipeline watch; 0 is off. */
+      /**
+       * `CI_FIX_MAX_ATTEMPTS` (0–10): the repair budget, fix runs per
+       * pipeline watch. The watch itself runs whenever `publish` is on; with
+       * 0 it reports a failed pipeline as a blocker without a fix run.
+       */
       ciFixMaxAttempts: number;
     };
 
