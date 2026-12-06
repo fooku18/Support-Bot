@@ -1292,7 +1292,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           if (count !== null) {
             throw refuse(
               checked.gaps,
-              `${searchFailed ? '\nA search that could not run is not a fault of the plan: call propose_plan again unchanged to retry it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
+              `${searchFailed ? '\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
           const shown = renderPlanForSlack(plan, checked.searches, checked.gaps);

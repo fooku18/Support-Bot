@@ -562,6 +562,19 @@ describe('propose_plan', () => {
     await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
   });
 
+  it('marks a search that could not run as a gap and tells only the planner to retry it', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await expect(propose(t, CALLER_PLAN)).rejects.not.toThrow(/not a fault of the plan/);
+    const file = path.join(t.paths.root, 'checkouts.json');
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    state.checkouts[0].baseCommit = '0'.repeat(40);
+    fs.writeFileSync(file, JSON.stringify(state));
+    await expect(propose(t, CALLER_PLAN)).rejects.toThrow(
+      /its search `console\.log\(` could not run, so its callers are not checked\.\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it\.\nCaller check 2 of 3/,
+    );
+  });
+
   it('refuses a plan outside the cloned checkouts and one too long for Slack every time', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
