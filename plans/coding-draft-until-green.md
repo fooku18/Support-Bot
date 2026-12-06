@@ -392,7 +392,34 @@ its admission, while it still resolves. The subnet mode is unchanged.
 
 ## Verification
 
-Rebased onto `0a74190f` (#160, #161, #164) on 2026-12-06. The only
+Rebased onto `5cd5d5a3` (#155, after #166 and #167) on 2026-12-06 and
+squashed to `bd0eccc2`; `717ea4df` aligns the tests with #155's report
+wording and the watch of every publication, and `eb2bfeaa`, `cd93b375` and
+`5a3bb15a` add the tests of the shared table's rows. An independent review
+of the range-diff and the merged files found no merge defect; its findings
+(the `expired` row, blocker ends without a draft test, stale plan and doc
+wording) and its re-review's (a weak test, the ready `PUT`'s fields, an
+untested retry guard) are fixed in those commits. GitHub Actions reruns
+T0–T2 and T3 `application` and `tools` on the pull request's head.
+
+- T0 at `717ea4df` and again at the head: typecheck, lint, knip and format
+  passed.
+- T1 at `717ea4df` (later commits add tests and change docs only): agent
+  1618 tests natively, admin 189 (two skipped), egress 99, slack 336,
+  model-stub 31. Ten tests of #155's `route` and `watch-lifecycle` fail on
+  this Windows host (directory `fsync`, file modes) and pass on Linux; the
+  test machine's Linux-only list now holds them. All Linux-only tests at
+  `cd93b375`: agent 27 files, 605 tests (17 skipped), sandbox 209,
+  tree-transfer 37, root 167; `ci-watch` again at `5a3bb15a`, 139 tests.
+- T2 at `717ea4df`: root 73 natively, the Linux-only root tests above.
+- T3 on images built from `717ea4df` (tag `dug18`; image IDs `runtime`
+  `d4a7ffc55a05`, `sandbox` `27808567dd38`, `native-answer` `1619f5e80521`,
+  `cli-runtime` `99a952d70cca`, `egress` `787ee0695300`; no source change
+  since): `sandbox` 40 records, `tools` 21; `application` 95 at `5a3bb15a`
+  (with the retry-guard check).
+- T4: not run (as below).
+
+Before that, rebased onto `0a74190f` (#160, #161, #164) on 2026-12-06. The only
 conflicts were the policy pins and the T5 table in `docs/testing.md`; an
 independent review of the range-diff and the CodeRabbit fixes found no
 merge or code defect and one prompt finding, fixed in `0ba1fe74`; its
