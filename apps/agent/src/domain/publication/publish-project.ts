@@ -37,7 +37,6 @@
  *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
  */
 
-import { ConfigUnavailable } from '../../contracts/config-unavailable.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StageLogger } from '../../infrastructure/logger.js';
@@ -543,7 +542,6 @@ async function publishVerifiedTree(
     Object.assign(intent, patch);
     writeIntent(options.storageDir, options.workspaceId, verified.slug, intent);
   };
-  let remoteChanged = false;
   persist({});
   const stagingParent = path.join(options.paths.root, 'publication', 'staging', verified.slug);
   const stagingDir = path.join(stagingParent, `run-${options.run.runSeq}`);
@@ -612,15 +610,11 @@ async function publishVerifiedTree(
     }
     persist({ commit, tree });
     await options.authorize?.();
-    let beforeRemote = options.beforeRemote;
-    const admitWrite = async () => {
-      await beforeRemote?.();
-      beforeRemote = undefined;
-    };
+    await options.beforeRemote?.();
     // A confirmed identical head needs no second push.
     const pushed =
       expectedRemoteHead === commit
-        ? { remoteHead: commit, alreadyPresent: true }
+        ? { remoteHead: commit }
         : await timedPhase(options.log, 'push', verified.project, () =>
             pushTaskBranch({
               identity,
@@ -629,20 +623,16 @@ async function publishVerifiedTree(
               taskBranch: verified.taskBranch,
               expectedRemoteHead,
               signal: options.signal,
-              beforePush: admitWrite,
             }),
           );
-    remoteChanged = !pushed.alreadyPresent;
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
     for (const upload of media) {
       await options.authorize?.();
-      await admitWrite();
       const uploaded = requireOk(
         await write(options.gitlab, upload, `upload of ${upload.file_name}`),
         `upload of ${upload.file_name}`,
       );
-      remoteChanged = true;
       attached.push(uploadedMarkdown(uploaded, verified));
     }
     const description = options.redact(args.description ?? '').trim();
@@ -671,7 +661,6 @@ async function publishVerifiedTree(
       marker,
       existing?.iid ?? intent.mrIid,
     );
-    await admitWrite();
     let mr!: MrData;
     // GitLab acknowledged a merge request write: from then on every failure is uncertain.
     let wrote = false;
@@ -806,19 +795,10 @@ async function publishVerifiedTree(
       );
     const message = err instanceof Error ? err.message.slice(0, 500) : 'publication failed';
     try {
-      if (
-        err instanceof ConfigUnavailable &&
-        !remoteChanged &&
-        prior?.state === 'completed' &&
-        intent.expectedRemoteHead === prior.expectedRemoteHead
-      )
-        writeIntent(options.storageDir, options.workspaceId, verified.slug, prior);
-      else persist({ state: 'failed', lastError: message });
+      persist({ state: 'failed', lastError: message });
     } catch {
       // The visible failure below is authoritative.
     }
-    if (err instanceof ConfigUnavailable && remoteChanged)
-      throw Object.assign(err, { uncertain: true });
     throw err;
   }
 }

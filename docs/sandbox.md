@@ -784,7 +784,8 @@ can't be resolved isn't judged. In order:
 follow-up of the requester of the publishing run and checked against their
 current authority. The first run uses event ID `ci-fix:<slug>:<pipeline>`.
 A run that records a transient settings refusal can retry twice, with suffixes
-`:r1` and `:r2`. A retry belongs to the original failed pipeline. Cancellation, any
+`:r1` and `:r2`. A retry belongs to the original failed pipeline. A different failed pipeline
+for the same commit ends the watch (`pipeline-changed`). Cancellation, any
 publication receipt for that fix, or any uncertain publication in the thread
 blocks retry. Even a failed receipt can mean the branch push succeeded before
 the merge request update failed. One repair attempt can therefore span up to three runs across restarts.

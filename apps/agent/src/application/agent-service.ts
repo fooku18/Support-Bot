@@ -44,7 +44,11 @@ import type {
   SearchRun,
 } from './agent-options.js';
 import { atMostEvery, fail, digest, reason } from './agent-support.js';
-import { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
+import {
+  cancelFix,
+  createNativeAgentStorage,
+  retryableFix,
+} from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
 import {
   createNativeAgentDelivery,
@@ -1325,18 +1329,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     }
   }
-  async function retryableFix(client: Pick<PoolClient, 'query'>, runId: string, taskKey: string) {
-    // A failed receipt can follow a successful branch push and a refused MR update.
-    const refusal = await client.query(
-      `SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2 AND NOT EXISTS
-             (SELECT 1 FROM native_agents.publications WHERE run_id=$1)
-             AND NOT EXISTS (SELECT 1 FROM native_agents.publications WHERE task_key=$3 AND outcome='uncertain')
-             AND NOT EXISTS (SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel')`,
-      [runId, 'fix-config-refusal', taskKey],
-    );
-    return Boolean(refusal.rowCount);
-  }
-
   /** The pipeline watch's view of this service (phase C). */
   function watchHooks(): CiWatchHooks {
     return {
@@ -1594,17 +1586,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const r = await row(runId, actor, owner);
       await authorize(r, 'task.cancel');
       if (fixRunSlug(r.accepted.eventId)) {
-        // Serialize a fix cancellation with retry admission's ownership transfer.
-        const current = await options.pool.query(
-          `WITH current_owner AS (
-             SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4 FOR SHARE
-           ), recorded AS (
-             INSERT INTO native_agents.actions(run_id,action,actor)
-             SELECT $1,'cancel',$2 FROM current_owner ON CONFLICT DO NOTHING
-           ) SELECT 1 FROM current_owner`,
-          [runId, actor, r.task_key, owner],
-        );
-        if (!current.rowCount) fail('stale_owner');
+        await cancelFix(options.pool, runId, actor, r.task_key, owner);
       } else {
         await options.pool.query(
           `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,

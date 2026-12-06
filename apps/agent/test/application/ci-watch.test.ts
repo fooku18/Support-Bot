@@ -613,37 +613,6 @@ describe('the pipeline watch', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pipeline-changed`]);
   });
 
-  it('stops a reserved retry when another run pushed but its MR update failed', async () => {
-    const p = poller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    await p.pass(hooks);
-    admitAnswer = { outcome: 'busy', reason: 'task_busy' };
-    await p.pass({
-      ...hooks,
-      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
-    });
-    expect(watchNow()?.fix?.retry).toBe(1);
-    admitAnswer = { outcome: 'started' };
-    const other = '00000000-0000-4000-8000-000000000002';
-    onRead = (kind) => {
-      if (kind !== 'get_job_trace') return;
-      publish(p, B, false, { runId: other, watched: false });
-      writeIntent(storageDir, WS, SLUG, {
-        ...readIntent(storageDir, WS, SLUG)!,
-        state: 'failed',
-        expectedRemoteHead: B,
-      });
-      receipts.set(other, { outcome: 'failed', commit: null });
-      p.abandon(WS, SLUG, other);
-    };
-    await poller().pass(hooks);
-    expect(listPending(storageDir, WS)).toHaveLength(0);
-    expect(admitted.size).toBe(1);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:publication-changed`]);
-  });
-
   it('defers a retry if a pending publication appeared during the trace read', async () => {
     const p = poller();
     publish(p, A);

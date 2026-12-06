@@ -582,31 +582,6 @@ describe('the publish tool', () => {
     expect(calls).toEqual([`begin ${SLUG}`]);
   });
 
-  it('keeps publication available after a settings refusal on a reused branch before the MR write', async () => {
-    const t = await publishFixture();
-    await t.verifiedEdit();
-    await t.call('publish', publish);
-    const prior = readIntent(t.storageDir, WORKSPACE_ID, SLUG);
-    const head = t.head();
-    const writes = t.gl.writes().length;
-    await t.nextRun({
-      authorize: async () => {
-        if (readIntent(t.storageDir, WORKSPACE_ID, SLUG)?.state === 'branch_confirmed')
-          throw new ConfigUnavailable('CONFIG_TIMEOUT', true);
-      },
-    });
-    await expect(t.call('publish', publish)).rejects.toThrow(ConfigUnavailable);
-    expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toEqual({
-      ...prior,
-      updatedAtMs: expect.any(Number),
-    });
-    expect(t.head()).toBe(head);
-    expect(t.gl.writes()).toHaveLength(writes);
-    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed']);
-    await t.nextRun();
-    await expect(t.text('publish', publish)).resolves.toContain('merge request !1');
-  });
-
   it.each([false, true])(
     'settings refusal after a stale MR update, with a new push %s',
     async (push) => {
@@ -631,12 +606,10 @@ describe('the publish tool', () => {
         return t.gl.failed(validated, 409, 'stale');
       });
       await expect(t.call('publish', publish)).rejects.toThrow(ConfigUnavailable);
-      expect(t.gate.receipts.at(-1)?.outcome).toBe(push ? 'uncertain' : 'failed');
-      if (!push) {
-        t.gl.answers.delete('update_merge_request');
-        await t.nextRun();
-        await expect(t.text('publish', publish)).resolves.toContain('merge request !1');
-      }
+      expect(t.gate.receipts.at(-1)?.outcome).toBe('failed');
+      t.gl.answers.delete('update_merge_request');
+      await t.nextRun();
+      await expect(t.text('publish', publish)).resolves.toContain('merge request !1');
     },
   );
 

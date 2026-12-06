@@ -4,7 +4,7 @@
  * tree transfer, the intent without `attempt`, and the first publication on
  * the clone's base (`baseRepository`).
  */
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { buildTreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -226,10 +226,8 @@ describe('trusted Git transport (real Git remotes)', () => {
       message: 'x [op:lost]',
       taskBranch: branch,
     });
-    const beforePush = vi.fn(async () => {});
     const first = await pushTaskBranch({
       ...options,
-      beforePush,
       stagingDir: staging,
       taskBranch: branch,
       expectedRemoteHead: null,
@@ -238,13 +236,11 @@ describe('trusted Git transport (real Git remotes)', () => {
     // Retry after a lost acknowledgment reuses the same commit.
     const second = await pushTaskBranch({
       ...options,
-      beforePush,
       stagingDir: staging,
       taskBranch: branch,
       expectedRemoteHead: null,
     });
     expect(second.alreadyPresent).toBe(true);
-    expect(beforePush).toHaveBeenCalledTimes(1);
     expect(second.remoteHead).toBe(commit);
   });
 

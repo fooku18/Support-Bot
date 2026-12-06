@@ -744,28 +744,15 @@ export class CiWatchPoller {
       "If the failure needs something the sandbox can't provide (secrets, a deployment, other infrastructure), publish nothing and say why in one sentence.",
     ].join('\n');
     // The trace reads took a while: the admission checks the watch again under the task lock.
-    const admission = await hooks.admitFix(workspaceId, watch, prompt, () => {
-      if (!this.current(workspaceId, watch)) return false;
-      if (!watch.fix?.retry) return true;
-      const { storageDir } = this.options;
-      if (readPending(storageDir, workspaceId, watch.slug) !== undefined) return false;
-      // The MR head can lag a push whose later MR update failed.
-      const intent = readIntent(storageDir, workspaceId, watch.slug, { strict: true });
-      if (
-        intent?.state !== 'completed' ||
-        intent.commit !== watch.sha ||
-        intent.taskBranch !== watch.taskBranch ||
-        intent.projectId !== watch.projectId ||
-        intent.host !== watch.host ||
-        intent.mrIid !== watch.mrIid
-      )
-        throw new WatchEnd(
-          'publication-changed',
-          `The latest publication record for ${watch.slug} does not confirm the watched commit on !${watch.mrIid}. ${WATCH_ENDS}; check the task branch and merge request before another repair.`,
-          watch,
-        );
-      return true;
-    });
+    const admission = await hooks.admitFix(
+      workspaceId,
+      watch,
+      prompt,
+      () =>
+        this.current(workspaceId, watch) &&
+        (!watch.fix?.retry ||
+          readPending(this.options.storageDir, workspaceId, watch.slug) === undefined),
+    );
     if (admission.outcome === 'refused' && admission.reason === 'ci_fix_unpublished')
       throw new WatchEnd(
         'unpublished',

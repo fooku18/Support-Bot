@@ -169,6 +169,34 @@ it("a user's cancel suspends the thread's sandbox after the run stopped, outside
   expect(sandbox.afterCancel).toHaveBeenCalledExactlyOnceWith(workspaceId);
 });
 
+it('records a fix cancellation only while its requester still owns the task', async () => {
+  let owned = true;
+  const cancel = vi.fn((..._values: unknown[]) => ({
+    rows: owned ? [{}] : [],
+    rowCount: Number(owned),
+  }));
+  const s = setup(
+    {},
+    {
+      query: (sql, values) =>
+        sql.includes('WITH current_owner AS') && sql.includes('FOR SHARE')
+          ? cancel(...values)
+          : null,
+    },
+  );
+  s.row.accepted = { ...s.row.accepted, eventId: 'ci-fix:group__app:100' };
+  try {
+    await expect(s.service.cancel(RUN, 'U1', 'owner-1')).resolves.toMatchObject({ runId: RUN });
+    owned = false;
+    await expect(s.service.cancel(RUN, 'U1', 'owner-1')).rejects.toMatchObject({
+      code: 'stale_owner',
+    });
+    expect(cancel.mock.calls).toEqual(Array(2).fill([RUN, 'U1', s.row.task_key, 'owner-1']));
+  } finally {
+    await s.service.close();
+  }
+});
+
 it('admits a resume (the plan confirmation) only for the run’s requester and owner', async () => {
   const { service, sandbox, connect } = setup();
   await expect(
