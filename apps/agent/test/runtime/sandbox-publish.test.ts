@@ -1256,12 +1256,16 @@ describe("the acceptance case's evidence at publication", () => {
 
     const mediaDir = path.join(t.harness().workspace, '.media');
     fs.unlinkSync(path.join(mediaDir, state.baseline!.video!));
+    expect(await t.text('publish', publish)).toMatch(/Published/);
+    expect(t.gl.mrs[0]!.description).toContain(
+      'Acceptance exceptions: no Before recording was kept.',
+    );
     recordAcceptanceRun(t.paths, 'baseline', { ...state.baseline!, atBase: false });
     expect(await t.text('publish', publish)).toMatch(/Published/);
     expect(t.gl.mrs[0]!.description).toContain(
       'Acceptance exceptions: the baseline did not run on unchanged base revisions; no Before recording was kept.',
     );
-    expect(t.gl.mrs[0]!.description).not.toContain('**Before (base revisions):**');
+    expect(t.gl.mrs[0]!.description).not.toContain('**Before (');
     expect(t.gl.mrs[0]!.description).toContain('**After (this change):**');
 
     // An edit after the candidate makes it stale: the next publication waits for it.
@@ -1273,6 +1277,30 @@ describe("the acceptance case's evidence at publication", () => {
     const writes = t.gl.writes().length;
     await expect(t.call('publish', publish)).rejects.toThrow(/candidate run is stale/);
     expect(t.gl.writes()).toHaveLength(writes);
+  });
+
+  it('publishes with an exception when the optional After file is lost', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    recordAcceptanceCase(
+      t.paths,
+      { ...CASE, comparison: { applies: false, reason: 'new flow' } },
+      'plan',
+    );
+    await t.call('acceptance', {
+      phase: 'candidate',
+      command: FLOW,
+      video: '.acceptance/flow.mp4',
+    });
+    const video = readAcceptance(t.paths)!.candidate!.video;
+    expect(video).toBeTruthy();
+    fs.unlinkSync(path.join(t.harness().workspace, '.media', video!));
+    expect(await t.text('publish', publish)).toMatch(/Published/);
+    const description = t.gl.mrs[0]!.description;
+    expect(description).toContain(
+      'Acceptance exceptions: base comparison not applicable: new flow; no After recording was kept.',
+    );
+    expect(description).not.toContain('**After (');
   });
 
   it('refuses publication when another checkout of the case changed only in the sandbox', async () => {

@@ -1,6 +1,6 @@
 /**
  * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
- * protocol 2): health and the workspace report (the providers), the tree
+ * protocol 3): health and the workspace report (the providers), the tree
  * upload, processes, ports, screenshots and changes (`sandbox-check`), and
  * the file API, videos, media, git dependencies, the Compose overrides and
  * the Docker store's check and reset (B2's remote workspace and tools). Every

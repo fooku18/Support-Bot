@@ -1636,6 +1636,8 @@ async function client() {
     gitlab: (_assignment, _host, operation) => trustedGitlab(operation),
     log,
   });
+  const cancelDuringPresentationRoot = `${baseTs}.590002`;
+  let cancelledDuringPresentation: string | undefined;
   /** The publishing service; the restart below creates a second one like it. */
   const publishingService = () =>
     agentService(
@@ -1655,6 +1657,15 @@ async function client() {
       {
         sandboxSweepMs: 1000,
         send: async (value) => {
+          if (value.rootTs === cancelDuringPresentationRoot && value.text === ROUTED_REPLY) {
+            const runId = value.feedbackRunId!;
+            const { rows } = await pool.query(
+              'SELECT owner FROM native_agents.requests WHERE run_id=$1',
+              [runId],
+            );
+            await service.cancel(runId, value.requesterUserId, rows[0].owner);
+            cancelledDuringPresentation = runId;
+          }
           posted.push({ text: value.text, operationId: value.operationId, rootTs: value.rootTs });
           return { ts: `${baseTs}.${String(300000 + posted.length)}` };
         },
@@ -2095,6 +2106,41 @@ async function client() {
       assert(files.split('\n').includes('route.html'), files);
       assert(!files.includes('.acceptance'), files);
       return { mr: mr.iid, uploads: videos.map((v) => v.bytes) };
+    },
+  );
+
+  await check(
+    'coding-model-cancel-during-routing-answer-presentation-blocks-admission',
+    async () => {
+      const request = 'SANDBOX_T3_RROUTE change it, then cancel during presentation';
+      const started = await service.start({
+        ...input(request, '590002'),
+        rootTs: cancelDuringPresentationRoot,
+      });
+      await until(
+        'cancellation during the routing answer send',
+        () => cancelledDuringPresentation === started.runId,
+      );
+      const row = (
+        await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+          started.runId,
+        ])
+      ).rows[0];
+      const store = workspacePaths(storageDir, digest(row.task_key));
+      await until(
+        'the handoff cancelled at ownership transfer is removed',
+        () => readRouteHandoff(store, started.runId) === null,
+      );
+      assert.equal(
+        (
+          await pool.query('SELECT run_id FROM native_agents.requests WHERE event_id=$1', [
+            `coding-route:${started.runId}`,
+          ])
+        ).rowCount,
+        0,
+      );
+      assert(!logs.some((line) => line.includes(`coding route cancelled run_id=${started.runId}`)));
+      return { routingRun: started.runId };
     },
   );
 

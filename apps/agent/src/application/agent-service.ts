@@ -1095,16 +1095,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         } finally {
           sent = await sends.end();
         }
-        if (answer?.outcome === 'retained') fail('answer_presentation_pending');
-        if (answer?.outcome === 'uncertain') {
-          // A send marks it `uncertain` before it calls Slack: a send of this
-          // answer under way, or one that took it while the row was read, is
-          // still presenting it (H-R1-01); another run's send (H-R2-01) or a
-          // presentation that found it taken already (H-R3-01) is not. Only
-          // one this process isn't sending is unknown.
-          if (sent) fail('answer_presentation_pending');
-          fail('answer_delivery_unknown');
-        }
         if (fix.owner) {
           // A cancel inserts an action referencing this row. Serialize that insert with the transfer.
           await tx.query('SELECT run_id FROM native_agents.requests WHERE run_id=$1 FOR UPDATE', [
@@ -1119,6 +1109,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ).rowCount
           )
             fail('handoff_cancelled');
+        }
+        if (answer?.outcome === 'retained') fail('answer_presentation_pending');
+        if (answer?.outcome === 'uncertain') {
+          // A send marks it `uncertain` before it calls Slack: a send of this
+          // answer under way, or one that took it while the row was read, is
+          // still presenting it (H-R1-01); another run's send (H-R2-01) or a
+          // presentation that found it taken already (H-R3-01) is not. Only
+          // one this process isn't sending is unknown.
+          if (sent) fail('answer_presentation_pending');
+          fail('answer_delivery_unknown');
         }
       }
       if (expectedOwner) {

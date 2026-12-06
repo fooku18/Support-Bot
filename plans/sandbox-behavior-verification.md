@@ -355,3 +355,19 @@ drain first.
   all 237 root tests on the CI-pinned Node 26.13.1. T3 passed tools (21 records, `artifacts/native/tools/018cbd35`),
   application (92 records, `artifacts/native/application/03566c52`) and
   sandbox (38 records, `artifacts/native/sandbox/ddb045ea`).
+
+## Fable review of 979b1db
+
+- Cancellation during delivery of the routing reply is checked under the
+  ownership-transfer lock. The T3 sandbox test cancels from the send stub
+  and checks that the handoff is removed and no coding run is admitted.
+- A missing optional After file is reported as an exception when the plan
+  excludes a base comparison. A required After file still gates publication.
+  A lost Before file is reported on its own or alongside an off-base exception.
+- Cross-project recording attachments retain the existing rule for #155.
+  The requester deferred the cross-project audience policy.
+- T0 passed lint, typechecking, Knip and formatting. T1 passed 2,804
+  package tests with two skipped in admin. T2 passed all 237 root tests.
+  T3 passed application (92 records, `artifacts/native/application/61dd6ca3`),
+  tools (21 records, `artifacts/native/tools/4a3aef55`) and sandbox
+  (39 records, `artifacts/native/sandbox/03f57313`).

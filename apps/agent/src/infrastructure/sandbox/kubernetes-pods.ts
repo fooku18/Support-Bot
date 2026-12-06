@@ -507,8 +507,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
   /**
    * A hot sandbox whose workspace a pipeline watch holds counts as used now:
    * it stays hot while its merge requests' pipelines run or wait for a fix,
-   * and once the workspace's last watch ended, its idle TTL counts from that
-   * sweep, not from the run that published.
+   * and its idle TTL starts when the workspace's last watch ends.
    */
   holdWatched(): Promise<void> {
     return this.forEachDue(

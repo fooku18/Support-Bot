@@ -24,7 +24,7 @@
  *
  * `publish` checks the evidence of a participating checkout before anything
  * reaches GitLab (`acceptanceVerdict`): a missing, failed, stale or blocked
- * candidate, or a browser case without its After recording, refuses; a
+ * candidate, or a browser case with a base comparison but no After recording, refuses; a
  * missing or unexpected baseline is surfaced in the merge request.
  */
 import fs from 'node:fs';
@@ -327,7 +327,7 @@ export function acceptanceVerdict(
   );
   if (!participants.size)
     return refuse(
-      `No checkout resolves the confirmed acceptance projects: ${acceptance.projects.join(', ')}. Clone them or propose the plan again with the correct projects.`,
+      `no checkout resolves the confirmed acceptance projects: ${acceptance.projects.join(', ')}. Clone them or propose the plan again with the correct projects.`,
     );
   if (!participants.has(slug))
     return {
@@ -401,7 +401,11 @@ export function acceptanceVerdict(
   }
   lines.push(`Candidate (${revisionsText(candidate, 'tree')}): passed, ${commandText(candidate)}`);
   if (acceptance.interface === 'browser' && candidate.video !== null)
-    media.push({ name: candidate.video, label: 'After (this change)' });
+    media.push({
+      name: candidate.video,
+      label: 'After (this change)',
+      ...(acceptance.comparison.applies ? {} : { ifMissing: 'no After recording was kept' }),
+    });
   if (exceptions.length > 0) lines.push(`Acceptance exceptions: ${exceptions.join('; ')}.`);
   return { refusal: null, section: lines, media };
 }
