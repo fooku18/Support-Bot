@@ -93,7 +93,7 @@ describe('docker shim', () => {
       ...NETWORK,
       ...DEPENDENCIES,
       '--env-file',
-      '/usr/local/share/sandbox/goprivate.env',
+      path.join(path.dirname(shim), 'goprivate.env'),
       '--env-file',
       'repo.env',
       'alpine',

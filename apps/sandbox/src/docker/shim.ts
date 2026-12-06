@@ -27,7 +27,10 @@ const RUN_BOOLEANS = [
 /** A word for bash, in single quotes. */
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-function script(options: { realDocker: string; gitDeps: string; gitConfig: string }): string {
+function script(
+  options: { realDocker: string; gitDeps: string; gitConfig: string },
+  goPrivateEnv: string,
+): string {
   return `#!/bin/bash
 # The sandbox's docker, written by the sandbox daemon at every start and first
 # in every command's PATH. run, create and build get --network host (bridge
@@ -85,7 +88,7 @@ if [[ $kind == container ]]; then
   extra+=(--mount "type=bind,source=$deps,target=$deps,readonly"
     -e "GIT_CONFIG_GLOBAL=$gitconfig"
     -e ${quote(`GIT_SSH_COMMAND=${CONTAINER_GIT_SSH_COMMAND}`)})
-  if [[ -n $GOPRIVATE ]]; then extra+=(--env-file /usr/local/share/sandbox/goprivate.env); fi
+  if [[ -n $GOPRIVATE ]]; then extra+=(--env-file ${quote(goPrivateEnv)}); fi
 elif [[ -n $GOPRIVATE ]]; then
   extra+=(--build-arg GOPRIVATE)
 fi
@@ -105,7 +108,9 @@ export function writeDockerShim(options: {
   gitConfig: string;
 }): void {
   fs.mkdirSync(options.dir, { recursive: true, mode: 0o755 });
+  const goPrivateEnv = path.join(options.dir, 'goprivate.env');
+  fs.writeFileSync(goPrivateEnv, 'GOPRIVATE\n', { mode: 0o644 });
   const temp = path.join(options.dir, `.docker-${randomBytes(6).toString('hex')}`);
-  fs.writeFileSync(temp, script(options), { mode: 0o755, flag: 'wx' });
+  fs.writeFileSync(temp, script(options, goPrivateEnv), { mode: 0o755, flag: 'wx' });
   fs.renameSync(temp, path.join(options.dir, 'docker'));
 }

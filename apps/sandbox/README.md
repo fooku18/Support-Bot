@@ -66,6 +66,9 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 | `GOPRIVATE`                             | Private Go module patterns for commands and containers. Builds require Dockerfile `ARG GOPRIVATE`.    |
 | `SANDBOX_SENTINEL_TAR`                  | The sentinel image tar, default `/usr/local/share/sandbox/sentinel.tar`                               |
 
+A deployment can set `GOPRIVATE` in the sandbox pod environment. The static
+Compose sandbox does not inherit it from the deployment environment.
+
 The mounted registry configuration `/etc/sandbox/docker/config.json`, if
 present, is copied to `/workspace/.home/.docker/config.json` (`DOCKER_CONFIG`,
 writable for the CLI plugins' state) with the Docker CLI `proxies` section
@@ -290,8 +293,9 @@ directory (below) followed by the daemon's own. The environment is fixed: `PATH`
 `env` (no fixed or `SANDBOX_` name). `noProxy: true` leaves the proxy variables
 out for that command. `GOPRIVATE` combines the deployment and request patterns,
 removing duplicates, and remains available with `noProxy: true`. A timeout
-or `DELETE` sends TERM to the group and KILL after 5 s. A command has ended only once its whole group has: when the
-`bash -c` leader exits, whatever it left in its group (a helper started with
+or `DELETE` sends TERM to the group and KILL after 5 s. A command has ended
+only once its whole group has: when the `bash -c` leader exits, whatever it
+left in its group (a helper started with
 `&`) gets TERM, then KILL after 5 s, also for a command without a timeout;
 until the group is empty the command is `running` and the timeout, `DELETE`
 and the stop of all commands (shutdown, Docker reset) still apply to it. The

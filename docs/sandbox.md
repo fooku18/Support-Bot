@@ -535,9 +535,8 @@ With a nonempty `GOPRIVATE`, `compose_up` reads the resolved project from
 `docker compose config --format json` inside the sandbox. It fills missing
 service environment and build argument keys, then starts that same model
 from stdin. Compose has already applied inheritance, env files, profiles
-and interpolation. The fallback covers services declared in the supplied
-files. The report flags services pulled in solely through top-level
-`include` as outside the generated override.
+and interpolation. With `GOPRIVATE` set, `--remove-orphans` also removes
+existing project containers for services behind profiles that are not enabled.
 Nothing is written into the checkout and nothing is added to git's ignore
 files, so no file in the checkout, the repository's or one a command makes
 at any moment (`docker-compose.support-agent.yml` included), is ever

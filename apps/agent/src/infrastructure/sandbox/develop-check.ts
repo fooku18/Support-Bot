@@ -123,7 +123,7 @@ rm -rf "$root"
 mkdir -p "$root/tmp" "$root/etc" "$root/usr/share/git-core/templates"
 chmod 1777 "$root/tmp"
 printf 'hosts: files dns\\n' > "$root/etc/nsswitch.conf"
-for file in "$(command -v node)" "$(command -v git)" "$(git --exec-path)/git-upload-pack" /bin/sh; do
+for file in "$(command -v node)" "$(command -v git)" "$(git --exec-path)/git-upload-pack" "$(command -v printenv)" /bin/sh; do
   cp --parents -L "$file" "$root"
   { ldd "$file" 2>/dev/null || true; } | awk '$2 == "=>" && $3 ~ /^\\// { print $3 } $1 ~ /^\\// { print $1 }' | while read -r lib; do
     cp --parents -L "$lib" "$root"
@@ -323,10 +323,8 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
             }`,
         );
       // As the tool does: the daemon stores it outside the checkout, under the project name.
-      const stored = await override.store((id, yaml) =>
-        client().storeComposeOverride(id, yaml, signal),
-      );
-      state.commands = stored;
+      const stored = await client().storeComposeOverride(project, override.yaml, signal);
+      state.commands = override.commands(stored);
       state.composeStarted = true;
       await ok('docker compose up', compose(state.commands.upArgv), {
         cwd: composeCwd(),
@@ -359,7 +357,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
       state.stackUp = true;
       return {
         project,
-        override: stored.file,
+        override: stored,
         services: ports,
         extraHosts: override.report.services.map((s) => s.hostnames).flat(),
         unanalysed: override.report.unanalysed.length,

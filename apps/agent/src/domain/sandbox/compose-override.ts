@@ -191,19 +191,16 @@ export interface ComposeReport {
 // environment values stay in the local pipeline, outside reports and stored overrides.
 const COMPOSE_WITH_GOPRIVATE = `set -eo pipefail
 project=$1
-names=$2
-count=$3
-shift 3
+count=$2
+shift 2
 base=("\${@:1:count}")
 shift "$count"
 if [[ -z $GOPRIVATE ]]; then exec "\${base[@]}" "$@"; fi
-"\${base[@]}" config --format json | jq -ce --argjson names "$names" '
+"\${base[@]}" config --format json | jq -c '
   def defaults: {GOPRIVATE: "\${GOPRIVATE}"} + .;
-  .services |= with_entries(
-    if (.key as $name | $names | index($name)) then
-      .value.environment |= defaults |
-      if .value.build then .value.build.args |= defaults else . end
-    else . end
+  .services[] |= (
+    .environment |= defaults |
+    if .build then .build.args |= defaults else . end
   )
 ' | docker compose -p "$project" --project-directory . --profile "*" -f - "$@"`;
 
@@ -219,10 +216,10 @@ export interface ComposeOverride {
   /** The directory to run `docker compose` in, relative to the checkout (`.` for its root). */
   cwd: string;
   yaml: string;
-  /** Store the generated files and build the commands using their returned paths. */
-  store(
-    write: (id: string, yaml: string) => Promise<string>,
-  ): Promise<ComposeCommands & { file: string }>;
+  /**
+   * The argv with the override stored at `overrideFile` (absolute): the
+   * repository's files relative to `cwd`, then the override.
+   */
   commands(overrideFile: string): ComposeCommands;
   report: ComposeReport;
 }
@@ -311,7 +308,6 @@ export function generateComposeOverride(
       COMPOSE_WITH_GOPRIVATE,
       'compose-up',
       options.projectName,
-      JSON.stringify(names),
       String(base.length),
       ...base,
     ];
@@ -349,12 +345,7 @@ export function generateComposeOverride(
   // Stable sort: per service in the order found, the stack's own notes first.
   unanalysed.sort((a, b) => compareText(a.service ?? '', b.service ?? ''));
   const report: ComposeReport = { services: reports, conflicts, unanalysed };
-  const yaml = renderOverride(overrides, report);
-  const store: ComposeOverride['store'] = async (write) => {
-    const file = await write(options.projectName, yaml);
-    return { file, ...commands(file) };
-  };
-  return { cwd, yaml, commands, store, report };
+  return { cwd, yaml: renderOverride(overrides, report), commands, report };
 }
 
 // ---------------------------------------------------------------- input
@@ -573,7 +564,7 @@ function resolveExtends(
         service: name,
         reason: `extends "${parent ?? '?'}" from ${asText(spec.file) ?? 'another file'}, which is not read: inherited ports, names and environment are not analysed`,
       });
-    return service;
+    return own;
   }
   if (parent === null || !isRecord(services[parent]) || seen.includes(parent) || parent === name) {
     if (seen.length === 0)
@@ -940,12 +931,7 @@ function buildServiceOverride(
         changes.push(`build arg ${key} replaced (the repository sets it)`);
   }
   return {
-    override: {
-      resets,
-      extraHosts: hosts,
-      environment,
-      buildArgs,
-    },
+    override: { resets, extraHosts: hosts, environment, buildArgs },
     changes,
   };
 }

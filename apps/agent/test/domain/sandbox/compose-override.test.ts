@@ -55,7 +55,7 @@ function readOverride(yaml: string) {
   return { services, tagOf };
 }
 
-const PROXY_PASS_THROUGH = {
+const PROXY_NULLS = {
   HTTPS_PROXY: null,
   HTTP_PROXY: null,
   https_proxy: null,
@@ -96,7 +96,7 @@ describe('compose override: host networking', () => {
       networks: {},
       ports: [],
       extra_hosts: ['redis=127.0.0.1'],
-      environment: { ...PROXY_PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,redis,web') },
+      environment: { ...PROXY_NULLS, ...FIXED, ...noProxy('localhost,127.0.0.1,redis,web') },
     });
     expect(tagOf('web', 'ports')).toBe('!reset');
     expect(tagOf('web', 'networks')).toBe('!reset');
@@ -142,7 +142,7 @@ describe('compose override: host networking', () => {
   it('builds on the host network with the proxy and Nx settings as build args', () => {
     const result = generate(fixture('build'));
     const { services } = readOverride(result.yaml);
-    const args = { ...PROXY_PASS_THROUGH, ...FIXED, ...noProxy('localhost,127.0.0.1,api,worker') };
+    const args = { ...PROXY_NULLS, ...FIXED, ...noProxy('localhost,127.0.0.1,api,worker') };
     // Long (`context` + `args`) and short (`build: ./worker`) syntax alike.
     expect(services.api!.build).toEqual({ network: 'host', args });
     expect(services.worker!.build).toEqual({ network: 'host', args });
@@ -153,29 +153,6 @@ describe('compose override: host networking', () => {
     expect(api.listens).toEqual([{ port: 4000, protocol: 'tcp', sources: ['expose'] }]);
     // A service that builds is not given an image default port.
     expect(result.report.services.find((s) => s.name === 'worker')!.listens).toEqual([]);
-  });
-
-  it("preserves the repository's GOPRIVATE independently for services and builds", () => {
-    const result = generate([
-      {
-        path: 'compose.yaml',
-        content: `
-services:
-  api:
-    build: .
-    environment: [GOPRIVATE=repo.test]
-  worker:
-    build:
-      context: .
-      args: { GOPRIVATE: "" }
-`,
-      },
-    ]);
-    const { services } = readOverride(result.yaml);
-    expect(services.api!.environment).not.toHaveProperty('GOPRIVATE');
-    expect(services.api!.build).not.toHaveProperty('args.GOPRIVATE');
-    expect(services.worker!.environment).not.toHaveProperty('GOPRIVATE');
-    expect(services.worker!.build).not.toHaveProperty('args.GOPRIVATE');
   });
 
   it('maps every other service name, alias, container_name and hostname to 127.0.0.1', () => {
@@ -368,12 +345,12 @@ describe('compose override: environment', () => {
     // The override carries only its own keys; Compose merges them over the repo's by key,
     // so DATABASE_URL and FEATURE_FLAG stay as the repository has them.
     expect(services.app!.environment).toEqual({
-      ...PROXY_PASS_THROUGH,
+      ...PROXY_NULLS,
       ...FIXED,
       ...noProxy('internal.example.com,localhost,127.0.0.1,app,db'),
     });
     expect(services.db!.environment).toEqual({
-      ...PROXY_PASS_THROUGH,
+      ...PROXY_NULLS,
       ...FIXED,
       ...noProxy('localhost,127.0.0.1,app,db'),
     });
@@ -391,7 +368,7 @@ describe('compose override: environment', () => {
       for (const [service, override] of Object.entries(services)) {
         const environment = override.environment as Json;
         expect(environment, `${name}/${service}`).toMatchObject({
-          ...PROXY_PASS_THROUGH,
+          ...PROXY_NULLS,
           ...FIXED,
         });
         expect(environment.NO_PROXY).toMatch(

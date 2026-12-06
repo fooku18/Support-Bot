@@ -858,14 +858,15 @@ async function main(): Promise<void> {
     await sh(client, `printf '%b' ${shellQuote(theirs)} > docker-compose.support-agent.yml`, {
       cwd: 'develop',
     });
-    const {
-      file: stored,
-      baseArgv,
-      upArgv,
-      downArgv,
-    } = await override.store((id, yaml) => client.storeComposeOverride(id, yaml));
+    const stored = await client.storeComposeOverride('contract-develop', override.yaml);
+    const { baseArgv, upArgv, downArgv } = override.commands(stored);
     equal(stored, '/workspace/.sandbox/compose-overrides/contract-develop.yml', 'stored override');
-    const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker' };
+    const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker', GOPRIVATE: 'contract.test' };
+    equal(
+      await sh(client, `docker run --rm ${tag} printenv GOPRIVATE`, { env }),
+      'contract.test',
+      'docker run GOPRIVATE',
+    );
     const base = baseArgv.map(shellQuote).join(' ');
     try {
       await sh(client, `${upArgv.map(shellQuote).join(' ')} >/dev/null 2>&1`, {
@@ -885,6 +886,11 @@ async function main(): Promise<void> {
       expect(
         page.startsWith('200 ') && page.includes('api answered: contract-marker'),
         `web did not reach api by name: ${tail(page)}`,
+      );
+      equal(
+        await sh(client, `${base} exec -T api printenv GOPRIVATE`, { cwd: 'develop', env }),
+        'contract.test',
+        'Compose service GOPRIVATE',
       );
       const resolved = await sh(
         client,

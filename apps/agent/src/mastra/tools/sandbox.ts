@@ -783,10 +783,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     // Outside the checkout, in the daemon's own directory: nothing a command
     // does in the checkout can take its place or lose a file to it. One per
     // Compose project, so compose_down passes the path compose_up did.
-    const stored = await override.store((id, yaml) =>
-      s.daemon((client, signal) => client.storeComposeOverride(id, yaml, signal)),
+    const file = await s.daemon((client, signal) =>
+      client.storeComposeOverride(projectName, override.yaml, signal),
     );
-    return { record, override, ...stored };
+    return { record, override, file, ...override.commands(file) };
   };
 
   const composeCommand = async (
@@ -1241,7 +1241,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       }),
       execute: (args) =>
         sandboxed(async (s) => {
-          const { record, override, file, upArgv } = await composeOverride(s, args);
+          const { record, override, file, baseArgv, upArgv } = await composeOverride(s, args);
           const outcome = await composeCommand(s, record, upArgv, override.cwd);
           if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           stacks.set(
@@ -1259,7 +1259,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           return [
             commandText(`docker compose up (project ${composeProjectName(record.slug)})`, outcome),
             `Services:\n${describeReport(override.report)}`,
-            `Command (in ${override.cwd === '.' ? record.slug : `${record.slug}/${override.cwd}`}): ${upArgv.map(shellQuote).join(' ')}`,
+            `Command (in ${override.cwd === '.' ? record.slug : `${record.slug}/${override.cwd}`}): ${[...baseArgv, 'up', '-d', '--build', '--remove-orphans'].map(shellQuote).join(' ')}`,
             `Override ${file} (generated; the sandbox keeps it outside the checkout and compose_up and compose_down store it again on every call; to change a setting, change the repository's compose files or environment, or put the change in a file of your own, e.g. in $TMPDIR, and run the command above with exec, adding -f <that file> after the override):\n${override.yaml.slice(0, OVERRIDE_SHOWN_CHARS)}`,
           ].join('\n\n');
         }),

@@ -64,11 +64,9 @@ async function mergedConfig(
   );
   // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
   const storedDir = fs.mkdtempSync(path.join(scratch, 'stored-'));
-  const { upArgv } = await result.store(async (id, yaml) => {
-    const file = path.join(storedDir, id + '.yml');
-    await fs.promises.writeFile(file, yaml);
-    return file;
-  });
+  const stored = path.join(storedDir, 'override-test.yml');
+  await fs.promises.writeFile(stored, result.yaml);
+  const { upArgv } = result.commands(stored);
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
@@ -196,16 +194,6 @@ describe.skipIf(version === null)(
         expect((merged.services.fallback!.environment as Json).GOPRIVATE).toBe(value);
       },
     );
-
-    it('can load a stack on a sandbox image without the default env file', async () => {
-      const { merged } = await mergedConfig(
-        'private-modules',
-        ['compose.yaml', 'override.yaml'],
-        null,
-      );
-      expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
-      expect(merged.services.fallback!.environment).not.toHaveProperty('GOPRIVATE');
-    });
 
     it("keeps the repository's own environment values and build args", async () => {
       const { merged } = await mergedConfig('env-merge', ['compose.yaml'], PROXY);
