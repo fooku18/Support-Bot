@@ -19,6 +19,7 @@ import {
   type FixAdmission,
 } from '../../src/application/bindings/ci-watch.js';
 import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
+import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import {
   fixEventId,
   fixRunSlug,
@@ -27,6 +28,7 @@ import {
   WATCH_MAX_AGE_MS,
   WATCH_RETENTION_BACKSTOP_MS,
   WATCH_NO_PIPELINE_MS,
+  watchDir,
   writePending,
   writeWatch,
   type CiWatch,
@@ -74,7 +76,7 @@ interface FakeJob {
 let storageDir: string;
 let now: number;
 let lines: string[];
-let mr: { state: string; sha: string };
+let mr: { state: string; sha: string; draft?: boolean; title?: string };
 let pipelines: Array<{ id: number; sha: string; ref: string; status: string; created_at: string }>;
 let jobs: Map<number, FakeJob[]>;
 let reads: string[];
@@ -98,6 +100,13 @@ let rawKeys: string[];
 let reportFailures: number;
 let ended: number;
 let busy: boolean;
+let parents: Map<string, string[]>;
+let missingCommits: Set<string>;
+let brokenCommits: Set<string>;
+let otherMissing: Set<string>;
+let parentless: Set<string>;
+let lockRefusal: string | null;
+let exclusiveCalls: number;
 
 beforeEach(() => {
   storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-watch-'));
@@ -120,6 +129,13 @@ beforeEach(() => {
   reportFailures = 0;
   ended = 0;
   busy = false;
+  parents = new Map();
+  missingCommits = new Set();
+  brokenCommits = new Set();
+  otherMissing = new Set();
+  parentless = new Set();
+  lockRefusal = null;
+  exclusiveCalls = 0;
 });
 afterEach(() => {
   // The live driver finds a watch's report by this sentence: every end has it.
@@ -155,6 +171,34 @@ const gitlab: AssignedGitlab = async (assignment, host, operation) => {
         [...pipelines]
           .sort((a, b) => b.id - a.id)
           .map((p) => ({ ...p, web_url: `https://gitlab.example.com/p/-/pipelines/${p.id}` })),
+      );
+    case 'get_commit':
+      if (
+        missingCommits.has(String(op.sha)) ||
+        otherMissing.has(String(op.sha)) ||
+        brokenCommits.has(String(op.sha))
+      )
+        return {
+          ...result(operation.kind, null),
+          ok: false,
+          ...(missingCommits.has(String(op.sha))
+            ? {
+                errorCategory: 'not_found',
+                error: 'GitLab commit was not found',
+                notFound: 'commit',
+              }
+            : otherMissing.has(String(op.sha))
+              ? {
+                  errorCategory: 'not_found',
+                  error: 'GitLab resource was not found (or is not visible to this token)',
+                }
+              : { errorCategory: 'upstream', error: 'GitLab answered HTTP 502' }),
+        } as GitlabNormalizedResult;
+      return result(
+        operation.kind,
+        parentless.has(String(op.sha))
+          ? { id: op.sha }
+          : { id: op.sha, parent_ids: parents.get(String(op.sha)) ?? [] },
       );
     case 'get_pipeline': {
       const p = pipelines.find((candidate) => candidate.id === op.pipeline_id)!;
@@ -258,6 +302,13 @@ const hooks: CiWatchHooks = {
   ended: (workspaceId) => {
     expect(workspaceId).toBe(WS);
     ended += 1;
+  },
+  exclusive: async (workspaceId, watch, action) => {
+    expect(workspaceId).toBe(WS);
+    expect(watch.thread).toEqual(THREAD);
+    exclusiveCalls += 1;
+    if (lockRefusal !== null) return { held: false, reason: lockRefusal };
+    return { held: true, value: await action() };
   },
 };
 
@@ -450,6 +501,21 @@ describe('the pipeline watch', () => {
     expect(watchNow()).toBeNull();
   });
 
+  it.each([[''], ['not-a-sha'], ['C'.repeat(40)], [undefined]])(
+    'keeps the watch when its merge request answers the head %j, never calling it a push',
+    async (head) => {
+      const p = poller();
+      publish(p, A);
+      mr.sha = head as unknown as string;
+      await p.pass(hooks);
+      expect(reports).toEqual([]);
+      expect(watchNow()).not.toBeNull();
+      expect(lines).toContainEqual(
+        expect.stringMatching(/ci watch kept .*was answered without a valid head commit/),
+      );
+    },
+  );
+
   it.each([
     ['a runner failure', { failure_reason: 'runner_system_failure' }, 'runner_system_failure'],
     ['a timeout', { failure_reason: 'job_execution_timeout' }, 'job_execution_timeout'],
@@ -531,6 +597,7 @@ describe('the pipeline watch', () => {
   it('takes a merged results pipeline, which runs on a merge commit', async () => {
     const p = poller();
     publish(p, A);
+    parents.set(C, [sha('d'), A]);
     pipelines.push({
       id: 100,
       sha: C,
@@ -704,6 +771,26 @@ describe('the pipeline watch', () => {
     expect(listPending(storageDir, WS)).toHaveLength(0);
     expect(watchNow()?.sha).toBe(B);
     expect(admitted.size).toBe(1);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['not a date', 'yesterday'],
+  ])('takes no merged results pipeline whose creation time is %s', async (_label, created_at) => {
+    const p = poller();
+    publish(p, A);
+    parents.set(C, [sha('d'), A]);
+    pipelines.push({
+      id: 100,
+      sha: C,
+      ref: `refs/merge-requests/${IID}/merge`,
+      status: 'success',
+      created_at: created_at as string,
+    });
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(reads).not.toContain('get_commit');
+    expect(watchNow()).not.toBeNull();
   });
 
   it('ends the watch when the fix run published nothing', async () => {
@@ -1308,6 +1395,7 @@ describe('the pipeline watch and the runs around it', () => {
       created_at: new Date(now + 2_000).toISOString(),
     });
     now += 20_000;
+    parents.set(C, [sha('d'), A]);
     publish(p, A, false, { pushedAtMs });
     await p.pass(hooks);
     expect(reports.map((r) => r.text)).toEqual([expect.stringContaining('pipelines/100')]);
@@ -2049,5 +2137,834 @@ describe('the watch record', () => {
     publish(p, B, true);
     expect(watchNow()!.thread).toEqual(THREAD);
     expect(p.watched(WS)).toBe(true);
+  });
+});
+
+describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
+  let readyCalls: Array<Record<string, unknown>>;
+  let readyAnswer: (operation: Record<string, unknown>) => Promise<GitlabNormalizedResult>;
+  const marked = (fields: Record<string, unknown> = {}) =>
+    result('mark_merge_request_ready', {
+      iid: IID,
+      project_id: PROJECT,
+      state: 'opened',
+      sha: mr.sha,
+      title: 'Fix',
+      draft: false,
+      reviewers: [{ id: 21, username: 'CodeReviewer', name: 'Code Reviewer' }],
+      ...fields,
+    });
+
+  beforeEach(() => {
+    readyCalls = [];
+    readyAnswer = async () => marked();
+    mr = { ...mr, draft: true, title: 'Draft: Fix' };
+  });
+
+  function draftPoller(reviewers = ['codereviewer'], maxAttempts = 3) {
+    return new CiWatchPoller({
+      storageDir,
+      maxAttempts,
+      gitlab: async (assignment, host, operation) => {
+        if (operation.kind !== 'mark_merge_request_ready')
+          return gitlab(assignment, host, operation);
+        reads.push(operation.kind);
+        readyCalls.push(operation as unknown as Record<string, unknown>);
+        return readyAnswer(operation as unknown as Record<string, unknown>);
+      },
+      log: {
+        info: (line) => lines.push(`info ${line}`),
+        warn: (line) => lines.push(`warn ${line}`),
+        error: (line) => lines.push(`error ${line}`),
+      },
+      now: () => now,
+      ready: { reviewers },
+    });
+  }
+
+  it('marks the draft ready with its reviewers once the pipeline passed, then reports', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([
+      {
+        kind: 'mark_merge_request_ready',
+        project: String(PROJECT),
+        merge_request_iid: IID,
+        task: WS,
+        expected_target_branch: 'main',
+        expected_sha: A,
+        reviewers: ['codereviewer'],
+      },
+    ]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:passed`,
+        text: `CI passed: pipeline https://gitlab.example.com/p/-/pipelines/100 of !${IID} succeeded on ${A.slice(0, 12)}. Marked ready; review requested from @codereviewer. The CI watch ends.`,
+      },
+    ]);
+    expect(watchNow()).toBeNull();
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch marked ready .* reviewers=1 missing=0/),
+    );
+  });
+
+  it('ends the watch when a fix run published no new commit (only pre-existing failures), leaving the draft', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    expect(admissions).toHaveLength(1);
+    expect(publish(p, A, true)).toBe(
+      'This fix run published no new commit, so no new pipeline runs: unless it publishes a new commit, the CI watch ends with the failed one when this run ends. Say so in your answer.',
+    );
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+    expect(readyCalls).toEqual([]);
+    expect(watchNow()).toBeNull();
+  });
+
+  const settingsRefused: CiWatchHooks = {
+    ...hooks,
+    fixRun: async (watch, eventId) => {
+      const run = await hooks.fixRun(watch, eventId);
+      return run.state === 'ended' ? { ...run, transientConfigRefusal: true } : run;
+    },
+  };
+
+  it('marks the draft ready when the pipeline passes during a settings retry, past a settings outage at the write', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    admitAnswer = { outcome: 'busy', reason: 'CONFIG_HTTP_503' };
+    await p.pass(settingsRefused);
+    expect(watchNow()?.fix?.eventId).toBe(fixEventId(SLUG, 100, 1));
+    pipelines[0]!.status = 'success';
+    readyAnswer = async () => {
+      throw new ConfigUnavailable('CONFIG_HTTP_503', true);
+    };
+    await p.pass(settingsRefused);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toMatchObject({ attempts: 1, fix: { retry: 1 } });
+    readyAnswer = async () => marked();
+    await p.pass(settingsRefused);
+    expect(readyCalls).toHaveLength(2);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:passed`,
+        text: `CI passed: pipeline https://gitlab.example.com/p/-/pipelines/100 of !${IID} succeeded on ${A.slice(0, 12)} after 1 fix run. Marked ready; review requested from @codereviewer. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('marks the draft ready after a settings retry run published a new commit', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    await p.pass(settingsRefused);
+    expect(admissions.map((a) => a.eventId)).toEqual([
+      fixEventId(SLUG, 100),
+      fixEventId(SLUG, 100, 1),
+    ]);
+    publish(p, B, true);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([expect.objectContaining({ expected_sha: B })]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${B.slice(0, 12)}:passed`,
+        text: expect.stringContaining(
+          `succeeded on ${B.slice(0, 12)} after 1 fix run. Marked ready; review requested from @codereviewer.`,
+        ),
+      },
+    ]);
+  });
+
+  it('leaves the draft for a person when another pipeline fails during a settings retry', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    pipeline(101, A, 'failed');
+    jobs.set(101, [lintFailure(1001)]);
+    await p.pass(settingsRefused);
+    expect(admissions).toHaveLength(1);
+    expect(readyCalls).toEqual([]);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pipeline-changed`]);
+    expect(reports[0]!.text).toMatch(
+      /^The settings retry for task merge request !7 \(.*\) belongs to pipeline 100\. .* !7 stays a draft\.$/,
+    );
+  });
+
+  it('leaves the draft for a person when the service refuses a settings retry as unpublished', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    admitAnswer = { outcome: 'refused', reason: 'ci_fix_unpublished' };
+    await p.pass(settingsRefused);
+    expect(admissions.map((a) => a.eventId)).toEqual([
+      fixEventId(SLUG, 100),
+      fixEventId(SLUG, 100, 1),
+    ]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) published no confirmed change. The CI watch ends; a person must check the pipeline. !${IID} stays a draft.`,
+      },
+    ]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('leaves the draft when the pipeline still fails at the repair limit', async () => {
+    const p = draftPoller(['codereviewer'], 1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    publish(p, B, true);
+    mr.sha = B;
+    pipeline(101, B, 'failed');
+    jobs.set(101, [lintFailure(1010)]);
+    await p.pass(hooks);
+    expect(reports.map((r) => r.text)).toEqual([
+      expect.stringMatching(
+        /still fails after 1 fix run \(the limit\)\. A person must act: take over\. The CI watch ends\. !7 stays a draft\.$/,
+      ),
+    ]);
+    expect(readyCalls).toEqual([]);
+  });
+
+  it('with no repair budget: a settings outage keeps the watch, a failure leaves the draft, a pass marks it ready', async () => {
+    let p = draftPoller(['codereviewer'], 0);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    onRead = (kind) => {
+      if (kind === 'get_merge_request') throw new ConfigUnavailable('CONFIG_HTTP_503', true);
+    };
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()).not.toBeNull();
+    onRead = () => {};
+    await p.pass(hooks);
+    expect(admissions).toEqual([]);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:repair-off`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !${IID} (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. A person must act: fix the failure. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+    p = draftPoller(['codereviewer'], 0);
+    publish(p, B);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([expect.objectContaining({ expected_sha: B })]);
+    expect(reports.at(-1)!.text).toContain(
+      'Marked ready; review requested from @codereviewer. The CI watch ends.',
+    );
+  });
+
+  it('after a restart that lost the saved end of an accepted ready write: one report, no second change', async () => {
+    publish(draftPoller(), A);
+    pipeline(100, A, 'success');
+    mr = { ...mr, draft: false, title: 'Fix' };
+    const restarted = draftPoller();
+    await restarted.pass(hooks);
+    await restarted.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:passed`,
+        text: `CI passed: pipeline https://gitlab.example.com/p/-/pipelines/100 of !${IID} succeeded on ${A.slice(0, 12)}. !${IID} is ready; review requested from @codereviewer. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('drops an unconfirmed publication at the next idle pass: no watch, no ready write', async () => {
+    const p = draftPoller();
+    publish(p, A, false, { watched: false });
+    pipeline(100, A, 'success');
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'uncertain', commit: null });
+    await p.pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(0);
+    expect(watchNow()).toBeNull();
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it('leaves the draft for a person when settings refused every fix retry', async () => {
+    publish(draftPoller(['codereviewer'], 1), A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    for (let i = 0; i < 4; i++) await draftPoller(['codereviewer'], 1).pass(settingsRefused);
+    expect(admissions.map((a) => a.eventId)).toEqual([
+      fixEventId(SLUG, 100),
+      fixEventId(SLUG, 100, 1),
+      fixEventId(SLUG, 100, 2),
+    ]);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:config-unavailable`,
+        text: `For task merge request !${IID} (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+  });
+
+  it('says so when GitLab left a reviewer out, and when the MR was already ready', async () => {
+    readyAnswer = async () => marked({ reviewers: [] });
+    let p = draftPoller(['codereviewer', 'jane']);
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toContain(
+      'Marked ready. GitLab did not add @codereviewer, @jane as a reviewer (no access to the project?), so a person requests that review.',
+    );
+    mr = { ...mr, draft: false, title: 'Fix' };
+    readyAnswer = async () => marked();
+    p = draftPoller();
+    publish(p, B);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toContain(
+      `!${IID} is ready; review requested from @codereviewer.`,
+    );
+  });
+
+  it('tries a write the runtime refused before sending again on every pass, keeping the watch', async () => {
+    const { GitlabNotSentError } = await import('../../src/domain/publication/publish-project.js');
+    readyAnswer = async () => {
+      throw new GitlabNotSentError(
+        'merge request ready not sent: the reviewer @x could not be looked up',
+      );
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    for (let pass = 0; pass < 4; pass++) await p.pass(hooks);
+    expect(readyCalls).toHaveLength(4);
+    expect(reports).toEqual([]);
+    expect(watchNow()).not.toBeNull();
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /ci watch kept .*marking !7 ready was not sent: merge request ready not sent/,
+      ),
+    );
+    readyAnswer = async () => marked();
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it('ends the watch on a refusal no retry changes, leaving the draft to a person', async () => {
+    const { GitlabNotSentError } = await import('../../src/domain/publication/publish-project.js');
+    readyAnswer = async () => {
+      throw new GitlabNotSentError(
+        'merge request ready not sent: the reviewer @x is not a GitLab user',
+        true,
+      );
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:ready-refused`,
+        text: `CI passed: pipeline of task merge request !${IID} (${MR_URL}) succeeded on ${A.slice(0, 12)}, but it was not marked ready (merge request ready not sent: the reviewer @x is not a GitLab user). A person must act: mark it ready and request its review. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+  });
+
+  const unsaved = async () => {
+    const { UncertainOutcomeError } =
+      await import('../../src/integrations/tools/runtime-client.js');
+    readyAnswer = async () => {
+      fs.chmodSync(watchDir(storageDir, WS), 0o500);
+      throw new UncertainOutcomeError('the answer was cut');
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    fs.chmodSync(watchDir(storageDir, WS), 0o700);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([]);
+    expect(watchNow()!.ended).toBeNull();
+    return p;
+  };
+
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps an unconfirmed ready end whose save failed, saves it on the next pass and never sends the write again',
+    async () => {
+      const p = await unsaved();
+      await p.pass(hooks);
+      expect(readyCalls).toHaveLength(1);
+      expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`]);
+      expect(watchNow()).toBeNull();
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'drops an unsaved ready end once a new publication replaced its watch',
+    async () => {
+      const p = await unsaved();
+      publish(p, B);
+      mr.sha = B;
+      pipeline(101, B, 'running');
+      await p.pass(hooks);
+      expect(reports).toEqual([]);
+      expect(watchNow()).toMatchObject({ sha: B, ended: null });
+      readyAnswer = async () => marked({ sha: B });
+      pipelines.at(-1)!.status = 'success';
+      await p.pass(hooks);
+      expect(readyCalls.map((call) => call.expected_sha)).toEqual([A, B]);
+      expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${B.slice(0, 12)}:passed`]);
+    },
+  );
+
+  it('saves an unconfirmed ready write before a run can start, and never sends it again', async () => {
+    const { UncertainOutcomeError } =
+      await import('../../src/integrations/tools/runtime-client.js');
+    let failReport = true;
+    const deferred: CiWatchHooks = {
+      ...hooks,
+      report: async (...args) => {
+        if (failReport) throw new Error('Connection terminated unexpectedly');
+        return hooks.report(...args);
+      },
+    };
+    readyAnswer = async () => {
+      busy = true;
+      throw new UncertainOutcomeError('the answer was cut');
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(deferred);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([]);
+    expect(watchNow()!.ended?.key).toMatch(/:ready-unconfirmed$/);
+    busy = false;
+    failReport = false;
+    await p.pass(deferred);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('tries a rate-limited write again on the next pass', async () => {
+    readyAnswer = async () =>
+      ({
+        ...result('mark_merge_request_ready', null),
+        ok: false,
+        errorCategory: 'rate_limit',
+        error: 'GitLab rate limit reached; retry later',
+      }) as GitlabNormalizedResult;
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    readyAnswer = async () => marked();
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it.each<[string, () => Promise<GitlabNormalizedResult>, string]>([
+    [
+      'an uncertain answer',
+      async () =>
+        ({
+          ...result('mark_merge_request_ready', null),
+          ok: false,
+          uncertain: true,
+          errorCategory: 'timeout',
+          error: 'GitLab request timed out',
+        }) as GitlabNormalizedResult,
+      'whether it was marked ready is unconfirmed ([timeout] GitLab request timed out)',
+    ],
+    [
+      'a draft after the write',
+      async () => marked({ draft: true, title: 'Draft: Fix' }),
+      'GitLab still shows it as a draft after the agent marked it ready',
+    ],
+    [
+      'an answer without the title and the draft flag',
+      async () => marked({ title: undefined, draft: undefined }),
+      'GitLab answered the ready write without the open state, the title or the draft flag',
+    ],
+    [
+      'an answer whose draft flag is null',
+      async () => marked({ draft: null }),
+      'GitLab answered the ready write without the open state, the title or the draft flag',
+    ],
+    [
+      'an answer whose draft flag is a string',
+      async () => marked({ draft: 'false' }),
+      'GitLab answered the ready write without the open state, the title or the draft flag',
+    ],
+    [
+      'an answer for a closed merge request',
+      async () => marked({ state: 'closed' }),
+      'GitLab answered the ready write without the open state, the title or the draft flag',
+    ],
+    [
+      'an answer for another merge request',
+      async () => marked({ iid: IID + 1 }),
+      'GitLab answered the ready write with another merge request',
+    ],
+    [
+      'an answer with no data',
+      async () => result('mark_merge_request_ready', null),
+      'GitLab answered the ready write with another merge request',
+    ],
+    [
+      'a push that landed during the write',
+      async () => marked({ sha: B }),
+      `the head moved to ${B.slice(0, 12)} while it was marked ready, so its pipeline has not passed`,
+    ],
+  ])('ends unconfirmed after %s', async (_label, answer, why) => {
+    readyAnswer = answer;
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`,
+        text: `CI passed: pipeline of task merge request !${IID} (${MR_URL}) succeeded on ${A.slice(0, 12)}, but ${why}. A person must act: check the merge request. The CI watch ends.`,
+      },
+    ]);
+  });
+
+  it('ends on GitLab refusing the write, and keeps the watch when the call never left the agent', async () => {
+    readyAnswer = async () => {
+      throw new Error('the channel has no ready GitLab assignment');
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    await p.pass(hooks);
+    expect(reports).toEqual([]);
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*no ready GitLab assignment/),
+    );
+    readyAnswer = async () =>
+      ({
+        ...result('mark_merge_request_ready', null),
+        ok: false,
+        errorCategory: 'forbidden',
+        error: 'GitLab refused the request (forbidden for this token)',
+      }) as GitlabNormalizedResult;
+    await p.pass(hooks);
+    expect(reports.at(-1)).toEqual({
+      key: `${SLUG}:${A.slice(0, 12)}:ready-refused`,
+      text: expect.stringContaining('but GitLab refused to mark it ready ([forbidden]'),
+    });
+    expect(reports.at(-1)!.text).toMatch(/!7 stays a draft\.$/);
+  });
+
+  it('claims a draft only for a merge request it saw as one', async () => {
+    mr = { ...mr, draft: false, title: 'Fix' };
+    readyAnswer = async () =>
+      ({
+        ...result('mark_merge_request_ready', null),
+        ok: false,
+        errorCategory: 'forbidden',
+        error: 'GitLab refused the request (forbidden for this token)',
+      }) as GitlabNormalizedResult;
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.key).toMatch(/:ready-refused$/);
+    expect(reports.at(-1)!.text).not.toContain('stays a draft');
+    mr = { ...mr, draft: true, title: 'Draft: Fix' };
+    publish(p, B);
+    mr.sha = B;
+    now += WATCH_MAX_AGE_MS;
+    await p.pass(hooks);
+    expect(reports.at(-1)!.key).toMatch(/:expired$/);
+    expect(reports.at(-1)!.text).not.toContain('stays a draft');
+  });
+
+  it.each<[string, () => void]>([
+    ['manual', () => pipeline(100, A, 'manual')],
+    ['skipped', () => pipeline(100, A, 'skipped')],
+    ['no-pipeline', () => (now += WATCH_NO_PIPELINE_MS)],
+    [
+      'unfixable',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [{ ...lintFailure(1000), name: 'deploy', stage: 'deploy' }]);
+      },
+    ],
+    ['pushed', () => (mr.sha = C)],
+    [
+      'refused',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [lintFailure(1000)]);
+        admitAnswer = { outcome: 'refused', reason: 'channel_membership_required' };
+      },
+    ],
+    [
+      'delivery_unknown',
+      () => {
+        pipeline(100, A, 'failed');
+        jobs.set(100, [lintFailure(1000)]);
+        admitAnswer = { outcome: 'delivery_unknown' };
+      },
+    ],
+  ])('ends %s with the draft note', async (key, arrange) => {
+    const p = draftPoller();
+    publish(p, A);
+    arrange();
+    await p.pass(hooks);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:${key}`]);
+    expect(reports[0]!.text).toMatch(
+      key === 'pushed'
+        ? /so no fix overwrites that push\. !7 stays a draft\.$/
+        : /A person must act: .*\. !7 stays a draft\.$/,
+    );
+    expect(readyCalls).toEqual([]);
+  });
+
+  it.each(['merged', 'closed'])(
+    'ends at a %s draft without the draft note or a ready write',
+    async (state) => {
+      const p = draftPoller();
+      publish(p, A);
+      mr = { ...mr, state };
+      pipeline(100, A, 'success');
+      await p.pass(hooks);
+      expect(reports.map((r) => r.text)).toEqual([
+        `Task merge request !${IID} was ${state}. The CI watch ends.`,
+      ]);
+      expect(readyCalls).toEqual([]);
+    },
+  );
+
+  it('leaves every other end a draft for a person, unless the MR is no draft or merged', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'canceled');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toMatch(
+      /was canceled\. A person must act: run it again or decide how to go on\. The CI watch ends\. !7 stays a draft\.$/,
+    );
+    mr = { ...mr, draft: false, title: 'Fix' };
+    publish(p, B);
+    mr.sha = B;
+    pipeline(101, B, 'canceled');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toMatch(
+      /was canceled\. A person must act: run it again or decide how to go on\. The CI watch ends\.$/,
+    );
+    mr = { ...mr, draft: true, title: 'Draft: Fix', state: 'merged' };
+    publish(p, C);
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toBe(`Task merge request !${IID} was merged. The CI watch ends.`);
+    expect(readyCalls).toEqual([]);
+  });
+
+  it('sends no ready write while the task lock is held, and sends it once the lock is free', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    lockRefusal = 'task_busy';
+    await p.pass(hooks);
+    expect(exclusiveCalls).toBe(1);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
+    expect(watchNow()).not.toBeNull();
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*the task is busy \(task_busy\)/),
+    );
+    lockRefusal = null;
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it('sends no ready write for a watch a publication replaced during the pass', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    onRead = (kind) => {
+      if (kind !== 'get_merge_request_pipelines') return;
+      onRead = () => {};
+      publish(p, B);
+    };
+    await p.pass(hooks);
+    expect(exclusiveCalls).toBe(1);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
+    expect(watchNow()!.sha).toBe(B);
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*a run or a newer publication came first/),
+    );
+  });
+
+  it('sends no ready write while a run of the task is busy under the lock', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    onRead = (kind) => {
+      if (kind === 'get_merge_request_pipelines') busy = true;
+    };
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it('takes a merged results pipeline as evidence only when its merge commit merges the watched head', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipelines.push({
+      id: 100,
+      sha: C,
+      ref: `refs/merge-requests/${IID}/merge`,
+      status: 'success',
+      created_at: new Date(now + 1000).toISOString(),
+    });
+    parents.set(C, [sha('d'), B]);
+    await p.pass(hooks);
+    expect(reads).toContain('get_commit');
+    expect(readyCalls).toEqual([]);
+    expect(reports).toEqual([]);
+    pipelines.push({
+      id: 101,
+      sha: sha('e'),
+      ref: `refs/merge-requests/${IID}/train`,
+      status: 'success',
+      created_at: new Date(now + 2000).toISOString(),
+    });
+    parents.set(sha('e'), [sha('d'), A]);
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports.at(-1)!.text).toContain('pipelines/101');
+  });
+
+  it('skips a merged results pipeline whose merge commit is gone, and keeps the watch on a failed commit read', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    const merge = (id: number, commit: string) =>
+      pipelines.push({
+        id,
+        sha: commit,
+        ref: `refs/merge-requests/${IID}/merge`,
+        status: 'success',
+        created_at: new Date(now + id).toISOString(),
+      });
+    merge(100, C);
+    merge(101, sha('e'));
+    parents.set(C, [sha('d'), A]);
+    missingCommits.add(sha('e'));
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports.at(-1)!.text).toContain('pipelines/100');
+    publish(p, B);
+    mr.sha = B;
+    merge(102, sha('f'));
+    merge(103, sha('9'));
+    parents.set(sha('f'), [sha('d'), B]);
+    brokenCommits.add(sha('9'));
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(watchNow()!.sha).toBe(B);
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*commit 999999999999 could not be read/),
+    );
+    brokenCommits.clear();
+    parents.set(sha('9'), [sha('d'), B]);
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(2);
+    expect(reports.at(-1)!.text).toContain('pipelines/103');
+  });
+
+  it('keeps the watch on a 404 that is not a missing commit, and on a commit answered without parents', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    const merge = (id: number, commit: string) =>
+      pipelines.push({
+        id,
+        sha: commit,
+        ref: `refs/merge-requests/${IID}/merge`,
+        status: 'success',
+        created_at: new Date(now + id).toISOString(),
+      });
+    merge(100, C);
+    merge(101, sha('e'));
+    parents.set(C, [sha('d'), A]);
+    otherMissing.add(sha('e'));
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([]);
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*commit eeeeeeeeeeee could not be read: \[not_found\]/),
+    );
+    otherMissing.clear();
+    parentless.add(sha('e'));
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([]);
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch kept .*commit eeeeeeeeeeee was answered without its parents/),
+    );
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a cut reviewer list', { reviewers: [], reviewers_truncated: true }],
+    ['no reviewer list', { reviewers: undefined }],
+    ['a reviewer list that is no list', { reviewers: 'codereviewer' }],
+    ['a reviewer without a username', { reviewers: [{ id: 21 }] }],
+    ['a username that is no string', { reviewers: [{ id: 21, username: ['codereviewer'] }] }],
+  ])('reports a reviewer as unconfirmed after %s', async (_label, fields) => {
+    readyAnswer = async () => marked(fields);
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(reports.at(-1)!.text).toContain(
+      `succeeded on ${A.slice(0, 12)}. Marked ready. The reviewer assignment of @codereviewer could not be confirmed from GitLab's answer. The CI watch ends.`,
+    );
+    expect(reports.at(-1)!.text).not.toContain('did not add');
+    expect(reports.at(-1)!.text).not.toContain('review requested');
+  });
+
+  it('tells a fix run that only the same failure on the target branch is pre-existing', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    expect(admissions[0]!.prompt).toContain(
+      'A failed job is pre-existing, not yours to fix, only when the same check fails with the same diagnostics on the latest pipeline of the target branch: compare the job, its failing tests or files and their messages. A different failure in the same job, such as lint on a file this task changed, is yours to fix.',
+    );
+    expect(admissions[0]!.prompt).toContain(
+      "When only some failed jobs are pre-existing, fix the others and publish as above. When every failed job is pre-existing, publish after those verify runs, which records them in the merge request without a new commit; publish needs another check that passed at the same tree, so verify one that passes there if none has; if the sandbox can't run one of their checks, or no other check passes there, publish nothing and say why in one sentence.",
+    );
+    expect(admissions[0]!.prompt).toContain(
+      'when every failed job is, add that the merge request stays a draft while its pipeline fails, for a person to decide',
+    );
   });
 });

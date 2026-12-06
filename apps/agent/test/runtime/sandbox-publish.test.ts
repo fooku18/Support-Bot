@@ -36,7 +36,9 @@ import {
   type AcceptanceCase,
 } from '../../src/domain/sandbox/acceptance.js';
 import {
+  mergeRequestTitle,
   operationScopeLabel,
+  withoutDraftPrefix,
   type ValidatedGitlabArgs,
 } from '../../src/integrations/gitlab/gitlab-operations.js';
 import {
@@ -96,6 +98,7 @@ interface FakeMr {
   target_branch: string;
   state: string;
   title: string;
+  draft: boolean;
   description: string;
   closed_by?: { id: number } | null;
 }
@@ -151,7 +154,8 @@ function publishingGitlab(
       source_branch: validated.source_branch,
       target_branch: validated.target_branch,
       state: 'opened',
-      title: validated.title,
+      title: mergeRequestTitle(validated.title, validated.draft === true),
+      draft: validated.draft === true,
       description: validated.description ?? '',
     };
     mrs.push(mr);
@@ -185,9 +189,10 @@ function publishingGitlab(
       );
     if (
       validated.title !== undefined &&
-      (validated.expected_title === undefined || mr.title === validated.expected_title)
+      (validated.expected_title === undefined ||
+        withoutDraftPrefix(mr.title) === withoutDraftPrefix(validated.expected_title))
     )
-      mr.title = validated.title;
+      mr.title = mergeRequestTitle(validated.title, mr.draft);
     mr.description = description;
     return mrAnswer(validated, mr);
   };
@@ -318,7 +323,11 @@ async function publishFixture(options?: Parameters<typeof sessionFixture>[0]) {
       gitlabHost: '127.0.0.1',
       gitlabToken: GITLAB_TOKEN,
       gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
-      redact: (text) => text.replaceAll('deployment-secret-value', '[redacted]'),
+      redact: (text) =>
+        ['deployment-secret-value', SECRET_BASIC].reduce(
+          (value, literal) => value.replaceAll(literal, '[redacted]'),
+          text,
+        ),
       log,
       gitlab: gl.gitlab,
       transportUrl: f.transportUrl,
@@ -395,6 +404,7 @@ async function publishFixture(options?: Parameters<typeof sessionFixture>[0]) {
 }
 
 const publish = { project: PROJECT, title: 'Fix the util export', description: 'Changes util.js.' };
+const SECRET_BASIC = Buffer.from('oauth2:deployment-secret-value').toString('base64');
 
 describe('the publish tool', () => {
   it('is registered only with CODING_PUBLISH=on, after the sandbox tools', async () => {
@@ -458,13 +468,16 @@ describe('the publish tool', () => {
     expect(mr).toMatchObject({
       source_branch: BRANCH,
       target_branch: 'main',
-      title: 'support-agent: Fix the util export',
+      title: 'Fix the util export',
+      draft: false,
     });
     expect(mr.description).toContain('Changes util.js. [redacted]');
     expect(mr.description).not.toContain('deployment-secret-value');
     expect(mr.description).toContain(MARKER);
     expect(mr.description).toContain(`Commit: ${head}`);
-    expect(mr.description).toMatch(/Verification: `true` passed/);
+    expect(mr.description).toContain('## How I verified');
+    expect(mr.description).toMatch(/\| `true` \| passed \| [0-9a-f]{12} \|/);
+    expect(mr.description).not.toContain('Pipeline: running');
     expect(t.gate.receipts).toEqual([
       {
         project: PROJECT,
@@ -487,7 +500,7 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
     expect(t.show(`${t.head()}:src/util.js`)).toBe('y');
     expect(git(path.join(t.root, 'remotes', 'app.git'), ['rev-parse', `${t.head()}^`])).toBe(head);
-    expect(mr.title).toBe('support-agent: Second round');
+    expect(mr.title).toBe('Second round');
     expect(mr.description.startsWith('Reviewer notes.\n\n')).toBe(true);
     expect(mr.description).toContain('Now y.');
     expect(mr.description).not.toContain('Changes util.js.');
@@ -500,6 +513,109 @@ describe('the publish tool', () => {
     await t.call('publish', { ...publish, title: 'Third round' });
     expect(mr.title).toBe('Fix util (reviewed)');
     expect(t.gl.mrs).toHaveLength(1);
+  });
+
+  it('with draft merge requests: opens a draft, keeps the draft state on follow-ups and lists pre-existing failures', async () => {
+    const t = await publishFixture();
+    const draft = { draftMergeRequests: { reviewers: ['codereviewer'] } };
+    t.confirm();
+    await t.nextRun(draft);
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    await t.call('verify', { command: 'true' });
+    const reason = 'the same job fails on main with deployment-secret-value';
+    await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
+    const opened = await t.text('publish', { ...publish, title: 'Draft: Fix the util export' });
+    expect(opened).toMatch(
+      new RegExp(
+        `^Opened draft merge request !1 \\(https://127\\.0\\.0\\.1/${PROJECT}/-/merge_requests/1\\) of ${PROJECT} into main with commit [0-9a-f]{12} on ${BRANCH}\\. It stays a draft until the agent sees its pipeline pass; then it marks it ready and requests review from @codereviewer\\.`,
+      ),
+    );
+    const mr = t.gl.mrs[0]!;
+    expect(mr).toMatchObject({ title: 'Draft: Fix the util export', draft: true });
+    expect(t.gl.calls.find((c) => c.kind === 'create_merge_request')).toMatchObject({
+      title: 'Fix the util export',
+      draft: true,
+    });
+    expect(mr.description).toMatch(/\| `false` \| failed \(pre-existing\) \| [0-9a-f]{12} \|/);
+    expect(mr.description).toContain(
+      'Pre-existing failures:\n- `false`: the same job fails on main with [redacted]',
+    );
+    expect(mr.description).not.toContain('deployment-secret-value');
+    expect(mr.description).toContain(
+      'Pipeline: running; this merge request stays a draft until it passes.',
+    );
+    expect(t.gate.receipts[0]!.evidence).toMatchObject({ created: true, draft: true });
+
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
+    const updated = await t.text('publish', { ...publish, title: 'Second round' });
+    expect(updated).toMatch(/^Updated draft merge request !1 /);
+    expect(mr.title).toBe('Draft: Second round');
+
+    Object.assign(mr, { title: 'Second round', draft: false });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'z\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
+    const ready = await t.text('publish', { ...publish, title: 'Third round' });
+    expect(ready).toMatch(new RegExp(`^Published ${PROJECT}: commit`));
+    expect(ready).toContain('It is ready, not a draft, and stays ready.');
+    expect(mr).toMatchObject({ title: 'Third round', draft: false });
+    expect(mr.description).not.toContain('Pipeline: running');
+  });
+
+  it('redacts the checks of the verification section before cutting them', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const long = `true ${'x'.repeat(110)} deployment-secret-value`;
+    await t.call('verify', { command: long });
+    await t.call('verify', { command: 'true deployment-secret-value' });
+    await t.text('publish', publish);
+    const description = t.gl.mrs[0]!.description;
+    expect(description).toContain('| `true [redacted]` | passed |');
+    expect(description).toContain(`| \`true ${'x'.repeat(110)} [red\` | passed |`);
+    expect(description).not.toContain('deployment-');
+  });
+
+  it('redacts a secret in a check directory, in a long pre-existing reason and in both of its forms', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/deployment-secret-value/keep.txt`,
+      content: 'x\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await t.call('verify', { command: 'true', cwd: 'deployment-secret-value' });
+    await t.call('verify', { command: `true ${SECRET_BASIC}deployment-secret-value` });
+    const reason = `${'r'.repeat(200)} deployment-secret-value`;
+    await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
+    await t.text('publish', publish);
+    const description = t.gl.mrs[0]!.description;
+    expect(description).toContain('| `true` in `[redacted]` | passed |');
+    expect(description).toContain('| `true [redacted][redacted]` | passed |');
+    expect(description).toContain(`- \`false\`: ${'r'.repeat(200)} [redacted]`);
+    expect(description).not.toContain('deployment-');
+    expect(description).not.toContain(SECRET_BASIC.slice(0, 12));
+  });
+
+  it('refuses to publish while a check that failed in exec has no later verify', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    expect(await t.text('exec', { command: 'false && npx knip' })).toContain(
+      'this check failed: publish waits until verify runs it again',
+    );
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /`false && npx knip` failed in exec \(run it with verify: fixed, or declared preexisting; or replace it on a changed tree\)/,
+    );
+    expect(t.gl.writes()).toEqual([]);
+    await t
+      .call('verify', {
+        command: 'false && npx knip',
+        preexisting: { reason: 'knip reports the same unused export on main' },
+      })
+      .catch(() => {});
+    expect(await t.text('publish', publish)).toMatch(/^Published /);
   });
 
   it('a CI fix run publishes only the checkout of its watched merge request; the watch starts before the push and is confirmed after (C)', async () => {
@@ -871,6 +987,7 @@ describe('the publish tool', () => {
         target_branch: validated.target_branch,
         state: 'opened',
         title: 'Their MR',
+        draft: false,
         description: theirs,
       });
       return t.gl.created(validated);

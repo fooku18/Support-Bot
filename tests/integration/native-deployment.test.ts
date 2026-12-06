@@ -76,7 +76,7 @@ function fixture() {
   fs.writeFileSync(
     path.join(dir, 'docker.cjs'),
     `const fs=require('fs'),root=__dirname,a=process.argv.slice(2);
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS})+String.fromCharCode(10));
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
 else if(a.includes('exec')) {
@@ -119,6 +119,7 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     coding?: string;
     publish?: string;
     ciFix?: string;
+    draft?: string;
   }> =>
     fs.existsSync(path.join(dir, 'calls.jsonl'))
       ? fs
@@ -513,6 +514,10 @@ describe('native deployment conversion', () => {
       '${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}',
     );
     expect(c.services['native-cli-runtime'].environment.CI_FIX_MAX_ATTEMPTS).toBeUndefined();
+    expect(c.services['native-answer'].environment.CODING_MR_DRAFT).toBe(
+      '${NATIVE_TEST_CODING_MR_DRAFT:-off}',
+    );
+    expect(c.services['native-cli-runtime'].environment.CODING_MR_DRAFT).toBeUndefined();
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);
@@ -1087,7 +1092,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
   });
 
-  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch', () => {
+  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch and draft MRs', () => {
     const f = fixture();
     Object.assign(f.env, SANDBOX_ENV);
     f.save();
@@ -1101,7 +1106,9 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
       compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
     ).toBe(true);
     expect(
-      compose.every((c) => c.coding === 'sandbox' && c.publish === 'on' && c.ciFix === '1'),
+      compose.every(
+        (c) => c.coding === 'sandbox' && c.publish === 'on' && c.ciFix === '1' && c.draft === 'on',
+      ),
     ).toBe(true);
     // Every other mode leaves the watch off (unset: compose's default is 0).
     const mark = f.calls().length;
@@ -1113,14 +1120,20 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
       f
         .calls()
         .slice(mark)
-        .every((c) => c.ciFix === undefined),
+        .every((c) => c.ciFix === undefined && c.draft === undefined),
     ).toBe(true);
-    // The env file can't switch it on.
-    Object.assign(f.env, { NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: '3' });
-    f.save();
-    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
-    expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
+    // The env file can't switch either on.
+    for (const [name, value] of [
+      ['NATIVE_TEST_CI_FIX_MAX_ATTEMPTS', '3'],
+      ['NATIVE_TEST_CODING_MR_DRAFT', 'on'],
+    ] as const) {
+      delete f.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS;
+      f.env[name] = value;
+      f.save();
+      const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
+    }
   });
 
   it('refuses the sandbox without a token or an allowlist, before Docker', () => {

@@ -4763,7 +4763,7 @@ describe('babysit scenarios', () => {
     // The first version has the trailing blank the lint job fails on; the fix removes it.
     expect(value.steps[1].publication.files[0].content).toBe('coding-babysit v1 \n');
     expect(value.steps[1].publication.watch).toEqual({
-      report: ['CI passed:', 'after 1 fix run'],
+      report: ['CI passed:', 'after 1 fix run', 'Marked ready'],
       fixRuns: 1,
       files: [{ path: 'SUPPORT_AGENT_BABYSIT.md', content: 'coding-babysit v1\n' }],
       timeoutSeconds: 2400,

@@ -170,7 +170,7 @@ function withWatch(watched = true) {
   return {
     binding: {
       publish: true,
-      version: 'sandbox-publish-4',
+      version: 'sandbox-publish-5',
       completeTasks,
       watch: { poller: poller as never, maxAttempts: 3, recheck, assigned },
     } satisfies Partial<CodingBinding>,
@@ -247,6 +247,7 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
     'admitFix',
     'busy',
     'ended',
+    'exclusive',
     'fixRun',
     'receipt',
     'report',

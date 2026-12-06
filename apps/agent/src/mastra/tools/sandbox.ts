@@ -80,6 +80,8 @@ import {
 import {
   CheckoutError,
   CheckoutManager,
+  PREEXISTING_REASON_MAX,
+  PREEXISTING_REASON_MIN,
   checkoutDigest,
   findCheckout,
   readCheckouts,
@@ -135,6 +137,7 @@ import {
   recordPlanConfirmation,
 } from '../../domain/sandbox/plan.js';
 import {
+  mentions,
   parseProjectRef,
   type MergeRequestStateEvent,
 } from '../../integrations/gitlab/gitlab-operations.js';
@@ -527,11 +530,18 @@ class MirrorFilesystem extends BoundedFilesystem {
   }
 }
 
+function reviewRequest(reviewers: readonly string[]): string {
+  return reviewers.length === 0 ? '' : ` and requests review from ${mentions(reviewers)}`;
+}
+
 /** The tool result of a confirmed publication. */
-function publishedText(record: PublishRecord): string {
+function publishedText(record: PublishRecord, draft?: { reviewers: string[] }): string {
   const media =
     record.media.length > 0 ? ` It shows ${record.media.join(', ')} in its description.` : '';
-  return `Published ${record.project}: commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch} and merge request !${record.mrIid} (${record.mrUrl}) into ${record.targetBranch}.${media} Later publish calls in this thread update the same merge request.`;
+  const commit = `commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch}`;
+  if (draft !== undefined && record.draft === true)
+    return `${record.created === true ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} It stays a draft until the agent sees its pipeline pass; then it marks it ready${reviewRequest(draft.reviewers)}. Later publish calls in this thread update the same merge request.`;
+  return `Published ${record.project}: ${commit} and merge request !${record.mrIid} (${record.mrUrl}) into ${record.targetBranch}.${media}${draft === undefined ? '' : ' It is ready, not a draft, and stays ready.'} Later publish calls in this thread update the same merge request.`;
 }
 
 function processState(status: ProcessStatus): string {
@@ -994,18 +1004,26 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     createTool({
       id: 'publish',
       description:
-        "Publish a repository's current state in this thread to its task branch and open its task merge request, or update it on later calls. Every check run with verify must have passed on exactly the current files. An unconfirmed outcome is never retried: report it.",
+        "Publish a repository's current state in this thread to its task branch and open its task merge request, or update it on later calls. Every check run with verify must have passed on exactly the current files, or failed there and been declared preexisting while another check passed; a check that failed in exec needs a later verify. It adds the merge request's verification section itself. An unconfirmed outcome is never retried: report it.",
       inputSchema: z.object({
         project: z
           .union([z.string(), z.number()])
           .optional()
           .describe('The cloned project (path, ID or checkout name); optional with one checkout.'),
-        title: z.string().min(1).max(MAX_PUBLISH_TITLE),
+        title: z
+          .string()
+          .min(1)
+          .max(MAX_PUBLISH_TITLE)
+          .describe(
+            "The merge request title in the repository's own form (its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles); a ticket key only when the thread names one.",
+          ),
         description: z
           .string()
           .max(MAX_PUBLISH_DESCRIPTION)
           .optional()
-          .describe('What changed and how it was verified.'),
+          .describe(
+            'What changed and why. No verification section: publish adds "How I verified" from the verify results.',
+          ),
         media: z
           .array(z.string().min(1).max(100))
           .max(MAX_PUBLISH_MEDIA)
@@ -1130,6 +1148,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 },
                 beforeRemote,
                 transportUrl: context.transportUrl,
+                draft: context.draftMergeRequests !== undefined,
               },
               { project: record.projectId, title: args.title, description: args.description },
             );
@@ -1161,7 +1180,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         await context.authorize();
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
-          [publishedText(published), watching].filter(Boolean).join(' '),
+          [publishedText(published, context.draftMergeRequests), watching]
+            .filter(Boolean)
+            .join(' '),
         );
       },
     });
@@ -1330,9 +1351,26 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         command: z.string().min(1).max(8000),
         cwd: z.string().optional().describe('Relative to the checkout.'),
         replaces: z
-          .object({ command: z.string(), reason: z.string() })
+          .object({
+            command: z.string(),
+            cwd: z
+              .string()
+              .optional()
+              .describe(
+                "The replaced check's cwd, relative to the checkout; needed when its command is a verification in more than one directory.",
+              ),
+            reason: z.string(),
+          })
           .optional()
-          .describe('Retire an earlier verification command of this project (a changed tree).'),
+          .describe(
+            'Retire an earlier verification command, or a check that failed in exec, of this project (a changed tree).',
+          ),
+        preexisting: z
+          .object({ reason: z.string().min(PREEXISTING_REASON_MIN).max(PREEXISTING_REASON_MAX) })
+          .optional()
+          .describe(
+            "Declare that this check fails without your change too, with the evidence (for example the same job failing with the same diagnostics on the target branch's latest pipeline). The result stays failed and the merge request lists it; publish accepts it when another check passed.",
+          ),
       }),
       execute: (args) =>
         sandboxed(async (s) => {
@@ -1342,6 +1380,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             cwd: args.cwd,
             deadlineAt: context.deadlineAt,
             replaces: args.replaces,
+            preexisting: args.preexisting,
           });
           if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           return commandText('The check', outcome);

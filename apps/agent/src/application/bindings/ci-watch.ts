@@ -3,7 +3,8 @@
  * babysit"). One pass per minute, in the sandbox lifecycle's pass before the
  * task-completion sweep. For each watch file of a workspace without an
  * active run, it reads through the GitLab assignment the publication
- * recorded (read only; every read exists in GitLab 19.6):
+ * recorded (reads only, each in GitLab 19.6, and with `CODING_MR_DRAFT=on`
+ * `mark_merge_request_ready` after a passed pipeline):
  *
  * 1. `get_merge_request`: merged or closed ends the watch; a source branch
  *    head the agent didn't publish is a person's push and ends it.
@@ -31,7 +32,16 @@
  * a publication during a pass's reads stays.
  */
 import type { StageLogger } from '../../infrastructure/logger.js';
-import { validateGitlabOperation } from '../../integrations/gitlab/gitlab-operations.js';
+import {
+  isDraftMergeRequest,
+  mentions,
+  validateGitlabOperation,
+} from '../../integrations/gitlab/gitlab-operations.js';
+import {
+  RuntimeAnswerError,
+  UncertainOutcomeError,
+} from '../../integrations/tools/runtime-client.js';
+import { GitlabNotSentError } from '../../domain/publication/publish-project.js';
 import {
   MAX_TRACE_RAW_BYTES,
   type GitlabNormalizedResult,
@@ -84,6 +94,8 @@ const MAX_JOBS = 500;
 const WATCH_ENDS = 'The CI watch ends';
 /** A terminal blocker's report says who goes on. */
 const PERSON = 'A person must act';
+const NO_DRAFT_NOTE = new Set(['passed', 'merged', 'closed', 'ready-unconfirmed']);
+const MERGE_REF = /^refs\/merge-requests\/\d+\/(merge|train)$/;
 
 /** What admitting a fix run did. */
 export type FixAdmission =
@@ -133,6 +145,11 @@ export interface CiWatchHooks {
    * (C-R6-03).
    */
   report(workspaceId: string, watch: CiWatch, key: string, text: string): Promise<void>;
+  exclusive<T>(
+    workspaceId: string,
+    watch: CiWatch,
+    action: () => Promise<T>,
+  ): Promise<{ held: true; value: T } | { held: false; reason: string }>;
   /** The watch ended: the workspace's task-completion check runs now. */
   ended(workspaceId: string): void;
 }
@@ -163,7 +180,12 @@ class WatchEnd {
     readonly text: string,
     /** The record as the step left it, when the step saved a new generation. */
     readonly watch?: CiWatch,
+    readonly draft?: boolean,
   ) {}
+}
+
+class SavedEnd {
+  constructor(readonly watch: CiWatch | null) {}
 }
 
 const message = (error: unknown) =>
@@ -212,6 +234,7 @@ function isJob(value: unknown): value is Job {
 
 export class CiWatchPoller {
   private readonly now: () => number;
+  private readonly decided = new Map<string, { watch: CiWatch; end: WatchEnd }>();
 
   constructor(
     private readonly options: {
@@ -225,6 +248,7 @@ export class CiWatchPoller {
       gitlab: AssignedGitlab;
       log: StageLogger;
       now?: () => number;
+      ready?: { reviewers: string[] };
     },
   ) {
     this.now = options.now ?? Date.now;
@@ -306,6 +330,8 @@ export class CiWatchPoller {
     this.options.log.info(
       `ci watch ${pending.fixRun && watch.attempts > 0 ? 'continued' : 'started'} workspace=${workspaceId.slice(0, 16)} slug=${slug} mr=${watch.mrIid} sha=${short(watch.sha)} attempts=${watch.attempts}`,
     );
+    if (watch.fix !== null && watch.fix.sha === watch.sha)
+      return 'This fix run published no new commit, so no new pipeline runs: unless it publishes a new commit, the CI watch ends with the failed one when this run ends. Say so in your answer.';
     const left = this.options.maxAttempts - watch.attempts;
     return left > 0
       ? `The agent now watches this merge request's pipeline: if it fails, a fix run starts in this thread (at most ${left} more). Say so in your answer; don't wait for the pipeline.`
@@ -439,10 +465,18 @@ export class CiWatchPoller {
     }
     // An end decided before a restart: its report, not a new decision.
     if (watch.ended !== null) return this.finish(workspaceId, watch, hooks);
+    const decided = this.decided.get(`${workspaceId}/${slug}`);
+    if (decided !== undefined) {
+      if (hooks.busy(workspaceId)) return false;
+      const saved = this.decide(workspaceId, decided.watch, decided.end);
+      if (saved !== null) return this.finish(workspaceId, saved, hooks);
+    }
     try {
       await this.step(workspaceId, watch, hooks);
       return false;
     } catch (error) {
+      if (error instanceof SavedEnd)
+        return error.watch !== null && this.finish(workspaceId, error.watch, hooks);
       if (!(error instanceof WatchEnd)) throw error;
       return this.end(workspaceId, error.watch ?? watch, error, hooks);
     }
@@ -461,6 +495,23 @@ export class CiWatchPoller {
     // A run started during the reads, or a publication replaced the record:
     // that run's watch decides, in a later pass.
     if (hooks.busy(workspaceId)) return false;
+    const final = this.save(workspaceId, watch, end);
+    return final !== null && this.finish(workspaceId, final, hooks);
+  }
+
+  private decide(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
+    const key = `${workspaceId}/${watch.slug}`;
+    this.decided.set(key, { watch, end });
+    const saved = this.save(workspaceId, watch, end);
+    this.decided.delete(key);
+    return saved;
+  }
+
+  private save(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
+    const text =
+      this.options.ready !== undefined && end.draft === true && !NO_DRAFT_NOTE.has(end.key)
+        ? `${end.text} !${watch.mrIid} stays a draft.`
+        : end.text;
     const final: CiWatch = {
       ...watch,
       // One report per end: the key names the watch (its start, kept across
@@ -468,14 +519,14 @@ export class CiWatchPoller {
       // also of the same commit.
       ended: {
         key: `${watch.slug}:${watch.startedAtMs}:${short(watch.sha)}:${end.key}`,
-        text: end.text,
+        text,
       },
     };
-    if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return false;
+    if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return null;
     this.options.log.info(
       `ci watch ended workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} mr=${watch.mrIid} reason=${end.key} attempts=${watch.attempts}`,
     );
-    return this.finish(workspaceId, final, hooks);
+    return final;
   }
 
   /**
@@ -530,33 +581,53 @@ export class CiWatchPoller {
   }
 
   private async step(workspaceId: string, stored: CiWatch, hooks: CiWatchHooks): Promise<void> {
+    const mr = `!${stored.mrIid}`;
+    if (this.now() - stored.publishedAtMs >= WATCH_MAX_AGE_MS)
+      throw new WatchEnd(
+        'expired',
+        `No pipeline result for ${mrOf(stored)} within 24 hours of the last publication. ${PERSON}: check its pipeline. ${WATCH_ENDS}.`,
+      );
+    const current = dataOf<Record<string, unknown>>(
+      await this.read(stored, 'get_merge_request', { merge_request_iid: stored.mrIid }),
+      `task merge request ${mr}`,
+    );
+    if (current.iid !== stored.mrIid || current.project_id !== stored.projectId)
+      throw new Error(`GitLab answered another merge request than ${mr}`);
+    const draft = isDraftMergeRequest(current);
+    try {
+      await this.advance(workspaceId, stored, hooks, current, draft);
+    } catch (error) {
+      if (error instanceof WatchEnd && error.draft === undefined)
+        throw new WatchEnd(error.key, error.text, error.watch, draft);
+      throw error;
+    }
+  }
+
+  private async advance(
+    workspaceId: string,
+    stored: CiWatch,
+    hooks: CiWatchHooks,
+    current: Record<string, unknown>,
+    wasDraft: boolean,
+  ): Promise<void> {
     let watch = stored;
     let retry: 0 | 1 | 2 = 0;
     let exhausted = false;
     const mr = `!${watch.mrIid}`;
-    if (this.now() - watch.publishedAtMs >= WATCH_MAX_AGE_MS)
-      throw new WatchEnd(
-        'expired',
-        `No pipeline result for ${mrOf(watch)} within 24 hours of the last publication. ${PERSON}: check its pipeline. ${WATCH_ENDS}.`,
-      );
-    const current = dataOf<Record<string, unknown>>(
-      await this.read(watch, 'get_merge_request', { merge_request_iid: watch.mrIid }),
-      `task merge request ${mr}`,
-    );
-    if (current.iid !== watch.mrIid || current.project_id !== watch.projectId)
-      throw new Error(`GitLab answered another merge request than ${mr}`);
     if (current.state === 'merged' || current.state === 'closed')
       throw new WatchEnd(
         String(current.state),
         `Task merge request ${mr} was ${String(current.state)}. ${WATCH_ENDS}.`,
       );
-    const head = typeof current.sha === 'string' ? current.sha : null;
+    const head = current.sha;
+    if (typeof head !== 'string' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head))
+      throw new Error(`task merge request ${mr} was answered without a valid head commit`);
     if (head !== watch.sha) {
       // GitLab updates a merge request's head after a push, not with it.
-      if (head !== null && watch.published.includes(head)) return;
+      if (watch.published.includes(head)) return;
       throw new WatchEnd(
         'pushed',
-        `Someone else pushed to ${watch.taskBranch}${head ? ` (${short(head)})` : ''} of ${mrOf(watch)}. ${WATCH_ENDS}, so no fix overwrites that push.`,
+        `Someone else pushed to ${watch.taskBranch} (${short(head)}) of ${mrOf(watch)}. ${WATCH_ENDS}, so no fix overwrites that push.`,
       );
     }
 
@@ -586,13 +657,9 @@ export class CiWatchPoller {
       }),
       `the pipelines of ${mr}`,
     );
-    const pipeline = (Array.isArray(pipelines) ? pipelines : []).filter(isPipeline).find(
-      (p) =>
-        p.sha === watch.sha ||
-        // A merged results or merge train pipeline runs on a merge commit;
-        // one created since the push began runs on it.
-        (/^refs\/merge-requests\/\d+\/(merge|train)$/.test(p.ref ?? '') &&
-          Date.parse(p.created_at ?? '') >= watch.publishedAtMs),
+    const pipeline = await this.pipelineOf(
+      watch,
+      (Array.isArray(pipelines) ? pipelines : []).filter(isPipeline),
     );
     if (pipeline === undefined) {
       if (this.now() - watch.publishedAtMs >= WATCH_NO_PIPELINE_MS)
@@ -610,11 +677,12 @@ export class CiWatchPoller {
         pipeline.status,
         `Pipeline ${where} of ${mrOf(watch)} ${stopped}. ${PERSON}: ${pipeline.status === 'manual' ? 'start the job or decide how to go on' : 'run it again or decide how to go on'}. ${WATCH_ENDS}.`,
       );
-    if (pipeline.status === 'success')
-      throw new WatchEnd(
-        'passed',
-        `CI passed: pipeline ${where} of ${mr} succeeded on ${short(watch.sha)}${watch.attempts > 0 ? ` after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'}` : ''}. ${WATCH_ENDS}.`,
-      );
+    if (pipeline.status === 'success') {
+      const passed = `CI passed: pipeline ${where} of ${mr} succeeded on ${short(watch.sha)}${watch.attempts > 0 ? ` after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'}` : ''}.`;
+      if (this.options.ready)
+        await this.markReady(workspaceId, stored, watch, wasDraft, passed, hooks);
+      throw new WatchEnd('passed', `${passed} ${WATCH_ENDS}.`);
+    }
     // Created, pending, running, scheduled and the like: the pipeline still runs.
     if (pipeline.status !== 'failed') {
       this.wait(workspaceId, stored, retry ? stored : watch, hooks);
@@ -660,6 +728,174 @@ export class CiWatchPoller {
       : this.replace(workspaceId, stored, next, hooks);
     if (!saved) return;
     await this.admit(workspaceId, next, pipeline, failed, hooks);
+  }
+
+  private async pipelineOf(watch: CiWatch, pipelines: Pipeline[]): Promise<Pipeline | undefined> {
+    for (const p of pipelines) {
+      if (p.sha === watch.sha) return p;
+      const created = Date.parse(p.created_at ?? '');
+      if (!MERGE_REF.test(p.ref ?? '') || !(created >= watch.publishedAtMs)) continue;
+      if (await this.mergesHead(watch, p.sha)) return p;
+    }
+    return undefined;
+  }
+
+  private async mergesHead(watch: CiWatch, sha: string): Promise<boolean> {
+    const read = await this.read(watch, 'get_commit', { sha });
+    if (!read.ok && read.notFound === 'commit') return false;
+    const commit = dataOf<{ id?: unknown; parent_ids?: unknown } | null>(
+      read,
+      `commit ${short(sha)}`,
+    );
+    if (commit?.id !== sha || !Array.isArray(commit.parent_ids))
+      throw new Error(`commit ${short(sha)} was answered without its parents`);
+    return commit.parent_ids.length > 1 && commit.parent_ids.includes(watch.sha);
+  }
+
+  private async markReady(
+    workspaceId: string,
+    stored: CiWatch,
+    watch: CiWatch,
+    wasDraft: boolean,
+    passed: string,
+    hooks: CiWatchHooks,
+  ): Promise<never> {
+    const reviewers = this.options.ready?.reviewers ?? [];
+    const mr = `!${watch.mrIid}`;
+    const ended = (key: string, why: string) =>
+      new WatchEnd(
+        key,
+        `CI passed: pipeline of ${mrOf(watch)} succeeded on ${short(watch.sha)}, but ${why}. ${PERSON}: ${key === 'ready-unconfirmed' ? 'check the merge request' : 'mark it ready and request its review'}. ${WATCH_ENDS}.`,
+        undefined,
+        wasDraft,
+      );
+    const intent = readIntent(this.options.storageDir, workspaceId, watch.slug, { strict: true });
+    if (intent === null)
+      throw ended(
+        'ready-refused',
+        "the agent could not read the publication's record to mark it ready",
+      );
+    const operation = validateGitlabOperation('mark_merge_request_ready', {
+      project: String(watch.projectId),
+      merge_request_iid: watch.mrIid,
+      task: workspaceId,
+      expected_target_branch: intent.targetBranch,
+      expected_sha: watch.sha,
+      reviewers,
+    });
+    const unsent = (error: unknown): never => {
+      if (error instanceof GitlabNotSentError && error.final)
+        throw ended('ready-refused', `it was not marked ready (${message(error)})`);
+      if (error instanceof GitlabNotSentError)
+        throw new Error(`marking ${mr} ready was not sent: ${message(error)}`, { cause: error });
+      if (error instanceof UncertainOutcomeError || error instanceof RuntimeAnswerError)
+        throw ended(
+          'ready-unconfirmed',
+          `whether it was marked ready is unconfirmed (${message(error)})`,
+        );
+      throw error;
+    };
+    const held = await hooks.exclusive(workspaceId, watch, async () => {
+      if (hooks.busy(workspaceId) || !this.current(workspaceId, stored)) return null;
+      try {
+        const result = await this.options
+          .gitlab(watch.assignment, watch.host, operation)
+          .catch(unsent);
+        const ready = this.readyText(workspaceId, watch, wasDraft, result, ended);
+        throw new WatchEnd('passed', `${passed}${ready} ${WATCH_ENDS}.`, undefined, wasDraft);
+      } catch (error) {
+        if (!(error instanceof WatchEnd)) throw error;
+        return new SavedEnd(this.decide(workspaceId, stored, error));
+      }
+    });
+    if (!held.held) throw new Error(`marking ${mr} ready waits: the task is busy (${held.reason})`);
+    if (held.value === null)
+      throw new Error(`marking ${mr} ready waits: a run or a newer publication came first`);
+    throw held.value;
+  }
+
+  private readyText(
+    workspaceId: string,
+    watch: CiWatch,
+    wasDraft: boolean,
+    result: GitlabNormalizedResult,
+    ended: (key: string, why: string) => WatchEnd,
+  ): string {
+    const reviewers = this.options.ready?.reviewers ?? [];
+    const mr = `!${watch.mrIid}`;
+    if (!result.ok) {
+      if (result.uncertain === true)
+        throw ended(
+          'ready-unconfirmed',
+          `whether it was marked ready is unconfirmed ([${result.errorCategory ?? 'upstream'}] ${result.error ?? 'no definite answer'})`,
+        );
+      if (result.errorCategory === 'stale' || result.errorCategory === 'rate_limit')
+        throw new Error(
+          `marking ${mr} ready was refused for now ([${result.errorCategory}]); the next pass tries again`,
+        );
+      throw ended(
+        'ready-refused',
+        `GitLab refused to mark it ready ([${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'})`,
+      );
+    }
+    const data = (
+      result.data !== null && typeof result.data === 'object' && !Array.isArray(result.data)
+        ? result.data
+        : {}
+    ) as Record<string, unknown>;
+    if (data.iid !== watch.mrIid || data.project_id !== watch.projectId)
+      throw ended(
+        'ready-unconfirmed',
+        'GitLab answered the ready write with another merge request',
+      );
+    if (
+      data.state !== 'opened' ||
+      typeof data.title !== 'string' ||
+      typeof data.draft !== 'boolean'
+    )
+      throw ended(
+        'ready-unconfirmed',
+        'GitLab answered the ready write without the open state, the title or the draft flag',
+      );
+    if (data.sha !== watch.sha)
+      throw ended(
+        'ready-unconfirmed',
+        `the head moved to ${typeof data.sha === 'string' ? short(data.sha) : 'an unknown commit'} while it was marked ready, so its pipeline has not passed`,
+      );
+    if (isDraftMergeRequest(data))
+      throw ended(
+        'ready-unconfirmed',
+        'GitLab still shows it as a draft after the agent marked it ready',
+      );
+    const listed = Array.isArray(data.reviewers) ? (data.reviewers as unknown[]) : [];
+    const usernames = listed.map((person) => (person as { username?: unknown } | null)?.username);
+    const valid = usernames.filter(
+      (name): name is string => typeof name === 'string' && name !== '',
+    );
+    const present = new Set(valid.map((name) => name.toLowerCase()));
+    const absent = reviewers.filter((name) => !present.has(name.toLowerCase()));
+    const cut =
+      data.reviewers_truncated === true ||
+      !Array.isArray(data.reviewers) ||
+      valid.length !== usernames.length;
+    const missing = cut ? [] : absent;
+    const unconfirmed = cut ? absent : [];
+    const requested = reviewers.filter((name) => present.has(name.toLowerCase()));
+    this.options.log.info(
+      `ci watch marked ready workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} mr=${watch.mrIid} reviewers=${requested.length} missing=${missing.length} unconfirmed=${unconfirmed.length}`,
+    );
+    const marked = wasDraft ? ' Marked ready' : ` ${mr} is ready`;
+    return [
+      requested.length > 0
+        ? `${marked}; review requested from ${mentions(requested)}.`
+        : `${marked}.`,
+      missing.length > 0
+        ? ` GitLab did not add ${mentions(missing)} as a reviewer (no access to the project?), so a person requests that review.`
+        : '',
+      unconfirmed.length > 0
+        ? ` The reviewer assignment of ${mentions(unconfirmed)} could not be confirmed from GitLab's answer.`
+        : '',
+    ].join('');
   }
 
   /**
@@ -755,6 +991,7 @@ export class CiWatchPoller {
       ...logs,
       "Find the cause in the checkout and fix it with the sandbox tools. Run verify with the failed check where the sandbox can run it, and again with every check this checkout ran before (publish needs them all at the fixed tree; replace one that no longer applies with verify's replaces) and, when the thread's confirmed plan has an acceptance case for this checkout, run its candidate again with the acceptance tool (publish needs it current too), then call publish for the same project, which updates the same merge request. Change nothing unrelated.",
       "If the failure needs something the sandbox can't provide (secrets, a deployment, other infrastructure), publish nothing and say why in one sentence.",
+      `Check the target branch's pipelines first. A failed job is pre-existing, not yours to fix, only when the same check fails with the same diagnostics on the latest pipeline of the target branch: compare the job, its failing tests or files and their messages. A different failure in the same job, such as lint on a file this task changed, is yours to fix. Change no code for a pre-existing failure; after your last change, run its check with verify and preexisting (the reason names that pipeline and the matching failure) where the sandbox can run it. When only some failed jobs are pre-existing, fix the others and publish as above. When every failed job is pre-existing, publish after those verify runs, which records them in the merge request without a new commit; publish needs another check that passed at the same tree, so verify one that passes there if none has; if the sandbox can't run one of their checks, or no other check passes there, publish nothing and say why in one sentence. When a failure is pre-existing, name it in one sentence${this.options.ready ? '; when every failed job is, add that the merge request stays a draft while its pipeline fails, for a person to decide' : ''}.`,
     ].join('\n');
     // The trace reads took a while: the admission checks the watch again under the task lock.
     const admission = await hooks.admitFix(

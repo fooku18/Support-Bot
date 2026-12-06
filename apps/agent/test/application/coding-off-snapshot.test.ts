@@ -180,20 +180,21 @@ describe('the coding deployments pin their own instructions, limits and executio
     });
   });
 
-  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-4)', async () => {
+  it('sandbox with CODING_PUBLISH=on: its own instructions and execution policy (sandbox-publish-5)', async () => {
     // B3-1: the publication section replaces the no-merge-request ending; off stays as above.
     // Publication always watches its pipelines (-3: the publish tool's watch line);
-    // -4: the acceptance case gates publication and attaches its recordings.
+    // -4: the acceptance case gates publication and attaches its recordings;
+    // -5: the title rule, the verification section and pre-existing failures.
     expect(
       await policy(
         'sandbox',
         { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 },
-        'sandbox-publish-4',
+        'sandbox-publish-5',
         true,
       ),
     ).toEqual({
-      instructions: '2d822b85a4471c23c4b889b257d8d6c1e168204ff39fef6e7644aae08b4ad053',
-      hash: '202c463f31e8227e98815cd6196122b5b9619de6106252caa7e9029eb0fdd3f1',
+      instructions: '481c029f7520bdae74d2b68869235bcfd4a2c99d9ff9a69ae2c8ccf4b0c2c7ce',
+      hash: '87b4396969cb9acce1c49716b639c869632762b0f7f8100fcfeb1405ee52288b',
     });
   });
 });

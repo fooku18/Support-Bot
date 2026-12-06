@@ -27,6 +27,7 @@ import {
   setting,
 } from './settings.js';
 import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-configuration.js';
+import { MAX_MR_REVIEWERS, parseReviewers } from '../integrations/gitlab/gitlab-operations.js';
 
 export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
@@ -53,6 +54,8 @@ export type CodingConfiguration =
        * 0 it reports a failed pipeline as a blocker without a fix run.
        */
       ciFixMaxAttempts: number;
+      mrDraft: boolean;
+      mrReviewers: string[];
     };
 
 export interface AgentConfiguration {
@@ -105,6 +108,12 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError('CODING_PUBLISH=on requires CODING_MODE=sandbox');
   if (ciFix > 0 && publish !== 'on')
     throw new RuntimeConfigurationError('CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on');
+  const mrDraft = choice(env, 'CODING_MR_DRAFT', ['off', 'on'] as const, 'off');
+  if (mrDraft === 'on' && publish !== 'on')
+    throw new RuntimeConfigurationError('CODING_MR_DRAFT=on requires CODING_PUBLISH=on');
+  const mrReviewers = reviewers(env);
+  if (mrReviewers.length > 0 && mrDraft !== 'on')
+    throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
   if (mode === 'off') return { mode };
   if (!options.cli)
     throw new RuntimeConfigurationError(
@@ -126,7 +135,25 @@ export function codingConfiguration(
     sandbox: sandboxConfiguration(env, { offline: options.offline === true }),
     publish: publish === 'on',
     ciFixMaxAttempts: ciFix,
+    mrDraft: mrDraft === 'on',
+    mrReviewers,
   };
+}
+
+function reviewers(env: NodeJS.ProcessEnv): string[] {
+  const raw = setting(env, 'CODING_MR_REVIEWERS');
+  if (raw === undefined) return [];
+  const names = parseReviewers(
+    raw
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== ''),
+  );
+  if (names === null)
+    throw new RuntimeConfigurationError(
+      `CODING_MR_REVIEWERS must be a comma list of at most ${MAX_MR_REVIEWERS} distinct GitLab usernames (without @)`,
+    );
+  return names;
 }
 
 function tcpPort(env: NodeJS.ProcessEnv, name: string): number {

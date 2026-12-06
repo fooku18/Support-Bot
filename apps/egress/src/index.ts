@@ -6,7 +6,8 @@
  * comes from the process environment only (the same instance env file as the
  * other services); it is logged at start, without secrets (host names and
  * subnets only). EGRESS_MODE=sandbox selects the sandbox allowlist instead of
- * the subnet policy (config.ts); a refused configuration exits 1 with
+ * the subnet policy (config.ts), with its tunnel limits per client and in
+ * total; a refused configuration exits 1 with
  * `egress startup refused: <reason>` on stderr.
  */
 
@@ -31,6 +32,9 @@ function main(): void {
     policy: config.policy,
     log,
     idleTimeoutMs: positiveIntOr(process.env.EGRESS_IDLE_TIMEOUT_MS, 600_000, 2 ** 31 - 1),
+    ...(config.mode === 'sandbox'
+      ? { maxTunnelsPerClient: config.tunnels.perClient, maxTunnels: config.tunnels.total }
+      : {}),
   });
   const port = config.port;
   const statusPort = positiveIntOr(process.env.EGRESS_STATUS_PORT, 3129, 65535);
@@ -61,6 +65,8 @@ function main(): void {
         mode: 'sandbox',
         port,
         statusPort,
+        maxTunnelsPerClient: config.tunnels.perClient,
+        maxTunnels: config.tunnels.total,
         buildHosts: hosts('build'),
         runtimeHosts: hosts('runtime'),
       });

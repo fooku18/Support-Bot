@@ -242,6 +242,7 @@ export async function startNativeAnswerProcess(
         instructions: nativeInstructions(limits, {
           ...(coding.mode !== 'off' ? { coding: coding.mode } : {}),
           ...(coding.mode === 'sandbox' && coding.publish ? { publish: true } : {}),
+          ...(coding.mode === 'sandbox' && coding.mrDraft ? { draft: true } : {}),
         }),
         ...(coding.mode !== 'off' && cli
           ? {
@@ -255,7 +256,12 @@ export async function startNativeAnswerProcess(
                 ...cli,
                 ...(sandbox ? { sandbox } : {}),
                 ...(coding.mode === 'sandbox' && coding.publish
-                  ? { publish: true, ciFixMaxAttempts: coding.ciFixMaxAttempts }
+                  ? {
+                      publish: true,
+                      ciFixMaxAttempts: coding.ciFixMaxAttempts,
+                      mrDraft: coding.mrDraft,
+                      mrReviewers: coding.mrReviewers,
+                    }
                   : {}),
               }),
             }

@@ -53,7 +53,7 @@ let h: Harness;
 let provider: KubernetesPodsProvider;
 let poller: CiWatchPoller;
 /** The merge requests by IID, and every pipeline (matched by commit). */
-let mrs: Map<number, { state: string; sha: string }>;
+let mrs: Map<number, { state: string; sha: string; title?: string; draft?: boolean }>;
 let pipelines: Array<{ id: number; iid: number; sha: string; status: string }>;
 let reports: Array<{ key: string; text: string }>;
 /** The fix run admission's answer, and the fix runs by event ID: waiting or ended. */
@@ -102,6 +102,20 @@ const gitlab: AssignedGitlab = async (_assignment, _host, operation) => {
       return result(operation.kind, { failure_reason: 'script_failure' });
     case 'get_job_trace':
       return result(operation.kind, { text: 'lint failed', total_bytes: 11 });
+    case 'mark_merge_request_ready': {
+      const iid = op.merge_request_iid!;
+      const mr = mrs.get(iid)!;
+      mrs.set(iid, { ...mr, title: 'Fix', draft: false });
+      return result(operation.kind, {
+        iid,
+        project_id: PROJECT,
+        state: 'opened',
+        sha: mr.sha,
+        title: 'Fix',
+        draft: false,
+        reviewers: [],
+      });
+    }
     default:
       throw new Error(`unexpected GitLab operation ${operation.kind}`);
   }
@@ -123,15 +137,17 @@ const hooks: CiWatchHooks = {
     reports.push({ key: `${watch.slug}:${key.split(':').at(-1)}`, text });
   },
   ended: (id) => provider.watchEnded(id),
+  exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
 };
 
-function newPoller(maxAttempts = 1) {
+function newPoller(maxAttempts = 1, ready?: { reviewers: string[] }) {
   return new CiWatchPoller({
     storageDir: h.dir,
     maxAttempts,
     gitlab,
     log: { info: () => {}, warn: (line) => h.logs.push(`warn ${line}`), error: () => {} },
     now: () => h.clock.t,
+    ...(ready === undefined ? {} : { ready }),
   });
 }
 
@@ -362,6 +378,31 @@ describe('the CI lifecycle after publication', () => {
     await minutes(1);
     expect(reports.map((r) => r.key)).toEqual(['group__app:passed', 'group__app:passed']);
     await idleAfterEnd(h.clock.t);
+  });
+
+  it("after a user's cancel of the publishing run a later pass still marks the draft ready", async () => {
+    poller = newPoller(1, { reviewers: [] });
+    const runtime = new SandboxRuntime({
+      provider: () => provider,
+      commandTimeoutMs: 60_000,
+      log: { info: () => {}, warn: (line) => h.logs.push(`warn ${line}`), error: () => {} },
+    });
+    await runtime.start();
+    publish('group__app', 7, A);
+    mrs.set(7, { state: 'opened', sha: A, title: 'Draft: Fix', draft: true });
+    pipelines.push({ id: 100, iid: 7, sha: A, status: 'running' });
+    await runtime.afterCancel(WS);
+    pipelines[0]!.status = 'success';
+    await minutes(1);
+    expect(mrs.get(7)).toMatchObject({ title: 'Fix', draft: false });
+    expect(reports).toEqual([
+      {
+        key: 'group__app:passed',
+        text: expect.stringMatching(
+          /succeeded on aaaaaaaaaaaa\. Marked ready\. The CI watch ends\.$/,
+        ),
+      },
+    ]);
   });
 
   it("a user's cancel still suspends the watched sandbox; the watch goes on and reports", async () => {

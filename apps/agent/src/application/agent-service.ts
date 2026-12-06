@@ -49,7 +49,7 @@ import type {
   NativeAgentOptions,
   SearchRun,
 } from './agent-options.js';
-import { atMostEvery, fail, digest, reason } from './agent-support.js';
+import { atMostEvery, fail, digest, reason, underTaskLock } from './agent-support.js';
 import {
   cancelFix,
   createNativeAgentStorage,
@@ -1525,6 +1525,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ended: (workspaceId) => {
         ciWatch?.recheck(workspaceId);
         sandboxRuntime?.provider?.watchEnded?.(workspaceId);
+      },
+      exclusive: async (workspaceId, watch, action) => {
+        const taskKey = buildTaskKey(watch.thread);
+        if (digest(taskKey) !== workspaceId)
+          return { held: false, reason: 'the watch names another thread' };
+        const refusal = admissionRefusal();
+        if (refusal) return { held: false, reason: refusal };
+        return underTaskLock({ taskLock, unlock }, taskKey, action, (line) =>
+          options.log.warn(`ci watch ${line}`),
+        );
       },
     };
   }
