@@ -352,6 +352,29 @@ describe('tree digests', () => {
 });
 
 describe('changes', () => {
+  it('refuses staged acceptance recordings and preserves tracked scratch files', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(
+      daemon,
+      'demo',
+      source(h.root, 'src-tree', { '.acceptance/original.txt': 'original' }),
+    );
+    const checkout = path.join(h.workspace, 'demo');
+    writeTree(checkout, { '.acceptance/after.webm': 'recording' });
+    git(checkout, 'add', '-f', '.acceptance/after.webm');
+    const refused = { complete: false, files: [], deleted: [] };
+    expect((await changesReply(daemon)).result).toMatchObject(refused);
+    git(checkout, 'reset', '--', '.acceptance/after.webm');
+    expect((await changesReply(daemon)).result).toMatchObject({
+      complete: true,
+      files: [],
+      deleted: [],
+    });
+    fs.unlinkSync(path.join(checkout, '.acceptance/original.txt'));
+    expect((await changesReply(daemon)).result).toMatchObject(refused);
+  });
+
   it('returns the transferable changes since the last upload', async () => {
     const h = harness();
     const daemon = await h.start();
@@ -371,9 +394,13 @@ describe('changes', () => {
     fs.writeFileSync(path.join(checkout, 'tool.sh'), '#!/bin/sh\n', { mode: 0o755 });
     fs.symlinkSync('tool.sh', path.join(checkout, 'tool-link'));
     writeTree(checkout, { '.env': 'ignored\n' });
+    // An acceptance flow's recording in the root's scratch directory never
+    // transfers; the same name deeper in the tree does.
+    writeTree(checkout, { '.acceptance/after.webm': 'video\n', 'src/.acceptance/x': 'x\n' });
     const changes = await changesOf(daemon);
     expect(changes.deleted).toEqual(['docs/readme.md']);
     expect(changes.files.map((entry) => entry.path).sort()).toEqual([
+      'src/.acceptance/x',
       'src/index.ts',
       'tool-link',
       'tool.sh',

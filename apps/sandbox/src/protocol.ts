@@ -8,7 +8,7 @@
  * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
  * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
  * `DELETE /v1/compose-overrides` (additive: an older agent never calls
- * them).
+ * them). Protocol 3 reserves the acceptance scratch directory and adds media import.
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -27,7 +27,7 @@
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
 
 /** Integer the agent and the daemon must agree on; a mismatch deletes the pod. */
-export const SANDBOX_PROTOCOL = 2;
+export const SANDBOX_PROTOCOL = 3;
 /** The daemon listens here, only after dockerd is ready. */
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */
@@ -276,8 +276,41 @@ export interface VideoResult {
 }
 
 /**
- * The media directory `/workspace/.media` holds what the screenshot and the
- * video wrote, under generated names (`screenshot-<UTC time>-<hex>.png`,
+ * A directory at a checkout's root that never transfers (as if every
+ * checkout's `.git/info/exclude` named it, for untracked files): where an
+ * acceptance flow writes its recording, so the recording stays out of the
+ * checkout's tree, its digest and its merge request.
+ */
+export const SANDBOX_SCRATCH_DIR = '.acceptance';
+
+/** Longest recording `POST /v1/media/import` keeps (a longer one is cut to its first part). */
+export const SANDBOX_IMPORT_MAX_SECONDS = 120;
+
+/**
+ * `POST /v1/media/import` (NDJSON result; protocol 3): converts a
+ * recording a command wrote in a checkout (a WebM or MP4, for example the
+ * video of a Playwright interaction test) to H.264 MP4 as `POST /v1/video`
+ * does, at most its first `SANDBOX_IMPORT_MAX_SECONDS`, and keeps it in the
+ * media directory under a new `video-…mp4` name. `path` is a file API path
+ * (`<checkout>/<relative path>`), read as the file API reads (never through
+ * a link out of its checkout, at most `SANDBOX_FILE_MAX_BYTES`); the source
+ * stays where it is. Errors: 400 `invalid-video` (not a WebM or MP4 by its
+ * first bytes), the file API's path errors; final line `too-large`,
+ * `video-failed`.
+ */
+export interface MediaImportRequest {
+  path: string;
+}
+export interface MediaImportResult {
+  /** The MP4 in the media directory (`GET /v1/media/<name>`). */
+  name: string;
+  bytes: number;
+  durationMs: number;
+}
+
+/**
+ * The media directory `/workspace/.media` holds what the screenshot, the
+ * video and the import wrote, under generated names (`screenshot-<UTC time>-<hex>.png`,
  * `video-<UTC time>-<hex>.mp4`); it survives a resume and only
  * `DELETE /v1/media` empties it. `GET /v1/media/<name>` answers one file's
  * bytes (`image/png` or `video/mp4`), at most `SANDBOX_MEDIA_MAX_BYTES`; 400

@@ -15,7 +15,8 @@ import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
-import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
+import { checkoutDigest, readCheckouts } from '../../src/domain/publication/checkouts.js';
+import * as publisher from '../../src/domain/publication/publisher.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.js';
@@ -24,6 +25,13 @@ import {
   readPlanConfirmation,
   recordPlanConfirmation,
 } from '../../src/domain/sandbox/plan.js';
+import {
+  acceptanceVerdict,
+  describeAcceptanceCase,
+  readAcceptance,
+  recordAcceptanceCase,
+  type AcceptanceCase,
+} from '../../src/domain/sandbox/acceptance.js';
 import {
   composeProjectName,
   createSandboxBinding,
@@ -189,6 +197,7 @@ describe('the sandbox tool list', () => {
         'mastra_workspace_delete',
         'exec',
         'verify',
+        'acceptance',
         'start_process',
         'process_logs',
         'stop_process',
@@ -443,13 +452,26 @@ describe('a sandbox that holds more than this thread recorded', () => {
   });
 });
 
+/** A browser case across the fixture's one checkout. */
+const ACCEPTANCE: AcceptanceCase = {
+  case: 'The price label shows the discounted price',
+  fixture: 'product 42 with a 10 % discount',
+  services: ['web'],
+  projects: [PROJECT],
+  expected: 'The label reads 9.00 EUR',
+  interface: 'browser',
+  comparison: { applies: true },
+};
+const SHOWN = (plan: string, acceptance = ACCEPTANCE) =>
+  `${plan}\n\n${describeAcceptanceCase(acceptance)}`;
+
 describe('propose_plan', () => {
   /** propose_plan as the agent runs it: first the suspend, then the resume. */
   async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan = 'the plan') {
     const suspended: unknown[] = [];
     const result = await t.call(
       'propose_plan',
-      { plan },
+      { plan, acceptance: ACCEPTANCE },
       {
         agent: {
           toolCallId: 'call-plan',
@@ -460,7 +482,11 @@ describe('propose_plan', () => {
     return { result, suspended };
   }
   const answer = (t: Awaited<ReturnType<typeof toolsFixture>>, value: string, plan = 'the plan') =>
-    t.call('propose_plan', { plan }, { agent: { toolCallId: 'call-plan', resumeData: value } });
+    t.call(
+      'propose_plan',
+      { plan, acceptance: ACCEPTANCE },
+      { agent: { toolCallId: 'call-plan', resumeData: value } },
+    );
   const resumed = (
     via: PlanResume['via'],
     value: string,
@@ -475,8 +501,7 @@ describe('propose_plan', () => {
     expect(result).toBeUndefined();
     expect(suspended).toEqual([
       {
-        question:
-          'Change the price label in group/app.\n\nTo start, press *Confirm plan* or reply `Confirm plan`. To change it, press *Change it* or reply with what to change.',
+        question: `${SHOWN('Change the price label in group/app.')}\n\nTo start, press *Confirm plan* or reply \`Confirm plan\`. To change it, press *Change it* or reply with what to change.`,
         options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
       },
     ]);
@@ -484,16 +509,58 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBe(0);
   });
 
+  it('shows complete case and project names, and refuses an oversized question before suspension', async () => {
+    const t = await toolsFixture();
+    const acceptance = {
+      ...ACCEPTANCE,
+      case: 'a'.repeat(399) + '!',
+      projects: ['p'.repeat(199) + 'z'],
+    };
+    const suspend = vi.fn();
+    const show = (plan: string) =>
+      t.call('propose_plan', { plan, acceptance }, { agent: { suspend } });
+    await show('Implement the case.');
+    const question = suspend.mock.calls[0]?.[0].question;
+    expect(question).toContain(acceptance.case);
+    expect(question).toContain(acceptance.projects[0]);
+    await expect(show('p'.repeat(2500))).rejects.toThrow(/Shorten the plan or acceptance case/);
+    expect(suspend).toHaveBeenCalledTimes(1);
+    expect(readPlanConfirmation(t.paths)).toBeNull();
+  });
+
+  it('confirms a previously suspended proposal whose full case exceeds the question limit', async () => {
+    const t = await toolsFixture();
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    const acceptance = { ...ACCEPTANCE, case: 'a'.repeat(400) };
+    await t.call(
+      'propose_plan',
+      { plan: 'p'.repeat(2500), acceptance },
+      {
+        agent: { toolCallId: 'call-plan', resumeData: CONFIRM_PLAN },
+      },
+    );
+    expect(readAcceptance(t.paths)?.case).toEqual(acceptance);
+  });
+
   it('the button path: a press of Confirm plan records the confirmation', async () => {
     const t = await toolsFixture();
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/confirmed the plan/);
     expect(readPlanConfirmation(t.paths)).toEqual({
+      requiresAcceptance: true,
       confirmedBy: 'U1',
       confirmedAtMs: expect.any(Number),
       runId: 'run-2',
-      planSha256: planSha256('the plan'),
+      planSha256: planSha256(SHOWN('the plan')),
       via: 'button',
+    });
+    // The confirmed case is what the acceptance tool and publish work from.
+    expect(readAcceptance(t.paths)).toMatchObject({
+      planSha256: planSha256(SHOWN('the plan')),
+      case: ACCEPTANCE,
+      baseline: null,
+      candidate: null,
+      blocked: null,
     });
     // The sandbox tools now run.
     await t.call('clone_repository', { project: PROJECT });
@@ -1878,5 +1945,219 @@ describe('a broken Docker store (decision 89)', () => {
     expect(resets(t)).toBe(1);
     // The model got the drained end too.
     expect(logs).toContain(SIGNATURE);
+  });
+});
+
+describe('the early route to the coding model', () => {
+  it('is a tool only where the run may route; it hands the request over without the sandbox', async () => {
+    const t = await toolsFixture();
+    expect(Object.keys(t.binding().tools)).not.toContain('route_to_coding');
+    const routed: Array<{ request: string; summary: string }> = [];
+    await t.nextRun({ route: async (handoff) => void routed.push(handoff) });
+    expect(Object.keys(t.binding().tools)).toContain('route_to_coding');
+    expect(
+      await t.text('route_to_coding', {
+        request: 'Make the button grey for an empty cart',
+        summary: 'The button is in src/Cart.tsx.',
+      }),
+    ).toMatch(/coding model, which starts a new run in this thread now\. Make no more tool calls/);
+    expect(routed).toEqual([
+      {
+        request: 'Make the button grey for an empty cart',
+        summary: 'The button is in src/Cart.tsx.',
+      },
+    ]);
+    // Routing grants nothing: no sandbox, and every mutating tool still refuses.
+    expect(t.acquires()).toBe(0);
+    await expect(t.call('exec', { command: 'touch made.txt' })).rejects.toThrow(/confirm/i);
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('refuses once a plan is confirmed: that plan is carried out instead', async () => {
+    const t = await toolsFixture();
+    const routed: unknown[] = [];
+    t.confirm();
+    await t.nextRun({ route: async (handoff) => void routed.push(handoff) });
+    await expect(
+      t.call('route_to_coding', { request: 'Something else', summary: '' }),
+    ).rejects.toThrow(/already has a confirmed plan/);
+    expect(routed).toEqual([]);
+  });
+});
+
+describe('the acceptance case', () => {
+  /** A flow that records itself and passes once fixed.txt exists (the change). */
+  const FLOW =
+    "mkdir -p .acceptance && printf '\\032\\105\\337\\243 a recorded flow' > .acceptance/flow.webm && test -f fixed.txt";
+  const ready = async (acceptance: AcceptanceCase = ACCEPTANCE) => {
+    const t = await toolsFixture();
+    t.confirm();
+    recordAcceptanceCase(t.paths, acceptance, 'plan');
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT });
+    return t;
+  };
+
+  it('refuses before the confirmation without an acquire, and without a recorded case', async () => {
+    const t = await toolsFixture();
+    await expect(t.call('acceptance', { phase: 'candidate', command: 'true' })).rejects.toThrow(
+      /not confirmed/,
+    );
+    expect(t.acquires()).toBe(0);
+    t.confirm();
+    await t.nextRun();
+    await expect(t.call('acceptance', { phase: 'candidate', command: 'true' })).rejects.toThrow(
+      /has no acceptance case/,
+    );
+    expect(t.acquires()).toBe(0);
+  });
+
+  it('a browser defect: the baseline reproduces it on the base with its Before video, the candidate passes with After, and publish evidence goes stale on an edit', async () => {
+    const t = await ready();
+    const status = vi.spyOn(publisher, 'mirrorChanges');
+    const baseline = await t.text('acceptance', {
+      phase: 'baseline',
+      command: FLOW,
+      video: '.acceptance/flow.webm',
+    });
+    expect(status.mock.calls[0]?.[2]).toBe(t.controller().signal);
+    expect(baseline).toMatch(/The baseline failed as expected/);
+    expect(baseline).toMatch(/Kept the recording as video-\d{8}T\d{6}Z-[0-9a-f]{8}\.mp4/);
+    const base = readAcceptance(t.paths)!.baseline!;
+    expect(base).toMatchObject({ status: 'failed', atBase: true, slug: SLUG });
+    expect(base.video).toMatch(/^video-/);
+
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/fixed.txt`, content: 'fix\n' });
+    const candidate = await t.text('acceptance', {
+      phase: 'candidate',
+      command: FLOW,
+      video: '.acceptance/flow.webm',
+    });
+    expect(candidate).toMatch(/The candidate passed/);
+    const after = readAcceptance(t.paths)!.candidate!;
+    const mirror = path.join(t.paths.checkouts, SLUG);
+    const digest = await checkoutDigest(mirror, SANDBOX_TREE_POLICY);
+    expect(after).toMatchObject({ status: 'passed', exitCode: 0 });
+    expect(after.revisions).toEqual([
+      expect.objectContaining({ slug: SLUG, project: PROJECT, treeDigest: digest }),
+    ]);
+    expect(after.video).not.toBe(base.video);
+    // Both recordings are fetchable media for publish.
+    const verdict = acceptanceVerdict(
+      readAcceptance(t.paths),
+      SLUG,
+      new Map([[SLUG, digest]]),
+      readCheckouts(t.paths),
+    );
+    expect(verdict).toMatchObject({
+      refusal: null,
+      media: [
+        { name: base.video, label: 'Before (base revisions)' },
+        { name: after.video, label: 'After (this change)' },
+      ],
+    });
+    // A later edit makes the candidate stale.
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/fixed.txt`, content: 'fix 2\n' });
+    const edited = await checkoutDigest(mirror, SANDBOX_TREE_POLICY);
+    expect(
+      acceptanceVerdict(
+        readAcceptance(t.paths),
+        SLUG,
+        new Map([[SLUG, edited]]),
+        readCheckouts(t.paths),
+      ).refusal,
+    ).toMatch(/stale/);
+  });
+
+  it('a baseline after an edit is recorded as off the base revisions, naming the changed files', async () => {
+    const t = await ready();
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/fixed.txt`, content: 'fix\n' });
+    const result = await t.text('acceptance', { phase: 'baseline', command: 'false' });
+    expect(result).toMatch(/not on the base revisions: example-group__app\/fixed\.txt/);
+    expect(readAcceptance(t.paths)!.baseline).toMatchObject({ atBase: false });
+  });
+
+  it('blocks acceptance when another participant cannot mirror the tree the command tested', async () => {
+    const second = 'group/second';
+    const t = await toolsFixture({
+      projects: [{ id: 77, path: second, files: { 'SECOND.md': 'second' } }],
+    });
+    t.confirm();
+    recordAcceptanceCase(t.paths, { ...ACCEPTANCE, projects: [PROJECT, second] }, 'plan');
+    await t.nextRun();
+    for (const project of [PROJECT, second]) await t.call('clone_repository', { project });
+    await expect(
+      t.call('acceptance', {
+        phase: 'candidate',
+        project: PROJECT,
+        command:
+          "head -c 17825792 /dev/zero > ../group__second/big.bin; echo 'failed to get reader from content store: content digest sha256:ab not found'; exit 1",
+      }),
+    ).rejects.toThrow(/could not be mirrored/);
+    expect(readAcceptance(t.paths)!.blocked).not.toBeNull();
+    await t.text('exec', { project: PROJECT, command: 'rm -f ../group__second/big.bin' });
+    expect(
+      t.harness().lines.some((line) => line.event === 'docker-check' && line.at === 'request'),
+    ).toBe(true);
+  });
+
+  it('blocks a passing command that changes the tested source before exiting', async () => {
+    const t = await ready();
+    await expect(
+      t.call('acceptance', { phase: 'candidate', command: 'true && touch changed.txt' }),
+    ).rejects.toThrow(/changed the source tree/);
+    expect(readAcceptance(t.paths)!.blocked).not.toBeNull();
+    await t.call('acceptance', { phase: 'candidate', command: 'test -f changed.txt' });
+    expect(readAcceptance(t.paths)!.candidate?.status).toBe('passed');
+  });
+
+  it('requires the current case command to produce its recording', async () => {
+    const t = await ready();
+    await t.text('acceptance', {
+      phase: 'baseline',
+      command: FLOW,
+      video: '.acceptance/flow.webm',
+    });
+    await t.text('acceptance', {
+      phase: 'candidate',
+      command: 'true',
+      video: '.acceptance/flow.webm',
+    });
+    expect(readAcceptance(t.paths)!.candidate).toMatchObject({ status: 'passed', video: null });
+  });
+
+  it('records a blocked case, and refuses a baseline where the comparison does not apply', async () => {
+    const t = await ready({
+      ...ACCEPTANCE,
+      interface: 'api',
+      comparison: { applies: false, reason: 'internal refactor' },
+    });
+    await expect(t.call('acceptance', { phase: 'baseline', command: 'true' })).rejects.toThrow(
+      /no base comparison \(internal refactor\)/,
+    );
+    expect(
+      await t.text('acceptance', { phase: 'blocked', reason: 'the fixture database is down' }),
+    ).toMatch(/blocked/);
+    expect(readAcceptance(t.paths)!.blocked).toMatchObject({
+      reason: 'the fixture database is down',
+    });
+  });
+
+  it('a recording that is no video is reported, the run still recorded; a path outside the scratch directory is refused', async () => {
+    const t = await ready();
+    const result = await t.text('acceptance', {
+      phase: 'baseline',
+      command: 'mkdir -p .acceptance && echo text > .acceptance/notes.txt; false',
+      video: '.acceptance/notes.txt',
+    });
+    expect(result).toMatch(/could not be kept \(.*not a WebM or MP4/);
+    expect(readAcceptance(t.paths)!.baseline).toMatchObject({ video: null });
+    await expect(
+      t.call('acceptance', { phase: 'candidate', command: 'true', video: '../escape.webm' }),
+    ).rejects.toThrow(/\.acceptance\/ directory/);
+    // Outside the scratch directory the recording would be published with the change.
+    await expect(
+      t.call('acceptance', { phase: 'candidate', command: 'true', video: 'e2e/flow.webm' }),
+    ).rejects.toThrow(/would be published with the change\. Nothing ran/);
   });
 });

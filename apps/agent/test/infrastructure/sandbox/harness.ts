@@ -59,8 +59,12 @@ export interface Harness {
   daemon: FakeDaemon;
   store: SandboxRecordStore;
   logs: string[];
-  /** Workspaces a pipeline watch holds (phase C); the provider asks this set. */
+  /** Workspaces a pipeline watch holds; `watchedBy` asks this set by default. */
   watched: Set<string>;
+  /** What the providers ask; set it to read the watch records of `dir`. */
+  watchedBy: (workspaceId: string) => boolean;
+  /** The record store's directory (the coding store's role). */
+  dir: string;
   provider(overrides?: Partial<SandboxLimits>, owner?: string): KubernetesPodsProvider;
   record(n: number): SandboxRecord | null;
   write(record: SandboxRecord): void;
@@ -92,13 +96,15 @@ export async function harness(): Promise<Harness> {
   };
   const clients: KubeClient[] = [];
   const watched = new Set<string>();
-  return {
+  const h: Harness = {
     clock,
     kube,
     daemon,
     store,
     logs,
     watched,
+    watchedBy: (workspaceId) => watched.has(workspaceId),
+    dir,
     provider(overrides = {}, owner = OWNER) {
       const client = new KubeClient({ baseUrl: kube.url, token: () => SA_TOKEN }, NAMESPACE);
       clients.push(client);
@@ -115,7 +121,7 @@ export async function harness(): Promise<Harness> {
         daemonEndpoint: (pod) => daemon.url(pod.uid),
         pollMs: 1000,
         forceWaitMs: 10_000,
-        watched: (workspaceId) => watched.has(workspaceId),
+        watched: (workspaceId) => h.watchedBy(workspaceId),
       });
     },
     record: (n) => store.read(ws(n)),
@@ -148,4 +154,5 @@ export async function harness(): Promise<Harness> {
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+  return h;
 }

@@ -21,7 +21,8 @@ export const CODING_MODE_FILE = 'coding-mode';
 export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit'];
 /**
  * `publish` is sandbox mode with `CODING_PUBLISH=on` on the agent and the CLI
- * runtime; `babysit` is `publish` with the pipeline watch on
+ * runtime: the pipeline watch reports each task MR's pipeline, with no fix
+ * run (`CI_FIX_MAX_ATTEMPTS=0`); `babysit` is `publish` with a repair budget
  * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch).
  */
 export const usesSandbox = (mode) => mode === 'sandbox' || mode === 'publish' || mode === 'babysit';

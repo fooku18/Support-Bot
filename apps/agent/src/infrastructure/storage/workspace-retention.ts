@@ -138,6 +138,20 @@ export async function sweepWorkspaces(options: {
     }
     if (!WORKSPACE_ID.test(entry.name)) continue;
     const id = entry.name;
+    const routes = path.join(dir, 'route');
+    try {
+      if (fs.lstatSync(routes).isDirectory()) {
+        for (const name of fs.readdirSync(routes)) {
+          if (!/^[0-9a-f-]{36}\.json(?:\.\d+\.tmp)?$/.test(name)) continue;
+          const file = path.join(routes, name);
+          if (now - fs.lstatSync(file).mtimeMs > 6 * 60 * 60 * 1000)
+            fs.rmSync(file, { force: true });
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        options.log.warn(`route handoff cleanup failed workspace=${id.slice(0, 16)}`);
+    }
     let idleDays: number;
     try {
       idleDays = (now - lastUsedMs(dir)) / DAY_MS;

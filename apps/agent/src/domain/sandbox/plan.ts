@@ -14,6 +14,7 @@ export interface PlanConfirmation {
   /** The Slack user the resume authorization admitted for the run. */
   confirmedBy: string;
   confirmedAtMs: number;
+  requiresAcceptance?: true;
   /** The run whose question was answered. */
   runId: string;
   /** SHA-256 of the confirmed plan's text. */
@@ -32,6 +33,28 @@ export function handoffEventId(planningRunId: string): string {
 
 export function isHandoffEvent(eventId: string): boolean {
   return eventId.startsWith(HANDOFF_EVENT);
+}
+
+/**
+ * The early route (plan "Sandbox end-to-end verification", feasibility of
+ * handing off before planning): the support model hands a request to the
+ * coding model before any plan; the coding run plans, takes feedback and is
+ * confirmed itself.
+ */
+const ROUTE_EVENT = 'coding-route:';
+
+export function routeEventId(routingRunId: string): string {
+  return `${ROUTE_EVENT}${routingRunId}`;
+}
+
+/** The routing run of a routed coding run's event ID; null for any other event. */
+export function routedFrom(eventId: string): string | null {
+  return eventId.startsWith(ROUTE_EVENT) ? eventId.slice(ROUTE_EVENT.length) : null;
+}
+
+/** A run admitted on the coding model by a handoff: after a confirmed plan or before planning. */
+export function isCodingEvent(eventId: string): boolean {
+  return isHandoffEvent(eventId) || routedFrom(eventId) !== null;
 }
 
 export function planSha256(plan: string): string {

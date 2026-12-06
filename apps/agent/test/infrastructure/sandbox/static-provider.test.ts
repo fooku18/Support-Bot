@@ -60,7 +60,7 @@ describe('static provider lifecycle', () => {
     await provider.reconcile();
     const first = await provider.acquire(WS1);
     expect(await new DaemonClient(first.endpoint, first.token).health()).toMatchObject({
-      protocol: 2,
+      protocol: 3,
     });
     expect(first).toMatchObject({ resumed: false, adopted: false, podName: null, claimUid: null });
     await provider.suspend(WS1);
@@ -93,45 +93,6 @@ describe('static provider lifecycle', () => {
       `static sandbox suspended workspace=${WS2.slice(0, 16)} processes=0 containers=0`,
     );
     expect((await f.provider.acquire(WS1)).resumed).toBe(true);
-  });
-
-  it('the pipeline wait suspends the shared sandbox only while no other workspace used it (C)', async () => {
-    const f = await fixture();
-    await f.provider.acquire(WS1);
-    expect(await f.provider.suspendUnlessBusy(WS1, () => true)).toBe(false);
-    await f.provider.acquire(WS2);
-    // Another thread's work is never stopped.
-    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(false);
-    expect((await f.client.processStatus(f.processId)).running).toBe(true);
-    await f.provider.suspend(WS2);
-    await f.provider.acquire(WS1);
-    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(true);
-    expect(f.logs.at(-1)).toBe(
-      `static sandbox suspended workspace=${WS1.slice(0, 16)} processes=0 containers=0`,
-    );
-    expect((await f.provider.acquire(WS1)).resumed).toBe(true);
-  });
-
-  it('an acquisition waits for a pipeline wait suspend in progress, so the suspend stops none of its work', async () => {
-    const f = await fixture();
-    await f.provider.acquire(WS1);
-    let suspended = false;
-    const suspending = f.provider
-      .suspendUnlessBusy(WS1, () => false)
-      .then((done) => {
-        suspended = true;
-        return done;
-      });
-    // WS2 asks for the sandbox while WS1's suspend runs.
-    const acquired = f.provider.acquire(WS2).then(async () => {
-      expect(suspended).toBe(true);
-      return f.client.startProcess({ command: 'sleep 30' });
-    });
-    expect(await suspending).toBe(true);
-    const started = await acquired;
-    expect((await f.client.processStatus(started)).running).toBe(true);
-    // WS2 holds it now: WS1's next pipeline wait leaves it alone.
-    expect(await f.provider.suspendUnlessBusy(WS1, () => false)).toBe(false);
   });
 
   it('reset (and close) empties the sandbox: processes, containers, volumes, networks, checkouts', async () => {

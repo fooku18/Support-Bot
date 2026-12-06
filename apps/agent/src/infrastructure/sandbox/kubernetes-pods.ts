@@ -82,9 +82,12 @@ export interface KubernetesPodsOptions {
   /** How long a pod may take to go after its grace-period-0 delete. */
   forceWaitMs?: number;
   /**
-   * Phase C: whether a pipeline watch holds the workspace. The park TTL and
-   * the parked limit never close such a sandbox (section 8b), checked again
-   * under the workspace's lock.
+   * Whether a pipeline watch holds the workspace (its records are files, so
+   * the answer holds across a restart). The idle sweep and the start's
+   * reconcile never suspend such a sandbox, and the park TTL and the parked
+   * limit never close it (section 8b), checked again under the workspace's
+   * lock. While it is hot, every sweep counts it as used, so its idle TTL
+   * starts when the last watch of the workspace ends.
    */
   watched?: (workspaceId: string) => boolean;
 }
@@ -143,7 +146,10 @@ export class KubernetesPodsProvider implements SandboxProvider {
    */
   private readonly parking = new Map<string, Promise<void>>();
 
-  /** A watched workspace's sandbox is never closed by a sweeper (an unreadable record counts). */
+  /**
+   * A watched workspace's sandbox is never suspended or closed by a sweeper
+   * (an unreadable record counts).
+   */
   private watched(workspaceId: string): boolean {
     try {
       return this.options.watched?.(workspaceId) ?? false;
@@ -282,38 +288,6 @@ export class KubernetesPodsProvider implements SandboxProvider {
     }
   }
 
-  async suspendUnlessBusy(workspaceId: string, busy: () => boolean): Promise<boolean> {
-    const release = this.locks.tryLock(workspaceId);
-    if (!release) return false;
-    let releaseSlot: (() => void) | null = null;
-    try {
-      if (busy()) return false;
-      const record = this.options.records.read(workspaceId);
-      if (record === null || record.owner !== this.options.owner) return true;
-      if (record.state !== 'hot' || record.intent !== null) return record.state !== 'hot';
-      releaseSlot = await this.makeParkedRoom(workspaceId, 0);
-      if (!releaseSlot) {
-        this.options.log.info(
-          `sandbox pipeline-wait suspend deferred workspace=${workspace16(workspaceId)}: the parked limit is reached`,
-        );
-        return false;
-      }
-      await this.suspendLocked(workspaceId);
-      this.options.log.info(
-        `sandbox suspended workspace=${workspace16(workspaceId)} reason=pipeline-wait`,
-      );
-      return true;
-    } catch (error) {
-      this.options.log.warn(
-        `sandbox pipeline-wait suspend failed workspace=${workspace16(workspaceId)} error=${(error as Error).message}`,
-      );
-      return false;
-    } finally {
-      release();
-      releaseSlot?.();
-    }
-  }
-
   openWorkspaces(): string[] {
     return this.options.records
       .list()
@@ -391,7 +365,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   /**
    * On start: runs the reconcile table for every own record (adopt, finish
-   * transitions, suspend hot pods past the idle TTL), then reaps own-owner
+   * transitions, suspend unwatched hot pods past the idle TTL), then reaps own-owner
    * objects whose workspace has no record. A workspace whose record can't be
    * read or reconciled is never reaped, and a record store that can't be
    * listed at all ends the pass before anything is touched.
@@ -480,6 +454,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
 
   async sweep(): Promise<void> {
     await this.reconcileStale();
+    await this.holdWatched();
     await this.sweepIdle();
     await this.sweepParkTtl();
     await this.enforceParkedLimit();
@@ -517,18 +492,46 @@ export class KubernetesPodsProvider implements SandboxProvider {
     );
   }
 
+  watchEnded(workspaceId: string): void {
+    const release = this.locks.tryLock(workspaceId);
+    if (!release) return;
+    try {
+      const record = this.options.records.read(workspaceId);
+      if (record?.owner === this.options.owner && record.state === 'hot')
+        this.save(record, { lastStepAt: this.clock.now() });
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * A hot sandbox whose workspace a pipeline watch holds counts as used now:
+   * it stays hot while its merge requests' pipelines run or wait for a fix,
+   * and its idle TTL starts when the workspace's last watch ends.
+   */
+  holdWatched(): Promise<void> {
+    return this.forEachDue(
+      (r) => r.state === 'hot' && r.intent === null && this.watched(r.workspaceId),
+      async (r) => {
+        this.save(r, { lastStepAt: this.clock.now() });
+      },
+    );
+  }
+
   /**
    * Hot sandboxes without a step for `SANDBOX_IDLE_TTL_SECONDS` are
-   * suspended, the longest idle first. Each is locked and checked again
-   * (still idle; a run holds the lock) before anything is closed to make
-   * room for it; without room it stays hot until a later sweep.
+   * suspended, the longest idle first; one a pipeline watch holds is not.
+   * Each is locked and checked again (still idle and unwatched; a run holds
+   * the lock) before anything is closed to make room for it; without room
+   * it stays hot until a later sweep.
    */
   async sweepIdle(): Promise<void> {
     const idle = (r: SandboxRecord) =>
       r.owner === this.options.owner &&
       r.state === 'hot' &&
       r.intent === null &&
-      (r.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
+      (r.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now() &&
+      !this.watched(r.workspaceId);
     const candidates = this.options.records
       .list()
       .records.filter(idle)
@@ -956,7 +959,8 @@ export class KubernetesPodsProvider implements SandboxProvider {
       case 'adopt': {
         if (context === 'acquire') return { record, live: pod };
         const idle =
-          (record.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <= this.clock.now();
+          (record.lastStepAt ?? 0) + this.options.limits.idleTtlSeconds * 1000 <=
+            this.clock.now() && !this.watched(record.workspaceId);
         // Parked within the limit like any suspend; without room it is
         // adopted hot and the idle sweep tries again.
         const releaseSlot = idle ? await this.makeParkedRoom(record.workspaceId, 0) : null;

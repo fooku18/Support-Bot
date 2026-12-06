@@ -221,6 +221,19 @@ function writeCheckouts(paths: WorkspacePaths, checkouts: CheckoutRecord[]): voi
   fs.renameSync(tmp, file);
 }
 
+export function findCheckout<T extends Pick<CheckoutRecord, 'project' | 'projectId' | 'slug'>>(
+  checkouts: readonly T[],
+  project: unknown,
+): T | undefined {
+  const wanted = typeof project === 'number' ? String(project) : String(project).trim();
+  return checkouts.find(
+    (entry) =>
+      String(entry.projectId) === wanted ||
+      entry.project.toLowerCase() === wanted.toLowerCase() ||
+      entry.slug === wanted,
+  );
+}
+
 /**
  * Finds the checkout a tool call addresses: by project path (any case), ID,
  * or slug; without `project` the only checkout. Ambiguity and unknown
@@ -236,16 +249,10 @@ export function resolveCheckout(checkouts: CheckoutRecord[], project: unknown): 
       `several repositories are cloned (${cloned}); pass project to choose one`,
     );
   }
-  const wanted = typeof project === 'number' ? String(project) : String(project).trim();
-  const match = checkouts.find(
-    (entry) =>
-      String(entry.projectId) === wanted ||
-      entry.project.toLowerCase() === wanted.toLowerCase() ||
-      entry.slug === wanted,
-  );
+  const match = findCheckout(checkouts, project);
   if (match === undefined) {
     throw new CheckoutError(
-      `${wanted.slice(0, 120)} is not cloned in this task (cloned: ${cloned}); call clone_repository first`,
+      `${String(project).trim().slice(0, 120)} is not cloned in this task (cloned: ${cloned}); call clone_repository first`,
     );
   }
   return match;
@@ -380,8 +387,15 @@ export interface CommandExecutor {
     command: string;
     /** Relative to the checkout; validated lexically before. */
     cwd?: string;
+    beforeStart?: () => (() => void) | undefined;
     timeoutMs: number;
-  }): Promise<{ result: WorkExecResult; digest: string; refused: string | null; notes: string }>;
+  }): Promise<{
+    result: WorkExecResult;
+    digest: string;
+    refused: string | null;
+    notes: string;
+    synced: { digests: Record<string, string>; refused: Record<string, string> };
+  }>;
   /** The checkout's mirror digest now (its last accepted state). */
   digest(record: CheckoutRecord): Promise<string>;
 }
@@ -606,6 +620,83 @@ export class CheckoutManager {
       uncertain: result.status === 'timed_out',
       ...commandFailureClass(result.status, result.exitCode),
       ...failedOutput(result),
+    };
+  }
+
+  /**
+   * Runs the acceptance case's command in `project` and answers its outcome
+   * with the revision of every participating checkout once it ended (the
+   * base commit and the mirror's digest after the command's changes were
+   * mirrored). Recording it is the caller's.
+   */
+  async acceptance(args: {
+    project?: unknown;
+    command: string;
+    cwd?: string;
+    timeoutMs: number;
+    beforeStart?: () => (() => void) | undefined;
+    participants: CheckoutRecord[];
+  }): Promise<
+    | { mirrorRefusal: string; failedOutput?: string }
+    | {
+        outcome: CommandOutcome;
+        status: 'passed' | 'failed' | 'timed_out';
+        exitCode: number | null;
+        record: CheckoutRecord;
+        cwd: string | null;
+        revisions: Array<{ slug: string; project: string; baseCommit: string; treeDigest: string }>;
+      }
+  > {
+    const record = this.resolve(args.project);
+    const cwd = this.cwd(record, args.cwd);
+    const executor = this.executor();
+    const { result, synced, refused, notes } = await executor.run({
+      record,
+      command: args.command,
+      cwd,
+      beforeStart: args.beforeStart,
+      timeoutMs: args.timeoutMs,
+    });
+    if (result.status === 'not_run')
+      throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
+    for (const participant of args.participants) {
+      if (!synced.digests[participant.slug])
+        return {
+          ...failedOutput(result),
+          mirrorRefusal:
+            synced.refused[participant.slug] ??
+            `no synchronized revision for ${participant.project}`,
+        };
+    }
+    const status =
+      result.status === 'timed_out'
+        ? ('timed_out' as const)
+        : result.status === 'completed' && result.exitCode === 0
+          ? ('passed' as const)
+          : ('failed' as const);
+    const revisions = [];
+    for (const participant of [...args.participants].sort((a, b) => a.slug.localeCompare(b.slug)))
+      revisions.push({
+        slug: participant.slug,
+        project: participant.project,
+        baseCommit: participant.baseCommit,
+        treeDigest: synced.digests[participant.slug]!,
+      });
+    const mirrored = refused === null ? '' : `\n[changes not mirrored: ${refused}]`;
+    return {
+      outcome: {
+        ok: status === 'passed',
+        output: `${result.output}${mirrored}${notes}`,
+        evidence: `${record.project} acceptance exit=${result.exitCode ?? 'n/a'}${result.status === 'timed_out' ? ' timed_out' : ''}`,
+        uncertain: false,
+        ...commandFailureClass(result.status, result.exitCode),
+        ...failedOutput(result),
+      },
+      status,
+      exitCode: result.exitCode,
+      record,
+      cwd: cwd ?? null,
+      revisions,
     };
   }
 

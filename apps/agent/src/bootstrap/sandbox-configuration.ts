@@ -197,15 +197,19 @@ export function createSandboxProvider(
     records: new SandboxRecordStore(deps.storageDir),
     log: deps.log,
     agentRevision: deps.agentRevision ?? null,
-    // Phase C: the park TTL and the parked limit keep a watched sandbox.
+    // The idle sweep keeps a watched sandbox hot; the park TTL and the
+    // parked limit keep it.
     watched: pipelineWatched(deps.storageDir),
   });
 }
 
 /**
- * Phase C: whether a live pipeline watch (or a publication's pending watch)
- * holds the workspace; the Kubernetes provider's park TTL and parked limit
- * never close its sandbox.
+ * Whether a live pipeline watch (or a publication's pending watch) holds the
+ * workspace, read from its records in the coding store, so it holds across a
+ * restart: the Kubernetes provider's idle sweep doesn't suspend its sandbox,
+ * and its park TTL and parked limit never close it. A record unchanged for
+ * 24 hours no longer counts (a watch ends by then; one the poller can't
+ * end, after a rollback to `CODING_PUBLISH=off`, must not keep a pod).
  */
 export const pipelineWatched =
   (storageDir: string) =>

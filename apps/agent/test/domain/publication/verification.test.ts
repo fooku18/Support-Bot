@@ -54,6 +54,11 @@ function localExecutor(paths: WorkspacePaths) {
           truncated: false,
         },
         digest: await digest(record),
+        synced: {
+          digests: refusal ? {} : { [record.slug]: await digest(record) },
+          refused: refusal ? { [record.slug]: refusal } : {},
+        },
+
         refused: refusal,
         notes: '',
       };

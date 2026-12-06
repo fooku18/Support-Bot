@@ -1,6 +1,6 @@
 /**
  * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
- * protocol 2): health and the workspace report (the providers), the tree
+ * protocol 3): health and the workspace report (the providers), the tree
  * upload, processes, ports, screenshots and changes (`sandbox-check`), and
  * the file API, videos, media, git dependencies, the Compose overrides and
  * the Docker store's check and reset (B2's remote workspace and tools). Every
@@ -64,6 +64,8 @@ import {
   type StopAllResult,
   type UploadResult,
   type VideoRequest,
+  type MediaImportRequest,
+  type MediaImportResult,
   type VideoResult,
   type WorkspaceReport,
   type WriteOptions,
@@ -528,8 +530,14 @@ export class DaemonClient {
   async exec(
     request: StartProcessRequest & { timeoutMs: number },
     signal?: AbortSignal,
+    beforeStart?: () => (() => void) | undefined,
   ): Promise<ExecResult> {
-    const id = await this.startProcess(request, signal);
+    if (beforeStart) signal?.throwIfAborted();
+    const restoreOnRefusal = beforeStart?.();
+    const id = await this.startProcess(request, signal).catch((error: unknown) => {
+      if (daemonRefused(error)) restoreOnRefusal?.();
+      throw error;
+    });
     let output = '';
     let offset = 0;
     let truncated = false;
@@ -600,6 +608,19 @@ export class DaemonClient {
   /** Records a page as H.264 MP4 into the media directory (bounded length and size). */
   video(request: VideoRequest, signal?: AbortSignal) {
     return this.ndjson<VideoResult>({ method: 'POST', path: 'v1/video', json: request, signal });
+  }
+
+  /**
+   * Converts a recording a command wrote in a checkout (`<slug>/<path>`) to
+   * H.264 MP4 in the media directory (`POST /v1/media/import`).
+   */
+  importVideo(path: string, signal?: AbortSignal) {
+    return this.ndjson<MediaImportResult>({
+      method: 'POST',
+      path: 'v1/media/import',
+      json: { path } satisfies MediaImportRequest,
+      signal,
+    });
   }
 
   /**
