@@ -491,7 +491,7 @@ describe('propose_plan', () => {
   const answer = (
     t: Awaited<ReturnType<typeof toolsFixture>>,
     value: string,
-    plan: object = PLAN,
+    plan: object | string = PLAN,
   ) => t.call('propose_plan', { plan }, { agent: { toolCallId: 'call-plan', resumeData: value } });
   const resumed = (
     via: PlanResume['via'],
@@ -720,14 +720,19 @@ describe('propose_plan', () => {
   it('a confirmation whose stored arguments carry null for optional fields confirms the posted plan', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
-    await propose(t, { ...PLAN, outOfScope: undefined });
+    const symbol = { name: 'label', new: true, callers: [] };
+    await propose(t, {
+      ...PLAN,
+      outOfScope: undefined,
+      changes: [{ ...PLAN.changes[0], symbols: [symbol] }],
+    });
     await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
-    const raw = {
+    const raw = JSON.stringify({
       ...PLAN,
       outOfScope: null,
       notes: null,
-      changes: [{ ...PLAN.changes[0], symbols: [] }],
-    };
+      changes: [{ ...PLAN.changes[0], symbols: [{ ...symbol, search: null }] }],
+    });
     expect(String(await answer(t, CONFIRM_PLAN, raw))).toMatch(/confirmed the plan/);
     expect(readPlanConfirmation(t.paths)?.planSha256).toBe(
       readPlanRun(t.paths, 'run-1').checked?.planSha256,

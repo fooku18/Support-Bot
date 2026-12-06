@@ -319,8 +319,10 @@ describe('rendering', () => {
     const broad = [{ ...searches[0]!, matches: 30 }];
     const shown = renderPlanForSlack(full, broad, []);
     expect(shown).toContain('*Callers checked:* 0 files for 0 symbols;');
-    expect(shown).toContain(
-      '*Too broad to check:* `formatPrice` (search `formatPrice(`, 30 files).',
+    expect(shown).toContain('*Too broad to check:* `formatPrice` (30 files).');
+    const many = Array.from({ length: 5 }, (_, i) => ({ ...broad[0]!, symbol: `s${i}` }));
+    expect(renderPlanForSlack(full, many, [])).toContain(
+      '*Too broad to check:* `s0` (30 files), `s1` (30 files), `s2` (30 files) and 2 more.',
     );
   });
 

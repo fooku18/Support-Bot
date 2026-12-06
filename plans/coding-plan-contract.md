@@ -79,8 +79,8 @@ research and after a second model's design review).
    `plan-run.json` under the plan's hash; the confirmation records it (and
    searches again only if it is missing, recording "could not run" if that
    fails), so a confirmation never fails on GitLab or git. `plan.json` stores
-   `plan`, `searches`, `unchecked` and `inherited` (the files the thread had
-   changed when a later plan was confirmed); `planSha256` hashes the plan's JSON. A record without a
+   `plan`, `searches`, `unchecked` and `inherited` (earlier plans' files, files
+   with reasons under them and the files the thread had changed); `planSha256` hashes the plan's JSON. A record without a
    plan (confirmed before this change) still counts.
 5. **The request.** `agent-service.ts` passes a run's prompt on its first
    segment; the binding stores it (at most 20,000 characters) in
@@ -89,9 +89,10 @@ research and after a second model's design review).
    (`publisher.ts`: a temporary copy of the mirror's index, `git add --all
 --intent-to-add`, `git diff --name-status -M` against the base commit) lists
    the changed files, a rename by its new path (its old path is never a planned file left unchanged). Lockfiles and minified files
-   are exempt, and so is every file the thread had changed when a later
-   plan was confirmed (a snapshot of `changedPaths` at that confirmation),
-   unless this plan lists it. The checkout's verification is checked before the
+   are exempt, and so are earlier plans' files, files that had reasons under
+   them and every file the thread had changed when a later plan was
+   confirmed (a snapshot of `changedPaths` at that confirmation), unless
+   this plan lists them. The checkout's verification is checked before the
    comparison, so a refusal for it costs no plan refusal. Each changed file the plan
    doesn't list and each planned file left unchanged needs a reason in
    `planDeviations`; reasons for the files the comparison lists are kept
@@ -130,10 +131,10 @@ research and after a second model's design review).
   existing symbols.
 - "Broad" is not a stored flag: it is `matches > 25` on the stored search.
 - A plan's own files stay owed even when the thread changed them before;
-  the thread's other earlier changes are exempt. The design's "earlier
-  plans' files and files with reasons" became a snapshot of every file the
-  thread had changed, which also covers follow-ups, CI fixes and legacy
-  plans.
+  the thread's other earlier changes are exempt. Besides the design's
+  "earlier plans' files and files with reasons", a later plan inherits a
+  snapshot of every file the thread had changed, which also covers
+  follow-ups, CI fixes and legacy plans.
 - "Follow-ups never refuse" is read as: any run other than the one that
   confirmed the plan and its handoff run, which covers CI fix runs too.
 - "Generated files" are lockfiles, `*.min.js`, `*.min.css` and `*.map`; no

@@ -130,6 +130,7 @@ import {
   IMPLEMENTER_CHARS,
   MAX_LISTED_CALLERS,
   normalizePlan,
+  plannedFiles,
   planDrift,
   renderAcceptance,
   renderCallerCheck,
@@ -281,6 +282,11 @@ const planSchema = z.object({
     .max(2000)
     .optional()
     .describe('Facts the implementer needs that fit no field; not shown in Slack.'),
+});
+const proposeInput = z.object({
+  plan: planSchema.describe(
+    'The plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on.',
+  ),
 });
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
@@ -1270,11 +1276,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       id: 'propose_plan',
       description:
         'Post your development plan in the thread as a question and wait for the user. The harness first searches the cloned checkouts for each existing symbol at its base commit and refuses a plan whose callers are incomplete. The user confirms with the "Confirm plan" button or a reply "Confirm plan"; anything else is feedback to revise the plan with. Until a plan is confirmed in this thread, the sandbox tools refuse. Call it once the plan is complete; then stop and wait.',
-      inputSchema: z.object({
-        plan: planSchema.describe(
-          'The plan, self-contained: another model may carry it out with only the plan, so include every answer and decision from this thread it depends on.',
-        ),
-      }),
+      inputSchema: proposeInput,
       suspendSchema: z.object({
         question: z.string(),
         options: z.array(z.object({ label: z.string() })),
@@ -1283,9 +1285,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (input, toolContext) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        const parsed = validateToolInput(planSchema, input.plan, 'propose_plan');
+        const parsed = validateToolInput(proposeInput, input, 'propose_plan');
         if (parsed.error) throw new SandboxRefusal(parsed.error.message);
-        const plan: PlanContract = normalizePlan(parsed.data);
+        const plan: PlanContract = normalizePlan(parsed.data.plan);
         let searchFailed = false;
         const check = async () => {
           await precheck({ authorize: false });
@@ -1386,7 +1388,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   };
                 });
           const previous = readPlanConfirmation(paths);
-          const inherited = previous ? await changedInThread() : [];
+          const inherited = previous
+            ? [
+                ...new Set([
+                  ...(await changedInThread()),
+                  ...(previous.inherited ?? []),
+                  ...(previous.plan ? plannedFiles(previous.plan) : []),
+                  ...Object.keys(readDeviationReasons(paths, previous.planSha256)),
+                ]),
+              ]
+            : [];
           recordPlanConfirmation(paths, {
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),

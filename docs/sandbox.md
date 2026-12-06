@@ -750,9 +750,10 @@ up to 4 media names that `screenshot` or `record_video` returned and
    doesn't list, and each planned file left unchanged, needs a one-line
    reason in `planDeviations`; the reasons for the files the comparison
    lists are kept for the plan (`plan-deviations.json`), also when the call
-   is refused, so later publishes keep them. Every file the thread had
-   changed when a later plan was confirmed is left out unless this plan
-   lists it. In the run that confirmed the plan and in
+   is refused, so later publishes keep them. Files of earlier plans in the
+   thread, files that had reasons under them and every file the thread had
+   changed when a later plan was confirmed are left out unless this plan
+   lists them. In the run that confirmed the plan and in
    its handoff run, a missing reason refuses with the list and the plan's
    acceptance criteria, at most twice per checkout and run; follow-up runs,
    CI fix runs, the third attempt and more missing reasons than

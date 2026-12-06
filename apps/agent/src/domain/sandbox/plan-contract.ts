@@ -60,6 +60,7 @@ interface References {
 export const MAX_LISTED_CALLERS = 25;
 export const REFERENCE_PATHS = 100;
 const STORED_PATHS = 40;
+const BROAD_SHOWN = 3;
 const SECTION_CHARS = 4000;
 export const IMPLEMENTER_CHARS = 150_000;
 
@@ -98,7 +99,7 @@ const changedCallers = (plan: PlanContract) => [
   ),
 ];
 
-const plannedFiles = (plan: PlanContract) => [
+export const plannedFiles = (plan: PlanContract) => [
   ...new Set([...plan.changes.map((change) => change.file), ...changedCallers(plan)]),
 ];
 
@@ -247,7 +248,12 @@ export function renderPlanForSlack(
   );
   if (broad.length > 0)
     lines.push(
-      `*Too broad to check:* ${broad.map((search) => `${code(search.symbol)} (search ${code(search.search)}, ${search.matches} files)`).join('; ')}.`,
+      `*Too broad to check:* ${broad
+        .slice(0, BROAD_SHOWN)
+        .map((search) => `${code(search.symbol)} (${search.matches} files)`)
+        .join(
+          ', ',
+        )}${broad.length > BROAD_SHOWN ? ` and ${broad.length - BROAD_SHOWN} more` : ''}.`,
     );
   if (unchecked.length > 0)
     lines.push(
