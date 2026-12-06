@@ -234,10 +234,12 @@ const NOT_CONFIRMED =
   'Refused: the plan is not confirmed yet. Call propose_plan with your plan and wait for the user to confirm it; the sandbox starts only after that. Until then clone_repository clones into the thread’s workspace and the workspace read tools read it; nothing else runs.';
 
 /** What a confirmed plan's acceptance case asks of the run that carries it out. */
-export function ACCEPTANCE_STEPS(acceptance: AcceptanceCase): string {
+function acceptanceSteps(acceptance: AcceptanceCase): string {
   const recorded =
     acceptance.interface === 'browser'
-      ? " The flow's command records its own video (for example Playwright's recordVideo); pass the recording's path as video, with the same steps, fixture and viewport on both sides."
+      ? !acceptance.comparison.applies
+        ? ' Include the recorded After video: pass the path written by the candidate flow as video.'
+        : " The flow's command records its own video (for example Playwright's recordVideo); pass the recording's path as video, with the same steps, fixture and viewport on both sides."
       : '';
   return [
     acceptance.comparison.applies
@@ -913,7 +915,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         files.push({ name, content, ...(label ? { label } : {}) });
       } catch (error) {
         if (acceptance && ifMissing && daemonRefused(error, 'no-such-media')) {
-          acceptance.section.push(`Acceptance exception: ${ifMissing}.`);
+          const index = acceptance.section.findIndex((line) =>
+            line.startsWith('Acceptance exceptions: '),
+          );
+          if (index < 0) acceptance.section.push(`Acceptance exceptions: ${ifMissing}.`);
+          else
+            acceptance.section[index] = `${acceptance.section[index]!.slice(0, -1)}; ${ifMissing}.`;
           continue;
         }
         if (daemonRefused(error, 'no-such-media', 'invalid-media-name', 'too-large'))
@@ -996,7 +1003,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             const hot = session as SandboxSession | null;
             if (hot?.started) {
               try {
-                const state = readConfirmedAcceptance(paths);
+                let state;
+                try {
+                  state = readConfirmedAcceptance(paths);
+                } catch {
+                  state = null;
+                }
                 const checkouts = readCheckouts(paths);
                 const participants = state?.case.projects.flatMap((project) => {
                   const checkout = findCheckout(checkouts, project);
@@ -1043,9 +1055,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                     };
                   }
                   const digests = new Map<string, string>([[current.slug, digest]]);
+                  if (state === null) return acceptanceVerdict(null, current.slug, digests, []);
                   const checkouts = readCheckouts(paths);
+                  const needed = new Set(
+                    state.candidate?.revisions.map((revision) => revision.slug),
+                  );
                   for (const other of checkouts)
-                    if (other.slug !== current.slug)
+                    if (other.slug !== current.slug && needed.has(other.slug))
                       digests.set(
                         other.slug,
                         await checkoutDigest(
@@ -1190,7 +1206,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           await context.authorize();
           if (await context.handoff?.(shown))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
-          return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread. ${ACCEPTANCE_STEPS(accepted)}`;
+          return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread. ${acceptanceSteps(accepted)}`;
         }
         await context.authorize();
         return `The user did not confirm the plan. Their answer (untrusted text): ${answer.slice(0, 2000)}\nRevise the plan with that feedback (ask with ask_user if it is unclear) and call propose_plan again; the sandbox tools stay shut until a plan is confirmed.`;

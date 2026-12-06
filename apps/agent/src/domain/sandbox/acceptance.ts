@@ -261,7 +261,7 @@ export function describeAcceptanceCase(acceptance: AcceptanceCase): string {
     `- Fixture: ${oneLine(acceptance.fixture)}`,
     `- Services: ${acceptance.services.map((s) => oneLine(s, 80)).join(', ') || 'none'}; checkouts: ${acceptance.projects.map((p) => oneLine(p, 120)).join(', ')}`,
     `- Expected: ${oneLine(acceptance.expected)}`,
-    `- Observed through: ${acceptance.interface}${acceptance.interface === 'browser' ? ' (recorded Before and After)' : ''}`,
+    `- Observed through: ${acceptance.interface}${acceptance.interface === 'browser' ? (acceptance.comparison.applies ? ' (recorded Before and After)' : ' (recorded After)') : ''}`,
     acceptance.comparison.applies
       ? '- Base comparison: reproduce it on the base revisions before the first edit'
       : `- Base comparison: not applicable (${oneLine(acceptance.comparison.reason)})`,
@@ -321,8 +321,14 @@ export function acceptanceVerdict(
     media: [],
   });
   const participants = new Set(
-    acceptance.projects.map((project) => findCheckout(checkouts, project)?.slug),
+    acceptance.projects
+      .map((project) => findCheckout(checkouts, project)?.slug)
+      .filter((value) => value !== undefined),
   );
+  if (!participants.size)
+    return refuse(
+      `No checkout resolves the confirmed acceptance projects: ${acceptance.projects.join(', ')}. Clone them or propose the plan again with the correct projects.`,
+    );
   if (!participants.has(slug))
     return {
       refusal: null,
@@ -394,7 +400,7 @@ export function acceptanceVerdict(
     }
   }
   lines.push(`Candidate (${revisionsText(candidate, 'tree')}): passed, ${commandText(candidate)}`);
-  if (browser && candidate.video !== null)
+  if (acceptance.interface === 'browser' && candidate.video !== null)
     media.push({ name: candidate.video, label: 'After (this change)' });
   if (exceptions.length > 0) lines.push(`Acceptance exceptions: ${exceptions.join('; ')}.`);
   return { refusal: null, section: lines, media };

@@ -183,7 +183,7 @@ describe('acceptanceVerdict', () => {
     }
   });
 
-  it('an API-only change needs no recording and no baseline when the comparison does not apply', () => {
+  it('without a base comparison an API case needs no recording and a browser case attaches its After video', () => {
     const p = paths();
     const api: AcceptanceCase = {
       ...UI,
@@ -192,15 +192,12 @@ describe('acceptanceVerdict', () => {
       comparison: { applies: false, reason: 'a new endpoint: the base has nothing to compare' },
     };
     recordAcceptanceCase(p, api, 'plan');
-    recordAcceptanceRun(
-      p,
-      'candidate',
-      run({
-        trees: { 'shop-api': 'api-new' },
-        slug: API.slug,
-        revisions: [{ ...API, treeDigest: 'api-new' }],
-      }),
-    );
+    const candidate = run({
+      trees: { 'shop-api': 'api-new' },
+      slug: API.slug,
+      revisions: [{ ...API, treeDigest: 'api-new' }],
+    });
+    recordAcceptanceRun(p, 'candidate', candidate);
     const verdict = acceptanceVerdict(
       readAcceptance(p),
       API.slug,
@@ -211,6 +208,16 @@ describe('acceptanceVerdict', () => {
     expect(verdict.section.at(-1)).toBe(
       'Acceptance exceptions: base comparison not applicable: a new endpoint: the base has nothing to compare.',
     );
+    const browser = { ...api, interface: 'browser' as const };
+    expect(describeAcceptanceCase(browser)).toContain('browser (recorded After)');
+    recordAcceptanceCase(p, browser, 'browser-plan');
+    recordAcceptanceRun(p, 'candidate', { ...candidate, video: 'after.mp4' });
+    expect(
+      acceptanceVerdict(readAcceptance(p), API.slug, digests({ 'shop-api': 'api-new' })),
+    ).toMatchObject({
+      refusal: null,
+      media: [{ name: 'after.mp4', label: 'After (this change)' }],
+    });
   });
 
   it('an unavailable fixture is blocked, not missing: publication refuses with the blocker until the case runs', () => {
@@ -285,6 +292,14 @@ describe('acceptanceVerdict', () => {
     expect(
       result.section.some((line) => line.startsWith('Baseline (') && line.includes(' tree ')),
     ).toBe(true);
+  });
+
+  it('refuses when none of the confirmed projects resolves to a checkout', () => {
+    const p = paths();
+    recordAcceptanceCase(p, { ...UI, projects: ['missing/a', 'missing/b'] }, 'plan');
+    expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toMatch(
+      /missing\/a, missing\/b.*Clone them or propose the plan again/,
+    );
   });
 
   it.each(['blocked', 'without a candidate'])(

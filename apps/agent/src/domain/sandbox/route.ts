@@ -29,6 +29,8 @@ export interface RouteHandoff {
 /** Longest text of each support-model field the coding run's prompt carries. */
 export const ROUTE_TEXT_MAX = 4000;
 
+export const ROUTED_PROMPT_MAX = 210_000;
+
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function file(paths: WorkspacePaths, runId: string): string {

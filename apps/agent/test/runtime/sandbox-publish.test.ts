@@ -30,6 +30,7 @@ import { readIntent } from '../../src/domain/publication/publisher.js';
 import { planSha256, recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
 import {
   readAcceptance,
+  recordAcceptanceRun,
   recordAcceptanceCase,
   type AcceptanceCase,
 } from '../../src/domain/sandbox/acceptance.js';
@@ -1255,8 +1256,11 @@ describe("the acceptance case's evidence at publication", () => {
 
     const mediaDir = path.join(t.harness().workspace, '.media');
     fs.unlinkSync(path.join(mediaDir, state.baseline!.video!));
+    recordAcceptanceRun(t.paths, 'baseline', { ...state.baseline!, atBase: false });
     expect(await t.text('publish', publish)).toMatch(/Published/);
-    expect(t.gl.mrs[0]!.description).toContain('no Before recording was kept');
+    expect(t.gl.mrs[0]!.description).toContain(
+      'Acceptance exceptions: the baseline did not run on unchanged base revisions; no Before recording was kept.',
+    );
     expect(t.gl.mrs[0]!.description).not.toContain('**Before (base revisions):**');
     expect(t.gl.mrs[0]!.description).toContain('**After (this change):**');
 

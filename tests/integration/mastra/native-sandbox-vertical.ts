@@ -262,7 +262,7 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST)\b/.exec(
+            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL)\b/.exec(
               p.text,
             )?.[1] ?? marker;
     }
@@ -644,6 +644,8 @@ async function client() {
     RROUTE,
     RROUTE_CODER,
     RLOST_CODER: [],
+    RCANCEL: RROUTE,
+    RCANCEL_CODER: [],
   };
 
   const model = http.createServer(async (req, res) => {
@@ -661,6 +663,10 @@ async function client() {
     const key =
       body.model === 'synthetic-coder' && scripts[`${marker}_CODER`] ? `${marker}_CODER` : marker;
     const calls = historyOf(body.messages, key ?? 'NONE');
+    if (key === 'RCANCEL' && calls.length > 0) {
+      heldModel?.();
+      return;
+    }
     const script = scripts[key ?? ''] ?? [];
     let content: any[];
     let reason = 'tool_use';
@@ -2091,6 +2097,48 @@ async function client() {
       return { mr: mr.iid, uploads: videos.map((v) => v.bytes) };
     },
   );
+
+  await check('coding-model-cancelled-routing-skips-admission-and-recovery', async () => {
+    let finishing = false;
+    heldModel = () => {
+      finishing = true;
+    };
+    const request = 'SANDBOX_T3_RCANCEL route then stop';
+    const started = await service.start({
+      ...input(request, '590001'),
+      rootTs: `${baseTs}.590001`,
+    });
+    await until('the routing model final step after route_to_coding', () => finishing);
+    const row = (
+      await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+        started.runId,
+      ])
+    ).rows[0];
+    const store = workspacePaths(storageDir, digest(row.task_key));
+    const handoff = readRouteHandoff(store, started.runId);
+    assert(handoff);
+    const codingRequests = () =>
+      pool.query('SELECT run_id FROM native_agents.requests WHERE event_id=$1', [
+        `coding-route:${started.runId}`,
+      ]);
+    await service.cancel(started.runId, 'UOWNER', started.owner);
+    await until(
+      'the cancelled handoff is removed',
+      () => readRouteHandoff(store, started.runId) === null,
+    );
+    assert.equal((await codingRequests()).rowCount, 0);
+    await service.close();
+    writeRouteHandoff(store, handoff);
+    service = publishingService();
+    await service.recoverInterrupted();
+    assert.equal((await codingRequests()).rowCount, 0);
+    assert.deepEqual(
+      readRouteHandoff(store, started.runId),
+      handoff,
+      'recovery skipped the cancelled route',
+    );
+    return { routingRun: started.runId };
+  });
 
   await check(
     'coding-model-a-route-a-restart-interrupted-starts-its-coding-run-on-recovery',

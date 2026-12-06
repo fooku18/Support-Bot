@@ -60,6 +60,7 @@ import {
   readRouteHandoff,
   removeRouteHandoff,
   routedPrompt,
+  ROUTED_PROMPT_MAX,
   writeRouteHandoff,
 } from '../domain/sandbox/route.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
@@ -998,7 +999,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       execution_policy_hash: '',
     };
     // A trusted handoff wraps the admitted text with two 4,000-character fields and instructions.
-    const maxText = fix && fix.owner && routedFrom(safe.eventId) ? 210_000 : 200_000;
+    const maxText = fix && fix.owner && routedFrom(safe.eventId) ? ROUTED_PROMPT_MAX : 200_000;
     if (
       !/^[UW][A-Z0-9]+$/.test(safe.userId) ||
       !safe.eventId ||

@@ -10,6 +10,7 @@ import {
   readRouteHandoff,
   removeRouteHandoff,
   ROUTE_TEXT_MAX,
+  ROUTED_PROMPT_MAX,
   routedPrompt,
   writeRouteHandoff,
   type RouteHandoff,
@@ -81,13 +82,14 @@ describe('the route handoff', () => {
     const resumed = routedPrompt({ ...HANDOFF, requestText: null });
     expect(resumed).not.toContain('<routed-request>');
     expect(resumed).toContain(HANDOFF.restated);
-    const requestText = 'a'.repeat(ROUTE_TEXT_MAX) + ' and preserve this requirement';
+    const requestText = 'a'.repeat(200_000);
     const long = routedPrompt({
       ...HANDOFF,
       requestText,
       restated: 'x'.repeat(ROUTE_TEXT_MAX + 50),
       summary: 'y'.repeat(ROUTE_TEXT_MAX + 50),
     });
+    expect(long.length).toBeLessThanOrEqual(ROUTED_PROMPT_MAX);
     expect(long).toContain(requestText);
     expect(long).not.toContain('y'.repeat(ROUTE_TEXT_MAX + 1));
     expect(long).not.toContain('x'.repeat(ROUTE_TEXT_MAX + 1));

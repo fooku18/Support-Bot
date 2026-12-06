@@ -58,8 +58,8 @@ in a checkout of the case, and every checkout the case names must be
 cloned.
 
 - **Revisions.** Each run records the slug, project, base commit and tree
-  digest of every checkout of the case: the run's own digest for the
-  command's checkout and the executor's digest for the others.
+  digest of every participating checkout from the same post-command
+  synchronization. The source digests must match the pre-command synchronization.
 - **Baseline at base.** A baseline records whether every checkout was
   still unchanged against its base commit (`git status` of the mirror).
 - **Baseline refused.** A case whose comparison doesn't apply refuses a
@@ -90,14 +90,14 @@ cloned.
   directory. Untracked files there never transfer, so the recording stays
   out of the mirror, the tree digest, the commit and the merge request.
   A path elsewhere is refused before anything runs.
-- The daemon's additive `POST /v1/media/import` (protocol 2) reads the
+- The daemon's `POST /v1/media/import` (protocol 3) reads the
   file through the file API (no link out of the checkout, at most 16 MiB),
   checks its first bytes (EBML or `ftyp`) and converts it from its start
   (no `-sseof`) for at most 120 s to the same H.264 MP4 as `record_video`.
   It keeps the result in `.media`.
 - Publication attaches the baseline's and the candidate's recordings with
-  the labels **Before (base revisions)** and **After (this change)**, next
-  to the model's own media.
+  the labels **Before (base revisions)** or **Before (modified checkout)**
+  and **After (this change)**, next to the model's own media.
 
 **Open item decided by default.** A human can't yet authorize a draft
 merge request with a blocked case. A blocked case refuses publication, and
@@ -235,9 +235,8 @@ branch (`t3/ci-watch-idle-lifecycle`, `4685df6`) and merged here:
 
 ## Rollout
 
-No production rollout requested. Ships with the next image pair (the agent
-and the sandbox share the tag; the import endpoint is additive in protocol
-2, but `.acceptance/` stays out of transfers only with this sandbox image).
+No production rollout requested. Ship the agent and sandbox images with the same tag.
+The agent requires protocol 3 and replaces pods running the older protocol.
 Deployment follows [production-recovery.md](../docs/production-recovery.md):
 drain first.
 
@@ -342,3 +341,17 @@ drain first.
   T3 passed tools (21 records, `artifacts/native/tools/6f4e0ead`),
   application (92 records, `artifacts/native/application/8110a9b9`) and
   sandbox (37 records, `artifacts/native/sandbox/8b867ea9`).
+
+## Fable review of 605ef7a
+
+- Publication refuses when none of the confirmed projects can be resolved.
+  A browser case without a base comparison can attach its recorded After
+  evidence. A lost Before recording joins the other acceptance exceptions.
+- A T3 sandbox check cancels a routing run after its tool call, observes
+  handoff cleanup and verifies that recovery skips the cancelled route.
+  A boundary test covers the routed admission limit with a full-size
+  requester message and both model fields at their maximum.
+- T0 and T1 passed (2,803 package tests, two skipped in admin). T2 passed
+  all 237 root tests on the CI-pinned Node 26.13.1. T3 passed tools (21 records, `artifacts/native/tools/018cbd35`),
+  application (92 records, `artifacts/native/application/03566c52`) and
+  sandbox (38 records, `artifacts/native/sandbox/ddb045ea`).
