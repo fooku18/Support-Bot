@@ -8,6 +8,7 @@ export default defineConfig({
       'tests/integration/mcp-enabled.test.ts',
       'tests/integration/native-live.test.ts',
       'tests/integration/agent-config.test.ts',
+      'tests/integration/feature-map.test.ts',
       'tests/integration/slack-manifest.test.ts',
       'tests/integration/mastra/native-dependencies.test.ts',
       'tests/integration/mastra/native-tools-upstream.test.ts',

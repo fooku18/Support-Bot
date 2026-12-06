@@ -68,7 +68,7 @@ is restricted through configured egress controls.
 - **Operate the app:** [application settings](docs/application-settings.md),
   [deployment and recovery](docs/production-recovery.md), and
   [backup and restore](docs/native-answer.md#quiesced-logical-backup-and-fresh-restore).
-- **Explore or test it:** [Mastra Studio](docs/mastra-studio.md),
-  [testing](docs/testing.md) and the
+- **Explore or test it:** [feature map](docs/feature-map.md),
+  [Mastra Studio](docs/mastra-studio.md), [testing](docs/testing.md) and the
   [live test setup runbook](docs/live-test-setup.md).
 - **Contribute:** Follow the [development guide](docs/development.md).

@@ -57,6 +57,8 @@ Changed commands require renewed trust. See the
 
 # Feature development and verification
 
+Use the [feature map](docs/feature-map.md) to find user journeys and their checks, and update the relevant entry when its entry point, checks or coverage boundaries change.
+
 Read [docs/testing.md](docs/testing.md) before changing application behavior.
 
 - The tests form a ladder, T0 to T5. Run T0 to T2 before every commit, T3 for

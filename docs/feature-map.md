@@ -1,0 +1,84 @@
+# Support Agent feature map
+
+Start with the user's action or symptom. Each entry gives the route, the expected result, and the checks that exercise it. Run the lowest tier that can prove the changed behavior.
+
+- **Before T4 or T5.** Follow the [live test rules](live-test-rules.md) and use the [designated test instance](testing.md#the-test-instance-t4-and-t5). Check the running [image revision](live-test-setup.md#4-build-the-images) against the checkout and use the scenario's required model mode. Use `/absolute/test-instance` in the commands below as a placeholder for the designated instance directory.
+- **Evidence.** Attribute results to the entry point, variant, and tier actually exercised. T4 uses the Slack test app and a deterministic model stub. T5 supplies gateway acceptance for its covered scenarios. Report missing prerequisites as **BLOCKED** and keep results in the change plan. [Evidence rules](live-test-rules.md#evidence)
+- **Broad checks.** Use the [existing T4 and T5 suites](testing.md#scenarios-and-suites). Update this map when a user route, check, or coverage boundary changes.
+
+## Slack
+
+### Stop a running request
+
+- **Ask.** Stop or abort the bot. It keeps working after I cancel.
+- **Variants.** Cancel a held request, suppress its pending answer, then start another request. A bare `cancel` can also stop a run waiting for input.
+- **Entry point.** Send `@Support Agent cancel` or just `cancel` in the original Slack thread while work is active. `status` in that thread reports the current state.
+- **Source of truth.** [Request progress and controls](agent-progress.md).
+- **Prerequisites.** An authorized participant and an active request in that thread. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` exercises bare `cancel` routing and controls while presentation is in flight. T4 runs a held request, sends a mentioned `cancel`, checks the cancellation receipt and suppressed answer, then starts another request. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Cancel scenario](../tests/live/scenarios/stub/cancel.json)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/cancel.json --run --switch-mode
+  ```
+
+  **Live acceptance.** The current gateway scenarios cover other journeys. Apply the repository's [release test rules](testing.md#which-tiers-a-change-needs) to intake or delivery changes.
+
+- **Observable success.** Slack shows `Stopped.`, the held answer stays out of the thread, and the next request can receive its own answer.
+- **Boundaries.** The T4 case uses a mention while work is held. The runner adds a mention unless the scenario opts out. Bare `cancel`, cancel while waiting for input, and cancel during presentation need their own evidence. An hourglass or status line is best-effort feedback, so check the cancellation receipt and the thread for delivery. [Control behavior](agent-progress.md) · [Scenario runner](../tests/live/run.mjs)
+
+### Answer the bot's follow-up question
+
+- **Ask.** The bot asked me a question. Resume a paused request or find out why my reply was ignored.
+- **Variants.** A plain reply from the requester, an offered answer button, and the explicit `continue <answer>` command.
+- **Entry point.** Reply in the original thread while the question is open. The requester can reply without a mention or click an offered answer. Use `@Support Agent continue <answer>` for the explicit control.
+- **Source of truth.** [Question and continuation behavior](agent-progress.md).
+- **Prerequisites.** The original thread has a pending question. Plain replies and buttons use the original requester. The explicit control checks the sender's current authorization. T4 uses the [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` exercises the plain reply, button, and explicit continuation routes. T4 posts a question, sends the requester's reply without a mention, checks resumption, and probes isolation in another thread. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/ask-resume.json --run --switch-mode
+  ```
+
+  **Live acceptance.** The current gateway scenarios cover other journeys. Apply the repository's [release test rules](testing.md#which-tiers-a-change-needs) to intake, delivery, or orchestration changes.
+
+- **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread.
+- **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
+
+## Application Settings
+
+### Change a channel's instructions
+
+- **Ask.** Change the channel prompt, add standing instructions, or check why the bot still uses the old prompt after `!config`.
+- **Variants.** Set or clear an override, save or cancel the editor, and handle a stale edit. The Slack and web forms write through the same settings service.
+- **Entry point.** In Slack, send `@Support Agent !config` and click the private **Configure channel** button. In Application Settings, open **Workspaces → workspace → Channels**, open the channel, and edit its prompt. Save, then start a new request to exercise the change.
+- **Source of truth.** [Slack editor](channel-commands.md#configure) · [Application Settings](application-settings.md#channel-configuration).
+- **Prerequisites.** A paired workspace and enabled channel. Use an authorized channel member in Slack or an authorized settings operator in the web console. The T4 scenario requires `E2E_ADMIN_TOKEN` and two `MODEL_CATALOG` keys. [T4 prerequisites](testing.md#t4) · [Scenario inventory](testing.md#scenario-tables)
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` tests the private button and mocked modal open/save. T1 `npm test --workspace @support-agent/admin -- test/channel-commands.test.ts` covers saved overrides and stale edits. T4 applies settings via the API, checks the model and prompt in later runs, and restores them. Use the [documented editor steps](channel-commands.md#configure) for a manual Slack UI check. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Admin tests](../apps/admin/test/channel-commands.test.ts) · [Settings scenario](../tests/live/scenarios/stub/channel-settings.json)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/channel-settings.json --run --switch-mode
+  ```
+
+  **Live acceptance.** The settings scenario qualifies the configured stack in stub mode. Gateway acceptance follows the [release test rules](testing.md#which-tiers-a-change-needs) for the behavior changed.
+
+- **Observable success.** After a changed save and configuration refresh, a new request uses the updated prompt. Clearing the override removes the channel prompt. A stale editor reports a conflict and can be reopened.
+- **Boundaries.** The API recipe covers the settings effect. Slack modal rendering and web-console interaction require evidence from those surfaces. Check a fresh request after saving because work already in flight keeps its accepted settings. [Settings scenario](../tests/live/scenarios/stub/channel-settings.json) · [Save behavior](channel-commands.md#configure)
+
+## Mastra Studio
+
+### Try the agent and inspect a run
+
+- **Ask.** Try a prompt without posting to Slack, or find the trace for a Studio answer.
+- **Variants.** Start a fresh chat, inspect traces after a response, and revisit retained activity after restart.
+- **Entry point.** Start Studio using the documented `npm run studio -- start` command, open **Support Agent**, send a prompt, then open **Observability → Traces**.
+- **Source of truth.** [Studio setup](mastra-studio.md) · [Metrics, traces and logs](mastra-studio.md#metrics-traces-and-logs).
+- **Prerequisites.** A running designated test stack and workspace dependencies. Studio takes its model, instructions, and tools from the test channel. A gateway-mode chat can spend model budget. Use the [Studio setup and status commands](mastra-studio.md) for the test instance.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/studio.test.ts` checks allowed chat and observability operations. T3 `npm run test:native:integration -- --suite telemetry --image-tag "$support_agent_test_image_tag"` checks telemetry storage and Studio reads. Set `support_agent_test_image_tag` to the tag of the local `native-answer` image built from the checkout. The browser flow is manual. [Studio tests](../apps/agent/test/application/studio.test.ts) · [T3 image setup](testing.md#t3) · [Manual trace steps](mastra-studio.md#metrics-traces-and-logs)
+
+  **Live acceptance.** No gateway scenario exercises the Studio browser flow. Record manual evidence for that flow and use the Slack test app for Slack transport evidence.
+
+- **Observable success.** The message gets an answer in Studio and the trace shows the run's timing and outcome.
+- **Boundaries.** Studio has its own conversation state. Slack reactions, attachments, thread participation, and delivery require the Slack test app. After configuration changes, restart Studio and use a fresh chat. [Shared configuration](mastra-studio.md#what-is-shared) · [Slack boundary](mastra-studio.md#differences-from-slack)
