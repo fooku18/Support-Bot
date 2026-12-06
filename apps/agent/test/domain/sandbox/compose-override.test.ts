@@ -70,7 +70,15 @@ describe('compose override: host networking', () => {
     const base = ['docker', 'compose', '-p', 'demo', '-f', 'compose.yaml'];
     const { upArgv, downArgv } = result.commands(STORED);
     // The stored override comes last, by its absolute path: nothing of it is in the checkout.
-    expect(upArgv).toEqual([...base, '-f', STORED, 'up', '-d', '--build', '--remove-orphans']);
+    expect(upArgv.slice(-base.length - 6)).toEqual([
+      ...base,
+      '-f',
+      STORED,
+      'up',
+      '-d',
+      '--build',
+      '--remove-orphans',
+    ]);
     expect(downArgv).toEqual([...base, '-f', STORED, 'down', '--remove-orphans']);
     expect(downArgv).not.toContain('-v');
     expect(downArgv).not.toContain('--volumes');
@@ -379,7 +387,7 @@ describe('compose override: environment', () => {
 describe('compose override: several -f files', () => {
   it('merges the files the way Compose does for the keys it reads', () => {
     const result = generate(fixture('multi', 'app/'));
-    expect(result.commands(STORED).upArgv.slice(0, 10)).toEqual([
+    expect(result.commands(STORED).baseArgv).toEqual([
       'docker',
       'compose',
       '-p',

@@ -1,0 +1,4 @@
+services:
+  base:
+    image: alpine
+    env_file: repo.env

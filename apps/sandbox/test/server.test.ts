@@ -37,6 +37,7 @@ describe('settings', () => {
     const settings = loadSettings({
       SANDBOX_TOKEN: TOKEN,
       SANDBOX_REVISION: 'abc',
+      GOPRIVATE: '*.example.test',
       https_proxy: 'http://proxy.example.com:3128',
       HTTP_PROXY: 'http://proxy.example.com:3128',
       no_proxy: '.svc,localhost',
@@ -45,6 +46,7 @@ describe('settings', () => {
       workspace: '/workspace',
       port: 8080,
       revision: 'abc',
+      goPrivate: '*.example.test',
       proxy: {
         http: 'http://proxy.example.com:3128',
         https: 'http://proxy.example.com:3128',

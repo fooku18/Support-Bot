@@ -1,0 +1,32 @@
+services:
+  repo:
+    build:
+      context: .
+      args: { GOPRIVATE: repo-build.test }
+    image: alpine
+    env_file: repo.env
+  empty:
+    image: alpine
+    env_file: repo.env
+  disabled:
+    image: alpine
+    profiles: [debug]
+  fallback:
+    depends_on:
+      disabled: { condition: service_started, required: false }
+      repo: { condition: service_started, required: false }
+    image: alpine
+    env_file: unrelated.env
+  external:
+    extends: { file: base.yaml, service: base }
+    env_file: unrelated.env
+  inherited:
+    extends: external
+  child:
+    extends: repo
+    env_file: unrelated.env
+  keys:
+    build:
+      context: .
+      args: ['${PRIVATE_KEY:-GOPRIVATE}=']
+    environment: ['${PRIVATE_KEY:-GOPRIVATE}=repo-env.test']
