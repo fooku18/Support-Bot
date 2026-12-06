@@ -468,3 +468,20 @@ drain first.
   startup-log timing check failed once (`artifacts/native/sandbox/9f52d92a`);
   an unchanged rerun passed all 40 records (`artifacts/native/sandbox/e6292d8f`).
   T1 passed 2,879 package tests with two skipped in admin.
+
+## Integration with repository rules at 0a74190
+
+- Kept the publication mirror comparison alongside the committed-tree and
+  bounded blob readers. The sandbox tools retain the acceptance and early
+  routing paths plus the repository-rule hooks for clones, reads and writes.
+- Repository rules add a paragraph to the sandbox instructions, and sandbox
+  deployments allow 150 steps. In the policy snapshot, the instruction and
+  execution hashes changed for sandbox-2 and sandbox-publish-4. The other
+  three snapshot cases passed with their existing expectations.
+- All 184 focused tests passed, including repository rules, context budgets,
+  workspace reads, publication, acceptance and policy snapshots. T0 and all
+  240 T2 tests passed. T3 passed application (94 records,
+  `artifacts/native/application/23e14281`), tools (21 records,
+  `artifacts/native/tools/26258a29`) and sandbox (40 records,
+  `artifacts/native/sandbox/51ec06c3`).
+  T1 passed 2,928 package tests with two skipped in admin.

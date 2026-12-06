@@ -539,7 +539,7 @@ export class CheckoutManager {
       project: identity.canonicalPath,
       projectId: identity.projectId,
       slug,
-      defaultBranch: defaultBranch || baseBranch,
+      defaultBranch,
       baseBranch,
       taskBranch,
       baseCommit: cloned.baseCommit,
@@ -573,7 +573,7 @@ export class CheckoutManager {
     return (
       `${verb} ${record.project} (project ${record.projectId}) into ${record.slug}/ ` +
       `from ${record.baseBranch} at ${record.baseCommit.slice(0, 12)} ` +
-      `(default branch ${record.defaultBranch}). Read its files under ${record.slug}/.`
+      `(default branch ${record.defaultBranch || 'unknown'}). Read its files under ${record.slug}/.`
     );
   }
 

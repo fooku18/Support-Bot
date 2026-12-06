@@ -47,7 +47,7 @@ import type { ListEntry } from '../../../../sandbox/src/protocol.js';
 import { SANDBOX_LIST_MAX_DEPTH } from '../../../../sandbox/src/protocol.js';
 import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxSession } from '../../infrastructure/sandbox/session.js';
-import { MAX_READ_BYTES } from './coding.js';
+import { MAX_READ_BYTES, readToolConfig } from './coding.js';
 
 /** The Mastra workspace tools the sandbox offers on the working copy. */
 export const SANDBOX_WORKSPACE_TOOLS = [
@@ -387,6 +387,21 @@ export class SandboxFilesystem extends MastraFilesystem {
     return results;
   }
 
+  private async statInfo(raw: string) {
+    await this.ensureReady();
+    const target = normalize(raw);
+    const info = await this.session
+      .files((client, signal) => client.stat(target, signal))
+      .catch((error: unknown) => {
+        throw mastraError(error, raw, 'read');
+      });
+    return { target, info };
+  }
+
+  async realpath(raw: string): Promise<string> {
+    return (await this.statInfo(raw)).info.realPath;
+  }
+
   async exists(raw: string): Promise<boolean> {
     try {
       await this.stat(raw);
@@ -399,13 +414,7 @@ export class SandboxFilesystem extends MastraFilesystem {
   }
 
   async stat(raw: string): Promise<FileStat> {
-    await this.ensureReady();
-    const target = normalize(raw);
-    const info = await this.session
-      .files((client, signal) => client.stat(target, signal))
-      .catch((error: unknown) => {
-        throw mastraError(error, raw, 'read');
-      });
+    const { target, info } = await this.statInfo(raw);
     const isFile = info.type !== 'directory';
     return {
       name: info.name,
@@ -442,10 +451,7 @@ export function createSandboxWorkspace(
     tools: {
       enabled: false,
       ...Object.fromEntries(tools.map((name) => [name, { enabled: true }])),
-      mastra_workspace_read_file: {
-        enabled: tools.includes('mastra_workspace_read_file'),
-        mediaTypes: false,
-      },
+      ...readToolConfig((name) => tools.includes(name)),
       hooks: {
         beforeToolCall: () => options.authorize(),
         afterToolCall: async () => {

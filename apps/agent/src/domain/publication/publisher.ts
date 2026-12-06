@@ -312,12 +312,15 @@ async function gitRecords(
   env: Record<string, string>,
   onRecord: (record: string) => void,
   timeoutMs = 60_000,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const child = spawn('git', args, {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
     });
@@ -389,6 +392,72 @@ export async function mirrorChanges(checkoutDir: string, max = 20): Promise<stri
     .filter((line) => line.trim() !== '')
     .slice(0, max)
     .map((line) => line.slice(3));
+}
+
+const OBJECT_ID = /^[0-9a-f]{40,64}$/;
+
+export async function listCommitTree(
+  dir: string,
+  commit: string,
+  onEntry: (entry: { mode: string; oid: string; size: number; path: string }) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
+  await gitRecords(
+    ['ls-tree', '-rlz', '--full-tree', commit],
+    dir,
+    trustedGitEnv(null),
+    (record) => {
+      const tab = record.indexOf('\t');
+      const [mode = '', , oid = '', size = ''] = record.slice(0, tab).split(/ +/);
+      onEntry({ mode, oid, size: Number(size), path: record.slice(tab + 1) });
+    },
+    undefined,
+    signal,
+  );
+}
+
+export async function readBlobHead(
+  dir: string,
+  oid: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  if (!OBJECT_ID.test(oid)) throw new PublisherError('invalid object', true);
+  signal?.throwIfAborted();
+  const env = trustedGitEnv(null);
+  return await new Promise((resolve, reject) => {
+    const child = spawn('git', ['cat-file', 'blob', oid], {
+      cwd: dir,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+      timeout: 30_000,
+      killSignal: 'SIGKILL',
+    });
+    yieldCpu(child.pid);
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let capped = false;
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (capped) return;
+      chunks.push(chunk.subarray(0, maxBytes - bytes));
+      bytes = Math.min(maxBytes, bytes + chunk.length);
+      if (bytes >= maxBytes) {
+        capped = true;
+        child.kill('SIGKILL');
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-8000);
+    });
+    child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
+    child.on('close', (code) => {
+      if (capped || code === 0) resolve(Buffer.concat(chunks));
+      else reject(classifyGitFailure(redactGitStderr(stderr, env)));
+    });
+  });
 }
 
 export async function cloneApprovedProject(

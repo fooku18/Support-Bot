@@ -30,6 +30,13 @@ export const MISSING_START_NOTE =
 export const omittedToolResult = (tokens: number) =>
   `[Tool result left out to fit the context budget (about ${tokens} tokens). Call the tool again if you need it.]`;
 
+export const omittedStepResult = (tokens: number) =>
+  `[Tool result left out: about ${tokens} tokens did not fit the context budget with the rest of this step. Read less at once, for example a line range or one file per step.]`;
+
+export type RulesMessage = (maxChars: number) => Promise<string | null>;
+
+export const rulesMessageChars = (limit: number) => Math.floor(limit / 4) * CHARS_PER_TOKEN;
+
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
 function fileTokens({ data, mediaType }: FilePart) {
@@ -111,26 +118,69 @@ function shrinkToolResults(messages: PromptMessage[]): PromptMessage[] {
   );
 }
 
+function shrinkLatest(group: Group, total: number, limit: number): number {
+  const parts = group.messages
+    .flatMap((message, at) =>
+      message.role === 'tool'
+        ? message.content.map((part, index) => ({ at, index, tokens: resultTokens(part.output) }))
+        : [],
+    )
+    .sort((a, b) => b.tokens - a.tokens);
+  const messages = [...group.messages];
+  const before = total;
+  for (const { at, index, tokens } of parts) {
+    if (total <= limit) break;
+    const message = messages[at] as ToolMessage;
+    const content = [...message.content];
+    content[index] = {
+      ...content[index]!,
+      output: { type: 'text' as const, value: omittedStepResult(tokens) },
+    };
+    const shrunk = { ...message, content };
+    const saved = estimatePromptTokens(message) - estimatePromptTokens(shrunk);
+    if (saved <= 0) continue;
+    messages[at] = shrunk;
+    total -= saved;
+  }
+  Object.assign(group, { messages, tokens: group.tokens - (before - total) });
+  return total;
+}
+
 const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type: 'text', text }] });
 
 /**
  * Fits a provider prompt into `limit` estimated tokens without losing what the
  * user asked. The opening request of the history window, the current request
  * and the latest turn are kept. Old tool results shrink to a short receipt
- * first, oldest first; only then are whole older turns left out. A note marks
- * each left-out range, and a history that opens on an assistant turn gets one
- * in front, so the model never reads a gap as an empty user message.
+ * first, oldest first; only then are whole older turns left out, and then the
+ * latest step's results, largest first. A note marks each left-out range, and
+ * a history that opens on an assistant turn gets one in front, so the model
+ * never reads a gap as an empty user message.
  */
 export function fitContext(prompt: Prompt, limit: number): Prompt {
   const groups = groupPrompt(prompt);
   const turns = groups.filter((group) => group.role !== 'system');
   if (!turns.length) return prompt;
-  let total = groups.reduce((sum, group) => sum + group.tokens, 0);
   const opening = turns[0]!.role === 'user' ? turns[0] : undefined;
+  const missing = estimatePromptTokens(note(MISSING_START_NOTE));
+  let total =
+    groups.reduce((sum, group) => sum + group.tokens, 0) +
+    (turns[0]!.role === 'assistant' ? missing : 0);
   const current = turns.findLast((group) => group.role === 'user');
   const latest = turns.at(-1)!;
   const pinned = new Set([opening, current, latest]);
   if (total <= limit && opening) return prompt;
+  const omitted = estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
+  const drop = (group: Group) => {
+    const at = groups.indexOf(group);
+    const before = groups[at - 1]?.dropped === true;
+    const after = groups[at + 1]?.dropped === true;
+    if (!before && !after) total += omitted;
+    if (before && after) total -= omitted;
+    if (group === turns[0] && group.role === 'assistant') total -= missing;
+    group.dropped = true;
+    total -= group.tokens;
+  };
 
   for (const group of turns) {
     if (total <= limit) break;
@@ -144,13 +194,10 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   for (const group of turns) {
     if (total <= limit) break;
     if (pinned.has(group)) continue;
-    group.dropped = true;
-    total -= group.tokens;
+    drop(group);
   }
-  if (total > limit && opening && opening !== current) {
-    opening.dropped = true;
-    total -= opening.tokens;
-  }
+  if (total > limit && latest !== current) total = shrinkLatest(latest, total, limit);
+  if (total > limit && opening && opening !== current) drop(opening);
   if (total > limit)
     throw new TripWire(
       'The current request does not fit the context budget',
@@ -178,11 +225,28 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
 export class ContextBudgetProcessor implements Processor<'context-budget'> {
   readonly id = 'context-budget';
   readonly name = 'Context budget';
-  constructor(private readonly limit: number) {
+  constructor(
+    private readonly limit: number,
+    private readonly rules?: RulesMessage,
+  ) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('invalid context budget');
   }
-  processLLMRequest({ prompt }: ProcessLLMRequestArgs): ProcessLLMRequestResult {
-    const fitted = fitContext(prompt, this.limit);
-    return fitted === prompt ? {} : { prompt: fitted };
+  processLLMRequest({
+    prompt,
+  }: ProcessLLMRequestArgs): ProcessLLMRequestResult | Promise<ProcessLLMRequestResult> {
+    if (!this.rules) return this.fit(prompt, null);
+    return this.rules(rulesMessageChars(this.limit)).then((text) => this.fit(prompt, text));
+  }
+
+  private fit(prompt: Prompt, text: string | null): ProcessLLMRequestResult {
+    if (text === null) {
+      const fitted = fitContext(prompt, this.limit);
+      return fitted === prompt ? {} : { prompt: fitted };
+    }
+    const rules = note(text);
+    const fitted = [...fitContext(prompt, this.limit - estimatePromptTokens(rules))];
+    const at = fitted.findIndex((message) => message.role !== 'system');
+    fitted.splice(at < 0 ? fitted.length : at, 0, rules);
+    return { prompt: fitted };
   }
 }

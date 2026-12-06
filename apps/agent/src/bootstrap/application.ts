@@ -184,7 +184,7 @@ export async function startNativeAnswerProcess(
     // Sandbox runs build and test in the sandbox (decision 66).
     const limits =
       coding.mode === 'sandbox'
-        ? { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 }
+        ? { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 }
         : coding.mode === 'explore'
           ? { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }
           : { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
