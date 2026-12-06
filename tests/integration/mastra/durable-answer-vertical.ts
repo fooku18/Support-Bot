@@ -2359,6 +2359,51 @@ try {
       return { runId: h.runId, footer: sent[0].footer };
     });
   } else if (phase === 'boundary-shutdown') {
+    await check('owned-drain-fence-over-native-http', async () => {
+      const call = (path: string, body?: unknown, token = 'synthetic-app') =>
+        fetch(`http://127.0.0.1:${app.port}${path}`, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const owner = '123';
+      assert.equal((await call('/native/fence', { owner }, 'wrong')).status, 401);
+      assert.equal((await call('/native/fence', { owner, ttlSeconds: 1000 })).status, 400);
+      const acquired = await call('/native/fence', { owner });
+      assert.equal(acquired.status, 200);
+      const { epoch } = (await acquired.json()) as { epoch: string };
+      assert.equal(typeof epoch, 'string');
+      for (const [path, body, error] of [
+        ['/native/fence', { owner }, 'fence_held'],
+        ['/native/fence/renew', { owner, epoch: 'other' }, 'fence_lost'],
+        ['/native/unfence', { owner: 'other' }, 'fence_held'],
+      ] as const) {
+        const refused = await call(path, body);
+        assert.equal(refused.status, 409);
+        assert.deepEqual(await refused.json(), { error });
+      }
+      const renewed = await call('/native/fence/renew', { owner, epoch });
+      assert.equal(renewed.status, 200);
+      assert.deepEqual(await renewed.json(), { ok: true });
+      const readStatus = async () => {
+        const response = await call('/native/status');
+        assert.equal(response.status, 200);
+        return (await response.json()) as Awaited<ReturnType<typeof service.operations>>;
+      };
+      const status = await readStatus();
+      assert.equal(status.accepting, false);
+      assert.equal(status.fence?.owner, owner);
+      for (const route of ['/agents/start', '/agents/followup', '/agents/resume']) {
+        const refused = await call(route, { expectedOwner: owner });
+        assert.equal(refused.status, 503);
+        assert.deepEqual(await refused.json(), { error: 'native_agent_fenced' });
+      }
+      const released = await call('/native/unfence', { force: true });
+      assert.equal(released.status, 200);
+      assert.deepEqual(await released.json(), { ok: true });
+      assert.equal((await call('/native/fence/renew', { owner, epoch })).status, 409);
+      assert.equal((await readStatus()).accepting, true);
+    });
     await check('server-close-joins-admitted-native-execution', async () => {
       const input = makeInput('HOLD_BOUNDARY', '1794740052.100052', 'close-active');
       const started = new Promise<void>((resolve) => {

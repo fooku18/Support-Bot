@@ -48,7 +48,12 @@ export async function nativeAgentOperations({
   pool: Pick<Pool, 'query'>;
   storage: NativeRunStorage;
   active: ReadonlyMap<string, unknown>;
-  state(): { admitted: number; accepting: boolean };
+  state(): {
+    admitted: number;
+    receiptsMayHaveChanged: boolean;
+    accepting: boolean;
+    fence: { owner: string; secondsLeft: number } | null;
+  };
 }) {
   const current = (
     await pool.query<{ run_id: string; task_key: string }>(
@@ -85,18 +90,20 @@ export async function nativeAgentOperations({
       )
     ).rows[0].count,
   );
-  const { admitted, accepting } = state();
+  const { admitted, accepting, fence, receiptsMayHaveChanged } = state();
   return {
     undelivered,
     unknownNotices,
     runtime: 'native-answer',
     accepting,
+    fence,
     admitted,
     active: [...active.keys()],
     waits,
     interrupted,
     ambiguous,
     idle:
+      !receiptsMayHaveChanged &&
       admitted === 0 &&
       active.size === 0 &&
       ambiguous === 0 &&

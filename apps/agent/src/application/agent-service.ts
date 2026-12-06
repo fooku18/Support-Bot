@@ -74,6 +74,7 @@ type RunInput =
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 /** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
+const FENCE_DURATION_MS = 900_000;
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
 /** Appended to a watch's report that withdrew its fix run's question (C-R10-02). */
 const FIX_QUESTION_WITHDRAWN =
@@ -82,6 +83,7 @@ const FIX_BUSY = new Set([
   'task_busy',
   'native_capacity',
   'native_agent_closing',
+  'native_agent_fenced',
   'thread_requires_explicit_control',
   // A publication since the pass read the watch: the next pass judges the new one.
   'ci_watch_superseded',
@@ -117,7 +119,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const running = new Map<string, number>();
   const handoffs = new Map<string, string>();
   const pending = new Set<Promise<unknown>>();
+  let settledWork = 0;
   let closing = false;
+  let lease: { owner: string; epoch: string; expiresAt: number } | undefined;
+  function liveLease(now = performance.now()) {
+    if (lease && lease.expiresAt <= now) lease = undefined;
+    return lease;
+  }
+  function admissionRefusal() {
+    if (closing) return 'native_agent_closing';
+    if (liveLease()) return 'native_agent_fenced';
+    return null;
+  }
   const retention = options.coding?.sweep
     ? setInterval(() => {
         void options.coding!.sweep!((id) => running.has(id)).catch((error) =>
@@ -152,22 +165,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         })
     : undefined;
   const sandboxSweep = sandboxRuntime
-    ? setInterval(
-        () => void sandboxRuntime.pass(afterSweep, watchOnly),
-        options.sandboxSweepMs ?? SANDBOX_SWEEP_INTERVAL_MS,
-      )
+    ? setInterval(() => {
+        if (!admissionRefusal()) track(sandboxRuntime.pass(afterSweep, watchOnly));
+      }, options.sandboxSweepMs ?? SANDBOX_SWEEP_INTERVAL_MS)
     : undefined;
   sandboxSweep?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
-    void work.then(
-      () => pending.delete(work),
-      () => pending.delete(work),
-    );
+    const settled = () => {
+      if (pending.delete(work)) settledWork++;
+    };
+    void work.then(settled, settled);
     return work;
   }
   function accept<T>(work: () => Promise<T>): Promise<T> {
-    if (closing) return Promise.reject(new CoordinatorError(503, 'native_agent_closing'));
+    const refusal = admissionRefusal();
+    if (refusal) return Promise.reject(new CoordinatorError(503, refusal));
     // Register admissions before asynchronous preparation, including work that
     // has not yet obtained a native stream when shutdown begins.
     return track(Promise.resolve().then(work));
@@ -1178,7 +1191,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       let started;
       for (let attempt = 1; ; attempt++) {
         try {
-          started = await accept(() => start(accepted, undefined, false, false, guard));
+          // The planner already accepted this handoff. Its tracked continuation drains with it.
+          if (closing) throw new CoordinatorError(503, 'native_agent_closing');
+          started = await start(accepted, undefined, false, false, guard);
           break;
         } catch (error) {
           if (
@@ -1497,9 +1512,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     answerable: fixAnswerable,
   });
   const createdAt = new Date();
-  async function recoverInterrupted() {
+  let deferredRecovery: NodeJS.Timeout | undefined;
+  function recoveryBlocked() {
+    if (closing) return true;
+    const now = performance.now();
+    const current = liveLease(now);
+    if (!current) return false;
+    deferredRecovery ??= setTimeout(recoverInterrupted, Math.ceil(current.expiresAt - now)).unref();
+    return true;
+  }
+  function recoverInterrupted() {
+    clearTimeout(deferredRecovery);
+    deferredRecovery = undefined;
+    return track(
+      presentInterrupted().catch((error: unknown) =>
+        options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
+      ),
+    );
+  }
+  async function presentInterrupted() {
     const send = options.send;
-    if (!send || closing) return;
+    if (!send || recoveryBlocked()) return;
     const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
       `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
          FROM native_agents.tasks t
@@ -1514,7 +1547,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       [createdAt.toISOString()],
     );
     for (const row of rows) {
-      if (closing || active.has(row.run_id)) continue;
+      if (recoveryBlocked()) return;
+      if (active.has(row.run_id)) continue;
       options.log.warn(`native interrupted run presented run_id=${row.run_id}`);
       await delivery
         .present(row.run_id, row.actor, row.owner, send)
@@ -1527,13 +1561,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   return {
     thread,
-    recoverInterrupted() {
-      return track(
-        recoverInterrupted().catch((error: unknown) =>
-          options.log.warn(`native interrupted run recovery failed reason=${reason(error)}`),
-        ),
-      );
+    fence(owner: string) {
+      const now = performance.now();
+      if (liveLease(now)) fail('fence_held');
+      lease = { owner, epoch: randomUUID(), expiresAt: now + FENCE_DURATION_MS };
+      return { epoch: lease.epoch };
     },
+    renewFence(owner: string, epoch: string) {
+      const now = performance.now();
+      const current = liveLease(now);
+      if (!current || current.owner !== owner || current.epoch !== epoch) fail('fence_lost');
+      current.expiresAt = now + FENCE_DURATION_MS;
+      return { ok: true };
+    },
+    unfence(request: { owner: string } | { force: true }) {
+      const current = liveLease();
+      if ('owner' in request && current && current.owner !== request.owner) fail('fence_held');
+      lease = undefined;
+      if (deferredRecovery) void recoverInterrupted();
+      return { ok: true };
+    },
+    recoverInterrupted,
     async selectedModel(teamId: unknown, channelId: unknown) {
       if (
         typeof teamId !== 'string' ||
@@ -1548,11 +1596,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     /** Operational projection of framework state. No workflow replay or parallel journal. */
     operations() {
+      const settledBeforeRead = settledWork;
       return nativeAgentOperations({
         pool: options.pool,
         storage: options.storage,
         active,
-        state: () => ({ admitted: pending.size, accepting: !closing }),
+        state: () => {
+          const now = performance.now();
+          const current = liveLease(now);
+          return {
+            admitted: pending.size,
+            receiptsMayHaveChanged: settledWork !== settledBeforeRead,
+            accepting: !closing && !current,
+            fence: current
+              ? { owner: current.owner, secondsLeft: Math.ceil((current.expiresAt - now) / 1000) }
+              : null,
+          };
+        },
       });
     },
     start(accepted: NativeAgentInput, newThread = false) {
@@ -1575,6 +1635,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     async close() {
       closing = true;
+      clearTimeout(deferredRecovery);
       clearInterval(retention);
       clearInterval(sandboxSweep);
       // Native execution already has an abortable deadline. Join it rather than
