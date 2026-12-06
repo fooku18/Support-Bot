@@ -123,13 +123,11 @@ function pathsOf(lines: string[]): string[] | null {
   if (value === undefined) return null;
   const items: string[] = [];
   for (const line of lines.slice(at + 1)) {
+    if (/^[A-Za-z_][\w-]*\s*:/.test(line)) break;
     const bare = withoutComment(line);
     if (bare === null) return null;
     if (bare.trim() === '') continue;
-    if (/^[^\s-]/.test(bare)) {
-      if (/^[A-Za-z_][\w-]*\s*:/.test(bare)) break;
-      return null;
-    }
+    if (/^[^\s-]/.test(bare)) return null;
     const item = value === '' ? /^\s*-\s+(.*)$/.exec(bare) : null;
     const one = item ? glob(item[1]!) : null;
     if (one === null) return null;
@@ -168,6 +166,7 @@ const notFound = (error: unknown) =>
 async function resolveWorkspacePath(
   raw: unknown,
   realpath: ResolvePath,
+  signal?: AbortSignal,
 ): Promise<{ slug: string; file: string } | null> {
   if (typeof raw !== 'string') return null;
   const normalized = normalizeWorkspacePath(raw);
@@ -183,7 +182,9 @@ async function resolveWorkspacePath(
       const at = real.indexOf('/');
       return at <= 0 ? null : { slug: real.slice(0, at), file: real.slice(at + 1) };
     } catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof Error && error.name === 'PermissionError') return null;
+      if (error instanceof Error && error.name === 'SandboxSessionError') throw error;
       if (!notFound(error)) throw new RulesUnreadable(error);
       rest.unshift(parts.pop()!);
     }
@@ -387,7 +388,7 @@ export class RepositoryRules {
     realpath: ResolvePath,
   ): Promise<{ added: string[]; applicable: string[]; self?: string }> {
     this.checkAborted();
-    const target = await resolveWorkspacePath(raw, realpath);
+    const target = await resolveWorkspacePath(raw, realpath, this.options.signal);
     this.checkAborted();
     const none = { added: [], applicable: [] };
     if (target === null) return none;
@@ -444,7 +445,7 @@ export class RepositoryRules {
         const { applicable } = await this.discover(raw, realpath);
         const unseen = applicable.filter((key) => !this.files.get(key)!.shown);
         return unseen.length > 0
-          ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${file}; check them and repeat the write.`
+          ? `Repository rules updated: ${unseen.join(', ')}; they apply to ${file}; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`
           : null;
       } catch (error) {
         if (!(error instanceof RulesUnreadable)) throw error;

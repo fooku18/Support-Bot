@@ -97,7 +97,10 @@ an independent reviewer (separate work).
    write passes the binding check before it discovers rules (review 6). A
    `write_file` or `edit_file` is refused while a rule file that applies to
    its path (root files included) has not been shown: "Repository rules
-   updated: <files>; they apply to <path>; check them and repeat the write".
+   updated: <files>; they apply to <path>; check them in the Repository
+   rules message, read any it does not show with read_file, and repeat the
+   write", so a rule the message has no room for is read, not retried
+   (review 10).
    Two writes in one step under the same new rule are both refused, and both
    go through after the next request. A Git read that fails during discovery
    refuses the write with "Repository rules could not be read for <path>;
@@ -118,17 +121,21 @@ an independent reviewer (separate work).
    outside quotes. The whole declaration is checked: a second `paths:` key,
    lines that continue a single glob or an inline list, or a line in a block
    list that is no item make it malformed (review 5); after `paths:` the next
-   unindented line must be a key or the end of the front matter (review 6). Anything malformed, or
-   front matter that does not end within the first 8 KiB, makes the rule
-   apply everywhere: better shown than missed. No `paths:` also applies
-   everywhere.
+   unindented line must be a key or the end of the front matter (review 6);
+   a line that starts with a key ends the declaration before its quotes or
+   comments are read, so `description: Don't …` is a key (review 10).
+   Anything malformed, or front matter that does not end within the first
+   8 KiB, makes the rule apply everywhere: better shown than missed. No
+   `paths:` also applies everywhere.
 7. **Resolved paths.** The file system the tool used resolves the path: after
    the confirmation the sandbox (its `stat` answers the real path), before it
    the mirror's contained `realpath`. A missing file or a dangling link
    resolves through its nearest existing parent, so new files get their
    directory's rules; a path the file system refuses (a link out of the
-   checkouts) gets none, and any other failure to resolve it refuses the write
-   like an unreadable rule (review 9).
+   checkouts) gets none, a sandbox session error fails the tool call as it
+   would fail the call itself, a cancellation ends it, and any other failure
+   to resolve it refuses the write like an unreadable rule (reviews 9
+   and 10).
 8. **Bounded reads and index.** `git ls-tree -l` gives each rule file's size.
    A rule file's body is read only as far as the message can show it (at most
    32,000 bytes) and not at all when it can only be listed; front matter comes
@@ -243,6 +250,13 @@ user-level and local (`CLAUDE.local.md`) files do not exist in a clone.
       read, count as shown; seeding repeats every request until all root
       files were read; a path the file system fails to resolve refuses the
       write; a cancellation during the access check propagates.
+- [x] Review 10: a cancellation or a sandbox session error while resolving
+      the path propagates instead of reading as unreadable rules; the write
+      refusal asks to read a rule the message does not show; a key line
+      after `paths:` ends the declaration before quotes are read; a blob
+      read capped at zero bytes no longer hides a failed Git call. Declined:
+      counting only nested files against the three-quarter share, which
+      would let them take the room kept for a later checkout's root files.
 
 ## Verification
 

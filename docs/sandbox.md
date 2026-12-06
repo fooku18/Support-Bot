@@ -432,16 +432,18 @@ rules updated: …").
   its name, and with `paths:` in its front matter only for files those globs,
   relative to `<dir>`, match. `paths:` takes one glob, a one-line inline list
   or a block list, each glob quoted or unquoted without spaces, with `#`
-  comments outside quotes, followed by the next `key:` or the end of the front
-  matter. Anything else (a second `paths:` key, lines that continue a single
-  glob or an inline list, a line in a block list that is no item, an
-  unindented line that is no key), or front matter that does not end within
-  the first 8 KiB, makes the rule apply everywhere. Reading a rule file shows
+  comments outside quotes, followed by the next `key:` (whose line ends the
+  declaration whatever quotes or `#` it holds) or the end of the front matter. Anything else (a second
+  `paths:` key, lines that continue a single glob or an inline list, a line in
+  a block list that is no item, an unindented line that is no key), or front
+  matter that does not end within the first 8 KiB, makes the rule apply
+  everywhere. Reading a rule file shows
   it in the tool result and does not add it.
 - A write or edit first passes the run's binding check, and only then are its
   rules looked up. It is refused while a rule file that applies to its path
   has not been in a model request yet: "Repository rules updated: …; they
-  apply to …; check them and repeat the write". Each model request marks the
+  apply to …; check them in the Repository rules message, read any it does
+  not show with read_file, and repeat the write". Each model request marks the
   files its message carries as shown, also those listed by path or as left out
   for size, so the repeated write goes through after the model's next step. A
   file the message has no room for at all stays unshown until the model reads
@@ -460,8 +462,9 @@ rules updated: …").
 - The directories are those of the path the file system resolves: the
   sandbox's own resolution after the confirmation, the mirror's before it.
   A missing file or a dangling link resolves through its nearest existing
-  parent; a path the file system refuses gets no rules, and any other failure
-  to resolve it refuses the write like an unreadable rule. Clones of another
+  parent; a path the file system refuses gets no rules, a sandbox session
+  error or a cancellation fails the tool call, and any other failure to
+  resolve it refuses the write like an unreadable rule. Clones of another
   branch add nothing, and neither do clones of a project for which GitLab
   named no default branch.
 - The text always comes from the clone's base commit in the agent's object

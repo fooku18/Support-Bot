@@ -235,8 +235,8 @@ describe('repository rules', () => {
       ),
     );
     expect(step).toEqual([
-      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/new.ts; check them and repeat the write.`,
-      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/other.ts; check them and repeat the write.`,
+      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/new.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`,
+      `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/other.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`,
     ]);
     expect(await segment.beforeWrite(`${SLUG}/web/new.ts`, realpath)).not.toBeNull();
     expect(await segment.beforeWrite(`${SLUG}/top.ts`, realpath)).toBeNull();
@@ -250,7 +250,7 @@ describe('repository rules', () => {
     const segment = rules([record]);
     await segment.seed();
     expect(await segment.beforeWrite(`${SLUG}/src/a.ts`, realpath)).toBe(
-      `Repository rules updated: ${SLUG}/AGENTS.md; they apply to ${SLUG}/src/a.ts; check them and repeat the write.`,
+      `Repository rules updated: ${SLUG}/AGENTS.md; they apply to ${SLUG}/src/a.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`,
     );
     segment.forRequest(RULES_MESSAGE_CHARS);
     expect(await segment.beforeWrite(`${SLUG}/src/a.ts`, realpath)).toBeNull();
@@ -406,6 +406,7 @@ describe('repository rules', () => {
     const oid = git(dir, ['rev-parse', 'HEAD:.claude/rules/r0.md']);
     expect((await readBlobHead(dir, oid, 32_000)).length).toBe(32_000);
     expect((await readBlobHead(dir, oid, 9)).toString()).toBe('---\npaths');
+    await expect(readBlobHead(dir, 'f'.repeat(40), 0)).rejects.toThrow();
     const segment = rules();
     expect(await segment.forPath(`${SLUG}/src/a.ts`, realpath)).toBe(
       `\n\nRepository rules updated: ${SLUG}/.claude/rules/hit.md.`,
@@ -430,6 +431,19 @@ describe('repository rules', () => {
     };
     await expect(segment.forPath(`${SLUG}/web/a.ts`, cancelling)).rejects.toThrow();
     expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
+
+    for (const call of ['forPath', 'beforeWrite'] as const) {
+      const failing = new AbortController();
+      const unresolved = rules(undefined, failing.signal);
+      const cancelledResolve = async () => {
+        failing.abort();
+        throw new Error('the sandbox is gone');
+      };
+      await expect(unresolved[call](`${SLUG}/web/a.ts`, cancelledResolve), call).rejects.toThrow(
+        'aborted',
+      );
+      expect(unresolved.message(RULES_MESSAGE_CHARS)).toBeNull();
+    }
   });
 
   it('refuses a write while its rules cannot be read, and keeps nothing of the failed read', async () => {
@@ -448,7 +462,7 @@ describe('repository rules', () => {
     const retry = (file: string) =>
       `Repository rules could not be read for ${SLUG}/${file}; repeat the write.`;
     const updated = (files: string[], file: string) =>
-      `Repository rules updated: ${files.map((key) => `${SLUG}/${key}`).join(', ')}; they apply to ${SLUG}/${file}; check them and repeat the write.`;
+      `Repository rules updated: ${files.map((key) => `${SLUG}/${key}`).join(', ')}; they apply to ${SLUG}/${file}; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`;
     const hidden = (file: string) => {
       const oid = git(dir, ['rev-parse', `HEAD:${file}`]);
       const object = path.join(dir, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
@@ -547,7 +561,7 @@ describe('repository rules', () => {
       `\n\nRepository rules updated: ${SLUG}/web/AGENTS.md.`,
     );
     expect(shown(segment.forRequest(6000))).toEqual([`${SLUG}/AGENTS.md`]);
-    const refusal = `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/a.ts; check them and repeat the write.`;
+    const refusal = `Repository rules updated: ${SLUG}/web/AGENTS.md; they apply to ${SLUG}/web/a.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.`;
     expect(await segment.beforeWrite(`${SLUG}/web/a.ts`, realpath)).toBe(refusal);
     segment.forRequest(6000);
     expect(await segment.beforeWrite(`${SLUG}/web/a.ts`, realpath)).toBe(refusal);
@@ -567,6 +581,12 @@ describe('repository rules', () => {
       `Repository rules could not be read for ${SLUG}/a.ts; repeat the write.`,
     );
     expect(await segment.beforeWrite(`${SLUG}/b.ts`, failing('PermissionError'))).toBeNull();
+    await expect(
+      segment.beforeWrite(`${SLUG}/c.ts`, failing('SandboxSessionError')),
+    ).rejects.toThrow('SandboxSessionError for the path');
+    await expect(segment.forPath(`${SLUG}/c.ts`, failing('SandboxSessionError'))).rejects.toThrow(
+      'SandboxSessionError for the path',
+    );
   });
 
   it('reads the paths of front matter in its simple forms', () => {
@@ -599,6 +619,10 @@ describe('repository rules', () => {
     expect(frontMatterPaths('---\npaths:\n- a/**\n---\n')).toEqual(['a/**']);
     expect(frontMatterPaths('---\npaths: a/**\n# note\n\ndescription: x\n---\n')).toEqual(['a/**']);
     expect(frontMatterPaths('---\npaths: **/*.sql\n---\n')).toEqual(['**/*.sql']);
+    expect(
+      frontMatterPaths("---\npaths:\n  - src/**\ndescription: Don't bypass the cache\n---\n"),
+    ).toEqual(['src/**']);
+    expect(frontMatterPaths('---\npaths: src/**\nnote: "it\'s # fine\n---\n')).toEqual(['src/**']);
   });
 
   it('reads anything else as no paths, so the rule applies everywhere', () => {

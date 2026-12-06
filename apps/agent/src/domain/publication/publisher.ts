@@ -410,19 +410,23 @@ export async function readBlobHead(
     yieldCpu(child.pid);
     const chunks: Buffer[] = [];
     let bytes = 0;
+    let capped = false;
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => {
-      if (bytes >= maxBytes) return;
+      if (capped) return;
       chunks.push(chunk.subarray(0, maxBytes - bytes));
       bytes = Math.min(maxBytes, bytes + chunk.length);
-      if (bytes >= maxBytes) child.kill('SIGKILL');
+      if (bytes >= maxBytes) {
+        capped = true;
+        child.kill('SIGKILL');
+      }
     });
     child.stderr.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-8000);
     });
     child.on('error', () => reject(new PublisherError('Git transport interrupted or unavailable')));
     child.on('close', (code) => {
-      if (bytes >= maxBytes || code === 0) resolve(Buffer.concat(chunks));
+      if (capped || code === 0) resolve(Buffer.concat(chunks));
       else reject(classifyGitFailure(redactGitStderr(stderr, env)));
     });
   });

@@ -629,7 +629,7 @@ describe('repository rule files', () => {
     );
     expect(step[0]).toMatchObject({
       message: expect.stringContaining(
-        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them and repeat the write.',
+        'Repository rules updated: group__rules/.claude/rules/sql.md, group__rules/web/AGENTS.md; they apply to group__rules/web/db/q.sql; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
       ),
     });
     expect(step[1]).toMatchObject({
@@ -651,7 +651,7 @@ describe('repository rule files', () => {
         old_string: 'select 1;',
         new_string: 'select 2;',
       }),
-    ).rejects.toThrow('check them and repeat the write');
+    ).rejects.toThrow('read any it does not show with read_file, and repeat the write');
     expect(await rules(t)).toContain('WEB_RULES');
     expect(await rules(t)).not.toContain('CHANGED');
   });
@@ -681,7 +681,7 @@ describe('repository rule files', () => {
     ).toContain('Repository rules updated: group__rules/web/AGENTS.md.');
     const write = { path: 'group__rules/web/src/app.ts', content: 'export const a = 1;\n' };
     await expect(t.call('mastra_workspace_write_file', write)).rejects.toThrow(
-      'Repository rules updated: group__rules/web/AGENTS.md; they apply to group__rules/web/src/app.ts; check them and repeat the write.',
+      'Repository rules updated: group__rules/web/AGENTS.md; they apply to group__rules/web/src/app.ts; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
     );
     expect(await request()).toContain('WEB_RULES');
     expect(await t.text('mastra_workspace_write_file', write)).toContain('Wrote');
@@ -744,7 +744,7 @@ describe('repository rule files', () => {
     await expect(
       t.call('mastra_workspace_write_file', { path: 'group__rules/top.txt', content: 'x' }),
     ).rejects.toThrow(
-      'Repository rules updated: group__rules/AGENTS.md; they apply to group__rules/top.txt; check them and repeat the write.',
+      'Repository rules updated: group__rules/AGENTS.md; they apply to group__rules/top.txt; check them in the Repository rules message, read any it does not show with read_file, and repeat the write.',
     );
   });
 
