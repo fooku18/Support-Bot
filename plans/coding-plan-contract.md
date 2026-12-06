@@ -87,8 +87,9 @@ research and after a second model's design review).
    are exempt, and so are earlier plans' files and files that had reasons
    under them, unless this plan lists them. Each changed file the plan
    doesn't list and each planned file left unchanged needs a reason in
-   `planDeviations`; reasons are kept for the plan
-   (`plan-deviations.json`), so later publishes keep them. Only the run that
+   `planDeviations`; reasons for the files the comparison lists are kept
+   for the plan (`plan-deviations.json`), also on a refusal, so later
+   publishes keep them. Only the run that
    confirmed the plan and its handoff run refuse (at most twice per
    checkout, listing at most 40 files, with the acceptance criteria, and
    never when more files miss a reason than `planDeviations` takes);
@@ -96,7 +97,7 @@ research and after a second model's design review).
    without a reason. The section "Changes beyond the plan" (at most 4,000
    characters) joins the model's description in the bot section. No stored
    plan: no comparison. A comparison git could not make is noted in the
-   section, and reasons given are kept either way.
+   section and keeps no reason.
 7. **Planner rule.** The PLAN section asks for a decision-complete plan:
    facts (callers and consumers across the cloned repositories, cloning those
    that consume it, the tests, the check commands) are explored with

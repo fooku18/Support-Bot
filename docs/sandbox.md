@@ -744,8 +744,9 @@ up to 4 media names that `screenshot` or `record_video` returned and
    files and source maps left out) are compared with the confirmed plan's
    changes and the callers that need a change. Each changed file the plan
    doesn't list, and each planned file left unchanged, needs a one-line
-   reason in `planDeviations`; the reasons are kept for the plan
-   (`plan-deviations.json`), so later publishes keep them. Files of earlier
+   reason in `planDeviations`; the reasons for the files the comparison
+   lists are kept for the plan (`plan-deviations.json`), also when the call
+   is refused, so later publishes keep them. Files of earlier
    plans in the thread, and files that had reasons under them, are left out
    unless this plan lists them. In the run that confirmed the plan and in
    its handoff run, a missing reason refuses with the list and the plan's
@@ -755,8 +756,8 @@ up to 4 media names that `screenshot` or `record_video` returned and
    section lists those files under "Changes beyond the plan" (at most 4,000
    characters), with the reason or "no reason given". A record without a
    stored plan skips the comparison, and one that git could not make says so in
-   the section. Reasons given are kept even when the call is refused or git
-   cannot compare, so a later call need not repeat them.
+   the section and keeps no reason, so a reason can never exempt a file the
+   comparison didn't list.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the

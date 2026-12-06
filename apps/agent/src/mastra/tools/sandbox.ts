@@ -1017,14 +1017,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const given = deviations
       .map(({ file, reason }) => ({ file: workspacePath(file), reason: reason.trim() }))
       .filter(({ file }) => file.startsWith(`${record.slug}/`));
-    const remember = (files: Set<string>) => {
-      const kept = given.filter(({ file }) => files.has(file));
-      if (kept.length > 0)
-        recordDeviationReasons(paths, confirmation.planSha256, {
-          ...stored,
-          ...Object.fromEntries(kept.map(({ file, reason }) => [file, reason])),
-        });
-    };
     let changed: string[];
     try {
       changed = await withMirrorLock(context.workspaceId, () =>
@@ -1032,7 +1024,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
     } catch (error) {
       context.signal.throwIfAborted();
-      remember(new Set(given.map(({ file }) => file)));
       context.log.warn(
         `plan comparison failed workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
       );
@@ -1043,7 +1034,13 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       ...given,
     ];
     const drift = planDrift(plan, record.slug, changed, reasons, confirmation.inherited);
-    remember(new Set(drift.files));
+    const accounted = new Set(drift.files);
+    const kept = given.filter(({ file }) => accounted.has(file));
+    if (kept.length > 0)
+      recordDeviationReasons(paths, confirmation.planSha256, {
+        ...stored,
+        ...Object.fromEntries(kept.map(({ file, reason }) => [file, reason])),
+      });
     const implementing = [context.runId, context.handoffOf].includes(confirmation.runId);
     const count =
       drift.missing.length > 0 && drift.missing.length <= MAX_PLAN_DEVIATIONS && implementing
