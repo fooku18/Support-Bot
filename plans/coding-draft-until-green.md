@@ -203,7 +203,7 @@ table. Main's behaviour is the baseline (the maintainer's review,
 alignment issue #4): the table lists what the merge request's draft or
 ready state adds, and marks with "(#158)" where this change deliberately
 differs from main. Report texts are main's. With drafts on, #158 appends
-"!N stays a draft." after "The CI watch ends." when this pass read the
+"!N stays a draft." to the report when this pass read the
 merge request as a draft ("+ note" below). A report is sent at most once,
 as on main: a stop between its admission and the Slack send, a refused
 recipient authority or the end of the 48-hour report retries leaves none,
@@ -247,8 +247,8 @@ Decisions (owner, 2026-12-06, preferring main's mechanisms):
 
 - **Drafts with no repair budget.** #155 watches every publication, so
   `CODING_MR_DRAFT=on` needs only `CODING_PUBLISH=on`.
-- **Draft note.** From the draft flag this pass read, after "The CI watch
-  ends."; an end decided before the read (the expiry) has none.
+- **Draft note.** From the draft flag this pass read, at the end of the
+  report; an end decided before the read (the expiry) has none.
 - **Passing pipeline.** Main's pick; #158 adds only the parent check for a
   merge pipeline.
 - **"How I verified".** It takes the place of main's `Verification:` line:
