@@ -1559,7 +1559,7 @@ describe('the record files of a workspace sandbox mode has used', () => {
     const t = await toolsFixture({ projects: [API] });
     // There once the run's tools exist: before a clone, a confirmation or a dependency.
     expect(stored(t, 'git-deps.json')).toEqual({ version: 1, dependencies: [] });
-    expect(stored(t, 'checkouts.json')).toEqual({ version: 1, checkouts: [] });
+    expect(stored(t, 'checkouts.json')).toEqual({ version: 2, checkouts: [] });
     expect(stored(t, 'sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
     expect(readGitDependencies(t.paths)).toEqual([]);
     expect(await t.text('clone_repository', { project: PROJECT })).toContain(`into ${SLUG}/`);

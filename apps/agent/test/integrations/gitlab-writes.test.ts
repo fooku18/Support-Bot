@@ -1,6 +1,7 @@
 /**
- * The four trusted GitLab writes of contract v8 (`create_merge_request`,
- * `update_merge_request`, `set_merge_request_state`, `upload_project_file`): never model tools, strictly
+ * The five trusted GitLab writes of contract v9 (`create_merge_request`,
+ * `update_merge_request`, `set_merge_request_state`, `mark_merge_request_ready`,
+ * `upload_project_file`): never model tools, strictly
  * validated, sent without following a redirect, and normalized so the
  * publication path can tell a definite refusal from an uncertain outcome.
  */
@@ -10,15 +11,19 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  GITLAB_CONTRACT_VERSION,
   GITLAB_OPERATION_METADATA,
   GITLAB_READ_OPERATIONS,
   GITLAB_UPLOAD_MAX_BASE64,
   GITLAB_UPLOAD_MAX_BYTES,
   GITLAB_WRITE_OPERATIONS,
+  isDraftTitle,
   isGitlabOperationName,
   isGitlabTransportOperationName,
+  mergeRequestTitle,
   validateGitlabOperation,
   validateTransportGitlabArgs,
+  withoutDraftPrefix,
 } from '../../src/integrations/gitlab/gitlab-operations.js';
 import {
   buildGitlabRequest,
@@ -74,7 +79,7 @@ const upload = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-describe('the model-facing GitLab catalog (contract v8)', () => {
+describe('the model-facing GitLab catalog (contract v9)', () => {
   it('pins the model-facing read catalog and excludes writes', () => {
     const catalog = modelCatalog();
     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
@@ -150,6 +155,8 @@ describe('create_merge_request', () => {
     [{ title: undefined }, /title is required/],
     [{ title: '  ' }, /title must be a non-empty string up to 255/],
     [{ title: 'x'.repeat(256) }, /title must be a non-empty string up to 255/],
+    [{ title: 'Draft:', draft: true }, /title must have text besides a draft mark/],
+    [{ title: ' Draft: ' }, /title must have text besides a draft mark/],
     [{ description: 'x'.repeat(60_001) }, /description must be a non-empty string up to 60000/],
     [{ description: 'a\0b' }, /description contains unsupported characters/],
     // The agent's markers only as its one section.
@@ -158,8 +165,93 @@ describe('create_merge_request', () => {
     [{ labels: ['bug'] }, /unknown argument "labels"/],
     [{ remove_source_branch: true }, /unknown argument "remove_source_branch"/],
     [{ assignee_ids: [1] }, /unknown argument "assignee_ids"/],
+    [{ draft: 'yes' }, /draft must be a boolean/],
   ])('refuses %j', (fields, message) => {
     expect(() => create(fields)).toThrow(message);
+  });
+
+  it('opens a draft on request', () => {
+    expect(create({ draft: true })).toMatchObject({ draft: true });
+    expect(create({ draft: false })).not.toHaveProperty('draft');
+  });
+});
+
+describe('draft titles', () => {
+  it("recognizes GitLab's draft marks and strips every one of them", () => {
+    for (const title of [
+      'Draft: Fix',
+      'draft:Fix',
+      'DRAFT:  Fix',
+      '[Draft] Fix',
+      '(draft)Fix',
+      ' Draft: Fix',
+    ])
+      expect([isDraftTitle(title), withoutDraftPrefix(title)], title).toEqual([true, 'Fix']);
+    expect(withoutDraftPrefix('Draft: [Draft] Fix')).toBe('Fix');
+    for (const title of ['WIP: Fix', 'Draft - Fix', 'Draft : Fix', '[WIP] Fix', '\u00a0Draft: Fix'])
+      expect([isDraftTitle(title), withoutDraftPrefix(title)], title).toEqual([false, title]);
+    expect(isDraftTitle('Drafting the filter')).toBe(false);
+    expect(withoutDraftPrefix('Fix the draft: handling')).toBe('Fix the draft: handling');
+  });
+
+  it('builds the draft and the ready title within 255 characters', () => {
+    expect(mergeRequestTitle('[Draft] Fix', true)).toBe('Draft: Fix');
+    expect(mergeRequestTitle('Draft: Fix', false)).toBe('Fix');
+    expect(mergeRequestTitle('x'.repeat(255), true)).toHaveLength(255);
+  });
+});
+
+describe('mark_merge_request_ready', () => {
+  const SHA = 'a'.repeat(40);
+  const ready = (fields: Record<string, unknown> = {}) =>
+    validateGitlabOperation('mark_merge_request_ready', {
+      project: 4242,
+      merge_request_iid: 3,
+      task: TASK,
+      expected_target_branch: 'main',
+      expected_sha: SHA,
+      reviewers: ['codereviewer', 'jane.doe'],
+      ...fields,
+    });
+
+  it('names the task MR, the commit whose pipeline passed and up to five reviewers', () => {
+    expect(ready()).toEqual({
+      kind: 'mark_merge_request_ready',
+      project: '4242',
+      merge_request_iid: 3,
+      task: TASK,
+      expected_target_branch: 'main',
+      expected_sha: SHA,
+      reviewers: ['codereviewer', 'jane.doe'],
+    });
+    expect(ready({ reviewers: undefined })).toMatchObject({ reviewers: [] });
+    expect(ready({ expected_sha: 'b'.repeat(64) })).toMatchObject({ expected_sha: 'b'.repeat(64) });
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a project path', { project: 'group/app' }, /must be the numeric project ID/],
+    ['a short task', { task: 'abc' }, /task must be a workspace ID/],
+    ['a short sha', { expected_sha: 'abc123' }, /expected_sha must be a full commit SHA/],
+    ['an upper-case sha', { expected_sha: 'A'.repeat(40) }, /expected_sha/],
+    [
+      'no target branch',
+      { expected_target_branch: undefined },
+      /expected_target_branch is required/,
+    ],
+    ['six reviewers', { reviewers: ['a', 'b', 'c', 'd', 'e', 'f'] }, /up to 5 distinct/],
+    ['an @ name', { reviewers: ['@jane'] }, /up to 5 distinct GitLab usernames/],
+    ['a reviewer twice', { reviewers: ['Jane', 'jane'] }, /distinct/],
+    ['user IDs', { reviewers: [7] }, /GitLab usernames/],
+    ['reviewer_ids', { reviewer_ids: [7] }, /unknown argument "reviewer_ids"/],
+    ['a title', { title: 'T' }, /unknown argument "title"/],
+  ])('refuses %s', (_label, fields, pattern) => {
+    expect(() => ready(fields)).toThrow(pattern);
+  });
+
+  it('is a write and never a model tool', () => {
+    expect(GITLAB_WRITE_OPERATIONS).toContain('mark_merge_request_ready');
+    expect(isGitlabOperationName('mark_merge_request_ready')).toBe(false);
+    expect(GITLAB_CONTRACT_VERSION).toBe(9);
   });
 });
 
@@ -231,6 +323,11 @@ describe('update_merge_request', () => {
     [{ bot_section: SECTION }, /bot_section and expected_target_branch go together/],
     [{ title: 'T', expected_target_branch: 'main' }, /go together/],
     [{ expected_title: 'T' }, /title and expected_title go together/],
+    [{ title: 'Draft:', expected_title: 'T' }, /title must have text besides a draft mark/],
+    [
+      { title: '[Draft] (Draft) ', expected_title: 'T' },
+      /title must have text besides a draft mark/,
+    ],
   ])('refuses %j', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
   });
@@ -418,7 +515,12 @@ describe('REST requests of the writes', () => {
       bot_section: SECTION,
       expected_target_branch: 'main',
     });
-    const read = (description: string, title = 'Old') => ({ description, title, lockVersion: 5 });
+    const read = (description: string, title = 'Old', draft = false) => ({
+      description,
+      title,
+      draft,
+      lockVersion: 5,
+    });
     // The section replaces the agent's part of the description read; the rest stays.
     const current = `Basic setup by a reviewer.\n\n${BOT_START}\nold\n${BOT_END}\n\nMore notes.`;
     expect(buildGitlabRequest(sectionUpdate, read(current))).toMatchObject({
@@ -459,10 +561,68 @@ describe('REST requests of the writes', () => {
         },
       },
     );
+    expect(buildGitlabRequest(sectionUpdate, read(current, 'Draft: Old', true)).body).toMatchObject(
+      { value: { title: 'Draft: New' } },
+    );
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('update_merge_request', {
+          project: 'group/app',
+          merge_request_iid: 9,
+          title: 'New',
+          expected_title: 'Draft: Old',
+          bot_section: SECTION,
+          expected_target_branch: 'main',
+        }),
+        read(current, 'Old'),
+      ).body,
+    ).toMatchObject({ value: { title: 'New' } });
+    // A person renamed it with a mark GitLab does not know: their title stays.
+    expect(buildGitlabRequest(sectionUpdate, read(current, 'WIP: Old')).body).not.toHaveProperty(
+      'value.title',
+    );
     // Ambiguous markers: nothing is built.
     expect(() =>
       buildGitlabRequest(sectionUpdate, read(`${BOT_START} quoted\n${current}`)),
     ).toThrow(/section markers are ambiguous/);
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('create_merge_request', {
+          project: 42,
+          source_branch: 'support-agent/t1',
+          target_branch: 'main',
+          title: 'Fix the filter',
+          draft: true,
+        }),
+      ).body,
+    ).toEqual({
+      kind: 'json',
+      value: {
+        source_branch: 'support-agent/t1',
+        target_branch: 'main',
+        title: 'Draft: Fix the filter',
+        remove_source_branch: false,
+      },
+    });
+    const markReady = validateGitlabOperation('mark_merge_request_ready', {
+      project: 4242,
+      merge_request_iid: 9,
+      task: TASK,
+      expected_target_branch: 'main',
+      expected_sha: 'a'.repeat(40),
+      reviewers: ['rev'],
+    });
+    expect(
+      buildGitlabRequest(markReady, {
+        body: { title: 'Fix', reviewer_ids: [3, 7], lock_version: 2 },
+      }),
+    ).toMatchObject({
+      operation: 'mark_merge_request_ready',
+      method: 'PUT',
+      endpoint: 'projects/4242/merge_requests/9',
+      body: { kind: 'json', value: { title: 'Fix', reviewer_ids: [3, 7], lock_version: 2 } },
+    });
+    expect(() => buildGitlabRequest(markReady)).toThrow(/not checked/);
     // Without the read, nothing is built.
     expect(() => buildGitlabRequest(sectionUpdate)).toThrow(/merge request was not read/);
     const close = validateGitlabOperation('set_merge_request_state', {
@@ -487,7 +647,7 @@ describe('REST requests of the writes', () => {
       /not checked/,
     );
     expect(() =>
-      buildGitlabRequest(close, { description: '', title: 'T', lockVersion: 1 }),
+      buildGitlabRequest(close, { description: '', title: 'T', draft: false, lockVersion: 1 }),
     ).toThrow(/not checked/);
     const file = buildGitlabRequest(upload({ project: 4242 }));
     expect(file).toMatchObject({
@@ -516,11 +676,85 @@ describe('REST requests of the writes', () => {
   const send = (validated: Parameters<typeof buildGitlabRequest>[0], fetchImpl: GitlabFetch) =>
     sendGitlabRequest(
       // An update is built on the runtime's read.
-      buildGitlabRequest(validated, { description: '', title: 'T', lockVersion: 1 }),
+      buildGitlabRequest(validated, { description: '', title: 'T', draft: false, lockVersion: 1 }),
       'gitlab.example.com',
       'held-token',
       { timeoutMs: 5_000, maxOutputBytes: 100_000, fetchImpl },
     );
+
+  it("classifies GitLab's commit 404 only from a body it read whole", async () => {
+    const commit = validateGitlabOperation('get_commit', { project: 42, sha: 'a'.repeat(40) });
+    const message = '{"message":"404 Commit Not Found"}';
+    const whole = await sendGitlabRequest(buildGitlabRequest(commit), 'gitlab.example.com', 't', {
+      timeoutMs: 5_000,
+      maxOutputBytes: 100_000,
+      fetchImpl: async () => new Response(message, { status: 404 }),
+    });
+    expect(whole).toMatchObject({ status: 'failed', httpStatus: 404, output: message });
+    let sent = false;
+    const cut = await sendGitlabRequest(buildGitlabRequest(commit), 'gitlab.example.com', 't', {
+      timeoutMs: 5_000,
+      maxOutputBytes: 100_000,
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (!sent) {
+                sent = true;
+                controller.enqueue(Buffer.from(message));
+              } else controller.error(new Error('connection reset'));
+            },
+          }),
+          { status: 404 },
+        ),
+    });
+    expect(cut).toMatchObject({ status: 'failed', httpStatus: 404, output: '' });
+    const normalized = (output: string) =>
+      normalizeGitlabOutput({
+        operation: 'get_commit',
+        project: '42',
+        status: 'failed',
+        httpStatus: 404,
+        output,
+      });
+    expect(normalized(whole.output)).toMatchObject({ notFound: 'commit' });
+    expect(normalized(cut.output)).toMatchObject({ errorCategory: 'not_found' });
+    expect(normalized(cut.output)).not.toHaveProperty('notFound');
+  });
+
+  it('sends nothing once its time has run out, and reports a timeout during the answer', async () => {
+    const calls: string[] = [];
+    const request = buildGitlabRequest({ kind: 'get_project', project: '42' });
+    const expired = await sendGitlabRequest(request, 'gitlab.example.com', 'token', {
+      timeoutMs: 1000,
+      maxOutputBytes: 1000,
+      signal: AbortSignal.abort(),
+      fetchImpl: async (url) => {
+        calls.push(url.pathname);
+        return Response.json({});
+      },
+    });
+    expect(expired).toMatchObject({ status: 'timed_out', unsent: true });
+    expect(calls).toEqual([]);
+    const during = await sendGitlabRequest(request, 'gitlab.example.com', 'token', {
+      timeoutMs: 50,
+      maxOutputBytes: 1000,
+      fetchImpl: async (url, init) => {
+        calls.push(url.pathname);
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    expect(during.status).toBe('timed_out');
+    expect(during).not.toHaveProperty('unsent');
+    expect(calls).toHaveLength(1);
+  });
 
   it('sends JSON and multipart bodies with the token only in PRIVATE-TOKEN', async () => {
     const json = recorder(() => new Response('{"iid":3}', { status: 201 }));

@@ -11,7 +11,8 @@
  * logged and counted per source.
  *
  * With a sandbox policy (EGRESS_MODE=sandbox) every client is the source
- * `sandbox`. Each CONNECT logs its policy decision once: `allowed` with the
+ * `sandbox`, and its tunnels are limited per client address (one sandbox
+ * pod) and in total. Each CONNECT logs its policy decision once: `allowed` with the
  * list that admitted the host, or `denied` with the reason; the later lines
  * of an admitted CONNECT carry the list too. Refusals name the target in the
  * status line and in a plain-text body, so a sandbox tool's output can name
@@ -26,6 +27,7 @@ import { refusedModelAddress } from './generated/model-address.js';
 import http from 'node:http';
 import net from 'node:net';
 import { lookup } from 'node:dns/promises';
+import { DEFAULT_TUNNELS_PER_CLIENT, DEFAULT_TUNNELS_TOTAL } from './config.js';
 import { isPrivateAddress, normalizeAddress } from './net.js';
 import {
   decide,
@@ -58,8 +60,11 @@ export interface ProxyOptions {
   connectTimeoutMs?: number;
   /** Both directions idle for this long ends the tunnel (default 10 min). */
   idleTimeoutMs?: number;
-  /** Concurrent tunnels admitted per source (default 256). */
+  /** Subnet mode: concurrent tunnels admitted per source (default 256). */
   maxTunnelsPerSource?: number;
+  maxTunnelsPerClient?: number;
+  maxTunnels?: number;
+  clientOf?: (socket: net.Socket) => string;
   /** Delay before the single retry of an EAI_AGAIN lookup (default 300 ms). */
   resolveRetryMs?: number;
   log?: (line: Record<string, unknown>) => void;
@@ -70,6 +75,7 @@ export interface ProxyStats {
   active: Partial<Record<ProxySource, number>>;
   tunnels: Partial<Record<ProxySource, number>>;
   denied: Partial<Record<ProxySource, number>>;
+  clients?: Record<string, number>;
 }
 
 export interface ProxyServer {
@@ -106,7 +112,8 @@ const SANDBOX_REFUSALS: Record<string, string> = {
   'private-address': 'the host resolves to a refused address',
   unresolved: 'the host does not resolve',
   upstream: 'the host is unreachable',
-  limit: 'too many open tunnels',
+  limit: 'too many open tunnels from this sandbox',
+  'limit-total': 'too many open tunnels in total',
 };
 
 /**
@@ -171,6 +178,10 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxTunnels = options.maxTunnelsPerSource ?? DEFAULT_MAX_TUNNELS;
+  const maxPerClient = options.maxTunnelsPerClient ?? DEFAULT_TUNNELS_PER_CLIENT;
+  const maxTotal = options.maxTunnels ?? DEFAULT_TUNNELS_TOTAL;
+  const clientOf =
+    options.clientOf ?? ((socket: net.Socket) => normalizeAddress(socket.remoteAddress ?? ''));
   const resolveRetryMs = options.resolveRetryMs ?? DEFAULT_RESOLVE_RETRY_MS;
   const log = options.log ?? ((line) => console.log(JSON.stringify(line)));
   const policy = options.policy;
@@ -184,6 +195,22 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   };
   const add = (counter: Partial<Record<ProxySource, number>>, source: ProxySource, n: number) => {
     counter[source] = (counter[source] ?? 0) + n;
+  };
+  const clients = new Map<string, number>();
+  const hold = (source: ProxySource, client: string): void => {
+    add(stats.active, source, 1);
+    clients.set(client, (clients.get(client) ?? 0) + 1);
+  };
+  const release = (source: ProxySource, client: string): void => {
+    add(stats.active, source, -1);
+    const left = (clients.get(client) ?? 0) - 1;
+    if (left > 0) clients.set(client, left);
+    else clients.delete(client);
+  };
+  const overLimit = (source: ProxySource, client: string): 'limit' | 'limit-total' | null => {
+    if (sandbox === null) return (stats.active[source] ?? 0) >= maxTunnels ? 'limit' : null;
+    if ((stats.active[source] ?? 0) >= maxTotal) return 'limit-total';
+    return (clients.get(client) ?? 0) >= maxPerClient ? 'limit' : null;
   };
   const sockets = new Set<net.Socket>();
 
@@ -236,7 +263,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       reason: 'plain-http',
       method: req.method,
       ...target,
-      client: normalizeAddress(req.socket.remoteAddress ?? ''),
+      client: clientOf(req.socket),
     });
     const named = 'host' in target ? ` (${echoed(target.host)}:${target.port})` : '';
     const body = `egress denied: plain HTTP is not forwarded${named}; use HTTPS (CONNECT to port 443)\n`;
@@ -253,7 +280,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   server.on('connect', (req, clientSocket: net.Socket, head: Buffer) => {
     const startedAt = Date.now();
     clientSocket.on('error', () => undefined);
-    const clientAddress = normalizeAddress(clientSocket.remoteAddress ?? '');
+    const clientAddress = clientOf(clientSocket);
     const source: ProxySource = subnet !== null ? sourceOf(subnet, clientAddress) : 'sandbox';
     const target = parseTarget(req.url);
     if (target === null) {
@@ -279,9 +306,10 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     const listed: { list?: SandboxList } = 'list' in decision ? { list: decision.list } : {};
     if (sandbox !== null)
       log({ event: 'allowed', source, host, port, ...listed, client: clientAddress });
-    if ((stats.active[source] ?? 0) >= maxTunnels) {
+    const limit = overLimit(source, clientAddress);
+    if (limit !== null) {
       refuse(clientSocket, 503, source, {
-        reason: 'limit',
+        reason: limit,
         host,
         port,
         ...listed,
@@ -289,7 +317,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       });
       return;
     }
-    add(stats.active, source, 1);
+    hold(source, clientAddress);
     let opened = false;
     void (async () => {
       // A temporary resolver failure (EAI_AGAIN, typical right after boot)
@@ -355,7 +383,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       const finish = (why: string): void => {
         if (finished) return;
         finished = true;
-        add(stats.active, source, -1);
+        release(source, clientAddress);
         sockets.delete(clientSocket);
         sockets.delete(established);
         log({
@@ -383,7 +411,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       clientSocket.pipe(established);
       established.pipe(clientSocket);
     })().finally(() => {
-      if (!opened) add(stats.active, source, -1);
+      if (!opened) release(source, clientAddress);
     });
   });
 
@@ -393,6 +421,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       active: { ...stats.active },
       tunnels: { ...stats.tunnels },
       denied: { ...stats.denied },
+      ...(sandbox !== null ? { clients: Object.fromEntries(clients) } : {}),
     }),
     close: () =>
       new Promise<void>((done) => {

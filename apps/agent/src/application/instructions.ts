@@ -67,16 +67,16 @@ Before blaming your change for a failure, check through the API that the test en
 const SANDBOX_END = `Screenshots and videos show the running app; a video stays in the sandbox for now. Merge requests are not available yet: the bottom line is what you changed and where, with what you verified as its evidence.`;
 
 /** `CODING_PUBLISH=on` (handover section 7, row B3-1): one task merge request per repository. */
-const PUBLISH = `## Publish
+const publish = (draft: boolean) => `## Publish
 
-Screenshots and videos show the running app. When the change is done and verify passed at its current state, publish it with publish: it commits that repository's state to the thread's task branch and opens its one task merge request, or updates it on later calls. Give a short title and a description of what changed and how you verified it; pass the names screenshot and record_video returned as media to show the result in the merge request. publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first. It shows the case, the baseline and candidate results and their revisions in the merge request, attaches a browser case's recordings labelled Before and After, and names any exception. A refused or failed publish changed nothing unless it says its outcome is unconfirmed; then never publish again in this thread and tell the user that a person has to check GitLab. The bottom line names the merge request, what you changed and what you verified.`;
+Screenshots and videos show the running app. When the change is done and verify passed at its current state, publish it with publish: it commits that repository's state to the thread's task branch and opens its one task merge request${draft ? ' as a draft' : ''}, or updates it on later calls${draft ? ' (one already marked ready stays ready)' : ''}. Write the title in the repository's own form, from its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles, with a ticket key only when the thread names one. The description says what changed and why; publish adds the verification section itself, so write none. Pass the names screenshot and record_video returned as media to show the result in the merge request. publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first. It shows the case, the baseline and candidate results and their revisions in the merge request, attaches a browser case's recordings labelled Before and After, and names any exception. A check that fails without your change too (the same check failing with the same diagnostics on the target branch's latest pipeline; a different failure in the same check is yours to fix) is pre-existing: run it with verify and preexisting, giving that evidence as the reason, instead of fixing unrelated code; a check that failed in exec needs such a verify too. A refused or failed publish changed nothing unless it says its outcome is unconfirmed; then never publish again in this thread and tell the user that a person has to check GitLab. The bottom line names the merge request${draft ? ' and whether it is a draft, as publish reported it' : ''}, what you changed and what you verified.`;
 
 type RunLimits = { maxSteps: number; timeoutMs: number };
 
 /** Shared Slack and Studio agent instructions; the coding sections only in their mode. */
 export function nativeInstructions(
   limits: RunLimits,
-  options: { coding?: 'explore' | 'sandbox'; publish?: boolean } = {},
+  options: { coding?: 'explore' | 'sandbox'; publish?: boolean; draft?: boolean } = {},
 ) {
   const shared = [DECIDE, investigate(limits), ASK, OWNERS];
   if (options.coding === 'sandbox')
@@ -87,7 +87,9 @@ export function nativeInstructions(
       SANDBOX_REPOSITORIES,
       PLAN,
       // Without publication the sandbox section is B2's, byte for byte.
-      ...(options.publish ? [SANDBOX.trimEnd(), PUBLISH] : [`${SANDBOX}${SANDBOX_END}`]),
+      ...(options.publish
+        ? [SANDBOX.trimEnd(), publish(options.draft === true)]
+        : [`${SANDBOX}${SANDBOX_END}`]),
     ].join('\n\n');
   return [
     ROLE,

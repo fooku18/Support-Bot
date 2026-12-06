@@ -745,15 +745,19 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-4`). With `off`, sandbox mode stays
-exactly as above. Every publication starts [the pipeline
-watch](#the-pipeline-watch), which reports the task merge request's
-pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0) is only its
-repair budget, the fix runs it may start per watch.
+own execution policy (`sandbox-publish-5`; with
+[draft merge requests](#draft-merge-requests), `sandbox-publish-draft-1`).
+With `off`, sandbox mode stays exactly as above. Every publication starts
+[the pipeline watch](#the-pipeline-watch), which reports the task merge
+request's pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0)
+is only its repair budget, the fix runs it may start per watch.
 
 `publish` takes a project, a title, a description (at most 8000 characters)
-and up to 4 media names that `screenshot` or `record_video` returned. In
-this order:
+and up to 4 media names that `screenshot` or `record_video` returned. The
+title is the merge request's as it is, in the repository's own form (the
+instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
+`CONTRIBUTING` and its recent merged titles); a draft mark the model adds
+(`Draft:`, `[Draft]` or `(Draft)`, as GitLab reads them) is dropped. In this order:
 
 1. **Refusals before anything happens.** A cancelled run, a plan that isn't
    confirmed, a media name that isn't `screenshot-…png` or `video-…mp4` and
@@ -765,7 +769,9 @@ this order:
    the mirror is what is published.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
-   (any edit needs a fresh `verify`); the tree is then copied into the
+   (any edit needs a fresh `verify`), or failed there and been declared
+   pre-existing (below) while another check passed there, and every check
+   that failed in `exec` must have a later `verify` of it or one that replaced it; the tree is then copied into the
    workspace's candidate store (`verified-snapshots/project-<id>`) and its
    hashes are checked again when the commit's blobs are written.
    Still under the lock, a checkout of the thread's acceptance case needs
@@ -796,9 +802,18 @@ this order:
    are the checkout's project, never a fork. The bot section of its
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown
-   (uploaded to that project only), the task, run, commit and tree, the
-   verification, and the task marker as its last line; follow-ups replace only that section and keep the title a
-   person changed. The tool runtime replaces the section in the description
+   (uploaded to that project only), a `## How I verified` table (each
+   `verify` command, its result and its tree, then the failures declared
+   pre-existing with their reasons, and on a draft "Pipeline: running; this
+   merge request stays a draft until it passes."; each command, directory
+   and reason redacted like the description before it is cut; at most
+   8,000 characters, failures and the newest checks first, then "… and N
+   more checks"), the task, run, commit
+   and tree, and the task marker as its last line. The title and that
+   description, with room for the media, are checked against GitLab's
+   limits before the branch is pushed. Follow-ups replace only
+   that section, keep the title a person changed and keep the merge
+   request's draft state. The tool runtime replaces the section in the description
    it reads right before the write, guarded by GitLab's `lock_version`
    (GitLab 19.7 and later; an earlier GitLab has no such check); a
    person's save in between makes GitLab refuse the write, and the step
@@ -830,6 +845,37 @@ With an uncertain receipt, the answer says "Publication outcome
 unconfirmed", every later `publish` in the thread is refused (`publication_uncertain_do_not_replay`), and an operator settles it
 on GitLab. A confirmed receipt adds a "Verified publication" line with the
 merge request to the answer. The run's inspection lists the receipts.
+
+**Pre-existing failures.** `verify` takes `preexisting: { reason }` (20 to
+240 characters) for a check that fails without the change too, for
+example the same job with the same diagnostics on the target branch's
+latest pipeline. The result
+stays `failed` and keeps the reason; publication accepts it at the tree it
+ran on when another check passed there, and the merge request lists it.
+A check that passes, is killed or times out is not recorded as
+pre-existing. `exec` records each check-like command that exits non-zero,
+is killed or times out (a program or script
+named like `test`, `lint`, `check`, `typecheck`, `knip`, `tsc`, `eslint`,
+`jest`, `vitest`, `phpunit`, `phpstan`, `pytest`, `mypy`, or `go test` and
+`go vet`; for a runner such as `npm`, `pnpm`, `yarn`, `make` or `composer`,
+any of its words but options and paths, so `npm --prefix web run test`
+counts), with its working directory, in `failedChecks`; publication
+refuses until a `verify` of the same command in the same directory ran
+(fixed, or declared pre-existing) or a passing `verify` replaced it (below). Neither verifications nor failed checks
+have a limit (a run has its step budget) and none is forgotten; of the
+verifications `replaces` retired, the checkout keeps the 50 most recent.
+Verification records are kept per command, matched exactly after trimming
+its ends (whitespace inside it, also in quotes, counts), and working
+directory. `checkouts.json` has version 2; a checkout recorded by an
+earlier version keeps its files but starts with no verification, so
+publication needs fresh checks. `verify`'s
+`replaces` names the
+replaced check's `cwd` when its command is a verification or a failed check
+in more than one directory, or the replacement is refused; the retired record
+keeps the replacing command and its directory. `replaces` also retires a
+check that failed in `exec`, under the same rule: the replacing check passes
+on a tree other than the one the failure ran on, and the failure stays as a
+retired record.
 
 **Closing and reopening.** On a request in the thread, `close_merge_request`
 closes the thread's task merge requests (all, or the one of a named
@@ -936,8 +982,10 @@ pass's reads stays.
 
 **The pass.** Every minute, before the task-completion sweep, the agent
 reads each watched task merge request through the publication's GitLab
-assignment (read only: `get_merge_request`, `get_merge_request_pipelines`,
-`get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6 and later).
+assignment (`get_merge_request`, `get_merge_request_pipelines`,
+`get_commit`, `get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6
+and later). Its only GitLab write is `mark_merge_request_ready`, with draft merge
+requests on ([below](#draft-merge-requests)).
 A workspace with an active run is skipped, also when a run starts during
 the pass's reads. A read that fails, also while
 the channel no longer has the recorded GitLab assignment, keeps the watch
@@ -954,11 +1002,13 @@ can't be resolved isn't judged. In order:
    GitLab to catch up.
 3. The pipeline is the merge request's pipeline for the published commit,
    or a merged-results or merge-train pipeline created since the
-   publication began (before its push). None after 30 minutes ends the
+   publication began (before its push) whose merge commit has the published
+   commit among its parents (`get_commit`). None after 30 minutes ends the
    watch. A running or pending pipeline waits; the sandbox stays hot
    meanwhile (see below).
-4. `success` ends the watch. `canceled`, `skipped` and `manual` (a manual
-   job waits) end it.
+4. `success` ends the watch; with draft merge requests it first marks the
+   merge request ready ([below](#draft-merge-requests)). `canceled`,
+   `skipped` and `manual` (a manual job waits) end it.
 5. `failed`: with `CI_FIX_MAX_ATTEMPTS=0` (automatic repair is off), the watch
    ends. Otherwise, once the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
    it ends unless the same pipeline qualifies for a settings retry on its
@@ -1014,10 +1064,11 @@ check read; without it the run stops (`ci_fix_assignment_revoked`), so
 job logs never reach a run of a channel that lost them. While the fix run
 waits on a question (also before its notice is posted), the watch waits
 too; a question that was cancelled or withdrawn with the failure notice
-(changed settings) no longer counts. An unpublished fix ends the watch unless it qualifies for a
-settings retry. If the second retry also records a transient settings refusal
-and publishes nothing, the watch ends with `config-unavailable` and asks a
-person to take over. When the watch ends while its fix run still
+(changed settings) no longer counts. A fix run that ended without
+publishing a new commit ends the watch unless it qualifies for a settings
+retry; its publication without one says so. If the second retry also records
+a transient settings refusal and publishes nothing, the watch ends with
+`config-unavailable` and asks a person to take over. When the watch ends while its fix run still
 holds a question (for example at its expiry), the question is withdrawn:
 it could not be answered without the watch. The report says so, and the
 next message in the thread starts a new request. Only that watch's fix run
@@ -1057,6 +1108,24 @@ or a send that fails, leaves the thread without it (one end, at most one
 send). Then the record goes, and the
 task-completion check runs for the workspace.
 
+A fix run is told that a job is pre-existing only when the same check
+fails with the same diagnostics (the job, its failing tests or files and
+their messages) on the latest pipeline of the target branch; a different
+failure in the same job is the task's to fix. For a pre-existing failure it
+changes no code and, after its last change, declares the check pre-existing
+with `verify` where the sandbox can run it. When only some failed jobs are
+pre-existing, it fixes the others and publishes as usual. When every failed
+job is pre-existing, it publishes after those runs (the merge request lists
+them, without a new commit) once another check passed at that tree, or
+publishes nothing when the sandbox can't run one of their checks or no other
+check passes there. It names a pre-existing failure in the thread and, with draft merge
+requests and every failed job pre-existing, says that the merge request
+stays a draft while its pipeline fails. A draft
+stays a draft while its pipeline fails on declared pre-existing failures; a
+green pipeline the watch sees marks it ready even when a check was declared
+pre-existing, and the verification section shows the declaration to the
+reviewer.
+
 **The sandbox meanwhile.** A watch never suspends the sandbox. The
 Kubernetes provider's idle sweep (`SANDBOX_IDLE_TTL_SECONDS`) skips a
 workspace that has a pending record or a watch that hasn't finished
@@ -1076,6 +1145,67 @@ user's cancel still suspends the sandbox; the watch goes on, and a fix run
 resumes it like any step. The park TTL and the parked limit never close a
 watched sandbox. The static sandbox (Compose) has no idle sweep: only a
 cancel suspends it.
+
+### Draft merge requests
+
+`CODING_MR_DRAFT=on` (needs `CODING_PUBLISH=on`) opens each task
+merge request as a draft (`Draft: <title>`). The publish result and the
+answer report the merge request's state: a draft stays one while its
+pipeline runs, and the agent marks it ready once the pipeline passed,
+requesting review from the users in `CODING_MR_REVIEWERS` (a comma list of
+at most 5 GitLab usernames; empty by default). A follow-up publication keeps
+the merge request's draft state, also one a person changed; for a merge
+request that is already ready, the result says it stays ready.
+
+When the watched pipeline passed, the watch sends
+`mark_merge_request_ready` through the publication's GitLab assignment (its
+only write; [GitLab](gitlab.md#marking-a-draft-ready)) and then reports
+"CI passed: … Marked ready; review requested from @x. The CI watch ends."
+A merged results or merge train pipeline counts only when it has a valid
+creation time after the publication and its commit is a merge whose parents
+include the watched commit (`get_commit`); a commit
+GitLab answers with its own "404 Commit Not Found", in a body read whole,
+skips that pipeline, and
+any other failed or incomplete answer keeps the watch for the next pass. The watch
+sends the write holding the thread's task lock, and only while no run of
+the thread is active, the watch is still the current one and the agent is
+neither fenced for a deploy drain nor shutting down; otherwise it tries
+again on the next pass. The tool runtime refuses the write unless the
+merge request is still the task's, open, and at the commit whose pipeline
+passed, and redacts its refusals like its answers. The watch checks the answer: the same merge request, open, at the
+watched commit, with its title and no draft flag, or the outcome is
+unconfirmed; a reviewer GitLab left out (no access to the project) is named
+in the report for a person to ask, and one it cannot see because GitLab's
+reviewer list is cut, missing or malformed is reported as unconfirmed. A refusal before anything was sent that no
+retry changes ends the watch with the reason: GitLab's well-formed user
+records (each with a positive ID, a username and a state) hold no active
+user for a reviewer, the merge request is closed or merged, positively not
+the task's (another non-empty branch, another positive project ID, or no
+task section) or at another valid head commit, or
+GitLab refused the token (401 or 403). Any other refusal (a failed or
+incomplete read, a missing or malformed field, the CLI runtime not ready)
+is tried again on the
+next pass, until the watch expires. GitLab's refusal of the write ends the
+watch with the reason, except a 409 or 429, which the next pass tries
+again, also when the refusal's body was cut. The reviewer lookups, the read
+and the write share the call's one deadline; a write its deadline reached
+before it was sent is not sent and is tried again, one interrupted during
+its answer is unconfirmed. An
+unconfirmed outcome (also a failed check after the write was sent, unless
+GitLab refused the write with a 3xx or 4xx) ends it saying so, without
+claiming the draft state. The watch saves the end of a ready write before
+it releases the task lock, so a run that starts next cannot make it send
+the write again. A failure before the call (the
+task lock, the admin settings read, the channel's assignment, the CLI
+runtime's readiness) keeps the watch for the next pass, as for a read, and so
+does a head commit the watch's own read of the merge request answers missing
+or malformed. A pipeline that passes while a settings retry of its fix run is
+pending is marked ready like any other pass. Every end but a pass, a merge, a
+close and an unconfirmed ready write adds "!N stays a draft." when the
+watch saw the merge request as a draft, among them `repair-off`,
+`config-unavailable` and `pipeline-changed`; the report itself says what a
+person must do. A failed ready write names the merge request with its link
+like the watch's other blocker reports.
 
 ## `admin-cli sandbox-check`
 

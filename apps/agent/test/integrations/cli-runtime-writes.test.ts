@@ -3,7 +3,8 @@
  * `CODING_PUBLISH` must be `on`, checked before any upstream call. Reads work
  * either way. An update of the agent's section reads the merge request whole
  * and unredacted first and sends a person's text back unchanged. A state
- * change reads it first too and goes only to the task's own merge request.
+ * change reads it first too and goes only to the task's own merge request,
+ * and so does marking a draft ready.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -14,7 +15,11 @@ import {
 } from '../../../tool-runtime/src/main.js';
 import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
 import type { GitlabFetch } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import { BOT_END, BOT_START } from '../../src/integrations/gitlab/mr-bot-section.js';
+import {
+  BOT_END,
+  BOT_START,
+  PIPELINE_RUNNING_LINE,
+} from '../../src/integrations/gitlab/mr-bot-section.js';
 
 const TEAM = 'T0TEAM1';
 const INSTANCE = 'ti_0000000000000001';
@@ -38,6 +43,12 @@ const taskMr = (fields: Record<string, unknown> = {}, before = '', after = '') =
   ...fields,
 });
 
+const SHA = 'c'.repeat(40);
+const USERS = [
+  { id: 21, username: 'CodeReviewer', state: 'active' },
+  { id: 22, username: 'gone', state: 'blocked' },
+];
+
 interface Seen {
   method: string;
   path: string;
@@ -51,8 +62,10 @@ interface Seen {
  */
 function runtime(
   codingPublish?: boolean,
-  mr: () => Response = () => Response.json(taskMr()),
-  put?: () => Response,
+  mr: () => Response | Promise<Response> = () => Response.json(taskMr()),
+  put?: (init: RequestInit) => Response,
+  onUsers: () => void = () => {},
+  users?: () => Response,
 ) {
   const seen: Seen[] = [];
   const fetchImpl: GitlabFetch = async (url, init) => {
@@ -62,6 +75,12 @@ function runtime(
       headers: init.headers as Record<string, string>,
       body: init.body,
     });
+    if (url.pathname === '/api/v4/users') {
+      onUsers();
+      if (users) return users();
+      const wanted = (url.searchParams.get('username') ?? '').toLowerCase();
+      return Response.json(USERS.filter((user) => user.username.toLowerCase() === wanted));
+    }
     if (url.pathname.endsWith('/uploads'))
       return Response.json(
         {
@@ -71,7 +90,7 @@ function runtime(
         },
         { status: 201 },
       );
-    if (init.method === 'PUT' && put) return put();
+    if (init.method === 'PUT' && put) return put(init);
     if (init.method === 'POST' || init.method === 'PUT')
       return Response.json({ iid: 3, title: 'T', state: 'opened' }, { status: 201 });
     if (url.pathname.endsWith('/merge_requests/3')) return mr();
@@ -148,6 +167,17 @@ const stateChange = (state_event: 'close' | 'reopen', fields: Record<string, unk
     ...fields,
   });
 
+const markReady = (fields: Record<string, unknown> = {}) =>
+  call('mark_merge_request_ready', {
+    project: 4242,
+    merge_request_iid: 3,
+    task: TASK,
+    expected_target_branch: 'main',
+    expected_sha: SHA,
+    reviewers: ['codereviewer'],
+    ...fields,
+  });
+
 afterEach(() => setInstanceRegistry(null));
 
 describe('CODING_PUBLISH in the CLI runtime', () => {
@@ -181,6 +211,7 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
       { ...writes[1]!, operationArgs: { project: 'group/app', merge_request_iid: 3 } },
       { ...writes[2]!, instanceId: 'ti_ffffffffffffffff' },
       stateChange('close'),
+      markReady(),
     ];
     for (const body of refusals)
       expect((await handleGitlab(body)).refused).toMatch(/CODING_PUBLISH is not on/);
@@ -577,5 +608,388 @@ describe("a state change of the task's merge request", () => {
       expect(answer.refused).toMatch(pattern);
     }
     expect(seen).toEqual([]);
+  });
+});
+
+describe("marking the task's draft merge request ready", () => {
+  const draftMr = (fields: Record<string, unknown> = {}) =>
+    Response.json(
+      taskMr({
+        title: 'Draft: Fix the filter',
+        draft: true,
+        sha: SHA,
+        reviewers: [{ id: 11, username: 'someone' }],
+        ...fields,
+      }),
+    );
+  const notSent = (reason: string) => `merge request ready not sent: ${reason}`;
+
+  it('drops the draft prefix and adds the reviewers to the current ones in one PUT', async () => {
+    const seen = runtime(true, () => draftMr());
+    expect(await handleGitlab(markReady())).toMatchObject({ status: 'completed' });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'GET /api/v4/users',
+      'GET /api/v4/projects/4242/merge_requests/3',
+      'PUT /api/v4/projects/4242/merge_requests/3',
+    ]);
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({
+      title: 'Fix the filter',
+      reviewer_ids: [11, 21],
+      lock_version: 5,
+    });
+    for (const s of seen) expect(s.headers['private-token']).toBe('runtime-held-secret');
+  });
+
+  it('sends only what is missing, and nothing when the MR is ready with every reviewer', async () => {
+    let seen = runtime(true, () => draftMr({ title: 'Fix', draft: false }));
+    await handleGitlab(markReady());
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({
+      reviewer_ids: [11, 21],
+      lock_version: 5,
+    });
+    seen = runtime(true, () => draftMr({ reviewers: [{ id: 21, username: 'CodeReviewer' }] }));
+    await handleGitlab(markReady());
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({
+      title: 'Fix the filter',
+      lock_version: 5,
+    });
+    seen = runtime(true, () =>
+      draftMr({ title: 'Fix', draft: false, reviewers: [{ id: 21, username: 'CodeReviewer' }] }),
+    );
+    const answer = await handleGitlab(markReady());
+    expect(answer).toMatchObject({ status: 'completed', httpStatus: 200 });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
+    expect(JSON.parse(answer.output)).toMatchObject({
+      iid: 3,
+      title: 'Fix',
+      draft: false,
+      reviewers: [{ id: 21, username: 'CodeReviewer' }],
+    });
+    expect(JSON.parse(answer.output)).not.toHaveProperty('description');
+    seen = runtime(true, () => draftMr({ title: 'Fix', draft: false }));
+    await handleGitlab(markReady({ reviewers: [] }));
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('reads the head after the reviewer lookups, so a push during them refuses the write', async () => {
+    let pushed = false;
+    const seen = runtime(
+      true,
+      () => draftMr(pushed ? { sha: 'd'.repeat(40) } : {}),
+      undefined,
+      () => {
+        pushed = true;
+      },
+    );
+    expect(await handleGitlab(markReady())).toMatchObject({
+      status: 'not_run',
+      refused: notSent(
+        'the merge request has another head commit than the one whose pipeline passed',
+      ),
+    });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
+  });
+
+  it("replaces the section's running pipeline line, and keeps a person's text", async () => {
+    const section = `${BOT_START}\n## How I verified\n\n${PIPELINE_RUNNING_LINE}\n[task:${TASK}]\n${BOT_END}`;
+    let seen = runtime(true, () =>
+      draftMr({ description: `Intro by a person.\n\n${section}\n\nOutro.` }),
+    );
+    await handleGitlab(markReady());
+    expect(JSON.parse(seen[2]!.body as string)).toEqual({
+      title: 'Fix the filter',
+      reviewer_ids: [11, 21],
+      description: `Intro by a person.\n\n${BOT_START}\n## How I verified\n\nPipeline: passed on ${SHA.slice(0, 12)}; marked ready.\n[task:${TASK}]\n${BOT_END}\n\nOutro.`,
+      lock_version: 5,
+    });
+    seen = runtime(true, () =>
+      draftMr({
+        title: 'Fix',
+        draft: false,
+        reviewers: [{ id: 21, username: 'CodeReviewer' }],
+        description: section,
+      }),
+    );
+    await handleGitlab(markReady());
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET', 'PUT']);
+    expect(Object.keys(JSON.parse(seen[2]!.body as string)).sort()).toEqual([
+      'description',
+      'lock_version',
+    ]);
+  });
+
+  it.each<[string, () => Response, Record<string, unknown>, string, boolean]>([
+    [
+      'a moved head',
+      () => draftMr({ sha: 'd'.repeat(40) }),
+      {},
+      notSent('the merge request has another head commit than the one whose pipeline passed'),
+      true,
+    ],
+    [
+      'a missing head',
+      () => draftMr({ sha: undefined }),
+      {},
+      notSent('the merge request has another head commit than the one whose pipeline passed'),
+      false,
+    ],
+    ...['', 'abc123', 'D'.repeat(40), 'd'.repeat(39)].map(
+      (sha): [string, () => Response, Record<string, unknown>, string, boolean] => [
+        `an invalid head "${sha}"`,
+        () => draftMr({ sha }),
+        {},
+        notSent('the merge request has another head commit than the one whose pipeline passed'),
+        false,
+      ],
+    ),
+    [
+      'a missing IID',
+      () => draftMr({ iid: undefined }),
+      {},
+      notSent('GitLab answered another merge request'),
+      false,
+    ],
+    [
+      'a missing project ID',
+      () => draftMr({ project_id: undefined }),
+      {},
+      notSent('GitLab answered another merge request'),
+      false,
+    ],
+    ...[
+      ['an IID of 0', { iid: 0 }, 'GitLab answered another merge request'],
+      ['a negative project ID', { project_id: -4242 }, 'GitLab answered another merge request'],
+      [
+        'a source project ID of 0',
+        { source_project_id: 0 },
+        'the merge request comes from another project',
+      ],
+      ['an empty target branch', { target_branch: '' }, 'the merge request was retargeted'],
+      [
+        'an empty source branch',
+        { source_branch: '' },
+        'the merge request is not the task merge request',
+      ],
+    ].map(
+      ([label, fields, reason]): [
+        string,
+        () => Response,
+        Record<string, unknown>,
+        string,
+        boolean,
+      ] => [
+        label as string,
+        () => draftMr(fields as Record<string, unknown>),
+        {},
+        notSent(reason as string),
+        false,
+      ],
+    ),
+    [
+      'a missing source project ID',
+      () => draftMr({ source_project_id: undefined }),
+      {},
+      notSent('the merge request comes from another project'),
+      false,
+    ],
+    [
+      'a closed MR',
+      () => draftMr({ state: 'closed' }),
+      {},
+      notSent('the merge request is closed'),
+      true,
+    ],
+    [
+      'a merged MR',
+      () => draftMr({ state: 'merged' }),
+      {},
+      notSent('the merge request is merged'),
+      true,
+    ],
+    [
+      'a locked MR',
+      () => draftMr({ state: 'locked' }),
+      {},
+      notSent('the merge request is locked'),
+      false,
+    ],
+    [
+      'a retarget',
+      () => draftMr({ target_branch: 'release/1' }),
+      {},
+      notSent('the merge request was retargeted'),
+      true,
+    ],
+    [
+      'a missing target branch',
+      () => draftMr({ target_branch: undefined }),
+      {},
+      notSent('the merge request was retargeted'),
+      false,
+    ],
+    [
+      "another task's MR",
+      () => draftMr({ source_branch: 'feature/x' }),
+      {},
+      notSent('the merge request is not the task merge request'),
+      true,
+    ],
+    [
+      'a fork',
+      () => draftMr({ source_project_id: 99 }),
+      {},
+      notSent('the merge request comes from another project'),
+      true,
+    ],
+    [
+      'an unknown reviewer',
+      () => draftMr(),
+      { reviewers: ['nobody'] },
+      notSent('the reviewer @nobody is not a GitLab user'),
+      true,
+    ],
+    [
+      'a blocked reviewer',
+      () => draftMr(),
+      { reviewers: ['gone'] },
+      notSent('the reviewer @gone is not an active user'),
+      true,
+    ],
+    [
+      'unreadable reviewers',
+      () => draftMr({ reviewers: [{ username: 'x' }] }),
+      {},
+      notSent('its reviewers could not be read'),
+      false,
+    ],
+    [
+      'a draft title with no other text',
+      () => draftMr({ title: 'Draft: [Draft]' }),
+      {},
+      notSent('its title has no text besides the draft mark'),
+      true,
+    ],
+    ...[0, -11, 1.5, '11'].map(
+      (id): [string, () => Response, Record<string, unknown>, string, boolean] => [
+        `a current reviewer with the ID ${JSON.stringify(id)}`,
+        () => draftMr({ reviewers: [{ id, username: 'someone' }] }),
+        {},
+        notSent('its reviewers could not be read'),
+        false,
+      ],
+    ),
+    [
+      'a forbidden read',
+      () => Response.json({ message: '403 Forbidden' }, { status: 403 }),
+      {},
+      notSent('GitLab refused the read (HTTP 403)'),
+      true,
+    ],
+    [
+      'a failed read',
+      () => Response.json({ message: 'boom' }, { status: 502 }),
+      {},
+      notSent('its description could not be read whole'),
+      false,
+    ],
+  ])('is not sent for %s', async (_label, mr, fields, refused, final) => {
+    const seen = runtime(true, mr);
+    const answer = await handleGitlab(markReady(fields));
+    expect(answer).toMatchObject({ status: 'not_run', refused });
+    expect(answer.final === true).toBe(final);
+    expect(seen.map((s) => s.method).filter((method) => method !== 'GET')).toEqual([]);
+  });
+
+  it('redacts the credential from a refusal that quotes GitLab', async () => {
+    runtime(true, () => draftMr({ state: 'runtime-held-secret' }));
+    const answer = await handleGitlab(markReady());
+    expect(answer).toMatchObject({
+      status: 'not_run',
+      refused: notSent('the merge request is [redacted]'),
+      output: notSent('the merge request is [redacted]'),
+    });
+    expect(JSON.stringify(answer)).not.toContain('runtime-held-secret');
+  });
+
+  it.each<[string, unknown, string, boolean]>([
+    ['no user', [], 'the reviewer @codereviewer is not a GitLab user', true],
+    [
+      'only other users',
+      [{ id: 30, username: 'someone', state: 'active' }],
+      'the reviewer @codereviewer is not a GitLab user',
+      true,
+    ],
+    [
+      'a record without its ID',
+      [{ username: 'CodeReviewer', state: 'active' }],
+      'the reviewer @codereviewer could not be looked up',
+      false,
+    ],
+    [
+      'a record without its state',
+      [{ id: 21, username: 'CodeReviewer' }],
+      'the reviewer @codereviewer could not be looked up',
+      false,
+    ],
+    [
+      'a partial list',
+      [{ id: 30, username: 'someone', state: 'active' }, null],
+      'the reviewer @codereviewer could not be looked up',
+      false,
+    ],
+    ['no list', { message: 'odd' }, 'the reviewer @codereviewer could not be looked up', false],
+    ...[
+      { id: 0, username: 'someone', state: 'active' },
+      { id: -3, username: 'someone', state: 'active' },
+      { id: 1.5, username: 'someone', state: 'active' },
+      { id: 30, username: '', state: 'active' },
+      { id: 30, username: 'someone', state: '' },
+    ].map((record): [string, unknown, string, boolean] => [
+      `a record ${JSON.stringify(record)}`,
+      [record],
+      'the reviewer @codereviewer could not be looked up',
+      false,
+    ]),
+  ])('looks a reviewer up: %s', async (_label, answer, reason, final) => {
+    const seen = runtime(
+      true,
+      () => draftMr(),
+      undefined,
+      () => {},
+      () => Response.json(answer),
+    );
+    const result = await handleGitlab(markReady());
+    expect(result).toMatchObject({ status: 'not_run', refused: notSent(reason) });
+    expect(result.final === true).toBe(final);
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it("sends nothing when the reads used up the call's time, and stays uncertain when the time runs out during the answer", async () => {
+    let seen = runtime(true, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return draftMr();
+    });
+    expect(await handleGitlab({ ...markReady(), timeoutMs: 40 })).toMatchObject({
+      status: 'not_run',
+      refused: 'GitLab request not sent: the call ran out of time',
+    });
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
+    seen = runtime(
+      true,
+      () => draftMr(),
+      (init) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const answer = await handleGitlab({ ...markReady(), timeoutMs: 100 });
+    expect(answer.status).toBe('timed_out');
+    expect(answer).not.toHaveProperty('refused');
+    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET', 'PUT']);
   });
 });

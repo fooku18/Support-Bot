@@ -857,6 +857,7 @@ export class SandboxSession {
     /** Epoch milliseconds: the command is killed then. */
     deadlineAt: number;
     replaces?: VerificationReplacement;
+    preexisting?: { reason: string };
   }): Promise<CommandOutcome> {
     const timeoutMs = args.deadlineAt - Date.now();
     if (timeoutMs < 1000)
@@ -871,6 +872,7 @@ export class SandboxSession {
       command: args.command,
       cwd: args.cwd,
       replaces: args.replaces,
+      preexisting: args.preexisting,
       timeoutMs,
     });
   }

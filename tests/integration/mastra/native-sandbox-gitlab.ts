@@ -15,7 +15,8 @@
  * B3 publication: `git-receive-pack` into the bare repositories (authorized
  * like the reads, each push recorded with the branch heads after it), and
  * `get_current_user`, `list_merge_requests`, `get_merge_request`,
- * `create_merge_request`, `update_merge_request`, `set_merge_request_state` and `POST
+ * `create_merge_request`, `update_merge_request`, `set_merge_request_state`,
+ * `mark_merge_request_ready` (with `GET /users?username=`) and `POST
  * /projects/:id/uploads` in GitLab's REST shapes, which the real adapter
  * (`gitlab-rest-adapter.ts`) normalizes. The control route makes the next
  * call of one operation time out (GitLab applies it, the answer never comes)
@@ -43,6 +44,8 @@ export const SECOND_PROJECT = { id: 4243, path: 't3/second-fixture', branch: 'ma
 const PROJECTS = [SANDBOX_PROJECT, SECOND_PROJECT] as const;
 type Project = (typeof PROJECTS)[number];
 /** The GitLab token's own user: it authors every publication. */
+export const GITLAB_REVIEWER = { id: 78, username: 't3-reviewer', name: 'T3 Reviewer' } as const;
+
 export const GITLAB_USER = {
   id: 77,
   username: 't3-bot',
@@ -213,6 +216,7 @@ interface FakeMr {
   /** GitLab's revision of the title and description. */
   lock_version: number;
   closed_by: number | null;
+  reviewer_ids: number[];
   created_at: string;
   updated_at: string;
 }
@@ -360,7 +364,12 @@ export function serveGitlab(options: {
     sha: head(project, mr.source_branch),
     web_url: `https://gitlab.example.com/${project.path}/-/merge_requests/${mr.iid}`,
     author: { id: GITLAB_USER.id, username: GITLAB_USER.username, name: GITLAB_USER.name },
-    draft: false,
+    draft: /^Draft:/i.test(mr.title),
+    reviewers: mr.reviewer_ids.map((id) =>
+      id === GITLAB_REVIEWER.id
+        ? { ...GITLAB_REVIEWER }
+        : { id, username: `user-${id}`, name: `User ${id}` },
+    ),
     created_at: mr.created_at,
     updated_at: mr.updated_at,
     merged_at: mr.state === 'merged' ? mr.updated_at : null,
@@ -395,6 +404,17 @@ export function serveGitlab(options: {
     if (method === 'GET' && route === 'user') {
       entry.operation = 'get_current_user';
       return json(res, 200, GITLAB_USER);
+    }
+    if (method === 'GET' && route === 'users') {
+      entry.operation = 'find_user';
+      const wanted = (url.searchParams.get('username') ?? '').toLowerCase();
+      return json(
+        res,
+        200,
+        [GITLAB_USER, GITLAB_REVIEWER]
+          .filter((user) => user.username === wanted)
+          .map((user) => ({ ...user, state: 'active' })),
+      );
     }
     const match = /^projects\/([^/]+)(\/.*)?$/.exec(route);
     const project = match ? projectOf(match[1]!) : undefined;
@@ -450,6 +470,7 @@ export function serveGitlab(options: {
           target_branch: String(body.target_branch ?? ''),
           lock_version: 0,
           closed_by: null,
+          reviewer_ids: [],
           created_at: now,
           updated_at: now,
         };
@@ -507,6 +528,14 @@ export function serveGitlab(options: {
           body.lock_version !== mr.lock_version
         )
           return json(res, 409, { message: ['The merge request was changed by someone else'] });
+        if ('reviewer_ids' in body) {
+          entry.operation = 'mark_merge_request_ready';
+          entry.body = Object.keys(body).sort();
+          if (!Array.isArray(body.reviewer_ids)) return json(res, 400, { message: 'reviewer_ids' });
+          mr.reviewer_ids = (body.reviewer_ids as number[]).filter(
+            (id) => id === GITLAB_REVIEWER.id || mr.reviewer_ids.includes(id),
+          );
+        }
         if (typeof body.title === 'string') mr.title = body.title;
         if (typeof body.description === 'string') mr.description = body.description;
         mr.lock_version += 1;

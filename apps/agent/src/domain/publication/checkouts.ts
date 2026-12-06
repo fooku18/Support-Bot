@@ -50,16 +50,18 @@ import type { TransferPolicy } from '../../../../tree-transfer/src/transfer.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { createRecordFile, sandboxWorkspaceEstablished } from '../sandbox/workspace-records.js';
 
-export const CHECKOUTS_STATE_VERSION = 1;
+export const CHECKOUTS_STATE_VERSION = 2;
 
 export interface VerificationReplacement {
   command: string;
+  cwd?: string;
   reason: string;
 }
 
 /** One declared verification command and its latest result for a checkout. */
 export interface VerificationRecord {
   command: string;
+  cwd: string;
   /** Retained evidence of an explicit replacement; never an active requirement. */
   supersededBy?: VerificationReplacement & { treeDigest: string; runSeq: number; atMs: number };
   status: 'passed' | 'failed' | 'timed_out' | 'not_run';
@@ -68,14 +70,103 @@ export interface VerificationRecord {
   treeDigest: string;
   /** Why a command that exited 0 still failed (its changes were not mirrored). */
   reason?: string | null;
+  preexisting?: string;
   durationMs: number;
   runSeq: number;
   atMs: number;
 }
 
+export interface FailedCheck {
+  command: string;
+  cwd: string;
+  treeDigest: string;
+  timedOut?: boolean;
+  runSeq: number;
+  atMs: number;
+}
+
+const MAX_RETIRED = 50;
+export const PREEXISTING_REASON_MIN = 20;
+export const PREEXISTING_REASON_MAX = 240;
+
+const CHECK_NAME =
+  /(?:^|[^a-z])(?:test|tests|lint|check|typecheck|knip|tsc|eslint|jest|vitest|phpunit|phpstan|pytest|mypy)(?:$|[^a-z])/i;
+const RUNNERS = new Set([
+  'npm',
+  'npx',
+  'pnpm',
+  'pnpx',
+  'yarn',
+  'bun',
+  'bunx',
+  'make',
+  'task',
+  'just',
+  'composer',
+  'php',
+  'python',
+  'python3',
+  'poetry',
+  'uv',
+  'tox',
+  'nox',
+  'cargo',
+  'mvn',
+  'gradle',
+  'gradlew',
+]);
+const WRAPPERS = new Set(['env', 'time', 'timeout', 'nice', 'sudo', 'exec', 'command']);
+
+const sameCheck = (entry: { command: string; cwd: string }, command: string, cwd: string) =>
+  entry.command === command && entry.cwd === cwd;
+
+const checkLabel = (entry: { command: string; cwd: string }) =>
+  `${entry.command.slice(0, 120)}${entry.cwd ? ` (in ${entry.cwd.slice(0, 120)})` : ''}`;
+
+function failureNote(entry: VerificationRecord): string {
+  if (entry.preexisting !== undefined)
+    return ' (declared pre-existing on an older tree: re-run it)';
+  return entry.reason ? ` (${entry.reason.slice(0, 200)})` : '';
+}
+
+function declaredNote(status: VerificationRecord['status'], preexisting: boolean): string {
+  if (preexisting) return ', declared pre-existing';
+  return status === 'passed'
+    ? ', so it is not pre-existing'
+    : ', not declared pre-existing: only a check that ran to a failure can be';
+}
+
+export function isCheckCommand(command: string): boolean {
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    const words = segment
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word !== '' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+    while (words.length > 0 && WRAPPERS.has(words[0]!)) {
+      words.shift();
+      while (words.length > 0 && (words[0]!.startsWith('-') || /^[0-9.]+[smhd]?$/.test(words[0]!)))
+        words.shift();
+    }
+    const program = (words[0] ?? '').split('/').pop() ?? '';
+    if (CHECK_NAME.test(program)) return true;
+    const args = words.slice(1).filter((word) => !word.startsWith('-') && !word.includes('/'));
+    if (program === 'go' && args.some((word) => word === 'test' || word === 'vet')) return true;
+    if (RUNNERS.has(program) && args.some((word) => CHECK_NAME.test(word))) return true;
+  }
+  return false;
+}
+
 /** Historical failures remain inspectable but cannot satisfy or block active requirements. */
 export function activeVerifications(record: CheckoutRecord): VerificationRecord[] {
   return record.verifications.filter((entry) => entry.supersededBy === undefined);
+}
+
+function withRecentRetired(verifications: VerificationRecord[]): VerificationRecord[] {
+  const dropped = verifications
+    .filter((entry) => entry.supersededBy !== undefined)
+    .sort((a, b) => b.supersededBy!.atMs - a.supersededBy!.atMs)
+    .slice(MAX_RETIRED);
+  return verifications.filter((entry) => !dropped.includes(entry));
 }
 
 export interface CheckoutRecord {
@@ -96,10 +187,11 @@ export interface CheckoutRecord {
   webUrl: string | null;
   clonedAtMs: number;
   verifications: VerificationRecord[];
+  failedChecks?: FailedCheck[];
 }
 
 interface CheckoutsState {
-  version: typeof CHECKOUTS_STATE_VERSION;
+  version: number;
   checkouts: CheckoutRecord[];
 }
 
@@ -179,7 +271,8 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
   } catch {
     throw unreadable('not JSON');
   }
-  if (parsed.version !== CHECKOUTS_STATE_VERSION || !Array.isArray(parsed.checkouts))
+  const earlier = parsed.version === CHECKOUTS_STATE_VERSION - 1;
+  if ((parsed.version !== CHECKOUTS_STATE_VERSION && !earlier) || !Array.isArray(parsed.checkouts))
     throw unreadable('an unknown format');
   for (const record of parsed.checkouts as unknown[]) {
     const entry = record as Partial<CheckoutRecord> | null;
@@ -193,7 +286,11 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
     )
       throw unreadable('an incomplete record');
   }
-  return parsed.checkouts;
+  if (!earlier) return parsed.checkouts;
+  return parsed.checkouts.map((record) => ({
+    ...record,
+    verifications: [],
+  }));
 }
 
 /** Sandbox mode's initialization: an empty `checkouts.json` unless one exists. */
@@ -263,37 +360,56 @@ export async function checkoutDigest(dir: string, transfer: TransferPolicy): Pro
   return (await buildCandidateManifestAsync(dir, transfer)).digest;
 }
 
+export function preexistingAt(entry: VerificationRecord, digest: string): boolean {
+  return (
+    entry.status === 'failed' && entry.preexisting !== undefined && entry.treeDigest === digest
+  );
+}
+
 /**
  * Publication readiness of a checkout at its current tree: every declared
- * verification command must have passed at exactly this tree.
+ * verification command must have passed at exactly this tree, or failed
+ * there and been declared pre-existing while another check passed there,
+ * and every check that failed in `exec` must have a later `verify` of it
+ * or a passing one that replaced it on a changed tree.
  */
 export function verificationReadiness(
   record: CheckoutRecord,
   digest: string,
-): { ready: boolean; detail: string } {
+): { ready: boolean; detail: string; preexisting: number } {
   if (activeVerifications(record).length === 0) {
     return {
       ready: false,
+      preexisting: 0,
       detail: `${record.project} has no verification: run the repository's own test/lint commands with verify first`,
     };
   }
   const problems: string[] = [];
+  let passed = 0;
+  let preexisting = 0;
   for (const entry of activeVerifications(record)) {
-    const command = entry.command.slice(0, 120);
-    if (entry.status !== 'passed')
-      problems.push(
-        `\`${command}\` ${entry.status}${entry.reason ? ` (${entry.reason.slice(0, 200)})` : ''}`,
-      );
+    const command = checkLabel(entry);
+    if (preexistingAt(entry, digest)) preexisting += 1;
+    else if (entry.status !== 'passed')
+      problems.push(`\`${command}\` ${entry.status}${failureNote(entry)}`);
     else if (entry.treeDigest !== digest)
       problems.push(`\`${command}\` passed on an older tree (re-run it)`);
+    else passed += 1;
   }
+  if (preexisting > 0 && passed === 0)
+    problems.push('a pre-existing failure needs another check that passes at this tree');
+  for (const failed of record.failedChecks ?? [])
+    problems.push(
+      `\`${checkLabel(failed)}\` ${failed.timedOut === true ? 'timed out' : 'failed'} in exec (run it with verify: fixed, or declared preexisting; or replace it on a changed tree)`,
+    );
   if (problems.length > 0) {
     return {
       ready: false,
+      preexisting,
       detail: `${record.project} is not verified at its current tree: ${problems.join('; ')}`,
     };
   }
-  return { ready: true, detail: `${record.project} verified` };
+  return { ready: true, preexisting, detail: `${record.project} verified` };
 }
 
 /** Summary used for the completion's verification field. */
@@ -322,7 +438,7 @@ export function verificationSummary(
     for (const entry of activeVerifications(record)) {
       commands.push(`${record.project}: ${entry.command}`);
       durationMs += entry.durationMs;
-      if (entry.status !== 'passed' && status === 'passed') {
+      if (entry.status !== 'passed' && entry.preexisting === undefined && status === 'passed') {
         status = entry.status;
         exitCode = entry.exitCode;
       }
@@ -602,8 +718,9 @@ export class CheckoutManager {
     timeoutMs: number;
   }): Promise<CommandOutcome> {
     const record = this.resolve(args.project);
-    const cwd = this.cwd(record, args.cwd);
-    const { result, refused, notes } = await this.executor().run({
+    const { cwd, key, command } = this.target(record, args.command, args.cwd);
+    const check = isCheckCommand(args.command);
+    const { result, digest, refused, notes } = await this.executor().run({
       record,
       command: args.command,
       cwd,
@@ -613,14 +730,67 @@ export class CheckoutManager {
       throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
     }
     const mirrored = refused === null ? '' : `\n[changes not mirrored: ${refused}]`;
+    const timedOut = result.status === 'timed_out';
+    const failedCheck = check && !(result.status === 'completed' && result.exitCode === 0);
+    if (failedCheck)
+      await this.recordFailedCheck(record, { command, cwd: key, treeDigest: digest }, timedOut);
     return {
       ok: result.status === 'completed' && result.exitCode === 0,
-      output: `${result.output}${mirrored}${notes}`,
-      evidence: `${record.project} exit=${result.exitCode ?? 'n/a'}${result.status === 'timed_out' ? ' timed_out' : ''}`,
-      uncertain: result.status === 'timed_out',
+      output: `${result.output}${mirrored}${notes}${failedCheck ? `\n[this check ${timedOut ? 'timed out' : 'failed'}: publish waits until verify runs it again, fixed, or declared preexisting with the reason when it fails without your change too, or retired with verify's replaces once the tree changed]` : ''}`,
+      evidence: `${record.project} exit=${result.exitCode ?? 'n/a'}${timedOut ? ' timed_out' : ''}`,
+      uncertain: timedOut,
       ...commandFailureClass(result.status, result.exitCode),
       ...failedOutput(result),
     };
+  }
+
+  private target(record: CheckoutRecord, command: string, cwd: string | undefined) {
+    const relative = this.cwd(record, cwd);
+    return {
+      cwd: relative,
+      key: relative ?? '',
+      command: command.trim(),
+    };
+  }
+
+  private async recordFailedCheck(
+    record: CheckoutRecord,
+    check: { command: string; cwd: string; treeDigest: string },
+    timedOut: boolean,
+  ): Promise<void> {
+    await withCheckoutsLock(this.options.paths, async () => {
+      const current = this.resolve(record.projectId);
+      current.failedChecks = [
+        ...(current.failedChecks ?? []).filter(
+          (entry) => !sameCheck(entry, check.command, check.cwd),
+        ),
+        {
+          ...check,
+          ...(timedOut ? { timedOut } : {}),
+          runSeq: this.options.runSeq ?? 0,
+          atMs: Date.now(),
+        },
+      ];
+      this.update(current);
+    });
+  }
+
+  private replaced(
+    record: CheckoutRecord,
+    replaces: VerificationReplacement,
+    run: { command: string; cwd: string },
+  ): Array<VerificationRecord | FailedCheck> {
+    const command = replaces.command.trim();
+    const named = [...activeVerifications(record), ...(record.failedChecks ?? [])].filter(
+      (entry) => entry.command === command && !sameCheck(entry, run.command, run.cwd),
+    );
+    const cwds = [...new Set(named.map((entry) => entry.cwd))];
+    if (replaces.cwd === undefined && cwds.length > 1)
+      throw new CheckoutError(
+        `\`${command.slice(0, 120)}\` ran in ${cwds.map((cwd) => cwd || 'the checkout root').join(', ')}: name the replaced check's cwd in replaces`,
+      );
+    const key = replaces.cwd === undefined ? cwds[0] : (this.cwd(record, replaces.cwd) ?? '');
+    return named.filter((entry) => entry.cwd === key);
   }
 
   /**
@@ -710,14 +880,29 @@ export class CheckoutManager {
     cwd?: string;
     timeoutMs: number;
     replaces?: VerificationReplacement;
+    preexisting?: { reason: string };
   }): Promise<CommandOutcome> {
     const record = this.resolve(args.project);
-    const cwd = this.cwd(record, args.cwd);
+    const { cwd, key, command } = this.target(record, args.command, args.cwd);
     const executor = this.executor();
+    const declared = args.preexisting?.reason?.trim();
+    if (args.preexisting !== undefined) {
+      if (
+        typeof declared !== 'string' ||
+        declared.length < PREEXISTING_REASON_MIN ||
+        declared.length > PREEXISTING_REASON_MAX
+      )
+        throw new CheckoutError(
+          `preexisting needs a reason of ${PREEXISTING_REASON_MIN}–${PREEXISTING_REASON_MAX} characters: why it fails without your change (for example the same job failing with the same diagnostics on the target branch's latest pipeline)`,
+        );
+      if (args.replaces !== undefined)
+        throw new CheckoutError('preexisting and replaces do not go together');
+    }
     const previous =
       args.replaces === undefined
-        ? undefined
-        : activeVerifications(record).find((entry) => entry.command === args.replaces?.command);
+        ? []
+        : this.replaced(record, args.replaces, { command, cwd: key });
+    const ranOn = (tree: string) => previous.some((entry) => entry.treeDigest === tree);
     if (args.replaces !== undefined) {
       if (
         typeof args.replaces.reason !== 'string' ||
@@ -725,21 +910,15 @@ export class CheckoutManager {
         args.replaces.reason.length > 240
       )
         throw new CheckoutError('replacement requires a reason of 1–240 characters');
-      if (!previous || previous.command === args.command)
+      if (previous.length === 0)
         throw new CheckoutError(
-          'replacement must name a different active verification in this project',
+          'replacement must name a different active verification or a check that failed in exec in this project',
         );
-      if (previous.treeDigest === (await executor.digest(record)))
+      if (ranOn(await executor.digest(record)))
         throw new CheckoutError(
           'replacement requires a changed tree: fix failing checks instead of retiring them',
         );
     }
-    // Never silently evict a requirement (or retained replacement evidence).
-    if (
-      record.verifications.length >= 20 &&
-      !activeVerifications(record).some((entry) => entry.command === args.command)
-    )
-      throw new CheckoutError('verification record limit reached (20); reuse an existing command');
     const { result, digest, refused, notes } = await executor.run({
       record,
       command: args.command,
@@ -760,45 +939,65 @@ export class CheckoutManager {
       refused !== null && status === 'failed'
         ? `changes not mirrored: ${refused.slice(0, 300)}`
         : null;
+    const ranToFailure = result.status === 'completed' && result.exitCode !== 0;
+    const preexisting =
+      declared !== undefined && ranToFailure && refused === null ? declared : undefined;
     const runSeq = this.options.runSeq ?? 0;
     // Read, change and write the records under the clone lock: a concurrent clone keeps its record.
     const current = await withCheckoutsLock(this.options.paths, async () => {
       const current = this.resolve(record.projectId);
-      if (previous && status === 'passed' && digest !== previous.treeDigest) {
-        const retired = activeVerifications(current).find(
-          (entry) => entry.command === previous.command,
-        );
-        if (retired)
-          retired.supersededBy = {
-            command: args.command,
-            reason: args.replaces!.reason.trim(),
-            treeDigest: digest,
-            runSeq,
-            atMs: Date.now(),
-          };
-      }
-      current.verifications = [
+      const old = status === 'passed' && !ranOn(digest) ? previous[0] : undefined;
+      const retires = (entry: { command: string; cwd: string }) =>
+        old !== undefined && sameCheck(entry, old.command, old.cwd);
+      const supersededBy = {
+        command,
+        cwd: key,
+        reason: args.replaces?.reason.trim() ?? '',
+        treeDigest: digest,
+        runSeq,
+        atMs: Date.now(),
+      };
+      const retired = activeVerifications(current).find(retires);
+      if (retired) retired.supersededBy = supersededBy;
+      current.verifications = withRecentRetired([
         ...current.verifications.filter(
-          (entry) => entry.supersededBy !== undefined || entry.command !== args.command,
+          (entry) => entry.supersededBy !== undefined || !sameCheck(entry, command, key),
         ),
+        ...(current.failedChecks ?? []).filter(retires).map((entry): VerificationRecord => ({
+          command: entry.command,
+          cwd: entry.cwd,
+          supersededBy,
+          status: entry.timedOut === true ? 'timed_out' : 'failed',
+          exitCode: null,
+          treeDigest: entry.treeDigest,
+          durationMs: 0,
+          runSeq: entry.runSeq,
+          atMs: entry.atMs,
+        })),
         {
-          command: args.command,
+          command,
+          cwd: key,
           status,
           exitCode: result.exitCode,
           treeDigest: digest,
           reason,
+          ...(preexisting !== undefined ? { preexisting } : {}),
           durationMs: result.durationMs,
           runSeq,
           atMs: Date.now(),
         },
-      ];
+      ]);
+      if (current.failedChecks !== undefined)
+        current.failedChecks = current.failedChecks.filter(
+          (entry) => !sameCheck(entry, command, key) && !retires(entry),
+        );
       this.update(current);
       return current;
     });
     const readiness = verificationReadiness(current, digest);
     return {
       ok: status === 'passed',
-      output: `${result.output}${notes}\n[verification ${status}: ${args.command.slice(0, 120)} on ${record.project}${reason !== null ? ` (${reason})` : ''}; ${readiness.ready ? 'all declared verification commands pass at this tree' : readiness.detail}]`,
+      output: `${result.output}${notes}\n[verification ${status}: ${args.command.slice(0, 120)} on ${record.project}${reason !== null ? ` (${reason})` : ''}${declared === undefined ? '' : declaredNote(status, preexisting !== undefined)}; ${readiness.ready ? (readiness.preexisting > 0 ? 'all declared verification commands pass at this tree or are declared pre-existing there' : 'all declared verification commands pass at this tree') : readiness.detail}]`,
       evidence: `${record.project} verify ${status} exit=${result.exitCode ?? 'n/a'} tree=${digest.slice(0, 12)}`,
       uncertain: false,
       ...(refused !== null && status === 'failed'

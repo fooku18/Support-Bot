@@ -275,7 +275,7 @@ const peer = http.createServer(async (req, res) => {
             gitlab: {
               ready: true,
               host: 'gitlab.synthetic.invalid',
-              contractVersion: discoveryState.malformed ? 0 : 8,
+              contractVersion: discoveryState.malformed ? 0 : 9,
             },
           },
         ],

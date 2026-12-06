@@ -19,6 +19,8 @@ export type PublishRecord = {
   mrUrl: string | null;
   /** The media files attached to the merge request description in this publication. */
   media: string[];
+  created?: boolean;
+  draft?: boolean;
   lastError: string | null;
 };
 

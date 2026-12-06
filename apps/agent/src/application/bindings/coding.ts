@@ -2,13 +2,19 @@ import path from 'node:path';
 import type { IntakeRequest } from '../../contracts/dto.js';
 import { coordinatorRunConfiguration, type CoordinatorConfig } from '../configuration/config.js';
 import { resolveChannelTools } from '../../integrations/tools/tool-profile.js';
-import { gitlabViaRuntime } from '../../integrations/tools/runtime-client.js';
+import {
+  gitlabViaRuntime,
+  UncertainOutcomeError,
+} from '../../integrations/tools/runtime-client.js';
 import {
   isGitlabWriteOperation,
   operationScopeLabel,
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
-import { normalizeGitlabOutput } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  isGitlabRefusal,
+  normalizeGitlabOutput,
+} from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 import type { TrustedGitlab } from '../../domain/publication/checkouts.js';
 import type { PublicationAssignment } from '../../domain/publication/publisher.js';
@@ -37,6 +43,7 @@ export interface CodingContext {
   gitlab: TrustedGitlab;
   /** The channel's GitLab assignment the run pinned (a publication records it). */
   gitlabAssignment: PublicationAssignment;
+  draftMergeRequests?: { reviewers: string[] };
   /** Deterministic tests only (loopback GitLab host): local clone transport. */
   transportUrl?: (canonicalPath: string) => string;
 }
@@ -145,7 +152,15 @@ async function gitlabCall(
     call.signal,
     call.check,
   );
-  await call.check();
+  try {
+    await call.check();
+  } catch (error) {
+    if (!isGitlabWriteOperation(operation.kind) || response.status === 'not_run') throw error;
+    if (!isGitlabRefusal(response))
+      throw new UncertainOutcomeError(
+        `GitLab ${operation.kind} was sent, but the GitLab check after it failed (${error instanceof Error ? error.message : String(error)}); its outcome is unconfirmed`,
+      );
+  }
   // Refused before it was sent: a write changed nothing.
   if (response.status === 'not_run')
     throw new GitlabNotSentError(
@@ -153,6 +168,7 @@ async function gitlabCall(
       typeof response.refused === 'string' && response.refused !== ''
         ? response.refused.slice(0, 300)
         : 'GitLab operation refused',
+      response.final === true,
     );
   // A job trace keeps its first or last part by design; its retention
   // report says how much (the normalized trace carries it, as for the model).
@@ -160,7 +176,13 @@ async function gitlabCall(
     operation.kind === 'get_job_trace' &&
     response.status === 'completed' &&
     response.textMeta !== undefined;
-  if (response.truncated && !retainedTrace) throw new Error('GitLab evidence incomplete');
+  if (response.truncated && !retainedTrace && response.status === 'completed') {
+    if (isGitlabWriteOperation(operation.kind))
+      throw new UncertainOutcomeError(
+        `GitLab ${operation.kind} was sent, but its answer is incomplete; its outcome is unconfirmed`,
+      );
+    throw new Error('GitLab evidence incomplete');
+  }
   return normalizeGitlabOutput({
     operation: operation.kind,
     project: operationScopeLabel(operation),
@@ -173,6 +195,46 @@ async function gitlabCall(
     ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
     textMeta: response.textMeta,
   });
+}
+
+/** A trusted read through the GitLab assignment a publication recorded; `markReady` also allows marking a draft ready. */
+export function assignedGitlab(
+  options: GitlabCredentialSource & { configuration(): Promise<CoordinatorConfig> },
+  markReady: boolean,
+): AssignedGitlab {
+  return async (assignment, host, operation) => {
+    if (
+      isGitlabWriteOperation(operation.kind) &&
+      !(markReady && operation.kind === 'mark_merge_request_ready')
+    )
+      throw new Error(
+        operation.kind === 'mark_merge_request_ready'
+          ? 'only the pipeline watch with draft merge requests on marks a draft ready'
+          : markReady
+            ? 'the pipeline watch only marks a draft ready'
+            : 'the sweeps only read',
+      );
+    const pinned = channelGitlab(
+      await options.configuration(),
+      assignment.teamId,
+      assignment.channelId,
+    );
+    if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
+    if (pinned.instanceId !== assignment.instanceId || pinned.host.trim().toLowerCase() !== host)
+      throw new Error("the channel's GitLab assignment changed since the publication");
+    const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
+    await check();
+    // The CLI runtime redacts every credential it holds from what it answers.
+    return gitlabCall(options, pinned, assignment.teamId, operation, {
+      check,
+      redact: (text) => text,
+    });
+  };
+}
+
+function sandboxVersion(publish: boolean, draft: boolean): string {
+  if (!publish) return 'sandbox-2';
+  return draft ? 'sandbox-publish-draft-1' : 'sandbox-publish-5';
 }
 
 /**
@@ -201,6 +263,8 @@ export function nativeCoding(options: {
   publish?: boolean;
   /** `CI_FIX_MAX_ATTEMPTS`: the pipeline watch's repair budget; above 0 only with `publish`. */
   ciFixMaxAttempts?: number;
+  mrDraft?: boolean;
+  mrReviewers?: string[];
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -211,41 +275,25 @@ export function nativeCoding(options: {
   // publication recorded, while the channel still has it. The read goes
   // through the CLI runtime, which holds the credential: the agent fetches
   // no secret for it (its copy only serves Git and redaction in a run).
-  /** A trusted read through the GitLab assignment a publication recorded (read only). */
-  const assignedGitlab: AssignedGitlab = async (assignment, host, operation) => {
-    if (isGitlabWriteOperation(operation.kind)) throw new Error('the sweeps only read');
-    const pinned = channelGitlab(
-      await options.configuration(),
-      assignment.teamId,
-      assignment.channelId,
-    );
-    if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
-    if (pinned.instanceId !== assignment.instanceId || pinned.host.trim().toLowerCase() !== host)
-      throw new Error("the channel's GitLab assignment changed since the publication");
-    const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
-    await check();
-    // The CLI runtime redacts every credential it holds from what it answers.
-    return gitlabCall(options, pinned, assignment.teamId, operation, {
-      check,
-      redact: (text) => text,
-    });
-  };
   const tasks = publish
     ? new TaskCompletionSweep({
         storageDir: options.storageDir,
         log: createStageLogger('task-completion'),
-        gitlab: assignedGitlab,
+        gitlab: assignedGitlab(options, false),
       })
     : null;
   const ciFix = publish ? (options.ciFixMaxAttempts ?? 0) : 0;
+  const draft =
+    publish && options.mrDraft === true ? { reviewers: options.mrReviewers ?? [] } : undefined;
   // Publication always watches its pipelines; the budget only allows fix runs.
   const watch = tasks
     ? {
         poller: new CiWatchPoller({
           storageDir: options.storageDir,
           maxAttempts: ciFix,
-          gitlab: assignedGitlab,
+          gitlab: assignedGitlab(options, draft !== undefined),
           log: createStageLogger('ci-watch'),
+          ready: draft,
         }),
         maxAttempts: ciFix,
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),
@@ -268,8 +316,8 @@ export function nativeCoding(options: {
     ...(sandbox
       ? {
           mode: 'sandbox' as const,
-          // Publication watches its pipelines: what publish answers changes too.
-          version: publish ? 'sandbox-publish-4' : 'sandbox-2',
+          // Publication and draft merge requests change what publish answers.
+          version: sandboxVersion(publish, draft !== undefined),
           sandbox,
         }
       : { mode: 'explore' as const, version: 'explore-1' }),
@@ -338,6 +386,7 @@ export function nativeCoding(options: {
           channelId: identity.channelId,
           instanceId: pinned.instanceId,
         },
+        draftMergeRequests: draft,
         async gitlab(operation) {
           await check();
           return gitlabCall(options, pinned, identity.teamId, operation, { signal, check, redact });

@@ -123,6 +123,7 @@ const hooks: CiWatchHooks = {
     reports.push({ key: `${watch.slug}:${key.split(':').at(-1)}`, text });
   },
   ended: (id) => provider.watchEnded(id),
+  exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
 };
 
 function newPoller(maxAttempts = 1) {

@@ -499,6 +499,7 @@ describe('CONNECT proxy, sandbox mode', () => {
       active: { sandbox: 0 },
       tunnels: { sandbox: 2 },
       denied: { sandbox: 0 },
+      clients: {},
     });
   });
 
@@ -636,9 +637,103 @@ describe('CONNECT proxy, sandbox mode', () => {
     ]);
   });
 
+  async function limitedProxy(overrides: Partial<Parameters<typeof createProxyServer>[0]> = {}) {
+    const target = await echoServer();
+    const clients = new Map<number, string>();
+    const result = await sandboxProxy({
+      resolve: async () => ['93.184.216.34'],
+      dial: (_address, _port, timeout) => defaultDial('127.0.0.1', target, timeout),
+      clientOf: (socket) => clients.get(socket.remotePort ?? 0) ?? 'unknown',
+      ...overrides,
+    });
+    const open = async (client: string): Promise<{ socket: net.Socket; answer: string }> => {
+      const socket = await connect(result.port);
+      clients.set(socket.localPort ?? 0, client);
+      socket.write('CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n');
+      return { socket, answer: await read(socket) };
+    };
+    return { ...result, open };
+  }
+
+  it('limits open tunnels per sandbox: one at its limit leaves another its own', async () => {
+    const { open, proxy: p, lines } = await limitedProxy({ maxTunnelsPerClient: 2 });
+    const a1 = await open('10.0.0.1');
+    const a2 = await open('10.0.0.1');
+    expect([a1.answer, a2.answer]).toEqual([
+      expect.stringMatching(/^HTTP\/1\.1 200 /),
+      expect.stringMatching(/^HTTP\/1\.1 200 /),
+    ]);
+    const a3 = await open('10.0.0.1');
+    expect(a3.answer).toMatch(/^HTTP\/1\.1 503 Service Unavailable \(egress failed /);
+    expect(a3.answer).toContain('too many open tunnels from this sandbox\n');
+    const b1 = await open('10.0.0.2');
+    const b2 = await open('10.0.0.2');
+    expect([b1.answer, b2.answer]).toEqual([
+      expect.stringMatching(/^HTTP\/1\.1 200 /),
+      expect.stringMatching(/^HTTP\/1\.1 200 /),
+    ]);
+    expect((await open('10.0.0.2')).answer).toMatch(/^HTTP\/1\.1 503 /);
+    expect(p.stats().active).toEqual({ sandbox: 4 });
+    expect(p.stats().clients).toEqual({ '10.0.0.1': 2, '10.0.0.2': 2 });
+    expect(
+      lines.filter((l) => l.event === 'denied').map((l) => [l.reason, l.client, l.status]),
+    ).toEqual([
+      ['limit', '10.0.0.1', 503],
+      ['limit', '10.0.0.2', 503],
+    ]);
+    for (const { socket } of [a1, a2, b1, b2]) socket.destroy();
+  });
+
+  it('caps the open tunnels of every sandbox together', async () => {
+    const { open, proxy: p } = await limitedProxy({ maxTunnelsPerClient: 2, maxTunnels: 3 });
+    const held = [await open('10.0.0.1'), await open('10.0.0.1'), await open('10.0.0.2')];
+    for (const { answer } of held) expect(answer).toMatch(/^HTTP\/1\.1 200 /);
+    const refused = await open('10.0.0.3');
+    expect(refused.answer).toMatch(/^HTTP\/1\.1 503 /);
+    expect(refused.answer).toContain('too many open tunnels in total\n');
+    expect(p.stats().denied).toEqual({ sandbox: 1 });
+    held[0]!.socket.destroy();
+    await closed(held[0]!.socket);
+    await expect.poll(() => p.stats().clients).toEqual({ '10.0.0.1': 1, '10.0.0.2': 1 });
+    expect((await open('10.0.0.3')).answer).toMatch(/^HTTP\/1\.1 200 /);
+    for (const { socket } of held) socket.destroy();
+  });
+
+  it('counts a sandbox CONNECT while it resolves and leaves no count after its close', async () => {
+    let started!: () => void;
+    const resolving = new Promise<void>((r) => (started = r));
+    let answer!: (addresses: string[]) => void;
+    let calls = 0;
+    const { open, proxy: p } = await limitedProxy({
+      maxTunnelsPerClient: 1,
+      resolve: (host) => {
+        calls += 1;
+        if (calls === 1) {
+          started();
+          return new Promise((r) => (answer = r));
+        }
+        return Promise.resolve(host === 'registry.npmjs.org' ? [] : ['93.184.216.34']);
+      },
+    });
+    const pending = open('10.0.0.1');
+    await resolving;
+    expect(p.stats().clients).toEqual({ '10.0.0.1': 1 });
+    expect((await open('10.0.0.1')).answer).toMatch(/^HTTP\/1\.1 503 /);
+    answer(['93.184.216.34']);
+    const first = await pending;
+    expect(first.answer).toMatch(/^HTTP\/1\.1 200 /);
+    first.socket.destroy();
+    await closed(first.socket);
+    await expect.poll(() => p.stats().clients).toEqual({});
+    expect((await open('10.0.0.1')).answer).toMatch(/^HTTP\/1\.1 502 /);
+    expect(p.stats().active).toEqual({ sandbox: 0 });
+    expect(p.stats().clients).toEqual({});
+  });
+
   it('leaves the subnet mode metrics at their four sources', async () => {
     const { proxy: p } = await proxy();
     expect(p.stats().denied).toEqual({ frontend: 0, tools: 0, web: 0, unknown: 0 });
+    expect('clients' in p.stats()).toBe(false);
   });
 });
 

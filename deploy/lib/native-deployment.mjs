@@ -23,7 +23,8 @@ export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit'];
  * `publish` is sandbox mode with `CODING_PUBLISH=on` on the agent and the CLI
  * runtime: the pipeline watch reports each task MR's pipeline, with no fix
  * run (`CI_FIX_MAX_ATTEMPTS=0`); `babysit` is `publish` with a repair budget
- * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch).
+ * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch) and draft task
+ * merge requests (`CODING_MR_DRAFT=on`), which the watch marks ready.
  */
 export const usesSandbox = (mode) => mode === 'sandbox' || mode === 'publish' || mode === 'babysit';
 /** The fix runs a babysit test stack allows per watch. */
@@ -269,6 +270,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
           'NATIVE_TEST_CODING_MODE',
           'NATIVE_TEST_CODING_PUBLISH',
           'NATIVE_TEST_CI_FIX_MAX_ATTEMPTS',
+          'NATIVE_TEST_CODING_MR_DRAFT',
           'NATIVE_GATEWAY_KEYS_FILE',
           'CLAUDE_MODELS',
           'CLAUDE_DEFAULT_MODEL',
@@ -307,7 +309,10 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
           ? { NATIVE_TEST_CODING_MODE: codingMode }
           : {}),
       ...(codingMode === 'babysit'
-        ? { NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: String(BABYSIT_FIX_ATTEMPTS) }
+        ? {
+            NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: String(BABYSIT_FIX_ATTEMPTS),
+            NATIVE_TEST_CODING_MR_DRAFT: 'on',
+          }
         : {}),
     },
     // How web_fetch reaches pages: the isolated web runtime, the Gemini page

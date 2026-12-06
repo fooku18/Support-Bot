@@ -56,6 +56,28 @@ describe('egressConfigFromEnv', () => {
     expect(config({ ...SANDBOX, EGRESS_PROXY_PORT: ' 8443 ' }).port).toBe(8443);
   });
 
+  it('reads the tunnel limits per client and in total, with defaults 256 and 1024', () => {
+    const limits = (env: Record<string, string>) => {
+      const c = config({ ...SANDBOX, ...env });
+      if (c.mode !== 'sandbox') throw new Error('unreachable');
+      return c.tunnels;
+    };
+    expect(limits({})).toEqual({ perClient: 256, total: 1024 });
+    expect(limits({ EGRESS_MAX_TUNNELS_PER_CLIENT: ' 64 ', EGRESS_MAX_TUNNELS: '512' })).toEqual({
+      perClient: 64,
+      total: 512,
+    });
+    expect(
+      limits({ EGRESS_MAX_TUNNELS_PER_CLIENT: '\t32\n', EGRESS_MAX_TUNNELS: '\r\n128 ' }),
+    ).toEqual({ perClient: 32, total: 128 });
+    for (const bad of ['', '   ', '0', '-1', 'many', '70000', '256oops', '1.5', '1e3', '+8', '6 4'])
+      expect(limits({ EGRESS_MAX_TUNNELS_PER_CLIENT: bad, EGRESS_MAX_TUNNELS: bad }), bad).toEqual({
+        perClient: 256,
+        total: 1024,
+      });
+    expect('tunnels' in config({ EGRESS_MAX_TUNNELS: '8' })).toBe(false);
+  });
+
   it('accepts either list alone', () => {
     const build = config({ EGRESS_MODE: 'sandbox', EXECUTOR_EGRESS_HOSTS: 'pypi.org' });
     const runtime = config({ EGRESS_MODE: 'sandbox', EXECUTOR_EGRESS_RUNTIME_HOSTS: 'a.example' });

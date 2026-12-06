@@ -44,21 +44,30 @@ import type { StageLogger } from '../../infrastructure/logger.js';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import {
   GitlabOperationError,
+  isDraftMergeRequest,
   validateGitlabOperation,
+  withoutDraftPrefix,
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
-import { BOT_END, BOT_START, neutralizeMarkers } from '../../integrations/gitlab/mr-bot-section.js';
+import {
+  BOT_END,
+  BOT_START,
+  neutralizeMarkers,
+  PIPELINE_RUNNING_LINE,
+} from '../../integrations/gitlab/mr-bot-section.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { buildCandidateManifestAsync } from './candidate-manifest.js';
 import { candidateScopeForProject, captureCandidate, dropCandidates } from './candidate-store.js';
 import {
   activeVerifications,
   CheckoutError,
+  preexistingAt,
   verificationReadiness,
   type CheckoutManager,
   type CheckoutRecord,
   type TrustedGitlab,
+  type VerificationRecord,
 } from './checkouts.js';
 import { identityFromProject, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
@@ -80,7 +89,7 @@ import {
 export const MAX_PUBLISH_MEDIA = 4;
 /** Longest model description of a task MR (its bot section must stay readable whole). */
 export const MAX_PUBLISH_DESCRIPTION = 8000;
-/** Longest model title (the MR title adds the `support-agent: ` prefix). */
+/** Longest model title (a draft's MR title adds GitLab's `Draft: ` prefix). */
 export const MAX_PUBLISH_TITLE = 240;
 
 /** One media file fetched from the sandbox for the task MR. */
@@ -105,7 +114,10 @@ export type AcceptanceCheck = (
  * runtime's `not_run`): it changed nothing, so it is never uncertain.
  */
 export class GitlabNotSentError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly final = false,
+  ) {
     super(message);
     this.name = 'GitlabNotSentError';
   }
@@ -140,6 +152,7 @@ export interface PublishProjectOptions {
   acceptance?: AcceptanceCheck;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(): Promise<void>;
+  draft?: boolean;
   /** Deterministic tests only (loopback GITLAB_HOST): local push transport. */
   transportUrl?: (canonicalPath: string) => string;
 }
@@ -155,6 +168,7 @@ interface MrData {
   target_project_id: number;
   state: string;
   title: string;
+  draft: boolean;
   description: string;
   /**
    * GitLab's read cut the description (12,000 characters): a marker beyond
@@ -190,6 +204,7 @@ function asMr(data: unknown): MrData {
     target_project_id: record.target_project_id as number,
     state: record.state,
     title: typeof record.title === 'string' ? record.title : '',
+    draft: isDraftMergeRequest(record),
     description: typeof record.description === 'string' ? record.description : '',
     truncated: record.description_truncated === true,
   };
@@ -390,6 +405,68 @@ function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord
   return data.markdown;
 }
 
+function cell(text: string): string {
+  return text.replace(/\s+/g, ' ').replace(/`/g, "'").slice(0, 120).replace(/\|/g, '\\|');
+}
+
+export const VERIFICATION_SECTION_BUDGET = 8000;
+
+export function verificationSection(
+  record: CheckoutRecord,
+  digest: string,
+  draft: boolean,
+  redact: (text: string) => string,
+): string {
+  const failing = (entry: VerificationRecord) => Number(entry.status !== 'passed');
+  const checks = activeVerifications(record).sort(
+    (a, b) => failing(b) - failing(a) || b.atMs - a.atMs,
+  );
+  const label = (entry: VerificationRecord) =>
+    `\`${cell(redact(entry.command))}\`${entry.cwd ? ` in \`${cell(redact(entry.cwd))}\`` : ''}`;
+  const row = (entry: VerificationRecord) =>
+    `| ${label(entry)} | ${preexistingAt(entry, digest) ? 'failed (pre-existing)' : entry.status} | ${entry.treeDigest.slice(0, 12)} |`;
+  const reason = (entry: VerificationRecord) =>
+    `- ${label(entry)}: ${redact(entry.preexisting ?? '').replace(/\s+/g, ' ')}`;
+  const head = ['## How I verified', '', '| Check | Result | Tree |', '| --- | --- | --- |'];
+  const tail = draft ? ['', PIPELINE_RUNNING_LINE] : [];
+  let room =
+    VERIFICATION_SECTION_BUDGET -
+    [...head, '', `… and ${checks.length} more checks`, '', 'Pre-existing failures:', ...tail].join(
+      '\n',
+    ).length;
+  const shown: VerificationRecord[] = [];
+  for (const entry of checks) {
+    const size =
+      row(entry).length + 1 + (preexistingAt(entry, digest) ? reason(entry).length + 1 : 0);
+    if (size > room) break;
+    room -= size;
+    shown.push(entry);
+  }
+  const reasons = shown.filter((entry) => preexistingAt(entry, digest));
+  const more = checks.length - shown.length;
+  return [
+    ...head,
+    ...shown.map(row),
+    ...(more > 0 ? ['', `… and ${more} more checks`] : []),
+    ...(reasons.length > 0 ? ['', 'Pre-existing failures:', ...reasons.map(reason)] : []),
+    ...tail,
+  ].join('\n');
+}
+
+export function refuseUnpublishable(args: Record<string, unknown>): void {
+  try {
+    validateGitlabOperation('create_merge_request', args);
+  } catch (err) {
+    if (!(err instanceof GitlabOperationError)) throw err;
+    throw new CheckoutError(`publication refused before anything was pushed: ${err.message}`);
+  }
+}
+
+function publishedTitle(title: string): string {
+  const firstLine = title.trim().split('\n')[0] ?? '';
+  return withoutDraftPrefix(firstLine).trim().slice(0, 120) || 'task update';
+}
+
 /**
  * The media to attach, each checked as `upload_project_file` will be (a PNG
  * or MP4 by its magic bytes, the size bound) for the task MR's project.
@@ -576,9 +653,7 @@ async function publishVerifiedTree(
     if (entry !== path.basename(stagingDir))
       fs.rmSync(path.join(stagingParent, entry), { recursive: true, force: true });
   try {
-    const summary = options.redact(args.title).trim();
-    const firstLine = summary.split('\n')[0]?.slice(0, 120) || 'task update';
-    const title = `support-agent: ${firstLine}`.slice(0, 255);
+    const title = publishedTitle(options.redact(args.title));
     let commit: string;
     let tree: string;
     if (fs.existsSync(path.join(stagingDir, '.git')) && intent.commit !== null) {
@@ -636,6 +711,38 @@ async function publishVerifiedTree(
         );
     }
     persist({ commit, tree });
+    const description = options.redact(args.description ?? '').trim();
+    const botSection = (draft: boolean, attached: string[]) =>
+      [
+        BOT_START,
+        // Model and upload text can't open or close the section.
+        ...(description
+          ? [neutralizeMarkers(description.slice(0, MAX_PUBLISH_DESCRIPTION)), '']
+          : []),
+        ...(accepted ? [neutralizeMarkers(options.redact(accepted.section.join('\n'))), ''] : []),
+        ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
+        neutralizeMarkers(
+          verificationSection(verified, digest, draft && options.draft === true, options.redact),
+        ),
+        '',
+        `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
+        // The task line is the section's last line before BOT_END (taskMarkerOf).
+        marker,
+        BOT_END,
+      ].join('\n');
+    refuseUnpublishable({
+      project: String(verified.projectId),
+      source_branch: verified.taskBranch,
+      target_branch: targetBranch,
+      title,
+      description: botSection(
+        true,
+        media.map(
+          (upload) =>
+            `${upload.label ? `**${upload.label}:** ` : ''}![${upload.file_name}](/uploads/${'0'.repeat(32)}/${upload.file_name})`,
+        ),
+      ),
+    });
     await options.authorize?.();
     await options.beforeRemote?.();
     // A confirmed identical head needs no second push.
@@ -663,25 +770,6 @@ async function publishVerifiedTree(
       const markdown = uploadedMarkdown(uploaded, verified);
       attached.push(label ? `**${label}:** ${markdown}` : markdown);
     }
-    const description = options.redact(args.description ?? '').trim();
-    const botSection = [
-      BOT_START,
-      // Model and upload text can't open or close the section.
-      ...(description
-        ? [neutralizeMarkers(description.slice(0, MAX_PUBLISH_DESCRIPTION)), '']
-        : []),
-      ...(accepted ? [neutralizeMarkers(options.redact(accepted.section.join('\n'))), ''] : []),
-      ...(attached.length > 0 ? [neutralizeMarkers(attached.join('\n')), ''] : []),
-      `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
-      neutralizeMarkers(
-        `Verification: ${activeVerifications(verified)
-          .map((entry) => `\`${entry.command.replace(/`/g, "'").slice(0, 120)}\` ${entry.status}`)
-          .join(', ')}`,
-      ),
-      // The task line is the section's last line before BOT_END (taskMarkerOf).
-      marker,
-      BOT_END,
-    ].join('\n');
     await options.authorize?.();
     const checked = await findTaskMr(
       options,
@@ -705,7 +793,8 @@ async function publishVerifiedTree(
           source_branch: verified.taskBranch,
           target_branch: targetBranch,
           title,
-          description: botSection,
+          description: botSection(true, attached),
+          ...(options.draft === true ? { draft: true } : {}),
         }),
         'task MR creation',
       );
@@ -731,13 +820,14 @@ async function publishVerifiedTree(
     }
     if (target !== null) {
       const iid = target.iid;
+      const section = botSection(target.draft, attached);
       const update = () =>
         write(
           options.gitlab,
           validateGitlabOperation('update_merge_request', {
             project: String(verified.projectId),
             merge_request_iid: iid,
-            bot_section: botSection,
+            bot_section: section,
             // The runtime checks this against the MR it reads right before the write.
             expected_target_branch: targetBranch,
             // A title a person changed stays theirs: the runtime sets it only
@@ -766,7 +856,7 @@ async function publishVerifiedTree(
       persist({
         mrIid: mr.iid,
         mrUrl: mr.web_url,
-        mrTitle: createdMr || mr.title === title ? title : intent.mrTitle,
+        mrTitle: createdMr || withoutDraftPrefix(mr.title) === title ? title : intent.mrTitle,
       });
       let finalHead: string | null;
       try {
@@ -815,6 +905,8 @@ async function publishVerifiedTree(
       mrIid: mr.iid,
       mrUrl: mr.web_url,
       media: media.map((upload) => upload.file_name),
+      created: createdMr,
+      draft: mr.draft,
       lastError: null,
     };
   } catch (err) {

@@ -43,12 +43,14 @@ import {
 import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
+  readMergeRequestForReady,
   readMergeRequestForStateChange,
   readMergeRequestForUpdate,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
   type MergeRequestForUpdate,
+  type MergeRequestReadyChange,
   type MergeRequestStateCheck,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
@@ -208,6 +210,7 @@ export function answerRequestError(req: IncomingMessage, res: ServerResponse, er
 export interface GitlabRuntimeResponse extends Omit<GitlabHttpResult, 'status'> {
   status: GitlabHttpResult['status'] | 'not_run';
   refused?: string;
+  final?: true;
 }
 
 // --- Instance registry --------------------------------------------------------------
@@ -761,13 +764,10 @@ export async function handleGitlab(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<GitlabRuntimeResponse> {
-  const refuse = (refused: string): GitlabRuntimeResponse => ({
-    status: 'not_run',
-    httpStatus: null,
-    output: refused,
-    truncated: false,
-    refused,
-  });
+  const refuse = (text: string): GitlabRuntimeResponse => {
+    const refused = redactRuntimeOutput(text);
+    return { status: 'not_run', httpStatus: null, output: refused, truncated: false, refused };
+  };
   if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
   const parsed = body as Record<string, unknown>;
   if (Object.keys(parsed).some((key) => !TRANSPORT_KEYS.includes(key)))
@@ -816,8 +816,11 @@ export async function handleGitlab(
     // The agent's section goes into the description read here, whole and
     // unredacted, right before the write, so a person's text around it is
     // sent back as read; the title stays a person's once they changed it.
-    let current: MergeRequestForUpdate | MergeRequestStateCheck | undefined;
-    const readOptions = { timeoutMs, signal, fetchImpl: gitlab.fetchImpl };
+    let current:
+      MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange | undefined;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const shared = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const readOptions = { timeoutMs, signal: shared, fetchImpl: gitlab.fetchImpl };
     if (validated.kind === 'update_merge_request') {
       const read = await readMergeRequestForUpdate(
         validated,
@@ -839,6 +842,27 @@ export async function handleGitlab(
         return refuse(`merge request ${validated.state_event} not sent: ${read.refused}`);
       current = read;
     }
+    if (validated.kind === 'mark_merge_request_ready') {
+      const read = await readMergeRequestForReady(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
+      if ('refused' in read)
+        return {
+          ...refuse(`merge request ready not sent: ${read.refused}`),
+          ...(read.final ? { final: true as const } : {}),
+        };
+      if ('unchanged' in read)
+        return {
+          status: 'completed',
+          httpStatus: 200,
+          output: redactRuntimeOutput(JSON.stringify(read.unchanged)),
+          truncated: false,
+        };
+      current = read;
+    }
     outcome = await sendGitlabRequest(
       buildGitlabRequest(validated, current),
       state.host,
@@ -846,13 +870,14 @@ export async function handleGitlab(
       {
         timeoutMs,
         maxOutputBytes,
-        signal,
+        signal: shared,
         fetchImpl: gitlab.fetchImpl,
       },
     );
   } catch {
     return refuse('GitLab request refused: outside the pinned API surface');
   }
+  if (outcome.unsent === true) return refuse('GitLab request not sent: the call ran out of time');
   if (outcome.textMeta !== undefined)
     return { ...outcome, output: redactTraceOutput(outcome.output) };
   // A repository file arrives base64-encoded: decode it before redaction,

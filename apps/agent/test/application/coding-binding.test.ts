@@ -12,10 +12,14 @@ import { testSelection } from '../model-fixture.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
-import { nativeCoding } from '../../src/application/bindings/coding.js';
+import { assignedGitlab, nativeCoding } from '../../src/application/bindings/coding.js';
+import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
-import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  GITLAB_CONTRACT_VERSION,
+  validateGitlabOperation,
+} from '../../src/integrations/gitlab/gitlab-operations.js';
 import { writeIntent } from '../../src/domain/publication/publisher.js';
 import { readWatch } from '../../src/domain/publication/ci-watch.js';
 import { markWorkspaceUsed } from '../../src/infrastructure/storage/workspace-retention.js';
@@ -37,6 +41,7 @@ let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
 let gitlabOutput: unknown = null;
 /** Whole runtime answers by operation, over `gitlabOutput`. */
 let gitlabAnswers = new Map<string, Record<string, unknown>>();
+let unreadyAfter: string | null = null;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -95,6 +100,7 @@ beforeAll(async () => {
       req.on('end', () => {
         const request = JSON.parse(body) as { operation: string; instanceId: string };
         runtimeCalls.push({ operation: request.operation, instanceId: request.instanceId });
+        if (request.operation === unreadyAfter) ready = false;
         const answer = gitlabAnswers.get(request.operation);
         if (answer) {
           res.end(JSON.stringify(answer));
@@ -132,6 +138,7 @@ beforeEach(() => {
   runtimeCalls = [];
   gitlabOutput = null;
   gitlabAnswers = new Map();
+  unreadyAfter = null;
 });
 
 function config(assigned: boolean) {
@@ -318,7 +325,12 @@ describe('the task-completion sweep of the binding', () => {
   });
   afterEach(() => fs.rmSync(storageDir, { recursive: true, force: true }));
 
-  const fixture = (options: { publish: boolean; instanceId?: string; ciFix?: number }) => {
+  const fixture = (options: {
+    publish: boolean;
+    instanceId?: string;
+    ciFix?: number;
+    draft?: boolean;
+  }) => {
     const provider = new FakeSandboxProvider({
       endpoint: 'http://127.0.0.1:1/',
       token: 't',
@@ -370,6 +382,7 @@ describe('the task-completion sweep of the binding', () => {
       sandbox,
       publish: options.publish,
       ...(options.ciFix ? { ciFixMaxAttempts: options.ciFix } : {}),
+      ...(options.draft ? { mrDraft: true, mrReviewers: [] } : {}),
     });
     return { provider, coding };
   };
@@ -485,6 +498,304 @@ describe('the task-completion sweep of the binding', () => {
     expect(runtimeCalls).toEqual([]);
   });
 
+  it('sends the ready write only through the pipeline watch with drafts on', async () => {
+    const source = {
+      configuration: async () => config(true),
+      adminUrl: base,
+      adminToken: 'fixture-admin-token',
+      url: base,
+      token: 'fixture-cli-token',
+    };
+    const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
+    const ready = validateGitlabOperation('mark_merge_request_ready', {
+      project: '7',
+      merge_request_iid: 3,
+      task: WORKSPACE,
+      expected_target_branch: 'main',
+      expected_sha: 'a'.repeat(40),
+      reviewers: [],
+    });
+    await expect(
+      assignedGitlab(source, false)(assignment, 'gitlab.example.com', ready),
+    ).rejects.toThrow('only the pipeline watch with draft merge requests on marks a draft ready');
+    const close = validateGitlabOperation('set_merge_request_state', {
+      project: '7',
+      merge_request_iid: 3,
+      state_event: 'close',
+      task: WORKSPACE,
+      expected_target_branch: 'main',
+    });
+    await expect(
+      assignedGitlab(source, true)(assignment, 'gitlab.example.com', close),
+    ).rejects.toThrow('the pipeline watch only marks a draft ready');
+    expect(runtimeCalls).toEqual([]);
+    await assignedGitlab(source, true)(assignment, 'gitlab.example.com', ready);
+    expect(runtimeCalls.map((c) => c.operation)).toEqual(['mark_merge_request_ready']);
+  });
+
+  it('wires a watch without drafts to a GitLab call that refuses the ready write', async () => {
+    const watchGitlab = (coding: ReturnType<typeof fixture>['coding']) =>
+      (coding.watch!.poller as unknown as { options: { gitlab: AssignedGitlab } }).options.gitlab;
+    const ready = validateGitlabOperation('mark_merge_request_ready', {
+      project: '7',
+      merge_request_iid: 3,
+      task: WORKSPACE,
+      expected_target_branch: 'main',
+      expected_sha: 'a'.repeat(40),
+      reviewers: [],
+    });
+    const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
+    await expect(
+      watchGitlab(fixture({ publish: true, ciFix: 1 }).coding)(
+        assignment,
+        'gitlab.example.com',
+        ready,
+      ),
+    ).rejects.toThrow('only the pipeline watch with draft merge requests on marks a draft ready');
+    expect(runtimeCalls).toEqual([]);
+  });
+
+  it('reports a ready write as unconfirmed when the runtime check after it fails', async () => {
+    const { coding } = fixture({ publish: true, ciFix: 1, draft: true });
+    const poller = coding.watch!.poller;
+    poller.begin(WORKSPACE, {
+      version: 1,
+      slug: 'group__app',
+      runId: '00000000-0000-4000-8000-000000000001',
+      project: 'group/app',
+      thread: {
+        installationId: 'TTEAM',
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        rootTs: '1.1',
+        messageTs: '1.1',
+        userId: 'U1',
+        authorBotId: null,
+      },
+      fixRun: false,
+      pushedAtMs: Date.now(),
+    });
+    poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001');
+    const answer = (output: unknown) => ({
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify(output),
+      truncated: false,
+    });
+    const mr = { iid: 3, project_id: 7, state: 'opened', sha: 'a'.repeat(40) };
+    gitlabAnswers.set('get_merge_request', answer({ ...mr, draft: true, title: 'Draft: Fix' }));
+    gitlabAnswers.set(
+      'get_merge_request_pipelines',
+      answer([
+        { id: 100, sha: 'a'.repeat(40), ref: 'refs/merge-requests/3/head', status: 'success' },
+      ]),
+    );
+    gitlabAnswers.set(
+      'mark_merge_request_ready',
+      answer({ ...mr, draft: false, title: 'Fix', reviewers: [] }),
+    );
+    unreadyAfter = 'mark_merge_request_ready';
+    const reports: Array<{ key: string; text: string }> = [];
+    await poller.pass({
+      busy: () => false,
+      fixRun: async () => ({ state: 'none' }),
+      receipt: async () => null,
+      admitFix: async () => ({ outcome: 'started' }),
+      report: async (_workspaceId, _watch, key, text) => {
+        reports.push({ key, text });
+      },
+      ended: () => {},
+      exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
+    });
+    expect(runtimeCalls.map((c) => c.operation)).toContain('mark_merge_request_ready');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.key).toMatch(/:ready-unconfirmed$/);
+    expect(reports[0]!.text).toContain(
+      'whether it was marked ready is unconfirmed (GitLab mark_merge_request_ready was sent, but the GitLab check after it failed',
+    );
+    expect(reports[0]!.text).not.toContain('stays a draft');
+  });
+
+  it.each([409, 429])(
+    'keeps the watch for a ready write GitLab refused with %i, even when the runtime check after it fails',
+    async (httpStatus) => {
+      const { coding } = fixture({ publish: true, ciFix: 1, draft: true });
+      const poller = coding.watch!.poller;
+      poller.begin(WORKSPACE, {
+        version: 1,
+        slug: 'group__app',
+        runId: '00000000-0000-4000-8000-000000000001',
+        project: 'group/app',
+        thread: {
+          installationId: 'TTEAM',
+          teamId: 'TTEAM',
+          channelId: 'CCHAN',
+          rootTs: '1.1',
+          messageTs: '1.1',
+          userId: 'U1',
+          authorBotId: null,
+        },
+        fixRun: false,
+        pushedAtMs: Date.now(),
+      });
+      poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001');
+      const answer = (output: unknown) => ({
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(output),
+        truncated: false,
+      });
+      const mr = { iid: 3, project_id: 7, state: 'opened', sha: 'a'.repeat(40) };
+      gitlabAnswers.set('get_merge_request', answer({ ...mr, draft: true, title: 'Draft: Fix' }));
+      gitlabAnswers.set(
+        'get_merge_request_pipelines',
+        answer([
+          { id: 100, sha: 'a'.repeat(40), ref: 'refs/merge-requests/3/head', status: 'success' },
+        ]),
+      );
+      gitlabAnswers.set('mark_merge_request_ready', {
+        status: 'failed',
+        httpStatus,
+        output: JSON.stringify({ message: 'try again' }),
+        truncated: false,
+      });
+      unreadyAfter = 'mark_merge_request_ready';
+      const reports: Array<{ key: string; text: string }> = [];
+      await poller.pass({
+        busy: () => false,
+        fixRun: async () => ({ state: 'none' }),
+        receipt: async () => null,
+        admitFix: async () => ({ outcome: 'started' }),
+        report: async (_workspaceId, _watch, key, text) => {
+          reports.push({ key, text });
+        },
+        ended: () => {},
+        exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
+      });
+      expect(runtimeCalls.map((c) => c.operation)).toContain('mark_merge_request_ready');
+      expect(reports).toEqual([]);
+      expect(readWatch(storageDir, WORKSPACE, 'group__app')).toMatchObject({ ended: null });
+    },
+  );
+
+  it('reports a ready write as unconfirmed when its answer is incomplete', async () => {
+    const { coding } = fixture({ publish: true, ciFix: 1, draft: true });
+    const poller = coding.watch!.poller;
+    poller.begin(WORKSPACE, {
+      version: 1,
+      slug: 'group__app',
+      runId: '00000000-0000-4000-8000-000000000001',
+      project: 'group/app',
+      thread: {
+        installationId: 'TTEAM',
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        rootTs: '1.1',
+        messageTs: '1.1',
+        userId: 'U1',
+        authorBotId: null,
+      },
+      fixRun: false,
+      pushedAtMs: Date.now(),
+    });
+    poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001');
+    const answer = (output: unknown, truncated = false) => ({
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify(output),
+      truncated,
+    });
+    const mr = { iid: 3, project_id: 7, state: 'opened', sha: 'a'.repeat(40) };
+    gitlabAnswers.set('get_merge_request', answer({ ...mr, draft: true, title: 'Draft: Fix' }));
+    gitlabAnswers.set(
+      'get_merge_request_pipelines',
+      answer([
+        { id: 100, sha: 'a'.repeat(40), ref: 'refs/merge-requests/3/head', status: 'success' },
+      ]),
+    );
+    gitlabAnswers.set(
+      'mark_merge_request_ready',
+      answer({ ...mr, draft: false, title: 'Fix', reviewers: [] }, true),
+    );
+    const reports: Array<{ key: string; text: string }> = [];
+    await poller.pass({
+      busy: () => false,
+      fixRun: async () => ({ state: 'none' }),
+      receipt: async () => null,
+      admitFix: async () => ({ outcome: 'started' }),
+      report: async (_workspaceId, _watch, key, text) => {
+        reports.push({ key, text });
+      },
+      ended: () => {},
+      exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
+    });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.key).toMatch(/:ready-unconfirmed$/);
+    expect(reports[0]!.text).toContain(
+      'whether it was marked ready is unconfirmed (GitLab mark_merge_request_ready was sent, but its answer is incomplete',
+    );
+  });
+
+  it.each([409, 429])(
+    'keeps the watch on a %s refusal of the ready write whose body is cut',
+    async (httpStatus) => {
+      const { coding } = fixture({ publish: true, ciFix: 1, draft: true });
+      const poller = coding.watch!.poller;
+      poller.begin(WORKSPACE, {
+        version: 1,
+        slug: 'group__app',
+        runId: '00000000-0000-4000-8000-000000000001',
+        project: 'group/app',
+        thread: {
+          installationId: 'TTEAM',
+          teamId: 'TTEAM',
+          channelId: 'CCHAN',
+          rootTs: '1.1',
+          messageTs: '1.1',
+          userId: 'U1',
+          authorBotId: null,
+        },
+        fixRun: false,
+        pushedAtMs: Date.now(),
+      });
+      poller.published(WORKSPACE, 'group__app', '00000000-0000-4000-8000-000000000001');
+      const answer = (output: unknown) => ({
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(output),
+        truncated: false,
+      });
+      const mr = { iid: 3, project_id: 7, state: 'opened', sha: 'a'.repeat(40) };
+      gitlabAnswers.set('get_merge_request', answer({ ...mr, draft: true, title: 'Draft: Fix' }));
+      gitlabAnswers.set(
+        'get_merge_request_pipelines',
+        answer([
+          { id: 100, sha: 'a'.repeat(40), ref: 'refs/merge-requests/3/head', status: 'success' },
+        ]),
+      );
+      gitlabAnswers.set('mark_merge_request_ready', {
+        status: 'failed',
+        httpStatus,
+        output: `{"message":"${'x'.repeat(100)}`,
+        truncated: true,
+      });
+      const reports: Array<{ key: string; text: string }> = [];
+      await poller.pass({
+        busy: () => false,
+        fixRun: async () => ({ state: 'none' }),
+        receipt: async () => null,
+        admitFix: async () => ({ outcome: 'started' }),
+        report: async (_workspaceId, _watch, key, text) => {
+          reports.push({ key, text });
+        },
+        ended: () => {},
+        exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
+      });
+      expect(runtimeCalls.map((c) => c.operation)).toContain('mark_merge_request_ready');
+      expect(reports).toEqual([]);
+    },
+  );
+
   it("gives a fix run the end of a job log longer than the runtime's retained part (C-R2-01)", async () => {
     const { coding } = fixture({ publish: true, ciFix: 1 });
     const poller = coding.watch!.poller;
@@ -552,6 +863,7 @@ describe('the task-completion sweep of the binding', () => {
       },
       report: async () => {},
       ended: () => {},
+      exclusive: async (_workspaceId, _watch, action) => ({ held: true, value: await action() }),
     });
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('LINT FAILED: x.md');

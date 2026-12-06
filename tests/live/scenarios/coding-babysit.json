@@ -36,7 +36,7 @@
           }
         ],
         "watch": {
-          "report": ["CI passed:", "after 1 fix run"],
+          "report": ["CI passed:", "after 1 fix run", "Marked ready"],
           "fixRuns": 1,
           "files": [
             {

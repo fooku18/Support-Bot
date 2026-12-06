@@ -42,30 +42,33 @@ own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
 
 ### Publication writes
 
-The typed contract between the agent and the tool runtime is version 8. Both
+The typed contract between the agent and the tool runtime is version 9. Both
 come from the same image; the agent refuses a tool runtime with another
-version. Besides the reads, it has four writes. Only the agent's publication
-step and its close and reopen tools call them. None is a model tool or in the
-read catalog above, so no answer, Code Mode script or exploration can reach
-them; the model reaches `set_merge_request_state` only through
-`close_merge_request` and `reopen_merge_request`, whose targets come from the
-thread's publication records.
+version. Besides the reads, it has five writes. Only the agent's publication
+step, its close and reopen tools and the pipeline watch call them. None is a
+model tool or in the read catalog above, so no answer, Code Mode script or
+exploration can reach them; the model reaches `set_merge_request_state` only
+through `close_merge_request` and `reopen_merge_request`, whose targets come
+from the thread's publication records.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
 B3 supports, a chosen floor) and of 19.7, which adds the version check of an
 update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
-(on with publication; `CI_FIX_MAX_ATTEMPTS` is its repair budget) uses only
-reads of the catalog above
+(on with publication; `CI_FIX_MAX_ATTEMPTS` is its repair budget) uses reads
+of the catalog above
 (`get_merge_request`, `get_merge_request_pipelines`, `get_pipeline_jobs`,
 `get_job` and `get_job_trace`), through the GitLab assignment the
 publication recorded and never as a model tool; its fix runs publish
-through the same update. It also needs GitLab 19.6 or later.
+through the same update. With draft merge requests (`CODING_MR_DRAFT=on`)
+it sends one write as well, `mark_merge_request_ready`, once the pipeline
+passed ([below](#marking-a-draft-ready)). It also needs GitLab 19.6 or later.
 
-| Write                     | Request                                                         | Accepts                                                                                                                                                                                     |
-| ------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_merge_request`    | `POST /projects/:id/merge_requests`                             | A source and a target branch that differ, a title (up to 255 characters) and a description (up to 60 000). A `support-agent/` branch is never a target. The source branch is kept on merge. |
-| `update_merge_request`    | `PUT /projects/:id/merge_requests/:iid`                         | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                           |
-| `set_merge_request_state` | `PUT /projects/:id/merge_requests/:iid` with only `state_event` | `close` or `reopen` of one merge request of a numeric project, for a task (its workspace ID) and the target branch the task merge request must still have. Nothing else.                    |
-| `upload_project_file`     | `POST /projects/:id/uploads` (one `file` form part)             | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                           |
+| Write                      | Request                                                                 | Accepts                                                                                                                                                                                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_merge_request`     | `POST /projects/:id/merge_requests`                                     | A source and a target branch that differ, a title (up to 255 characters), a description (up to 60 000) and `draft` (the runtime sends the title with GitLab's `Draft: ` prefix). A `support-agent/` branch is never a target. The source branch is kept on merge. |
+| `update_merge_request`     | `PUT /projects/:id/merge_requests/:iid`                                 | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                                                                                                 |
+| `set_merge_request_state`  | `PUT /projects/:id/merge_requests/:iid` with only `state_event`         | `close` or `reopen` of one merge request of a numeric project, for a task (its workspace ID) and the target branch the task merge request must still have. Nothing else.                                                                                          |
+| `mark_merge_request_ready` | `PUT /projects/:id/merge_requests/:iid` with `title` and `reviewer_ids` | One merge request of a numeric project, for a task, the target branch it must still have, the commit whose pipeline passed (`expected_sha`) and up to 5 reviewer usernames. Nothing else.                                                                         |
+| `upload_project_file`      | `POST /projects/:id/uploads` (one `file` form part)                     | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                                                                                                 |
 
 The agent never sends a whole description in an update, only its section
 (from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`, with
@@ -94,7 +97,13 @@ update carries the section, so the runtime always reads and checks first;
 a title alone is refused. A new title comes with the one the agent last
 set (`expected_title`) and goes with the update only while the merge
 request's title is still that one, so a title a person changed stays
-theirs. A section a person saved with CRLF line endings keeps its footer. The agent's markers can appear in a created description only as
+theirs. Both titles are compared without a draft mark as GitLab 19.6
+reads one (`Draft:`, `[Draft]` or `(Draft)` at the start, after any
+spaces GitLab strips, in any case;
+`WIP:` and `Draft -` are part of the title), and a title with no other text
+is refused. The new title keeps the merge request's
+current draft state: a follow-up never turns a draft ready or a ready merge
+request back into a draft, and a person's toggle stays. A section a person saved with CRLF line endings keeps its footer. The agent's markers can appear in a created description only as
 its one section.
 
 The update carries the `lock_version` of that read. GitLab refuses it with
@@ -113,6 +122,37 @@ applies the update is replaced (GitLab Premium keeps the earlier
 description in the merge request's description history); their title only
 when the update sets one. Every other check above still
 applies.
+
+#### Marking a draft ready
+
+GitLab 19.6 has no `draft` field in its API: a merge request is a draft
+while its title starts with `Draft:`. With `CODING_MR_DRAFT=on` the agent
+opens a task merge request that way, and once the pipeline of the commit it
+published passed, the pipeline watch sends `mark_merge_request_ready`,
+holding the thread's task lock so no run of the thread publishes meanwhile.
+The tool runtime first looks up each reviewer with `find_user`
+(`GET /users?username=`, a controller read that is no model tool): an exact
+username of an `active` user, or the write is refused. Then it
+reads the merge request as for a state change (the same IID in the same
+numeric project, not a fork's, the task's branch, the expected target
+branch, the task's section) and sends the write only while it is `opened`
+and its head is `expected_sha`, so a push before that read refuses it; a
+title that is only draft marks refuses it for good. It
+sends one `PUT` right after the read, with the title without its draft
+prefix, `reviewer_ids` as the current reviewers plus the requested ones
+(GitLab replaces the set), the description with the section's "Pipeline:
+running" line replaced by "Pipeline: passed on <commit>; marked ready.",
+and the read's `lock_version` when GitLab answers one. When nothing of that
+needs to change, it sends nothing and answers the read, so a repeat changes
+nothing. GitLab 19.6 has no conditional update on the head: a push between
+the read and the `PUT` is not refused, but the answer shows the new head
+and the watch reports it for a person. GitLab drops a reviewer who has no
+access to the project; the watch checks the answer and names such a
+reviewer in its report.
+
+The token's user needs the Developer role on the project to edit the title
+and the reviewers. A current reviewer without a positive ID makes the read
+unusable, and the write is tried again on a later pass.
 
 #### Closing and reopening a task merge request
 
@@ -164,7 +204,7 @@ either.
 The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
 `off`; any other value stops it at startup and fails
 `admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
-runtime refuses all four writes before it contacts GitLab, and reads work
+runtime refuses all five writes before it contacts GitLab, and reads work
 as before. Set the same value on the agent and on the tool runtime. The
 agent offers the `publish`, `close_merge_request` and `reopen_merge_request`
 tools only in `CODING_MODE=sandbox` with `CODING_PUBLISH=on`.
