@@ -387,8 +387,18 @@ its admission, while it still resolves. The subnet mode is unchanged.
       the watch holds the task lock and ends `ready-unconfirmed` when the
       answer shows a moved head) and reading the pipeline before an
       `unpublished` end (a person who retries the job decides, as the end
-      says). Open: an `exec` check whose mirror sync throws is not recorded
-      as failed (outside this diff, follow-up).
+      says). An `exec` check whose mirror sync throws was not recorded as
+      failed then; fixed in the next round.
+- [x] CodeRabbit review 6211413359 on the rebase onto #155 (owner
+      decisions, 2026-12-06): a check that failed in `exec` or `verify` is
+      recorded at the mirror's tree when the sync after it throws; a
+      replacement retires failures only from other trees; a JSON `null`
+      answer to a GitLab call is an invalid answer (the ready write ends
+      `ready-unconfirmed`); a ready end whose save failed stays decided in
+      memory for the watch it was decided for and is saved on the next
+      pass, or dropped once a publication replaced that watch. A restart
+      loses that memory: the next pass sends the write again, which the
+      runtime answers without a change at the same head.
 
 ## Verification
 

@@ -234,7 +234,7 @@ function isJob(value: unknown): value is Job {
 
 export class CiWatchPoller {
   private readonly now: () => number;
-  private readonly decided = new Map<string, WatchEnd>();
+  private readonly decided = new Map<string, { watch: CiWatch; end: WatchEnd }>();
 
   constructor(
     private readonly options: {
@@ -467,8 +467,9 @@ export class CiWatchPoller {
     if (watch.ended !== null) return this.finish(workspaceId, watch, hooks);
     const decided = this.decided.get(`${workspaceId}/${slug}`);
     if (decided !== undefined) {
-      const saved = this.decide(workspaceId, watch, decided);
-      return saved !== null && this.finish(workspaceId, saved, hooks);
+      if (hooks.busy(workspaceId)) return false;
+      const saved = this.decide(workspaceId, decided.watch, decided.end);
+      if (saved !== null) return this.finish(workspaceId, saved, hooks);
     }
     try {
       await this.step(workspaceId, watch, hooks);
@@ -500,7 +501,7 @@ export class CiWatchPoller {
 
   private decide(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
     const key = `${workspaceId}/${watch.slug}`;
-    this.decided.set(key, end);
+    this.decided.set(key, { watch, end });
     const saved = this.save(workspaceId, watch, end);
     this.decided.delete(key);
     return saved;

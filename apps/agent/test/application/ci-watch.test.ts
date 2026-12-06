@@ -2494,7 +2494,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     ]);
   });
 
-  it('keeps an unconfirmed ready end whose save failed, saves it on the next pass and never sends the write again', async () => {
+  const unsaved = async () => {
     const { UncertainOutcomeError } =
       await import('../../src/integrations/tools/runtime-client.js');
     readyAnswer = async () => {
@@ -2505,15 +2505,41 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     publish(p, A);
     pipeline(100, A, 'success');
     await p.pass(hooks);
+    fs.chmodSync(watchDir(storageDir, WS), 0o700);
     expect(readyCalls).toHaveLength(1);
     expect(reports).toEqual([]);
     expect(watchNow()!.ended).toBeNull();
-    fs.chmodSync(watchDir(storageDir, WS), 0o700);
-    await p.pass(hooks);
-    expect(readyCalls).toHaveLength(1);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`]);
-    expect(watchNow()).toBeNull();
-  });
+    return p;
+  };
+
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps an unconfirmed ready end whose save failed, saves it on the next pass and never sends the write again',
+    async () => {
+      const p = await unsaved();
+      await p.pass(hooks);
+      expect(readyCalls).toHaveLength(1);
+      expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`]);
+      expect(watchNow()).toBeNull();
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'drops an unsaved ready end once a new publication replaced its watch',
+    async () => {
+      const p = await unsaved();
+      publish(p, B);
+      mr.sha = B;
+      pipeline(101, B, 'running');
+      await p.pass(hooks);
+      expect(reports).toEqual([]);
+      expect(watchNow()).toMatchObject({ sha: B, ended: null });
+      readyAnswer = async () => marked({ sha: B });
+      pipelines.at(-1)!.status = 'success';
+      await p.pass(hooks);
+      expect(readyCalls.map((call) => call.expected_sha)).toEqual([A, B]);
+      expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${B.slice(0, 12)}:passed`]);
+    },
+  );
 
   it('saves an unconfirmed ready write before a run can start, and never sends it again', async () => {
     const { UncertainOutcomeError } =
