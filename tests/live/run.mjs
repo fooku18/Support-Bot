@@ -130,6 +130,7 @@ export function validateScenario(value, file) {
       'isolation',
       'coding',
       'codingModel',
+      'planningModel',
     ]) ||
     !['answer', 'tools'].includes(value.mode ?? 'answer') ||
     !['off', ...CODING_SCENARIO_MODES].includes(value.coding ?? 'off') ||
@@ -143,10 +144,13 @@ export function validateScenario(value, file) {
   )
     fail('invalid_native_scenario');
   if (value.mode !== 'tools' && !value.isolation) fail('invalid_native_scenario');
-  if (
-    value.codingModel !== undefined &&
-    (value.codingModel !== 'alternate' || !SANDBOX_CODING_MODES.includes(value.coding))
-  )
+  for (const role of [value.codingModel, value.planningModel])
+    if (
+      role !== undefined &&
+      (role !== 'alternate' || !SANDBOX_CODING_MODES.includes(value.coding))
+    )
+      fail('invalid_native_scenario');
+  if (value.codingModel !== undefined && value.planningModel !== undefined)
     fail('invalid_native_scenario');
   // A coding scenario runs against the GitLab assignment with real tools.
   if (
@@ -368,14 +372,16 @@ export function validateScenario(value, file) {
       (step.question !== undefined && typeof step.question !== 'boolean') ||
       (step.resume !== undefined && typeof step.resume !== 'boolean') ||
       (step.handoff !== undefined &&
-        (step.handoff !== true || step.resume !== true || value.codingModel === undefined)) ||
-      // The early route: a request's plan question comes from the coding
+        (step.handoff !== true ||
+          step.resume !== true ||
+          (value.codingModel ?? value.planningModel) === undefined)) ||
+      // The early route: a request's plan question comes from the planning
       // model's run, admitted after the support model's routing run.
       (step.route !== undefined &&
         (step.route !== true ||
           step.resume === true ||
           step.question !== true ||
-          value.codingModel === undefined)) ||
+          (value.codingModel ?? value.planningModel) === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
@@ -1030,6 +1036,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         enabled: row.enabled,
         model: view.model.channel ?? null,
         codingModel: view.model.channelCoding ?? null,
+        planningModel: view.model.channelPlanning ?? null,
         effectiveModel: view.model.effective ?? null,
         effectiveLabel: view.model.labels?.[view.model.effective] ?? view.model.effective ?? null,
         keys: view.model.keys,
@@ -1038,8 +1045,8 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
       };
     },
     setEnabled: (enabled) => call('PUT', channel, { enabled }),
-    setModel: (key, fingerprint, codingKey) =>
-      call('PUT', `${channel}/model`, { key, codingKey, fingerprint }),
+    setModel: (key, fingerprint, codingKey, planningKey) =>
+      call('PUT', `${channel}/model`, { key, codingKey, planningKey, fingerprint }),
     setPrompt: (text, fingerprint) => call('PUT', `${channel}/prompt`, { text, fingerprint }),
   };
 }
@@ -1956,30 +1963,38 @@ export async function runScenario({
     save();
   }
   if (
-    (manageTools || scenario.codingModel || scenario.steps.some((s) => s.channelSettings)) &&
+    (manageTools ||
+      scenario.codingModel ||
+      scenario.planningModel ||
+      scenario.steps.some((s) => s.channelSettings)) &&
     !admin
   )
     fail('missing_E2E_ADMIN_TOKEN');
   async function useCodingModel() {
     const now = await admin.settings();
     const from = models[now.effectiveModel];
-    const target =
+    const alternate =
       now.keys.find((k) => models[k] && models[k] !== from) ?? fail('alternate_model_required');
+    const target = scenario.planningModel ? now.effectiveModel : alternate;
     report.codingModel = { original: now.codingModel, target, restored: false };
+    report.planningModel = { original: now.planningModel, target: alternate };
     save();
-    await admin.setModel(now.model, now.fingerprint, target);
-    report.codingModel.set = (await admin.settings()).codingModel === target;
+    await admin.setModel(now.model, now.fingerprint, target, alternate);
+    const set = await admin.settings();
+    report.codingModel.set = set.codingModel === target && set.planningModel === alternate;
     save();
     if (!report.codingModel.set) fail('coding_model_unconfirmed');
   }
   async function restoreCodingModel() {
     const cm = report.codingModel;
     if (!cm) return;
+    const planning = report.planningModel.original;
     try {
       const now = await admin.settings();
-      if (now.codingModel !== cm.original)
-        await admin.setModel(now.model, now.fingerprint, cm.original);
-      cm.restored = (await admin.settings()).codingModel === cm.original;
+      if (now.codingModel !== cm.original || now.planningModel !== planning)
+        await admin.setModel(now.model, now.fingerprint, cm.original, planning);
+      const after = await admin.settings();
+      cm.restored = after.codingModel === cm.original && after.planningModel === planning;
     } catch {
       cm.restored = false;
     }
@@ -2674,7 +2689,7 @@ export async function runScenario({
   let failure;
   try {
     await prepare();
-    if (scenario.codingModel) await useCodingModel();
+    if (scenario.codingModel || scenario.planningModel) await useCodingModel();
     for (const [index, value] of scenario.steps.entries()) {
       if (signal?.aborted) throw interrupted();
       rootTs = await step(value, rootTs, index);
@@ -3073,26 +3088,29 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       deps.delay ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     );
     report.inference = inference;
-    const coder = report.codingModel
-      ? catalog.models.find(({ key }) => key === report.codingModel.target)
-      : undefined;
-    const handedOff = new Set(
-      report.attempts
-        .filter((a, i) => scenario.steps[i]?.handoff || scenario.steps[i]?.route)
-        .map((a) => a.runId),
-    );
+    const catalogModel = (role) =>
+      role ? catalog.models.find(({ key }) => key === role.target) : undefined;
+    const roleModels = new Map([
+      ...report.attempts
+        .filter((a, i) => scenario.steps[i]?.handoff)
+        .map((a) => [a.runId, catalogModel(report.codingModel) ?? null]),
+      ...report.attempts
+        .filter((a, i) => scenario.steps[i]?.route)
+        .map((a) => [a.runId, catalogModel(report.planningModel) ?? null]),
+    ]);
     if (
       !stub &&
       (!Array.isArray(inference) ||
         inference.length !== runIds.length ||
         inference.some(({ runId, models }) => {
-          const coding = handedOff.has(runId);
-          if (coding && !coder) return true;
+          const other = roleModels.get(runId);
+          if (other === null) return true;
+          const want = other ?? selection;
           return (
             models.length !== 1 ||
-            models[0].route !== (coding ? coder.route : selection.route) ||
-            models[0].model !== (coding ? coder.model : selection.model) ||
-            (!coding && models[0].connection !== selection.connection) ||
+            models[0].route !== want.route ||
+            models[0].model !== want.model ||
+            (!other && models[0].connection !== selection.connection) ||
             !Number.isSafeInteger(models[0].requests) ||
             models[0].requests < 1
           );

@@ -703,6 +703,8 @@ export interface ModelView {
   workspaceEffort: string | null;
   channelCoding: string | null;
   workspaceCoding: string | null;
+  channelPlanning: string | null;
+  workspacePlanning: string | null;
   /** False when the assigned key is absent from MODEL_CATALOG. */
   available: boolean;
   /** The deployment's keys; empty hides the controls. */
@@ -736,11 +738,6 @@ function modelPanel(
     level === 'channel' && view.workspaceEffort !== null
       ? `workspace default: ${view.workspaceEffort}`
       : 'provider default';
-  const storedCoding = level === 'channel' ? view.channelCoding : view.workspaceCoding;
-  const inheritedCoding =
-    level === 'channel' && view.workspaceCoding !== null
-      ? `workspace default: ${view.workspaceCoding}`
-      : 'the model above';
   const choices = (selected: string | null) =>
     (selected !== null && !view.keys.includes(selected) ? [...view.keys, selected] : view.keys).map(
       (key) =>
@@ -750,14 +747,36 @@ function modelPanel(
           }${view.keys.includes(key) ? '' : ' (no longer offered)'}
         </option>`,
     );
+  const roleSelect = (
+    name: string,
+    label: string,
+    channel: string | null,
+    workspace: string | null,
+    fallback: string,
+    help: string,
+  ) => {
+    const stored = level === 'channel' ? channel : workspace;
+    const inherited =
+      level === 'channel' && workspace !== null ? `workspace default: ${workspace}` : fallback;
+    return html`<label class="field"
+        >${label}
+        <select name="${name}" aria-label="${label}">
+          <option value="inherit" ${stored === null ? 'selected' : ''}>
+            Inherit (${inherited})
+          </option>
+          ${choices(stored)}
+        </select></label
+      >
+      <p class="muted small">${help}</p>`;
+  };
   return html`<form class="card" method="post" action="${action}" id="model">
     <div class="card-h">
       <h2>${icon('model')}Model</h2>
       <p>
         ${
           level === 'channel'
-            ? 'The model and reasoning effort every new run in this channel uses. A route, connection or model change starts a fresh model conversation in the same Slack thread. More effort answers slower and costs more.'
-            : 'The default model and reasoning effort of channels in this workspace that have none of their own.'
+            ? 'The models and reasoning effort new runs in this channel use. A route, connection or model change starts a fresh model conversation in the same Slack thread. More effort answers slower and costs more.'
+            : 'The default models and reasoning effort of channels in this workspace that have none of their own.'
         }
       </p>
     </div>
@@ -773,14 +792,15 @@ function modelPanel(
           : html``
       }
       <label class="field"
-        >Model
-        <select name="key" aria-label="Model">
+        >Model (answers)
+        <select name="key" aria-label="Model (answers)">
           <option value="inherit" ${stored === null ? 'selected' : ''}>
             Inherit (${inherited})
           </option>
           ${choices(stored)}
         </select></label
       >
+      <p class="muted small">Answers questions, investigates and diagnoses.</p>
       <label class="field"
         >Effort
         <select name="effort" aria-label="Effort">
@@ -795,19 +815,23 @@ function modelPanel(
           )}
         </select></label
       >
-      <label class="field"
-        >Coding model
-        <select name="codingKey" aria-label="Coding model">
-          <option value="inherit" ${storedCoding === null ? 'selected' : ''}>
-            Inherit (${inheritedCoding})
-          </option>
-          ${choices(storedCoding)}
-        </select></label
-      >
-      <p class="muted small">
-        Carries out a confirmed coding plan. A different model than the one that planned takes over
-        in a new run of the thread.
-      </p>
+      ${roleSelect(
+        'planningKey',
+        'Planning model',
+        view.channelPlanning,
+        view.workspacePlanning,
+        'the coding model, else the answer model',
+        'Explores the code and proposes the plan for a requested code change (sandbox coding). A different model than the answer model takes the request over in a new run of the thread.',
+      )}
+      ${roleSelect(
+        'codingKey',
+        'Coding model',
+        view.channelCoding,
+        view.workspaceCoding,
+        'the planning model, else the answer model',
+        'Carries out a confirmed plan. A different model than the planning model takes over in a new run of the thread.',
+      )}
+      <p class="muted small">The effort applies to all three models.</p>
       <div>
         ${
           view.available

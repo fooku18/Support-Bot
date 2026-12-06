@@ -131,6 +131,7 @@ export interface CompileRows {
   channelTools?: ChannelToolRow[];
   modelAssignments?: ModelAssignmentRow[];
   codingModelAssignments?: ModelAssignmentRow[];
+  planningModelAssignments?: ModelAssignmentRow[];
   effortAssignments?: EffortAssignmentRow[];
   promptAssignments?: PromptAssignmentRow[];
   /** channels that saved "Automatic thread replies" (absent: on). */
@@ -315,6 +316,12 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       row.modelKey,
     ]),
   );
+  const planningModels = new Map(
+    (rows.planningModelAssignments ?? []).map((row) => [
+      row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
+      row.modelKey,
+    ]),
+  );
   const efforts = new Map(
     (rows.effortAssignments ?? []).map((row) => [
       row.channelId === null ? row.teamId : `${row.teamId}/${row.channelId}`,
@@ -349,6 +356,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     const tools = [...(assigned.get(key) ?? [])]
       .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
       .map((instance) => assignedTool(instance, statuses.get(instance.id)));
+    const planningKey = planningModels.get(key) ?? planningModels.get(row.teamId);
     return {
       teamId: row.teamId,
       channelId: row.channelId,
@@ -361,6 +369,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
       tools,
+      ...(planningKey ? { planningModelKey: planningKey } : {}),
       ...(rows.mcpAssignments?.get(key)?.length
         ? { mcpServers: rows.mcpAssignments.get(key)! }
         : {}),

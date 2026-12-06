@@ -39,7 +39,11 @@ import {
   nativeInputParts,
   NativeInputEncodingError,
 } from '../mastra/runtime/native-inputs.js';
-import { coordinatorRunConfiguration, resolveChannelModel } from './configuration/config.js';
+import {
+  coordinatorRunConfiguration,
+  resolveChannelModel,
+  type RunPhase,
+} from './configuration/config.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { CoordinatorError } from './errors.js';
@@ -62,7 +66,12 @@ import {
   withdrawQuestion,
 } from './agent-delivery.js';
 import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
-import { handoffEventId, isCodingEvent, routedFrom, routeEventId } from '../domain/sandbox/plan.js';
+import {
+  handoffEventId,
+  isHandoffEvent,
+  routedFrom,
+  routeEventId,
+} from '../domain/sandbox/plan.js';
 import {
   readRouteHandoff,
   removeRouteHandoff,
@@ -71,7 +80,7 @@ import {
   writeRouteHandoff,
 } from '../domain/sandbox/route.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
-import { modelConversationIdentity } from '../contracts/model-catalog.js';
+import { sameModelConversation } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
@@ -366,18 +375,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
         : undefined;
     /**
-     * A planning run hands its thread to the channel's coding model when that
-     * is another model (and an adapter delivers the coding run's answer).
+     * A run hands its thread to the channel's model for a later phase when
+     * that is another model (and an adapter delivers the new run's answer):
+     * an answer run routes a change request to the planning model, a run
+     * that planned hands its confirmed plan to the coding model.
      */
-    const handsOff = () => {
-      if (r.accepted.phase === 'coding' || !options.send) return false;
-      const coder = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, 'coding');
-      return (
-        coder !== undefined &&
-        JSON.stringify(modelConversationIdentity(coder)) !==
-          JSON.stringify(modelConversationIdentity(model))
-      );
+    const otherModel = (phase: RunPhase) => {
+      if (!options.send) return false;
+      const next = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, phase);
+      return next !== undefined && !sameModelConversation(next, model);
     };
+    const handsOff = () => r.accepted.phase !== 'coding' && otherModel('coding');
+    const routes = (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
     // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
       identity: r.accepted,
@@ -427,10 +436,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               handoffs.set(r.run_id, { kind: 'plan', plan });
               return true;
             },
-            // A planning run of a channel with another coding model may route
+            // An answer run of a channel with another planning model may route
             // the request before any plan. Pinned with the run's phase and
             // policy, so every segment of the run has the same tools.
-            ...(handsOff()
+            ...(routes
               ? {
                   route: async ({ request, summary }: { request: string; summary: string }) => {
                     if (closing) fail('agent_stopping');
@@ -1074,20 +1083,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ).channel;
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
-    if (
-      isCodingEvent(safe.eventId) ||
-      (channel.codingModelKey !== null &&
-        !newThread &&
-        (
-          await options.pool.query(
-            `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'='coding'
-               OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                          AND a.action IN ('plan-handoff','coding-route'))) LIMIT 1`,
-            [r.task_key],
-          )
-        ).rowCount)
-    )
+    const threadHas = async (phase: RunPhase, action: string) =>
+      (channel.codingModelKey !== null || channel.planningModelKey !== null) &&
+      !newThread &&
+      !!(
+        await options.pool.query(
+          `SELECT 1 FROM native_agents.requests r WHERE r.task_key=$1 AND (r.accepted->>'phase'=$2
+             OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id AND a.action=$3)) LIMIT 1`,
+          [r.task_key, phase, action],
+        )
+      ).rowCount;
+    if (isHandoffEvent(safe.eventId) || (await threadHas('coding', 'plan-handoff')))
       safe.phase = 'coding';
+    else if (routedFrom(safe.eventId) !== null || (await threadHas('planning', 'coding-route')))
+      safe.phase = 'planning';
     r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
     const previous = async () =>
       (
@@ -1310,7 +1319,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         eventId,
         text: prompt,
         canonicalText: prompt,
-        // The request's own files, acquired again for the coding model.
+        // The request's own files, acquired again for the routed run.
         ...(withFiles && r.accepted.files?.length ? { files: r.accepted.files } : {}),
       };
       const guard = { owner: r.owner, current: () => true, assigned: async () => true };

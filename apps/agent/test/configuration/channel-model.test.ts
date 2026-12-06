@@ -7,7 +7,9 @@ import {
 import { modelOffersWebSearch } from '../../src/mastra/tools/provider-search.js';
 import { testSelection } from '../model-fixture.js';
 
-function config(coding: Array<{ channelId: string | null; modelKey: string }>) {
+type Rows = Array<{ channelId: string | null; modelKey: string }>;
+
+function config(coding: Rows, planning: Rows = []) {
   return deriveCoordinatorConfig(
     compileDocument(1, {
       installations: [
@@ -26,6 +28,7 @@ function config(coding: Array<{ channelId: string | null; modelKey: string }>) {
       ],
       modelAssignments: [{ teamId: 'TTEAM', channelId: 'CONE', modelKey: 'planner' }],
       codingModelAssignments: coding.map((row) => ({ teamId: 'TTEAM', ...row })),
+      planningModelAssignments: planning.map((row) => ({ teamId: 'TTEAM', ...row })),
       effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
     }),
     {
@@ -35,6 +38,7 @@ function config(coding: Array<{ channelId: string | null; modelKey: string }>) {
           testSelection('base', 'base-model'),
           testSelection('planner', 'planner-model'),
           testSelection('coder', 'coder-model', true),
+          testSelection('architect', 'architect-model'),
         ],
       },
       admission: { global: 5, perThread: 1 },
@@ -65,4 +69,31 @@ it('without a coding model a coding run keeps the channel model', () => {
   expect(resolveChannelModel(cfg, 'TTEAM', 'CONE', 'coding')?.key).toBe('planner');
   expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO', 'coding')?.key).toBe('coder');
   expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO')?.key).toBe('base');
+});
+
+it('a planning run takes the planning model, with the channel effort', () => {
+  const cfg = config([], [{ channelId: 'CONE', modelKey: 'architect' }]);
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CONE', 'answer')?.key).toBe('planner');
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CONE', 'planning')).toMatchObject({
+    key: 'architect',
+    effort: 'high',
+  });
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO', 'planning')?.key).toBe('base');
+});
+
+it('the coding model inherits the planning model', () => {
+  const cfg = config(
+    [{ channelId: 'CTWO', modelKey: 'coder' }],
+    [{ channelId: null, modelKey: 'architect' }],
+  );
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CONE', 'coding')?.key).toBe('architect');
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO', 'coding')?.key).toBe('coder');
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO', 'planning')?.key).toBe('architect');
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO')?.key).toBe('base');
+});
+
+it('without a planning model a planning run takes the coding model, else the answer model', () => {
+  const cfg = config([{ channelId: 'CTWO', modelKey: 'coder' }]);
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CTWO', 'planning')?.key).toBe('coder');
+  expect(resolveChannelModel(cfg, 'TTEAM', 'CONE', 'planning')?.key).toBe('planner');
 });

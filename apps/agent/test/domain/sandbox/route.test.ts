@@ -16,7 +16,7 @@ import {
   type RouteHandoff,
 } from '../../../src/domain/sandbox/route.js';
 import {
-  isCodingEvent,
+  isHandoverEvent,
   routedFrom,
   routeEventId,
   handoffEventId,
@@ -100,8 +100,8 @@ describe('the route handoff', () => {
     expect(routedFrom(routeEventId(RUN))).toBe(RUN);
     expect(routedFrom(handoffEventId(RUN))).toBeNull();
     expect(routedFrom('Ev123')).toBeNull();
-    expect(isCodingEvent(routeEventId(RUN))).toBe(true);
-    expect(isCodingEvent(handoffEventId(RUN))).toBe(true);
-    expect(isCodingEvent('Ev123')).toBe(false);
+    expect(isHandoverEvent(routeEventId(RUN))).toBe(true);
+    expect(isHandoverEvent(handoffEventId(RUN))).toBe(true);
+    expect(isHandoverEvent('Ev123')).toBe(false);
   });
 });
