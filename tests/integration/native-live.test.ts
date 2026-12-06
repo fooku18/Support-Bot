@@ -11,7 +11,6 @@ import {
   assertSandbox,
   assertPublication,
   assertPublicationProject,
-  codingRunIds,
   publicationEvidence,
   sandboxReset,
   inCodingMode,
@@ -3994,19 +3993,6 @@ describe('sandbox scenarios', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
-});
-
-it('counts coding runs and repairs after routing, while the predecessor and a separate thread use the support model', () => {
-  const ids = codingRunIds(
-    [{}, { route: true }, {}],
-    [
-      { rootTs: 'a', runId: 'earlier' },
-      { rootTs: 'a', runId: 'coder', routingRunId: 'router' },
-      { rootTs: 'a', runId: 'coder', watch: { fixRuns: [{ runId: 'repair' }] } },
-      { rootTs: 'b', runId: 'isolated' },
-    ],
-  );
-  expect([...ids]).toEqual(['coder', 'repair']);
 });
 
 describe('publish scenarios', () => {

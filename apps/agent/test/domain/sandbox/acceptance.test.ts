@@ -231,12 +231,17 @@ describe('acceptanceVerdict', () => {
   it('an unavailable fixture is blocked, not missing: publication refuses with the blocker until the case runs', () => {
     const p = paths();
     recordAcceptanceCase(p, UI, 'plan');
+    recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'old.mp4' }));
     recordAcceptanceBlocked(p, 'the payment sandbox the cart needs is not reachable', 3);
     const blocked = acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED));
     expect(blocked.refusal).toMatch(
       /blocked: the payment sandbox the cart needs is not reachable\. Tell the user/,
     );
-    // A run that took place clears it.
+    expect(readAcceptance(p)?.candidate).toBeNull();
+    recordAcceptanceRun(p, 'baseline', run({ trees: BASE, status: 'failed', exitCode: 1 }));
+    expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toMatch(
+      /no candidate run/,
+    );
     recordAcceptanceRun(p, 'candidate', run({ trees: CHANGED, video: 'video-a.mp4' }));
     expect(readAcceptance(p)?.blocked).toBeNull();
     expect(acceptanceVerdict(readAcceptance(p), WEB.slug, digests(CHANGED)).refusal).toBeNull();

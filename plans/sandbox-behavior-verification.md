@@ -64,7 +64,8 @@ cloned.
   still unchanged against its base commit (`git status` of the mirror).
 - **Baseline refused.** A case whose comparison doesn't apply refuses a
   baseline.
-- **Blocked.** `blocked` records the reason. A later run clears it.
+- **Blocked.** `blocked` records the reason and discards the previous candidate.
+  A later run clears the blocker. Publication requires a fresh passing candidate.
 
 **Publication enforces the candidate, and names the baseline.**
 
@@ -498,17 +499,12 @@ drain marker). Deploy only when `waits` is empty and the drain has completed. Se
 
 ## CodeRabbit review of 0473591
 
-- A publication from a fresh binding reads the participant digests under the
-  sandbox lease. A live tree that differs from its accepted mirror makes the
-  candidate stale. Checking it leaves the live files intact. After a confirmed
-  sandbox loss, the accepted mirrors can still publish.
 - The requester sees the complete acceptance case before confirming. An
   oversized question returns to the model for shortening. An unrelated
   checkout's MR only says that the checkout falls outside the case.
 - Baseline status streams Git's NUL-delimited paths, keeps the requested
   sample, and honors cancellation. The live driver checks for two distinct
-  receipt-backed MP4s and attributes a routed thread's CI repairs to its
-  coding model.
+  receipt-backed MP4s.
 - The scratch-directory transfer rule applies to untracked files created in
   the sandbox. A scratch file already in the mirror can be uploaded. The
   existing checkout test uploads such a file and verifies that its deletion
@@ -522,3 +518,23 @@ drain marker). Deploy only when `waits` is empty and the drain has completed. Se
   `artifacts/native/tools/267142f0`) and sandbox (40 records,
   `artifacts/native/sandbox/6a4c161a`). T5 remains BLOCKED on the
   prerequisites listed under Open items.
+
+## Fable review of a1d5750
+
+- A fresh binding publishes the verified mirror. Acceptance compares the candidate
+  digests against the participating mirrors. A sandbox already started in the
+  publishing run still synchronizes its participants first.
+- The question limit applies before suspension. Previously suspended plans can
+  still resume with their stored tool arguments.
+- No live scenario combines early routing with a CI repair, so the driver
+  retains its existing model checks.
+- After a blocker, running a baseline alone cannot authorize publication with
+  the earlier candidate. The regression test records a new passing candidate
+  and verifies that publication is then allowed.
+- T0 and all 240 T2 tests passed. T3 passed application (94 records,
+  `artifacts/native/application/2411c7c3`), tools (21 records,
+  `artifacts/native/tools/e895d82e`) and sandbox (40 records,
+  `artifacts/native/sandbox/d013246b`).
+- T1 passed 2,931 package tests with two existing admin skips. The first
+  run on this tree encountered an occupied loopback port in the background
+  process test. The complete suite passed on an unchanged rerun.

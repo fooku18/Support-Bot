@@ -1056,12 +1056,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               }
             }
             // This run's hot sandbox: its last changes reach the mirror first.
-            const hot =
-              (session as SandboxSession | null) ??
-              (context.sandbox.provider && context.sandbox.unavailable() === null
-                ? sessionFor(context.sandbox.provider)
-                : null);
-            const lease = await hot?.hold();
+            const hot = session as SandboxSession | null;
             if (hot?.started) {
               try {
                 let state;
@@ -1130,19 +1125,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                           SANDBOX_TREE_POLICY,
                         ),
                       );
-                  const verdict = acceptanceVerdict(state, current.slug, digests, checkouts);
-                  if (verdict.refusal || hot?.started || !needed.has(current.slug)) return verdict;
-                  if (!lease)
-                    throw new SandboxRefusal(
-                      'Refused: the sandbox is unavailable to check the acceptance trees; try again once it is available.',
-                    );
-                  const live = await lease.hotWorkspace(context.signal);
-                  if (live) {
-                    for (const slug of needed)
-                      if (live.checkouts[slug]?.digest !== digests.get(slug)) digests.delete(slug);
-                    return acceptanceVerdict(state, current.slug, digests, checkouts);
-                  }
-                  return verdict;
+                  return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
                 beforeRemote,
                 transportUrl: context.transportUrl,
@@ -1236,11 +1219,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         await context.authorize();
         const accepted = acceptance as AcceptanceCase;
         const shown = `${plan.trim()}\n\n${describeAcceptanceCase(accepted)}`;
-        const question = `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`;
-        if (question.length > LONG_ANSWER_PREVIEW_CHARS)
-          throw new SandboxRefusal(
-            `Shorten the plan or acceptance case so the complete confirmation question fits in ${LONG_ANSWER_PREVIEW_CHARS} characters.`,
-          );
         const agent = (
           toolContext as {
             agent?: {
@@ -1251,6 +1229,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           }
         )?.agent;
         if (agent?.resumeData === undefined) {
+          const question = `${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`;
+          if (question.length > LONG_ANSWER_PREVIEW_CHARS)
+            throw new SandboxRefusal(
+              `Shorten the plan or acceptance case so the complete confirmation question fits in ${LONG_ANSWER_PREVIEW_CHARS} characters.`,
+            );
           if (!agent?.suspend) throw new SandboxRefusal('propose_plan needs a run that can wait');
           await agent.suspend({
             question,

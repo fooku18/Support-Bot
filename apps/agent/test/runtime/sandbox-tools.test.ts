@@ -16,6 +16,7 @@ import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest, readCheckouts } from '../../src/domain/publication/checkouts.js';
+import * as publisher from '../../src/domain/publication/publisher.js';
 import { readGitDependencies } from '../../src/domain/sandbox/git-dependencies.js';
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.js';
@@ -525,6 +526,20 @@ describe('propose_plan', () => {
     await expect(show('p'.repeat(2500))).rejects.toThrow(/Shorten the plan or acceptance case/);
     expect(suspend).toHaveBeenCalledTimes(1);
     expect(readPlanConfirmation(t.paths)).toBeNull();
+  });
+
+  it('confirms a previously suspended proposal whose full case exceeds the question limit', async () => {
+    const t = await toolsFixture();
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    const acceptance = { ...ACCEPTANCE, case: 'a'.repeat(400) };
+    await t.call(
+      'propose_plan',
+      { plan: 'p'.repeat(2500), acceptance },
+      {
+        agent: { toolCallId: 'call-plan', resumeData: CONFIRM_PLAN },
+      },
+    );
+    expect(readAcceptance(t.paths)?.case).toEqual(acceptance);
   });
 
   it('the button path: a press of Confirm plan records the confirmation', async () => {
@@ -1999,11 +2014,13 @@ describe('the acceptance case', () => {
 
   it('a browser defect: the baseline reproduces it on the base with its Before video, the candidate passes with After, and publish evidence goes stale on an edit', async () => {
     const t = await ready();
+    const status = vi.spyOn(publisher, 'mirrorChanges');
     const baseline = await t.text('acceptance', {
       phase: 'baseline',
       command: FLOW,
       video: '.acceptance/flow.webm',
     });
+    expect(status.mock.calls[0]?.[2]).toBe(t.controller().signal);
     expect(baseline).toMatch(/The baseline failed as expected/);
     expect(baseline).toMatch(/Kept the recording as video-\d{8}T\d{6}Z-[0-9a-f]{8}\.mp4/);
     const base = readAcceptance(t.paths)!.baseline!;

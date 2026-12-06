@@ -247,7 +247,11 @@ export function recordAcceptanceBlocked(
 ): AcceptanceState {
   const state = readAcceptance(paths);
   if (state === null) throw new Error('no acceptance case is recorded');
-  const next: AcceptanceState = { ...state, blocked: { reason, atMs: Date.now(), runSeq } };
+  const next: AcceptanceState = {
+    ...state,
+    candidate: null,
+    blocked: { reason, atMs: Date.now(), runSeq },
+  };
   write(paths, next);
   return next;
 }

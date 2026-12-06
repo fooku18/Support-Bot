@@ -56,8 +56,6 @@ export interface SandboxHandle {
 export interface SandboxLease {
   /** Resume or create under the held lock; waits until Ready, healthy and settled. */
   acquire(signal?: AbortSignal): Promise<SandboxHandle>;
-  /** Read the live workspace under the lease without starting a pod or restoring its mirror. */
-  hotWorkspace(signal?: AbortSignal): Promise<WorkspaceReport | null>;
   /** Ends the hold; a hot sandbox counts as used now, so its idle TTL starts at the run's end. */
   release(): void;
 }
