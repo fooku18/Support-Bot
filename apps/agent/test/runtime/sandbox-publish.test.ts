@@ -546,13 +546,14 @@ describe('the publish tool', () => {
         ...publish,
         planDeviations: [{ file: `${SLUG}/src/extra.js`, reason: 'A shared helper.' }],
       }),
-    ).rejects.toThrow(/Refusal 2 of 2/);
+    ).rejects.toThrow(
+      /each of: `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)\. \(Refusal 2 of 2/,
+    );
     expect(t.gate.receipts).toEqual([]);
     await t.call('publish', {
       ...publish,
       planDeviations: [
-        { file: `/workspace/${SLUG}/src/extra.js`, reason: 'A shared helper.' },
-        { file: `${SLUG}/src/main.js`, reason: 'Renamed to match the entry point.' },
+        { file: `/workspace/${SLUG}/src/main.js`, reason: 'Renamed to match the entry point.' },
       ],
     });
     const mr = t.gl.mrs[0]!;

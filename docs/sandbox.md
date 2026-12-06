@@ -752,7 +752,9 @@ up to 4 media names that `screenshot` or `record_video` returned and
    `planDeviations` takes (100) publish anyway. The merge request's bot
    section lists those files under "Changes beyond the plan" (at most 4,000
    characters), with the reason or "no reason given". A record without a
-   stored plan skips the comparison, and one that git could not make says so in the section.
+   stored plan skips the comparison, and one that git could not make says so in
+   the section. Reasons given are kept either way, so a later call need not
+   repeat them.
 3. **The verified tree.** Under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`); the tree is then copied into the

@@ -532,7 +532,7 @@ describe('propose_plan', () => {
       );
     const { suspended } = await propose(t, CALLER_PLAN);
     expect((suspended[0] as { question: string }).question).toMatch(
-      /\*Callers checked:\* 1 files for 1 symbols\.\n\*Not checked:\* 1 caller gap; the implementer gets them/,
+      /\*Callers checked:\* 1 files for 1 symbols\.\n\*Not checked:\* 1 caller gap; the implementer gets the list/,
     );
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     const result = String(await answer(t, CONFIRM_PLAN, CALLER_PLAN));

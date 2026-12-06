@@ -166,7 +166,7 @@ describe('checkPlan', () => {
     expect(result).toEqual({
       problems: [],
       gaps: [
-        'symbol `formatPrice` in `group__app/src/price.ts`: its search `formatPrice(` could not run (not a fault of the plan); call propose_plan again, or the plan is posted with it as not checked.',
+        'symbol `formatPrice` in `group__app/src/price.ts`: its search `formatPrice(` could not run, so its callers are not checked.',
       ],
       searches: [],
     });
@@ -303,7 +303,7 @@ describe('rendering', () => {
       ].join('\n'),
     );
     expect(renderPlanForSlack(full, searches, ['gap one', 'gap two'])).toMatch(
-      /\n\*Not checked:\* 2 caller gaps; the implementer gets them\.$/,
+      /\n\*Not checked:\* 2 caller gaps; the implementer gets the list\.$/,
     );
   });
 

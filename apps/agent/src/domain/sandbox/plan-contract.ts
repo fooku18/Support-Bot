@@ -181,7 +181,7 @@ export async function checkPlan(
       const found = await search(symbol.search);
       if (found === null) {
         gaps.push(
-          `${label}: its search ${code(symbol.search)} could not run (not a fault of the plan); call propose_plan again, or the plan is posted with it as not checked.`,
+          `${label}: its search ${code(symbol.search)} could not run, so its callers are not checked.`,
         );
         continue;
       }
@@ -242,7 +242,7 @@ export function renderPlanForSlack(
   );
   if (unchecked.length > 0)
     lines.push(
-      `*Not checked:* ${unchecked.length} caller ${unchecked.length === 1 ? 'gap' : 'gaps'}; the implementer gets them.`,
+      `*Not checked:* ${unchecked.length} caller ${unchecked.length === 1 ? 'gap' : 'gaps'}; the implementer gets the list.`,
     );
   return lines.join('\n');
 }
