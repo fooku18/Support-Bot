@@ -547,11 +547,23 @@ files and runs `down` with the same path, so it uses the override of the
 matching `compose_up` (the same YAML for the same files and profiles, and
 one that still matches the repository's files if they changed since). The
 daemon keeps the 32 stored last. The result shows the YAML, its path and
-the underlying Compose command. For custom settings, put the extra Compose
-file in the checkout and rerun `compose_up`. Pass all repository Compose
-files in order in `files`, including the extra file last. Use the same files
-and profiles for `compose_down`. This startup path applies the sandbox
-`GOPRIVATE` defaults before starting services. The override sets host networking, maps the
+the underlying Compose command. Running that command directly skips the
+wrapper that supplies `GOPRIVATE` defaults to services and builds. Rerun
+`compose_up` to apply those defaults. Forwarding requires the updated sandbox image.
+Before relying on it, verify the running image as described in the
+[rollout instructions](../plans/sandbox-goprivate.md#rollout).
+
+For custom settings, place the extra Compose file in the checkout and pass
+all repository files in order in `files`, with the extra file last. Use the
+same files and profiles for `compose_down`. The tool appends its generated
+override after every repository file, so its settings take precedence where
+they conflict. For example, it sets `NX_NATIVE_COMMAND_RUNNER=false` even
+if the extra file sets it to `true`. To override such a setting manually,
+insert `-f <extra-file>` after the generated override and before `up` in the
+displayed command. For that manual startup, configure `GOPRIVATE` explicitly
+in each service environment and build argument that requires it.
+
+The generated override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and
 `NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and `NX_TUI=false`,
 and resets `networks`, `ports`, `links`, `external_links` and `mac_address`
