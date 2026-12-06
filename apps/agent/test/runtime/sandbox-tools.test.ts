@@ -775,6 +775,11 @@ describe('Compose through the tool', () => {
     expect(up).toContain(
       `Command (in group__stack): 'docker' 'compose' '-p' '${name}' '-f' 'compose.yaml' '-f' 'compose.override.yaml' '-f' '${stored}' 'up'`,
     );
+    expect(up).toContain('in $TMPDIR');
+    expect(up).toContain(
+      'run the command above with exec, adding -f <that file> after the override',
+    );
+    expect(up).toContain('set GOPRIVATE in your file for the services and build args that need it');
     expect(up).toMatch(/web: listens on 80\/tcp \(published 8080 → reach it on 80\/tcp\)/);
     expect(up).toMatch(/api: listens on 3000\/tcp/);
     expect(composeCalls(t)).toContainEqual([

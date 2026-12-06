@@ -32,7 +32,7 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** The arguments the real CLI gets for `docker <args>`. */
 function forwarded(...args: string[]): string[] {
-  const result = spawnSync(shim, args, { encoding: 'utf8' });
+  const result = spawnSync(shim, args, { encoding: 'utf8', env: {} });
   expect(result.status).toBe(7);
   return result.stdout.split('\n').slice(0, -1);
 }
@@ -79,6 +79,43 @@ describe('docker shim', () => {
       ...NETWORK,
       ...DEPENDENCIES,
       'alpine',
+    ]);
+  });
+
+  it('writes the GOPRIVATE env file beside the shim', () => {
+    expect(fs.readFileSync(path.join(dir, 'bin', 'goprivate.env'), 'utf8')).toBe('GOPRIVATE\n');
+  });
+
+  it.each(['run', 'create'])('passes GOPRIVATE by name to docker %s', (command) => {
+    const result = spawnSync(shim, [command, '--env-file', 'repo.env', 'alpine'], {
+      encoding: 'utf8',
+      env: { GOPRIVATE: '*.example.test' },
+    });
+    expect(result.status).toBe(7);
+    expect(result.stdout.trimEnd().split('\n')).toEqual([
+      command,
+      ...NETWORK,
+      ...DEPENDENCIES,
+      '--env-file',
+      path.join(path.dirname(shim), 'goprivate.env'),
+      '--env-file',
+      'repo.env',
+      'alpine',
+    ]);
+  });
+
+  it('passes GOPRIVATE by name as a build argument', () => {
+    const result = spawnSync(shim, ['build', '.'], {
+      encoding: 'utf8',
+      env: { GOPRIVATE: 'example.test' },
+    });
+    expect(result.status).toBe(7);
+    expect(result.stdout.trimEnd().split('\n')).toEqual([
+      'build',
+      ...NETWORK,
+      '--build-arg',
+      'GOPRIVATE',
+      '.',
     ]);
   });
 

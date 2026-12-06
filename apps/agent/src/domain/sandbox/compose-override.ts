@@ -187,7 +187,29 @@ export interface ComposeReport {
   unanalysed: ComposeUnanalysed[];
 }
 
+// Use the same resolved model for the GOPRIVATE decision and startup. Its
+// environment values stay in the local pipeline, outside reports and stored overrides.
+const COMPOSE_WITH_GOPRIVATE = `set -eo pipefail
+project=$1
+count=$2
+shift 2
+base=("\${@:1:count}")
+shift "$count"
+if [[ -z $GOPRIVATE ]]; then exec "\${base[@]}" "$@"; fi
+"\${base[@]}" config --format json | jq -c '
+  def defaults: {GOPRIVATE: "\${GOPRIVATE}"} + .;
+  .services as $active |
+  .services[] |= (
+    if .depends_on then
+      .depends_on |= with_entries(select(.value.required != false or (.key as $dep | $active | has($dep))))
+    else . end |
+    .environment |= defaults |
+    if .build then .build.args |= defaults else . end
+  )
+' | docker compose -p "$project" --project-directory . --profile "*" -f - "$@"`;
+
 export interface ComposeCommands {
+  baseArgv: string[];
   /** `up -d --build --remove-orphans`: detached (poll with `wait_for_port`), rebuilt from the changed tree. */
   upArgv: string[];
   /** `down --remove-orphans`, never `-v`: named volumes survive. */
@@ -284,8 +306,18 @@ export function generateComposeOverride(
     for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
     base.push('-f', overrideFile);
     for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
+    const upBase = [
+      'bash',
+      '-c',
+      COMPOSE_WITH_GOPRIVATE,
+      'compose-up',
+      options.projectName,
+      String(base.length),
+      ...base,
+    ];
     return {
-      upArgv: [...base, 'up', '-d', '--build', '--remove-orphans'],
+      baseArgv: base,
+      upArgv: [...upBase, 'up', '-d', '--build', '--remove-orphans'],
       downArgv: [...base, 'down', '--remove-orphans'],
     };
   };
@@ -970,8 +1002,10 @@ function headerComment(report: ComposeReport): string {
   lines.push(
     '',
     "To change a setting, change the repository's compose files or environment, or put the",
-    'change in a file of your own and run the docker compose command compose_up reported',
-    'with exec, adding -f <that file> after this one.',
+    'change in a file outside the checkout (for example in $TMPDIR) and run the docker compose',
+    'command compose_up reported with exec, adding -f <that file> after this one.',
+    'That command skips the sandbox GOPRIVATE defaults; set GOPRIVATE in your file for the',
+    'services and build args that need it.',
   );
   return lines
     .join('\n')
