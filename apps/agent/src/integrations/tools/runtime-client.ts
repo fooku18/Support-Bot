@@ -347,7 +347,7 @@ export async function gitlabViaRuntime(
     throw new RuntimeAnswerError('isolated tool runtime returned an invalid GitLab result', 200);
   }
   if (
-    typeof parsed.output !== 'string' ||
+    typeof parsed?.output !== 'string' ||
     !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
   ) {
     throw new RuntimeAnswerError('isolated tool runtime returned an invalid GitLab result', 200);

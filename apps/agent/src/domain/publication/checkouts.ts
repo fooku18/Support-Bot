@@ -136,6 +136,9 @@ function declaredNote(status: VerificationRecord['status'], preexisting: boolean
     : ', not declared pre-existing: only a check that ran to a failure can be';
 }
 
+const failedRun = (result: WorkExecResult) =>
+  result.status !== 'not_run' && !(result.status === 'completed' && result.exitCode === 0);
+
 export function isCheckCommand(command: string): boolean {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     const words = segment
@@ -504,6 +507,7 @@ export interface CommandExecutor {
     /** Relative to the checkout; validated lexically before. */
     cwd?: string;
     beforeStart?: () => (() => void) | undefined;
+    onResult?: (result: WorkExecResult) => void;
     timeoutMs: number;
   }): Promise<{
     result: WorkExecResult;
@@ -720,12 +724,11 @@ export class CheckoutManager {
     const record = this.resolve(args.project);
     const { cwd, key, command } = this.target(record, args.command, args.cwd);
     const check = isCheckCommand(args.command);
-    const { result, digest, refused, notes } = await this.executor().run({
+    const { result, digest, refused, notes } = await this.run(
       record,
-      command: args.command,
-      cwd,
-      timeoutMs: args.timeoutMs,
-    });
+      { command: args.command, cwd, timeoutMs: args.timeoutMs },
+      check ? { command, cwd: key } : null,
+    );
     if (result.status === 'not_run') {
       throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
     }
@@ -751,6 +754,32 @@ export class CheckoutManager {
       key: relative ?? '',
       command: command.trim(),
     };
+  }
+
+  private async run(
+    record: CheckoutRecord,
+    input: { command: string; cwd?: string; timeoutMs: number },
+    check: { command: string; cwd: string } | null,
+  ) {
+    const executor = this.executor();
+    let ran: WorkExecResult | undefined;
+    try {
+      return await executor.run({
+        ...input,
+        record,
+        onResult: (result) => {
+          ran = result;
+        },
+      });
+    } catch (error) {
+      if (check !== null && ran !== undefined && failedRun(ran))
+        await this.recordFailedCheck(
+          record,
+          { ...check, treeDigest: await executor.digest(record) },
+          ran.status === 'timed_out',
+        );
+      throw error;
+    }
   }
 
   private async recordFailedCheck(
@@ -919,12 +948,11 @@ export class CheckoutManager {
           'replacement requires a changed tree: fix failing checks instead of retiring them',
         );
     }
-    const { result, digest, refused, notes } = await executor.run({
+    const { result, digest, refused, notes } = await this.run(
       record,
-      command: args.command,
-      cwd,
-      timeoutMs: args.timeoutMs,
-    });
+      { command: args.command, cwd, timeoutMs: args.timeoutMs },
+      { command, cwd: key },
+    );
     if (result.status === 'not_run') {
       throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
     }
@@ -947,8 +975,8 @@ export class CheckoutManager {
     const current = await withCheckoutsLock(this.options.paths, async () => {
       const current = this.resolve(record.projectId);
       const old = status === 'passed' && !ranOn(digest) ? previous[0] : undefined;
-      const retires = (entry: { command: string; cwd: string }) =>
-        old !== undefined && sameCheck(entry, old.command, old.cwd);
+      const retires = (entry: { command: string; cwd: string; treeDigest: string }) =>
+        old !== undefined && entry.treeDigest !== digest && sameCheck(entry, old.command, old.cwd);
       const supersededBy = {
         command,
         cwd: key,

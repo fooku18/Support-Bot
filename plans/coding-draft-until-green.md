@@ -504,7 +504,7 @@ commit after it changes no code.
 The agent and the CLI runtime come from the same image and the agent
 refuses a runtime with another contract version, so they roll out
 together. Drafts stay off until a deployment sets `CODING_MR_DRAFT=on`
-(with `CI_FIX_MAX_ATTEMPTS` above 0) and, if it wants reviews,
+(with `CODING_PUBLISH=on`) and, if it wants reviews,
 `CODING_MR_REVIEWERS`. The token's user needs the Developer role on the
 projects to edit the title and the reviewers. The instruction hash
 changes: deploy while the agent is idle.

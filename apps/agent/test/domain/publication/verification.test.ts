@@ -377,6 +377,64 @@ describe('commands and verification records', () => {
     expect(verificationReadiness(record, await digestOf()).ready).toBe(true);
   });
 
+  it('records a failed check whose sync was lost, at the mirror tree, and nothing for another command', async () => {
+    const lost = new Error('the sandbox stopped answering');
+    const losing: CommandExecutor = {
+      async run(args) {
+        const ran = await local.executor.run(args);
+        args.onResult?.(ran.result);
+        throw lost;
+      },
+      digest: local.executor.digest,
+    };
+    const checkouts = manager({ executor: losing });
+    await manager().clone('example-group/test');
+    await manager().verify({ command: 'true', timeoutMs: 5000 });
+    await expect(checkouts.exec({ command: 'false && npx knip', timeoutMs: 5000 })).rejects.toBe(
+      lost,
+    );
+    await expect(checkouts.exec({ command: 'false', timeoutMs: 5000 })).rejects.toBe(lost);
+    await expect(checkouts.exec({ command: 'true || npx knip', timeoutMs: 5000 })).rejects.toBe(
+      lost,
+    );
+    await expect(checkouts.verify({ command: 'true', timeoutMs: 5000 })).rejects.toBe(lost);
+    const record = readCheckouts(paths)[0]!;
+    expect(record.failedChecks).toEqual([
+      expect.objectContaining({ command: 'false && npx knip', treeDigest: await digestOf() }),
+    ]);
+    expect(verificationReadiness(record, await digestOf()).ready).toBe(false);
+  });
+
+  it('keeps a failure of the replaced check that exec recorded on the replacement tree meanwhile', async () => {
+    const checkouts = manager();
+    await checkouts.clone('example-group/test');
+    const dir = path.join(paths.checkouts, SLUG);
+    const stale = 'false && npx knip --strict';
+    await checkouts.exec({ command: stale, timeoutMs: 5000 });
+    fs.writeFileSync(path.join(dir, 'changed.txt'), 'changed\n');
+    const overlapping: CommandExecutor = {
+      async run(args) {
+        const ran = await local.executor.run(args);
+        if (args.command === 'true || npx knip')
+          await checkouts.exec({ command: stale, timeoutMs: 5000 });
+        return ran;
+      },
+      digest: local.executor.digest,
+    };
+    const replacing = manager({ executor: overlapping });
+    const reason = 'the stale lint target was renamed in this change';
+    await replacing.verify({
+      command: 'true || npx knip',
+      timeoutMs: 5000,
+      replaces: { command: stale, reason },
+    });
+    const record = readCheckouts(paths)[0]!;
+    expect(record.failedChecks).toEqual([
+      expect.objectContaining({ command: stale, treeDigest: await digestOf() }),
+    ]);
+    expect(verificationReadiness(record, await digestOf()).ready).toBe(false);
+  });
+
   it('refuses a replacement without cwd when the check failed in exec and ran as a verification elsewhere', async () => {
     const checkouts = manager();
     await checkouts.clone('example-group/test');

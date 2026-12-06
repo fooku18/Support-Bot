@@ -234,6 +234,7 @@ function isJob(value: unknown): value is Job {
 
 export class CiWatchPoller {
   private readonly now: () => number;
+  private readonly decided = new Map<string, WatchEnd>();
 
   constructor(
     private readonly options: {
@@ -464,6 +465,11 @@ export class CiWatchPoller {
     }
     // An end decided before a restart: its report, not a new decision.
     if (watch.ended !== null) return this.finish(workspaceId, watch, hooks);
+    const decided = this.decided.get(`${workspaceId}/${slug}`);
+    if (decided !== undefined) {
+      const saved = this.decide(workspaceId, watch, decided);
+      return saved !== null && this.finish(workspaceId, saved, hooks);
+    }
     try {
       await this.step(workspaceId, watch, hooks);
       return false;
@@ -490,6 +496,14 @@ export class CiWatchPoller {
     if (hooks.busy(workspaceId)) return false;
     const final = this.save(workspaceId, watch, end);
     return final !== null && this.finish(workspaceId, final, hooks);
+  }
+
+  private decide(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
+    const key = `${workspaceId}/${watch.slug}`;
+    this.decided.set(key, end);
+    const saved = this.save(workspaceId, watch, end);
+    this.decided.delete(key);
+    return saved;
   }
 
   private save(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
@@ -790,7 +804,7 @@ export class CiWatchPoller {
         throw new WatchEnd('passed', `${passed}${ready} ${WATCH_ENDS}.`, undefined, wasDraft);
       } catch (error) {
         if (!(error instanceof WatchEnd)) throw error;
-        return new SavedEnd(this.save(workspaceId, stored, error));
+        return new SavedEnd(this.decide(workspaceId, stored, error));
       }
     });
     if (!held.held) throw new Error(`marking ${mr} ready waits: the task is busy (${held.reason})`);

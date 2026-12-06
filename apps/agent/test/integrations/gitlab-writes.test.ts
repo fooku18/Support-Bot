@@ -36,6 +36,7 @@ import { createServiceToolDefinitions } from '../../src/integrations/tools/servi
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
   gitlabViaRuntime,
+  RuntimeAnswerError,
   RuntimeConnectionError,
 } from '../../src/integrations/tools/runtime-client.js';
 import { SANDBOX_MEDIA_MAX_BYTES, SANDBOX_VIDEO_MAX_BYTES } from '../../../sandbox/src/protocol.js';
@@ -1069,6 +1070,42 @@ describe('the agent → tool runtime transport of a write', () => {
         await expect(via(validated)).rejects.toBeInstanceOf(RuntimeConnectionError);
         expect(requests - before).toBe(1);
       }
+    } finally {
+      server.close();
+    }
+  });
+
+  it('takes a JSON null answer as an invalid result, not a failure before the call', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('null');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const validated = validateGitlabOperation('mark_merge_request_ready', {
+        project: 4242,
+        merge_request_iid: 1,
+        task: TASK,
+        expected_target_branch: 'main',
+        expected_sha: 'a'.repeat(40),
+        reviewers: [],
+      });
+      await expect(
+        gitlabViaRuntime(
+          {
+            instanceId: 'ti_0000000000000001',
+            teamId: 'T1',
+            operation: validated.kind,
+            operationArgs: validated,
+            timeoutMs: 5_000,
+            maxOutputBytes: 10_000,
+          },
+          url,
+          'runtime-token',
+          10_000,
+        ),
+      ).rejects.toThrow(RuntimeAnswerError);
     } finally {
       server.close();
     }

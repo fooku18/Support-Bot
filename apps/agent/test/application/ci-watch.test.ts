@@ -28,6 +28,7 @@ import {
   WATCH_MAX_AGE_MS,
   WATCH_RETENTION_BACKSTOP_MS,
   WATCH_NO_PIPELINE_MS,
+  watchDir,
   writePending,
   writeWatch,
   type CiWatch,
@@ -2491,6 +2492,27 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
         text: `CI passed: pipeline of task merge request !${IID} (${MR_URL}) succeeded on ${A.slice(0, 12)}, but it was not marked ready (merge request ready not sent: the reviewer @x is not a GitLab user). A person must act: mark it ready and request its review. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
+  });
+
+  it('keeps an unconfirmed ready end whose save failed, saves it on the next pass and never sends the write again', async () => {
+    const { UncertainOutcomeError } =
+      await import('../../src/integrations/tools/runtime-client.js');
+    readyAnswer = async () => {
+      fs.chmodSync(watchDir(storageDir, WS), 0o500);
+      throw new UncertainOutcomeError('the answer was cut');
+    };
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports).toEqual([]);
+    expect(watchNow()!.ended).toBeNull();
+    fs.chmodSync(watchDir(storageDir, WS), 0o700);
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:ready-unconfirmed`]);
+    expect(watchNow()).toBeNull();
   });
 
   it('saves an unconfirmed ready write before a run can start, and never sends it again', async () => {
