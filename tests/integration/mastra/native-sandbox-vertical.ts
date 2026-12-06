@@ -30,8 +30,8 @@
  * Then a second thread with `CI_FIX_MAX_ATTEMPTS=2` (C) and draft merge
  * requests against the fake GitLab as release 19.6: a publication opens a
  * draft and starts the pipeline watch; the failed pipeline's lint log starts
- * one fix run in the thread, which publishes the fix to the same MR through the checked update (no
- * `lock_version` before 19.7); the next pipeline passes, the watch marks
+ * one fix run in the thread, which publishes the fix to the same MR through
+ * the checked update (no `lock_version` before 19.7); the next pipeline passes, the watch marks
  * the draft ready and requests review, and ends with one report in the
  * thread and the task-completion check.
  */

@@ -94,7 +94,7 @@ draft while its title starts with `Draft:`. Contract version 9:
    the call (the lock, the admin settings read, the assignment, the
    runtime's readiness) keeps the watch for the next pass, like a failed
    read. Every end but a pass, a
-   merge, a close and an unconfirmed ready write and an expiry (decided before the merge
+   merge, a close, an unconfirmed ready write and an expiry (decided before the merge
    request is read) adds "!N stays a draft." while the merge request is a draft.
 4. **Configuration (environment, no migration).** `CODING_MR_DRAFT=off|on`
    (default `off`; `on` needs `CODING_PUBLISH=on`) and
@@ -198,9 +198,11 @@ this change's instructions.
 ### Shared CI-watch and publisher behaviour (#155, #158, #163)
 
 Merge order (owner, 2026-12-06): #155, then this change rebased onto it,
-then #165. The rebase onto #155 (`5cd5d5a3`) implements this table; each
-row has a test in `apps/agent/test/application/ci-watch.test.ts`, under
-"draft merge requests (CODING_MR_DRAFT=on)" and #155's report tests. "Report" is the watch's one end message in the thread, posted
+then #165. This branch, rebased onto #155 (`5cd5d5a3`), implements this table.
+The rows' tests are in `apps/agent/test/application/ci-watch.test.ts`
+("draft merge requests (CODING_MR_DRAFT=on)" and #155's report tests);
+the receipt that blocks #163's retry is tested in
+`tests/integration/mastra/durable-answer-vertical.ts`. "Report" is the watch's one end message in the thread, posted
 by the agent; it names the merge request with its link (#155). With drafts
 off the table holds without the draft column and the draft note.
 

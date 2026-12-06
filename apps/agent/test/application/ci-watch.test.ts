@@ -2209,7 +2209,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     );
   });
 
-  it('ends the watch when a fix run published no new commit, and says so in the publish result', async () => {
+  it('ends the watch when a fix run published no new commit (only pre-existing failures), leaving the draft', async () => {
     const p = draftPoller();
     publish(p, A);
     pipeline(100, A, 'failed');
@@ -2226,6 +2226,8 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
         text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
+    expect(readyCalls).toEqual([]);
+    expect(watchNow()).toBeNull();
   });
 
   const settingsRefused: CiWatchHooks = {
@@ -2324,25 +2326,6 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
         text: `The CI fix run for task merge request !${IID} (${MR_URL}) published no confirmed change. The CI watch ends; a person must check the pipeline. !${IID} stays a draft.`,
       },
     ]);
-    expect(watchNow()).toBeNull();
-  });
-
-  it('leaves the draft when a fix run declared only pre-existing failures and published no new commit, with no retry', async () => {
-    const p = draftPoller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    await p.pass(hooks);
-    await p.pass(hooks);
-    await p.pass(hooks);
-    expect(admissions.map((a) => a.eventId)).toEqual([fixEventId(SLUG, 100)]);
-    expect(reports).toEqual([
-      {
-        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
-      },
-    ]);
-    expect(readyCalls).toEqual([]);
     expect(watchNow()).toBeNull();
   });
 

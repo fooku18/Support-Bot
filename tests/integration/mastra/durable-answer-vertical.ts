@@ -1728,6 +1728,37 @@ try {
         second.release();
       }
     });
+    await check('ci-fix-retry-refused-after-a-publication-of-the-run', async () => {
+      const client = await pool.connect();
+      try {
+        const runId = randomUUID();
+        const taskKey = 'fix-published-' + runId;
+        await client.query('BEGIN');
+        await client.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+          taskKey,
+          randomUUID(),
+        ]);
+        await client.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+            VALUES($1,$2,'ci-fix:group__app:101',$3,'{}','synthetic')`,
+          [runId, taskKey, randomUUID()],
+        );
+        await client.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal','UOWNER')",
+          [runId],
+        );
+        assert(await retryableFix(client, runId, taskKey));
+        await client.query(
+          "INSERT INTO native_agents.publications(task_key,run_id,project,outcome) VALUES($1,$2,'group/app','updated')",
+          [taskKey, runId],
+        );
+        assert.equal(await retryableFix(client, runId, taskKey), false);
+        return { beforePublication: 'retry', afterPublication: 'no retry' };
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    });
     await check('busy-refusal-preserves-active-owner-and-followup-retry', async () => {
       const input = makeInput('HOLD_BOUNDARY', '1794740050.100050', 'busy-active');
       const started = new Promise<void>((resolve) => {
