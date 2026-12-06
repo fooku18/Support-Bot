@@ -415,7 +415,7 @@ export async function changedPaths(
   dir: string,
   commit: string,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<{ changed: string[]; moved: string[] }> {
   if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-paths-'));
   const index = path.join(scratch, 'index');
@@ -425,18 +425,24 @@ export async function changedPaths(
     if (fs.existsSync(current)) fs.copyFileSync(current, index);
     else await git(['read-tree', commit], dir, env, 60_000, undefined, signal);
     await git(['add', '--all', '--intent-to-add'], dir, env, 60_000, undefined, signal);
-    const changed: string[] = [];
+    const records: string[] = [];
     await gitRecords(
-      ['diff', '--name-only', '-z', '-M', '--no-ext-diff', commit, '--'],
+      ['diff', '--name-status', '-z', '-M', '--no-ext-diff', commit, '--'],
       dir,
       env,
       (record) => {
-        if (record) changed.push(record);
+        if (record) records.push(record);
       },
       undefined,
       signal,
     );
-    return changed;
+    const changed: string[] = [];
+    const moved: string[] = [];
+    for (let i = 0; i < records.length; i++) {
+      if (records[i]!.startsWith('R')) moved.push(records[++i]!);
+      changed.push(records[++i]!);
+    }
+    return { changed, moved };
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }

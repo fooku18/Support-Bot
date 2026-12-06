@@ -351,12 +351,9 @@ describe('changedPaths', () => {
     fs.mkdirSync(path.join(dir, 'build'));
     fs.writeFileSync(path.join(dir, 'build', 'out.js'), 'ignored\n');
     const status = git(dir, ['status', '--porcelain']);
-    expect((await changedPaths(dir, base)).sort()).toEqual([
-      'a.ts',
-      'b.ts',
-      'new.ts',
-      'src/added.ts',
-    ]);
+    const { changed, moved } = await changedPaths(dir, base);
+    expect(changed.sort()).toEqual(['a.ts', 'b.ts', 'new.ts', 'src/added.ts']);
+    expect(moved).toEqual(['old.ts']);
     expect(git(dir, ['status', '--porcelain'])).toBe(status);
   });
 });
@@ -449,6 +446,21 @@ describe('planDrift', () => {
       files: [],
       section: '',
     });
+  });
+
+  it('a planned rename source is not unchanged', () => {
+    const renamed = plan([], {
+      changes: [
+        ...planned.changes,
+        { file: `${APP}/src/old.ts`, what: 'x', symbols: [], noSymbolsBecause: 'Renamed.' },
+        { file: `${APP}/src/new.ts`, what: 'x', symbols: [], noSymbolsBecause: 'Renamed.' },
+      ],
+    });
+    const changed = ['src/price.ts', 'src/cart.ts', 'docs/price.md', 'src/new.ts'];
+    expect(planDrift(renamed, APP, changed, [], [], ['src/old.ts']).missing).toEqual([]);
+    expect(planDrift(renamed, APP, changed, []).missing).toEqual([
+      '`group__app/src/old.ts` (planned, unchanged)',
+    ]);
   });
 
   it('a planned lockfile is never owed, changed or not', () => {

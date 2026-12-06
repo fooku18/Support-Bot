@@ -1017,7 +1017,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const given = deviations
       .map(({ file, reason }) => ({ file: workspacePath(file), reason: reason.trim() }))
       .filter(({ file }) => file.startsWith(`${record.slug}/`));
-    let changed: string[];
+    let changed: { changed: string[]; moved: string[] };
     try {
       changed = await withMirrorLock(context.workspaceId, () =>
         changedPaths(checkoutDir(record.slug), record.baseCommit, context.signal),
@@ -1033,7 +1033,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       ...Object.entries(stored).map(([file, reason]) => ({ file, reason })),
       ...given,
     ];
-    const drift = planDrift(plan, record.slug, changed, reasons, confirmation.inherited);
+    const drift = planDrift(
+      plan,
+      record.slug,
+      changed.changed,
+      reasons,
+      confirmation.inherited,
+      changed.moved,
+    );
     const accounted = new Set(drift.files);
     const kept = given.filter(({ file }) => accounted.has(file));
     if (kept.length > 0)
@@ -1136,12 +1143,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               }
             }
             const beyond = await beyondPlan(record, args.planDeviations ?? []);
-            const description = [
-              args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - beyond.length - 2),
-              beyond,
-            ]
-              .filter(Boolean)
-              .join('\n\n');
+            const description = beyond
+              ? [args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - beyond.length - 2), beyond]
+                  .filter(Boolean)
+                  .join('\n\n')
+              : args.description;
             if (ciWatch) {
               try {
                 // Before the push: a restart after it finds who published and since when.

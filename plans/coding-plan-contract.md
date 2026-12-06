@@ -83,7 +83,7 @@ research and after a second model's design review).
 6. **Plan deviations at publish.** After the mirror sync, `changedPaths`
    (`publisher.ts`: a temporary copy of the mirror's index, `git add --all
 --intent-to-add`, `git diff --name-only -M` against the base commit) lists
-   the changed files, a rename by its new path. Lockfiles and minified files
+   the changed files, a rename by its new path (its old path counts as changed). Lockfiles and minified files
    are exempt, and so are earlier plans' files and files that had reasons
    under them, unless this plan lists them. Each changed file the plan
    doesn't list and each planned file left unchanged needs a reason in

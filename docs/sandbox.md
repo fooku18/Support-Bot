@@ -740,7 +740,7 @@ up to 4 media names that `screenshot` or `record_video` returned and
    the mirror first; a sync the mirror refuses refuses the publication. A
    sandbox that isn't hot (suspended or lost) is not acquired for the tree:
    the mirror is what is published. Then the files the mirror changed
-   against the base commit (a rename by its new path; lockfiles, minified
+   against the base commit (a rename by its new path, its old path counted as changed; lockfiles, minified
    files and source maps left out) are compared with the confirmed plan's
    changes and the callers that need a change. Each changed file the plan
    doesn't list, and each planned file left unchanged, needs a one-line

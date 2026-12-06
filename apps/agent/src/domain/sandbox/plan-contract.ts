@@ -318,6 +318,7 @@ export function planDrift(
   changed: string[],
   deviations: PlanDeviation[],
   inherited: string[] = [],
+  moved: string[] = [],
 ): { missing: string[]; files: string[]; section: string } {
   const own = new Set(plannedFiles(plan));
   const exempt = new Set(inherited.filter((file) => !own.has(file)));
@@ -348,7 +349,9 @@ export function planDrift(
     lines.push(`- ${code(file)} (${note}): ${reason || 'no reason given'}`);
   };
   for (const file of [...diff].sort()) if (!planned.has(file)) account(file, 'not in the plan');
-  for (const file of [...planned].sort()) if (!diff.has(file)) account(file, 'planned, unchanged');
+  const gone = new Set(moved.map((file) => `${slug}/${file}`));
+  for (const file of [...planned].sort())
+    if (!diff.has(file) && !gone.has(file)) account(file, 'planned, unchanged');
   if (lines.length === 0) return { missing, files, section: '' };
   let section = '## Changes beyond the plan\n';
   let shown = 0;
