@@ -119,6 +119,7 @@ export function replyParts(text: string): ReplyPart[] {
 }
 
 function tableCell(source: string): TableCell {
+  if (!source) return { type: 'rich_text', elements: [] };
   const elements = cellElements(source, false);
   if (elements.length === 1 && elements[0]?.type === 'text' && !elements[0].style)
     return { type: 'raw_text', text: source };
