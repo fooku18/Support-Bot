@@ -535,7 +535,11 @@ With a nonempty `GOPRIVATE`, `compose_up` reads the resolved project from
 `docker compose config --format json` inside the sandbox. It fills missing
 service environment and build argument keys, then starts that same model
 from stdin. Compose has already applied inheritance, env files, profiles
-and interpolation. With `GOPRIVATE` set, `--remove-orphans` also removes
+and interpolation. If a service or build argument references `${GOPRIVATE}`,
+Compose uses the command environment ahead of the project’s `.env` value.
+To select repository-specific patterns for both, set their values explicitly
+or reference a separate project variable such as `${PROJECT_GOPRIVATE}`.
+With `GOPRIVATE` set, `--remove-orphans` also removes
 existing project containers for services behind profiles that are not enabled.
 Nothing is written into the checkout and nothing is added to git's ignore
 files, so no file in the checkout, the repository's or one a command makes
