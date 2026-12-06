@@ -79,14 +79,24 @@ function fixture() {
 fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
-else if(a.includes('exec')) console.log(fs.readFileSync(root+'/state.json','utf8'));
+else if(a.includes('exec')) {
+  const once=root+'/busy-once.json';
+  if(fs.existsSync(once)){console.log(fs.readFileSync(once,'utf8'));fs.unlinkSync(once);}
+  else console.log(fs.readFileSync(root+'/state.json','utf8'));
+}
 if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(fs.readFileSync(root+'/up-stderr.txt','utf8'));process.exit(1);}
 `,
   );
-  const run = (script: string, args: string[]) =>
+  const run = (script: string, args: string[], preload?: string) =>
     spawnSync(
       process.execPath,
-      ['--import', fakeDockerImport, path.join(repo, 'scripts', script), ...args],
+      [
+        '--import',
+        fakeDockerImport,
+        ...(preload ? ['--import', preload] : []),
+        path.join(repo, 'scripts', script),
+        ...args,
+      ],
       {
         env: {
           FAKE_DOCKER: path.join(dir, 'docker.cjs'),
@@ -582,14 +592,48 @@ describe('native deployment conversion', () => {
     expect(agent.volumes).toEqual(['native-coding:/var/lib/native-coding']);
     expect(agent.read_only).toBe(true);
   });
+  it.each(['deploy-preflight.mjs', 'test-stack.mjs'])(
+    '%s waits out an in-flight sweep',
+    (script) => {
+      const f = fixture();
+      fs.writeFileSync(
+        path.join(f.dir, 'busy-once.json'),
+        JSON.stringify({ runtime: 'native-answer', idle: false, admitted: 1, waits: [] }),
+      );
+      const args =
+        script === 'test-stack.mjs'
+          ? ['up', '--instance-dir', f.dir]
+          : ['--env-file', path.join(f.dir, '.env.testing')];
+      const result = f.run(script, args);
+      expect(result.status, result.stderr).toBe(0);
+      expect(f.calls().filter((call) => call.args.includes('exec'))).toHaveLength(2);
+    },
+  );
   it('writes a native drain marker only for authenticated idle status', () => {
     const f = fixture(),
       args = ['--env-file', path.join(f.dir, '.env.testing')];
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),
-      JSON.stringify({ runtime: 'native-answer', idle: false, admitted: 1, waits: [] }),
+      JSON.stringify({
+        runtime: 'native-answer',
+        idle: false,
+        admitted: 2,
+        active: ['run-1'],
+        waits: [],
+      }),
     );
-    expect(f.run('deploy-preflight.mjs', args).status).toBe(2);
+    const clock = path.join(f.dir, 'clock.mjs');
+    fs.writeFileSync(
+      clock,
+      `let now = Date.now();
+Date.now = () => now;
+globalThis.setTimeout = (callback, ms) => { now += ms; return setImmediate(callback); };
+`,
+    );
+    const refused = f.run('deploy-preflight.mjs', args, clock);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('admitted=2 active=1');
+    expect(f.calls().filter((call) => call.args.includes('exec'))).toHaveLength(91);
     expect(fs.existsSync(f.marker)).toBe(false);
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),

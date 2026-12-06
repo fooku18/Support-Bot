@@ -144,6 +144,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     tmp: layout.tmp,
     gitConfig: layout.gitConfig,
     dockerConfig: layout.dockerConfig,
+    goPrivate: settings.goPrivate,
     proxy: settings.proxy,
   };
   const git = gitRunner(runAs, { path: settings.path, home: layout.home });

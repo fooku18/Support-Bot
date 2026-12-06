@@ -17,6 +17,7 @@ export interface Settings {
   port: number;
   /** `SANDBOX_REVISION`: the image's source commit; `unknown` when unset. */
   revision: string;
+  goPrivate?: string;
   proxy: ProxySettings;
   /** `PATH` of the daemon, the base of every child's `PATH`. */
   path: string;
@@ -62,6 +63,7 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
     workspace: path.resolve(workspace),
     port,
     revision: env.SANDBOX_REVISION?.trim() || 'unknown',
+    goPrivate: env.GOPRIVATE,
     proxy: {
       http: proxyValue(env, 'http_proxy'),
       https: proxyValue(env, 'https_proxy'),

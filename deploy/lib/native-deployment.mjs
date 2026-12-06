@@ -425,12 +425,17 @@ export function status(d) {
     throw new Error('native status unavailable; drain refused');
   return value;
 }
-export async function drain(d, waitMs = 0) {
+export async function drain(d, waitMs = 90_000) {
   const end = Date.now() + waitMs;
   for (;;) {
     const value = status(d);
     if (value.idle) return value;
-    if (Date.now() >= end) throw new Error('native execution or uncertain delivery is not idle');
+    if (Date.now() >= end) {
+      const active = Array.isArray(value.active) ? value.active.length : 'unknown';
+      throw new Error(
+        `native execution or uncertain delivery is not idle (admitted=${value.admitted} active=${active})`,
+      );
+    }
     await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
   }
 }

@@ -7,7 +7,7 @@
  * paths still resolve against the first compose file's directory. `config` needs only the Compose CLI plugin, no
  * daemon; without the plugin the suite is skipped and says why.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +33,7 @@ function composeVersion(): string | null {
 }
 
 const version = composeVersion();
+const hasJq = spawnSync('jq', ['--version'], { stdio: 'ignore' }).status === 0;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'compose-override-'));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -68,12 +69,13 @@ function mergedConfig(
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
-    if (!/^(https?|no|all)_proxy$/i.test(key) && !key.startsWith('COMPOSE_')) env[key] = value;
+    if (key !== 'GOPRIVATE' && !/^(https?|no|all)_proxy$/i.test(key) && !key.startsWith('COMPOSE_'))
+      env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
   const { upArgv } = result.commands(stored);
-  const argv = upArgv.slice(1, upArgv.indexOf('up'));
-  const output = execFileSync('docker', [...argv, 'config', '--format', 'json'], {
+  const [binary, ...args] = upArgv.slice(0, -4);
+  const output = execFileSync(binary!, [...args, 'config', '--format', 'json'], {
     cwd: path.join(dir, result.cwd),
     env,
     encoding: 'utf8',
@@ -162,6 +164,38 @@ describe.skipIf(version === null)(
             expect(report[service], label).toBeDefined();
           }
         });
+
+    it.skipIf(!hasJq).each(['deployment.test', undefined])(
+      'preserves service env_file precedence with GOPRIVATE %s',
+      (value) => {
+        const { merged } = mergedConfig(
+          'private-modules',
+          ['compose.yaml', 'override.yaml'],
+          value ? { GOPRIVATE: value } : null,
+        );
+        expect(merged.services.child!.build).toHaveProperty('args.GOPRIVATE', 'repo-build.test');
+        expect(merged.services.keys!.build).toHaveProperty('args.GOPRIVATE', '');
+        expect(merged.services.keys!.environment).toHaveProperty('GOPRIVATE', 'repo-env.test');
+        expect(merged.services.fallback!.depends_on).toHaveProperty('repo.required', false);
+        if (value) expect(merged.services.fallback!.depends_on).not.toHaveProperty('disabled');
+        if (value) expect(merged.services.repo!.build).toHaveProperty('args.GOPRIVATE', value);
+        for (const name of ['external', 'inherited']) {
+          expect(merged.services[name]!.environment).toMatchObject({
+            GOPRIVATE: 'repo.test',
+            OTHER: 'example',
+          });
+        }
+        expect(merged.services.repo!.environment).toHaveProperty('LATE_SETTING', 'parent-only');
+        expect(merged.services.child!.environment).toMatchObject({
+          GOPRIVATE: 'repo.test',
+          OTHER: 'example',
+        });
+        expect(merged.services.child!.environment).not.toHaveProperty('LATE_SETTING');
+        expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
+        expect(merged.services.empty!.environment).toHaveProperty('GOPRIVATE', '');
+        expect((merged.services.fallback!.environment as Json).GOPRIVATE).toBe(value);
+      },
+    );
 
     it("keeps the repository's own environment values and build args", () => {
       const { merged } = mergedConfig('env-merge', ['compose.yaml'], PROXY);

@@ -1,10 +1,21 @@
 import http from 'node:http';
+import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { CoordinatorError } from './errors.js';
 import { reason } from './agent-support.js';
 import type { StageLogger } from '../infrastructure/logger.js';
 import type { NativeAgentService } from './agent-service.js';
 import type { NativeAgentInput } from './agent-options.js';
+
+const ownerRequest = z.strictObject({ owner: z.string().regex(/\S/) });
+const renewalRequest = ownerRequest.extend({ epoch: z.string().min(1) });
+const releaseRequest = z.union([ownerRequest, z.strictObject({ force: z.literal(true) })]);
+
+function parseRequest<T>(schema: z.ZodType<T>, body: unknown) {
+  const request = schema.safeParse(body);
+  if (!request.success) throw new CoordinatorError(400, 'invalid_body');
+  return request.data;
+}
 
 /** Private, service-authenticated ingress. Actor/installation are supplied only
  * by the authenticated Slack adapter, never from a model or a public webhook.
@@ -74,6 +85,17 @@ export function startNativeAgentServer(options: {
         throw new CoordinatorError(400, 'invalid_body');
       let result: unknown;
       switch (req.url) {
+        case '/native/fence':
+          result = options.agents.fence(parseRequest(ownerRequest, b).owner);
+          break;
+        case '/native/fence/renew': {
+          const { owner, epoch } = parseRequest(renewalRequest, b);
+          result = options.agents.renewFence(owner, epoch);
+          break;
+        }
+        case '/native/unfence':
+          result = options.agents.unfence(parseRequest(releaseRequest, b));
+          break;
         case '/agents/delivery-authority':
           result = await options.agents.deliveryAuthority(b.runId, b.actor, b.owner, b.operationId);
           break;

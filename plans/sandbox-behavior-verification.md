@@ -441,3 +441,24 @@ drain first.
   `artifacts/native/tools/595fad03`) and sandbox (40 records,
   `artifacts/native/sandbox/c8685a8b`).
   T1 passed 2,859 package tests with two skipped in admin.
+
+## Integration with main at 4c9cc8e
+
+- Sandbox-service and drain-fence tests use the shared service fixture.
+  The fixture retains the sandbox-2 policy and the separate coding-model
+  configuration used by the fence tests.
+- New requests, follow-ups, resumes and CI fix admissions enter through
+  `accept()`. A plan or route handoff continuing an admitted run remains
+  tracked while fenced. Closing blocks that handoff before the coding run
+  starts. Restart recovery rechecks the fence before looking up routes
+  and before resuming each route returned by storage.
+- A regression test acquired a fence during the route lookup and observed
+  the recovery attempt before the fix. With the guard, both focused
+  suites passed all 46 tests.
+- T0 passed lint, typechecking, Knip and formatting. T2 passed all 240
+  tests. T3 passed application (94 records, `artifacts/native/application/a3f9a16d`)
+  and tools (21 records, `artifacts/native/tools/d8f17f42`). The sandbox
+  process test saw the backend running before its startup log appeared
+  (`artifacts/native/sandbox/d83000ef`). An unchanged rerun passed all 40
+  sandbox records (`artifacts/native/sandbox/88b3b156`).
+  T1 passed 2,879 package tests with two skipped in admin.
