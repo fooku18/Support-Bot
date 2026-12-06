@@ -1259,9 +1259,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           return [
             commandText(`docker compose up (project ${composeProjectName(record.slug)})`, outcome),
             `Services:\n${describeReport(override.report)}`,
-            'Running the displayed command directly skips the sandbox GOPRIVATE defaults.',
             `Command (in ${override.cwd === '.' ? record.slug : `${record.slug}/${override.cwd}`}): ${[...baseArgv, 'up', '-d', '--build', '--remove-orphans'].map(shellQuote).join(' ')}`,
-            `Override ${file} (generated; the sandbox keeps it outside the checkout and compose_up and compose_down store it again on every call; for custom settings, rerun compose_up with all repository Compose files in order in the files argument, including your checkout-relative override last. This applies the sandbox GOPRIVATE defaults):\n${override.yaml.slice(0, OVERRIDE_SHOWN_CHARS)}`,
+            `Override ${file} (generated; the sandbox keeps it outside the checkout and compose_up and compose_down store it again on every call; to change a setting, change the repository's compose files or environment, or put the change in a file of your own, e.g. in $TMPDIR, and run the command above with exec, adding -f <that file> after the override. That command skips the sandbox GOPRIVATE defaults; set GOPRIVATE in your file for the services and build args that need it):\n${override.yaml.slice(0, OVERRIDE_SHOWN_CHARS)}`,
           ].join('\n\n');
         }),
     }),

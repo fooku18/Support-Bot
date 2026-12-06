@@ -55,12 +55,7 @@ function readOverride(yaml: string) {
   return { services, tagOf };
 }
 
-const PROXY_NULLS = {
-  HTTPS_PROXY: null,
-  HTTP_PROXY: null,
-  https_proxy: null,
-  http_proxy: null,
-};
+const PROXY_NULLS = { HTTPS_PROXY: null, HTTP_PROXY: null, https_proxy: null, http_proxy: null };
 const FIXED = { NODE_USE_ENV_PROXY: '1', NX_NATIVE_COMMAND_RUNNER: 'false', NX_TUI: 'false' };
 
 const noProxy = (entries: string) => ({
@@ -367,10 +362,7 @@ describe('compose override: environment', () => {
       expect(Object.keys(services).length).toBeGreaterThan(0);
       for (const [service, override] of Object.entries(services)) {
         const environment = override.environment as Json;
-        expect(environment, `${name}/${service}`).toMatchObject({
-          ...PROXY_NULLS,
-          ...FIXED,
-        });
+        expect(environment, `${name}/${service}`).toMatchObject({ ...PROXY_NULLS, ...FIXED });
         expect(environment.NO_PROXY).toMatch(
           /^\$\{NO_PROXY:\+\$\{NO_PROXY\},\}.*localhost,127\.0\.0\.1/,
         );
@@ -528,7 +520,7 @@ describe('compose override: output', () => {
     expect(header).toContain('outside the checkout');
     expect(header).toContain('# Port conflicts: none detected.');
     expect(header).toContain('#   web: 8080 -> 3000/tcp');
-    expect(header).toContain('rerun compose_up with all repository Compose files in order');
+    expect(header).toContain('adding -f <that file> after this one');
     // No path at all: the YAML is the same wherever it is stored.
     expect(header).not.toContain('docker compose -p');
   });

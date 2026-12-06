@@ -51,11 +51,11 @@ const PROXY: Record<string, string> = {
 };
 
 /** Copies the fixture, writes the override and returns `docker compose … config` as JSON. */
-async function mergedConfig(
+function mergedConfig(
   name: string,
   files: string[],
   proxy: Record<string, string> | null,
-): Promise<{ result: ComposeOverride; merged: Merged; dir: string }> {
+): { result: ComposeOverride; merged: Merged; dir: string } {
   const dir = fs.mkdtempSync(path.join(scratch, `${name}-`));
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
   const result = generateComposeOverride(
@@ -63,10 +63,8 @@ async function mergedConfig(
     { projectName: 'override-test' },
   );
   // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
-  const storedDir = fs.mkdtempSync(path.join(scratch, 'stored-'));
-  const stored = path.join(storedDir, 'override-test.yml');
-  await fs.promises.writeFile(stored, result.yaml);
-  const { upArgv } = result.commands(stored);
+  const stored = path.join(fs.mkdtempSync(path.join(scratch, 'stored-')), 'override-test.yml');
+  fs.writeFileSync(stored, result.yaml);
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
@@ -74,6 +72,7 @@ async function mergedConfig(
       env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
+  const { upArgv } = result.commands(stored);
   const [binary, ...args] = upArgv.slice(0, -4);
   const output = execFileSync(binary!, [...args, 'config', '--format', 'json'], {
     cwd: path.join(dir, result.cwd),
@@ -110,8 +109,8 @@ describe.skipIf(version === null)(
   () => {
     for (const [name, files] of Object.entries(FIXTURE_FILES))
       for (const proxy of [PROXY, null])
-        it(`${name}, proxy ${proxy ? 'set' : 'unset'}: host network, no ports, extra hosts, environment`, async () => {
-          const { result, merged } = await mergedConfig(name, files, proxy);
+        it(`${name}, proxy ${proxy ? 'set' : 'unset'}: host network, no ports, extra hosts, environment`, () => {
+          const { result, merged } = mergedConfig(name, files, proxy);
           const report = Object.fromEntries(result.report.services.map((s) => [s.name, s]));
           for (const [service, config] of Object.entries(merged.services)) {
             const label = `${name}/${service}`;
@@ -167,8 +166,8 @@ describe.skipIf(version === null)(
 
     it.each(['deployment.test', undefined])(
       'preserves service env_file precedence with GOPRIVATE %s',
-      async (value) => {
-        const { merged } = await mergedConfig(
+      (value) => {
+        const { merged } = mergedConfig(
           'private-modules',
           ['compose.yaml', 'override.yaml'],
           value ? { GOPRIVATE: value } : null,
@@ -197,8 +196,8 @@ describe.skipIf(version === null)(
       },
     );
 
-    it("keeps the repository's own environment values and build args", async () => {
-      const { merged } = await mergedConfig('env-merge', ['compose.yaml'], PROXY);
+    it("keeps the repository's own environment values and build args", () => {
+      const { merged } = mergedConfig('env-merge', ['compose.yaml'], PROXY);
       const app = merged.services.app!.environment as Json;
       expect(app.DATABASE_URL).toBe('postgres://db:5432/app');
       expect(app).toHaveProperty('FEATURE_FLAG');
@@ -207,7 +206,7 @@ describe.skipIf(version === null)(
       );
       expect((merged.services.db!.environment as Json).POSTGRES_PASSWORD).toBe('example');
 
-      const built = await mergedConfig('build', ['compose.yaml'], PROXY);
+      const built = mergedConfig('build', ['compose.yaml'], PROXY);
       const build = built.merged.services;
       expect(build.api!.build).toMatchObject({
         dockerfile: 'Dockerfile',
@@ -218,7 +217,7 @@ describe.skipIf(version === null)(
       expect((build.worker!.build as Json).context).toBe(path.join(built.dir, 'worker'));
       expect(build.worker!.environment).toMatchObject({ QUEUE: 'jobs' });
 
-      const multi = (await mergedConfig('multi', ['compose.yaml', 'compose.dev.yaml'], null)).merged
+      const multi = mergedConfig('multi', ['compose.yaml', 'compose.dev.yaml'], null).merged
         .services;
       expect(multi.web!.environment).toMatchObject({ LOG_LEVEL: 'debug', PORT: '5173' });
       expect(multi.cache!.image).toBe('valkey/valkey:8');

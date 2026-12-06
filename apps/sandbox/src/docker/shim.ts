@@ -37,9 +37,9 @@ function script(
 # networks have no outbound access under gVisor) unless the call names
 # --network or --net itself (for run and create: before the image). run and
 # create also get the git dependencies read-only, GIT_CONFIG_GLOBAL and
-# GIT_SSH_COMMAND. When set, GOPRIVATE is forwarded by name to containers
-# and as a build argument, ahead of the call's own options. Every
-# other call reaches the real CLI unchanged.
+# GIT_SSH_COMMAND, ahead of the call's own options (a later -e wins). When
+# set, GOPRIVATE is forwarded by name to containers and as a build argument.
+# Every other call reaches the real CLI unchanged.
 real=${quote(options.realDocker)}
 deps=${quote(options.gitDeps)}
 gitconfig=${quote(options.gitConfig)}

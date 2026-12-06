@@ -547,24 +547,12 @@ files and runs `down` with the same path, so it uses the override of the
 matching `compose_up` (the same YAML for the same files and profiles, and
 one that still matches the repository's files if they changed since). The
 daemon keeps the 32 stored last. The result shows the YAML, its path and
-the underlying Compose command. Running that command directly skips the
-wrapper that supplies `GOPRIVATE` defaults to services and builds. Rerun
-`compose_up` to apply those defaults. Forwarding requires the updated sandbox image.
-Before relying on it, verify the running image as described in the
-[rollout instructions](../plans/sandbox-goprivate.md#rollout).
-
-For custom settings, place the extra Compose file in the checkout and pass
-all repository files in order in `files`, with the extra file last. Use the
-same files and profiles for `compose_down`. The tool appends its generated
-override after every repository file, so its settings take precedence where
-they conflict. For example, it sets `NX_NATIVE_COMMAND_RUNNER=false` even
-if the extra file sets it to `true`. For a manual startup, keep the repository
-files in their original order. Put only the settings that must take
-precedence in a separate final file and add `-f <final-file>` after the
-generated override and before `up`. Adding service networks in that final
-file would conflict with the generated `network_mode: host`. Configure
-`GOPRIVATE` explicitly in each service environment and build argument that
-requires it for manual startup.
+the underlying Compose command. For custom settings, put only the settings
+you need to change in a file outside the checkout (for example in `$TMPDIR`).
+Run the displayed command with `exec`, adding `-f <that file>` after the
+generated override and before `up`. That command skips the sandbox
+`GOPRIVATE` defaults; set `GOPRIVATE` in your file for the services and
+build args that need it.
 
 The generated override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and

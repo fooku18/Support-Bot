@@ -295,9 +295,9 @@ out for that command. `GOPRIVATE` combines the deployment and request patterns,
 removing duplicates, and remains available with `noProxy: true`. A timeout
 or `DELETE` sends TERM to the group and KILL after 5 s. A command has ended
 only once its whole group has: when the `bash -c` leader exits, whatever it
-left in its group (a helper started with
-`&`) gets TERM, then KILL after 5 s, also for a command without a timeout;
-until the group is empty the command is `running` and the timeout, `DELETE`
+left in its group (a helper started with `&`) gets TERM, then KILL after
+5 s, also for a command without a timeout. Until the group is empty, the
+command is `running` and the timeout, `DELETE`
 and the stop of all commands (shutdown, Docker reset) still apply to it. The
 exit code is the leader's. A helper that must keep running is a command of
 its own whose leader doesn't exit: `POST /v1/processes` without `timeoutMs`
@@ -525,7 +525,8 @@ type=bind,source=/workspace/.git-deps,target=/workspace/.git-deps,readonly`,
   `-e GIT_CONFIG_GLOBAL=/workspace/.git-deps/gitconfig` and `-e
 GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=5` (port 22 is
   dropped, so an SSH dependency that wasn't provided fails at once instead
-  of hanging). When set, `GOPRIVATE` comes from a default env file; caller-supplied env files and `-e` take precedence;
+  of hanging). When set, `GOPRIVATE` comes from a default env file;
+  caller-supplied env files and `-e` take precedence;
 - `build`, `image build`, `builder build`, `buildx build`: adds `--network
 host` and, when set, `--build-arg GOPRIVATE`.
 

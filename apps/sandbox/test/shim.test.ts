@@ -82,6 +82,10 @@ describe('docker shim', () => {
     ]);
   });
 
+  it('writes the GOPRIVATE env file beside the shim', () => {
+    expect(fs.readFileSync(path.join(dir, 'bin', 'goprivate.env'), 'utf8')).toBe('GOPRIVATE\n');
+  });
+
   it.each(['run', 'create'])('passes GOPRIVATE by name to docker %s', (command) => {
     const result = spawnSync(shim, [command, '--env-file', 'repo.env', 'alpine'], {
       encoding: 'utf8',
