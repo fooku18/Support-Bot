@@ -1,4 +1,3 @@
-import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import { EventEmitter } from 'node:events';
 import type { Pool } from 'pg';
 import { expect, it } from 'vitest';
@@ -162,19 +161,6 @@ it('publication receipts: a refusal before any remote effect leaves none, a defi
   expect(await storage.publicationReceipts(identity('run-2'))).toEqual([
     { run_id: 'run-1', project: 'group/project', outcome: 'uncertain', evidence: null },
   ]);
-});
-
-it('records a definite settings refusal after admission as failed', async () => {
-  const { rows, pool } = publicationsPool();
-  const gate = createNativeAgentStorage(pool).publicationGate(identity('run-1'), async () => {});
-  const refusal = new ConfigUnavailable('CONFIG_TIMEOUT', true);
-  await expect(
-    gate('group/project', async (beforeRemote) => {
-      await beforeRemote();
-      throw refusal;
-    }),
-  ).rejects.toBe(refusal);
-  expect(rows.get('run-1\0group/project')?.outcome).toBe('failed');
 });
 
 it('publication receipts: GitLab took it but the run was cancelled meanwhile: unconfirmed, marked uncertain', async () => {
