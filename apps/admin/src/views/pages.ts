@@ -419,6 +419,21 @@ const KIND_ICONS: Record<ToolKind, IconName> = {
   codeMode: 'zap',
 };
 
+const KIND_SUMMARIES: Record<ToolKind, string> = {
+  gitlab:
+    "Reads projects, issues, merge requests, pipelines, job logs and files. It is also the channel's switch for coding: when the deployment enables coding, the agent can clone repositories and, in sandbox mode, change code and, with publishing on, open a merge request.",
+  atlassian: 'Searches and reads Jira issues with their comments and Confluence pages.',
+  datadog: "Reads logs, metrics, monitors and other data through Datadog's read-only tools.",
+  cloudflare: 'Reads traffic, cache and firewall analytics and zone settings such as DNS records.',
+  slack:
+    'Reads linked messages and their threads, searches messages in public channels and looks up users. It never posts.',
+  webSearch: "Searches the web through the model provider's hosted search, on models that have it.",
+  webFetch: 'Reads one public web page for the agent.',
+  optimizely: 'Reads Feature Experimentation flags, rules, results and change history.',
+  codeMode:
+    "Runs a short script in an isolate inside the agent, without network or credentials, that batches the channel's other read tools and returns one combined result. It has nothing to do with coding.",
+};
+
 /** Readiness of an instance in words, as the runtimes last reported it. */
 function toolLamp(instance: ToolInstance, status: ToolStatus | undefined): Raw {
   if (instance.status !== 'enabled') return lamp('idle', 'Disabled');
@@ -933,14 +948,18 @@ export function channelToolsPage(
 ): string {
   const base = `/workspaces/${installation.teamId}/channels/${channel.channelId}`;
   const current = new Map(view.tools.map((row) => [row.kind, row]));
-  const selectors = TOOL_KINDS.map((kind) => {
+  const rows = TOOL_KINDS.map((kind) => {
     const assigned = current.get(kind);
     const options = instances.filter(
       (row) => row.kind === kind && (row.status === 'enabled' || row.id === assigned?.instanceId),
     );
-    return html`<tr>
-      <td>${TOOL_KIND_TITLES[kind]}</td>
-      <td data-label="Instance">
+    return html`<div class="row">
+      <span class="row-ic">${icon(KIND_ICONS[kind])}</span>
+      <div class="row-main">
+        <div class="row-title">${TOOL_KIND_TITLES[kind]}</div>
+        <div class="row-meta">${KIND_SUMMARIES[kind]}</div>
+      </div>
+      <div class="row-pick">
         <select name="kind_${kind}" aria-label="${TOOL_KIND_TITLES[kind]} instance">
           <option value="none" ${assigned === undefined ? 'selected' : ''}>None</option>
           ${options.map(
@@ -952,17 +971,15 @@ export function channelToolsPage(
               </option>`,
           )}
         </select>
-      </td>
-      <td data-label="Readiness">
         ${
           assigned === undefined
-            ? html`<span class="faint">—</span>`
+            ? lamp('idle', 'Not assigned')
             : assigned.ready
               ? lamp('live', 'Ready')
               : lamp('wait', 'Not ready', assigned.detail ?? '')
         }
-      </td>
-    </tr>`;
+      </div>
+    </div>`;
   });
   const name = `#${channel.name || channel.channelId}`;
   return page(
@@ -972,29 +989,16 @@ export function channelToolsPage(
         <div class="card-h">
           <h2>${icon('tools')}Tools</h2>
           <p>
-            One instance per kind. Instances are managed on
+            Channel members may use exactly the tools assigned here, at most one instance per kind.
+            Instances are managed on
             <a href="/workspaces/${installation.teamId}/tools">the workspace's Tools page</a>.
-            Channel members may use exactly the tools assigned here.
           </p>
         </div>
         ${csrfField(context.csrf)}
-        <div class="table">
-          <table>
-            <thead>
-              <tr>
-                <th>Kind</th>
-                <th>Instance</th>
-                <th>Readiness</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${selectors}
-            </tbody>
-          </table>
-        </div>
+        <div class="list">${rows}</div>
         ${
           view.mcp &&
-          html`<section class="card">
+          html`<section>
             <div class="card-h"><h2>${icon('tools')}Remote MCP servers</h2></div>
             <div class="card-b stack">
               <input type="hidden" name="mcpFingerprint" value="${view.mcp.fingerprint}" />

@@ -280,6 +280,8 @@ border:1px solid var(--border);color:var(--text-2);flex:none;font-size:11px;font
 .row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px;flex:1 0 100%;
 margin:-4px -6px -6px 0}
 .row .row-actions:empty{display:none}
+.row-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:1 0 100%;padding-left:44px}
+.row-pick select{flex:1 1 200px;min-width:0}
 .empty{padding:28px 16px;text-align:center;color:var(--text-3);font-size:13px;margin:0;max-width:none}
 a.row-go{color:inherit;text-decoration:none}
 .row-details{border-top:1px solid var(--border)}
@@ -299,6 +301,7 @@ a.row-go{color:inherit;text-decoration:none}
 .card-f{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:12px 14px;border-top:1px solid var(--border)}
 .card-f .hint{flex:1 1 200px;font-size:12px;color:var(--text-3);margin:0}
 .card>.list{border:0;margin:0;border-radius:0 0 8px 8px}
+.card>.list+section{border-top:1px solid var(--border)}
 .card>.table{border:0;margin:0;border-radius:0 0 8px 8px}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 16px}
 .stat{display:block;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0;
@@ -335,7 +338,6 @@ font-weight:500;font-size:14px}
 .table td[data-label]::before{content:attr(data-label);color:var(--text-3);flex:none}
 .table td:first-child{font-weight:500;font-size:14px}
 .table td.empty{display:block;text-align:center}
-.table td select{max-width:65%}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* notices */
@@ -471,6 +473,7 @@ textarea{min-height:160px;font-size:13px}
 .row-actions{flex:none;margin:0}
 .row-side:has(.state){flex:none;padding-left:0;justify-content:flex-end;text-align:right}
 .row-side .state{align-items:flex-end}
+.row:has(>.row-pick){flex-wrap:wrap}
 .menu-item{min-height:36px;font-size:13px}
 .stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .stat{padding:14px}
@@ -487,7 +490,6 @@ white-space:nowrap}
 .table td:first-child{font-size:13px}
 .table tbody tr:hover td{background:var(--hover)}
 .table th.num,.table td.num{text-align:right;white-space:nowrap}
-.table td select{max-width:none}
 .modal{align-items:center;padding:24px}
 .modal-card{width:min(520px,100%);max-height:86vh;border-radius:12px;padding:18px 20px 20px;animation-name:pop}
 dialog.palette{margin-top:12vh}
@@ -500,6 +502,9 @@ dialog.palette{margin-top:12vh}
 .list .row:hover .row-actions,.list .row:focus-within .row-actions{opacity:1}
 }
 @media (min-width:1100px){
+.row:has(>.row-pick){flex-wrap:nowrap}
+.row-pick{flex:0 0 440px;flex-wrap:nowrap;padding-left:0}
+.row-pick select{flex:0 0 290px}
 .split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
 .split.even{grid-template-columns:1fr 1fr}
 .main{padding:32px 40px 64px}
