@@ -558,10 +558,13 @@ all repository files in order in `files`, with the extra file last. Use the
 same files and profiles for `compose_down`. The tool appends its generated
 override after every repository file, so its settings take precedence where
 they conflict. For example, it sets `NX_NATIVE_COMMAND_RUNNER=false` even
-if the extra file sets it to `true`. To override such a setting manually,
-insert `-f <extra-file>` after the generated override and before `up` in the
-displayed command. For that manual startup, configure `GOPRIVATE` explicitly
-in each service environment and build argument that requires it.
+if the extra file sets it to `true`. For a manual startup, keep the repository
+files in their original order. Put only the settings that must take
+precedence in a separate final file and add `-f <final-file>` after the
+generated override and before `up`. Adding service networks in that final
+file would conflict with the generated `network_mode: host`. Configure
+`GOPRIVATE` explicitly in each service environment and build argument that
+requires it for manual startup.
 
 The generated override sets host networking, maps the
 other services' names to 127.0.0.1, passes the proxy settings and
