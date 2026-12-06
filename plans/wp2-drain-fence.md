@@ -10,7 +10,7 @@ The wrapper needs to pause new admissions on the running pod while admitted work
 
 Each acquisition generates a fresh epoch. The agent measures 900 seconds from acquisition or successful renewal using its monotonic clock. The lease lives only in the agent process. Admission, restart recovery and sandbox sweep scheduling consult the same gate. A sweep remains admitted through the watch and task completion callbacks.
 
-The coordinator exempted handoffs from the fence gate so an already admitted planner can pass a confirmed plan to the coding model. Closing still blocks the handoff, and the drain waits for the coding run.
+The coordinator exempted handoffs from the fence gate so an already admitted planner can pass a confirmed plan to the coding model. Closing still blocks the handoff, and the drain waits for the coding run. Requester cancellation remains available while fenced, so a cancellation after the idle sample can leave a notice in flight at replacement, an accepted risk of the best-effort drain.
 
 The [native answer API](../docs/native-answer.md#deploy-drain) documents the wrapper contract. Compose preflight and test-stack startup use a 90-second polling window for a sweep with three 30-second reads. An in-flight Docker status call uses its existing command timeout.
 
@@ -23,6 +23,7 @@ The [native answer API](../docs/native-answer.md#deploy-drain) documents the wra
 - Round 2 on `24b84fd` reproduced the fenced planner refusal and missing timeout counts. The tested implementation was committed as `a85518095a0d15dea629537253cf0728e84e9ab3`. Both fence orderings reach the coding run and keep idle false. The Compose timeout test uses a synthetic clock. T0 passed, T1 passed 2,755 tests with two existing skips, T2 passed 239 tests, and T3 application passed 93 records (`artifacts/native/application/51cfa657/summary.json`).
 - GitHub CI also passed T0–T2 and T3 application and tools on the pushed head `a855180`. [CI run](https://github.com/fooku18/Support-Bot/actions/runs/47577852565)
 - CodeRabbit follow-up on `e9dc328` reproduced a false idle sample when work settled after the notice query. The updated status projection keeps that poll busy so the next poll reads fresh receipts. T0 passed. T1 passed 2,756 tests with two existing skips. All 239 T2 tests passed. T3 application passed 93 records on agent tree `f8c33932dfe9cf3aa945393069b2295eb08cb7e1` (`artifacts/native/application/0aad1f33/summary.json`).
+- Round 3 tested agent tree `42e7138d0a696f9437ce3d60a2d098418854ee96`. Removing the closing check after handoff acceptance caused a coding-phase service call and failed the new shutdown test. With the check in place, T0 passed, T1 passed 2,757 tests with two existing skips, T2 passed 239 tests, and T3 application passed 93 records (`artifacts/native/application/0bf9431e/summary.json`).
 - T4 is BLOCKED because the designated test instance is excluded from this work order.
 - Live acceptance is BLOCKED because the designated test instance is excluded from this work order.
 
