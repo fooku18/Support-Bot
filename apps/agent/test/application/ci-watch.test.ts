@@ -2327,6 +2327,44 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(watchNow()).toBeNull();
   });
 
+  it('leaves the draft when a fix run declared only pre-existing failures and published no new commit, with no retry', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    await p.pass(hooks);
+    await p.pass(hooks);
+    expect(admissions.map((a) => a.eventId)).toEqual([fixEventId(SLUG, 100)]);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed new commit. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
+      },
+    ]);
+    expect(readyCalls).toEqual([]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('leaves the draft when the pipeline still fails at the repair limit', async () => {
+    const p = draftPoller(['codereviewer'], 1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(hooks);
+    publish(p, B, true);
+    mr.sha = B;
+    pipeline(101, B, 'failed');
+    jobs.set(101, [lintFailure(1010)]);
+    await p.pass(hooks);
+    expect(reports.map((r) => r.text)).toEqual([
+      expect.stringMatching(
+        /still fails after 1 fix run \(the limit\)\. A person must act: take over\. The CI watch ends\. !7 stays a draft\.$/,
+      ),
+    ]);
+    expect(readyCalls).toEqual([]);
+  });
+
   it('with no repair budget: a settings outage keeps the watch, a failure leaves the draft, a pass marks it ready', async () => {
     let p = draftPoller(['codereviewer'], 0);
     publish(p, A);
