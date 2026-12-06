@@ -1598,6 +1598,9 @@ async function client() {
         JSON.stringify(entries),
       );
       assert.deepEqual(await receipts(run.runId), []);
+      await service.present(run.runId, 'UOWNER', run.owner, async () => ({
+        ts: `${baseTs}.200011`,
+      }));
       const inspected: any = await service.inspect(run.runId, 'UOWNER', run.owner);
       assert.deepEqual(
         inspected.publications.map((p: any) => [p.run_id, p.outcome]),
@@ -1922,6 +1925,59 @@ async function client() {
     return { report: report.text };
   });
   await control({ release: '19.7' });
+
+  await check(
+    'a-recovered-uncertain-publication-refuses-the-fix-for-its-failed-pipeline',
+    async () => {
+      const mr = (await fakeState()).mrs.find(
+        (row) => row.projectId === SECOND_PROJECT.id && row.source_branch === branch,
+      )!;
+      const watchFile = path.join(storageDir, 'workspaces', workspaceId, 'watch', `${SLUG2}.json`);
+      watchPoller.begin(workspaceId, {
+        version: 1,
+        slug: SLUG2,
+        runId: uncertainRun,
+        project: SECOND_PROJECT.path,
+        thread: input('', '100010'),
+        pushedAtMs: Date.now(),
+        fixRun: false,
+      });
+      await until('the recovered watch', () => fs.existsSync(watchFile));
+      assert.equal(JSON.parse(fs.readFileSync(watchFile, 'utf8')).sha, mr.sha);
+      await control({
+        pipeline: {
+          projectId: SECOND_PROJECT.id,
+          iid: mr.iid,
+          id: 503,
+          status: 'failed',
+          jobs: [
+            {
+              id: 7003,
+              name: 'lint',
+              stage: 'test',
+              status: 'failed',
+              failure_reason: 'script_failure',
+              trace: 'lint failed',
+            },
+          ],
+        },
+      });
+      const report = await until('the fix admission report', () =>
+        posted.find((p) => p.rootTs === rootTs),
+      );
+      assert.match(
+        report.text,
+        /could not start \(publication_uncertain\), so its pipeline still fails\. A person must act: fix the failure\. The CI watch ends\./,
+      );
+      await until('the recovered watch to end', () => !fs.existsSync(watchFile));
+      const requests = await pool.query(
+        'SELECT run_id FROM native_agents.requests WHERE event_id=$1',
+        [`ci-fix:${SLUG2}:503`],
+      );
+      assert.equal(requests.rowCount, 0);
+      return { report: report.text };
+    },
+  );
 
   codingModelKey = 'coder';
   const rootTs3 = `${baseTs}.400001`;

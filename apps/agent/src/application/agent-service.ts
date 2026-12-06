@@ -53,6 +53,7 @@ import { atMostEvery, fail, digest, reason, underTaskLock } from './agent-suppor
 import {
   cancelFix,
   createNativeAgentStorage,
+  hasUncertainPublication,
   retryableFix,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -1133,6 +1134,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           );
           if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id, r.task_key)))
             fail('ci_fix_unpublished');
+        } else if (fixRunSlug(safe.eventId) && (await hasUncertainPublication(tx, r.task_key))) {
+          fail('publication_uncertain');
         }
         // Also a question whose notice awaits presentation: its run left the
         // task lock before the notice was recorded (C-R9-03).

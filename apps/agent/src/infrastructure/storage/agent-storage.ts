@@ -38,6 +38,14 @@ export async function cancelFix(
   if (!current.rowCount) fail('stale_owner');
 }
 
+export async function hasUncertainPublication(client: Pick<PoolClient, 'query'>, taskKey: string) {
+  const result = await client.query(
+    "SELECT 1 FROM native_agents.publications WHERE task_key=$1 AND outcome='uncertain'",
+    [taskKey],
+  );
+  return Boolean(result.rowCount);
+}
+
 export async function retryableFix(
   client: Pick<PoolClient, 'query'>,
   runId: string,
@@ -244,11 +252,8 @@ export function createNativeAgentStorage(pool: Pool) {
   function publicationGate(r: IdentityRow, guard: () => Promise<void>): PublicationGate {
     return async (project, send) => {
       await guard();
-      const unresolved = await pool.query(
-        "SELECT 1 FROM native_agents.publications WHERE task_key=$1 AND outcome='uncertain'",
-        [r.task_key],
-      );
-      if (unresolved.rowCount) throw new PublicationRefusal(PUBLICATION_UNCERTAIN_REFUSAL);
+      if (await hasUncertainPublication(pool, r.task_key))
+        throw new PublicationRefusal(PUBLICATION_UNCERTAIN_REFUSAL);
       let admitted = false;
       let evidence;
       try {

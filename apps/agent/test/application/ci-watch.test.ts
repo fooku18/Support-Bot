@@ -34,7 +34,8 @@ import {
   type CiWatch,
   type WatchThread,
 } from '../../src/domain/publication/ci-watch.js';
-import { readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
+import { git, makeRemote } from '../domain/publication/gitlab-fixtures.js';
+import { pushTaskBranch, readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
 import {
   markWorkspaceUsed,
   sweepWorkspaces,
@@ -77,6 +78,8 @@ let storageDir: string;
 let now: number;
 let lines: string[];
 let mr: { state: string; sha: string; draft?: boolean; title?: string };
+let branchHead: string | null;
+let taskMrExists: boolean;
 let pipelines: Array<{ id: number; sha: string; ref: string; status: string; created_at: string }>;
 let jobs: Map<number, FakeJob[]>;
 let reads: string[];
@@ -113,6 +116,8 @@ beforeEach(() => {
   now = Date.parse('2026-12-02T10:00:00Z');
   lines = [];
   mr = { state: 'opened', sha: A };
+  branchHead = A;
+  taskMrExists = true;
   pipelines = [];
   jobs = new Map();
   reads = [];
@@ -162,9 +167,29 @@ const gitlab: AssignedGitlab = async (assignment, host, operation) => {
   expect(op.project).toBe(String(PROJECT));
   reads.push(operation.kind);
   onRead(operation.kind);
+  const taskMr = {
+    iid: IID,
+    project_id: PROJECT,
+    source_project_id: PROJECT,
+    target_project_id: PROJECT,
+    source_branch: `support-agent/${WS.slice(0, 16)}`,
+    target_branch: 'main',
+    web_url: MR_URL,
+    description: `[task:${WS}]`,
+    ...mr,
+  };
   switch (operation.kind) {
+    case 'list_branches':
+      return result(
+        operation.kind,
+        branchHead
+          ? [{ name: `support-agent/${WS.slice(0, 16)}`, commit: { id: branchHead } }]
+          : [],
+      );
+    case 'list_merge_requests':
+      return result(operation.kind, taskMrExists ? [taskMr] : []);
     case 'get_merge_request':
-      return result(operation.kind, { iid: IID, project_id: PROJECT, ...mr });
+      return result(operation.kind, taskMr);
     case 'get_merge_request_pipelines':
       return result(
         operation.kind,
@@ -1581,7 +1606,6 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
   });
 
   it.each([
-    ['uncertain', { outcome: 'uncertain', commit: null }],
     ['confirmed for another commit', { outcome: 'confirmed', commit: C }],
     ['missing', null],
   ])('starts no watch from a pending record whose receipt is %s', async (_name, receipt) => {
@@ -1593,6 +1617,128 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toEqual([]);
     expect(reads).toEqual([]);
     expect(lines.some((line) => line.includes('the publication was not confirmed'))).toBe(true);
+  });
+
+  function uncertain(commit: string, fixRun = false) {
+    const previous = watchNow();
+    const runId = '00000000-0000-4000-8000-000000000002';
+    publish(poller(), commit, fixRun, { runId, watched: false });
+    const intent = readIntent(storageDir, WS, SLUG)!;
+    writeIntent(storageDir, WS, SLUG, {
+      ...intent,
+      state: 'failed',
+      expectedRemoteHead: previous?.sha ?? null,
+      mrIid: previous?.mrIid ?? null,
+      mrUrl: previous?.mrUrl ?? null,
+    });
+    receipts.set(runId, { outcome: 'uncertain', commit: null });
+  }
+
+  it('recovers the first uncertain publication from its task branch and MR after restart', async () => {
+    uncertain(A);
+    pipeline(100, A, 'running');
+    onRead = (kind) => {
+      if (kind === 'list_branches') throw new Error('GitLab unavailable');
+    };
+    await poller().pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(reports).toEqual([]);
+    onRead = () => {};
+    await poller().pass(hooks);
+    expect(watchNow()).toMatchObject({ sha: A, mrIid: IID, mrUrl: MR_URL });
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it('clears a first uncertain publication without a watch or extra report when GitLab has no MR', async () => {
+    uncertain(A);
+    branchHead = null;
+    taskMrExists = false;
+    await poller().pass(hooks);
+    expect(reads).toContain('list_merge_requests');
+    expect(lines).toContainEqual(
+      expect.stringMatching(/ci watch not started .*the publication was not confirmed/),
+    );
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()).toBeNull();
+    expect(reports).toEqual([]);
+  });
+
+  it('continues an existing watch after an uncertain fix push lands', async () => {
+    publish(poller(), A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await poller().pass(hooks);
+    uncertain(B, true);
+    branchHead = B;
+    await poller().pass(hooks);
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(reports).toEqual([]);
+    mr.sha = B;
+    await poller().pass(hooks);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toMatchObject({ sha: B, published: [A, B], attempts: 1 });
+    expect(listPending(storageDir, WS)).toEqual([]);
+  });
+
+  it('keeps watching the running pipeline after a normal follow-up publication misses', async () => {
+    publish(poller(), A);
+    pipeline(100, A, 'running');
+    uncertain(B);
+    await poller().pass(hooks);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()).toMatchObject({ sha: A, fix: null });
+    expect(reports).toEqual([]);
+  });
+
+  it('records the recovered branch head as the parent for a later push', async () => {
+    const remote = makeRemote(storageDir, 'app', { 'README.md': 'base' });
+    const stagingDir = path.join(storageDir, 'seed', 'app');
+    const first = git(stagingDir, ['rev-parse', 'HEAD']);
+    publish(poller(), first);
+    git(stagingDir, ['commit', '--allow-empty', '-qm', 'second publication']);
+    const second = git(stagingDir, ['rev-parse', 'HEAD']);
+    const taskBranch = `support-agent/${WS.slice(0, 16)}`;
+    git(stagingDir, ['push', remote, `HEAD:refs/heads/${taskBranch}`]);
+    uncertain(second);
+    mr.sha = branchHead = second;
+    await poller().pass(hooks);
+    const intent = readIntent(storageDir, WS, SLUG)!;
+    git(stagingDir, ['checkout', '--detach', intent.expectedRemoteHead!]);
+    git(stagingDir, ['commit', '--allow-empty', '-qm', 'CI fix']);
+    await pushTaskBranch({
+      stagingDir,
+      taskBranch,
+      expectedRemoteHead: intent.expectedRemoteHead,
+      token: '',
+      identity: {
+        host: '127.0.0.1',
+        canonicalPath: intent.canonicalPath,
+        projectId: PROJECT,
+        targetBranch: 'main',
+        transportUrl: `file://${remote}`,
+      },
+    });
+    expect(git(remote, ['rev-parse', `${taskBranch}^`])).toBe(second);
+  });
+
+  it('ends an existing watch once as unpublished if the uncertain push missed the branch', async () => {
+    publish(poller(), A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await poller().pass(hooks);
+    expect(admitted.has(fixEventId(SLUG, 100))).toBe(true);
+    uncertain(B, true);
+    await poller().pass(hooks);
+    await poller().pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
+      },
+    ]);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()).toBeNull();
   });
 
   it("leaves an active run's pending record alone", async () => {
@@ -2397,9 +2543,10 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     ]);
   });
 
-  it('drops an unconfirmed publication at the next idle pass: no watch, no ready write', async () => {
+  it('does not send a ready write for an unconfirmed publication without a matching branch', async () => {
     const p = draftPoller();
     publish(p, A, false, { watched: false });
+    branchHead = B;
     pipeline(100, A, 'success');
     receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'uncertain', commit: null });
     await p.pass(hooks);

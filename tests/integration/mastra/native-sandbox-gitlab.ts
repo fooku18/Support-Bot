@@ -425,6 +425,12 @@ export function serveGitlab(options: {
       entry.operation = 'get_project';
       return json(res, 200, projectJson(project));
     }
+    if (method === 'GET' && rest === '/repository/branches') {
+      entry.operation = 'list_branches';
+      const name = url.searchParams.get('search')?.replace(/^\^/, '');
+      const sha = name && head(project, name);
+      return json(res, 200, sha ? [{ name, commit: { id: sha } }] : []);
+    }
     if (rest === '/merge_requests') {
       if (method === 'GET') {
         entry.operation = 'list_merge_requests';
@@ -438,7 +444,7 @@ export function serveGitlab(options: {
               (mr) =>
                 mr.projectId === project.id &&
                 (source === null || mr.source_branch === source) &&
-                (state === null || mr.state === state),
+                (state === null || state === 'all' || mr.state === state),
             )
             .map((mr) => mrJson(project, mr)),
         );

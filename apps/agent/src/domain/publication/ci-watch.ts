@@ -10,9 +10,7 @@
  *
  * Before its push, a publication writes a pending record
  * (`watch/<slug>.pending`): who published, for which receipt, and when. The
- * confirmation turns it into the watch. A pending record a restart left is
- * turned into the watch only when its receipt was confirmed for the commit
- * the publication journal completed; otherwise it goes.
+ * confirmation turns it into the watch. Recovery checks uncertain receipts against the task MR and branch on GitLab.
  */
 import fs from 'node:fs';
 import path from 'node:path';

@@ -942,9 +942,14 @@ time); if it can't, the publication is refused before anything reaches
 GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
 (one per checkout, fsynced); a publication that failed for sure removes
 it. An uncertain outcome (also a confirmation whose database answer was
-lost) keeps it. A pending record left behind becomes the watch on the next
-pass only if its receipt was confirmed for the commit the publication
-journal completed; otherwise it goes. A pending record still there (also
+lost) keeps it. On an idle pass a confirmed receipt matching the journal
+starts or continues the watch. For an uncertain receipt the poller reads
+the task MR and branch through the recorded assignment. If the branch
+holds the candidate commit and the task MR exists, the watch starts or
+continues. Otherwise any existing watch continues on its own head; a fix run
+that ended without publishing follows its usual `unpublished` path. Without
+a watch the run's unconfirmed answer is the only notice. Failed reads are
+retried. Recovery does not settle the publication receipt. A pending record still there (also
 one of the same run) is never overwritten: a publication of the same
 checkout is refused until an idle pass has resolved it. So is one whose
 watch saved its end but hasn't reported it yet. A record or journal that can't be read (an I/O

@@ -66,7 +66,11 @@ import {
   writePending,
   type PendingWatch,
 } from '../../domain/publication/ci-watch.js';
-import { readIntent } from '../../domain/publication/publisher.js';
+import {
+  readIntent,
+  writeIntent,
+  type PublicationIntent,
+} from '../../domain/publication/publisher.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** Pipeline states that end the watch without a fix: a person's or a manual job's turn. */
@@ -277,7 +281,7 @@ export class CiWatchPoller {
     writePending(this.options.storageDir, workspaceId, pending);
   }
 
-  /** The publication of `slug` by `runId` failed or was not confirmed: no watch. */
+  /** The publication failed before changing GitLab. */
   abandon(workspaceId: string, slug: string, runId: string): void {
     removePending(this.options.storageDir, workspaceId, slug, runId);
   }
@@ -305,6 +309,31 @@ export class CiWatchPoller {
       removePending(this.options.storageDir, workspaceId, slug, runId);
       return null;
     }
+    const watch = this.promote(
+      workspaceId,
+      pending,
+      intent,
+      intent.commit,
+      intent.mrIid,
+      intent.mrUrl,
+    );
+    if (watch.fix !== null && watch.fix.sha === watch.sha)
+      return 'This fix run published no new commit, so no new pipeline runs: unless it publishes a new commit, the CI watch ends with the failed one when this run ends. Say so in your answer.';
+    const left = this.options.maxAttempts - watch.attempts;
+    return left > 0
+      ? `The agent now watches this merge request's pipeline: if it fails, a fix run starts in this thread (at most ${left} more). Say so in your answer; don't wait for the pipeline.`
+      : `The agent now watches this merge request's pipeline and reports its result in this thread; ${this.options.maxAttempts === 0 ? 'automatic repair is off' : 'no fix run is left'}, so a person fixes a failure. Say so in your answer; don't wait for the pipeline.`;
+  }
+
+  private promote(
+    workspaceId: string,
+    pending: PendingWatch,
+    intent: PublicationIntent,
+    sha: string,
+    mrIid: number,
+    mrUrl: string,
+  ): CiWatch {
+    const { slug, runId } = pending;
     const previous = readWatch(this.options.storageDir, workspaceId, slug);
     // A saved end not yet reported is never overwritten: the pending record
     // stays, and the recovery promotes it once the end was reported (C-R7-02).
@@ -315,11 +344,11 @@ export class CiWatchPoller {
       host: intent.host,
       projectId: intent.projectId,
       canonicalPath: intent.canonicalPath,
-      mrIid: intent.mrIid,
-      mrUrl: intent.mrUrl,
+      mrIid,
+      mrUrl,
       taskBranch: intent.taskBranch,
       assignment: intent.assignment,
-      sha: intent.commit,
+      sha,
       thread: pending.thread,
       fixRun: pending.fixRun,
       pushedAtMs: pending.pushedAtMs,
@@ -330,18 +359,99 @@ export class CiWatchPoller {
     this.options.log.info(
       `ci watch ${pending.fixRun && watch.attempts > 0 ? 'continued' : 'started'} workspace=${workspaceId.slice(0, 16)} slug=${slug} mr=${watch.mrIid} sha=${short(watch.sha)} attempts=${watch.attempts}`,
     );
-    if (watch.fix !== null && watch.fix.sha === watch.sha)
-      return 'This fix run published no new commit, so no new pipeline runs: unless it publishes a new commit, the CI watch ends with the failed one when this run ends. Say so in your answer.';
-    const left = this.options.maxAttempts - watch.attempts;
-    return left > 0
-      ? `The agent now watches this merge request's pipeline: if it fails, a fix run starts in this thread (at most ${left} more). Say so in your answer; don't wait for the pipeline.`
-      : `The agent now watches this merge request's pipeline and reports its result in this thread; ${this.options.maxAttempts === 0 ? 'automatic repair is off' : 'no fix run is left'}, so a person fixes a failure. Say so in your answer; don't wait for the pipeline.`;
+    return watch;
+  }
+
+  private async recoveryRow(
+    intent: PublicationIntent,
+    operation: 'list_branches' | 'list_merge_requests',
+    args: Record<string, unknown>,
+    matches: (row: Record<string, unknown>) => boolean,
+  ) {
+    for (let page = 1; ; page++) {
+      const result = await this.read(intent, operation, { ...args, page, per_page: 1 });
+      const rows = dataOf<Record<string, unknown>[]>(result, operation);
+      if (!Array.isArray(rows)) throw new Error(`incomplete GitLab answer for ${operation}`);
+      const match = rows.find(matches);
+      if (match || !result.pagination.next_page) return match;
+    }
+  }
+
+  private async recoverUncertain(
+    workspaceId: string,
+    pending: PendingWatch,
+    intent: PublicationIntent,
+    sha: string,
+    hooks: CiWatchHooks,
+  ): Promise<boolean> {
+    const marker = `[task:${workspaceId}]`;
+    const matches = (row: Record<string, unknown>) =>
+      row.project_id === intent.projectId &&
+      row.source_project_id === intent.projectId &&
+      row.target_project_id === intent.projectId &&
+      row.source_branch === intent.taskBranch &&
+      row.target_branch === intent.targetBranch &&
+      Number.isSafeInteger(row.iid) &&
+      row.web_url ===
+        `https://${intent.host}/${intent.canonicalPath}/-/merge_requests/${row.iid}` &&
+      (intent.mrIid !== null
+        ? row.iid === intent.mrIid
+        : (typeof row.description === 'string' && row.description.includes(marker)) ||
+          row.description_truncated === true);
+    let mr: Record<string, unknown> | undefined;
+    if (intent.mrIid === null) {
+      mr = await this.recoveryRow(
+        intent,
+        'list_merge_requests',
+        {
+          search: marker,
+          state: 'all',
+          source_branch: intent.taskBranch,
+          target_branch: intent.targetBranch,
+        },
+        matches,
+      );
+    } else {
+      const result = await this.read(intent, 'get_merge_request', {
+        merge_request_iid: intent.mrIid,
+      });
+      if (result.ok || result.errorCategory !== 'not_found') {
+        const row = dataOf<Record<string, unknown>>(result, 'task merge request');
+        if (matches(row)) mr = row;
+      }
+    }
+    const branch =
+      mr &&
+      (await this.recoveryRow(
+        intent,
+        'list_branches',
+        { search: `^${intent.taskBranch}` },
+        (row) => row.name === intent.taskBranch,
+      ));
+    if (hooks.busy(workspaceId)) return false;
+    if (readPending(this.options.storageDir, workspaceId, pending.slug)?.runId !== pending.runId)
+      return true;
+    const head = (branch?.commit as { id?: unknown } | undefined)?.id;
+    if (branch && (typeof head !== 'string' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)))
+      throw new Error('task branch was answered without a valid head commit');
+    if (mr && head === sha) {
+      if (mr.state === 'opened' && mr.sha !== sha)
+        throw new Error('waiting for the task merge request to reflect the branch head');
+      writeIntent(this.options.storageDir, workspaceId, pending.slug, {
+        ...intent,
+        expectedRemoteHead: sha,
+      });
+      this.promote(workspaceId, pending, intent, sha, mr.iid as number, mr.web_url as string);
+    } else {
+      this.notConfirmed(workspaceId, pending);
+    }
+    return true;
   }
 
   /**
    * A pending record a restart or a failed promotion left (its run is no
-   * longer active): a receipt confirmed for the commit the journal
-   * completed starts or continues the watch; any other goes. False when a
+   * longer active): recover a confirmed receipt from the journal, or check
+   * the task branch and MR on GitLab for an uncertain receipt. False when a
    * run started meanwhile, so the pass leaves the workspace.
    */
   private async recover(workspaceId: string, slug: string, hooks: CiWatchHooks): Promise<boolean> {
@@ -356,6 +466,8 @@ export class CiWatchPoller {
     // A run started meanwhile: it may be publishing this checkout again.
     if (hooks.busy(workspaceId)) return false;
     const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
+    if (receipt?.outcome === 'uncertain' && intent?.runId === pending.runId && intent.commit)
+      return this.recoverUncertain(workspaceId, pending, intent, intent.commit, hooks);
     const confirmed =
       receipt?.outcome === 'confirmed' &&
       intent?.state === 'completed' &&
@@ -370,12 +482,16 @@ export class CiWatchPoller {
         `ci watch recovered workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}`,
       );
     } else {
-      removePending(this.options.storageDir, workspaceId, slug, pending.runId);
-      this.options.log.info(
-        `ci watch not started workspace=${workspaceId.slice(0, 16)} slug=${slug} run_id=${pending.runId}: the publication was not confirmed`,
-      );
+      this.notConfirmed(workspaceId, pending);
     }
     return true;
+  }
+
+  private notConfirmed(workspaceId: string, pending: PendingWatch): void {
+    removePending(this.options.storageDir, workspaceId, pending.slug, pending.runId);
+    this.options.log.info(
+      `ci watch not started workspace=${workspaceId.slice(0, 16)} slug=${pending.slug} run_id=${pending.runId}: the publication was not confirmed`,
+    );
   }
 
   /** Whether the workspace has a watch or pending record: the sweeps treat it as busy. */
@@ -572,7 +688,11 @@ export class CiWatchPoller {
     );
   }
 
-  private read(watch: CiWatch, operation: string, args: Record<string, unknown>) {
+  private read(
+    watch: Pick<CiWatch, 'assignment' | 'host' | 'projectId'>,
+    operation: string,
+    args: Record<string, unknown>,
+  ) {
     return this.options.gitlab(
       watch.assignment,
       watch.host,

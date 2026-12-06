@@ -1154,9 +1154,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           });
         } catch (error) {
-          // Nothing changed for sure: no watch. An uncertain outcome keeps the
-          // pending record; the poller starts the watch only if the receipt
-          // turns out confirmed for the journal's commit.
           try {
             if (began && !isUncertainPublication(error)) ciWatch?.abandon(record.slug);
           } catch (cleanup) {
