@@ -55,7 +55,6 @@ async function mergedConfig(
   name: string,
   files: string[],
   proxy: Record<string, string> | null,
-  hasDefaultEnvFile = true,
 ): Promise<{ result: ComposeOverride; merged: Merged; dir: string }> {
   const dir = fs.mkdtempSync(path.join(scratch, `${name}-`));
   fs.cpSync(path.join(FIXTURES, name), dir, { recursive: true });
@@ -65,18 +64,9 @@ async function mergedConfig(
   );
   // Elsewhere, as the daemon's `.sandbox/compose-overrides` is.
   const storedDir = fs.mkdtempSync(path.join(scratch, 'stored-'));
-  const defaults = fileURLToPath(
-    new URL('../../../../../deploy/sandbox/goprivate.env', import.meta.url),
-  );
   const { upArgv } = await result.store(async (id, yaml) => {
     const file = path.join(storedDir, id + '.yml');
-    await fs.promises.writeFile(
-      file,
-      yaml.replaceAll(
-        '/usr/local/share/sandbox/goprivate.env',
-        hasDefaultEnvFile ? defaults : path.join(dir, 'missing.env'),
-      ),
-    );
+    await fs.promises.writeFile(file, yaml);
     return file;
   });
   // Only the variables under test: no proxy or COMPOSE_* setting from the host.
@@ -86,8 +76,8 @@ async function mergedConfig(
       env[key] = value;
   // The gaps fixture's own variables, as a repository's `.env` would set them.
   Object.assign(env, { PREFIX: 'demo', SIDECAR_PORT: '9100', SIDECAR_TARGET: '9000' }, proxy ?? {});
-  const argv = upArgv.slice(1, upArgv.indexOf('up'));
-  const output = execFileSync('docker', [...argv, 'config', '--format', 'json'], {
+  const [binary, ...args] = upArgv.slice(0, -4);
+  const output = execFileSync(binary!, [...args, 'config', '--format', 'json'], {
     cwd: path.join(dir, result.cwd),
     env,
     encoding: 'utf8',
@@ -208,7 +198,6 @@ describe.skipIf(version === null)(
         'private-modules',
         ['compose.yaml', 'override.yaml'],
         null,
-        false,
       );
       expect(merged.services.repo!.environment).toHaveProperty('GOPRIVATE', 'repo.test');
       expect(merged.services.fallback!.environment).not.toHaveProperty('GOPRIVATE');

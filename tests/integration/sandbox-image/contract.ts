@@ -860,14 +860,18 @@ async function main(): Promise<void> {
     });
     const {
       file: stored,
+      baseArgv,
       upArgv,
       downArgv,
     } = await override.store((id, yaml) => client.storeComposeOverride(id, yaml));
     equal(stored, '/workspace/.sandbox/compose-overrides/contract-develop.yml', 'stored override');
     const env = { CHECK_IMAGE: tag, CHECK_MARKER: 'contract-marker' };
-    const base = upArgv.slice(0, upArgv.indexOf('up')).join(' ');
+    const base = baseArgv.map(shellQuote).join(' ');
     try {
-      await sh(client, `${upArgv.join(' ')} >/dev/null 2>&1`, { cwd: 'develop', env });
+      await sh(client, `${upArgv.map(shellQuote).join(' ')} >/dev/null 2>&1`, {
+        cwd: 'develop',
+        env,
+      });
       for (const service of override.report.services) {
         const port = service.listens[0]!.port;
         expect(await client.waitForPort(port, 60_000), `${service.name} never listened on ${port}`);

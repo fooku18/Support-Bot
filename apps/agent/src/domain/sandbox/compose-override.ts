@@ -47,7 +47,6 @@
  * `sandbox`).
  */
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { Document, parseDocument, Scalar, visit, type Node, type YAMLMap } from 'yaml';
 
 export const MAX_COMPOSE_FILES = 8;
@@ -188,7 +187,26 @@ export interface ComposeReport {
   unanalysed: ComposeUnanalysed[];
 }
 
+// Compose resolves env files, inheritance and merge tags. Only the names needing
+// a default leave jq; the repository's resolved environment stays in the pipe.
+const COMPOSE_WITH_GOPRIVATE = `set -eo pipefail
+names=$1
+count=$2
+shift 2
+base=("\${@:1:count}")
+shift "$count"
+if [[ -z $GOPRIVATE ]]; then exec "\${base[@]}" "$@"; fi
+defaults=$("\${base[@]}" config --format json | jq -ce --argjson names "$names" '
+  {services: (.services | with_entries(
+    select(.key as $name | $names | index($name)) |
+    select(.value.environment | has("GOPRIVATE") | not) |
+    .value = {environment: {GOPRIVATE: null}}
+  ))}
+')
+exec "\${base[@]}" -f - "$@" <<< "$defaults"`;
+
 export interface ComposeCommands {
+  baseArgv: string[];
   /** `up -d --build --remove-orphans`: detached (poll with `wait_for_port`), rebuilt from the changed tree. */
   upArgv: string[];
   /** `down --remove-orphans`, never `-v`: named volumes survive. */
@@ -203,7 +221,7 @@ export interface ComposeOverride {
   store(
     write: (id: string, yaml: string) => Promise<string>,
   ): Promise<ComposeCommands & { file: string }>;
-  commands(overrideFile: string, defaultsFile?: string): ComposeCommands;
+  commands(overrideFile: string): ComposeCommands;
   report: ComposeReport;
 }
 
@@ -282,23 +300,27 @@ export function generateComposeOverride(
     const { env_file, extends: parent } = record(service);
     return env_file !== undefined || parent !== undefined;
   });
-  const commands = (overrideFile: string, defaultsFile?: string): ComposeCommands => {
+  const commands = (overrideFile: string): ComposeCommands => {
     if (!path.posix.isAbsolute(overrideFile))
       throw new ComposeOverrideError('invalid-input', 'the stored override needs an absolute path');
     const base = ['docker', 'compose', '-p', options.projectName];
-    if (needsDefaults) {
-      if (!defaultsFile || !path.posix.isAbsolute(defaultsFile))
-        throw new ComposeOverrideError(
-          'invalid-input',
-          'the stored defaults need an absolute path',
-        );
-      base.push('--project-directory', '.', '-f', defaultsFile);
-    }
     for (const file of paths) base.push('-f', path.posix.relative(cwd, file));
     base.push('-f', overrideFile);
     for (const profile of [...enabledProfiles].sort()) base.push('--profile', profile);
+    const upBase = needsDefaults
+      ? [
+          'bash',
+          '-c',
+          COMPOSE_WITH_GOPRIVATE,
+          'compose-up',
+          JSON.stringify(names),
+          String(base.length),
+          ...base,
+        ]
+      : base;
     return {
-      upArgv: [...base, 'up', '-d', '--build', '--remove-orphans'],
+      baseArgv: base,
+      upArgv: [...upBase, 'up', '-d', '--build', '--remove-orphans'],
       downArgv: [...base, 'down', '--remove-orphans'],
     };
   };
@@ -333,22 +355,8 @@ export function generateComposeOverride(
   const report: ComposeReport = { services: reports, conflicts, unanalysed };
   const yaml = renderOverride(overrides, report);
   const store: ComposeOverride['store'] = async (write) => {
-    let defaultsFile: string | undefined;
-    if (needsDefaults) {
-      const services = Object.fromEntries(
-        names.map((name) => [
-          name,
-          {
-            env_file: [{ path: '/usr/local/share/sandbox/goprivate.env', required: false }],
-          },
-        ]),
-      );
-      const defaults = JSON.stringify({ services });
-      const digest = createHash('sha256').update(defaults).digest('hex').slice(0, 32);
-      defaultsFile = await write(`go-defaults-${digest}`, defaults);
-    }
     const file = await write(options.projectName, yaml);
-    return { file, ...commands(file, defaultsFile) };
+    return { file, ...commands(file) };
   };
   return { cwd, yaml, commands, store, report };
 }

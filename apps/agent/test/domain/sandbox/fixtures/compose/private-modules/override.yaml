@@ -1,6 +1,8 @@
 services:
   repo:
-    env_file: [unrelated.env, late.env]
+    env_file: !override [repo.env, unrelated.env, late.env]
   empty:
     env_file:
       - path: empty.env
+  fallback:
+    env_file: !override [unrelated.env]

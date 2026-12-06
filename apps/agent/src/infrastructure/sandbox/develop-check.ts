@@ -199,10 +199,7 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
   const composeEnv = { CHECK_IMAGE: image, CHECK_MARKER: marker };
   const compose = (argv: string[]) => argv.map(quote).join(' ');
   const composeCwd = () => path.posix.join(DEVELOP_SLUG, state.override!.cwd);
-  const composeBase = () => {
-    const argv = state.commands!.upArgv;
-    return argv.slice(0, argv.indexOf('up'));
-  };
+  const composeBase = () => state.commands!.baseArgv;
 
   await step('d1', 'mirror', async () => {
     const dir = path.join(ctx.scratch, 'checkouts', DEVELOP_SLUG);
