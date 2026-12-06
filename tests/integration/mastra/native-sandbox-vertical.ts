@@ -255,9 +255,11 @@ async function client() {
       for (const p of parts)
         if (p.type === 'text')
           marker =
-            /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW)\b/.exec(
-              p.text,
-            )?.[1] ?? marker;
+            [
+              ...p.text.matchAll(
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW)\b/g,
+              ),
+            ].at(-1)?.[1] ?? marker;
     }
     return marker;
   };
@@ -1864,7 +1866,8 @@ async function client() {
     assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
     assert(prompt.includes('HANDOFF_ACCEPT_t3'), 'the coding run gets the acceptance criteria');
     assert(prompt.includes(`| ${SLUG2}/README.md | no |`), 'and the callers');
-    assert(!prompt.includes('SANDBOX_T3_HPLAN'), "the planner's conversation stays behind");
+    assert(prompt.includes('SANDBOX_T3_HPLAN hand it off'), 'and the request');
+    assert(!prompt.includes('Caller check 1 of 3'), "the planner's conversation stays behind");
     const made = resultOf('HCODE', 0);
     assert.equal(made.error, false, made.text);
     assert.match(made.text, /HANDOFF_FACT_t3/);

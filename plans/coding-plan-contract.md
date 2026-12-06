@@ -94,7 +94,8 @@ research and after a second model's design review).
    follow-ups, CI fix runs and the third attempt publish and list the files
    without a reason. The section "Changes beyond the plan" (at most 4,000
    characters) joins the model's description in the bot section. No stored
-   plan: no comparison; a comparison git could not make is noted in the section, and reasons given are kept either way.
+   plan: no comparison. A comparison git could not make is noted in the
+   section, and reasons given are kept either way.
 7. **Planner rule.** The PLAN section asks for a decision-complete plan:
    facts (callers and consumers across the cloned repositories, cloning those
    that consume it, the tests, the check commands) are explored with
@@ -127,6 +128,14 @@ research and after a second model's design review).
   `.gitattributes` lookup.
 - Acceptance criteria are repeated in the handoff and the plan-deviation
   refusal only, not on every `verify` (owner decision).
+- No `alternatives`; `behaviour` folded into `acceptance`; `outOfScope`
+  optional and at most 3 (owner revision after the planning research).
+- Slack shows the number of caller gaps, not the gaps; the implementer gets
+  the list.
+- Refusal counts are kept per check (`caller`, `deviation:<checkout>`) in
+  `plan-run.json`, so one checkout's refusals don't use up another's.
+- A failed search or a failed comparison never blocks: the search is a gap,
+  the comparison a note in the section.
 
 ## Work
 
@@ -149,7 +158,15 @@ research and after a second model's design review).
 
 ## Verification
 
-- Deterministic: pending.
+- Deterministic, 2026-12-06, on the branch head named in the pull request
+  (Windows host, Linux-only tests and T3 in a Linux container):
+  - T0 (`typecheck:all`, `lint`, `knip`, `format:check`), T1 and T2: pass,
+    including the affected Linux-only tests (`sandbox-tools`,
+    `sandbox-publish` and 15 more files).
+  - T3 `sandbox` (images `plan-contract` from the branch): 34 records pass,
+    including the handoff plan refused for an unlisted caller and then
+    accepted, and a coding run whose prompt has the request, the acceptance
+    criteria and the callers table.
 - Live: BLOCKED until a T5 run on the test instance (`coding-sandbox`,
   `coding-handoff`, `coding-publish`, `coding-babysit`,
   `coding-plan-callers`).
