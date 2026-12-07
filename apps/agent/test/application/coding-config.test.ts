@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { startNativeAnswerProcess } from '../../src/bootstrap/application.js';
 import { runConfigCheck } from '../../src/bootstrap/config-check.js';
-import { codingConfiguration } from '../../src/bootstrap/configuration.js';
+import { agentStartupSettings, codingConfiguration } from '../../src/bootstrap/configuration.js';
 import { RuntimeConfigurationError } from '../../src/infrastructure/configuration-error.js';
 import { POD_YAML, PVC_YAML } from '../infrastructure/sandbox/template-fixtures.js';
 
@@ -405,6 +405,11 @@ const cases: Case[] = [
         'ftp://egress:3128',
         'EGRESS_PROXY_URL must be an absolute http(s) URL of the egress proxy',
       ],
+      ['NATIVE_OUTPUT_TOKENS_ANSWER', '0', 'Invalid NATIVE_OUTPUT_TOKENS_ANSWER'],
+      ['NATIVE_OUTPUT_TOKENS_EXPLORE', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_EXPLORE'],
+      ['NATIVE_OUTPUT_TOKENS_SANDBOX', '0', 'Invalid NATIVE_OUTPUT_TOKENS_SANDBOX'],
+      ['NATIVE_OUTPUT_TOKENS_REVIEW', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_REVIEW'],
+      ['NATIVE_LENGTH_RETRIES', 'abc', 'Invalid NATIVE_LENGTH_RETRIES'],
       ['NATIVE_OBSERVABILITY_SOURCE', 'remote', 'invalid native observability source'],
       ['WEB_RUNTIME_URL', 'http://web-runtime:9878', 'WEB_RUNTIME_TOKEN required'],
     ] as const
@@ -458,6 +463,22 @@ describe('the coding switches', () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(RuntimeConfigurationError);
     }
+  });
+
+  it('uses the default output and retry limits for empty values and accepts zero retries', () => {
+    const env = {
+      ...service,
+      NATIVE_OUTPUT_TOKENS_ANSWER: '',
+      NATIVE_OUTPUT_TOKENS_EXPLORE: '',
+      NATIVE_OUTPUT_TOKENS_SANDBOX: '',
+      NATIVE_OUTPUT_TOKENS_REVIEW: '',
+      NATIVE_LENGTH_RETRIES: '',
+    };
+    expect(agentStartupSettings(env)).toMatchObject({
+      outputCaps: { answer: 32_000, explore: 32_000, sandbox: 32_000, review: 32_000 },
+      lengthRetries: 2,
+    });
+    expect(agentStartupSettings({ ...env, NATIVE_LENGTH_RETRIES: '0' }).lengthRetries).toBe(0);
   });
 
   it('reports the resolved explore settings', () => {

@@ -1,3 +1,4 @@
+import type { OutputCaps } from './output-budget.js';
 import type { ResolvedModel } from '../contracts/model-catalog.js';
 import type { CodingBinding } from './bindings/coding.js';
 import type { ModelBinding } from '../integrations/providers/access.js';
@@ -6,7 +7,10 @@ import type { MastraCompositeStore } from '@mastra/core/storage';
 import type { createReadServiceTools } from '../mastra/tools/read-services.js';
 import type { IntakeRequest } from '../contracts/dto.js';
 import type { NativeInputClient } from '../integrations/slack/input-client.js';
-import type { NativeMessageClient } from '../integrations/slack/message-client.js';
+import type {
+  NativeMessageClient,
+  SlackReadIdentity,
+} from '../integrations/slack/message-client.js';
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/long-answer.js';
 import type { StageLogger } from '../infrastructure/logger.js';
@@ -48,6 +52,7 @@ export interface NativeAgentOptions {
   configuration(): Promise<CoordinatorConfig>;
   /** Current Slack installation, requester membership and source authority. */
   authority?(identity: IntakeRequest): Promise<void>;
+  requestText?(identity: SlackReadIdentity): Promise<string | null>;
   /** Process-local provider binding. Credentials never enter durable context. */
   bindModel(
     selection: ResolvedModel,
@@ -69,7 +74,13 @@ export interface NativeAgentOptions {
   >;
   /** Existing channel-memory authority; returns trusted instructions only. */
   channelInstructions(identity: IntakeRequest): Promise<string>;
-  limits: { outputTokens: number; maxSteps: number; timeoutMs: number };
+  limits: {
+    outputCaps?: OutputCaps;
+    lengthRetries?: number;
+    outputTokens: number;
+    maxSteps: number;
+    timeoutMs: number;
+  };
   /**
    * The adapter's delivery, for messages the agent starts itself (phase C:
    * a fix run's answer and a pipeline watch's report). Requests from Slack
@@ -81,6 +92,9 @@ export interface NativeAgentOptions {
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
+  readOnly?: true;
+  retryMessageTs?: string;
+  outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
 };
 export interface IdentityRow {

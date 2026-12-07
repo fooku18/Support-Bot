@@ -13,12 +13,21 @@ import { Observability } from '@mastra/observability';
 import { mastraErrorId, refusalCode } from '../application/errors.js';
 import { createStageLogger } from '../infrastructure/logger.js';
 
-const events = new Set(['native.segment.started', 'native.segment.ended', 'native.segment.failed']);
+const events = new Set([
+  'native.step.ended',
+  'native.segment.started',
+  'native.segment.ended',
+  'native.segment.failed',
+]);
 const outcomes = new Set<string>(SPAN_OUTCOMES);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const traceId = /^[a-f0-9]{32}$/i;
 const spanId = /^[a-f0-9]{16}$/i;
 const counts = new Set([
+  'step',
+  'cap',
+  'toolCalls',
+  'reasoningTokens',
   'durationMs',
   'inputTokens',
   'outputTokens',
@@ -60,31 +69,43 @@ function safeField(key: string, value: unknown): boolean {
   return key === 'outcome' && outcomes.has(value);
 }
 
-/** Validate the entire console record, including children; never inspect arbitrary payloads.
- * ConsoleLogger's own filter exception handling is fail-open, so catch locally. */
-export const safeLogFilter: NonNullable<
-  ConstructorParameters<typeof ConsoleLogger>[0]
->['filter'] = (record) => {
+/** ConsoleLogger filters fail open on exceptions. Validate data descriptors without reading getters. */
+export function safeLogFields(
+  message: string,
+  fields: unknown,
+  models: ReadonlySet<string>,
+): boolean {
   try {
-    if (record.component !== undefined || !events.has(record.message)) return false;
-    if (record.args.length === 0) return true;
-    if (record.args.length !== 1) return false;
-    const fields: unknown = record.args[0];
     if (!fields || typeof fields !== 'object' || Object.getPrototypeOf(fields) !== Object.prototype)
       return false;
     return Reflect.ownKeys(fields).every((key) => {
-      const descriptor = Object.getOwnPropertyDescriptor(fields, key);
-      return (
-        typeof key === 'string' &&
-        !!descriptor &&
-        'value' in descriptor &&
-        safeField(key, descriptor.value)
-      );
+      const field = Object.getOwnPropertyDescriptor(fields, key);
+      if (typeof key !== 'string' || !field || !('value' in field)) return false;
+      return key === 'model'
+        ? message === 'native.step.ended' && models.has(field.value)
+        : safeField(key, field.value);
     });
   } catch {
     return false;
   }
-};
+}
+
+export function safeLogFilter(
+  models: ReadonlySet<string>,
+): NonNullable<NonNullable<ConstructorParameters<typeof ConsoleLogger>[0]>['filter']> {
+  return (record) => {
+    try {
+      return (
+        record.component === undefined &&
+        events.has(record.message) &&
+        (record.args.length === 0 ||
+          (record.args.length === 1 && safeLogFields(record.message, record.args[0], models)))
+      );
+    } catch {
+      return false;
+    }
+  };
+}
 
 /** Exporter formatter covers start/update/end, including derived correlation fields.
  * This is deliberately a projection rather than a secret-name blacklist. It does
@@ -216,12 +237,12 @@ export const spanLog = new LogSpanExporter();
 
 /** Default for isolated harnesses and explicitly disabled telemetry. Enabling
  * persistence uses createPrivateDiagnostics and the separate VNext domain. */
-export function createNativeDiagnostics() {
+export function createNativeDiagnostics(models: string[] = []) {
   return {
     logger: new ConsoleLogger({
       name: 'native-answer',
       level: LogLevel.INFO,
-      filter: safeLogFilter,
+      filter: safeLogFilter(new Set(models)),
     }),
     loggerOptions: { export: false, correlation: false },
     observability: new Observability({

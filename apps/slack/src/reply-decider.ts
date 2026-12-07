@@ -86,9 +86,9 @@ const QUESTION = {
     type: 'choice',
     criteria: {
       reply:
-        'The person wants the assistant to do something, also about its earlier reply or work, gives feedback on that reply or work such as a correction, a problem found in it or something missing, answers its question, or asks it a new question, so the assistant should reply.',
+        'The person wants the assistant to do something, also about its earlier reply or work, gives feedback on that reply or work such as a correction, a problem found in it or something missing, answers its question, or asks it a new question, so the assistant should reply. A request to the assistant or a report of a problem with its work takes precedence over a remark.',
       silent:
-        'Thanks, acknowledgement, reaction, small talk, a remark, or a message meant for other people, such as a reply or question to another participant, so the assistant should stay silent.',
+        'Thanks, acknowledgement, reaction, small talk, a remark, or a message meant for other people, such as a reply or question to another participant, so the assistant should stay silent. A third-person remark about the assistant, including praise, is silent if it asks for nothing and reports no problem.',
     },
   },
 };
@@ -100,9 +100,9 @@ const NEW_THREAD_QUESTION = {
     type: 'choice',
     criteria: {
       reply:
-        'A new alert, a problem report or a question: the start describes a problem or asks something.',
+        'A new alert, a problem report or a question: the start describes a problem or asks something. An alert status update stays silent even when it repeats a problem. Otherwise, reply to a request to the assistant or a report of a problem with its work.',
       silent:
-        'A status update on an alert: the start names who acted on an alert, such as "X acknowledged alert", "System closed alert", "System added note" or "Escalation added responder". Also an announcement, greeting or thanks.',
+        'A status update on an alert: the start names who acted on an alert, such as "X acknowledged alert", "System closed alert", "System added note" or "Escalation added responder". Also an announcement, greeting or thanks. A third-person remark about the assistant, including praise, is silent if it asks for nothing and reports no problem.',
     },
   },
 };

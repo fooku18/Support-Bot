@@ -492,6 +492,32 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path === '/agents/cancel')).toHaveLength(1);
   });
 
+  it('asks the requester to repost a stopped request with its files', async () => {
+    const { send, responses, postEphemeral } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'retry_requires_original_files' }, { status: 409 }),
+    );
+    await send('<@UBOT> retry');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: 'The original request had files that a retry cannot carry over. Mention me in a new thread with the request and its files.',
+      }),
+    );
+  });
+
+  it('explains why a retry with a missing original request was refused', async () => {
+    const { send, responses, postEphemeral } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'retry_source_unavailable' }, { status: 409 }),
+    );
+    await send('<@UBOT> retry');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('couldn’t recover the original request'),
+      }),
+    );
+  });
+
   it('names the deploy fence on intake and keeps other unavailable responses generic', async () => {
     const { send, responses, postEphemeral } = await setup();
     responses.set('/agents/start', () =>
@@ -671,6 +697,10 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await send('checkout is down', { type: 'message' });
     expect(ack).toHaveBeenCalledTimes(4);
     await vi.waitFor(() => expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2));
+    expect(calls.filter((c) => c.path === '/agents/start').map((c) => c.body)).toEqual([
+      expect.objectContaining({ newThread: true }),
+      expect.objectContaining({ newThread: true }),
+    ]);
     expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(6);
     await send('<@UBOT> thanks, all fixed', { type: 'app_mention' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
@@ -1467,8 +1497,8 @@ describe('native source authority', () => {
     const rootTs = '1792940000.100001',
       sourceTs = '1792940000.100002';
     let messages: Array<Record<string, unknown>> = [
-      { ts: rootTs, user: 'U1' },
-      { ts: sourceTs, user: 'U1' },
+      { ts: rootTs, user: 'U1', text: 'neighbor' },
+      { ts: sourceTs, user: 'U1', attachments: [{ text: 'Build slides for Poland' }] },
     ];
     Object.assign(installation.slack.webClient.conversations, {
       info: async () => ({
@@ -1477,8 +1507,8 @@ describe('native source authority', () => {
       }),
       replies: async () => ({ ok: true, messages, response_metadata: {} }),
     });
-    const check = (body: Record<string, unknown>) =>
-      realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/check`, {
+    const check = (body: Record<string, unknown>, route = 'check') =>
+      realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/${route}`, {
         method: 'POST',
         headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
         body: JSON.stringify(body),
@@ -1493,6 +1523,13 @@ describe('native source authority', () => {
       authorBotId: null,
     };
     expect((await check(identity)).status).toBe(200);
+    expect(await (await check(identity, 'request-text')).json()).toEqual({
+      text: 'Build slides for Poland',
+    });
+    messages[1] = { ...messages[1], edited: { user: 'U1', ts: sourceTs } };
+    expect(await (await check(identity, 'request-text')).json()).toEqual({ text: null });
+    messages[1] = { ts: sourceTs, user: 'U1', subtype: 'tombstone', text: 'deleted' };
+    expect(await (await check(identity, 'request-text')).json()).toEqual({ text: null });
     // Slack keeps replies but drops a deleted root from conversations.replies.
     messages = [{ ts: sourceTs, user: 'U1' }];
     expect((await check(identity)).ok).toBe(false);
@@ -1502,6 +1539,7 @@ describe('native source authority', () => {
       { ts: sourceTs, user: 'U2' },
     ];
     expect((await check(identity)).ok).toBe(false);
+    expect((await check(identity, 'request-text')).ok).toBe(false);
   });
 
   async function stepChecks(roster: string[]) {

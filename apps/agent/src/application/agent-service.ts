@@ -1,5 +1,6 @@
 import type { ComparisonAnchor } from '../domain/publication/ci-watch.js';
 import type { PublicationItem } from '../domain/publication/requirements.js';
+import { DEFAULT_LENGTH_RETRIES, outputBudget } from './output-budget.js';
 import type { ToolsInput } from '@mastra/core/agent';
 import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
 import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
@@ -61,13 +62,14 @@ import {
   underTaskLock,
 } from './agent-support.js';
 import {
-  cancelFix,
+  cancelCurrentRun,
   createNativeAgentStorage,
   hasUncertainPublication,
   retryableFix,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
 import {
+  confirmedStopPublications,
   createNativeAgentDelivery,
   noticeOperationId,
   withdrawQuestion,
@@ -89,6 +91,7 @@ import {
   type PendingWatch,
 } from '../domain/publication/ci-watch.js';
 import {
+  readPlanConfirmation,
   handoffEventId,
   handoffPlanningRun,
   isHandoffEvent,
@@ -305,7 +308,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let configRefused = false;
     try {
       const run = () =>
-        executeRun(r, input, handle, started, signal, (close) => {
+        executeRun(r, input, handle, started, signal, lock, (close) => {
           closeCoding = close;
         });
       if (!fixRunSlug(r.accepted.eventId)) return await run();
@@ -338,6 +341,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     handle: ActiveRun,
     started: () => void,
     signal: AbortController,
+    lock: PoolClient,
     onCodingClose: (close: () => void) => void,
   ) {
     await stopped(r);
@@ -407,7 +411,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
         throw error;
       });
-    const { model, instructions } = trusted;
+    const { model } = trusted;
+    const stop = r.accepted.outstandingStop;
+    const stoppedPublications = stop
+      ? confirmedStopPublications(
+          options.coding?.storageDir,
+          r.task_key,
+          await publicationReceipts({ ...r, run_id: stop.runId }),
+        )
+      : [];
+    const instructions = [
+      trusted.instructions,
+      ...(stop
+        ? [
+            `The previous request stopped without a final answer. Cause: ${stop.cause}. This turn is read-only. Confirmed publications for the stopped run:`,
+            ...(stoppedPublications.length ? stoppedPublications : ['None recorded.']),
+          ]
+        : []),
+    ].join('\n');
     const reads = {
       ...createReadServiceTools({ ...binding, authorize: guard }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
@@ -431,15 +452,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return next && (next.label ?? next.key);
     };
     // Coding: only for a channel whose GitLab instance is ready for this run.
-    const codingContext = await options.coding?.prepare({
-      identity: r.accepted,
-      signal: signal.signal,
-      authorize: () => guard('gitlab'),
-    });
+    const codingContext = r.accepted.readOnly
+      ? undefined
+      : await options.coding?.prepare({
+          identity: r.accepted,
+          signal: signal.signal,
+          authorize: () => guard('gitlab'),
+        });
     let coding:
       | {
           workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
           tools: ToolsInput;
+          confirmed?(): boolean;
           rules?: RulesMessage;
         }
       | undefined;
@@ -525,7 +549,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                         r.accepted,
                         { runId: r.run_id, runSeq },
                       ),
-                    outputTokens: options.limits.outputTokens,
+                    outputTokens: options.limits.outputCaps?.review ?? options.limits.outputTokens,
                   },
                 }
               : {}),
@@ -576,7 +600,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 }
               : {}),
           });
-          coding = { tools: binding.tools, rules: binding.rules };
+          coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
         } else
           coding = await createExploreBinding({
@@ -598,8 +622,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       runId: r.run_id,
       runSeq: await sequence(r),
     });
+    const budget = () =>
+      outputBudget(
+        options.limits,
+        !coding ? 'answer' : coding.confirmed?.() ? 'sandbox' : 'explore',
+        modelBinding.selection,
+      );
     const citationIds = new Set<string>();
+    let retryDeadline = 0;
+    const retries = options.limits.lengthRetries ?? DEFAULT_LENGTH_RETRIES;
     const runtime = createNativeRuntime({
+      canRetryLength: () =>
+        !signal.signal.aborted && !handoffs.has(r.run_id) && Date.now() < retryDeadline,
       storage: options.storage,
       ...(options.observability
         ? {
@@ -629,6 +663,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       coding,
       nativeInputs: !!options.inputs,
       ...options.limits,
+      outputTokens: budget().outputTokens,
+      resolveOutputTokens: () => budget().outputTokens,
       contextTokens: modelBinding.selection.contextTokens,
     });
     let timer: NodeJS.Timeout | undefined;
@@ -775,8 +811,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await guard();
         }
       }
+      retryDeadline = Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS;
       const steps = answerSteps(
-        Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
+        retryDeadline,
         options.limits.maxSteps,
         () => handoffs.get(r.run_id)?.kind ?? null,
       );
@@ -789,9 +826,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         abortSignal: signal.signal,
         maxSteps: options.limits.maxSteps,
         prepareStep: steps.prepareStep,
-        modelSettings: { maxOutputTokens: options.limits.outputTokens, maxRetries: 0 },
+        modelSettings: { maxOutputTokens: budget().outputTokens, maxRetries: 0 },
         toolCallConcurrency: 1,
-        maxProcessorRetries: 0,
+        maxProcessorRetries: retries,
         disableBackgroundTasks: true,
       };
       const segment =
@@ -886,11 +923,30 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ? transitionReply(handoff.kind, handoff.model)
         : stopped
           ? noAnswerNotice({
-              reason: result.finishReason === 'length' ? 'length' : ending.forced,
+              reason: result.cause === 'length' ? 'length' : ending.forced,
+              ...(result.cause === 'length'
+                ? {
+                    length: {
+                      model: model.model,
+                      ...budget(),
+                      retries: result.lengthRetries ?? 0,
+                      limit: ending.forced !== 'none' ? ending.forced : result.retryLimit,
+                      publications: confirmedStopPublications(
+                        options.coding?.storageDir,
+                        r.task_key,
+                        publications,
+                      ),
+                    },
+                  }
+                : {}),
               maxSteps: options.limits.maxSteps,
             })
           : (result.text ?? '');
-      let text = [answer, ...publications.map(publicationLine)].filter(Boolean).join('\n\n');
+      const remaining =
+        stopped && result.cause === 'length'
+          ? publications.filter((p) => p.outcome !== 'confirmed')
+          : publications;
+      let text = [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
@@ -899,12 +955,31 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         text = withConversationNotice(text);
         // Recorded before the answer is retained: delivery reads it once its
         // claim wins and gives the answer the stopped footer, not "Done".
-        if (stopped)
-          await options.pool.query(
-            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-            [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
-          );
-        await retain(r, text);
+        if (stopped) {
+          await lock.query('BEGIN');
+          try {
+            await threadOwner(r.task_key, lock);
+            await receipts.stopped(r);
+            await lock.query(
+              'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+              [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
+            );
+            if (!(await latestStop(lock, r.task_key))?.open)
+              await lock.query(
+                'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                [
+                  r.run_id,
+                  result.cause === 'length' ? 'outstanding:length' : 'outstanding:no_answer',
+                  r.accepted.userId,
+                ],
+              );
+            await retain(r, text, lock);
+            await lock.query('COMMIT');
+          } catch (error) {
+            await lock.query('ROLLBACK');
+            throw error;
+          }
+        } else await retain(r, text);
       }
       logger.info('native.segment.ended', {
         runId: r.run_id,
@@ -1000,13 +1075,42 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       });
     });
   }
-  async function threadOwner(taskKey: string) {
+  async function threadOwner(taskKey: string, tx?: PoolClient) {
     return (
-      await options.pool.query<IdentityRow>(
-        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+      await (tx ?? options.pool).query<IdentityRow>(
+        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1' +
+          (tx ? ' FOR UPDATE OF t' : ''),
         [taskKey],
       )
     ).rows[0];
+  }
+  // The marker belongs to the stopped request, independently of the current thread owner.
+  async function latestStop(tx: PoolClient, taskKey: string) {
+    return (
+      await tx.query<
+        IdentityRow & { cause: 'length' | 'no_answer'; open: boolean; stopped_ts: string }
+      >(
+        `SELECT r.*, split_part(a.action, ':', 2) AS cause,
+              COALESCE((SELECT slack_ts FROM native_agents.deliveries d WHERE d.run_id=r.run_id AND d.outcome='delivered'),
+                       extract(epoch FROM a.created_at)::text) AS stopped_ts,
+              NOT EXISTS (SELECT 1 FROM native_agents.actions c WHERE c.run_id=a.run_id
+                            AND c.action IN ('outstanding-consumed','cancel')) AS open
+         FROM native_agents.requests r JOIN native_agents.actions a USING(run_id)
+        WHERE r.task_key=$1 AND a.action IN ('outstanding:length','outstanding:no_answer')
+        ORDER BY a.created_at DESC LIMIT 1`,
+        [taskKey],
+      )
+    ).rows[0];
+  }
+  async function consumeStop(tx: PoolClient, runId: string, actor: string) {
+    return (
+      (
+        await tx.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'outstanding-consumed',$2) ON CONFLICT DO NOTHING RETURNING run_id",
+          [runId, actor],
+        )
+      ).rowCount === 1
+    );
   }
   async function thread(
     identity: NativeAgentInput,
@@ -1156,6 +1260,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           assigned: () => Promise<boolean>;
           owner?: string;
           predecessorEvent?: string;
+          retryMessageTs?: string;
         } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
@@ -1181,6 +1286,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       canonicalText: '',
       authorBotId: accepted.authorBotId ?? null,
       ...(files.length ? { files } : {}),
+      ...(fix && fix.retryMessageTs ? { retryMessageTs: fix.retryMessageTs } : {}),
     };
     const r: IdentityRow = {
       run_id: randomUUID(),
@@ -1212,10 +1318,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
     const role = (phase: RunPhase) =>
       resolveChannelModel(admissionConfig, safe.teamId, safe.channelId, phase);
-    const threadPhase = async (): Promise<RunPhase | undefined> => {
+    const threadPhase = async (tx: PoolClient): Promise<RunPhase | undefined> => {
       if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
         return undefined;
-      const { rows } = await options.pool.query<{ coding: boolean; planning: boolean }>(
+      const { rows } = await tx.query<{ coding: boolean; planning: boolean }>(
         `SELECT bool_or(r.accepted->>'phase'='coding' OR a.action='plan-handoff') AS coding,
                 bool_or(r.accepted->>'phase'='planning' OR a.action='coding-route') AS planning
            FROM native_agents.requests r
@@ -1225,20 +1331,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
       return rows[0]?.coding ? 'coding' : rows[0]?.planning ? 'planning' : undefined;
     };
-    if (routedFrom(safe.eventId) !== null) {
-      const planner = role('planning');
-      const coder = role('coding');
-      safe.phase =
-        planner && coder && sameModelConversation(planner, coder) ? 'coding' : 'planning';
-    } else if (isHandoffEvent(safe.eventId)) safe.phase = 'coding';
-    else {
-      const pinned = await threadPhase();
-      if (pinned) safe.phase = pinned;
-    }
-    r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
-    const previous = async () =>
+    const previous = async (db: Pick<PoolClient, 'query'> = options.pool) =>
       (
-        await options.pool.query<IdentityRow>(
+        await db.query<IdentityRow>(
           'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
           [r.task_key, safe.eventId],
         )
@@ -1260,16 +1355,80 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
+    let prompt = accepted.canonicalText ?? accepted.text;
     try {
       await tx.query('BEGIN');
+      const current = await threadOwner(r.task_key, tx);
+      const existing = current && (await previous(tx));
+      if (existing) {
+        await tx.query('ROLLBACK');
+        return duplicate(existing);
+      }
+      const automatic = newThread || expectedOwner !== undefined;
+      const stop = current ? await latestStop(tx, r.task_key) : undefined;
+      if (routedFrom(safe.eventId) !== null) {
+        const planner = role('planning');
+        const coder = role('coding');
+        safe.phase =
+          planner && coder && sameModelConversation(planner, coder) ? 'coding' : 'planning';
+      } else if (isHandoffEvent(safe.eventId)) safe.phase = 'coding';
+      else {
+        const pinned = await threadPhase(tx);
+        if (pinned) safe.phase = pinned;
+      }
+      const dir = options.coding?.storageDir;
+      if (
+        expectedOwner !== undefined &&
+        (stop?.open ||
+          safe.phase === 'planning' ||
+          safe.phase === 'coding' ||
+          (dir && readPlanConfirmation(workspacePaths(dir, digest(r.task_key)))))
+      )
+        fail('thread_requires_explicit_mention');
+      // task.start verified that installationId is this workspace's bot user ID.
+      const mention = `<@${safe.installationId}>`;
+      const command = accepted.canonicalText.trim().split(/\s+/);
+      const retry =
+        !automatic &&
+        !fix &&
+        !files.length &&
+        command.length === 2 &&
+        ((command[0] === mention && command[1]?.toLowerCase() === 'retry') ||
+          (command[1] === mention && command[0]?.toLowerCase() === 'retry'));
+      if (retry && stop && !stop.open) fail('no_outstanding_stop');
+      if (
+        retry &&
+        stop?.open &&
+        stop.accepted.userId === safe.userId &&
+        (stop.accepted.authorBotId ?? null) === safe.authorBotId
+      ) {
+        if (
+          !SLACK_TS_PATTERN.test(safe.messageTs) ||
+          Number(safe.messageTs) <=
+            Math.max(Number(stop.accepted.messageTs), Number(stop.stopped_ts))
+        )
+          fail('no_outstanding_stop');
+        if (stop.accepted.files?.length) fail('retry_requires_original_files');
+        // CI fixes borrow a Slack source for authority, but their instruction is generated.
+        if (fixRunSlug(stop.accepted.eventId)) fail('retry_source_unavailable');
+        const messageTs = stop.accepted.retryMessageTs ?? stop.accepted.messageTs;
+        const original = await options
+          .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
+          .catch(() => null);
+        const instruction = original?.replace(mention, '').trim();
+        if (!instruction || (original?.includes(mention) && instruction.toLowerCase() === 'retry'))
+          fail('retry_source_unavailable');
+        if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
+        safe.phase = stop.accepted.phase;
+        safe.readOnly = stop.accepted.readOnly;
+        safe.retryMessageTs = messageTs;
+        prompt = `Retry the stopped request as a fresh run. Use the thread and confirmed receipts for context.\n\n${original}`;
+      } else if (automatic || (stop?.open && !fix)) {
+        safe.readOnly = true;
+        if (stop?.open) safe.outstandingStop = { runId: stop.run_id, cause: stop.cause };
+      }
+      r.execution_policy_hash = (await definition(safe, admissionConfig)).hash;
       if (fix) {
-        // A fix run continues an existing thread and never abandons a posted question.
-        const current = (
-          await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1 FOR UPDATE OF t',
-            [r.task_key],
-          )
-        ).rows[0];
         if (!current || (fix.owner !== undefined && current.owner !== fix.owner))
           fail('thread_owner_required');
         if (fix.predecessorEvent) {
@@ -1338,12 +1497,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // Check participation under the same lock that transfers ownership.
         // An ordinary reply cannot hijack another requester or abandon a
         // posted native question.
-        const current = (
-          await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
-            [r.task_key],
-          )
-        ).rows[0];
         if (
           !current ||
           current.owner !== expectedOwner ||
@@ -1377,7 +1530,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       handedOff = true;
       if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
-      return launch(r, { prompt: accepted.canonicalText ?? accepted.text }, tx);
+      return launch(r, { prompt }, tx);
     } catch (error) {
       await tx.query('ROLLBACK');
       throw error;
@@ -1461,7 +1614,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // The request's own files, acquired again for the routed run.
         ...(withFiles && r.accepted.files?.length ? { files: r.accepted.files } : {}),
       };
-      const guard = { owner: r.owner, current: () => true, assigned: async () => true };
+      const guard = {
+        owner: r.owner,
+        current: () => true,
+        assigned: async () => true,
+        retryMessageTs: r.accepted.retryMessageTs,
+      };
       let started;
       for (let attempt = 1; ; attempt++) {
         try {
@@ -1636,14 +1794,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   async function cancelRun(r: IdentityRow, actor: string) {
     const runId = r.run_id;
-    if (fixRunSlug(r.accepted.eventId)) {
-      await cancelFix(options.pool, runId, actor, r.task_key, r.owner);
-    } else {
-      await options.pool.query(
-        `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
-        [runId, actor],
-      );
-    }
+    await cancelCurrentRun(options.pool, runId, actor, r.task_key, r.owner);
     await abortRun(r);
   }
 
@@ -1651,7 +1802,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const runId = r.run_id;
     const stopping = active.get(runId)?.completion;
     await active.get(runId)?.abort();
-    const sandbox = options.coding?.sandbox;
+    const sandbox = !r.accepted.readOnly && options.coding?.sandbox;
     if (sandbox)
       void track(
         (stopping ?? Promise.resolve())
@@ -1778,6 +1929,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           action,
           actor.userId,
         ]);
+        const stop = await latestStop(tx, taskKey);
+        if (stop?.open) await consumeStop(tx, stop.run_id, actor.userId);
         if (ciWatch && dir) {
           const targets = new Set<string>();
           if (close) {

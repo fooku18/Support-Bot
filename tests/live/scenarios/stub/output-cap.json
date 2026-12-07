@@ -1,0 +1,28 @@
+{
+  "name": "stub-output-cap-stopped-intake-and-fresh-retry",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_LENGTH",
+      "stopped": true,
+      "contains": [
+        "the model's reply reached its output limit",
+        "Retries attempted: 2.",
+        "mention the assistant"
+      ],
+      "excludes": ["STUB_TRUNCATED_PAYLOAD"]
+    },
+    { "prompt": "Please do that again for me.", "mention": false, "refused": true },
+    {
+      "prompt": "STUB_SYSTEM This turn is read-only",
+      "contains": ["STUB_SYSTEM This turn is read-only"]
+    },
+    {
+      "prompt": "retry",
+      "stopped": true,
+      "contains": ["the model's reply reached its output limit", "Retries attempted: 2."],
+      "excludes": ["STUB_TRUNCATED_PAYLOAD"]
+    }
+  ],
+  "isolation": { "prompt": "STUB_SYSTEM This turn is read-only", "contains": ["STUB_NONE"] }
+}

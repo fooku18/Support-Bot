@@ -8,7 +8,11 @@ export type NativeRuntimeOptions = Parameters<typeof createNativeAgent>[0] & {
 };
 
 export function createNativeRuntime(options: NativeRuntimeOptions) {
-  const agent = createNativeAgent(options);
+  const agent = createNativeAgent({
+    ...options,
+    stepEnded:
+      options.stepEnded ?? ((fields) => mastra.getLogger().info('native.step.ended', fields)),
+  });
   const mastra = new Mastra({
     agents: { [NATIVE_AGENT_ID]: agent },
     storage: options.storage,
@@ -18,7 +22,7 @@ export function createNativeRuntime(options: NativeRuntimeOptions) {
           route: options.model.selection.route,
           correlation: options.observability,
         })
-      : createNativeDiagnostics()),
+      : createNativeDiagnostics([options.model.selection.model])),
     recovery: { durableAgents: 'off', workflows: 'off' },
   });
   return { agent, mastra };

@@ -26,6 +26,7 @@ import { isChannelMember } from './membership.js';
 import { readChannelThreads, readLinkedMessage, readThreadContext } from './message-reads.js';
 import {
   fetchRepliesPage,
+  type ReplyPage,
   postEphemeral,
   addReaction,
   markQuestionAnswered,
@@ -47,7 +48,11 @@ import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 
 const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
 
-function fencedNotice(error: unknown) {
+function refusalNotice(error: unknown) {
+  if (error instanceof NativeAgentRefusal && error.code === 'retry_requires_original_files')
+    return 'The original request had files that a retry cannot carry over. Mention me in a new thread with the request and its files.';
+  if (error instanceof NativeAgentRefusal && error.code === 'retry_source_unavailable')
+    return 'I couldn’t recover the original request to retry it. Mention me in a new thread with the full request to start over.';
   return error instanceof NativeAgentRefusal && error.code === 'native_agent_fenced'
     ? FENCED_NOTICE
     : undefined;
@@ -285,8 +290,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       : await isChannelMember(installation, identity.channelId, identity.userId);
     if (!member) throw new Error('requester membership revoked');
     let cursor: string | undefined;
-    let root = false,
-      source = identity.messageTs === undefined;
+    let root = false;
+    let source: ReplyPage['messages'][number] | undefined;
     for (let page = 0; page < 10; page++) {
       const history = await fetchRepliesPage(installation.slack, {
         channel: identity.channelId,
@@ -304,15 +309,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             (message.bot_id ?? null) !== (identity.authorBotId ?? null)
           )
             throw new Error('source author changed');
-          source = true;
+          source = message;
         }
       }
       cursor = history.nextCursor;
-      if (!cursor || (root && source)) break;
+      if (!cursor || (root && (identity.messageTs === undefined || source))) break;
     }
-    if (!root || !source || !sameInstallation(resolve(identity), installation))
+    if (
+      !root ||
+      (identity.messageTs !== undefined && !source) ||
+      !sameInstallation(resolve(identity), installation)
+    )
       throw new Error('source/root authority unavailable');
-    return installation;
+    return { installation, source };
   }
   function recoverStatus(
     runId: string,
@@ -471,6 +480,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       if (req.url === '/native-authority/check') {
         await authority(body, true);
         result = { ok: true };
+      } else if (req.url === '/native-authority/request-text') {
+        const { source } = await authority(body);
+        result = {
+          text:
+            source && !source.edited && source.subtype !== 'tombstone'
+              ? flattenMessageContent(source)
+              : null,
+        };
       } else if (
         req.url === '/native-messages/linked' ||
         req.url === '/native-messages/thread' ||
@@ -480,7 +497,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // membership the read checks for the channel it reads.
         const identity = body.identity;
         if (typeof identity?.messageTs !== 'string') throw new Error('message read origin refused');
-        const installation = await authority(identity);
+        const { installation } = await authority(identity);
         result = req.url.endsWith('/linked')
           ? await readLinkedMessage(installation, identity, body.link)
           : req.url.endsWith('/channel')
@@ -515,7 +532,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           body.rootTs,
           body.text,
           async () => {
-            const installation = await authority({
+            const { installation } = await authority({
               ...identity,
               userId: body.requesterUserId,
               messageTs: body.messageTs,
@@ -550,7 +567,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           (body.runId !== undefined && !RUN_ID.test(String(body.runId)))
         )
           throw new Error('delivery identity refused');
-        const installation = await authority({ ...identity, userId: body.requesterUserId });
+        const { installation } = await authority({ ...identity, userId: body.requesterUserId });
         const check = async () => {
           await authority({ ...identity, userId: body.requesterUserId });
           if (!body.authority || body.authority.actor !== body.requesterUserId)
@@ -865,7 +882,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       log.info(
         `question answer refused reason=${error instanceof NativeAgentRefusal ? error.code : error instanceof Error ? error.message : 'unknown'} run_id=${current.runId} message_ts=${event.ts}`,
       );
-      await refuse(installation, event.channel, who.actor, rootTs, fencedNotice(error));
+      await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
       return false;
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
@@ -1239,7 +1256,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             ? 'Specify one project with `close the MR for <project>`, or use `close the MRs` for every task merge request in this thread.'
             : error instanceof NativeTransportRefusal && error.code === 'no_task_merge_request'
               ? 'No task merge request matches that request in this thread.'
-              : fencedNotice(error),
+              : refusalNotice(error),
       );
     }
   }

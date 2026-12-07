@@ -1,3 +1,4 @@
+import { outputBudget } from './output-budget.js';
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { createStudioDiagnostics } from '../mastra/studio-observability.js';
 import { createHash } from 'node:crypto';
@@ -255,6 +256,7 @@ export async function createNativeStudio(options: {
   const agent = createNativeAgent({
     storage: service.storage,
     model: modelBinding,
+    stepEnded: (fields) => mastra.getLogger().info('native.step.ended', fields),
     modelForRun: (runId) => service.bindModel(model, identity, { runId, runSeq: 1, studio: true }),
     beforeDispatch: () => guard(),
     ...(providerSearchEnabled(initial, identity)
@@ -271,6 +273,7 @@ export async function createNativeStudio(options: {
       'This is a local Studio test session. Do not post or upload to Slack.',
     ].join('\n\n'),
     ...service.limits,
+    outputTokens: outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens,
     contextTokens: modelBinding.selection.contextTokens,
   });
   const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : [])]))}`;

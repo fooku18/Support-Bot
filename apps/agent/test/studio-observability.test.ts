@@ -72,6 +72,20 @@ it('persists native traces, metrics and logs without conversation or arbitrary m
     span.update({ output: { text: marker } });
     await diagnostics.observability.flush();
     span.end();
+    const facts = {
+      runId: '00000000-0000-4000-8000-000000000115',
+      model: 'test-model',
+      step: 2,
+      cap: 6000,
+      finishReason: 'length',
+      toolCalls: 1,
+      inputTokens: 10,
+      outputTokens: 7,
+      reasoningTokens: 4,
+    };
+    mastra.getLogger().info('native.step.ended', facts);
+    mastra.getLogger().info('native.step.ended', { ...facts, model: marker });
+    mastra.getLogger().info('native.step.ended', { ...facts, toolArguments: marker });
     mastra.getLogger().info('studio.request.completed');
     mastra.getLogger().error(marker, { token: marker });
     await diagnostics.observability.flush();
@@ -88,6 +102,7 @@ it('persists native traces, metrics and logs without conversation or arbitrary m
     expect(metricWrites).toContain('"costUnit":"USD"');
     expect(metricWrites).not.toContain('9.876');
     expect(JSON.stringify(logs.mock.calls)).toContain('studio.request.completed');
+    expect(JSON.stringify(logs.mock.calls)).toContain('"reasoningTokens":4');
     const trace = await domain.getTrace({ traceId: span.traceId });
     expect(trace?.spans).toHaveLength(4);
     expect(JSON.stringify(trace)).toContain('answer');

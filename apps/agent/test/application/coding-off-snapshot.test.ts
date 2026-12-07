@@ -83,6 +83,7 @@ const receipts = {
 
 async function policy(
   definition: { instructions?: string; limits?: typeof limits; coding?: { version: string } } = {},
+  readOnly = false,
 ) {
   const options = {
     instructions: definition.instructions ?? nativeInstructions(limits),
@@ -91,7 +92,12 @@ async function policy(
     inputs: {},
     ...(definition.coding ? { coding: definition.coding } : {}),
   } as unknown as NativeAgentOptions;
-  return (await createNativeAgentAuthority(options, receipts).definition(identity, config())).hash;
+  return (
+    await createNativeAgentAuthority(options, receipts).definition(
+      readOnly ? { ...identity, readOnly: true } : identity,
+      config(),
+    )
+  ).hash;
 }
 
 it('gives the same definition the same execution policy hash', async () => {
@@ -120,4 +126,8 @@ it('changes the hash with the instructions, the limits and the coding deployment
     ].map((definition) => policy(definition)),
   );
   expect(new Set(hashes).size).toBe(hashes.length);
+});
+
+it('hashes read-only authority even when both instruction sets are identical', async () => {
+  expect(await policy({}, true)).not.toBe(await policy());
 });

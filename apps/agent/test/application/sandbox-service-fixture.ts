@@ -59,7 +59,10 @@ export function setupSandboxService(
       return { rows: [row], rowCount: 1 };
     if (sql.startsWith('SELECT owner FROM native_agents.tasks'))
       return { rows: [{ owner: row.owner }], rowCount: 1 };
-    if (sql.includes("VALUES($1,'cancel',$2)")) return { rows: [], rowCount: 1 };
+    if (sql.includes('WITH current_owner AS') && sql.includes("SELECT $1,'cancel',$2")) {
+      const owned = values[2] === taskKey && values[3] === row.owner;
+      return { rows: owned ? [{}] : [], rowCount: Number(owned) };
+    }
     if (sql.includes("accepted->>'phase'='coding'")) return { rows: [], rowCount: 0 };
     // The stopped:no-answer marker: an answer from the model here.
     if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2'))

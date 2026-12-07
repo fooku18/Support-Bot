@@ -28,6 +28,14 @@ it("a user's cancel suspends the thread's sandbox after the run stopped, outside
   expect(sandbox.afterCancel).toHaveBeenCalledExactlyOnceWith(workspaceId);
 });
 
+it('cancels a read-only turn without suspending the coding sandbox', async () => {
+  const { service, sandbox, row } = setup();
+  row.accepted = { ...row.accepted, readOnly: true };
+  await service.cancel(RUN, 'U1', row.owner);
+  await service.close();
+  expect(sandbox.afterCancel).not.toHaveBeenCalled();
+});
+
 it('records a fix cancellation only while its requester still owns the task', async () => {
   let owned = true;
   const cancel = vi.fn((..._values: unknown[]) => ({

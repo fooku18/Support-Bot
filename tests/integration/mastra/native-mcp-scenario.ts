@@ -143,8 +143,20 @@ export async function mcpScenario(c: any) {
     await check('mcp-org-chart-stub-discovers-calls-and-delivers-structural-result', async () => {
       mode('l2');
       const before = mcpFixture.calls.length;
-      const result = await startAndWait(
-        makeInput('STUB_MCP alpha get_org_chart {"max_depth":1}', '1794741000.929999', 'mcp-l2'),
+      const input = makeInput(
+        'STUB_MCP alpha get_org_chart {"max_depth":1}',
+        '1794741000.929999',
+        'mcp-l2',
+      );
+      const handle = await service.start(input, true);
+      const result = await service.result(handle.runId, input.userId, handle.owner);
+      assert.equal(
+        (
+          await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+            handle.runId,
+          ])
+        ).rows[0].accepted.readOnly,
+        true,
       );
       assert.equal(result.text, 'STUB_MCP_RESULT get_org_chart depth=1 nodes=2');
       await c.adapter.deliver({ runId: result.runId, owner: result.owner, actor: 'UOWNER' });

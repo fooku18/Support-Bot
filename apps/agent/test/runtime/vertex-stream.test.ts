@@ -58,7 +58,7 @@ function geminiEvents() {
 
 it.each([
   { route: 'vertex-claude', model: 'claude-sonnet@20250514', operation: ':streamRawPredict' },
-  { route: 'vertex-gemini', model: 'gemini-2.5-pro', operation: ':streamGenerateContent?alt=sse' },
+  { route: 'vertex-gemini', model: 'gemini-4-neon', operation: ':streamGenerateContent?alt=sse' },
 ] as const)(
   'streams a $route tool call with an inline image through Mastra',
   async ({ route, model, operation }) => {
@@ -76,6 +76,7 @@ it.each([
           model,
           connection: 'vertex-fixture',
           webSearch: false,
+          ...(!claude ? { effort: 'low' as const } : {}),
           contextTokens: 64000,
         },
         access: {
@@ -137,6 +138,7 @@ it.each([
         });
       } else {
         expect(requests[0]).toMatchObject({
+          generationConfig: { maxOutputTokens: 128, thinkingConfig: { thinkingLevel: 'low' } },
           contents: [
             {
               parts: expect.arrayContaining([

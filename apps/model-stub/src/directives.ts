@@ -18,6 +18,7 @@
  *   STUB_MODEL                 STUB_MODEL <the request's model ID>
  *   STUB_SYSTEM <pattern>      every distinct match of <pattern> in the system
  *                              prompt, as STUB_SYSTEM <matches>, or STUB_NONE
+ *   STUB_LENGTH                partial text cut off by the output cap
  *   STUB_SILENT                a final reply without any content (no text, no
  *                              tool call); a STUB_ASK before it still asks first
  *   (none)                     STUB_OK <request digest>
@@ -66,12 +67,13 @@ export type Part =
 export type Outcome = {
   kind: 'message';
   content: Part[];
-  stopReason: 'end_turn' | 'tool_use';
+  stopReason: 'end_turn' | 'tool_use' | 'max_tokens';
   holdSeconds: number;
   directives: string[];
 };
 
-type Name = 'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM' | 'SILENT';
+type Name =
+  'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM' | 'SILENT' | 'LENGTH';
 interface Directive {
   name: Name;
   argument: string;
@@ -133,9 +135,8 @@ function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
   const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
   for (const line of (request ?? '').split(/\r?\n/)) {
-    const match = /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM|SILENT)\b[ \t]*(.*)$/.exec(
-      line,
-    );
+    const match =
+      /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(line);
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
   }
   return found;
@@ -177,7 +178,10 @@ export function respond(request: MessagesRequest): Outcome {
   for (let i = messages.length - 1; i >= 0 && at < 0; i -= 1) {
     const message = messages[i]!;
     if (message.role !== 'user') continue;
-    const candidate = blocks(message).filter((b) => b.type === 'text');
+    // Mastra can send processor feedback in a separate user-role reminder.
+    const candidate = blocks(message).filter(
+      (b) => b.type === 'text' && !blockText(b).startsWith('<system-reminder'),
+    );
     if (candidate.length) {
       at = i;
       // The last directive block: after a cancelled turn, the cancelled request
@@ -297,6 +301,11 @@ export function respond(request: MessagesRequest): Outcome {
     }
   }
   // The model's turn ended without an answer (staging 2026-12-04): no content.
+  if (names.includes('LENGTH'))
+    return {
+      ...text(['STUB_TRUNCATED_PAYLOAD'], holdSeconds, names),
+      stopReason: 'max_tokens',
+    };
   if (names.includes('SILENT'))
     return { kind: 'message', content: [], stopReason: 'end_turn', holdSeconds, directives: names };
   return text(lines.length ? lines : ['STUB_EMPTY'], holdSeconds, names);

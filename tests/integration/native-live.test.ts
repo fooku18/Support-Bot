@@ -1143,6 +1143,7 @@ describe('native live driver', () => {
       'long-reply.json',
       'message-lifecycle.json',
       'no-answer.json',
+      'output-cap.json',
       'thread-followup.json',
     ]);
     for (const name of names) {

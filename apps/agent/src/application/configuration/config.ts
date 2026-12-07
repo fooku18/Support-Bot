@@ -4,6 +4,7 @@ import {
   MIN_CONTEXT_TOKENS,
   isModelRoute,
   validModelKey,
+  validOutputCap,
   type ModelEffort,
   type ResolvedModel,
 } from '../../contracts/model-catalog.js';
@@ -48,7 +49,7 @@ export function coordinatorConfigHash(input: Omit<CoordinatorConfig, 'hash'>): s
         modelPolicy: {
           defaultKey: input.modelPolicy.defaultKey,
           models: input.modelPolicy.models.map(
-            ({ key, model, label, route, connection, webSearch, contextTokens }) => ({
+            ({
               key,
               model,
               label,
@@ -56,6 +57,16 @@ export function coordinatorConfigHash(input: Omit<CoordinatorConfig, 'hash'>): s
               connection,
               webSearch,
               contextTokens,
+              maxOutputTokens,
+            }) => ({
+              key,
+              model,
+              label,
+              route,
+              connection,
+              webSearch,
+              contextTokens,
+              maxOutputTokens,
             }),
           ),
         },
@@ -103,10 +114,11 @@ export function validateCoordinatorConfig(input: CoordinatorConfig): Coordinator
       (m) =>
         !m ||
         Object.keys(m)
-          .filter((name) => name !== 'label')
+          .filter((name) => name !== 'label' && name !== 'maxOutputTokens')
           .sort()
           .join(',') !== 'connection,contextTokens,key,model,route,webSearch' ||
         (m.label !== undefined && typeof m.label !== 'string') ||
+        (Object.hasOwn(m, 'maxOutputTokens') && !validOutputCap(m.maxOutputTokens)) ||
         !validModelKey(m.key) ||
         !isModelRoute(m.route) ||
         typeof m.model !== 'string' ||

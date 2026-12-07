@@ -9,7 +9,7 @@ import {
   type MetricEvent,
 } from '@mastra/core/observability';
 import { MastraStorageExporter, Observability } from '@mastra/observability';
-import { contentFreeSpan, safeLogFilter, spanLog } from './observability.js';
+import { contentFreeSpan, safeLogFields, safeLogFilter, spanLog } from './observability.js';
 import { generationEstimate } from './step-estimates.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -39,6 +39,7 @@ const messages = new Set([
   'studio.request.completed',
   'studio.request.failed',
   'studio.ready',
+  'native.step.ended',
   'native.segment.started',
   'native.segment.ended',
   'native.segment.failed',
@@ -214,6 +215,9 @@ class PrivateStorageExporter extends MastraStorageExporter {
       log: {
         logId: safeId(l.logId, uuid) ?? crypto.randomUUID(),
         timestamp: l.timestamp,
+        ...(l.message === 'native.step.ended' && safeLogFields(l.message, l.data, this.models)
+          ? { data: l.data }
+          : {}),
         level: l.level,
         message: messages.has(l.message) ? l.message : 'Framework event (content omitted)',
         traceId: safeId(l.traceId, trace),
@@ -228,14 +232,18 @@ export function createPrivateDiagnostics(models: string[], options: DiagnosticsS
   const allowedModels = new Set(
     models.flatMap((model) => [model, model.replace(/^anthropic\//, '')]),
   );
+  const nativeFilter = safeLogFilter(allowedModels);
   return {
     logger: new ConsoleLogger({
       name: options.source === 'slack' ? 'support-agent-slack' : 'support-agent-studio',
       level: LogLevel.INFO,
       filter:
         options.source === 'slack'
-          ? safeLogFilter
-          : (record) => messages.has(record.message) && record.args.length === 0,
+          ? nativeFilter
+          : (record) =>
+              record.message === 'native.step.ended'
+                ? nativeFilter(record)
+                : messages.has(record.message) && record.args.length === 0,
     }),
     loggerOptions: { export: true, correlation: true },
     observability: new Observability({

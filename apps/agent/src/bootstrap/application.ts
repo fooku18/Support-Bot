@@ -3,6 +3,7 @@ import {
   checkTelemetryStorage,
   withTelemetryStore,
 } from '../infrastructure/storage/telemetry-store.js';
+import { DEFAULT_LENGTH_RETRIES } from '../application/output-budget.js';
 import { nativeInstructions } from '../application/instructions.js';
 import { Pool, type PoolClient } from 'pg';
 import { startNativeApplication } from '../application/server.js';
@@ -182,8 +183,10 @@ export async function startNativeAnswerProcess(
     };
     // Explore runs clone and read repositories: the pre-#51 coding budget.
     // Sandbox runs build and test in the sandbox (decision 66).
+    const { outputCaps, lengthRetries } = settings;
     const limits = {
-      outputTokens: 32_000,
+      outputTokens: outputCaps.answer,
+      ...(Object.values(outputCaps).some((cap) => cap !== outputCaps.answer) ? { outputCaps } : {}),
       ...(coding.mode === 'sandbox'
         ? { maxSteps: 150, timeoutMs: 3_600_000 }
         : coding.mode === 'explore'
@@ -221,7 +224,7 @@ export async function startNativeAnswerProcess(
           : nativeStore(pool),
         observability: !!telemetry,
         configuration,
-        limits,
+        limits: lengthRetries === DEFAULT_LENGTH_RETRIES ? limits : { ...limits, lengthRetries },
         bindModel: (model, identity, attribution) =>
           providers.bind(
             model,
@@ -282,6 +285,12 @@ export async function startNativeAnswerProcess(
         }),
         authority: async (identity) => {
           await adapter('/native-authority/check', identity);
+        },
+        requestText: async (identity) => {
+          const result = (await adapter('/native-authority/request-text', identity)) as {
+            text?: unknown;
+          };
+          return typeof result?.text === 'string' ? result.text : null;
         },
         channelInstructions: async (identity) =>
           (await memory!.snapshot({ teamId: identity.teamId, channelId: identity.channelId }))

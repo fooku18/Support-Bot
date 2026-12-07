@@ -951,7 +951,7 @@ async function client() {
         modelPolicy: {
           defaultKey: 'test',
           models: [
-            testSelection('test', 'synthetic'),
+            { ...testSelection('test', 'synthetic'), maxOutputTokens: 700 },
             testSelection('coder', 'synthetic-coder'),
             { ...testSelection('architect', 'synthetic-architect'), label: 'Architect' },
           ],
@@ -1083,7 +1083,12 @@ async function client() {
   const unavailable = async () => {
     throw new Error('Unavailable scoped service');
   };
-  const limits = { outputTokens: 6000, maxSteps: 80, timeoutMs: 3_600_000 };
+  const limits = {
+    outputCaps: { answer: 256, explore: 512, sandbox: 768, review: 384 },
+    outputTokens: 256,
+    maxSteps: 80,
+    timeoutMs: 3_600_000,
+  };
   const agentService = (
     binding: CodingBinding,
     extra: Partial<Parameters<typeof createNativeAgentService>[0]> = {},
@@ -1171,6 +1176,7 @@ async function client() {
     const started = await service.start(input('SANDBOX_T3_PLAN fix greet and test it', '100001'));
     plan = await service.result(started.runId, 'UOWNER', started.owner);
     assert(plan.suspended?.toolCallId, JSON.stringify(plan));
+    assert(recorded.length && recorded.every((r) => r.max_tokens === 512));
     // The last call (propose_plan) suspended the run, so no request carries its result.
     assert.deepEqual(
       emitted.map((c) => c.name),
@@ -1196,6 +1202,7 @@ async function client() {
   });
 
   await check('a-confirming-thread-reply-opens-the-sandbox-and-every-tool-works', async () => {
+    const before = recorded.length;
     await service.resume(
       plan.runId,
       'UOWNER',
@@ -1207,6 +1214,7 @@ async function client() {
     const done: any = await service.result(plan.runId, 'UOWNER', plan.owner);
     assert.equal(done.uncertain, false, JSON.stringify(done));
     assert.equal(done.text, 'SANDBOX_T3_PLAN_DONE', JSON.stringify(done));
+    assert(recorded.length > before && recorded.slice(before).every((r) => r.max_tokens === 700));
     const confirmation = JSON.parse(
       fs.readFileSync(path.join(workspaceDir(), 'plan.json'), 'utf8'),
     );
@@ -2012,7 +2020,12 @@ async function client() {
     assert.equal(watch.thread.rootTs, rootTs2);
     assert(!JSON.stringify(watch).includes(credential), 'the watch holds no credential');
     const request = 'SANDBOX_T3_BFOLLOW keep the trailing blank in babysit.txt';
-    const followed = await service.followup(input2(request, '200002'), started.owner);
+    const mention = input2(request, '200002');
+    await assert.rejects(
+      service.followup(mention, started.owner),
+      /thread_requires_explicit_mention/,
+    );
+    const followed = await service.start(mention);
     const followResult: any = await service.result(followed.runId, 'UOWNER', followed.owner);
     assert.match(followResult.text, /SANDBOX_T3_BFOLLOW_DONE/);
     await service.present(followed.runId, 'UOWNER', followed.owner, async () => ({
@@ -2701,10 +2714,12 @@ async function client() {
 
   await check('coding-model-a-follow-up-in-the-thread-stays-on-the-coding-model', async () => {
     const from = recorded.length;
-    const followed = await service.followup(
-      input3('SANDBOX_T3_HFOLLOW anything else?', '400002'),
-      codingRun!.owner,
+    const mention = input3('SANDBOX_T3_HFOLLOW anything else?', '400002');
+    await assert.rejects(
+      service.followup(mention, codingRun!.owner),
+      /thread_requires_explicit_mention/,
     );
+    const followed = await service.start(mention);
     const done: any = await service.result(followed.runId, 'UOWNER', followed.owner);
     assert.equal(done.text, 'SANDBOX_T3_HFOLLOW_DONE', JSON.stringify(done));
     const bodies = recorded.slice(from);

@@ -347,3 +347,22 @@ describe('context budget', () => {
     );
   });
 });
+
+it('reserves the serialized active tools and output above the deployed 32k allowance', async () => {
+  const processor = new ContextBudgetProcessor(8_000, undefined, () => 36_000);
+  const state = {};
+  const tool = {
+    description: 'Read one item',
+    inputSchema: { jsonSchema: { description: 'x'.repeat(6000) } },
+  };
+  const step = await processor.processInputStep({
+    state,
+    tools: { selected: tool, inactive: tool },
+    activeTools: ['selected'],
+  } as never);
+  expect(step?.modelSettings?.maxOutputTokens).toBe(36_000);
+  const request = (n: number) =>
+    processor.processLLMRequest({ state, prompt: [user('x'.repeat(n))] } as never);
+  expect(request(4500)).toEqual({});
+  expect(() => request(7500)).toThrow(TripWire);
+});

@@ -9,6 +9,7 @@ export interface CatalogEntry {
   webSearch: boolean;
   /** Estimated prompt tokens a request keeps before older context is shrunk. */
   contextTokens: number;
+  maxOutputTokens?: number;
 }
 
 export interface ModelCatalog {
@@ -66,6 +67,10 @@ const MODEL_ID: Record<ModelRoute, RegExp> = {
   'vertex-gemini': /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/,
 };
 
+export function validOutputCap(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export function validModelKey(value: unknown): value is string {
   return typeof value === 'string' && MODEL_KEY_PATTERN.test(value) && value !== 'default';
 }
@@ -90,10 +95,22 @@ export function parseModelCatalog(
   const entries: CatalogEntry[] = models.map((entry: unknown) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('MODEL_CATALOG entries must be objects');
-    const { key, route, model, label, webSearch, contextTokens } = entry as Record<string, unknown>;
+    const { key, route, model, label, webSearch, contextTokens, maxOutputTokens } = entry as Record<
+      string,
+      unknown
+    >;
     if (
       Object.keys(entry).some(
-        (name) => !['key', 'route', 'model', 'label', 'webSearch', 'contextTokens'].includes(name),
+        (name) =>
+          ![
+            'key',
+            'route',
+            'model',
+            'label',
+            'webSearch',
+            'contextTokens',
+            'maxOutputTokens',
+          ].includes(name),
       )
     )
       throw new Error('MODEL_CATALOG entry has an unknown field');
@@ -122,6 +139,8 @@ export function parseModelCatalog(
         (contextTokens as number) > MAX_CONTEXT_TOKENS)
     )
       throw new Error('MODEL_CATALOG entry has an invalid contextTokens budget');
+    if (Object.hasOwn(entry, 'maxOutputTokens') && !validOutputCap(maxOutputTokens))
+      throw new Error('MODEL_CATALOG entry has an invalid maxOutputTokens budget');
     keys.add(key);
     return {
       key,
@@ -129,6 +148,7 @@ export function parseModelCatalog(
       model,
       ...(typeof label === 'string' ? { label } : {}),
       webSearch: webSearch === true,
+      ...(validOutputCap(maxOutputTokens) ? { maxOutputTokens } : {}),
       contextTokens: (contextTokens as number | undefined) ?? DEFAULT_CONTEXT_TOKENS,
     };
   });

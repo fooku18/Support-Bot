@@ -481,6 +481,7 @@ const REVIEW_DIFF_CHARS = 60_000;
 const REVIEW_RULES_CHARS = 32_000;
 
 export interface SandboxBinding {
+  confirmed(): boolean;
   tools: ToolsInput;
   rules(maxChars: number): Promise<string | null>;
   /** Ends the run's hold on the sandbox; call once the run has stopped. */
@@ -2454,6 +2455,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     await sessionFor(ready).hold();
 
   return {
+    confirmed,
     tools,
     rules: async (maxChars) => {
       const refused = () => {

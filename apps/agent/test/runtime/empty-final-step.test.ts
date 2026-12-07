@@ -161,10 +161,10 @@ it('ends the segment with finishReason length when a step reaches the output lim
   // reached the 6,000-token output limit and the run stopped after that step.
   const { requests, runtime } = await scriptedModel([
     { text: 'Step one.', tool: true },
-    { cut: true },
+    { cut: true, text: 'Partial answer must stay hidden.' },
     { text: 'Never requested.' },
   ]);
-  const native = runtime(10);
+  const native = runtime(2);
   const out = await runNativeSegment(
     await native.agent.stream('Question', { closeOnSuspend: true }),
   );

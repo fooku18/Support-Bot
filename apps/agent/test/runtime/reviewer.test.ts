@@ -33,9 +33,10 @@ async function scripted(replies: ScriptedReply[], effort?: 'high') {
   );
   const review = (signal = new AbortController().signal, timeoutMs = 60_000) =>
     runReview({
-      model: effort
-        ? { ...model.binding, selection: { ...model.binding.selection, effort } }
-        : model.binding,
+      model: {
+        ...model.binding,
+        selection: { ...model.binding.selection, effort, maxOutputTokens: 190 },
+      },
       beforeDispatch: async () => {},
       workspace,
       input: 'Review the change.',
@@ -63,6 +64,7 @@ describe('runReview', () => {
     const outcome = await review();
     expect(outcome).toEqual({ report: { findings: [finding], summary: 'One problem.' } });
     expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request.max_tokens)).toEqual([190, 190]);
     expect(JSON.stringify(requests[1]!.messages)).toContain('export const a = 1;');
     expect(JSON.stringify(requests[0]!.system)).toContain('independent reviewer');
     const tools = (requests[0]!.tools as Array<{ name: string }>).map((t) => t.name).sort();

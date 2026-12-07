@@ -9,6 +9,7 @@
  * its prerequisite is a configuration error. Plain coding settings are ignored while coding is off.
  */
 import fs from 'node:fs';
+import { configuredOutputCaps, lengthRetries } from '../application/output-budget.js';
 import path from 'node:path';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
 import { readSecret } from '../infrastructure/secret.js';
@@ -231,6 +232,8 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     throw new RuntimeConfigurationError(`EGRESS_PROXY_URL ${proxyProblem}`);
   return {
     ...base,
+    outputCaps: configuredOutputCaps(env),
+    lengthRetries: lengthRetries(env.NATIVE_LENGTH_RETRIES),
     token,
     adminUrl,
     adminToken,

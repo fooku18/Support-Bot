@@ -42,3 +42,28 @@ describe('no-answer notice', () => {
     expect(noAnswerNotice({ reason, maxSteps: 80 })).toBe(text);
   });
 });
+
+it('includes the effective cap, retries, recovery budget and confirmed receipts on length', () => {
+  const notice = noAnswerNotice({
+    reason: 'length',
+    maxSteps: 3,
+    length: {
+      model: 'gemini-4-neon',
+      outputTokens: 512,
+      source: 'model',
+      retries: 0,
+      limit: 'step_limit',
+      publications: ['MR !7 confirmed'],
+    },
+  });
+  for (const text of [
+    'gemini-4-neon',
+    '512 tokens',
+    'model limit',
+    'Retries attempted: 0',
+    'the step limit',
+    'MR !7 confirmed',
+    'mention the assistant with “retry”',
+  ])
+    expect(notice).toContain(text);
+});

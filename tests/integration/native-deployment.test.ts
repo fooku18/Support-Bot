@@ -1013,7 +1013,8 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     });
     expect(agent.networks).toEqual({ sandbox: {} });
     // The default stack names no sandbox at all.
-    expect(fs.readFileSync('deploy/compose.yaml', 'utf8')).not.toMatch(/sandbox|SANDBOX/);
+    const baseCompose = fs.readFileSync('deploy/compose.yaml', 'utf8');
+    expect(baseCompose.replaceAll('NATIVE_OUTPUT_TOKENS_SANDBOX', '')).not.toMatch(/sandbox/i);
   });
 
   it('applies the overlay only with --coding-mode sandbox; the default renders as before', () => {

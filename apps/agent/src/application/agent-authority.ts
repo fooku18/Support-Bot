@@ -18,6 +18,7 @@ import {
 import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
 import { digest, fail } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
+import { nativeInstructions } from './instructions.js';
 import { composeInstructions } from './instruction-tiers.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 
@@ -74,11 +75,14 @@ export function createNativeAgentAuthority(
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
     const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
     if (!model) fail('model_unavailable');
-    const instructions = composeInstructions(options.instructions, {
-      workspace: current.channel.workspacePrompt,
-      channel: current.channel.systemPrompt,
-      memory: await options.channelInstructions(identity),
-    });
+    const instructions = composeInstructions(
+      identity.readOnly ? nativeInstructions(options.limits) : options.instructions,
+      {
+        workspace: current.channel.workspacePrompt,
+        channel: current.channel.systemPrompt,
+        memory: await options.channelInstructions(identity),
+      },
+    );
     return {
       key: model.key,
       model,
@@ -86,8 +90,12 @@ export function createNativeAgentAuthority(
       hash: digest(
         JSON.stringify({
           model: [...modelConversationIdentity(model), model.webSearch],
+          ...(model.maxOutputTokens !== undefined
+            ? { maxOutputTokens: model.maxOutputTokens }
+            : {}),
           ...(model.effort ? { effort: model.effort } : {}),
           instructions,
+          ...(identity.readOnly ? { readOnly: true } : {}),
           tools: current.tools,
           limits: options.limits,
           inputs: options.inputs ? NATIVE_INPUT_VERSION : null,

@@ -266,3 +266,55 @@ describe('new thread decider', () => {
     });
   });
 });
+
+describe('choice criteria sent to the decider', () => {
+  it.each([
+    ['The assistant was making slides earlier.', 'silent', 'third-person remark about the assistant'],
+    ['The assistant’s answer was helpful.', 'silent', 'including praise'],
+    [
+      'The assistant’s answer omitted Poland; please add it.',
+      'reply',
+      'a report of a problem with its work',
+    ],
+  ] as const)(
+    'sends the third-person rule for "%s" to both prompts',
+    async (message, choice, rule) => {
+      const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => answer(choice));
+      await createReplyDecider(env)!(message, false, true);
+      await createNewThreadDecider(env)!(message, false);
+      for (const [, init] of fetch.mock.calls) {
+        const { state, questions } = JSON.parse(String(init?.body));
+        expect(state).toContain(message);
+        expect(questions.reply.criteria[choice]).toContain(rule);
+        expect(questions.reply.criteria.silent).toContain(
+          'if it asks for nothing and reports no problem',
+        );
+      }
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('keeps the existing-thread rule for an ordinary remark addressed to nobody', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('silent'));
+    const message = 'The staging deployment completed successfully.';
+    await createReplyDecider(env)!(message, false, false);
+    const { state, questions } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(state).toContain(message);
+    expect(questions.reply.criteria.silent).toContain(
+      'small talk, a remark, or a message meant for other people',
+    );
+    expect(questions.reply.criteria.reply).toContain('takes precedence over a remark');
+  });
+
+  it('gives an alert status update precedence over the repeated problem in a new thread', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('silent'));
+    const message = 'System added note: checkout is down';
+    await createNewThreadDecider(env)!(message, true);
+    const { state, questions } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(state).toContain(message);
+    expect(questions.reply.criteria.silent).toContain('System added note');
+    expect(questions.reply.criteria.reply).toContain(
+      'An alert status update stays silent even when it repeats a problem.',
+    );
+  });
+});

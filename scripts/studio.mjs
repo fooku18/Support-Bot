@@ -382,6 +382,20 @@ try {
     );
     const env = {
       NATIVE_STUDIO: 'testing',
+      ...Object.fromEntries(
+        [
+          'NATIVE_OUTPUT_TOKENS_ANSWER',
+          'NATIVE_OUTPUT_TOKENS_EXPLORE',
+          'NATIVE_OUTPUT_TOKENS_SANDBOX',
+          'NATIVE_OUTPUT_TOKENS_REVIEW',
+          'NATIVE_DEFAULT_CODING_EFFORT',
+        ]
+          .filter((key) => d.env[key])
+          .map((key) => [key, d.env[key]]),
+      ),
+      ...(d.env.NATIVE_LENGTH_RETRIES
+        ? { NATIVE_LENGTH_RETRIES: d.env.NATIVE_LENGTH_RETRIES }
+        : {}),
       NATIVE_OBSERVABILITY_SOURCE: observabilitySource === 'native' ? 'native' : 'off',
       ...(observabilitySource === 'native'
         ? {

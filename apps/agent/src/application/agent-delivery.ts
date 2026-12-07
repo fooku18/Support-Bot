@@ -7,12 +7,15 @@ import type { IdentityRow } from './agent-options.js';
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
+import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
+import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
 import { interruptedPublications } from '../domain/publication/publication-phases.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
 import {
   answerPreview,
+  publicationLine,
   SLACK_MARKDOWN_CHARS,
   splitLongAnswer,
 } from '../domain/delivery/long-answer.js';
@@ -26,6 +29,30 @@ type Inspection = {
     ReturnType<ReturnType<typeof createNativeAgentStorage>['publicationReceipts']>
   >;
 };
+
+export function confirmedStopPublications(
+  storageDir: string | undefined,
+  taskKey: string,
+  receipts: NonNullable<Inspection['publications']>,
+): string[] {
+  const paths = storageDir ? workspacePaths(storageDir, digest(taskKey)) : undefined;
+  return receipts.flatMap((receipt) => {
+    if (receipt.outcome !== 'confirmed') return [];
+    const line = publicationLine(receipt);
+    if (!line) return [];
+    const evidence = receipt.evidence as { publicationId?: string } | null;
+    if (!paths || !evidence?.publicationId) return [line];
+    try {
+      const checkout = findCheckout(readCheckouts(paths), receipt.project);
+      const current = checkout && readPublicationItems(paths, checkout.slug);
+      const items = current?.publicationId === evidence.publicationId ? openItemText(current) : '';
+      return [items ? `${line} Open items: ${items}.` : line];
+    } catch {
+      // A damaged or expired workspace must not hide a confirmed database receipt.
+      return [line];
+    }
+  });
+}
 
 function interruptionNotice(
   storageDir: string | undefined,

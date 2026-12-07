@@ -8,6 +8,8 @@ import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
 import { createAnswerModel } from '../runtime/model.js';
+import { DEFAULT_LENGTH_RETRIES } from '../../application/output-budget.js';
+import { lengthGuard } from '../length-guard.js';
 import { stepEstimates } from '../step-estimates.js';
 
 export interface NativeAgentConfiguration {
@@ -28,6 +30,10 @@ export interface NativeAgentConfiguration {
   contextTokens: number;
   repositoryRules?: RulesMessage;
   outputTokens: number;
+  resolveOutputTokens?(): number;
+  lengthRetries?: number;
+  canRetryLength?(): boolean;
+  stepEnded?(fields: Record<string, string | number>): void;
   maxSteps: number;
   timeoutMs: number;
 }
@@ -126,6 +132,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     options.timeoutMs,
   ])
     if (!Number.isSafeInteger(n) || n < 1) throw new Error('invalid answer limits');
+  const retries = options.lengthRetries ?? DEFAULT_LENGTH_RETRIES;
   const modelOptions = {
     beforeDispatch: options.beforeDispatch,
     authorizeSearch: options.webSearch?.authorize,
@@ -224,13 +231,22 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       ...(forRun ? [attributionProcessor] : []),
       ...(unavailable.length > 0 ? [unavailableProcessor] : []),
       lastStepProcessor,
-      new ContextBudgetProcessor(options.contextTokens, options.repositoryRules),
+      new ContextBudgetProcessor(
+        options.contextTokens,
+        options.repositoryRules,
+        options.resolveOutputTokens,
+      ),
     ],
-    outputProcessors:
-      options.model.rates || options.model.accounting ? [stepEstimates(options.model, forRun)] : [],
+    outputProcessors: [
+      ...(options.model.rates || options.model.accounting
+        ? [stepEstimates(options.model, forRun)]
+        : []),
+      lengthGuard(options, retries),
+    ],
     errorProcessors: [],
     defaultOptions: {
       maxSteps: options.maxSteps,
+      maxProcessorRetries: retries,
       modelSettings: {
         maxOutputTokens: options.outputTokens,
         maxRetries: 0,
@@ -245,7 +261,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       closeOnSuspend: true,
     },
     maxRetries: 0,
-    maxProcessorRetries: 0,
+    maxProcessorRetries: retries,
     errorProcessorDefaults: false as const,
   };
 }

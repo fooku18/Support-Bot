@@ -125,7 +125,7 @@ describe('OpenAI Responses durable execution', () => {
       instructions: 'Use the clarification tool when required.',
       tools: {},
       beforeDispatch: async () => {},
-      contextTokens: 1024,
+      contextTokens: 8_000,
       outputTokens: 128,
       maxSteps: 2,
       timeoutMs: 600000,

@@ -1,6 +1,14 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { createNativeAgentDelivery } from '../../src/application/agent-delivery.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { savePublicationItems } from '../../src/domain/publication/requirements.js';
+import {
+  confirmedStopPublications,
+  createNativeAgentDelivery,
+} from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 
@@ -70,6 +78,72 @@ function fixture(text: string) {
   );
   return { service, delivery, actions };
 }
+
+it('adds current open items only to their confirmed publication in stop notices', ({
+  onTestFinished,
+}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-publications-'));
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const paths = workspacePaths(dir, sha('task'));
+  const checkout = {
+    project: 'group/repo',
+    projectId: 7,
+    slug: 'chosen-slug',
+    host: 'gitlab.example',
+    verifications: [],
+  };
+  fs.mkdirSync(paths.root, { recursive: true });
+  const index = path.join(paths.root, 'checkouts.json');
+  fs.writeFileSync(index, JSON.stringify({ version: 3, checkouts: [checkout] }));
+  const receipt = {
+    outcome: 'confirmed',
+    project: checkout.project,
+    run_id: runId,
+    evidence: {
+      project: checkout.project,
+      branch: 'task',
+      commit: 'abc',
+      mrUrl: 'https://gitlab.example/group/repo/-/merge_requests/3',
+      publicationId: runId,
+    },
+  };
+  const publication = {
+    version: 1,
+    publicationId: runId,
+    projectId: 7,
+    mrIid: 3,
+    commit: 'abc',
+    items: [
+      {
+        id: 'item-1',
+        job: 'lint',
+        kind: 'not run',
+        reason: 'job skipped',
+        state: { kind: 'open' },
+      },
+    ],
+  } as const;
+  const [verified] = confirmedStopPublications(undefined, 'task', [receipt]);
+  expect(verified).toContain(receipt.evidence.mrUrl);
+  savePublicationItems(paths, checkout.slug, { ...publication, items: [...publication.items] });
+  const lines = confirmedStopPublications(dir, 'task', [
+    receipt,
+    { ...receipt, outcome: 'uncertain' },
+  ]);
+  expect(lines).toEqual([`${verified} Open items: !3 ${runId} item-1 (lint: job skipped).`]);
+  expect(
+    confirmedStopPublications(dir, 'task', [
+      { ...receipt, evidence: { ...receipt.evidence, publicationId: owner } },
+    ]),
+  ).toEqual([verified]);
+  savePublicationItems(paths, checkout.slug, {
+    ...publication,
+    items: [{ ...publication.items[0], state: { kind: 'pipeline', pipelineId: 2, jobId: 5 } }],
+  });
+  expect(confirmedStopPublications(dir, 'task', [receipt])).toEqual([verified]);
+  fs.writeFileSync(index, 'unreadable');
+  expect(confirmedStopPublications(dir, 'task', [receipt])).toEqual([verified]);
+});
 
 describe('long answer delivery', () => {
   it('sends an answer within the limit whole, without a file or export authority', async () => {

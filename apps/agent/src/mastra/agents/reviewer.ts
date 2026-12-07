@@ -1,3 +1,4 @@
+import { outputBudget } from '../../application/output-budget.js';
 import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import type { InputProcessor } from '@mastra/core/processors';
@@ -55,6 +56,7 @@ export async function runReview(options: {
   timeoutMs: number;
   outputTokens: number;
 }): Promise<ReviewOutcome> {
+  const { outputTokens } = outputBudget(options, 'review', options.model.selection);
   let reported: ReviewReport | undefined;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]);
   const lastStep: InputProcessor = {
@@ -90,7 +92,14 @@ export async function runReview(options: {
         },
       }),
     },
-    inputProcessors: [lastStep, new ContextBudgetProcessor(options.model.selection.contextTokens)],
+    inputProcessors: [
+      lastStep,
+      new ContextBudgetProcessor(
+        options.model.selection.contextTokens,
+        undefined,
+        () => outputTokens,
+      ),
+    ],
     outputProcessors:
       options.model.rates || options.model.accounting ? [stepEstimates(options.model)] : [],
   });
@@ -101,7 +110,7 @@ export async function runReview(options: {
       stopWhen: ({ steps }: { steps: unknown[] }) =>
         reported !== undefined || steps.length >= REVIEW_MAX_STEPS,
       abortSignal: signal,
-      modelSettings: { maxOutputTokens: options.outputTokens, maxRetries: 0 },
+      modelSettings: { maxOutputTokens: outputTokens, maxRetries: 0 },
       toolCallConcurrency: 1,
     });
     await output.getFullOutput();

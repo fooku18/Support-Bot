@@ -27,6 +27,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Slack shows `Stopped.`, the held answer stays out of the thread, and the next request can receive its own answer.
 - **Boundaries.** The T4 case uses a mention while work is held. The runner adds a mention unless the scenario opts out. Bare `cancel`, cancel while waiting for input, and cancel during presentation need their own evidence. The [adapter restart tests](../apps/slack/test/native-run-status.test.ts) exercise status-line cleanup after delivery. Progress indicators are best effort, so check the cancellation receipt and the thread for delivery. [Control behavior](agent-progress.md) · [Scenario runner](../tests/live/run.mjs)
 
+### Retry a run that stopped without an answer
+
+- **Ask.** Retry work after the assistant stopped without an answer.
+- **Variants.** A stopped automatic answer retries with read-only authority. A stopped coding run retries in its original phase.
+- **Entry point.** The original requester mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` ends the retry opportunity.
+- **Source of truth.** [Output cap and admission plan](../plans/output-cap.md).
+- **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message.
+- **Checks.** T1 uses scripted Vertex and Anthropic streams for discarded tool calls, retry bounds, billing and provider ambiguity. T3 `application` exercises cold resume, concurrent admission, original request recovery after memory eviction, owner changes, read-only MCP and cancellation. [Length fixtures](../apps/agent/test/runtime/length-guard.test.ts) · [Native admission checks](../tests/integration/mastra/durable-answer-vertical.ts) · [T4 Slack stop, read-only status and fresh retry](../tests/live/scenarios/stub/output-cap.json)
+- **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop identifies the model, output budget, attempted retries and confirmed publications, and suppresses partial text.
+- **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. Replies to pending questions use their existing control.
+
 ### Answer the bot's follow-up question
 
 - **Ask.** The bot asked me a question. Resume a paused request or find out why my reply was ignored.

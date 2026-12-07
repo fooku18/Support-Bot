@@ -65,7 +65,17 @@ function readEvent(line: string, usage: Usage, stream: { terminal: boolean; erro
     const data =
       event.message?.usage ?? event.response?.usage ?? event.usageMetadata ?? event.usage;
     const input = data?.input_tokens ?? data?.promptTokenCount;
-    const output = data?.output_tokens ?? data?.candidatesTokenCount;
+    const candidates = data?.candidatesTokenCount ?? 0;
+    const thoughts = data?.thoughtsTokenCount ?? 0;
+    const output =
+      data?.output_tokens ??
+      ((data?.candidatesTokenCount !== undefined || data?.thoughtsTokenCount !== undefined) &&
+      Number.isSafeInteger(candidates) &&
+      candidates >= 0 &&
+      Number.isSafeInteger(thoughts) &&
+      thoughts >= 0
+        ? candidates + thoughts
+        : undefined);
     if (Number.isSafeInteger(input) && input >= 0) usage.inputTokens = input;
     if (Number.isSafeInteger(output) && output >= 0) usage.outputTokens = output;
     if (

@@ -242,17 +242,18 @@ The tools column names the kinds the driver assigns (the `--tools` kinds).
 
 Stub suite (T4), `tests/live/scenarios/stub/`:
 
-| Scenario                 | Tools | Also needs                                  | What it shows                                                                                            |
-| ------------------------ | ----- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `answer-continuity.json` | None  |                                             | Slack renders a native table. The model recalls the correction only in its thread.                       |
-| `thread-followup.json`   | None  |                                             | Working indication, an unmentioned follow-up and a mention in a thread                                   |
-| `ask-resume.json`        | None  |                                             | `ask_user` suspends the run; `continue <answer>` resumes it                                              |
-| `cancel.json`            | None  |                                             | `cancel` stops a running request; no answer arrives; the next request works                              |
-| `files.json`             | None  |                                             | A file and a bot-style message with attachment fields and blocks reach the model                         |
-| `long-reply.json`        | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit |
-| `no-answer.json`         | None  |                                             | A resumed run that ends without text delivers the no-answer notice under `⚠️ Stopped`, without narration |
-| `message-lifecycle.json` | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                |
-| `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                     |
+| Scenario                 | Tools | Also needs                                  | What it shows                                                                                                                |
+| ------------------------ | ----- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `answer-continuity.json` | None  |                                             | Slack renders a native table. The model recalls the correction only in its thread.                                           |
+| `thread-followup.json`   | None  |                                             | Working indication, an unmentioned follow-up and a mention in a thread                                                       |
+| `ask-resume.json`        | None  |                                             | `ask_user` suspends the run; `continue <answer>` resumes it                                                                  |
+| `cancel.json`            | None  |                                             | `cancel` stops a running request; no answer arrives; the next request works                                                  |
+| `files.json`             | None  |                                             | A file and a bot-style message with attachment fields and blocks reach the model                                             |
+| `long-reply.json`        | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit                     |
+| `no-answer.json`         | None  |                                             | A resumed run that ends without text delivers the no-answer notice under `⚠️ Stopped`, without narration                     |
+| `output-cap.json`        | None  |                                             | A partial response stops, an unmentioned follow-up is silent, a status turn is read-only and the original requester retries. |
+| `message-lifecycle.json` | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                                    |
+| `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                                         |
 
 Tool reads through the CLI runtime and the egress proxy have no stub
 scenario: T3 `tools` proves them with the real images against synthetic

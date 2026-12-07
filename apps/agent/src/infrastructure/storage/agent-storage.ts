@@ -19,14 +19,14 @@ import {
 
 const ignoreHeldConnectionError = () => undefined;
 
-export async function cancelFix(
+export async function cancelCurrentRun(
   client: Pick<PoolClient, 'query'>,
   runId: string,
   actor: string,
   taskKey: string,
   owner: string,
 ) {
-  // Serialize a fix cancellation with retry admission's ownership transfer.
+  // Serialize cancellation with the task's stop marker and ownership transfer.
   const current = await client.query(
     `WITH current_owner AS (
       SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4 FOR SHARE
@@ -309,8 +309,8 @@ export function createNativeAgentStorage(pool: Pool) {
       return evidence;
     };
   }
-  async function retain(r: IdentityRow, text: string) {
-    await pool.query(
+  async function retain(r: IdentityRow, text: string, db: Pick<PoolClient, 'query'> = pool) {
+    await db.query(
       `INSERT INTO native_agents.deliveries VALUES($1,$2,$3,$4,$5,'retained',NULL)
       ON CONFLICT DO NOTHING`,
       [r.run_id, randomUUID(), text, digest(text), Buffer.byteLength(text)],

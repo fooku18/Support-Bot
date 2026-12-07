@@ -165,3 +165,36 @@ it('checks search authority before every dispatch and prevents a revoked follow-
   expect(f.requests).toHaveLength(1);
   expect(f.authorize).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  { name: 'executed', blocks: [searchCall(), searchResult()] },
+  { name: 'ambiguous', blocks: [] },
+])('stops without a second request after a truncated $name hosted search', async ({ blocks }) => {
+  const f = await setup(true, (res) => send(res, blocks, 'max_tokens'));
+  expect(await f.run()).toMatchObject({ uncertain: true });
+  expect(f.requests).toHaveLength(1);
+});
+
+it('recovers a truncated Anthropic step without replaying its tool call', async () => {
+  const f = await setup(false, (res, index) =>
+    index === 1
+      ? send(
+          res,
+          [
+            {
+              type: 'tool_use',
+              id: 'discarded-ask',
+              name: 'ask_user',
+              input: { question: 'Discard me?' },
+            },
+          ],
+          'max_tokens',
+        )
+      : send(res, [text('Complete answer.')]),
+  );
+  const result = await f.run();
+  expect(result).toMatchObject({ uncertain: false, text: 'Complete answer.' });
+  expect(result.suspended).toBeUndefined();
+  expect(f.requests).toHaveLength(2);
+  expect(JSON.stringify(f.requests[1]!.body)).not.toContain('discarded-ask');
+});

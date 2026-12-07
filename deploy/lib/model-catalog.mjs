@@ -36,6 +36,9 @@ const MODEL_ID = {
   'vertex-claude': /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,109}(?:@[0-9]{8})?$/,
   'vertex-gemini': /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/,
 };
+function validOutputCap(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
 function validModelKey(value) {
   return typeof value === 'string' && MODEL_KEY_PATTERN.test(value) && value !== 'default';
 }
@@ -55,10 +58,19 @@ function parseModelCatalog(raw, defaultKey) {
   const entries = models.map((entry) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('MODEL_CATALOG entries must be objects');
-    const { key, route, model, label, webSearch, contextTokens } = entry;
+    const { key, route, model, label, webSearch, contextTokens, maxOutputTokens } = entry;
     if (
       Object.keys(entry).some(
-        (name) => !['key', 'route', 'model', 'label', 'webSearch', 'contextTokens'].includes(name),
+        (name) =>
+          ![
+            'key',
+            'route',
+            'model',
+            'label',
+            'webSearch',
+            'contextTokens',
+            'maxOutputTokens',
+          ].includes(name),
       )
     )
       throw new Error('MODEL_CATALOG entry has an unknown field');
@@ -87,6 +99,8 @@ function parseModelCatalog(raw, defaultKey) {
         contextTokens > MAX_CONTEXT_TOKENS)
     )
       throw new Error('MODEL_CATALOG entry has an invalid contextTokens budget');
+    if (Object.hasOwn(entry, 'maxOutputTokens') && !validOutputCap(maxOutputTokens))
+      throw new Error('MODEL_CATALOG entry has an invalid maxOutputTokens budget');
     keys.add(key);
     return {
       key,
@@ -94,6 +108,7 @@ function parseModelCatalog(raw, defaultKey) {
       model,
       ...(typeof label === 'string' ? { label } : {}),
       webSearch: webSearch === true,
+      ...(validOutputCap(maxOutputTokens) ? { maxOutputTokens } : {}),
       contextTokens: contextTokens ?? DEFAULT_CONTEXT_TOKENS,
     };
   });
@@ -227,6 +242,7 @@ export {
   sameModelConversation,
   stubModelCatalog,
   validModelKey,
+  validOutputCap,
   vertexModelLocation,
   vertexPublisherBase,
 };

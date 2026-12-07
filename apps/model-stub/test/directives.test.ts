@@ -49,6 +49,15 @@ describe('respond', () => {
     expect(replyText(o)).toBe('served after cancel');
   });
 
+  it('repeats a length response across processor feedback until a fresh request', () => {
+    const messages = [
+      user('STUB_LENGTH'),
+      user('<system-reminder>Retry smaller</system-reminder>'),
+    ];
+    expect(respond({ messages })).toMatchObject({ stopReason: 'max_tokens' });
+    expect(replyText(respond({ messages: [...messages, user('retry')] }))).toMatch(/^STUB_OK /);
+  });
+
   it('answers STUB_OK with a request digest without a directive', () => {
     const messages = [user('hello')];
     expect(replyText(respond({ messages }))).toBe(`STUB_OK ${digest(JSON.stringify(messages))}`);

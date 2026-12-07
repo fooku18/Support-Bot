@@ -426,6 +426,8 @@ async function inProcessSuite() {
   const phases = [
     'mcp',
     'mcp-cold',
+    'length-suspend',
+    'length-resume',
     'discovery',
     'discovery-cold',
     'checks',

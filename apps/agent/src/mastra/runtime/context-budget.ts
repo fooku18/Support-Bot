@@ -1,5 +1,8 @@
+import { DEFAULT_OUTPUT_TOKENS } from '../../application/output-budget.js';
+import { isStandardSchemaWithJSON, standardSchemaToJSONSchema } from '@mastra/core/schema';
 import { TripWire } from '@mastra/core/agent';
 import type {
+  ProcessInputStepArgs,
   ProcessLLMRequestArgs,
   ProcessLLMRequestResult,
   Processor,
@@ -228,23 +231,59 @@ export class ContextBudgetProcessor implements Processor<'context-budget'> {
   constructor(
     private readonly limit: number,
     private readonly rules?: RulesMessage,
+    private readonly outputCap?: () => number,
   ) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('invalid context budget');
   }
+  async processInputStep({ tools, activeTools, modelSettings, state }: ProcessInputStepArgs) {
+    const cap = this.outputCap?.() ?? modelSettings?.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS;
+    const declarations = [];
+    for (const [name, tool] of Object.entries(tools ?? {})) {
+      if ((activeTools && !activeTools.includes(name)) || !tool || typeof tool !== 'object')
+        continue;
+      const schema =
+        'parameters' in tool
+          ? tool.parameters
+          : 'inputSchema' in tool
+            ? tool.inputSchema
+            : undefined;
+      const inputSchema = isStandardSchemaWithJSON(schema)
+        ? standardSchemaToJSONSchema(schema, { io: 'input' })
+        : schema && typeof schema === 'object' && 'jsonSchema' in schema
+          ? await schema.jsonSchema
+          : schema;
+      declarations.push({
+        name,
+        description: 'description' in tool ? tool.description : undefined,
+        inputSchema,
+      });
+    }
+    const schemas = declarations.length ? textTokens(JSON.stringify(declarations)) : 0;
+    state.promptLimit = this.limit - Math.max(0, cap - DEFAULT_OUTPUT_TOKENS) - schemas;
+    if (this.outputCap) return { modelSettings: { ...modelSettings, maxOutputTokens: cap } };
+  }
   processLLMRequest({
     prompt,
+    state,
   }: ProcessLLMRequestArgs): ProcessLLMRequestResult | Promise<ProcessLLMRequestResult> {
-    if (!this.rules) return this.fit(prompt, null);
-    return this.rules(rulesMessageChars(this.limit)).then((text) => this.fit(prompt, text));
+    const limit = typeof state?.promptLimit === 'number' ? state.promptLimit : this.limit;
+    if (limit <= 0)
+      throw new TripWire(
+        'Output and tool schemas exceed the context budget',
+        { retry: false },
+        this.id,
+      );
+    if (!this.rules) return this.fit(prompt, null, limit);
+    return this.rules(rulesMessageChars(limit)).then((text) => this.fit(prompt, text, limit));
   }
 
-  private fit(prompt: Prompt, text: string | null): ProcessLLMRequestResult {
+  private fit(prompt: Prompt, text: string | null, limit: number): ProcessLLMRequestResult {
     if (text === null) {
-      const fitted = fitContext(prompt, this.limit);
+      const fitted = fitContext(prompt, limit);
       return fitted === prompt ? {} : { prompt: fitted };
     }
     const rules = note(text);
-    const fitted = [...fitContext(prompt, this.limit - estimatePromptTokens(rules))];
+    const fitted = [...fitContext(prompt, limit - estimatePromptTokens(rules))];
     const at = fitted.findIndex((message) => message.role !== 'system');
     fitted.splice(at < 0 ? fitted.length : at, 0, rules);
     return { prompt: fitted };

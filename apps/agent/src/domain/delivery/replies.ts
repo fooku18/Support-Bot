@@ -95,8 +95,17 @@ export function transitionReply(kind: 'route' | 'plan', model: string): string {
 export function noAnswerNotice({
   reason,
   maxSteps,
+  length,
 }: {
   reason: 'none' | 'step_limit' | 'deadline' | 'length';
+  length?: {
+    model: string;
+    outputTokens: number;
+    source: string;
+    retries: number;
+    limit?: string;
+    publications: string[];
+  };
   maxSteps: number;
 }): string {
   const why =
@@ -107,7 +116,26 @@ export function noAnswerNotice({
         : reason === 'length'
           ? " because the model's reply reached its output limit"
           : '';
-  return `This run ended without a final answer${why}. Mention me in this thread to ask for a summary or another attempt.`;
+  const notice = `This run ended without a final answer${why}. Mention me in this thread to ask for a summary or another attempt.`;
+  if (reason !== 'length' || !length) return notice;
+  const limits: Record<string, string> = {
+    step_limit: 'the step limit',
+    deadline: 'the final-answer time reserve',
+    total_retries: 'the total retry limit',
+    consecutive_retries: 'the consecutive retry limit',
+    authority: 'the current authorization',
+  };
+  return [
+    notice,
+    `Model: ${length.model}. Output cap: ${length.outputTokens} tokens including reasoning (${length.source} limit). Retries attempted: ${length.retries}.`,
+    ...(length.limit && limits[length.limit]
+      ? [`Recovery stopped at ${limits[length.limit]}.`]
+      : []),
+    length.publications.length
+      ? ['Confirmed publications:', ...length.publications].join('\n')
+      : 'No confirmed publications for this run.',
+    'The original requester can mention the assistant with “retry” in this thread to start a fresh run.',
+  ].join('\n');
 }
 
 /**
