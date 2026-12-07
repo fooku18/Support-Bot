@@ -718,6 +718,20 @@ describe("marking the task's draft merge request ready", () => {
     expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
   });
 
+  it.each([
+    ['published as draft', PIPELINE_RUNNING_LINE + '\n'],
+    ['drafted manually after publication', ''],
+  ])('describes an accepted failed pipeline for an MR %s', async (_label, pipelineLine) => {
+    const section = `${BOT_START}\n${pipelineLine}[task:${TASK}]\n${BOT_END}`;
+    const seen = runtime(true, () => draftMr({ description: `Intro.\n${section}\nOutro.` }));
+    expect(await handleGitlab(markReady({ accepted_failed_pipeline_id: 42 }))).toMatchObject({
+      status: 'completed',
+    });
+    expect(JSON.parse(seen[2]!.body as string).description).toBe(
+      `Intro.\n${BOT_START}\nPipeline: 42 failed on ${SHA.slice(0, 12)}. An authorized person accepted the failures proven on the target branch. Marked ready.\n[task:${TASK}]\n${BOT_END}\nOutro.`,
+    );
+  });
+
   it("replaces the section's running pipeline line, and keeps a person's text", async () => {
     const section = `${BOT_START}\n## How I verified\n\n${PIPELINE_RUNNING_LINE}\n[task:${TASK}]\n${BOT_END}`;
     let seen = runtime(true, () =>

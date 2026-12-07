@@ -31,7 +31,7 @@
  * read (`replaceWatch`), and never while a run of the workspace is active:
  * a publication during a pass's reads stays.
  */
-import { compareTarget } from '../../domain/publication/target-comparison.js';
+import { compareTarget, sameTargetProof } from '../../domain/publication/target-comparison.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { publicationFooter } from '../../integrations/gitlab/mr-bot-section.js';
 import {
@@ -209,19 +209,41 @@ interface Job {
   failure_reason?: string;
 }
 
-function isOpenMissingCase(item: PublicationItem) {
-  return item.kind === 'missing-case' && item.state.kind === 'open';
+function isBlockingFailure(job: Job) {
+  return job.status === 'failed' && job.allow_failure !== true;
 }
 
-function applyJobResults(items: PublicationItem[], pipelineId: number, jobs: Job[]) {
+function canAccept(item: PublicationItem) {
+  return (
+    item.state.kind === 'open' &&
+    (item.kind === 'missing-case' || (item.kind === 'preexisting' && !!item.targetEvidence))
+  );
+}
+
+function applyJobResults(items: PublicationItem[], pipeline: Pipeline, jobs: Job[]) {
   const passed = new Map(
     jobs.filter((job) => job.status === 'success').map((job) => [job.name, job.id]),
   );
   for (const item of items) {
-    if (item.job === null || item.state.kind === 'superseded' || item.state.kind === 'person')
+    if (item.job === null || item.state.kind === 'superseded') continue;
+    const proof = item.targetEvidence;
+    if (
+      item.state.kind === 'person' &&
+      pipeline.status === 'failed' &&
+      proof?.pipelineId === pipeline.id &&
+      jobs.some(
+        (job) =>
+          job.id === proof.jobId &&
+          job.stage === proof.stage &&
+          job.name === item.job &&
+          job.status === 'failed' &&
+          job.allow_failure !== true,
+      )
+    )
       continue;
     const jobId = passed.get(item.job);
-    item.state = jobId === undefined ? { kind: 'open' } : { kind: 'pipeline', pipelineId, jobId };
+    item.state =
+      jobId === undefined ? { kind: 'open' } : { kind: 'pipeline', pipelineId: pipeline.id, jobId };
   }
 }
 
@@ -572,13 +594,13 @@ export class CiWatchPoller {
     });
     const commands = targets.flatMap(({ record }) =>
       record.items
-        .filter(isOpenMissingCase)
+        .filter(canAccept)
         .map((item) => `\`accept !${record.mrIid} ${record.publicationId} ${item.id}\``),
     );
     const list = commands.length
       ? commands.slice(0, 10).join('\n') +
         (commands.length > 10 ? `\nand ${commands.length - 10} more` : '')
-      : 'There are no open missing cases to accept in this thread.';
+      : 'There are no open decisions to accept in this thread.';
     if (!reference) return list;
     const [mr, publicationId, itemId] = reference.split(/\s+/);
     const target = targets.find(
@@ -589,8 +611,7 @@ export class CiWatchPoller {
     const item = record.items.find((candidate) => candidate.id === itemId);
     if (!item) return `That item is not in this publication.\n${list}`;
     if (item.state.kind !== 'open') return `${mr} item ${item.id} is already cleared.`;
-    if (item.kind !== 'missing-case')
-      return `${mr} item ${item.id} requires runner evidence. It stays open.`;
+    if (!canAccept(item)) return `${mr} item ${item.id} requires runner evidence. It stays open.`;
     const stops = readStops(storageDir, workspaceId);
     const guard = () => {
       if (
@@ -604,17 +625,6 @@ export class CiWatchPoller {
     const current = await this.recoveryMr(workspaceId, intent);
     if (!current || current.state !== 'opened' || current.sha !== record.commit)
       return `The open task MR and its published head could not be confirmed. No decision was recorded.\n${list}`;
-    await authorize();
-    guard();
-    item.state = { kind: 'person', userId: actor.userId, messageTs: actor.messageTs };
-    savePublicationItems(paths, slug, record);
-    const accepted = `<@${actor.userId}> accepted ${mr} item ${item.id} without an acceptance case.`;
-    const watch = readWatch(storageDir, workspaceId, slug);
-    if (watch === null)
-      return `${accepted} The watch could not be read. Check the pipeline in GitLab.`;
-    if (watch && !watch.ended)
-      return `${accepted} The watch will check the pipeline before marking ready.`;
-    if (!this.options.ready || !isDraftMergeRequest(current)) return accepted;
     const destination = {
       ...intent,
       slug,
@@ -623,28 +633,104 @@ export class CiWatchPoller {
       sha: record.commit,
       publishedAtMs: record.publishedAtMs ?? intent.updatedAtMs,
     };
+    if (item.kind === 'preexisting') {
+      try {
+        const pipeline = await this.selectedPipeline(destination, true);
+        if (pipeline?.status !== 'failed' || pipeline.id !== item.targetEvidence?.pipelineId)
+          return `${mr} item ${item.id} has no proof for the currently selected failed pipeline. No decision was recorded.`;
+        const check = await this.checkTargetItems(destination, pipeline, record.items);
+        if (!check.confirmed.has(item))
+          return `${mr} item ${item.id} no longer has matching target evidence. ${check.summary} No decision was recorded.`;
+        const observed = await this.recoveryMr(workspaceId, intent);
+        if (observed?.state !== 'opened' || observed.sha !== record.commit)
+          return 'The open task MR and its published head could not be confirmed. No decision was recorded.';
+      } catch (error) {
+        return `The target evidence could not be confirmed. No decision was recorded. Check the pipeline in GitLab (${error instanceof WatchEnd ? error.text : message(error)}).`;
+      }
+    }
+    await authorize();
+    if (
+      item.kind === 'preexisting' &&
+      !(await this.stillFailed(destination, item.targetEvidence!.pipelineId))
+    )
+      return 'The selected failed pipeline changed or could not be confirmed. No decision was recorded.';
+    guard();
+    item.state = { kind: 'person', userId: actor.userId, messageTs: actor.messageTs };
+    savePublicationItems(paths, slug, record);
+    const accepted =
+      item.kind === 'missing-case'
+        ? `<@${actor.userId}> accepted ${mr} item ${item.id} without an acceptance case.`
+        : `<@${actor.userId}> accepted ${mr} item ${item.id} for failed pipeline ${item.targetEvidence!.pipelineId}.`;
+    const watch = readWatch(storageDir, workspaceId, slug);
+    if (watch === null)
+      return `${accepted} The watch could not be read. Check the pipeline in GitLab.`;
+    const hasTargetEvidence = record.items.some((entry) => entry.targetEvidence);
+    if (watch && !watch.ended && !hasTargetEvidence)
+      return `${accepted} The watch will check the pipeline before marking ready.`;
+    if (!this.options.ready || !isDraftMergeRequest(current)) return accepted;
     try {
-      const pipeline = await this.selectedPipeline(destination);
-      if (pipeline?.status !== 'success')
+      const pipeline = await this.selectedPipeline(destination, hasTargetEvidence);
+      let acceptedJobIds: Set<number> | undefined;
+      if (pipeline?.status === 'failed' && hasTargetEvidence) {
+        const check = await this.checkTargetItems(destination, pipeline, record.items);
+        guard();
+        applyJobResults(record.items, pipeline, check.jobs);
+        savePublicationItems(paths, slug, record);
+        const undecided = check.failures.filter(
+          (job) =>
+            !record.items.some(
+              (entry) =>
+                check.confirmed.has(entry) &&
+                entry.state.kind === 'person' &&
+                entry.targetEvidence?.jobId === job.id,
+            ),
+        );
+        if (!check.failures.length || undecided.length) {
+          const names = undecided
+            .slice(0, 10)
+            .map((job) => job.name)
+            .join(', ');
+          const remaining = names
+            ? ` Still unconfirmed: ${names}${undecided.length > 10 ? ' and more' : ''}.`
+            : '';
+          return `${accepted} Pipeline ${pipeline.id} failed. ${check.summary}${remaining} ${mr} stays a draft.`;
+        }
+        acceptedJobIds = new Set(check.failures.map((job) => job.id));
+      } else if (pipeline?.status !== 'success')
         return `${accepted} ${mr} stays a draft. ${pipeline ? `Pipeline ${pipeline.id} is ${pipeline.status}.` : 'No matching pipeline was found.'}`;
-      if (record.items.some((entry) => entry.job !== null)) {
+      else if (record.items.some((entry) => entry.job !== null)) {
         const jobs = await this.pipelineJobs(destination, pipeline);
         guard();
-        applyJobResults(record.items, pipeline.id, jobs);
+        applyJobResults(record.items, pipeline, jobs);
         savePublicationItems(paths, slug, record);
       }
       if (record.items.some((entry) => entry.state.kind === 'open'))
         return `${accepted} Other verification items are still open. ${mr} stays a draft.`;
       await authorize();
+      if (acceptedJobIds) {
+        if (!(await this.stillFailed(destination, pipeline.id)))
+          return `${accepted} The selected failed pipeline changed or could not be confirmed. Check readiness in GitLab.`;
+        const jobs = await this.pipelineJobs(destination, pipeline);
+        const currentIds = new Set(jobs.filter(isBlockingFailure).map((job) => job.id));
+        if (
+          acceptedJobIds.size !== currentIds.size ||
+          [...acceptedJobIds].some((id) => !currentIds.has(id))
+        )
+          return `${accepted} The blocking jobs changed. ${mr} stays a draft. Check the pipeline in GitLab.`;
+      }
+      const failedPipelineId = acceptedJobIds ? pipeline.id : undefined;
       guard();
       const result = await this.options.gitlab(
         intent.assignment,
         intent.host,
-        this.readyOperation(workspaceId, intent, record.mrIid, record.commit),
+        this.readyOperation(workspaceId, intent, record.mrIid, record.commit, failedPipelineId),
         guard,
       );
       return (
         accepted +
+        (failedPipelineId
+          ? ` Pipeline ${failedPipelineId} failed; the target failures were accepted.`
+          : '') +
         this.readyText(workspaceId, destination, true, result, (key, why) => new WatchEnd(key, why))
       );
     } catch (error) {
@@ -978,8 +1064,8 @@ export class CiWatchPoller {
       publication && publication.publicationId === watch.publicationId
         ? openItemText(publication)
         : '';
-    const hint = publication?.items.some(isOpenMissingCase)
-      ? ' Reply `accept` to list the missing-case commands.'
+    const hint = publication?.items.some(canAccept)
+      ? ' Reply `accept` to list the available decisions.'
       : '';
     const final: CiWatch = {
       ...watch,
@@ -1188,7 +1274,7 @@ export class CiWatchPoller {
             current.projectId !== watch.projectId
           )
             return false;
-          applyJobResults(current.items, pipeline.id, selectedJobs);
+          applyJobResults(current.items, pipeline, selectedJobs);
           savePublicationItems(paths, watch.slug, current);
           return true;
         });
@@ -1310,14 +1396,57 @@ export class CiWatchPoller {
     await this.admit(workspaceId, next, pipeline, failed, hooks);
   }
 
-  private async selectedPipeline(watch: PipelineTarget & { mrIid: number }) {
-    const pipelines = dataOf<unknown[]>(
-      await this.read(watch, 'get_merge_request_pipelines', {
-        merge_request_iid: watch.mrIid,
-        per_page: 20,
-      }),
-      `the pipelines of !${watch.mrIid}`,
+  private async checkTargetItems(
+    destination: PipelineTarget & { mrIid: number; mrUrl: string; targetBranch: string },
+    pipeline: Pipeline,
+    items: PublicationItem[],
+  ) {
+    const jobs = await this.pipelineJobs(destination, pipeline);
+    const failures = jobs.filter(isBlockingFailure);
+    const anchor = items.find((item) => item.targetEvidence?.pipelineId === pipeline.id)
+      ?.targetEvidence?.target;
+    const comparison = await compareTarget(
+      anchor,
+      destination.targetBranch,
+      pipeline.id,
+      failures,
+      (operation, args) => this.read(destination, operation, args),
+      (id) => this.pipelineJobs(destination, { ...pipeline, id, web_url: '' }, 100),
     );
+    const confirmed = new Set<PublicationItem>();
+    for (const job of failures) {
+      const proof = comparison.proven.get(job.id);
+      for (const item of items) {
+        if (
+          item.kind === 'preexisting' &&
+          item.job === job.name &&
+          sameTargetProof(item.targetEvidence, proof)
+        )
+          confirmed.add(item);
+      }
+    }
+    return { jobs, failures, confirmed, summary: comparison.summary };
+  }
+
+  private async stillFailed(destination: PipelineTarget & { mrIid: number }, id: number) {
+    const current = await this.selectedPipeline(destination, true).catch(() => undefined);
+    return current?.id === id && current.status === 'failed';
+  }
+
+  private async selectedPipeline(
+    watch: PipelineTarget & { mrIid: number },
+    requireComplete = false,
+  ) {
+    const result = await this.read(watch, 'get_merge_request_pipelines', {
+      merge_request_iid: watch.mrIid,
+      per_page: 20,
+    });
+    const pipelines = dataOf<unknown[]>(result, `the pipelines of !${watch.mrIid}`);
+    if (
+      requireComplete &&
+      (result.truncated || !Array.isArray(pipelines) || !pipelines.every(isPipeline))
+    )
+      throw new Error('incomplete MR pipeline list');
     return this.pipelineOf(watch, (Array.isArray(pipelines) ? pipelines : []).filter(isPipeline));
   }
 
@@ -1351,6 +1480,7 @@ export class CiWatchPoller {
     intent: PublicationIntent,
     mrIid: number,
     sha: string,
+    failedPipelineId?: number,
   ) {
     return validateGitlabOperation('mark_merge_request_ready', {
       project: String(intent.projectId),
@@ -1358,6 +1488,7 @@ export class CiWatchPoller {
       task: workspaceId,
       expected_target_branch: intent.targetBranch,
       expected_sha: sha,
+      ...(failedPipelineId ? { accepted_failed_pipeline_id: failedPipelineId } : {}),
       reviewers: this.options.ready?.reviewers ?? [],
     });
   }

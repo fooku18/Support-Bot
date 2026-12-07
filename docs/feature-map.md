@@ -90,15 +90,15 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
 - **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
 
-### Accept a missing case on a published change
+### Accept a verification item on a published change
 
-- **Ask.** Accept the missing verification case for this merge request.
+- **Ask.** Accept the missing case or a failure proven on the target branch for this merge request.
 - **Variants.** Decide while CI runs or after the watch ends, including after an agent restart.
-- **Entry point.** Reply `accept` in the coding thread and copy the command for the missing case.
+- **Entry point.** Reply `accept` in the coding thread and copy the command for the item.
 - **Source of truth.** [Requester controls](sandbox.md#the-pipeline-watch).
-- **Prerequisites.** A current task MR with an open missing case and a participant authorized to close it.
+- **Prerequisites.** A current task MR with a missing case or target-proven failure and a participant authorized to close it.
 - **Checks.** T1 checks Slack routing and item eligibility. T3 sandbox exercises the decision during CI and after watch removal and restart. [Slack routing tests](../apps/slack/test/native-channel-commands.test.ts) · [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
-- **Observable success.** The agent records the decision on that publication. Readiness requires a successful selected pipeline and clearance of all open items.
+- **Observable success.** The agent records the decision on that publication. Every open item must clear. A failed selected pipeline requires a current proof and an explicit decision for each blocking job.
 - **Boundaries.** T3 uses synthetic events. The designated Slack instance remains the release gate.
 
 ## Application Settings

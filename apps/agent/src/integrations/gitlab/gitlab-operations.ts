@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v11).
+ * Typed GitLab operations over the REST API (contract v12).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -29,7 +29,7 @@
  * `set_merge_request_state` (closes a task merge request, or reopens one the
  * token's user closed, after the same check),
  * `mark_merge_request_ready` (drops the draft prefix and adds reviewers once
- * the pipeline of the expected commit passed, or restores ready after a refused push),
+ * CI passes or all target failures are accepted, or restores ready after a refused push),
  * `mark_merge_request_draft` (sets the draft title on the expected old head) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
@@ -40,7 +40,7 @@
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 11;
+export const GITLAB_CONTRACT_VERSION = 12;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -874,7 +874,12 @@ export type ValidatedGitlabArgs =
       expected_target_branch: string;
       expected_sha: string;
     } & (
-      | { kind: 'mark_merge_request_ready'; reviewers: string[]; restore?: true }
+      | {
+          kind: 'mark_merge_request_ready';
+          reviewers: string[];
+          restore?: true;
+          accepted_failed_pipeline_id?: number;
+        }
       | { kind: 'mark_merge_request_draft' }
     ))
   | {
@@ -1449,7 +1454,9 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           'task',
           'expected_target_branch',
           'expected_sha',
-          ...(operation === 'mark_merge_request_ready' ? ['reviewers', 'restore'] : []),
+          ...(operation === 'mark_merge_request_ready'
+            ? ['reviewers', 'restore', 'accepted_failed_pipeline_id']
+            : []),
         ],
         operation,
       );
@@ -1469,6 +1476,12 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         throw new GitlabOperationError(
           `mark_merge_request_ready: reviewers must be up to ${MAX_MR_REVIEWERS} distinct GitLab usernames`,
         );
+      const acceptedPipeline =
+        input.accepted_failed_pipeline_id === undefined
+          ? undefined
+          : requireIid(input, 'accepted_failed_pipeline_id', operation);
+      if (acceptedPipeline !== undefined && input.restore !== undefined)
+        throw new GitlabOperationError('restoring ready cannot accept a failed pipeline');
       if (input.restore !== undefined && (input.restore !== true || reviewers.length > 0))
         throw new GitlabOperationError(
           'mark_merge_request_ready: restoring ready takes no reviewers',
@@ -1479,6 +1492,9 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           : {
               kind: operation,
               reviewers,
+              ...(acceptedPipeline === undefined
+                ? {}
+                : { accepted_failed_pipeline_id: acceptedPipeline }),
               ...(input.restore === true ? { restore: true as const } : {}),
             }),
         project: target,

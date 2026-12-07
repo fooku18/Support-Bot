@@ -78,7 +78,7 @@ const upload = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-describe('the model-facing GitLab catalog (contract v11)', () => {
+describe('the model-facing GitLab catalog (contract v12)', () => {
   it('pins the model-facing read catalog and excludes writes', () => {
     const catalog = modelCatalog();
     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
@@ -250,7 +250,7 @@ describe('mark_merge_request_ready', () => {
   it('is a write and never a model tool', () => {
     expect(GITLAB_WRITE_OPERATIONS).toContain('mark_merge_request_ready');
     expect(isGitlabOperationName('mark_merge_request_ready')).toBe(false);
-    expect(GITLAB_CONTRACT_VERSION).toBe(11);
+    expect(GITLAB_CONTRACT_VERSION).toBe(12);
   });
 });
 

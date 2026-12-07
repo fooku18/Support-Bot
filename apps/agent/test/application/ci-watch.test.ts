@@ -2775,6 +2775,168 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     },
   );
 
+  describe('accepting failures proven on the target branch', () => {
+    const publicationId = '00000000-0000-4000-8000-000000000033';
+    const failure = 'src/app.ts:3:7: error: missing value';
+    const accept = (p: CiWatchPoller, itemId: string) =>
+      p.acceptItem(
+        WS,
+        `!${IID} ${publicationId} ${itemId}`,
+        THREAD,
+        ASSIGNMENT,
+        'gitlab.example.com',
+        async () => {},
+      );
+    const stored = () => readPublicationItems(workspacePaths(storageDir, WS), SLUG)!.items;
+    async function blocked(items: PublicationItem[] = []) {
+      const p = draftPoller();
+      publish(p, A, false, { publicationId, items, target: { branch: 'main', sha: B } });
+      pipeline(100, A, 'failed');
+      targetPipelines.push({
+        id: 80,
+        sha: B,
+        ref: 'main',
+        status: 'failed',
+        created_at: new Date(now).toISOString(),
+      });
+      jobs.set(100, [lintFailure(1000, failure), { ...lintFailure(1001, failure), name: 'unit' }]);
+      jobs.set(80, [lintFailure(800, failure), { ...lintFailure(801, failure), name: 'unit' }]);
+      await p.pass(hooks);
+      expect(watchNow()).toBeNull();
+      expect(reports.at(-1)?.key).toContain('blocked-by-target');
+      return draftPoller();
+    }
+
+    it('keeps the failed-pipeline reply for a missing case without target evidence', async () => {
+      const p = draftPoller([], 0);
+      publish(p, A, false, {
+        publicationId,
+        items: [
+          {
+            id: 'case',
+            kind: 'missing-case',
+            job: null,
+            reason: 'no case',
+            state: { kind: 'open' },
+          },
+        ],
+      });
+      pipeline(100, A, 'failed');
+      jobs.set(100, [lintFailure(11)]);
+      await p.pass(hooks);
+      expect(watchNow()).toBeNull();
+
+      const before = reads.length;
+      expect(await accept(p, 'case')).toBe(
+        `<@${THREAD.userId}> accepted !${IID} item case without an acceptance case. !${IID} stays a draft. Pipeline 100 is failed.`,
+      );
+      expect(reads.slice(before)).not.toContain('get_pipeline_jobs');
+      expect(readyCalls).toEqual([]);
+    });
+
+    it('requires each job decision and every other open item before a guarded ready write', async () => {
+      const p = await blocked([
+        { id: 'case', kind: 'missing-case', job: null, reason: 'no case', state: { kind: 'open' } },
+      ]);
+      const list = await p.acceptItem(
+        WS,
+        '',
+        THREAD,
+        ASSIGNMENT,
+        'gitlab.example.com',
+        async () => {},
+      );
+      expect(list).toContain(`accept !${IID} ${publicationId} job1000`);
+      expect(await accept(p, 'job1000')).toContain('stays a draft');
+      expect(await accept(p, 'job1001')).toContain('still open');
+      expect(stored().filter((item) => item.state.kind === 'person')).toHaveLength(2);
+      expect(readyCalls).toEqual([]);
+      const answer = await accept(p, 'case');
+      expect(answer).toContain('Pipeline 100 failed');
+      expect(answer).toContain('Marked ready');
+      expect(readyCalls).toMatchObject([{ expected_sha: A, accepted_failed_pipeline_id: 100 }]);
+    });
+
+    it.each([
+      'new pipeline',
+      'retried job',
+      'target retry',
+      'changed trace',
+      'failed bridge',
+      'moved MR',
+    ])('keeps the person decision open after a %s', async (change) => {
+      const p = await blocked();
+      if (change === 'new pipeline') pipeline(101, A, 'failed');
+      if (change === 'retried job') jobs.get(100)![0] = lintFailure(1002, failure);
+      if (change === 'target retry') jobs.get(80)![0] = lintFailure(802, failure);
+      if (change === 'changed trace') jobs.get(80)![0] = lintFailure(800, failure + ' elsewhere');
+      if (change === 'failed bridge') failedTriggers.set(100, [2000]);
+      if (change === 'moved MR') mr.sha = C;
+      expect(await accept(p, 'job1000')).toContain('No decision was recorded');
+      expect(stored().every((item) => item.state.kind === 'open')).toBe(true);
+      expect(readyCalls).toEqual([]);
+    });
+
+    it('checks evidence again after the last decision before marking ready', async () => {
+      const p = await blocked();
+      await accept(p, 'job1000');
+      let comparisons = 0;
+      onRead = (kind) => {
+        if (kind === 'get_failed_pipeline_triggers' && ++comparisons === 2)
+          failedTriggers.set(100, [2000]);
+      };
+      expect(await accept(p, 'job1001')).toContain('stays a draft');
+      expect(stored().every((item) => item.state.kind === 'person')).toBe(true);
+      expect(readyCalls).toEqual([]);
+    });
+
+    it('rechecks which failed pipeline is selected before sending the ready write', async () => {
+      const p = await blocked();
+      await accept(p, 'job1000');
+      let comparisons = 0;
+      onRead = (kind) => {
+        if (kind === 'get_failed_pipeline_triggers' && ++comparisons === 2)
+          pipeline(101, A, 'running');
+      };
+      expect(await accept(p, 'job1001')).toContain('selected failed pipeline changed');
+      expect(readyCalls).toEqual([]);
+    });
+
+    it('keeps the MR in draft when a blocking job retries during ready authorization', async () => {
+      const p = await blocked();
+      await accept(p, 'job1000');
+      let authorizations = 0;
+      const answer = await p.acceptItem(
+        WS,
+        `!${IID} ${publicationId} job1001`,
+        THREAD,
+        ASSIGNMENT,
+        'gitlab.example.com',
+        async () => {
+          if (++authorizations === 2) jobs.get(100)![0] = lintFailure(1002, failure);
+        },
+      );
+      expect(authorizations).toBe(2);
+      expect(readyCalls).toEqual([]);
+      expect(answer).toContain('blocking jobs changed');
+    });
+
+    it('does not carry a decision into a successful pipeline that skipped the job', async () => {
+      const p = await blocked([
+        { id: 'case', kind: 'missing-case', job: null, reason: 'no case', state: { kind: 'open' } },
+      ]);
+      await accept(p, 'job1000');
+      pipeline(101, A, 'success');
+      jobs.set(101, [
+        { ...lintFailure(1010), status: 'skipped' },
+        { ...lintFailure(1011), name: 'unit', status: 'success' },
+      ]);
+      expect(await accept(p, 'case')).toContain('still open');
+      expect(stored().find((item) => item.id === 'job1000')?.state.kind).toBe('open');
+      expect(readyCalls).toEqual([]);
+    });
+  });
+
   it('lists bounded copyable references and limits a missing-case decision to its published head', async () => {
     const p = draftPoller();
     const id = '00000000-0000-4000-8000-000000000033';

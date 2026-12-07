@@ -1060,14 +1060,13 @@ select all of them. These controls also stop the run and its watches. The
 agent checks the control sender's authority again before closing through
 the project's assigned GitLab instance.
 
-Reply `accept` to list up to ten commands for open
-missing cases on the thread’s current publications.
+Reply `accept` to list up to ten commands for the thread’s current publications. Each command names a missing case or a failure proven on the target branch.
 Copy the command for one item, for example `accept !42 <publicationId> case`.
 The same authority as close applies. The agent checks the current MR head and
 records the Slack actor and time on the item. A stale reference changes nothing.
-A missing case can be accepted explicitly. CI job items require runner evidence.
+Accepting a failed job requires a fresh comparison that matches its recorded source and target pipelines, jobs, stage, target branch and base commit.
 With outstanding items or pending CI the MR stays a draft. After the watch ends,
-acceptance can mark the MR ready when its selected pipeline succeeded.
+acceptance can mark the MR ready when its selected pipeline succeeded. A failed pipeline qualifies only after a person accepted every blocking job, the comparison still proves each one and all other items are clear. The MR description records the failed pipeline ID and the decision.
 
 **The record.** Before its push, inside the publication gate and after the
 mirror sync and the plan comparison, a publication writes a pending record

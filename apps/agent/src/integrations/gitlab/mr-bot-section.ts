@@ -89,12 +89,23 @@ export const PIPELINE_RUNNING_LINE =
 export const OPEN_ITEMS_LINE =
   'Pipeline: this merge request stays a draft until its pipeline passes and its open verification items clear.';
 
-export function readySection(section: string, sha: string): string | null {
+export function readySection(
+  section: string,
+  sha: string,
+  acceptedFailedPipelineId?: number,
+): string | null {
   const line =
     section.lastIndexOf(OPEN_ITEMS_LINE) > section.lastIndexOf(PIPELINE_RUNNING_LINE)
       ? OPEN_ITEMS_LINE
       : PIPELINE_RUNNING_LINE;
   const at = section.lastIndexOf(line);
-  if (at < 0) return null;
-  return `${section.slice(0, at)}Pipeline: passed on ${sha.slice(0, 12)}; marked ready.${section.slice(at + line.length)}`;
+  const status =
+    acceptedFailedPipelineId === undefined
+      ? `Pipeline: passed on ${sha.slice(0, 12)}; marked ready.`
+      : `Pipeline: ${acceptedFailedPipelineId} failed on ${sha.slice(0, 12)}. An authorized person accepted the failures proven on the target branch. Marked ready.`;
+  if (at < 0)
+    return acceptedFailedPipelineId === undefined
+      ? null
+      : section.replace(BOT_START, BOT_START + '\n' + status);
+  return section.slice(0, at) + status + section.slice(at + line.length);
 }

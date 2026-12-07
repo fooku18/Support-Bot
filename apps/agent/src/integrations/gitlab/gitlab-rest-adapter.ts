@@ -765,7 +765,9 @@ export async function readMergeRequestForReady(
     );
   if (mr.sha !== validated.expected_sha)
     return refusal(
-      validated.kind === 'mark_merge_request_ready' && !validated.restore
+      validated.kind === 'mark_merge_request_ready' &&
+        !validated.restore &&
+        !validated.accepted_failed_pipeline_id
         ? 'the merge request has another head commit than the one whose pipeline passed'
         : 'the merge request has another head commit than the publication expected',
       typeof mr.sha === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(mr.sha),
@@ -797,8 +799,11 @@ export async function readMergeRequestForReady(
   const title = read.draft ? mergeRequestTitle(read.title, false) : null;
   if (title?.trim() === '') return refusal('its title has no text besides the draft mark', true);
   const section = currentBotSection(description);
-  const passed = section === null ? null : readySection(section, validated.expected_sha);
-  const updated = passed === null ? null : replaceBotSection(description, passed);
+  const ready =
+    section === null
+      ? null
+      : readySection(section, validated.expected_sha, validated.accepted_failed_pipeline_id);
+  const updated = ready === null ? null : replaceBotSection(description, ready);
   if (title === null && added.length === 0 && updated === null)
     return { unchanged: pick(mr, READY_ANSWER_FIELDS) };
   return {

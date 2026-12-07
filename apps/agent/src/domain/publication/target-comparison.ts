@@ -21,6 +21,23 @@ export interface TargetProof {
   stage: string;
 }
 
+export function sameTargetProof(
+  stored: TargetProof | undefined,
+  current: TargetProof | undefined,
+): boolean {
+  return (
+    !!stored &&
+    !!current &&
+    stored.target?.branch === current.target.branch &&
+    stored.target?.sha === current.target.sha &&
+    stored.pipelineId === current.pipelineId &&
+    stored.jobId === current.jobId &&
+    stored.stage === current.stage &&
+    stored.targetPipelineId === current.targetPipelineId &&
+    stored.targetJobId === current.targetJobId
+  );
+}
+
 interface Comparison {
   summary: string;
   proven: Map<number, TargetProof>;

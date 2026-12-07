@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../../infrastructure/storage/atomic-write.js';
-import type { TargetProof } from './target-comparison.js';
+import { sameTargetProof, type TargetProof } from './target-comparison.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { readPlanConfirmation, type PlanConfirmation } from '../sandbox/plan.js';
 
@@ -86,7 +86,13 @@ export function recordTargetFailure(
       item.job === job && (!item.targetEvidence || item.targetEvidence.stage === evidence.stage),
   );
   if (existing.length) {
-    for (const item of existing) Object.assign(item, update);
+    for (const item of existing) {
+      const state =
+        item.state.kind === 'person' && sameTargetProof(item.targetEvidence, evidence)
+          ? item.state
+          : update.state;
+      Object.assign(item, update, { state });
+    }
   } else record.items.push({ id: `job${evidence.jobId}`, job, ...update });
 }
 
