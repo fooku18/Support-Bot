@@ -876,7 +876,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const answer = handoff
         ? transitionReply(handoff.kind, handoff.model)
         : stopped
-          ? noAnswerNotice({ forced: ending.forced, maxSteps: options.limits.maxSteps })
+          ? noAnswerNotice({
+              reason: result.finishReason === 'length' ? 'length' : ending.forced,
+              maxSteps: options.limits.maxSteps,
+            })
           : (result.text ?? '');
       let text = [answer, ...publications.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>

@@ -456,7 +456,7 @@ describe('normalizers', () => {
       validateAtlassianOperation('listJiraIssueComments', { issueKey: 'ABC-1', startAt: 40 }),
       ok({ comments, startAt: 40, maxResults: 20, total: 100 }),
       SITE,
-      200000,
+      12000,
     );
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12000);
     const projection = parse(result.output);
@@ -484,7 +484,7 @@ describe('normalizers', () => {
       validateAtlassianOperation('listJiraIssueComments', { issueKey: 'ABC-1', startAt: 40 }),
       ok({ comments, startAt: 40, maxResults: 20, total: 100 }),
       SITE,
-      200000,
+      12000,
     );
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12000);
     expect(result.output).toContain('"id":"100"');
@@ -504,6 +504,7 @@ describe('normalizers', () => {
       }),
       ok({ issues, nextPageToken: 'tok-2', isLast: false }),
       SITE,
+      8000,
     );
     const projection = parse(result.output);
     const delivered = projection.items.length;
@@ -517,7 +518,7 @@ describe('normalizers', () => {
   });
 
   it('marks a Confluence page body cut at the text bound', () => {
-    const storage = `<p>${'Intro paragraph. '.repeat(400)}</p><p>Rollback: run deploy --rollback</p>`;
+    const storage = `<p>${'Intro paragraph. '.repeat(4000)}</p><p>Rollback: run deploy --rollback</p>`;
     const result = normalize(
       validateAtlassianOperation('getConfluencePage', { pageId: '42' }),
       ok({ id: '42', title: 'Runbook', status: 'current', body: { storage: { value: storage } } }),
@@ -525,6 +526,18 @@ describe('normalizers', () => {
     );
     expect(result.truncated).toBe(true);
     expect(parse(result.output).body).toMatch(/Intro paragraph\.[^]*\[…truncated\]$/);
+  });
+
+  it('keeps as much multibyte page text as fits the byte bound', () => {
+    const storage = `<p>${'é'.repeat(48000)}</p>`;
+    const result = normalize(
+      validateAtlassianOperation('getConfluencePage', { pageId: '42' }),
+      ok({ id: '42', title: 'Accents', status: 'current', body: { storage: { value: storage } } }),
+      SITE,
+    );
+    expect(result.truncated).toBe(true);
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(48000);
+    expect(parse(result.output).body.length).toBeGreaterThan(23000);
   });
 
   it('keeps code macro bodies (CDATA) of page storage, including ">"', () => {

@@ -182,12 +182,14 @@ export async function startNativeAnswerProcess(
     };
     // Explore runs clone and read repositories: the pre-#51 coding budget.
     // Sandbox runs build and test in the sandbox (decision 66).
-    const limits =
-      coding.mode === 'sandbox'
-        ? { outputTokens: 6000, maxSteps: 150, timeoutMs: 3_600_000 }
+    const limits = {
+      outputTokens: 32_000,
+      ...(coding.mode === 'sandbox'
+        ? { maxSteps: 150, timeoutMs: 3_600_000 }
         : coding.mode === 'explore'
-          ? { outputTokens: 6000, maxSteps: 40, timeoutMs: 600000 }
-          : { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
+          ? { maxSteps: 40, timeoutMs: 600000 }
+          : { maxSteps: 25, timeoutMs: 300000 }),
+    };
     // Sandbox mode: one provider for the process, reconciled before coding
     // runs use it. A failure leaves the sandbox tools refusing, never a crash.
     let sandbox: SandboxRuntime | undefined;

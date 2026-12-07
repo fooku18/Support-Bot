@@ -352,7 +352,7 @@ export function extractAtlassianText(
     text += part.slice(0, Math.max(0, max - text.length));
   };
   const walk = (node: unknown, depth: number): void => {
-    if (++visited > 2000 || depth > 32 || text.length >= max) {
+    if (++visited > 20_000 || depth > 32 || text.length >= max) {
       truncated = true;
       return;
     }
@@ -444,7 +444,7 @@ export function normalizeAtlassianResponse(
   args: ValidatedAtlassianArgs,
   http: AtlassianHttpResult,
   site: string,
-  maxOutputBytes = 12000,
+  maxOutputBytes = 48_000,
 ): AtlassianResult {
   if (http.errorCategory) return failure(args, http.errorCategory, http.retryAfter);
   let data: unknown;
@@ -527,7 +527,7 @@ export function normalizeAtlassianResponse(
       const fields = record(root.fields);
       if (typeof root.key !== 'string' || !ISSUE_KEY_PATTERN.test(root.key) || !fields)
         return failure(args, 'invalid_shape');
-      const description = extract(fields.description, 4000);
+      const description = extract(fields.description, maxOutputBytes);
       projection = {
         key: root.key,
         summary: text(fields.summary, 500),
@@ -628,7 +628,7 @@ export function normalizeAtlassianResponse(
     case 'getConfluencePage': {
       if (String(root.id) !== args.pageId || typeof root.title !== 'string')
         return failure(args, 'invalid_shape');
-      const content = extract(record(root.body)?.storage ?? root.body, 4000);
+      const content = extract(record(root.body)?.storage ?? root.body, maxOutputBytes);
       projection = {
         pageId: args.pageId,
         title: text(root.title, 500),
@@ -641,7 +641,7 @@ export function normalizeAtlassianResponse(
       break;
     }
   }
-  const bound = Math.max(1, Math.min(maxOutputBytes, 12000));
+  const bound = Math.max(1, maxOutputBytes);
   const render = (value: unknown): string => `${args.kind}: ${JSON.stringify(value)}`;
   const fits = (value: string): boolean => Buffer.byteLength(value) <= bound;
   let output: string;
@@ -665,8 +665,9 @@ export function normalizeAtlassianResponse(
     let rest = body?.text ?? '';
     while (body !== null && !fits(output) && rest.length > 0) {
       const excess = Buffer.byteLength(output) - bound;
+      const bytesPerChar = Buffer.byteLength(JSON.stringify(rest)) / rest.length;
       rest = rest
-        .slice(0, Math.max(0, rest.length - Math.max(64, excess)))
+        .slice(0, Math.max(0, rest.length - Math.max(64, Math.ceil(excess / bytesPerChar))))
         .replace(/[\uD800-\uDBFF]$/, '');
       projection[body.key] = `${rest}${TEXT_CUT}`;
       textTruncated = true;

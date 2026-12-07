@@ -34,7 +34,11 @@ describe('no-answer notice', () => {
     ['step_limit', `This run ended without a final answer after using all of its 80 steps. ${ask}`],
     ['deadline', `This run ended without a final answer as its time was running short. ${ask}`],
     ['none', `This run ended without a final answer. ${ask}`],
-  ] as const)('states the facts for %s', (forced, text) => {
-    expect(noAnswerNotice({ forced, maxSteps: 80 })).toBe(text);
+    [
+      'length',
+      `This run ended without a final answer because the model's reply reached its output limit. ${ask}`,
+    ],
+  ] as const)('states the facts for %s', (reason, text) => {
+    expect(noAnswerNotice({ reason, maxSteps: 80 })).toBe(text);
   });
 });

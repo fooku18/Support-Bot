@@ -6,10 +6,8 @@ import {
   type AgentToolCategory,
   type CancellationOutcome,
   type ClaudeFailureCategory,
-  type SoftLimitReading,
 } from '../../contracts/protocol.js';
 import type { ModelEffort } from '../../contracts/model-catalog.js';
-import { resultPreview } from './file-results.js';
 
 /**
  * Marks a run message as still in progress. Terminal texts replace the whole
@@ -18,29 +16,12 @@ import { resultPreview } from './file-results.js';
  */
 export const PROGRESS_MARKER = '⏳';
 
-/** `300/300 tool calls`, `$10.04/$10 estimated cost`, `31/30 min active`. */
-export function renderSoftLimitReading(reading: SoftLimitReading): string {
-  switch (reading.metric) {
-    case 'tool_calls':
-      return `${Math.floor(reading.value)}/${Math.floor(reading.limit)} tool calls`;
-    case 'cost_usd':
-      return `$${reading.value.toFixed(2)}/$${Number.isInteger(reading.limit) ? reading.limit : reading.limit.toFixed(2)} estimated cost`;
-    case 'active_time':
-      return `${Math.floor(reading.value / 60_000)}/${Math.round(reading.limit / 60_000)} min active`;
-  }
-}
-
-/**
- * Fixed server-side rendering for a safe stage (no provider text). Metrics
- * raised by an earlier Continue follow the stage: `⏳ … · 312/600 tool calls`.
- */
+/** Fixed server-side rendering for a safe stage (no provider text). */
 export function renderProgressText(
   stage: AgentProgressStage,
   toolCategory?: AgentToolCategory | null,
-  raised: readonly SoftLimitReading[] = [],
 ): string {
-  const suffix = raised.map((reading) => ` · ${renderSoftLimitReading(reading)}`).join('');
-  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}${suffix}`;
+  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}`;
 }
 
 /** The stage label without the progress marker. */
@@ -108,22 +89,24 @@ export function transitionReply(kind: 'route' | 'plan', model: string): string {
 
 /**
  * The answer of a run that ended without model text (for example a forced
- * last step that returned only reasoning). Facts about this run only, never
- * the model's step narration.
+ * last step that returned only reasoning, or a step cut off at the output
+ * limit). Facts about this run only, never the model's step narration.
  */
 export function noAnswerNotice({
-  forced,
+  reason,
   maxSteps,
 }: {
-  forced: 'none' | 'step_limit' | 'deadline';
+  reason: 'none' | 'step_limit' | 'deadline' | 'length';
   maxSteps: number;
 }): string {
   const why =
-    forced === 'step_limit'
+    reason === 'step_limit'
       ? ` after using all of its ${maxSteps} steps`
-      : forced === 'deadline'
+      : reason === 'deadline'
         ? ' as its time was running short'
-        : '';
+        : reason === 'length'
+          ? " because the model's reply reached its output limit"
+          : '';
   return `This run ended without a final answer${why}. Mention me in this thread to ask for a summary or another attempt.`;
 }
 
@@ -191,33 +174,6 @@ export function buildCompletionReply(args: {
     `Simulated run completed · context revision ${args.contextRevision} · ` +
     `${args.acceptedMessageCount} context messages. No coding task was executed.`
   );
-}
-
-/**
- * Claude answer reply text. Built by the task cell from the validated
- * persisted answer (never from raw conversation text). The final text is
- * bounded by `maxChars`; when the answer must be shortened an explicit
- * truncation notice is included and the shortened text is what gets
- * persisted for delivery and future context (so later runs see what the
- * user saw).
- */
-export function buildClaudeReply(args: { answerText: string; maxChars: number }): {
-  text: string;
-  persistedAnswerText: string;
-  truncated: boolean;
-} {
-  const cleanAnswer = args.answerText.trim();
-  const max = Math.min(3000, Math.max(200, Math.floor(args.maxChars)));
-  if (cleanAnswer.length <= Math.min(max, 3000)) {
-    return { text: cleanAnswer, persistedAnswerText: cleanAnswer, truncated: false };
-  }
-  const shortened = cutWithNotice(cleanAnswer, max);
-  return { text: shortened, persistedAnswerText: cleanAnswer, truncated: true };
-}
-
-/** Slack previews never replace the retained full result. */
-function cutWithNotice(text: string, max: number): string {
-  return resultPreview(text, max);
 }
 
 const CLAUDE_FAILURE_LABELS: Record<ClaudeFailureCategory, string> = {

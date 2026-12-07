@@ -232,7 +232,8 @@ describe('Atlassian REST provider', () => {
     const result = await provider.read({ kind: 'getConfluencePage', pageId: '12345' }, 5000, 48000);
     expect(result.status).toBe('completed');
     expect(result.truncated).toBe(true);
-    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12000);
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(48000);
+    expect(Buffer.byteLength(result.output)).toBeGreaterThan(40000);
     expect(result.output).toContain('Big page');
   });
 });

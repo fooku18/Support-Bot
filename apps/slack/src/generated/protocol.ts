@@ -70,33 +70,6 @@ export function isAgentToolCategory(value: unknown): value is AgentToolCategory 
  */
 export const PROGRESS_MARKER = '⏳';
 
-/**
- * Soft limits of a coding run: tool calls, estimated cost (USD) and active
- * time (ms, pauses excluded). Crossing one pauses the run.
- */
-export const SOFT_LIMIT_METRICS = ['tool_calls', 'cost_usd', 'active_time'] as const;
-
-export type SoftLimitMetric = (typeof SOFT_LIMIT_METRICS)[number];
-
-/** One soft-limit metric as the run message shows it: its current value and limit. */
-export interface SoftLimitReading {
-  metric: SoftLimitMetric;
-  value: number;
-  limit: number;
-}
-
-/** `300/300 tool calls`, `$10.04/$10 estimated cost`, `31/30 min active`. */
-export function renderSoftLimitReading(reading: SoftLimitReading): string {
-  switch (reading.metric) {
-    case 'tool_calls':
-      return `${Math.floor(reading.value)}/${Math.floor(reading.limit)} tool calls`;
-    case 'cost_usd':
-      return `$${reading.value.toFixed(2)}/$${Number.isInteger(reading.limit) ? reading.limit : reading.limit.toFixed(2)} estimated cost`;
-    case 'active_time':
-      return `${Math.floor(reading.value / 60_000)}/${Math.round(reading.limit / 60_000)} min active`;
-  }
-}
-
 /** The stage label without the progress marker. */
 export function progressStageLabel(
   stage: AgentProgressStage,
@@ -128,17 +101,12 @@ export function progressStageLabel(
   }
 }
 
-/**
- * Fixed server-side rendering for a safe stage (no provider text). Metrics
- * raised by an earlier Continue follow the stage: `⏳ … · 312/600 tool calls`.
- */
+/** Fixed server-side rendering for a safe stage (no provider text). */
 export function renderProgressText(
   stage: AgentProgressStage,
   toolCategory?: AgentToolCategory | null,
-  raised: readonly SoftLimitReading[] = [],
 ): string {
-  const suffix = raised.map((reading) => ` · ${renderSoftLimitReading(reading)}`).join('');
-  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}${suffix}`;
+  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}`;
 }
 
 /**

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildContextRebuiltNotice,
   claudeFailureLabel,
-  buildClaudeReply,
   buildClaudeFailureReply,
   buildCancellationReply,
   buildCompletionReply,
@@ -218,26 +217,6 @@ describe('registry summary', () => {
 
 describe('user-facing reply text', () => {
   const internal = /\[(op|rev):|Task C|coding run|support-agent\//;
-
-  it('delivers the Claude answer without markers or a technical footer', () => {
-    const reply = buildClaudeReply({
-      answerText: '  Answer body with [brackets] kept.  ',
-      maxChars: 3000,
-    });
-    expect(reply).toEqual({
-      text: 'Answer body with [brackets] kept.',
-      persistedAnswerText: 'Answer body with [brackets] kept.',
-      truncated: false,
-    });
-  });
-
-  it('bounds a long Claude answer with a truncation notice', () => {
-    const reply = buildClaudeReply({ answerText: 'x'.repeat(500), maxChars: 200 });
-    expect(reply.truncated).toBe(true);
-    expect(reply.text.length).toBeLessThanOrEqual(200);
-    expect(reply.text).toBe('The result is available as a downloadable file.');
-    expect(reply.persistedAnswerText).toBe('x'.repeat(500));
-  });
 
   it('states failures and cancellations without task identifiers', () => {
     const texts = [

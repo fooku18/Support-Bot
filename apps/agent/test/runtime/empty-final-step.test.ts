@@ -19,7 +19,7 @@ afterEach(async () => {
   }
 });
 
-type Reply = { text?: string; tool?: boolean; ask?: boolean };
+type Reply = { text?: string; tool?: boolean; ask?: boolean; cut?: boolean };
 
 /** A scripted Anthropic Messages stream: one reply per request, the last repeats. */
 async function scriptedModel(replies: Reply[]) {
@@ -75,7 +75,9 @@ async function scriptedModel(replies: Reply[]) {
       send('content_block_stop', { index });
     }
     send('message_delta', {
-      delta: { stop_reason: reply.tool || reply.ask ? 'tool_use' : 'end_turn' },
+      delta: {
+        stop_reason: reply.cut ? 'max_tokens' : reply.tool || reply.ask ? 'tool_use' : 'end_turn',
+      },
       usage: { output_tokens: 40 },
     });
     send('message_stop', {});
@@ -150,6 +152,27 @@ it('never delivers step narration when the model ends with reasoning only before
 
   // At 86c2690 this is 'Step one.', a narration line from an earlier step.
   expect(out.text ?? '').not.toBe('Step one.');
+  expect(out.text).toBeUndefined();
+  expect(out.noAnswer).toBe(true);
+});
+
+it('ends the segment with finishReason length when a step reaches the output limit', async () => {
+  // Staging runs: Gemini 4 Neon
+  // reached the 6,000-token output limit and the run stopped after that step.
+  const { requests, runtime } = await scriptedModel([
+    { text: 'Step one.', tool: true },
+    { cut: true },
+    { text: 'Never requested.' },
+  ]);
+  const native = runtime(10);
+  const out = await runNativeSegment(
+    await native.agent.stream('Question', { closeOnSuspend: true }),
+  );
+  await native.mastra.shutdown();
+
+  expect(requests).toHaveLength(2);
+  expect(out.finishReason).toBe('length');
+  expect(out.uncertain).toBe(false);
   expect(out.text).toBeUndefined();
   expect(out.noAnswer).toBe(true);
 });

@@ -159,21 +159,6 @@ export function isAgentToolCategory(value: unknown): value is AgentToolCategory 
   return typeof value === 'string' && (AGENT_TOOL_CATEGORIES as readonly string[]).includes(value);
 }
 
-/**
- * Soft limits of a coding run: tool calls, estimated cost (USD) and active
- * time (ms, pauses excluded). Crossing one pauses the run.
- */
-export const SOFT_LIMIT_METRICS = ['tool_calls', 'cost_usd', 'active_time'] as const;
-
-export type SoftLimitMetric = (typeof SOFT_LIMIT_METRICS)[number];
-
-/** One soft-limit metric as the run message shows it: its current value and limit. */
-export interface SoftLimitReading {
-  metric: SoftLimitMetric;
-  value: number;
-  limit: number;
-}
-
 /** Categorical cancellation evidence; never carries provider internals. */
 export const CANCELLATION_CONFIRMED = 'confirmed';
 
