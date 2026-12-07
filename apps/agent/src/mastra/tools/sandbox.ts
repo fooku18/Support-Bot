@@ -49,7 +49,7 @@
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
  */
-import { randomBytes, createHash } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
@@ -137,6 +137,7 @@ import {
   missingRecordsRefusal,
   missingSandboxRecords,
 } from '../../domain/sandbox/workspace-records.js';
+import { archiveConfirmedRequirements } from '../../domain/publication/requirements.js';
 import {
   planSha256,
   readDeviationReasons,
@@ -146,6 +147,7 @@ import {
   recordPlanCheck,
   recordPlanConfirmation,
   startPlanRun,
+  type PlanConfirmation,
   takePlanRefusal,
 } from '../../domain/sandbox/plan.js';
 import {
@@ -447,7 +449,7 @@ export interface SandboxToolsContext extends CodingContext {
    * `abandon` after a publication that failed or stays unconfirmed.
    */
   watch?: {
-    begin(slug: string, project: string, pushedAtMs: number): void;
+    begin(slug: string, project: string, pushedAtMs: number, publicationId: string): void;
     confirmed(slug: string): string | null;
     abandon(slug: string): void;
   };
@@ -1428,10 +1430,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   .filter(Boolean)
                   .join('\n\n')
               : args.description;
+            let publicationId: string | undefined;
             if (ciWatch) {
+              publicationId = randomUUID();
               try {
-                // Before the push: a restart after it finds who published and since when.
-                ciWatch.begin(record.slug, record.project, Date.now());
+                ciWatch.begin(record.slug, record.project, Date.now(), publicationId);
                 began = true;
               } catch (error) {
                 watchFailed(error);
@@ -1486,6 +1489,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                       );
                   return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
+                publicationId,
                 beforeRemote,
                 transportUrl: context.transportUrl,
                 draft: context.draftMergeRequests !== undefined,
@@ -1650,9 +1654,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           resume !== undefined &&
           resume.answer === answer &&
           (agent.toolCallId === undefined || agent.toolCallId === resume.toolCallId);
-        const confirmation =
-          matches &&
-          (resume.via === 'button' ? answer === CONFIRM_PLAN : isPlanConfirmation(answer));
+        const confirmation = matches && isPlanConfirmation(answer, resume.via);
         if (confirmation) {
           const hash = planSha256(JSON.stringify(plan));
           const stored = readPlanRun(paths, context.runId).checked;
@@ -1680,7 +1682,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 ]),
               ]
             : [];
-          recordPlanConfirmation(paths, {
+          const confirmation: PlanConfirmation = {
             requiresAcceptance: true,
             confirmedBy: resume.actor,
             confirmedAtMs: Date.now(),
@@ -1691,8 +1693,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             searches,
             unchecked,
             ...(inherited.length > 0 ? { inherited } : {}),
-          });
-          // The case the requester confirmed: its runs are what publish checks.
+          };
+          if (context.watch) archiveConfirmedRequirements(paths, confirmation);
+          recordPlanConfirmation(paths, confirmation);
           recordAcceptanceCase(paths, plan.acceptance, hash);
           context.log.info(
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,

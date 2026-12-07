@@ -15,6 +15,20 @@ export const BOT_END = '<!-- support-agent:end -->';
  */
 const TASK_FOOTER = /\r?\n(\[task:([0-9a-f]{32,64})\])\r?\n<!-- support-agent:end -->$/;
 
+export function publicationMarker(id: string): string {
+  return `<!-- support-agent:publication:${id} -->`;
+}
+
+export function publicationFooter(description: unknown): string | null {
+  const section = typeof description === 'string' ? currentBotSection(description) : null;
+  if (!section) return null;
+  const footer =
+    /\r?\n<!-- support-agent:publication:([a-f0-9-]{36}) -->\r?\n\[task:([a-f0-9]{32,64})\]\r?\n<!-- support-agent:end -->$/.exec(
+      section,
+    );
+  return footer ? `${footer[2]}:${footer[1]}` : null;
+}
+
 const count = (text: string, marker: string) => text.split(marker).length - 1;
 
 /** A section starts with `BOT_START`, ends with its task line and `BOT_END`, and holds neither marker elsewhere. */

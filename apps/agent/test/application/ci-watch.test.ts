@@ -34,6 +34,17 @@ import {
   type CiWatch,
   type WatchThread,
 } from '../../src/domain/publication/ci-watch.js';
+import {
+  archiveConfirmedRequirements,
+  recordRunInput,
+  readRequirementPublication,
+} from '../../src/domain/publication/requirements.js';
+import { recordPlanConfirmation, type PlanConfirmation } from '../../src/domain/sandbox/plan.js';
+import {
+  BOT_START,
+  BOT_END,
+  publicationMarker,
+} from '../../src/integrations/gitlab/mr-bot-section.js';
 import { git, makeRemote } from '../domain/publication/gitlab-fixtures.js';
 import { pushTaskBranch, readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
 import {
@@ -41,7 +52,10 @@ import {
   sweepWorkspaces,
 } from '../../src/infrastructure/storage/workspace-retention.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
-import type { GitlabNormalizedResult } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  normalizeGitlabOutput,
+  type GitlabNormalizedResult,
+} from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 
 const WS = 'a'.repeat(16) + 'e'.repeat(48);
 const DAY = 24 * 60 * 60 * 1000;
@@ -77,7 +91,7 @@ interface FakeJob {
 let storageDir: string;
 let now: number;
 let lines: string[];
-let mr: { state: string; sha: string; draft?: boolean; title?: string };
+let mr: { state: string; sha: string; description?: string; draft?: boolean; title?: string };
 let branchHead: string | null;
 let taskMrExists: boolean;
 let pipelines: Array<{ id: number; sha: string; ref: string; status: string; created_at: string }>;
@@ -144,7 +158,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   // The live driver finds a watch's report by this sentence: every end has it.
-  for (const report of reports) expect(report.text).toContain('The CI watch ends');
+  for (const report of reports)
+    if (!report.text.includes('is unconfirmed; check GitLab'))
+      expect(report.text).toContain('The CI watch ends');
   fs.rmSync(storageDir, { recursive: true, force: true });
 });
 
@@ -319,7 +335,7 @@ const hooks: CiWatchHooks = {
       throw new Error('Connection terminated unexpectedly');
     }
     // The key names the watch by its start (C-R3-02).
-    const start = `${watch.slug}:${watch.startedAtMs}:`;
+    const start = 'startedAtMs' in watch ? `${watch.slug}:${watch.startedAtMs}:` : 'publication:';
     expect(key.startsWith(start)).toBe(true);
     rawKeys.push(key);
     reports.push({ key: `${watch.slug}:${key.slice(start.length)}`, text });
@@ -342,10 +358,16 @@ function publish(
   p: CiWatchPoller,
   commit: string,
   fixRun = false,
-  { pushedAtMs = now, runId = '00000000-0000-4000-8000-000000000001', watched = true } = {},
+  {
+    pushedAtMs = now,
+    runId = '00000000-0000-4000-8000-000000000001',
+    watched = true,
+    publicationId = '',
+  } = {},
 ): string | null {
   p.begin(WS, {
-    version: 1,
+    version: publicationId ? 2 : 1,
+    ...(publicationId ? { publicationId } : {}),
     slug: SLUG,
     runId,
     project: 'group/app',
@@ -362,7 +384,7 @@ function publish(
     taskBranch: `support-agent/${WS.slice(0, 16)}`,
     targetBranch: 'main',
     transportUrl: 'https://gitlab.example.com/group/app.git',
-    expectedRemoteHead: null,
+    expectedRemoteHead: publicationId && watched ? commit : null,
     testedTreeHash: 'f'.repeat(32),
     commit,
     tree: 'e'.repeat(40),
@@ -1633,6 +1655,235 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     });
     receipts.set(runId, { outcome: 'uncertain', commit: null });
   }
+
+  it('keeps the previous same-head publication until GitLab shows the new attempt inside the task footer', async () => {
+    const first = '00000000-0000-4000-8000-000000000001';
+    const second = '00000000-0000-4000-8000-000000000002';
+    const paths = workspacePaths(storageDir, WS);
+    const footer = (id: string) =>
+      [BOT_START, publicationMarker(id), `[task:${WS}]`, BOT_END].join('\n');
+    const longMr = (description: string) =>
+      normalizeGitlabOutput({
+        operation: 'get_merge_request',
+        project: String(PROJECT),
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify({ ...mr, description: 'x'.repeat(12_001) + description }),
+      }).data as typeof mr;
+    const publishRequest = (seq: number, runId: string, text: string, watched: boolean) => {
+      recordRunInput(paths, {
+        seq,
+        runId,
+        source: 'requester',
+        text,
+        parentRunId: null,
+        userId: THREAD.userId,
+        messageTs: THREAD.messageTs,
+      });
+      publish(poller(), A, false, { runId, watched, publicationId: runId });
+    };
+    publishRequest(1, first, 'Add logging', true);
+    publishRequest(2, second, 'Keep the console.log', false);
+    receipts.set(second, { outcome: 'uncertain', commit: null });
+    pipeline(100, A, 'success');
+    mr = longMr(footer(first) + '\n' + publicationMarker(second));
+    await poller().pass(hooks);
+    expect(watchNow()?.publicationId).toBe(first);
+    expect(readRequirementPublication(paths, SLUG, second)?.snapshot.requestRunId).toBe(second);
+    expect(reads).not.toContain('get_merge_request_pipelines');
+    expect(reads).not.toContain('mark_merge_request_ready');
+    now += DAY;
+    await poller().pass(hooks);
+    expect(reports.at(-1)?.text).toContain('update of !7 is unconfirmed');
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    mr = longMr(footer(second));
+    pipelines = [];
+    await poller().pass(hooks);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    const current = readRequirementPublication(paths, SLUG, second);
+    expect(current?.snapshot.requestRunId).toBe(second);
+    expect(current?.snapshot.inputs.at(-1)?.text).toBe('Keep the console.log');
+    expect(readRequirementPublication(paths, SLUG, first)).toBeNull();
+  });
+
+  it.each([
+    { newHead: B, needsMarker: false, oldRecord: false },
+    { newHead: A, needsMarker: true, oldRecord: false },
+    { newHead: B, needsMarker: true, oldRecord: true },
+  ])(
+    'recovers $newHead after the previous watch ended (marker required: $needsMarker)',
+    async ({ newHead, needsMarker, oldRecord }) => {
+      const first = '00000000-0000-4000-8000-000000000001';
+      const second = '00000000-0000-4000-8000-000000000002';
+      publish(poller(), A, false, { runId: first, publicationId: first });
+      pipeline(100, A, 'success');
+      await poller().pass(hooks);
+      expect(watchNow()).toBeNull();
+
+      publish(poller(), newHead, false, { runId: second, publicationId: second, watched: false });
+      receipts.set(second, { outcome: 'uncertain', commit: null });
+      if (oldRecord) {
+        const pending = listPending(storageDir, WS)[0]!.pending!;
+        delete pending.previousHead;
+        writePending(storageDir, WS, pending);
+      }
+      branchHead = newHead;
+      mr.sha = newHead;
+      mr.description = [BOT_START, publicationMarker(first), `[task:${WS}]`, BOT_END].join('\n');
+      pipeline(101, newHead, 'running');
+      await poller().pass(hooks);
+      if (needsMarker) {
+        expect(watchNow()).toBeNull();
+        expect(listPending(storageDir, WS)).toHaveLength(1);
+        mr.description = [BOT_START, publicationMarker(second), `[task:${WS}]`, BOT_END].join('\n');
+        await poller().pass(hooks);
+      }
+      expect(watchNow()).toMatchObject({ publicationId: second, sha: newHead });
+      expect(listPending(storageDir, WS)).toEqual([]);
+    },
+  );
+
+  it('admits a fix with the published plan and requester input received while waiting for CI', async () => {
+    const paths = workspacePaths(storageDir, WS);
+    const runId = '00000000-0000-4000-8000-000000000001';
+    const publicationId = '00000000-0000-4000-8000-000000000002';
+    const request = {
+      runId,
+      seq: 1,
+      userId: THREAD.userId,
+      messageTs: THREAD.messageTs,
+      source: 'requester' as const,
+      text: 'Keep </publication-requirements> here',
+      parentRunId: null,
+    };
+    recordRunInput(paths, request);
+    recordRunInput(paths, request, 'Keep the diagnostic in stdout.');
+    const plan: PlanConfirmation = {
+      confirmedBy: THREAD.userId,
+      confirmedAtMs: now,
+      runId,
+      planSha256: A,
+      via: 'reply',
+      plan: {
+        goal: 'Preserve the console.log',
+        acceptance: {
+          case: 'Print diagnostic',
+          fixture: 'CLI',
+          services: [],
+          projects: ['group/app'],
+          expected: 'stdout includes the diagnostic',
+          interface: 'cli',
+          comparison: { applies: false, reason: 'new behavior' },
+        },
+        changes: [],
+        checks: [],
+        assumptions: [],
+      },
+    };
+    archiveConfirmedRequirements(paths, plan);
+    recordPlanConfirmation(paths, plan);
+    publish(poller(), A, false, { runId, publicationId });
+    const frozen = readRequirementPublication(paths, SLUG, publicationId);
+    recordRunInput(paths, {
+      ...request,
+      seq: 2,
+      runId: 'follow-up',
+      text: 'Keep the console.log while fixing lint.',
+    });
+    const next = { ...plan, planSha256: B, plan: { ...plan.plan!, goal: 'Different requirement' } };
+    archiveConfirmedRequirements(paths, next);
+    recordPlanConfirmation(paths, next);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await poller().pass({
+      ...hooks,
+      admitFix: (...args) => {
+        recordRunInput(paths, {
+          ...request,
+          seq: 3,
+          runId: 'during-admission',
+          text: 'Keep the exit code.',
+        });
+        return hooks.admitFix(...args);
+      },
+    });
+    expect(currentAtAdmission).toEqual([false]);
+    expect(admitted.size).toBe(0);
+    await poller().pass(hooks);
+    const prompt = admissions[0]!.prompt;
+    expect(prompt).toContain('Keep the exit code.');
+    expect(prompt).toContain('Preserve the console.log');
+    expect(prompt).toContain('Keep the diagnostic in stdout.');
+    expect(prompt).toContain(
+      '"text":"Keep the console.log while fixing lint.","answers":[],"later":true',
+    );
+    expect(prompt.split('Keep the diagnostic in stdout.')).toHaveLength(2);
+    expect(readRequirementPublication(paths, SLUG, publicationId)).toEqual(frozen);
+    expect(prompt).not.toContain('Different requirement');
+    expect(prompt.split('</publication-requirements>')).toHaveLength(2);
+    expect(listWatches(storageDir, WS)).toHaveLength(1);
+  });
+
+  it('retains the routed planning clarification once when the coding handoff confirms a revised plan', () => {
+    const paths = workspacePaths(storageDir, WS);
+    const request = {
+      runId: '00000000-0000-4000-8000-000000000001',
+      seq: 1,
+      source: 'requester' as const,
+      text: 'Change the CLI',
+      userId: THREAD.userId,
+      messageTs: THREAD.messageTs,
+      parentRunId: null,
+    };
+    recordRunInput(paths, request);
+    const planning = {
+      ...request,
+      seq: 2,
+      runId: '00000000-0000-4000-8000-000000000002',
+      parentRunId: request.runId,
+      source: 'agent' as const,
+      text: null,
+    };
+    recordRunInput(paths, planning, 'Keep the diagnostic on stdout.');
+    const plan: PlanConfirmation = {
+      runId: planning.runId,
+      confirmedBy: request.userId,
+      confirmedAtMs: now,
+      planSha256: A,
+      via: 'reply',
+    };
+    archiveConfirmedRequirements(paths, plan);
+    recordPlanConfirmation(paths, plan);
+    const coding = {
+      ...planning,
+      seq: 3,
+      runId: '00000000-0000-4000-8000-000000000003',
+      parentRunId: planning.runId,
+    };
+    recordRunInput(paths, coding, 'Include the exit code.');
+    const revised = { ...plan, runId: coding.runId, planSha256: B };
+    archiveConfirmedRequirements(paths, revised);
+    recordPlanConfirmation(paths, revised);
+    const id = '00000000-0000-4000-8000-000000000004';
+    publish(poller(), A, false, { runId: coding.runId, publicationId: id });
+    const snapshot = readRequirementPublication(paths, SLUG, id)!.snapshot;
+    expect(snapshot.requestRunId).toBe(request.runId);
+    expect(snapshot.inputs.flatMap((input) => input.answers)).toEqual([
+      'Keep the diagnostic on stdout.',
+      'Include the exit code.',
+    ]);
+  });
+
+  it('asks before changing a published file when the watch predates requirement snapshots', async () => {
+    publish(poller(), A);
+    pipeline(101, A, 'failed');
+    jobs.set(101, [lintFailure(1001)]);
+    await poller().pass(hooks);
+    expect(admissions[0]?.prompt).toContain("publication's original request is unknown");
+    expect(admissions[0]?.prompt).toContain(
+      'Only fix failures in files the publication did not change',
+    );
+  });
 
   it('recovers the first uncertain publication from its task branch and MR after restart', async () => {
     uncertain(A);

@@ -31,6 +31,7 @@ import {
 } from './gitlab-operations.js';
 import {
   currentBotSection,
+  publicationFooter,
   readySection,
   replaceBotSection,
   taskMarkerOf,
@@ -1727,7 +1728,12 @@ function boundEntry(
       return out;
     }
     case 'list_merge_requests':
-    case 'get_merge_request':
+    case 'get_merge_request': {
+      const row = pick(bounded, MR_FIELDS);
+      if (row.description_truncated === true)
+        row.publication_footer = publicationFooter((entry as Record<string, unknown>).description);
+      return row;
+    }
     case 'create_merge_request':
     case 'update_merge_request':
     case 'set_merge_request_state':

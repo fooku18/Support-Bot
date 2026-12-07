@@ -54,6 +54,7 @@ import {
   BOT_END,
   BOT_START,
   neutralizeMarkers,
+  publicationMarker,
   PIPELINE_RUNNING_LINE,
 } from '../../integrations/gitlab/mr-bot-section.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
@@ -150,6 +151,7 @@ export interface PublishProjectOptions {
   fetchMedia?(acceptance: AcceptanceVerdict | null): Promise<MediaFile[]>;
   /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
   acceptance?: AcceptanceCheck;
+  publicationId?: string;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(): Promise<void>;
   draft?: boolean;
@@ -726,7 +728,7 @@ async function publishVerifiedTree(
           verificationSection(verified, digest, draft && options.draft === true, options.redact),
         ),
         '',
-        // The task line is the section's last line before BOT_END (taskMarkerOf).
+        ...(options.publicationId ? [publicationMarker(options.publicationId)] : []),
         marker,
         BOT_END,
       ].join('\n');
@@ -896,6 +898,7 @@ async function publishVerifiedTree(
     );
     return {
       state: 'completed',
+      ...(options.publicationId ? { publicationId: options.publicationId } : {}),
       project: verified.project,
       commit,
       tree,

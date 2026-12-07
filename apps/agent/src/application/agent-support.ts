@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { CoordinatorError } from './errors.js';
 
+export const MAX_REQUEST_CHARS = 200_000;
+
 export function fail(code: string): never {
   throw new CoordinatorError(409, code);
 }

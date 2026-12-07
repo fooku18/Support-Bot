@@ -28,6 +28,8 @@
  *   again, while GitLab was read keeps the sandbox). The sweep never
  *   acquires a sandbox and only reads the intents.
  */
+import { pruneRequirementPublications } from '../../domain/publication/requirements.js';
+import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import {
@@ -167,6 +169,10 @@ export class TaskCompletionSweep {
             () => busy(workspaceId) || changed(),
           )
         ) {
+          if (!busy(workspaceId) && !changed()) {
+            const paths = workspacePaths(this.options.storageDir, workspaceId);
+            for (const { slug } of intents) pruneRequirementPublications(paths, slug);
+          }
           this.verdicts.delete(workspaceId);
           this.options.log.info(`sandbox closed workspace=${ws16} reason=task-complete`);
         }

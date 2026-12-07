@@ -25,9 +25,11 @@ const LEADING_MENTIONS = /^(?:\s*(?:<@[UW][A-Z0-9]+(?:\|[^>]*)?>|@assistant\b))+
  * own last line, so a one-line reply has it on its first line. Exactly this
  * form, after whitespace and to the line's end: `*Sent using*` or
  * `Sent using`, whitespace, one raw user mention (`<@U…>`, `<@W…>`, with or
- * without a `|label`). Anchored at both ends, so a long line is scanned once.
+ * without a `|label`).
  */
-const APP_ATTRIBUTION = /^\s+(?:\*Sent using\*|Sent using)\s+<@[UW][A-Z0-9]+(?:\|[^>]*)?>$/;
+const APP_ATTRIBUTION = /(?:\*Sent using\*|Sent using)\s+<@[UW][A-Z0-9]+(?:\|[^>]*)?>$/;
+const CONFIRMATION_SUFFIX = new RegExp('^\\s+' + APP_ATTRIBUTION.source);
+const FEEDBACK_SUFFIX = new RegExp('(?:^|\\s)' + APP_ATTRIBUTION.source);
 
 /**
  * Whether a reply confirms the plan: its first non-empty line, without
@@ -36,12 +38,21 @@ const APP_ATTRIBUTION = /^\s+(?:\*Sent using\*|Sent using)\s+<@[UW][A-Z0-9]+(?:\
  * lines (such as an attribution on a line of its own) are ignored; nothing
  * else counts.
  */
-export function isPlanConfirmation(text: string): boolean {
+export function isPlanConfirmation(text: string, via: 'button' | 'reply' = 'reply'): boolean {
+  if (via === 'button') return text === CONFIRM_PLAN;
   const first = text.split(/\r?\n/).find((line) => line.trim() !== '') ?? '';
   const line = first.replace(LEADING_MENTIONS, '').trim();
   const rest = line.slice(CONFIRM_PLAN.length);
   return (
     line.slice(0, CONFIRM_PLAN.length).toLowerCase() === CONFIRM_PLAN.toLowerCase() &&
-    (rest === '' || APP_ATTRIBUTION.test(rest))
+    (rest === '' || CONFIRMATION_SUFFIX.test(rest))
   );
+}
+
+export function planReplyFeedback(text: string, via?: 'button' | 'reply'): string | undefined {
+  if (!isPlanConfirmation(text, via)) return text;
+  const lines = text.trim().split(/\r?\n/).slice(1);
+  const last = lines.pop()?.trimEnd().replace(FEEDBACK_SUFFIX, '').trimEnd();
+  if (last) lines.push(last);
+  return lines.join('\n').trim() || undefined;
 }

@@ -1585,8 +1585,10 @@ async function sandboxSuite() {
     const uploads = daemonLog.filter(
       (line) => line.event === 'checkout-uploaded' && line.slug === 't3__sandbox-fixture',
     );
-    assert.equal(uploads.length, 1, JSON.stringify(uploads));
-    return { uploads: uploads.length };
+    const firstThread = uploads.filter((line) => Date.parse(line.time) < evidence.babysitStartedAt);
+    assert.equal(firstThread.length, 1, JSON.stringify(uploads));
+    assert.equal(uploads.length - firstThread.length, 1, 'one upload for the second thread');
+    return { firstThread: firstThread.length, totalUploads: uploads.length };
   });
   record('egress-sandbox-admitted-the-build-host-and-refused-another', () => {
     const line = (event, host) =>

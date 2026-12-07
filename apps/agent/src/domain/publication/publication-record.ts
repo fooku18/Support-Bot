@@ -8,6 +8,7 @@
 /** Confirmed publication of one project in a run (the receipt's evidence). */
 export type PublishRecord = {
   state: string;
+  publicationId?: string;
   /** Canonical project path. */
   project: string;
   commit: string | null;

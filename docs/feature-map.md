@@ -46,6 +46,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
+### Keep a requested change when CI fails
+
+- **Ask.** Keep an explicitly requested behavior when repairing a failed pipeline.
+- **Variants.** Original request, a follow-up on the same commit, a request received while CI runs, and a repair that requires clarification.
+- **Entry point.** Ask for a change in the coding thread and let the task MR's pipeline run.
+- **Source of truth.** [Pipeline watch](sandbox.md#the-pipeline-watch).
+- **Prerequisites.** A watched task MR, automatic repair enabled and a failed job the sandbox can fix.
+- **Checks.** T1 exercises fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
+- **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
+- **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
+
 ## Application Settings
 
 ### Change a channel's instructions

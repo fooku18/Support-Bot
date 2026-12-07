@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../../infrastructure/storage/atomic-write.js';
 import type { PublicationAssignment } from './publisher.js';
 
 /** The thread a fix run is admitted in: the requester of the publishing run. Never a token. */
@@ -39,7 +40,8 @@ export interface WatchFix {
 }
 
 export interface CiWatch {
-  version: 1;
+  version: 1 | 2;
+  publicationId?: string;
   slug: string;
   host: string;
   projectId: number;
@@ -75,7 +77,9 @@ export interface WatchEnded {
 
 /** A publication in progress (before its push), until its confirmation or failure. */
 export interface PendingWatch {
-  version: 1;
+  version: 1 | 2;
+  previousHead?: string | null;
+  publicationId?: string;
   slug: string;
   /** The publishing run and the receipt's project key (`native_agents.publications`). */
   runId: string;
@@ -212,7 +216,12 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   const fix = asFix(slug, value.fix);
   const ended = asEnded(value.ended);
   if (
-    value.version !== 1 ||
+    !(
+      value.version === 1 ||
+      (value.version === 2 &&
+        typeof value.publicationId === 'string' &&
+        RUN_ID.test(value.publicationId))
+    ) ||
     value.slug !== slug ||
     !nonEmpty(value.host) ||
     !count(value.projectId) ||
@@ -236,7 +245,8 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   )
     return null;
   return {
-    version: 1,
+    version: value.version,
+    ...(value.version === 2 ? { publicationId: value.publicationId as string } : {}),
     slug,
     host: value.host as string,
     projectId: value.projectId as number,
@@ -359,7 +369,12 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   if (value === null || typeof value !== 'object') return null;
   const thread = asThread(value.thread);
   if (
-    value.version !== 1 ||
+    !(
+      value.version === 1 ||
+      (value.version === 2 &&
+        typeof value.publicationId === 'string' &&
+        RUN_ID.test(value.publicationId))
+    ) ||
     value.slug !== slug ||
     // A run ID is a UUID: another one can't name a publication, and the
     // record goes as damaged before anything reads or logs it (G-R4-01).
@@ -375,7 +390,13 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   )
     return null;
   return {
-    version: 1,
+    version: value.version,
+    ...(value.version === 2 ? { publicationId: value.publicationId as string } : {}),
+    ...(value.version === 2 &&
+    (value.previousHead === null ||
+      (typeof value.previousHead === 'string' && SHA.test(value.previousHead)))
+      ? { previousHead: value.previousHead }
+      : {}),
     slug,
     runId: value.runId,
     project: value.project,
@@ -510,26 +531,6 @@ export function writeWatch(storageDir: string, workspaceId: string, watch: CiWat
   atomicWrite(watchFile(storageDir, workspaceId, watch.slug), JSON.stringify(watch));
 }
 
-/** Temporary file, fsync, rename, directory fsync. */
-function atomicWrite(file: string, content: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.writing`;
-  const fd = fs.openSync(tmp, 'w', 0o600);
-  try {
-    fs.writeFileSync(fd, content);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, file);
-  const dir = fs.openSync(path.dirname(file), 'r');
-  try {
-    fs.fsyncSync(dir);
-  } finally {
-    fs.closeSync(dir);
-  }
-}
-
 export function removeWatch(storageDir: string, workspaceId: string, slug: string): void {
   fs.rmSync(watchFile(storageDir, workspaceId, slug), { force: true });
 }
@@ -537,6 +538,7 @@ export function removeWatch(storageDir: string, workspaceId: string, slug: strin
 /** What changes with every publication and every fix: the record's generation. */
 function generation(watch: CiWatch): string {
   return [
+    watch.publicationId ?? '',
     watch.sha,
     watch.publishedAtMs,
     watch.attempts,
@@ -586,6 +588,7 @@ export function replaceWatch(
 export function watchPublication(
   previous: CiWatch | null,
   publication: {
+    publicationId?: string;
     slug: string;
     host: string;
     projectId: number;
@@ -612,7 +615,8 @@ export function watchPublication(
     previous.host === host;
   const continued = same && publication.fixRun;
   return {
-    version: 1,
+    version: publication.publicationId ? 2 : 1,
+    ...(publication.publicationId ? { publicationId: publication.publicationId } : {}),
     slug,
     host,
     projectId,

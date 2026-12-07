@@ -380,7 +380,7 @@ mutation and tells the model to call `propose_plan` and wait. A confirmation
 is a press of "Confirm plan", or a thread reply whose first non-empty line,
 without leading user mentions (`<@U…>`, `@assistant`) and surrounding
 whitespace, is `Confirm plan` in any case, followed by nothing or by one app
-attribution; later lines are ignored. A Slack app that posts for a person
+attribution; later lines are ignored for the decision. A Slack app that posts for a person
 (Claude's Slack app) ends the person's text with `*Sent using* <@U…>` on the
 same line. Only exactly that form counts as the attribution: whitespace,
 `*Sent using*` or `Sent using`, whitespace and one raw user mention (with or
@@ -1033,18 +1033,22 @@ whether a fix run may follow, and the answer tells the thread.
 **The record.** Before its push, inside the publication gate and after the
 mirror sync and the plan comparison, a publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
-time); if it can't, the publication is refused before anything reaches
-GitLab. Its confirmation turns it into `workspaces/<id>/watch/<slug>.json`
-(one per checkout, fsynced); a publication that failed for sure removes
-it. An uncertain outcome (also a confirmation whose database answer was
-lost) keeps it. On an idle pass a confirmed receipt matching the journal
-starts or continues the watch. For an uncertain receipt the poller reads
-the task MR and branch through the recorded assignment. If the branch
-holds the candidate commit and the task MR exists, the watch starts or
-continues. Otherwise any existing watch continues on its own head; a fix run
-that ended without publishing follows its usual `unpublished` path. Without
-a watch the run's unconfirmed answer is the only notice. Failed reads are
-retried. Recovery does not settle the publication receipt. A pending record still there (also
+time, pre-push branch head and publication ID). Within the workspace,
+`requests/<runId>.json` records the request, clarification answers and plan feedback, including
+requester text on lines after a confirming reply.
+`plans/<sha>.json` archives the confirmed plan with its requester inputs.
+The attempt's requirements live in
+`workspaces/<id>/publications/<slug>/<publicationId>.json`. A confirmed
+receipt and a completed intent start the watch. A definite refusal clears
+the pending record. After an uncertain write the poller reads the task MR
+and branch. A new candidate commit on the task branch and matching MR
+confirms the push. When the commit equals the pre-push head, the MR's bot
+section must also carry the attempt's ID. Recovery checks the footer even
+when the full description exceeds the GitLab read result's text limit. Until then the checkout waits,
+and after 24 hours the thread receives an unconfirmed-update notice while
+reads continue. A version 2 pending record without a recorded pre-push head
+requires the marker. Version 1 uses the original MR and branch checks. Recovery
+leaves settlement of the uncertain database receipt to the operator. A pending record still there (also
 one of the same run) is never overwritten: a publication of the same
 checkout is refused until an idle pass has resolved it. So is one whose
 watch saved its end but hasn't reported it yet. A record or journal that can't be read (an I/O
@@ -1134,7 +1138,14 @@ blocks retry. Even a failed receipt can mean the branch push succeeded before
 the merge request update failed. One repair attempt can therefore span up to three runs across restarts.
 The watch reconciles pending publication before admitting a retry. Its prompt names the
 merge request, the pipeline and the jobs, and gives the logs fenced as
-untrusted data. The run fixes the cause, verifies again (every check of the
+untrusted data. A separate fenced block gives the confirmed plan, acceptance
+case, the request for this publication and requester answers. A follow-up
+that publishes at the same commit gets its own snapshot. A repair keeps the
+snapshot it repairs and adds later human input. If new input arrives before
+the repair takes the task lock, the next poll rebuilds its prompt. When a fix conflicts with
+the request or plan, the agent asks with `ask_user` before publishing. For a
+legacy watch with unknown requirements it must also ask before changing a
+file the publication touched. The run fixes the cause, verifies again (every check of the
 checkout, at the new tree) and publishes to the same merge request, which
 starts the next round. `publish` in a fix run takes only the watched
 checkout. A run is a fix run by its event ID, so it stays one after it

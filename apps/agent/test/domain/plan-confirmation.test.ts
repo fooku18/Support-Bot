@@ -11,6 +11,7 @@ import {
   CHANGE_PLAN,
   CONFIRM_PLAN,
   isPlanConfirmation,
+  planReplyFeedback,
 } from '../../src/contracts/plan-confirmation.js';
 
 /** Shared with the Slack adapter's routing test, so both sides agree on every case. */
@@ -132,4 +133,18 @@ describe('isPlanConfirmation', () => {
     expect(isPlanConfirmation('\n\n  \nConfirm plan\nand use yarn')).toBe(true);
     expect(isPlanConfirmation('Looks good\nConfirm plan')).toBe(false);
   });
+});
+
+it('keeps requester feedback below the confirming line and omits the acknowledgement and app attribution', () => {
+  expect(planReplyFeedback('Confirm plan', 'button')).toBeUndefined();
+  expect(planReplyFeedback('\n<@UBOT> Confirm plan\r\n*Sent using* <@U0APP>')).toBeUndefined();
+  expect(
+    planReplyFeedback(
+      ' Confirm plan\nKeep the diagnostic.\nKeep its exit code.\nSent using <@U0APP>',
+    ),
+  ).toBe('Keep the diagnostic.\nKeep its exit code.');
+  expect(
+    planReplyFeedback('<@UBOT> Confirm plan\nKeep the exit code. *Sent using* <@U0APP|Claude>'),
+  ).toBe('Keep the exit code.');
+  expect(planReplyFeedback('Change the exit code.')).toBe('Change the exit code.');
 });

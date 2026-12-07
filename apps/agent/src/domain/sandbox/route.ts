@@ -2,12 +2,9 @@
  * An early route's handoff (`workspaces/<id>/route/<routing run>.json`):
  * what the coding run needs that the request row deliberately doesn't
  * store, kept on the coding store from the route until the coding run is
- * admitted. The admitted request text lives in process memory only for the
- * request's own segment (a resume or a restart doesn't have it), so the
- * support model's restatement, with later corrections, and its account of
- * what it established come along as well. A restart between the routing
- * run and the coding run's admission finds the file and admits the coding
- * run then; its event ID makes a second admission a duplicate.
+ * admitted. The handoff includes the support model's restatement, later
+ * corrections and its account of what it established. After a restart, the
+ * coding run can be admitted from the file. Its event ID prevents duplicate admission.
  */
 import fs from 'node:fs';
 import path from 'node:path';

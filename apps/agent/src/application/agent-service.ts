@@ -15,6 +15,7 @@ import { noAnswerNotice, transitionReply, STOPPED_NO_ANSWER } from '../domain/de
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
+import { planReplyFeedback } from '../contracts/plan-confirmation.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
@@ -48,7 +49,14 @@ import type {
   NativeAgentOptions,
   SearchRun,
 } from './agent-options.js';
-import { atMostEvery, fail, digest, reason, underTaskLock } from './agent-support.js';
+import {
+  MAX_REQUEST_CHARS,
+  atMostEvery,
+  fail,
+  digest,
+  reason,
+  underTaskLock,
+} from './agent-support.js';
 import {
   cancelFix,
   createNativeAgentStorage,
@@ -61,7 +69,13 @@ import {
   noticeOperationId,
   withdrawQuestion,
 } from './agent-delivery.js';
-import { fixEventId, fixRunSlug, type CiWatch } from '../domain/publication/ci-watch.js';
+import { recordRunInput } from '../domain/publication/requirements.js';
+import {
+  fixEventId,
+  fixRunSlug,
+  type CiWatch,
+  type PendingWatch,
+} from '../domain/publication/ci-watch.js';
 import {
   handoffEventId,
   handoffPlanningRun,
@@ -495,9 +509,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     ? { fixOf: fixRunSlug(r.accepted.eventId)! }
                     : {}),
                   watch: {
-                    begin: (slug: string, project: string, pushedAtMs: number) =>
+                    begin: (
+                      slug: string,
+                      project: string,
+                      pushedAtMs: number,
+                      publicationId: string,
+                    ) =>
                       ciWatch.poller.begin(digest(r.task_key), {
-                        version: 1,
+                        version: 2,
+                        publicationId,
                         slug,
                         runId: r.run_id,
                         project,
@@ -593,6 +613,42 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         'answer' in input ? input.answer : undefined,
       );
       admitted = true;
+      if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
+        const parentRunId =
+          routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
+        const generated = parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null;
+        let answer: string | undefined;
+        if ('answer' in input) {
+          const { suspended } = await readNativeRun(options.storage, r.run_id);
+          if (suspended?.toolCallId === input.toolCallId)
+            answer =
+              suspended.tool === 'propose_plan'
+                ? planReplyFeedback(input.answer, input.via)
+                : input.answer;
+        }
+        if ('prompt' in input || answer !== undefined) {
+          const seq = await sequence(r);
+          try {
+            recordRunInput(
+              workspacePaths(codingContext.storageDir, digest(r.task_key)),
+              {
+                runId: r.run_id,
+                seq,
+                userId: r.accepted.userId,
+                messageTs: r.accepted.messageTs,
+                source: generated ? 'agent' : 'requester',
+                text: !generated && 'prompt' in input ? input.prompt : null,
+                parentRunId,
+              },
+              answer,
+            );
+          } catch (error) {
+            options.log.warn(
+              `native requester input not saved run_id=${r.run_id} reason=${reason(error)}`,
+            );
+          }
+        }
+      }
       logger.info('native.segment.started', { runId: r.run_id });
       // A mention inside a thread is often about what the thread already says.
       // The model gets each thread message once per conversation, as untrusted data.
@@ -1077,7 +1133,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       execution_policy_hash: '',
     };
     // A trusted handoff wraps the admitted text with two 4,000-character fields and instructions.
-    const maxText = fix && fix.owner && routedFrom(safe.eventId) ? ROUTED_PROMPT_MAX : 200_000;
+    const maxText =
+      fix && fix.owner && routedFrom(safe.eventId) ? ROUTED_PROMPT_MAX : MAX_REQUEST_CHARS;
     if (
       !/^[UW][A-Z0-9]+$/.test(safe.userId) ||
       !safe.eventId ||
@@ -1452,7 +1509,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * so the poller reports the saved end on a later pass; once admitted, the
    * send is never retried (C-R6-03).
    */
-  async function watchReport(watch: CiWatch, key: string, text: string) {
+  async function watchReport(watch: CiWatch | PendingWatch, key: string, text: string) {
     const send = options.send;
     const taskKey = buildTaskKey(watch.thread);
     const r = (
@@ -1464,9 +1521,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!r) return;
     // Before the report (also one that is refused): the question is never
     // left open after its watch (C-R10-02).
-    const notice = (await withdrawFixQuestion(r, watch))
-      ? `${text} ${FIX_QUESTION_WITHDRAWN}`
-      : text;
+    const notice =
+      'ended' in watch && (await withdrawFixQuestion(r, watch))
+        ? `${text} ${FIX_QUESTION_WITHDRAWN}`
+        : text;
     try {
       await authorize(r, 'task.read');
     } catch (error) {
@@ -1547,14 +1605,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId))
           return null;
         const found = (
-          await options.pool.query<{ outcome: string; evidence: { commit?: unknown } | null }>(
+          await options.pool.query<{
+            outcome: string;
+            evidence: { commit?: unknown; publicationId?: string } | null;
+          }>(
             'SELECT outcome,evidence FROM native_agents.publications WHERE run_id=$1 AND project=$2',
             [runId, project],
           )
         ).rows[0];
         if (!found) return null;
         const commit = found.evidence?.commit;
-        return { outcome: found.outcome, commit: typeof commit === 'string' ? commit : null };
+        return {
+          outcome: found.outcome,
+          commit: typeof commit === 'string' ? commit : null,
+          publicationId: found.evidence?.publicationId,
+        };
       },
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
       ended: (workspaceId) => {

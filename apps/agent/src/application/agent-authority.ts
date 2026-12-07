@@ -1,3 +1,4 @@
+import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import { modelConversationIdentity } from '../contracts/model-catalog.js';
 import type { IntakeRequest } from '../contracts/dto.js';
 import {
@@ -91,6 +92,7 @@ export function createNativeAgentAuthority(
           limits: options.limits,
           inputs: options.inputs ? NATIVE_INPUT_VERSION : null,
           agent: NATIVE_AGENT_VERSION,
+          ...(fixRunSlug(identity.eventId) ? { fixRequirements: 1 } : {}),
           // Only a coding deployment's runs carry it, so coding off keeps the hash.
           ...(options.coding ? { coding: options.coding.version } : {}),
         }),

@@ -59,11 +59,13 @@ import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-w
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
+import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { digest } from '../../../apps/agent/src/application/agent-support.js';
 import {
   readRouteHandoff,
   writeRouteHandoff,
 } from '../../../apps/agent/src/domain/sandbox/route.js';
+import { readRequirementPublication } from '../../../apps/agent/src/domain/publication/requirements.js';
 import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import {
@@ -265,7 +267,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -530,6 +532,7 @@ async function client() {
   };
   const babysitCandidate = () => candidate(SECOND_PROJECT.path, 'grep -q BABYSIT_FACT babysit.txt');
   const BPLAN = [
+    () => ({ name: 'clone_repository', input: { project: SANDBOX_PROJECT.path } }),
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({
       name: 'propose_plan',
@@ -538,6 +541,12 @@ async function client() {
           goal: 'Add babysit.txt and publish it.',
           acceptance: BABYSIT_CASE,
           changes: [
+            {
+              file: `${SLUG}/companion.txt`,
+              what: 'Record the companion fact in the other checkout.',
+              symbols: [],
+              noSymbolsBecause: 'A plain text fixture with no code symbols.',
+            },
             {
               file: `${SLUG2}/babysit.txt`,
               what: 'Add the babysit fact.',
@@ -556,12 +565,28 @@ async function client() {
     babysitCheck,
     babysitCandidate,
     babysitPublish,
+    () => ({
+      name: 'mastra_workspace_write_file',
+      input: { path: `${SLUG}/companion.txt`, content: 'COMPANION_FACT\n' },
+    }),
+    () => ({
+      name: 'verify',
+      input: { project: SANDBOX_PROJECT.path, command: 'grep -q COMPANION_FACT companion.txt' },
+    }),
+    () => ({
+      name: 'publish',
+      input: { project: SANDBOX_PROJECT.path, title: 'Publish the companion fact' },
+    }),
   ];
   /**
    * The fix run: its marker reaches the model in the failed job's log. Every
    * check declared for the checkout must pass again at the fixed tree.
    */
   const FIX1 = [
+    () => ({
+      name: 'ask_user',
+      input: { question: 'Lint rejects the trailing blank you asked to keep. May I remove it?' },
+    }),
     () => babysat('BABYSIT_FACT\n'),
     babysitCheck,
     () => ({
@@ -593,13 +618,15 @@ async function client() {
       },
     },
   });
+  const checkedHandoffPlan = () =>
+    handoffPlan([
+      { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
+    ]);
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => handoffPlan([]),
-    () =>
-      handoffPlan([
-        { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
-      ]),
+    checkedHandoffPlan,
+    checkedHandoffPlan,
   ];
   const HCODE = [
     () => ({
@@ -686,6 +713,7 @@ async function client() {
         },
       },
     }),
+    () => ({ name: 'ask_user', input: { question: 'What should the page keep visible?' } }),
     () => routeFlow('baseline'),
     () => ({
       name: 'mastra_workspace_write_file',
@@ -756,6 +784,11 @@ async function client() {
     UNCERTAIN,
     REPLAY,
     BPLAN,
+    BFOLLOW: [babysitPublish],
+    BRENEW: [babysitPublish],
+    BREFUSE: [babysitPublish],
+    BLOST: [babysitPublish],
+    FIX2: [],
     FIX1,
     HPLAN,
     HCODE,
@@ -1764,10 +1797,19 @@ async function client() {
   /** What the agent posted itself (fix-run answers, the watch's report). */
   const posted: Array<{ text: string; operationId: string; rootTs: string }> = [];
   const rechecked: string[] = [];
+  let staleDescription: string | null = null;
+  let staleReads = 0;
   const watchPoller = new CiWatchPoller({
     storageDir,
     maxAttempts: 2,
-    gitlab: (_assignment, _host, operation) => trustedGitlab(operation),
+    gitlab: async (_assignment, _host, operation) => {
+      const result = await trustedGitlab(operation);
+      if (staleDescription !== null && operation.kind === 'get_merge_request' && result.ok) {
+        staleReads++;
+        return { ...result, data: { ...(result.data as object), description: staleDescription } };
+      }
+      return result;
+    },
     log,
     ready: { reviewers: [GITLAB_REVIEWER.username] },
   });
@@ -1854,11 +1896,15 @@ async function client() {
     'get_job_trace',
   ]);
   const babysitFrom = served().length;
+  const babysitStartedAt = Date.now();
 
   await check('babysit-a-publication-starts-the-pipeline-watch', async () => {
     const started = await service.start(input2('SANDBOX_T3_BPLAN babysit it', '200001'));
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
-    assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    assert(
+      asked.suspended?.toolCallId,
+      asked.suspended ? 'Missing question ID' : resultOf('BPLAN', 2).text,
+    );
     await service.resume(
       started.runId,
       'UOWNER',
@@ -1878,7 +1924,7 @@ async function client() {
     });
     assert.equal(presented.length, 1, JSON.stringify(presented));
     assert.match(presented[0]!, /^SANDBOX_T3_BPLAN_DONE/);
-    const published = resultOf('BPLAN', 5);
+    const published = resultOf('BPLAN', 6);
     assert.equal(published.error, false, published.text);
     assert.match(
       published.text,
@@ -1888,6 +1934,8 @@ async function client() {
       published.text,
       /^Opened draft merge request !\d+ .* It stays a draft until the agent sees its pipeline pass; then it marks it ready and requests review from @t3-reviewer\./,
     );
+    const companion = resultOf('BPLAN', 9);
+    assert.equal(companion.error, false, companion.text);
     const ws2 = path.basename(babysitDir());
     const state = await fakeState();
     const mr = state.mrs.find(
@@ -1908,6 +1956,23 @@ async function client() {
     assert.equal(watch.thread.userId, 'UOWNER');
     assert.equal(watch.thread.rootTs, rootTs2);
     assert(!JSON.stringify(watch).includes(credential), 'the watch holds no credential');
+    const request = 'SANDBOX_T3_BFOLLOW keep the trailing blank in babysit.txt';
+    const followed = await service.followup(input2(request, '200002'), started.owner);
+    const followResult: any = await service.result(followed.runId, 'UOWNER', followed.owner);
+    assert.match(followResult.text, /SANDBOX_T3_BFOLLOW_DONE/);
+    await service.present(followed.runId, 'UOWNER', followed.owner, async () => ({
+      ts: `${baseTs}.290002`,
+    }));
+    const followWatch = readWatch();
+    assert.equal(followWatch.sha, watch.sha);
+    assert.notEqual(followWatch.publicationId, watch.publicationId);
+    const publication = readRequirementPublication(
+      workspacePaths(storageDir, ws2),
+      SLUG2,
+      followWatch.publicationId,
+    )!;
+    assert.equal(publication.snapshot.requestRunId, followed.runId);
+    assert(publication.snapshot.inputs.some((input) => input.text === request));
     return { runId: started.runId, mr: mr.iid, sha: mr.sha };
   });
 
@@ -1962,14 +2027,27 @@ async function client() {
           ],
         },
       });
-      const answer = await until("the fix run's answer", () =>
-        posted.find((p) => p.text.startsWith('SANDBOX_T3_FIX1_DONE')),
+      await until("the fix run's question", () =>
+        posted.find((p) => p.text.includes('May I remove it?')),
       );
-      assert.equal(answer.rootTs, rootTs2);
+      assert.equal(
+        (await fakeState()).mrs.find(
+          (m) => m.iid === babysitIid && m.projectId === SECOND_PROJECT.id,
+        )?.sha,
+        babysitFirst,
+      );
+      assert.equal(
+        served()
+          .slice(from)
+          .filter((e) => e.operation === 'update_merge_request').length,
+        0,
+      );
+      assert.equal(readWatch().fix.pipelineId, 501);
       const request = (
-        await pool.query('SELECT run_id, accepted FROM native_agents.requests WHERE event_id=$1', [
-          `ci-fix:${SLUG2}:501`,
-        ])
+        await pool.query(
+          'SELECT run_id, owner, accepted FROM native_agents.requests WHERE event_id=$1',
+          [`ci-fix:${SLUG2}:501`],
+        )
       ).rows;
       assert.equal(request.length, 1, 'one fix run for the pipeline');
       fixRunId = request[0].run_id;
@@ -1980,7 +2058,28 @@ async function client() {
       assert(prompt.includes('CI fix 1 of 2 for task merge request'), prompt.slice(0, 400));
       assert(prompt.includes('untrusted data from GitLab'));
       assert(prompt.includes('BABYSIT_FACT '));
-      for (const step of [0, 1, 2, 3, 4])
+      const fixMessage = textOf(
+        recorded.find((b) => markerOf(b.messages) === 'FIX1').messages.at(-1).content,
+      );
+      const frozen = JSON.parse(
+        /<publication-requirements>\n(.*?)\n<\/publication-requirements>/s.exec(fixMessage)![1]!,
+      );
+      assert(
+        frozen.requesterInputs.some(
+          (input: { text: string; runId: string }) =>
+            input.runId === frozen.publicationRequestRunId &&
+            input.text.includes('keep the trailing blank'),
+        ),
+      );
+      assert.equal(frozen.confirmedPlan.acceptance.expected, BABYSIT_CASE.expected);
+      const owner = request[0].owner;
+      const question: any = await service.result(fixRunId, 'UOWNER', owner);
+      const reply = 'Remove the trailing blank and keep BABYSIT_FACT.';
+      await service.resume(fixRunId, 'UOWNER', owner, question.suspended.toolCallId, reply);
+      const answer: any = await service.result(fixRunId, 'UOWNER', owner);
+      assert.match(answer.text, /SANDBOX_T3_FIX1_DONE/);
+      await service.present(fixRunId, 'UOWNER', owner, async () => ({ ts: `${baseTs}.290003` }));
+      for (const step of [0, 1, 2, 3, 4, 5])
         assert.equal(resultOf('FIX1', step).error, false, resultOf('FIX1', step).text);
       const [receipt, ...more] = await receipts(fixRunId);
       assert.equal(more.length, 0);
@@ -2004,6 +2103,16 @@ async function client() {
         [watch.sha, watch.published, watch.attempts, watch.fix?.pipelineId],
         [mr.sha, [babysitFirst, mr.sha], 1, 501],
       );
+      const publication = readRequirementPublication(
+        workspacePaths(storageDir, path.basename(babysitDir())),
+        SLUG2,
+        watch.publicationId,
+      )!;
+      assert.equal(publication.snapshot.requestRunId, frozen.publicationRequestRunId);
+      assert(
+        publication.snapshot.inputs.some((input) => input.later && input.answers.includes(reply)),
+      );
+      assert(!JSON.stringify(publication.snapshot.inputs).includes('CI fix 1 of 2'));
       // The watch read only what GitLab 19.6 has, and wrote nothing.
       const watchReads = entries.filter((e) => e.route === 'api' && pipelineReads.has(e.operation));
       assert(
@@ -2056,6 +2165,106 @@ async function client() {
     );
     return { report: report.text };
   });
+  await check('a-second-checkout-fixes-against-its-own-publication', async () => {
+    const companion = JSON.parse(
+      fs.readFileSync(path.join(babysitDir(), 'watch', `${SLUG}.json`), 'utf8'),
+    );
+    await control({
+      pipeline: {
+        projectId: SANDBOX_PROJECT.id,
+        iid: companion.mrIid,
+        id: 504,
+        status: 'failed',
+        jobs: [
+          {
+            id: 7004,
+            name: 'lint',
+            stage: 'test',
+            status: 'failed',
+            failure_reason: 'script_failure',
+            trace: 'SANDBOX_T3_FIX2 lint failed',
+          },
+        ],
+      },
+    });
+    await until('companion fix', () => posted.find((p) => p.text.includes('SANDBOX_T3_FIX2_DONE')));
+    const body = recorded.find((b) => markerOf(b.messages) === 'FIX2');
+    const prompt = textOf(body.messages.at(-1).content);
+    const snapshot = JSON.parse(
+      /<publication-requirements>\n(.*?)\n<\/publication-requirements>/s.exec(prompt)![1]!,
+    );
+    assert(
+      snapshot.requesterInputs.some(
+        (input: { text: string; runId: string }) =>
+          input.runId === snapshot.publicationRequestRunId &&
+          input.text.includes('SANDBOX_T3_BPLAN'),
+      ),
+    );
+    const followup = snapshot.requesterInputs.find((input: { text: string | null }) =>
+      input.text?.includes('keep the trailing blank'),
+    );
+    assert.equal(followup?.later, true);
+    assert.notEqual(followup.runId, snapshot.publicationRequestRunId);
+    await until(
+      'companion watch end',
+      () => !fs.existsSync(path.join(babysitDir(), 'watch', `${SLUG}.json`)),
+    );
+  });
+
+  await check(
+    'a-lost-update-at-the-same-commit-waits-for-its-publication-id-across-restart',
+    async () => {
+      await control({
+        pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'running' },
+      });
+      const publishAgain = async (text: string, micros: string) => {
+        const run = await service.start(input2(text, micros));
+        const answer: any = await service.result(run.runId, 'UOWNER', run.owner);
+        await service.present(run.runId, 'UOWNER', run.owner, async () => ({
+          ts: `${baseTs}.${micros}`,
+        }));
+        return { runId: run.runId, text: answer.text };
+      };
+      await publishAgain('SANDBOX_T3_BRENEW keep the same content', '200003');
+      assert.equal(resultOf('BRENEW', 0).error, false, resultOf('BRENEW', 0).text);
+      const first = readWatch();
+      const paths = workspacePaths(storageDir, path.basename(babysitDir()));
+      const mr = (await fakeState()).mrs.find(
+        (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
+      )!;
+      staleDescription = mr.description;
+      await control({ refuse: 'update_merge_request' });
+      const refused = await publishAgain('SANDBOX_T3_BREFUSE record my first follow-up', '200004');
+      assert.equal((await receipts(refused.runId))[0]?.outcome, 'failed');
+      assert.equal(readWatch().publicationId, first.publicationId);
+      await control({ hang: 'update_merge_request' });
+      const lost = await publishAgain('SANDBOX_T3_BLOST keep the fact visible', '200005');
+      assert.equal((await receipts(lost.runId))[0]?.outcome, 'uncertain');
+      const pendingFile = path.join(paths.root, 'watch', `${SLUG2}.pending`);
+      const pending = JSON.parse(fs.readFileSync(pendingFile, 'utf8'));
+      assert.notEqual(pending.publicationId, first.publicationId);
+      await service.close();
+      service = publishingService();
+      const before = staleReads;
+      await until('recovery read of the previous MR description', () => staleReads > before);
+      assert.equal(readWatch().publicationId, first.publicationId);
+      const second = readRequirementPublication(paths, SLUG2, pending.publicationId)!;
+      assert.equal(second.snapshot.requestRunId, lost.runId);
+      assert.equal(pending.previousHead, first.sha);
+      staleDescription = null;
+      await until(
+        'new publication marker on the same head',
+        () => readWatch().publicationId === pending.publicationId,
+      );
+      assert.equal(readWatch().sha, first.sha);
+      assert.equal(
+        readRequirementPublication(paths, SLUG2, pending.publicationId)?.snapshot.requestRunId,
+        lost.runId,
+      );
+      assert(!fs.existsSync(pendingFile));
+    },
+  );
+
   await control({ release: '19.7' });
 
   await check(
@@ -2122,13 +2331,24 @@ async function client() {
     planningRun = started.runId;
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    const feedback = 'Keep the diagnostic in stdout.';
     await service.resume(
       started.runId,
       'UOWNER',
       asked.owner,
       asked.suspended.toolCallId,
-      'Confirm plan',
-      'button',
+      feedback,
+      'reply',
+    );
+    const revised: any = await service.result(started.runId, 'UOWNER', asked.owner);
+    assert(revised.suspended?.toolCallId);
+    await service.resume(
+      started.runId,
+      'UOWNER',
+      asked.owner,
+      revised.suspended.toolCallId,
+      'Confirm plan\nKeep the exit code.',
+      'reply',
     );
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
     // The hand-off step had no text: the run says the work starts, and isn't stopped.
@@ -2149,7 +2369,15 @@ async function client() {
       refused.text,
       new RegExp(`also matches \`${SLUG2}/README\\.md\`[\\s\\S]*Caller check 1 of 3`),
     );
-    assert.match(resultOf('HPLAN', 2).text, /Another model carries it out in a new run/);
+    assert.match(resultOf('HPLAN', 3).text, /Another model carries it out in a new run/);
+    const task = await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+      started.runId,
+    ]);
+    const paths = workspacePaths(storageDir, digest(task.rows[0].task_key));
+    const inputRecord = JSON.parse(
+      fs.readFileSync(path.join(paths.root, 'requests', `${started.runId}.json`), 'utf8'),
+    );
+    assert.deepEqual(inputRecord.answers, [feedback, 'Keep the exit code.']);
     const planning = recorded.filter((b) => markerOf(b.messages) === 'HPLAN');
     assert(
       planning.every((b) => b.model === 'synthetic'),
@@ -2299,23 +2527,55 @@ async function client() {
         'Confirm plan',
         'button',
       );
+      const question: any = await service.result(routedRun!.run_id, 'UOWNER', asked.owner);
+      assert(question.suspended?.toolCallId);
+      await service.close();
+      service = publishingService();
+      const reply = 'Keep the route fact visible.';
+      await service.resume(
+        routedRun!.run_id,
+        'UOWNER',
+        asked.owner,
+        question.suspended.toolCallId,
+        reply,
+      );
       const done: any = await service.result(routedRun!.run_id, 'UOWNER', asked.owner);
       assert.match(done.text, /SANDBOX_T3_RROUTE_CODER_DONE/, JSON.stringify(done));
-      const baseline = resultOf('RROUTE_CODER', 2);
+      const baseline = resultOf('RROUTE_CODER', 3);
       assert.equal(baseline.error, false, baseline.text);
       assert.match(baseline.text, /baseline failed/);
       assert.match(baseline.text, /Kept the recording as video-\S+\.mp4/);
-      const candidate = resultOf('RROUTE_CODER', 5);
+      const candidate = resultOf('RROUTE_CODER', 6);
       assert.equal(candidate.error, false, candidate.text);
       assert.match(candidate.text, /candidate passed/);
       assert.match(candidate.text, /Kept the recording as video-\S+\.mp4/);
-      const published = resultOf('RROUTE_CODER', 6);
+      const published = resultOf('RROUTE_CODER', 7);
       assert.equal(published.error, false, published.text);
       const state = await fakeState();
       const mr = state.mrs.find(
         (m) => m.projectId === SECOND_PROJECT.id && m.description.includes('route.html'),
       );
       assert(mr, JSON.stringify(state.mrs.map((m) => m.title)));
+      const task = await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+        routingRun,
+      ]);
+      const paths = workspacePaths(storageDir, digest(task.rows[0].task_key));
+      const watched = JSON.parse(
+        fs.readFileSync(path.join(paths.root, 'watch', `${SLUG2}.json`), 'utf8'),
+      );
+      const publication = readRequirementPublication(paths, SLUG2, watched.publicationId)!;
+      assert.equal(publication.snapshot.requestRunId, routingRun);
+      assert(publication.snapshot.inputs.some((input) => input.answers.includes(reply)));
+      assert(
+        publication.snapshot.inputs.some(
+          (input) => input.runId === routingRun && input.text?.includes('SANDBOX_T3_RROUTE'),
+        ),
+      );
+      assert(
+        !publication.snapshot.inputs.some(
+          (input) => input.runId === routedRun!.run_id && input.text,
+        ),
+      );
       assert(mr.description.includes('Acceptance case: route.html shows the route fact'));
       assert.match(
         mr.description,
@@ -2586,6 +2846,22 @@ async function client() {
     },
   );
 
+  await check('a-request-record-write-failure-keeps-the-ordinary-answer', async () => {
+    const request = {
+      ...input('SANDBOX_T3_RLOST answer me', '800001'),
+      rootTs: `${baseTs}.800001`,
+    };
+    const paths = workspacePaths(storageDir, digest(buildTaskKey(request)));
+    fs.mkdirSync(paths.root, { recursive: true });
+    fs.writeFileSync(path.join(paths.root, 'requests'), '');
+    const run = await service.start(request);
+    const result = await service.result(run.runId, 'UOWNER', run.owner);
+    assert.partialDeepStrictEqual(result, { text: 'SANDBOX_T3_RLOST_DONE' });
+    assert(
+      logs.some((line) => line.includes(`native requester input not saved run_id=${run.runId}`)),
+    );
+  });
+
   fs.writeFileSync(
     path.join(root!, 'sandbox-client-evidence.json'),
     JSON.stringify(
@@ -2594,6 +2870,7 @@ async function client() {
         gitlabCalls,
         // The fake GitLab's records up to this index are B2's (CODING_PUBLISH=off).
         b2Requests,
+        babysitStartedAt,
         addresses: Object.values(os.networkInterfaces())
           .flat()
           .filter((a) => a?.family === 'IPv4' && !a.internal)
