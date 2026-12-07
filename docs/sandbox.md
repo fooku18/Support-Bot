@@ -822,8 +822,8 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-7`; with
-[draft merge requests](#draft-merge-requests), `sandbox-publish-draft-3`).
+own execution policy (`sandbox-publish-8`; with
+[draft merge requests](#draft-merge-requests), `sandbox-publish-draft-4`).
 With `off`, sandbox mode stays exactly as above. Every publication starts
 [the pipeline watch](#the-pipeline-watch), which reports the task merge
 request's pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0)
@@ -879,7 +879,7 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    of the case's checkouts (also a backend-only one in another repository)
    or a browser case with a base comparison but no After recording refuse
    before any GitLab call. Another checkout publishes and says it is not
-   part of the case; a thread without a case says so.
+   part of the case. A legacy confirmation without a case opens a draft with a missing-case item.
 4. **Media.** Each file is fetched from the sandbox's media directory
    through the daemon (this resumes a suspended sandbox; a lost sandbox's
    media are gone) and must be a PNG or MP4 by its first bytes and at most
@@ -948,8 +948,8 @@ merge request to the answer. The run's inspection lists the receipts.
 If execution ends before it retains an answer, the thread notice describes
 each project the run tried to publish. The workspace keeps
 `publication/runs/<runId>/<publicationId>.json` for each attempt, starting
-before preparation. The agent records a push, each named upload and each MR
-creation or update before dispatch, then records its confirmed or refused
+before preparation. The agent records draft transitions, ready restorations, pushes,
+named uploads and MR creations or updates before dispatch, then records each confirmed or refused
 outcome. An interrupted write without an acknowledgement directs the requester
 to check GitLab. An acknowledged MR includes its number and link. A fully
 confirmed publication reports that the answer was not delivered. The notice
@@ -1120,8 +1120,7 @@ pass's reads stays.
 reads each watched task merge request through the publication's GitLab
 assignment (`get_merge_request`, `get_merge_request_pipelines`,
 `get_commit`, `get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6
-and later). Its only GitLab write is `mark_merge_request_ready`, with draft merge
-requests on ([below](#draft-merge-requests)).
+and later). Its only GitLab write is `mark_merge_request_ready`, once its pipeline passes and all open items clear ([below](#draft-merge-requests)).
 A workspace with an active run is skipped, also when a run starts during
 the pass's reads. A read that fails, also while
 the channel no longer has the recorded GitLab assignment, keeps the watch
@@ -1261,13 +1260,7 @@ pre-existing, it fixes the others and publishes as usual. When every failed
 job is pre-existing, it publishes after those runs (the merge request lists
 them, without a new commit) once another check passed at that tree, or
 publishes nothing when the sandbox can't run one of their checks or no other
-check passes there. It names a pre-existing failure in the thread and, with draft merge
-requests and every failed job pre-existing, says that the merge request
-stays a draft while its pipeline fails. A draft
-stays a draft while its pipeline fails on declared pre-existing failures; a
-green pipeline the watch sees marks it ready even when a check was declared
-pre-existing, and the verification section shows the declaration to the
-reviewer.
+check passes there. It names a pre-existing failure in the thread and reports that the MR stays a draft while the pipeline fails. A declared pre-existing CI job remains open until that job succeeds in a pipeline for the published head. The verification section retains its reason.
 
 **The sandbox meanwhile.** A watch never suspends the sandbox. The
 Kubernetes provider's idle sweep (`SANDBOX_IDLE_TTL_SECONDS`) skips a
@@ -1291,14 +1284,11 @@ cancel suspends it.
 
 ### Draft merge requests
 
-`CODING_MR_DRAFT=on` (needs `CODING_PUBLISH=on`) opens each task
-merge request as a draft (`Draft: <title>`). The publish result and the
-answer report the merge request's state: a draft stays one while its
-pipeline runs, and the agent marks it ready once the pipeline passed,
-requesting review from the users in `CODING_MR_REVIEWERS` (a comma list of
-at most 5 GitLab usernames; empty by default). A follow-up publication keeps
-the merge request's draft state, also one a person changed; for a merge
-request that is already ready, the result says it stays ready.
+Every publication with open verification items uses a draft. The items cover a selected CI job that was unproven or pre-existing and a legacy confirmation without an acceptance case. A job that failed locally still blocks publication if the change removes its definition. A ready MR with new open items is marked draft and read back at its previous head before a follow-up push. If the runtime finds the MR already draft at the guarded write, it refuses the transition. Publish again to continue on the draft. A definite push refusal triggers a guarded attempt to restore ready at that head. If GitLab does not confirm the restoration, the report asks the requester to check the MR. When GitLab reports another head, the report names that head and the observed draft or ready state. An uncertain push leaves the MR draft and reports the candidate commit.
+
+The publisher freezes the items under the publication ID before the push. Only a confirmed publication replaces the current list, including when two attempts use the same commit. The tool result and Slack end report show the MR and publication ID once, up to ten open item IDs and the number omitted. The full list survives the watch ending in the workspace at `publications/<slug>/items/current`. When the pipeline passes with items still open, check them in GitLab and mark the draft ready yourself when satisfied. A successful job of the same name in the selected pipeline clears its item. A skipped or absent job leaves the item open, including when a previous pipeline for the same head ran it successfully. A missing case requires a confirmed case and passing candidate in a later publication.
+
+With `CODING_MR_DRAFT=on`, a new MR with no open items also starts in draft. A follow-up without open items preserves the existing state. The watch marks a draft ready when its pipeline succeeds and all items have cleared. It requests review from the users in `CODING_MR_REVIEWERS` when configured with draft mode.
 
 When the watched pipeline passed, the watch sends
 `mark_merge_request_ready` through the publication's GitLab assignment (its

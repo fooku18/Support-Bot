@@ -251,6 +251,7 @@ export interface FakeControl {
     projectId: number;
     iid: number;
     state?: 'opened' | 'merged' | 'closed';
+    title?: string;
     target_branch?: string;
   };
   /** Adds or changes a merge request's pipeline (CI); `sha` defaults to its current head. */
@@ -536,6 +537,12 @@ export function serveGitlab(options: {
           body.lock_version !== mr.lock_version
         )
           return json(res, 409, { message: ['The merge request was changed by someone else'] });
+        if (
+          typeof body.title === 'string' &&
+          body.title.startsWith('Draft: ') &&
+          !('description' in body)
+        )
+          entry.operation = 'mark_merge_request_draft';
         if ('reviewer_ids' in body) {
           entry.operation = 'mark_merge_request_ready';
           entry.body = Object.keys(body).sort();
@@ -753,6 +760,7 @@ export function serveGitlab(options: {
             mr.state = change.mr.state;
             mr.closed_by = mr.state === 'closed' ? 1 : null;
           }
+          if (change.mr.title) mr.title = change.mr.title;
           if (change.mr.target_branch) mr.target_branch = change.mr.target_branch;
           mr.updated_at = new Date().toISOString();
         }

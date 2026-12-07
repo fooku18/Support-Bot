@@ -842,7 +842,10 @@ export async function handleGitlab(
         return refuse(`merge request ${validated.state_event} not sent: ${read.refused}`);
       current = read;
     }
-    if (validated.kind === 'mark_merge_request_ready') {
+    if (
+      validated.kind === 'mark_merge_request_ready' ||
+      validated.kind === 'mark_merge_request_draft'
+    ) {
       const read = await readMergeRequestForReady(
         validated,
         state.host,
@@ -851,7 +854,9 @@ export async function handleGitlab(
       );
       if ('refused' in read)
         return {
-          ...refuse(`merge request ready not sent: ${read.refused}`),
+          ...refuse(
+            `merge request ${validated.kind === 'mark_merge_request_ready' ? 'ready' : 'draft'} not sent: ${read.refused}`,
+          ),
           ...(read.final ? { final: true as const } : {}),
         };
       if ('unchanged' in read)

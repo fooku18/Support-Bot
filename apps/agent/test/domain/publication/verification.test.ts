@@ -23,6 +23,7 @@ import {
   type CommandExecutor,
   type VerificationRecord,
 } from '../../../src/domain/publication/checkouts.js';
+import type { CiEvidence } from '../../../src/domain/publication/ci-jobs.js';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import {
   refuseUnpublishable,
@@ -791,7 +792,7 @@ describe('the verification section of a task merge request', () => {
         }),
       ],
     } as CheckoutRecord;
-    const jobs = Array.from({ length: 300 }, (_, i) => ({
+    const jobs: CiEvidence[] = Array.from({ length: 300 }, (_, i) => ({
       job: { name: `check-${i}` },
       status: 'passed',
       reason: '',

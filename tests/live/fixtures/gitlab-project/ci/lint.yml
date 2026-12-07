@@ -1,8 +1,6 @@
 # Live-test fixture: a lint job for merge request pipelines only. It fails
 # when a file of the checkout has trailing whitespace, so a task MR can be made
-# to fail and be fixed. Included from the project's .gitlab-ci.yml with
-#   include:
-#     - local: ci/lint.yml
+# to fail and be fixed. Install as the coding target branch's .gitlab-ci.yml.
 # The image is the one the project's trace job uses; it has no git, so the
 # files are listed with find (everything but .git: a CI checkout has nothing
 # untracked).

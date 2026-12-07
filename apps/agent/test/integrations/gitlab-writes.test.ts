@@ -1,8 +1,6 @@
 /**
- * The five trusted GitLab writes of contract v9 (`create_merge_request`,
- * `update_merge_request`, `set_merge_request_state`, `mark_merge_request_ready`,
- * `upload_project_file`): never model tools, strictly
- * validated, sent without following a redirect, and normalized so the
+ * Trusted writes stay outside the model catalog. They use strict arguments
+ * and pinned requests without redirects. Their normalized answers let the
  * publication path can tell a definite refusal from an uncertain outcome.
  */
 import { createHash } from 'node:crypto';
@@ -80,7 +78,7 @@ const upload = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-describe('the model-facing GitLab catalog (contract v9)', () => {
+describe('the model-facing GitLab catalog (contract v10)', () => {
   it('pins the model-facing read catalog and excludes writes', () => {
     const catalog = modelCatalog();
     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
@@ -252,7 +250,7 @@ describe('mark_merge_request_ready', () => {
   it('is a write and never a model tool', () => {
     expect(GITLAB_WRITE_OPERATIONS).toContain('mark_merge_request_ready');
     expect(isGitlabOperationName('mark_merge_request_ready')).toBe(false);
-    expect(GITLAB_CONTRACT_VERSION).toBe(9);
+    expect(GITLAB_CONTRACT_VERSION).toBe(10);
   });
 });
 

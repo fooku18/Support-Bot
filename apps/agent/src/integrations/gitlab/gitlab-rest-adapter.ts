@@ -398,13 +398,14 @@ export function buildGitlabRequest(
         `merge_request !${validated.merge_request_iid} ${validated.state_event}${at}`,
       );
     case 'mark_merge_request_ready':
+    case 'mark_merge_request_draft':
       if (current === undefined || !('body' in current))
-        throw new Error('mark_merge_request_ready: the merge request was not checked');
+        throw new Error(`${validated.kind}: the merge request was not checked`);
       return write(
         'PUT',
         `${base}/merge_requests/${validated.merge_request_iid}`,
         { kind: 'json', value: current.body },
-        `merge_request !${validated.merge_request_iid} ready${at}`,
+        `merge_request !${validated.merge_request_iid} ${validated.kind === 'mark_merge_request_ready' ? 'ready' : 'draft'}${at}`,
       );
     case 'upload_project_file':
       return write(
@@ -467,7 +468,10 @@ export interface MergeRequestForUpdate {
 
 type MergeRequestUpdate = Extract<ValidatedGitlabArgs, { kind: 'update_merge_request' }>;
 type MergeRequestStateChange = Extract<ValidatedGitlabArgs, { kind: 'set_merge_request_state' }>;
-type MergeRequestReady = Extract<ValidatedGitlabArgs, { kind: 'mark_merge_request_ready' }>;
+type MergeRequestReady = Extract<
+  ValidatedGitlabArgs,
+  { kind: 'mark_merge_request_ready' | 'mark_merge_request_draft' }
+>;
 
 export interface MergeRequestStateCheck {
   stateEvent: MergeRequestStateChange['state_event'];
@@ -728,7 +732,7 @@ export async function readMergeRequestForReady(
   options: ReadOptions,
 ): Promise<MergeRequestReadyChange | { unchanged: Record<string, unknown> } | Refusal> {
   const requested: number[] = [];
-  for (const username of validated.reviewers) {
+  for (const username of validated.kind === 'mark_merge_request_ready' ? validated.reviewers : []) {
     const id = await reviewerId(username, host, token, options);
     if (typeof id !== 'number') return id;
     if (!requested.includes(id)) requested.push(id);
@@ -756,9 +760,29 @@ export async function readMergeRequestForReady(
     );
   if (mr.sha !== validated.expected_sha)
     return refusal(
-      'the merge request has another head commit than the one whose pipeline passed',
+      validated.kind === 'mark_merge_request_ready' && !validated.restore
+        ? 'the merge request has another head commit than the one whose pipeline passed'
+        : 'the merge request has another head commit than the publication expected',
       typeof mr.sha === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(mr.sha),
     );
+  if (validated.kind === 'mark_merge_request_draft' || validated.restore) {
+    const draft = validated.kind === 'mark_merge_request_draft';
+    if (draft && read.draft)
+      return refusal(
+        'the MR was already draft before this publication could set it; publish again to continue on the draft',
+        true,
+      );
+    if (!draft && !read.draft) return { unchanged: pick(mr, READY_ANSWER_FIELDS) };
+    const title = mergeRequestTitle(read.title, draft);
+    if (draft && withoutDraftPrefix(title) !== read.title)
+      return refusal('its title is too long to add the draft prefix without truncation', true);
+    return {
+      body: {
+        title,
+        ...(read.lockVersion !== null ? { lock_version: read.lockVersion } : {}),
+      },
+    };
+  }
   const current = Array.isArray(mr.reviewers) ? (mr.reviewers as unknown[]) : null;
   const currentIds = (current ?? []).map((entry) => (entry as { id?: unknown } | null)?.id);
   if (current === null || !currentIds.every(positiveId))
@@ -1738,6 +1762,7 @@ function boundEntry(
     case 'update_merge_request':
     case 'set_merge_request_state':
     case 'mark_merge_request_ready':
+    case 'mark_merge_request_draft':
       return pick(bounded, MR_FIELDS);
     case 'upload_project_file':
       return normalizeUpload(bounded);

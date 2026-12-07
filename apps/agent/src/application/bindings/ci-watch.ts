@@ -39,6 +39,10 @@ import {
   saveRequirementPublication,
   removeRequirementPublication,
   pruneRequirementPublications,
+  readPublicationItems,
+  savePublicationItems,
+  openItemText,
+  type PublicationItem,
   fixRequirementsPrompt,
 } from '../../domain/publication/requirements.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
@@ -377,7 +381,7 @@ export class CiWatchPoller {
    * publication is refused until a pass reported it (C-R7-02). Only this
    * checkout's records are read (C-R7-01).
    */
-  begin(workspaceId: string, pending: PendingWatch): void {
+  begin(workspaceId: string, pending: PendingWatch, items?: PublicationItem[]): void {
     if (this.stopped(workspaceId, pending))
       throw new Error('the requester stopped this publication');
     const earlier = readPending(this.options.storageDir, workspaceId, pending.slug);
@@ -400,9 +404,10 @@ export class CiWatchPoller {
           ? readRequirementPublication(paths, pending.slug, previous.publicationId)
           : null;
       saveRequirementPublication(paths, pending.slug, {
-        version: 1,
+        version: items ? 2 : 1,
         publicationId: pending.publicationId,
         runId: pending.runId,
+        items,
         snapshot: freezeRequirements(paths, pending.runId, pending.fixRun, parent),
       });
       pending = { ...pending, previousHead: prior?.expectedRemoteHead ?? null };
@@ -474,6 +479,17 @@ export class CiWatchPoller {
       const paths = workspacePaths(this.options.storageDir, workspaceId);
       const record = readRequirementPublication(paths, slug, pending.publicationId);
       if (!record) throw new Error('publication requirements missing');
+      if (record.version === 2 && !Array.isArray(record.items))
+        throw new Error('publication items missing');
+      if (record.items && readPublicationItems(paths, slug)?.publicationId !== record.publicationId)
+        savePublicationItems(paths, slug, {
+          version: 1,
+          publicationId: record.publicationId,
+          projectId: intent.projectId,
+          mrIid,
+          commit: sha,
+          items: record.items,
+        });
     }
     const watch = watchPublication(previous ?? null, {
       publicationId: pending.publicationId,
@@ -823,6 +839,14 @@ export class CiWatchPoller {
       this.options.ready !== undefined && end.draft === true && !NO_DRAFT_NOTE.has(end.key)
         ? `${end.text} !${watch.mrIid} stays a draft.`
         : end.text;
+    const publication = readPublicationItems(
+      workspacePaths(this.options.storageDir, workspaceId),
+      watch.slug,
+    );
+    const refs =
+      publication && publication.publicationId === watch.publicationId
+        ? openItemText(publication)
+        : '';
     const final: CiWatch = {
       ...watch,
       // One report per end: the key names the watch (its start, kept across
@@ -830,7 +854,7 @@ export class CiWatchPoller {
       // also of the same commit.
       ended: {
         key: `${watch.slug}:${watch.startedAtMs}:${short(watch.sha)}:${end.key}`,
-        text,
+        text: refs ? `${text} Open items: ${refs}.` : text,
       },
     };
     if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return null;
@@ -1005,6 +1029,57 @@ export class CiWatchPoller {
     }
     const where = pipeline.web_url || `pipeline ${pipeline.id}`;
     const stopped = PIPELINE_STOPPED[pipeline.status];
+    let jobs: Job[] | undefined;
+    if (
+      watch.publicationId &&
+      (stopped !== undefined || ['success', 'failed'].includes(pipeline.status))
+    ) {
+      const paths = workspacePaths(this.options.storageDir, workspaceId);
+      const publication = readPublicationItems(paths, watch.slug);
+      if (
+        !publication &&
+        readRequirementPublication(paths, watch.slug, watch.publicationId)?.version === 2
+      )
+        throw new Error('confirmed publication items missing');
+      if (publication && publication.publicationId !== watch.publicationId)
+        throw new Error('the current publication changed');
+      if (
+        publication?.items.some((item) => item.job !== null && item.state.kind !== 'superseded')
+      ) {
+        jobs = await this.pipelineJobs(watch, pipeline);
+        const passed = new Map(
+          jobs.filter((job) => job.status === 'success').map((job) => [job.name, job.id]),
+        );
+        const held = await hooks.exclusive(workspaceId, watch, async () => {
+          if (
+            hooks.busy(workspaceId) ||
+            !this.current(workspaceId, stored) ||
+            readPending(this.options.storageDir, workspaceId, watch.slug) !== undefined
+          )
+            return false;
+          const current = readPublicationItems(paths, watch.slug);
+          if (
+            !current ||
+            current.publicationId !== watch.publicationId ||
+            current.commit !== watch.sha ||
+            current.mrIid !== watch.mrIid ||
+            current.projectId !== watch.projectId
+          )
+            return false;
+          for (const item of current.items) {
+            if (item.job === null || item.state.kind === 'superseded') continue;
+            const jobId = passed.get(item.job);
+            item.state =
+              jobId === undefined
+                ? { kind: 'open' }
+                : { kind: 'pipeline', pipelineId: pipeline.id, jobId };
+          }
+          savePublicationItems(paths, watch.slug, current);
+          return true;
+        });
+        if (!held.held || !held.value) return;
+      }
+    }
     if (stopped !== undefined)
       throw new WatchEnd(
         pipeline.status,
@@ -1043,7 +1118,7 @@ export class CiWatchPoller {
         `Pipeline ${where} of ${mrOf(watch)} still fails after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'} (the limit). ${PERSON}: take over. ${WATCH_ENDS}.`,
       );
     // Checked before the attempt is spent: an unfixable failure ends the watch.
-    const failed = await this.failedJobs(watch, pipeline);
+    const failed = await this.failedJobs(watch, pipeline, jobs);
     const next: CiWatch = {
       ...watch,
       attempts: watch.attempts + (retry ? 0 : 1),
@@ -1136,6 +1211,18 @@ export class CiWatchPoller {
       )
         return null;
       try {
+        const publication = readPublicationItems(
+          workspacePaths(this.options.storageDir, workspaceId),
+          watch.slug,
+        );
+        if (publication && publication.publicationId !== watch.publicationId) return null;
+        if (publication?.items.some((item) => item.state.kind === 'open'))
+          throw new WatchEnd(
+            'open-items',
+            `${passed} ${mr} has open verification items. Check the listed items in GitLab${wasDraft ? ' and mark the MR ready yourself when satisfied' : ''}. ${WATCH_ENDS}.`,
+            undefined,
+            wasDraft,
+          );
         const result = await this.options
           .gitlab(watch.assignment, watch.host, operation, () => {
             if (!this.current(workspaceId, stored))
@@ -1248,8 +1335,7 @@ export class CiWatchPoller {
     if (!sameGeneration(watch, stored)) this.replace(workspaceId, stored, watch, hooks);
   }
 
-  /** The pipeline's failed jobs that may not fail; ends the watch when one can't be fixed. */
-  private async failedJobs(watch: CiWatch, pipeline: Pipeline): Promise<Job[]> {
+  private async pipelineJobs(watch: CiWatch, pipeline: Pipeline): Promise<Job[]> {
     const where = pipeline.web_url || `pipeline ${pipeline.id}`;
     const jobs: unknown[] = [];
     for (let page = 1; ; page++) {
@@ -1266,14 +1352,19 @@ export class CiWatchPoller {
       if (jobs.length >= MAX_JOBS && list.length > 0)
         throw new WatchEnd(
           'unfixable',
-          `Pipeline ${where} of ${mrOf(watch)} failed and has more than ${MAX_JOBS} jobs, more than the watch reads. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
+          `Pipeline ${where} of ${mrOf(watch)} ${pipeline.status === 'failed' ? 'failed and ' : ''}has more than ${MAX_JOBS} jobs, more than the watch reads. ${PERSON}: ${pipeline.status === 'failed' ? 'fix the failure' : 'check the open verification items'}. ${WATCH_ENDS}.`,
         );
       jobs.push(...list);
       if (list.length < JOBS_PER_PAGE) break;
     }
-    const failed = jobs
-      .filter(isJob)
-      .filter((job) => job.status === 'failed' && job.allow_failure !== true);
+    return jobs.filter(isJob);
+  }
+
+  private async failedJobs(watch: CiWatch, pipeline: Pipeline, jobs?: Job[]): Promise<Job[]> {
+    const where = pipeline.web_url || `pipeline ${pipeline.id}`;
+    const failed = (jobs ?? (await this.pipelineJobs(watch, pipeline))).filter(
+      (job) => job.status === 'failed' && job.allow_failure !== true,
+    );
     if (failed.length === 0)
       throw new WatchEnd(
         'unfixable',

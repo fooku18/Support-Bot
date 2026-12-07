@@ -65,10 +65,13 @@ import {
   readRouteHandoff,
   writeRouteHandoff,
 } from '../../../apps/agent/src/domain/sandbox/route.js';
+import {
+  readPublicationItems,
+  readRequirementPublication,
+} from '../../../apps/agent/src/domain/publication/requirements.js';
 import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
 import { publicationFooter } from '../../../apps/agent/src/integrations/gitlab/mr-bot-section.js';
 import { interruptedPublications } from '../../../apps/agent/src/domain/publication/publication-phases.js';
-import { readRequirementPublication } from '../../../apps/agent/src/domain/publication/requirements.js';
 import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import {
@@ -1495,7 +1498,7 @@ async function client() {
       assert.equal(resultOf('PUB2', 0).error, false, text);
       assert(
         text.includes(
-          `Published ${SANDBOX_PROJECT.path}: commit ${first.slice(0, 12)} on ${branch} and merge request !1 (${mrUrl}) into ${SANDBOX_PROJECT.branch}. It shows ${shot}`,
+          `Opened draft merge request !1 (${mrUrl}) of ${SANDBOX_PROJECT.path} into ${SANDBOX_PROJECT.branch} with commit ${first.slice(0, 12)} on ${branch}. It shows ${shot}`,
         ),
         text,
       );
@@ -1515,7 +1518,7 @@ async function client() {
       assert.equal(mr.target_branch, SANDBOX_PROJECT.branch);
       assert.equal(mr.state, 'opened');
       assert.equal(mr.sha, first);
-      assert.equal(mr.title, 'Publish the T3 fact');
+      assert.equal(mr.title, 'Draft: Publish the T3 fact');
       assert.equal(mr.description.split(marker).length, 2, 'the marker once');
       const bot =
         /<!-- support-agent:start -->([\s\S]*)<!-- support-agent:end -->/.exec(
@@ -1555,7 +1558,7 @@ async function client() {
         media: [shot],
         lastError: null,
         created: true,
-        draft: false,
+        draft: true,
       });
       assert.equal(typeof receipt.evidence.tree, 'string');
       const inspected: any = await service.inspect(run.runId, 'UOWNER', run.owner);
@@ -1574,6 +1577,7 @@ async function client() {
   );
 
   await check('a-follow-up-adds-a-commit-to-the-same-mr', async () => {
+    await control({ mr: { projectId: SANDBOX_PROJECT.id, iid: 1, title: 'Publish the T3 fact' } });
     const run = await followUp('PUB3', '100006');
     assert.equal(resultOf('PUB3', 3).error, false, resultOf('PUB3', 3).text);
     const entries = run.since();
@@ -1591,7 +1595,11 @@ async function client() {
     );
     assert.deepEqual(
       apiWrites(entries).map((e) => e.operation),
-      ['update_merge_request'],
+      ['mark_merge_request_draft', 'update_merge_request'],
+    );
+    assert(
+      entries.indexOf(apiWrites(entries)[0]!) <
+        entries.indexOf(pushes(entries, SANDBOX_PROJECT.id)[0]!),
     );
     const state = await fakeState();
     assert.equal(state.mrs.length, 1);
@@ -1970,6 +1978,16 @@ async function client() {
     );
     const companion = resultOf('BPLAN', 9);
     assert.equal(companion.error, false, companion.text);
+    const companionItems = readPublicationItems(
+      workspacePaths(storageDir, path.basename(babysitDir())),
+      SLUG,
+    )!;
+    const runner = companionItems.items.find((item) => item.job === 'runner');
+    assert.equal(runner?.kind, 'unknown');
+    assert.equal(runner.state.kind, 'open');
+    assert(companion.text.includes(`!${companionItems.mrIid} ${companionItems.publicationId}`));
+    assert.equal(companion.text.split(companionItems.publicationId).length, 2);
+    assert(companion.text.includes(`${runner.id} (runner: `));
     const ws2 = path.basename(babysitDir());
     const state = await fakeState();
     const mr = state.mrs.find(
@@ -2348,6 +2366,7 @@ async function client() {
       const before = staleReads;
       await until('recovery read of the previous MR description', () => staleReads > before);
       assert.equal(readWatch().publicationId, first.publicationId);
+      assert.equal(readPublicationItems(paths, SLUG2)?.publicationId, first.publicationId);
       const second = readRequirementPublication(paths, SLUG2, pending.publicationId)!;
       assert.equal(second.snapshot.requestRunId, lost.runId);
       assert.equal(pending.previousHead, first.sha);
@@ -2357,6 +2376,7 @@ async function client() {
         () => readWatch().publicationId === pending.publicationId,
       );
       assert.equal(readWatch().sha, first.sha);
+      assert.equal(readPublicationItems(paths, SLUG2)?.publicationId, pending.publicationId);
       assert.equal(
         readRequirementPublication(paths, SLUG2, pending.publicationId)?.snapshot.requestRunId,
         lost.runId,

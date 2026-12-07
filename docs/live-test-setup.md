@@ -627,12 +627,7 @@ Prerequisites, besides those of `coding-sandbox.json`:
   already runs in `publish` (`coding_mode_required`).
 - **The fixture files.** Commit
   [`tests/live/fixtures/gitlab-project/`](../tests/live/fixtures/gitlab-project/README.md)
-  to the project's target branch once: `compose.yaml` (one service on the
-  sandbox's preloaded sentinel image) and `ci/lint.yml` (a trailing
-  whitespace `lint` job for merge request pipelines only), and add
-  `include: - local: ci/lint.yml` to the project's existing
-  `.gitlab-ci.yml`. Its existing job stays: it is the trace fixture of
-  `gitlab-discovery.json`. Only this project gets these files.
+  to the coding target branch as the fixture README describes. Install the named runner-only lint job directly in its `.gitlab-ci.yml`. A successful `lint` job then clears the publication item during `coding-babysit`. Keep the recorded trace job used by `gitlab-discovery.json` and the commit that defines it.
 
 The driver writes nothing to GitLab. It reads each publication back through
 the channel's GitLab instance in the agent container, with

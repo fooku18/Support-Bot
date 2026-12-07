@@ -14,30 +14,6 @@ that use them.
 | `repository-rules/` | Rule files for `coding-rules.json`: a root `AGENTS.md`, `notes/AGENTS.md` and `.claude/rules/notes.md` (`paths: notes/*.md`). A sandbox run that writes under `notes/` must have the nested two shown before its write goes through, and the scenario checks that the reply carries the marker lines both rules require (it does not assert their position). |
 | `plan-callers/`     | For `coding-plan-callers.json`: `lib/greet.sh` defines `greet`, `bin/hello.sh` calls it and `test.sh`, run from the project root, checks the output of `bin/hello.sh`. The scenario asks for a rename of a function called from another file, and the plan must list that caller.                                                                            |
 
-To install them, copy `compose.yaml` and `ci/` to the project's root, copy the
-contents of `repository-rules/` (dot directory included) and of `plan-callers/` to the project's root, and
-make three changes to the project's existing `.gitlab-ci.yml`:
+Use the designated project’s default branch for `E2E_GITLAB_TARGET_BRANCH`, as the discovery scenario expects. Copy `compose.yaml` and the contents of `repository-rules/` (including its dot directory) and `plan-callers/` to that branch's root. Install `ci/lint.yml` as its root `.gitlab-ci.yml`. Keep the original trace fixture commit and the finished job named by `E2E_GITLAB_TRACE_JOB_ID`. Discovery reads that job by ID. The trace fixture can run on a separate ref when its trace needs renewal.
 
-- allow merge request pipelines next to the target branch's own, in its
-  `workflow:` rules:
-
-  ```yaml
-  workflow:
-    rules:
-      - if: $CI_COMMIT_BRANCH == "main"
-      - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  ```
-
-- give the existing job, the trace fixture of the `gitlab-discovery`
-  scenario (`E2E_GITLAB_TRACE_JOB_ID`), its own rule so it still runs only on
-  the target branch: `rules: [{ if: $CI_COMMIT_BRANCH == "main" }]`;
-- include the lint job:
-
-  ```yaml
-  include:
-    - local: ci/lint.yml
-  ```
-
-Task branches (`support-agent/…`) then run no branch pipeline; their merge
-requests run the lint job. Commit the change with `[skip ci]`, so the
-target branch's pipeline doesn't run again for it.
+The coding branch's only job is the named, runner-only `lint` job. Its rule starts merge request pipelines. The failing pipeline exercises repair, then a successful job with the same name clears the item and allows the watch to mark the MR ready. An `include` or a job restricted to a different branch would leave an extra open item after the repaired pipeline passed.

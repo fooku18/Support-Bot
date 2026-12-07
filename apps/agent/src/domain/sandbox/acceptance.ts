@@ -294,6 +294,8 @@ const commandText = (run: AcceptanceRun) =>
 
 /** What publication does with a checkout's acceptance evidence. */
 export interface AcceptanceVerdict {
+  missingCase?: true;
+  passedCase?: true;
   /** Why publication is refused; null when it may go on. */
   refusal: string | null;
   /** The merge request's acceptance lines (also for a checkout outside the case). */
@@ -319,6 +321,7 @@ export function acceptanceVerdict(
   if (state === null)
     return {
       refusal: null,
+      missingCase: true,
       section: ['Acceptance: no acceptance case was declared with the confirmed plan.'],
       media: [],
     };
@@ -419,5 +422,5 @@ export function acceptanceVerdict(
   else if (acceptance.interface === 'browser' && !acceptance.comparison.applies)
     exceptions.push('no After recording was kept');
   if (exceptions.length > 0) lines.push(`Acceptance exceptions: ${exceptions.join('; ')}.`);
-  return { refusal: null, section: lines, media };
+  return { refusal: null, passedCase: true, section: lines, media };
 }

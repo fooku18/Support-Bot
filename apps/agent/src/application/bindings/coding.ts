@@ -210,7 +210,7 @@ export function assignedGitlab(
     )
       throw new Error(
         operation.kind === 'mark_merge_request_ready'
-          ? 'only the pipeline watch with draft merge requests on marks a draft ready'
+          ? 'only the pipeline watch marks a draft ready'
           : markReady
             ? 'the pipeline watch only marks a draft ready'
             : 'the sweeps only read',
@@ -236,7 +236,7 @@ export function assignedGitlab(
 
 function sandboxVersion(publish: boolean, draft: boolean): string {
   if (!publish) return 'sandbox-4';
-  return draft ? 'sandbox-publish-draft-3' : 'sandbox-publish-7';
+  return draft ? 'sandbox-publish-draft-4' : 'sandbox-publish-8';
 }
 
 /**
@@ -294,9 +294,9 @@ export function nativeCoding(options: {
         poller: new CiWatchPoller({
           storageDir: options.storageDir,
           maxAttempts: ciFix,
-          gitlab: assignedGitlab(options, draft !== undefined),
+          gitlab: assignedGitlab(options, true),
           log: createStageLogger('ci-watch'),
-          ready: draft,
+          ready: draft ?? { reviewers: [] },
         }),
         maxAttempts: ciFix,
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),

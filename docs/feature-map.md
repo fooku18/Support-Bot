@@ -49,11 +49,11 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Find out what was published after an interruption
 
 - **Ask.** The agent stopped while publishing. Which changes reached GitLab?
-- **Variants.** A push, an upload, a new or existing merge request, or a completed publication awaiting an answer.
+- **Variants.** A draft transition, a ready restoration, a push, an upload, a new or existing merge request, or a completed publication awaiting an answer.
 - **Entry point.** Read the recovery notice in the coding thread after the agent restarts.
 - **Source of truth.** [Sandbox publication](sandbox.md#publication).
 - **Prerequisites.** An admitted publication attempt and a restarted agent with access to the task's retained workspace.
-- **Checks.** T3 `application` exercises the one-shot Slack notice after a process restart. T3 `sandbox` checks the same six interruption points against real local Git remotes and a synthetic GitLab API. [Crash fixture](../tests/integration/mastra/publication-crash.ts)
+- **Checks.** T1 reads the journal before a follow-up push and during ready restoration. T3 `application` exercises the one-shot Slack notice after a process restart. T3 `sandbox` checks the same six interruption points against real local Git remotes and a synthetic GitLab API. [Crash fixture](../tests/integration/mastra/publication-crash.ts)
 - **Observable success.** Each project has its own outcome. The notice identifies an unconfirmed push, upload, or MR write and links a known MR.
 - **Boundaries.** When a remote write has no acknowledgement, a person checks GitLab before retrying.
 
@@ -75,7 +75,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Ask for a change in the coding thread and let the task MR's pipeline run.
 - **Source of truth.** [Pipeline watch](sandbox.md#the-pipeline-watch).
 - **Prerequisites.** A watched task MR, automatic repair enabled and a failed job the sandbox can fix.
-- **Checks.** T1 exercises requester stops before repair admission and ready writes, and fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers, a stop during a fix before push, and a participant closing one task MR. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
+- **Checks.** T1 exercises per-publication job clearance, missing acceptance cases, guarded draft transitions and requester stops before repair admission and ready writes, and fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers, a stop during a fix before push, a participant closing one task MR, and a ready MR returning to draft before a follow-up push with open CI items. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
 - **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
 

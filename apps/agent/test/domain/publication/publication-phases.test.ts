@@ -100,6 +100,15 @@ it('uses the generic interruption notice when phase evidence is missing or unrea
     JSON.stringify({ ...attempt, project: 'group/wrong' }),
     JSON.stringify({
       ...attempt,
+      steps: [
+        {
+          effect: { kind: 'restore', mr: { iid: 42, url: 'https://gitlab.example/mr/42' } },
+          outcome: 'confirmed',
+        },
+      ],
+    }),
+    JSON.stringify({
+      ...attempt,
       steps: [{ effect: { kind: 'push', commit: 'a'.repeat(40) }, outcome: 'invalid' }],
     }),
   ]) {

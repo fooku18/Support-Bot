@@ -57,6 +57,7 @@ import {
   neutralizeMarkers,
   publicationMarker,
   PIPELINE_RUNNING_LINE,
+  OPEN_ITEMS_LINE,
 } from '../../integrations/gitlab/mr-bot-section.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { buildCandidateManifestAsync } from './candidate-manifest.js';
@@ -75,6 +76,7 @@ import {
 import { checkoutCiJobs, ciEvidence } from './ci-jobs.js';
 import { identityFromProject, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
+import { readPublicationItems, type PublicationItem } from './requirements.js';
 import type { PublishRecord } from './publication-record.js';
 import {
   buildStagingCommit,
@@ -155,6 +157,7 @@ export interface PublishProjectOptions {
   /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
   acceptance?: AcceptanceCheck;
   phases: PublicationPhases;
+  begin?(items: PublicationItem[]): void;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(publicationId: string): Promise<void>;
   draft?: boolean;
@@ -234,11 +237,17 @@ async function write(
   phases: PublicationPhases,
   target?: MrData,
 ): Promise<GitlabNormalizedResult> {
+  const mrEffect: 'draft' | 'restore' | 'update' =
+    validated.kind === 'mark_merge_request_draft'
+      ? 'draft'
+      : validated.kind === 'mark_merge_request_ready'
+        ? 'restore'
+        : 'update';
   const effect =
     validated.kind === 'upload_project_file'
       ? { kind: 'upload' as const, name: validated.file_name }
       : target
-        ? { kind: 'update' as const, mr: { iid: target.iid, url: target.web_url } }
+        ? { kind: mrEffect, mr: { iid: target.iid, url: target.web_url } }
         : { kind: 'create' as const };
   phases.sent(effect);
   let result: GitlabNormalizedResult;
@@ -434,32 +443,41 @@ export async function publishCiEvidence(
   digest: string,
   signal?: AbortSignal,
 ) {
-  const { jobs } = await checkoutCiJobs(dir, record.baseCommit, signal);
   const runs = activeVerifications(record);
+  const unresolved = new Set<string>();
+  const seen = new Set<string>();
+  for (const run of runs.toReversed()) {
+    if (!run.ciJob || run.status === 'timed_out') continue;
+    const definition = `${run.ciJob.scriptHash}:${run.ciJob.name}`;
+    if (
+      run.status === 'failed' &&
+      !preexistingAt(run, digest) &&
+      (run.treeDigest === digest || !seen.has(definition))
+    )
+      unresolved.add(run.ciJob.name);
+    seen.add(definition);
+  }
+  const { jobs } = await checkoutCiJobs(dir, record.baseCommit, signal, [...unresolved]);
   const evidence = ciEvidence(jobs, runs, digest);
   const failed = evidence.find((item) => item.status === 'failed');
   if (failed)
     throw new CheckoutError(
       `publication refused: ${ciJobFailure(failed.job.name!, failed.status, failed.reason)}`,
     );
+  const prior = unresolved.values().next().value;
   const discoveryError = jobs.find((job) => job.discoveryFailed && !job.base);
-  if (discoveryError) {
-    const prior = runs.find((run) => {
-      const job = run.ciJob;
-      if (!job || run.status !== 'failed' || preexistingAt(run, digest)) return false;
-      return (
-        run.treeDigest === digest ||
-        run ===
-          runs.findLast(
-            (entry) => entry.ciJob?.name === job.name && entry.ciJob.scriptHash === job.scriptHash,
-          )
-      );
-    });
-    if (prior?.ciJob)
-      throw new CheckoutError(
-        `publication refused: CI job ${prior.ciJob.name} failed, and ${discoveryError.reason}. Restore CI job discovery and rerun ci_job.`,
-      );
-  }
+  if (prior && discoveryError)
+    throw new CheckoutError(
+      `publication refused: CI job ${prior} failed, and ${discoveryError.reason}. Restore CI job discovery and rerun ci_job.`,
+    );
+  const deleted = jobs.find(
+    (job) =>
+      job.reason === 'removed by this change' && job.name !== null && unresolved.has(job.name),
+  );
+  if (deleted)
+    throw new CheckoutError(
+      `publication refused: CI job ${deleted.name} failed and was removed by this change. Restore its definition and rerun ci_job.`,
+    );
   return evidence;
 }
 
@@ -469,6 +487,7 @@ export function verificationSection(
   draft: boolean,
   redact: (text: string) => string,
   jobs: ReturnType<typeof ciEvidence> = [],
+  hasOpenItems = false,
 ): string {
   const failing = (entry: VerificationRecord) => Number(entry.status !== 'passed');
   const checks = activeVerifications(record)
@@ -481,7 +500,7 @@ export function verificationSection(
   const reason = (entry: VerificationRecord) =>
     `- ${label(entry)}: ${redact(entry.preexisting ?? '').replace(/\s+/g, ' ')}`;
   const head = ['## How I verified', '', '| Check | Result | Tree |', '| --- | --- | --- |'];
-  const tail = draft ? ['', PIPELINE_RUNNING_LINE] : [];
+  const tail = draft ? ['', hasOpenItems ? OPEN_ITEMS_LINE : PIPELINE_RUNNING_LINE] : [];
   let room =
     VERIFICATION_SECTION_BUDGET -
     [
@@ -675,6 +694,34 @@ async function publishVerifiedTree(
   // that branch is the only sound merge-request target (clone with `ref` to
   // target another existing branch).
   const targetBranch = validateTargetBranch(verified.baseBranch);
+  const items: PublicationItem[] = [];
+  for (const { job, status, reason } of captured.evidence) {
+    if (status === 'passed' || status === 'failed') continue;
+    const kind = status === 'not_run' ? 'not run' : status;
+    items.push({
+      id: `ci${items.length + 1}`,
+      kind,
+      job: job.name === null ? null : options.redact(job.name),
+      reason: options.redact(
+        [job.base ? 'base definition' : '', kind, reason].filter(Boolean).join(': '),
+      ),
+      state: { kind: 'open' },
+    });
+  }
+  const previous = readPublicationItems(options.paths, verified.slug);
+  if (
+    accepted?.missingCase ||
+    (!accepted?.passedCase &&
+      previous?.items.some((item) => item.kind === 'missing-case' && item.state.kind === 'open'))
+  )
+    items.push({
+      id: 'case',
+      kind: 'missing-case',
+      job: null,
+      reason: 'no acceptance case',
+      state: { kind: 'open' },
+    });
+  options.begin?.(items);
   const identity = identityFromProject(
     options.gitlabHost,
     { id: verified.projectId, path_with_namespace: verified.project },
@@ -805,9 +852,10 @@ async function publishVerifiedTree(
           verificationSection(
             verified,
             digest,
-            draft && options.draft === true,
+            draft && (options.draft === true || items.length > 0),
             options.redact,
             captured.evidence,
+            items.length > 0,
           ),
         ),
         '',
@@ -830,22 +878,129 @@ async function publishVerifiedTree(
     });
     await options.authorize?.();
     await options.beforeRemote?.(options.phases.publicationId);
-    // A confirmed identical head needs no second push.
-    const pushed =
-      expectedRemoteHead === commit
-        ? { remoteHead: commit, alreadyPresent: true }
-        : await timedPhase(options.log, 'push', verified.project, () =>
-            pushTaskBranch({
-              identity,
-              token: options.gitlabToken,
-              stagingDir,
-              taskBranch: verified.taskBranch,
-              expectedRemoteHead,
-              beforePush: () => options.phases.sent({ kind: 'push', commit }),
-              refusedPush: () => options.phases.settle('refused'),
-              signal: options.signal,
-            }),
+    const setDraft = async (target: MrData, head: string, draft: boolean) => {
+      const iid = target.iid;
+      await options.authorize?.();
+      const operation = draft ? 'mark_merge_request_draft' : 'mark_merge_request_ready';
+      requireOk(
+        await write(
+          options.gitlab,
+          validateGitlabOperation(operation, {
+            project: String(verified.projectId),
+            merge_request_iid: iid,
+            task: options.workspaceId,
+            expected_target_branch: targetBranch,
+            expected_sha: head,
+            ...(draft ? {} : { restore: true }),
+          }),
+          operation,
+          options.phases,
+          target,
+        ),
+        operation,
+      );
+      try {
+        const result = requireOk(
+          await read(options.gitlab, 'get_merge_request', {
+            project: String(verified.projectId),
+            merge_request_iid: iid,
+          }),
+          'draft state confirmation',
+        ).data as Record<string, unknown>;
+        const confirmed = validateTaskMr(
+          asMr(result),
+          options,
+          verified,
+          targetBranch,
+          marker,
+          iid,
+        );
+        const state = result.draft ?? (confirmed.title.trim() ? confirmed.draft : null);
+        if (
+          state !== confirmed.draft ||
+          typeof result.sha !== 'string' ||
+          !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(result.sha)
+        )
+          throw new Error('GitLab did not confirm the draft state and head');
+        if (result.sha !== head || confirmed.draft !== draft)
+          throw new Error(
+            `GitLab reports !${iid} ${confirmed.draft ? 'draft' : 'ready'} at ${result.sha}`,
           );
+      } catch (error) {
+        throw new PublisherError(
+          `draft state of !${iid} at ${head} is unconfirmed (${error instanceof Error ? error.message : 'unavailable'})`,
+          false,
+          null,
+          true,
+        );
+      }
+      options.phases.settle('confirmed');
+    };
+    const beforePush =
+      existing && items.length
+        ? await findTaskMr(options, verified, targetBranch, marker, existing.iid)
+        : null;
+    const transition = beforePush && !beforePush.draft ? beforePush : null;
+    if (transition) {
+      if (!expectedRemoteHead)
+        throw new PublisherError('cannot confirm the old head to set the MR to draft', true);
+      try {
+        await setDraft(transition, expectedRemoteHead, true);
+      } catch (error) {
+        const uncertain = error instanceof PublisherError && error.uncertain;
+        throw new PublisherError(
+          `draft transition for !${transition.iid} was not confirmed; no push was sent (${error instanceof Error ? error.message : 'unavailable'})`,
+          !uncertain,
+          null,
+          uncertain,
+        );
+      }
+    }
+    let pushed;
+    try {
+      await options.authorize?.();
+      pushed =
+        expectedRemoteHead === commit
+          ? { remoteHead: commit, alreadyPresent: true }
+          : await timedPhase(options.log, 'push', verified.project, () =>
+              pushTaskBranch({
+                identity,
+                token: options.gitlabToken,
+                stagingDir,
+                taskBranch: verified.taskBranch,
+                expectedRemoteHead,
+                beforePush: () => options.phases.sent({ kind: 'push', commit }),
+                refusedPush: () => options.phases.settle('refused'),
+                signal: options.signal,
+              }),
+            );
+    } catch (error) {
+      if (!transition || !expectedRemoteHead) throw error;
+      const mr = `!${transition.iid}`;
+      if (error instanceof PublisherError && error.uncertain)
+        throw new PublisherError(
+          `${mr} was set to draft; the push of commit ${commit} is unconfirmed; check GitLab before retrying`,
+          false,
+          error.detail,
+          true,
+        );
+      const refused = `${mr} was set to draft; the push was refused, so nothing new was published`;
+      try {
+        await setDraft(transition, expectedRemoteHead, false);
+      } catch (restore) {
+        const uncertain = restore instanceof PublisherError && restore.uncertain;
+        throw new PublisherError(
+          `${refused}. Ready restoration for ${mr} was ${uncertain ? 'unconfirmed' : 'refused'} (${restore instanceof Error ? restore.message : 'unavailable'}). Check GitLab before retrying.`,
+          !uncertain,
+          null,
+          uncertain,
+        );
+      }
+      throw new PublisherError(
+        `${refused}. ${mr} is ready again (${error instanceof Error ? error.message : 'push refused'})`,
+        true,
+      );
+    }
     if (pushed.alreadyPresent) options.phases.alreadyPresent(commit);
     else options.phases.settle('confirmed');
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
@@ -884,7 +1039,7 @@ async function publishVerifiedTree(
           target_branch: targetBranch,
           title,
           description: botSection(true, attached),
-          ...(options.draft === true ? { draft: true } : {}),
+          ...(options.draft === true || items.length > 0 ? { draft: true } : {}),
         }),
         'task MR creation',
         options.phases,
@@ -912,6 +1067,10 @@ async function publishVerifiedTree(
     if (target !== null) {
       const updateTarget = target;
       const iid = target.iid;
+      if (items.length && !target.draft) {
+        await setDraft(target, commit, true);
+        target = { ...target, draft: true };
+      }
       const section = botSection(target.draft, attached);
       const update = () =>
         write(
@@ -944,6 +1103,13 @@ async function publishVerifiedTree(
         validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, iid),
       );
     }
+    if (items.length && !mr.draft)
+      throw new PublisherError(
+        `publication of ${commit} on !${mr.iid} did not confirm the requested draft state`,
+        false,
+        null,
+        true,
+      );
     try {
       // The task MR is known before the final check: a failure from here on
       // leaves its identity in the intent (and an uncertain receipt).

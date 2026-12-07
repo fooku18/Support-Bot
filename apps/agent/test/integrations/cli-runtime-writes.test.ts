@@ -624,6 +624,34 @@ describe("marking the task's draft merge request ready", () => {
     );
   const notSent = (reason: string) => `merge request ready not sent: ${reason}`;
 
+  it.each([
+    { title: 'x'.repeat(249), draft: false, reason: 'too long' },
+    {
+      title: 'Draft: held for review',
+      draft: true,
+      reason: 'publish again to continue on the draft',
+    },
+  ])(
+    'refuses a draft transition with reason $reason before writing',
+    async ({ title, draft, reason }) => {
+      const seen = runtime(true, () => draftMr({ title, draft }));
+      const answer = await handleGitlab(
+        call('mark_merge_request_draft', {
+          project: 4242,
+          merge_request_iid: 3,
+          task: TASK,
+          expected_target_branch: 'main',
+          expected_sha: SHA,
+        }),
+      );
+      expect(answer).toMatchObject({
+        status: 'not_run',
+        refused: expect.stringContaining(reason),
+      });
+      expect(seen.map((request) => request.method)).toEqual(['GET']);
+    },
+  );
+
   it('drops the draft prefix and adds the reviewers to the current ones in one PUT', async () => {
     const seen = runtime(true, () => draftMr());
     expect(await handleGitlab(markReady())).toMatchObject({ status: 'completed' });

@@ -186,7 +186,12 @@ async function candidateConfig(dir: string): Promise<string | null> {
   }
 }
 
-export async function checkoutCiJobs(dir: string, commit: string, signal?: AbortSignal) {
+export async function checkoutCiJobs(
+  dir: string,
+  commit: string,
+  signal?: AbortSignal,
+  previouslyFailed: string[] = [],
+) {
   const read = async (input: Promise<string | null>) => {
     try {
       return await input;
@@ -199,7 +204,8 @@ export async function checkoutCiJobs(dir: string, commit: string, signal?: Abort
     read(baseConfig(dir, commit, signal)),
     read(candidateConfig(dir)),
   ]);
-  if (base === null && candidate === null) return { jobs: [], atBase: false };
+  if (base === null && candidate === null && !previouslyFailed.length)
+    return { jobs: [], atBase: false };
   let files: string[];
   try {
     const { changed, moved } = await changedPaths(dir, commit, signal);
@@ -239,10 +245,25 @@ export async function checkoutCiJobs(dir: string, commit: string, signal?: Abort
       );
     }
   }
+  for (const name of previouslyFailed) {
+    if (!jobs.some((job) => job.name === name || job.discoveryFailed) && !deselected.has(name))
+      jobs.push({ name, base: true, reason: 'removed by this change' });
+  }
   return { jobs, atBase: !files.length && base === candidate && base !== undefined };
 }
 
-export function ciEvidence(jobs: CiJob[], runs: VerificationRecord[], digest: string) {
+export interface CiEvidence {
+  job: CiJob;
+  status: VerificationRecord['status'] | 'preexisting' | 'unknown' | 'not run';
+  reason: string;
+  treeDigest?: string;
+}
+
+export function ciEvidence(
+  jobs: CiJob[],
+  runs: VerificationRecord[],
+  digest: string,
+): CiEvidence[] {
   const baseScripts = new Map(
     jobs.filter((job) => job.base).map((job) => [job.name, job.scriptHash]),
   );

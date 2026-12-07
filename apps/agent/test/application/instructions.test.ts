@@ -105,6 +105,11 @@ describe('sandbox instructions with CODING_PUBLISH=on', () => {
     expect(draft).toContain('opens its one task merge request as a draft');
     expect(on).not.toContain('as a draft');
     expect(draft.startsWith(`${beforePublish}\n\n## Publish\n\n`)).toBe(true);
-    expect(draft).not.toContain('stays a draft');
+    for (const instructions of [draft, on]) {
+      expect(instructions).toContain(
+        'A publication with open CI evidence or no acceptance case stays a draft.',
+      );
+      expect(instructions).toContain("Include each open item's reference in the thread.");
+    }
   });
 });

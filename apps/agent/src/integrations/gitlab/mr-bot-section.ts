@@ -86,8 +86,15 @@ export function replaceBotSection(description: string, section: string): string 
 export const PIPELINE_RUNNING_LINE =
   'Pipeline: running; this merge request stays a draft until it passes.';
 
+export const OPEN_ITEMS_LINE =
+  'Pipeline: this merge request stays a draft until its pipeline passes and its open verification items clear.';
+
 export function readySection(section: string, sha: string): string | null {
-  const at = section.lastIndexOf(PIPELINE_RUNNING_LINE);
+  const line =
+    section.lastIndexOf(OPEN_ITEMS_LINE) > section.lastIndexOf(PIPELINE_RUNNING_LINE)
+      ? OPEN_ITEMS_LINE
+      : PIPELINE_RUNNING_LINE;
+  const at = section.lastIndexOf(line);
   if (at < 0) return null;
-  return `${section.slice(0, at)}Pipeline: passed on ${sha.slice(0, 12)}; marked ready.${section.slice(at + PIPELINE_RUNNING_LINE.length)}`;
+  return `${section.slice(0, at)}Pipeline: passed on ${sha.slice(0, 12)}; marked ready.${section.slice(at + line.length)}`;
 }

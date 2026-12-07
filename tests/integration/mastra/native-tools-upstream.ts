@@ -2,7 +2,7 @@
  * Fake upstream of the `tools` suite (T3): one HTTPS server that the egress
  * proxy reaches under the real service host names (Docker network aliases).
  * It answers only the requests the CLI runtime makes for one representative
- * read per tool kind (five for GitLab) and for the four trusted GitLab writes
+ * read per tool kind (five for GitLab) and for the trusted GitLab writes
  * (merge request create, update and close, project upload), with fixtures that hold only the response fields the
  * runtime reads. Every request is recorded with the instances whose
  * credential it carried, never with a header value.
@@ -39,7 +39,6 @@ export const GITLAB_BINARY_PATH = 'assets/logo.png';
 export const GITLAB_BINARY_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
-/** The task branch and merge request of the trusted writes (contract v9). */
 /** The task the suite's merge request belongs to; its branch is `support-agent/<first 16>`. */
 export const GITLAB_TASK_ID = '0123456789abcdef'.repeat(2);
 export const GITLAB_TASK_BRANCH = `support-agent/${GITLAB_TASK_ID.slice(0, 16)}`;
@@ -235,7 +234,6 @@ async function answer(
         commit_id: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
         last_commit_id: '5f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
       });
-    // The trusted writes of contract v9, on the fixture project only.
     if (host === GITLAB_HOST && method === 'POST' && path === `${project}/merge_requests`) {
       const body = JSON.parse(await bodyOf(req)) as Record<string, unknown>;
       if (body.source_branch !== GITLAB_TASK_BRANCH || body.target_branch !== 'main')
@@ -281,6 +279,24 @@ async function answer(
         200,
         mergeRequest({ title: 'support-agent: tools suite', ...body } as never, credentials.gitlab),
       );
+    }
+    if (
+      host === GITLAB_HOST &&
+      path === `/api/v4/projects/4242/merge_requests/${GITLAB_MR_IID + 1}`
+    ) {
+      const mr = {
+        ...mergeRequest({ title: 'Follow-up', description: '' }, ''),
+        iid: GITLAB_MR_IID + 1,
+        description: GITLAB_MR_DESCRIPTION,
+        draft: false,
+      };
+      if (method === 'GET') return send(res, 200, mr);
+      if (
+        method === 'PUT' &&
+        (await bodyOf(req)) ===
+          JSON.stringify({ title: 'Draft: Follow-up', lock_version: GITLAB_MR_LOCK_VERSION })
+      )
+        return send(res, 200, { ...mr, title: 'Draft: Follow-up', draft: true });
     }
     if (host === GITLAB_HOST && path === `/api/v4/projects/4242/merge_requests/${GITLAB_MR_IID}`) {
       const task = {

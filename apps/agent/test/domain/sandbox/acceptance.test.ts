@@ -344,6 +344,7 @@ describe('acceptanceVerdict', () => {
     ]);
     expect(acceptanceVerdict(null, WEB.slug, digests(CHANGED))).toEqual({
       refusal: null,
+      missingCase: true,
       section: ['Acceptance: no acceptance case was declared with the confirmed plan.'],
       media: [],
     });

@@ -14,6 +14,7 @@ const effectSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('upload'), name: z.string().min(1) }),
   z.object({ kind: z.literal('create') }),
   z.object({ kind: z.literal('update'), mr: mrSchema }),
+  z.object({ kind: z.enum(['draft', 'restore']), mr: mrSchema }),
 ]);
 const attemptSchema = z.object({
   version: z.literal(1),
@@ -113,11 +114,12 @@ function describe(attempt: Attempt): string {
   const mr = attempt.steps.findLast(
     (step) => step.effect.kind === 'create' || step.effect.kind === 'update',
   );
+  const draft = attempt.steps.find((step) => step.effect.kind === 'draft');
   const branch = `\`${attempt.branch}\``;
   if (
     (!attempt.existingHead &&
       !pushedCommit &&
-      attempt.steps.some((step) => step.effect.kind !== 'push')) ||
+      attempt.steps.some(({ effect }) => ['create', 'update', 'upload'].includes(effect.kind))) ||
     (mr?.outcome === 'confirmed' && !mr.mr) ||
     (attempt.completed && mr?.outcome !== 'confirmed')
   )
@@ -136,7 +138,7 @@ function describe(attempt: Attempt): string {
         : `The branch ${branch} was pushed (commit \`${pushedCommit?.slice(0, 12)}\`).`,
     );
     if (!mr) {
-      if (!attempt.existingMr)
+      if (!attempt.existingMr && !draft)
         lines.push('No merge request was created or updated by this attempt.');
     } else if (mr.outcome === 'confirmed' && mr.mr)
       lines.push(
@@ -157,14 +159,36 @@ function describe(attempt: Attempt): string {
     lines.push(
       push?.outcome === 'refused'
         ? `The push to ${branch} was refused. Nothing new was pushed.`
-        : 'Stopped before pushing. Nothing was published by this attempt.',
+        : draft
+          ? `No push was sent to ${branch}.`
+          : 'Stopped before pushing. Nothing was published by this attempt.',
     );
   }
-  if (attempt.existingMr && !mr)
+  if (attempt.existingMr && !mr && !draft)
     lines.push(
       `The existing merge request is !${attempt.existingMr.iid} (${attempt.existingMr.url}). No update was sent by this attempt.`,
     );
+  let drafted: Mr | undefined;
   for (const step of attempt.steps) {
+    if (step.effect.kind === 'draft' && step.outcome === 'confirmed') drafted = step.effect.mr;
+    if (
+      step.effect.kind === 'restore' &&
+      (drafted?.iid !== step.effect.mr.iid || drafted.url !== step.effect.mr.url)
+    )
+      throw new Error('ready restoration without a confirmed draft transition');
+    if (!attempt.completed && (step.effect.kind === 'draft' || step.effect.kind === 'restore')) {
+      const target = `!${step.effect.mr.iid} (${step.effect.mr.url})`;
+      if (step.outcome === 'confirmed')
+        lines.push(
+          `${target} was ${step.effect.kind === 'draft' ? 'set to draft' : 'restored to ready'}.`,
+        );
+      else {
+        const action = step.effect.kind === 'draft' ? 'draft transition' : 'ready restoration';
+        lines.push(
+          `The ${action} for ${target} ${step.outcome === 'sent' ? 'is unconfirmed. Check GitLab.' : 'was refused.'}`,
+        );
+      }
+    }
     if (step.effect.kind === 'upload' && step.outcome !== 'confirmed')
       lines.push(
         `The upload of \`${step.effect.name}\` ${step.outcome === 'sent' ? 'is unconfirmed. Check GitLab.' : 'was refused.'}`,

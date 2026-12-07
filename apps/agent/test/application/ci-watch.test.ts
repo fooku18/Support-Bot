@@ -40,6 +40,8 @@ import {
   archiveConfirmedRequirements,
   recordRunInput,
   readRequirementPublication,
+  readPublicationItems,
+  type PublicationItem,
 } from '../../src/domain/publication/requirements.js';
 import { recordPlanConfirmation, type PlanConfirmation } from '../../src/domain/sandbox/plan.js';
 import {
@@ -365,18 +367,23 @@ function publish(
     runId = '00000000-0000-4000-8000-000000000001',
     watched = true,
     publicationId = '',
+    items = undefined as PublicationItem[] | undefined,
   } = {},
 ): string | null {
-  p.begin(WS, {
-    version: publicationId ? 2 : 1,
-    ...(publicationId ? { publicationId } : {}),
-    slug: SLUG,
-    runId,
-    project: 'group/app',
-    thread: THREAD,
-    fixRun,
-    pushedAtMs,
-  });
+  p.begin(
+    WS,
+    {
+      version: publicationId ? 2 : 1,
+      ...(publicationId ? { publicationId } : {}),
+      slug: SLUG,
+      runId,
+      project: 'group/app',
+      thread: THREAD,
+      fixRun,
+      pushedAtMs,
+    },
+    items,
+  );
   writeIntent(storageDir, WS, SLUG, {
     version: 1,
     assignment: ASSIGNMENT,
@@ -1762,7 +1769,14 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
         userId: THREAD.userId,
         messageTs: THREAD.messageTs,
       });
-      publish(poller(), A, false, { runId, watched, publicationId: runId });
+      publish(poller(), A, false, {
+        runId,
+        watched,
+        publicationId: runId,
+        items: [
+          { id: 'ci1', kind: 'unknown', job: text, reason: 'runner only', state: { kind: 'open' } },
+        ],
+      });
     };
     publishRequest(1, first, 'Add logging', true);
     publishRequest(2, second, 'Keep the console.log', false);
@@ -1771,6 +1785,10 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     mr = longMr(footer(first) + '\n' + publicationMarker(second));
     await poller().pass(hooks);
     expect(watchNow()?.publicationId).toBe(first);
+    expect(readPublicationItems(paths, SLUG)).toMatchObject({
+      publicationId: first,
+      items: [{ job: 'Add logging' }],
+    });
     expect(readRequirementPublication(paths, SLUG, second)?.snapshot.requestRunId).toBe(second);
     expect(reads).not.toContain('get_merge_request_pipelines');
     expect(reads).not.toContain('mark_merge_request_ready');
@@ -1784,6 +1802,10 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toEqual([]);
     const current = readRequirementPublication(paths, SLUG, second);
     expect(current?.snapshot.requestRunId).toBe(second);
+    expect(readPublicationItems(paths, SLUG)).toMatchObject({
+      publicationId: second,
+      items: [{ job: 'Keep the console.log' }],
+    });
     expect(current?.snapshot.inputs.at(-1)?.text).toBe('Keep the console.log');
     expect(readRequirementPublication(paths, SLUG, first)).toBeNull();
   });
@@ -2676,6 +2698,99 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
       ready: { reviewers },
     });
   }
+
+  it('keeps publication-bound items after a restart and clears only jobs that passed in the accepted pipeline', async () => {
+    const paths = workspacePaths(storageDir, WS);
+    const publicationId = '00000000-0000-4000-8000-000000000011';
+    const items: PublicationItem[] = [
+      { id: 'ci1', kind: 'not run', job: 'lint', reason: 'not run', state: { kind: 'open' } },
+      {
+        id: 'ci2',
+        kind: 'unknown',
+        job: 'integration',
+        reason: 'unknown',
+        state: { kind: 'open' },
+      },
+      {
+        id: 'case',
+        kind: 'missing-case',
+        job: null,
+        reason: 'no acceptance case',
+        state: { kind: 'open' },
+      },
+    ];
+    publish(draftPoller(), A, false, { publicationId, items });
+    pipeline(100, A, 'success');
+    jobs.set(100, [{ ...lintFailure(11), status: 'success' }]);
+    await draftPoller().pass(hooks);
+    expect(readyCalls).toEqual([]);
+    expect(watchNow()).toBeNull();
+    const report = reports[0]!.text;
+    expect(report).toContain(
+      `!${IID} ${publicationId} ci2 (integration: unknown), case (no acceptance case)`,
+    );
+    expect(report.split(publicationId)).toHaveLength(2);
+    expect(report).toContain('Check the listed items in GitLab and mark the MR ready yourself');
+    expect(report).toContain(`!${IID} stays a draft`);
+    expect(readPublicationItems(paths, SLUG)).toMatchObject({
+      publicationId,
+      commit: A,
+      projectId: PROJECT,
+      mrIid: IID,
+      items: [
+        { state: { kind: 'pipeline', pipelineId: 100, jobId: 11 } },
+        { state: { kind: 'open' } },
+        { state: { kind: 'open' } },
+      ],
+    });
+    const next = '00000000-0000-4000-8000-000000000012';
+    const p = draftPoller();
+    publish(p, A, false, { publicationId: next, items: [], watched: false });
+    expect(readPublicationItems(paths, SLUG)?.publicationId).toBe(publicationId);
+    p.abandon(WS, SLUG, '00000000-0000-4000-8000-000000000001');
+    expect(readPublicationItems(paths, SLUG)?.items[2]?.state.kind).toBe('open');
+    publish(p, A, false, { publicationId: next, items: [] });
+    expect(readPublicationItems(paths, SLUG)).toMatchObject({ publicationId: next, items: [] });
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
+  });
+
+  it.each([100, 101])('checks prior job clearance against the selected pipeline %s', async (id) => {
+    const publicationId = '00000000-0000-4000-8000-000000000011';
+    const item: PublicationItem = {
+      id: 'ci1',
+      kind: 'unknown',
+      job: 'lint',
+      reason: 'runner only',
+      state: { kind: 'pipeline', pipelineId: 100, jobId: 11 },
+    };
+    publish(draftPoller(), A, false, { publicationId, items: [item] });
+    jobs.set(100, [{ ...lintFailure(11), status: 'success' }]);
+    pipeline(id, A, 'success');
+    await draftPoller().pass(hooks);
+    const current = readPublicationItems(workspacePaths(storageDir, WS), SLUG);
+    expect(current?.items[0]?.state).toEqual(id === 100 ? item.state : { kind: 'open' });
+    expect(readyCalls).toHaveLength(id === 100 ? 1 : 0);
+  });
+
+  it('reports the first ten open items and keeps every item for the publication', async () => {
+    const publicationId = '00000000-0000-4000-8000-000000000011';
+    const items = Array.from({ length: 12 }, (_, i): PublicationItem => ({
+      id: `ci${i + 1}`,
+      kind: 'unknown',
+      job: null,
+      reason: 'include',
+      state: { kind: 'open' },
+    }));
+    publish(draftPoller(), A, false, { publicationId, items });
+    pipeline(100, A, 'success');
+    await draftPoller().pass(hooks);
+    const report = reports[0]!.text;
+    expect(report).toContain(`!${IID} ${publicationId} ci1 (include)`);
+    expect(report).toContain('ci10 (include), and 2 more');
+    expect(report).not.toContain('ci11');
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toHaveLength(12);
+  });
 
   it('marks the draft ready with its reviewers once the pipeline passed, then reports', async () => {
     const p = draftPoller();

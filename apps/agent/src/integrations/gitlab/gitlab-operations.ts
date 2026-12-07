@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v9).
+ * Typed GitLab operations over the REST API (contract v10).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -17,7 +17,7 @@
  * Names are the agent's GitLab tool names. They are
  * inspired by GitLab's MCP catalog but this contract is application-owned.
  *
- * The model gets the reads only. Five writes serve the agent's trusted
+ * The model gets the reads only. Six writes serve the agent's trusted
  * publication path and are never model tools (the model reaches
  * `set_merge_request_state` only through its close and reopen tools, for the
  * thread's own task merge requests): `create_merge_request` (as a draft on
@@ -29,7 +29,8 @@
  * `set_merge_request_state` (closes a task merge request, or reopens one the
  * token's user closed, after the same check),
  * `mark_merge_request_ready` (drops the draft prefix and adds reviewers once
- * the pipeline of the expected commit passed, after the same check) and
+ * the pipeline of the expected commit passed, or restores ready after a refused push),
+ * `mark_merge_request_draft` (sets the draft title on the expected old head) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
  * Merging, closing or reopening any other merge request, branch or tag
@@ -39,7 +40,7 @@
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 9;
+export const GITLAB_CONTRACT_VERSION = 10;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -82,6 +83,7 @@ export const GITLAB_WRITE_OPERATIONS = [
   'update_merge_request',
   'set_merge_request_state',
   'mark_merge_request_ready',
+  'mark_merge_request_draft',
   'upload_project_file',
 ] as const;
 
@@ -89,6 +91,7 @@ export const GITLAB_LOCKED_WRITES: readonly string[] = [
   'update_merge_request',
   'set_merge_request_state',
   'mark_merge_request_ready',
+  'mark_merge_request_draft',
 ] satisfies readonly GitlabWriteOperationName[];
 
 export type GitlabReadOperationName = (typeof GITLAB_READ_OPERATIONS)[number];
@@ -861,15 +864,16 @@ export type ValidatedGitlabArgs =
       task: string;
       expected_target_branch: string;
     }
-  | {
-      kind: 'mark_merge_request_ready';
+  | ({
       project: string;
       merge_request_iid: number;
       task: string;
       expected_target_branch: string;
       expected_sha: string;
-      reviewers: string[];
-    }
+    } & (
+      | { kind: 'mark_merge_request_ready'; reviewers: string[]; restore?: true }
+      | { kind: 'mark_merge_request_draft' }
+    ))
   | {
       kind: 'upload_project_file';
       project: string;
@@ -1431,7 +1435,8 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         ) as string,
       };
     }
-    case 'mark_merge_request_ready': {
+    case 'mark_merge_request_ready':
+    case 'mark_merge_request_draft': {
       assertNoUnknownKeys(
         input,
         [
@@ -1440,32 +1445,38 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           'task',
           'expected_target_branch',
           'expected_sha',
-          'reviewers',
+          ...(operation === 'mark_merge_request_ready' ? ['reviewers', 'restore'] : []),
         ],
         operation,
       );
       const target = project();
       if (!/^[1-9][0-9]{0,15}$/.test(target))
-        throw new GitlabOperationError(
-          'mark_merge_request_ready: project must be the numeric project ID',
-        );
+        throw new GitlabOperationError(`${operation}: project must be the numeric project ID`);
       const iid = requireIid(input, 'merge_request_iid', operation);
       if (typeof input.task !== 'string' || !/^[0-9a-f]{32,64}$/.test(input.task))
-        throw new GitlabOperationError('mark_merge_request_ready: task must be a workspace ID');
+        throw new GitlabOperationError(`${operation}: task must be a workspace ID`);
       if (
         typeof input.expected_sha !== 'string' ||
         !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(input.expected_sha)
       )
-        throw new GitlabOperationError(
-          'mark_merge_request_ready: expected_sha must be a full commit SHA',
-        );
+        throw new GitlabOperationError(`${operation}: expected_sha must be a full commit SHA`);
       const reviewers = parseReviewers(input.reviewers ?? []);
       if (reviewers === null)
         throw new GitlabOperationError(
           `mark_merge_request_ready: reviewers must be up to ${MAX_MR_REVIEWERS} distinct GitLab usernames`,
         );
+      if (input.restore !== undefined && (input.restore !== true || reviewers.length > 0))
+        throw new GitlabOperationError(
+          'mark_merge_request_ready: restoring ready takes no reviewers',
+        );
       return {
-        kind: 'mark_merge_request_ready',
+        ...(operation === 'mark_merge_request_draft'
+          ? { kind: operation }
+          : {
+              kind: operation,
+              reviewers,
+              ...(input.restore === true ? { restore: true as const } : {}),
+            }),
         project: target,
         merge_request_iid: iid,
         task: input.task,
@@ -1476,7 +1487,6 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           'expected_target_branch',
         ) as string,
         expected_sha: input.expected_sha,
-        reviewers,
       };
     }
     case 'upload_project_file': {

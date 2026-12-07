@@ -390,11 +390,11 @@ describe('the task-completion sweep of the binding', () => {
   it('watches every publication; CI_FIX_MAX_ATTEMPTS is only the repair budget', () => {
     for (const ciFix of [0, 1, 10]) {
       const { coding } = fixture({ publish: true, ciFix });
-      expect(coding.version).toBe('sandbox-publish-7');
+      expect(coding.version).toBe('sandbox-publish-8');
       expect(coding.watch?.maxAttempts).toBe(ciFix);
     }
     const drafts = fixture({ publish: true, ciFix: 0, draft: true }).coding;
-    expect(drafts.version).toBe('sandbox-publish-draft-3');
+    expect(drafts.version).toBe('sandbox-publish-draft-4');
     expect(drafts.watch?.maxAttempts).toBe(0);
     const off = fixture({ publish: false }).coding;
     expect(off.version).toBe('sandbox-4');
@@ -501,7 +501,7 @@ describe('the task-completion sweep of the binding', () => {
     expect(runtimeCalls).toEqual([]);
   });
 
-  it('sends the ready write only through the pipeline watch with drafts on', async () => {
+  it('sends the ready write only through the pipeline watch', async () => {
     const source = {
       configuration: async () => config(true),
       adminUrl: base,
@@ -520,7 +520,7 @@ describe('the task-completion sweep of the binding', () => {
     });
     await expect(
       assignedGitlab(source, false)(assignment, 'gitlab.example.com', ready),
-    ).rejects.toThrow('only the pipeline watch with draft merge requests on marks a draft ready');
+    ).rejects.toThrow('only the pipeline watch marks a draft ready');
     const close = validateGitlabOperation('set_merge_request_state', {
       project: '7',
       merge_request_iid: 3,
@@ -536,7 +536,7 @@ describe('the task-completion sweep of the binding', () => {
     expect(runtimeCalls.map((c) => c.operation)).toEqual(['mark_merge_request_ready']);
   });
 
-  it('wires a watch without drafts to a GitLab call that refuses the ready write', async () => {
+  it('allows the watch to clear evidence drafts with the ordinary draft setting off', async () => {
     const watchGitlab = (coding: ReturnType<typeof fixture>['coding']) =>
       (coding.watch!.poller as unknown as { options: { gitlab: AssignedGitlab } }).options.gitlab;
     const ready = validateGitlabOperation('mark_merge_request_ready', {
@@ -548,14 +548,12 @@ describe('the task-completion sweep of the binding', () => {
       reviewers: [],
     });
     const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
-    await expect(
-      watchGitlab(fixture({ publish: true, ciFix: 1 }).coding)(
-        assignment,
-        'gitlab.example.com',
-        ready,
-      ),
-    ).rejects.toThrow('only the pipeline watch with draft merge requests on marks a draft ready');
-    expect(runtimeCalls).toEqual([]);
+    await watchGitlab(fixture({ publish: true, ciFix: 1 }).coding)(
+      assignment,
+      'gitlab.example.com',
+      ready,
+    );
+    expect(runtimeCalls.map((call) => call.operation)).toEqual(['mark_merge_request_ready']);
   });
 
   it('reports a ready write as unconfirmed when the runtime check after it fails', async () => {

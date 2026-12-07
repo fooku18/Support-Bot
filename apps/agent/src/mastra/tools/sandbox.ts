@@ -49,6 +49,7 @@
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
  */
+import { openItemText, type PublicationItem } from '../../domain/publication/requirements.js';
 import { PublicationPhases } from '../../domain/publication/publication-phases.js';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -453,7 +454,13 @@ export interface SandboxToolsContext extends CodingContext {
    * `abandon` after a publication that failed or stays unconfirmed.
    */
   watch?: {
-    begin(slug: string, project: string, pushedAtMs: number, publicationId: string): void;
+    begin(
+      slug: string,
+      project: string,
+      pushedAtMs: number,
+      publicationId: string,
+      items: PublicationItem[],
+    ): void;
     confirmed(slug: string): string | null;
     abandon(slug: string): void;
   };
@@ -674,13 +681,21 @@ function reviewRequest(reviewers: readonly string[]): string {
 }
 
 /** The tool result of a confirmed publication. */
-function publishedText(record: PublishRecord, draft?: { reviewers: string[] }): string {
+function publishedText(
+  record: PublishRecord,
+  items: PublicationItem[],
+  draft?: { reviewers: string[] },
+): string {
   const media =
     record.media.length > 0 ? ` It shows ${record.media.join(', ')} in its description.` : '';
   const commit = `commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch}`;
-  if (draft !== undefined && record.draft === true)
-    return `${record.created === true ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} It stays a draft until the agent sees its pipeline pass; then it marks it ready${reviewRequest(draft.reviewers)}. Later publish calls in this thread update the same merge request.`;
-  return `Published ${record.project}: ${commit} and merge request !${record.mrIid} (${record.mrUrl}) into ${record.targetBranch}.${media}${draft === undefined ? '' : ' It is ready, not a draft, and stays ready.'} Later publish calls in this thread update the same merge request.`;
+  if (items.length) {
+    const refs = openItemText({ ...record, items });
+    return `${record.created ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} Open items: ${refs}. Include these in your answer. The MR stays a draft until its open items clear and its pipeline passes.`;
+  }
+  if (record.draft === true)
+    return `${record.created === true ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} It stays a draft until the agent sees its pipeline pass; then it marks it ready${reviewRequest(draft?.reviewers ?? [])}. Later publish calls in this thread update the same merge request.`;
+  return `Published ${record.project}: ${commit} and merge request !${record.mrIid} (${record.mrUrl}) into ${record.targetBranch}.${media}${draft === undefined ? '' : ' It is ready for review.'} Later publish calls in this thread update the same merge request.`;
 }
 
 function processState(status: ProcessStatus): string {
@@ -1394,6 +1409,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         // its checks, so a refused call never touches an earlier one).
         let began = false;
         let published: PublishRecord;
+        let openItems: PublicationItem[] = [];
         try {
           published = await publication(record.project, async (beforeRemote) => {
             const publicationId = randomUUID();
@@ -1444,17 +1460,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   .filter(Boolean)
                   .join('\n\n')
               : args.description;
-            if (ciWatch) {
-              try {
-                ciWatch.begin(record.slug, record.project, Date.now(), publicationId);
-                began = true;
-              } catch (error) {
-                watchFailed(error);
-                throw new SandboxRefusal(
-                  'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
-                );
-              }
-            }
             return publishCheckout(
               {
                 paths,
@@ -1502,6 +1507,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
                 phases,
+                begin: (items) => {
+                  openItems = items;
+                  if (!ciWatch) return;
+                  try {
+                    ciWatch.begin(record.slug, record.project, Date.now(), publicationId, items);
+                    began = true;
+                  } catch (error) {
+                    watchFailed(error);
+                    throw new SandboxRefusal(
+                      'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
+                    );
+                  }
+                },
                 beforeRemote,
                 transportUrl: context.transportUrl,
                 draft: context.draftMergeRequests !== undefined,
@@ -1533,7 +1551,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         await context.authorize();
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
-          [publishedText(published, context.draftMergeRequests), watching]
+          [publishedText(published, openItems, context.draftMergeRequests), watching]
             .filter(Boolean)
             .join(' '),
         );

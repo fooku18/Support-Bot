@@ -39,10 +39,80 @@ interface Requirements {
 }
 
 export interface RequirementPublication {
-  version: 1;
+  version: 1 | 2;
   publicationId: string;
   runId: string;
   snapshot: Requirements;
+  items?: PublicationItem[];
+}
+
+export interface PublicationItem {
+  id: string;
+  kind: 'not run' | 'unknown' | 'preexisting' | 'timed_out' | 'missing-case';
+  job: string | null;
+  reason: string;
+  state:
+    | { kind: 'open' }
+    | { kind: 'pipeline'; pipelineId: number; jobId: number }
+    | { kind: 'superseded'; publicationId: string };
+}
+
+export interface PublicationItems {
+  version: 1;
+  publicationId: string;
+  projectId: number;
+  mrIid: number;
+  commit: string;
+  items: PublicationItem[];
+}
+
+export function readPublicationItems(paths: WorkspacePaths, slug: string): PublicationItems | null {
+  return read<PublicationItems>(path.join(publicationDir(paths, slug), 'items', 'current'));
+}
+
+export function savePublicationItems(
+  paths: WorkspacePaths,
+  slug: string,
+  publication: PublicationItems,
+): void {
+  const dir = path.join(publicationDir(paths, slug), 'items');
+  const previous = readPublicationItems(paths, slug);
+  if (previous && previous.publicationId !== publication.publicationId) {
+    const superseded = previous.items.map((item) =>
+      item.state.kind === 'open'
+        ? { ...item, state: { kind: 'superseded', publicationId: publication.publicationId } }
+        : item,
+    );
+    atomicWrite(
+      recordFile(dir, '', previous.publicationId),
+      JSON.stringify({ ...previous, items: superseded }),
+    );
+  }
+  atomicWrite(path.join(dir, 'current'), JSON.stringify(publication));
+}
+
+export function openItemText(publication: {
+  items: PublicationItem[];
+  mrIid: number | null;
+  publicationId?: string;
+}): string {
+  const label = (value: string) =>
+    value
+      .replace(/\s+/g, ' ')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  const open = publication.items.filter((item) => item.state.kind === 'open');
+  if (!open.length) return '';
+  const shown = open
+    .slice(0, 10)
+    .map((item) => `${item.id} (${item.job ? label(item.job) + ': ' : ''}${label(item.reason)})`);
+  if (open.length > shown.length) shown.push(`and ${open.length - shown.length} more`);
+  const ref =
+    publication.mrIid && publication.publicationId
+      ? `!${publication.mrIid} ${publication.publicationId} `
+      : '';
+  return ref + shown.join(', ');
 }
 
 function read<T>(file: string): T | null {

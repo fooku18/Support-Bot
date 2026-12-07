@@ -1,7 +1,7 @@
 /**
  * `publish` in sandbox mode with `CODING_PUBLISH=on` (B3) through
  * `createSandboxBinding`, against the real daemon in process, a real Git
- * remote, a fake typed GitLab with the four trusted writes, and an
+ * remote, a fake typed GitLab, and an
  * in-memory receipt gate with the semantics of `publicationGate`: the plan
  * gate and cancellation before any GitLab call or acquire, a fresh
  * verification of the exact mirror, the task branch and the one task merge
@@ -29,6 +29,8 @@ import {
 } from '../../src/domain/publication/publication-record.js';
 import { readCheckouts } from '../../src/domain/publication/checkouts.js';
 import { readIntent } from '../../src/domain/publication/publisher.js';
+import { interruptedPublications } from '../../src/domain/publication/publication-phases.js';
+import * as publisher from '../../src/domain/publication/publisher.js';
 import {
   planSha256,
   readDeviationReasons,
@@ -106,6 +108,7 @@ interface FakeMr {
   title: string;
   draft: boolean;
   description: string;
+  sha?: string;
   closed_by?: { id: number } | null;
 }
 
@@ -222,6 +225,16 @@ function publishingGitlab(
         const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid);
         return mr ? mrAnswer(validated, mr) : failed(validated, 404, '404 Not found');
       }
+      case 'mark_merge_request_draft':
+      case 'mark_merge_request_ready': {
+        const mr = mrs.find((entry) => entry.iid === validated.merge_request_iid)!;
+        if (taskMarkerOf(currentBotSection(mr.description) ?? '')?.workspaceId !== validated.task)
+          throw new GitlabNotSentError('not the task merge request');
+        mr.draft = validated.kind === 'mark_merge_request_draft';
+        mr.title = mergeRequestTitle(mr.title, mr.draft);
+        mr.sha = validated.expected_sha;
+        return mrAnswer(validated, mr);
+      }
       case 'create_merge_request':
         return created(validated);
       case 'update_merge_request':
@@ -265,6 +278,8 @@ function publishingGitlab(
         'create_merge_request',
         'update_merge_request',
         'set_merge_request_state',
+        'mark_merge_request_draft',
+        'mark_merge_request_ready',
         'upload_project_file',
       ].includes(c.kind),
     );
@@ -277,6 +292,7 @@ function publishingGitlab(
     /** GitLab's creation of an MR, for an answer that does more around it. */
     created,
     failed,
+    mrAnswer,
     /** GitLab's update of an MR (as the tool runtime sends it), likewise. */
     updated,
     uploadsInto(prefix: string) {
@@ -501,6 +517,153 @@ describe('the publish tool', () => {
     const candidateTree = slowTree();
     expect(candidateTree).not.toBe(baseTree);
     expect(t.gl.mrs[0]!.description).toContain(`CI job \`slow\` | timed_out | ${candidateTree} |`);
+  });
+
+  it.each([true, false])(
+    'refuses removal of an unresolved failing job (in base: %s)',
+    async (inBase) => {
+      const ci = "lint: {script: 'false'}";
+      const t = await publishFixture({ files: { '.gitlab-ci.yml': inBase ? ci : '{}' } });
+      await t.verifiedEdit();
+      if (!inBase)
+        await t.call('mastra_workspace_write_file', {
+          path: `${SLUG}/.gitlab-ci.yml`,
+          content: ci,
+        });
+      expect(await t.text('ci_job', { job: 'lint' })).toContain('failed');
+      await t.call('mastra_workspace_write_file', {
+        path: `${SLUG}/.gitlab-ci.yml`,
+        content: '{}',
+      });
+      await t.call('verify', { command: 'true' });
+      await expect(t.call('publish', publish)).rejects.toThrow(
+        /CI job lint failed and was removed/,
+      );
+      expect(t.head()).toBeNull();
+    },
+  );
+
+  it('refuses to remove a failed candidate job when a later base rerun timed out', async () => {
+    const t = await publishFixture({
+      files: {
+        '.gitlab-ci.yml': "lint: {script: 'grep -q good src/util.js'}",
+        'src/util.js': 'good',
+      },
+    });
+    await t.verifiedEdit('bad');
+    expect(await t.text('ci_job', { job: 'lint' })).toContain('failed');
+    const edit = (content: string) =>
+      t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content });
+    await edit('good');
+    expect(await t.text('ci_job', { job: 'lint' })).toContain('succeeded');
+    await timeOutJob(t, 'lint');
+    await edit('bad');
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/.gitlab-ci.yml`, content: '{}' });
+    await t.call('verify', { command: 'true' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/CI job lint failed and was removed/);
+    expect(t.head()).toBeNull();
+  });
+
+  it.each([
+    'unconfirmed draft',
+    'draft read-back mismatch',
+    'refused push',
+    'restore at another head',
+    'lost restore acknowledgement',
+    'lost push acknowledgement',
+  ])('guards a ready follow-up on %s', async (outcome) => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    const old = t.head()!;
+    await t.nextRun({ runId: 'draft-followup' });
+    const mr = t.gl.mrs[0]!;
+    Object.assign(mr, { draft: false, title: 'Reviewed' });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'changed',
+    });
+    await t.call('verify', { command: 'true' });
+    const notice = () => interruptedPublications(t.paths.root, 'draft-followup', [])[0];
+    let beforePush: string | undefined;
+    let duringRestore: string | undefined;
+    const push = vi.spyOn(publisher, 'pushTaskBranch').mockImplementation(async (request) => {
+      expect(mr.draft).toBe(true);
+      beforePush = notice();
+      if (outcome === 'lost push acknowledgement') request.beforePush?.();
+      throw new publisher.PublisherError(
+        'test push result',
+        outcome !== 'lost push acknowledgement',
+        null,
+        outcome === 'lost push acknowledgement',
+      );
+    });
+    if (outcome === 'unconfirmed draft' || outcome === 'draft read-back mismatch') {
+      if (outcome === 'unconfirmed draft')
+        t.gl.answers.set('mark_merge_request_draft', (validated) =>
+          t.gl.failed(validated, 403, 'denied'),
+        );
+      else
+        t.gl.answers.set('mark_merge_request_draft', (validated) =>
+          t.gl.mrAnswer(validated, { ...mr, draft: true }),
+        );
+      await expect(t.call('publish', publish)).rejects.toThrow(
+        /draft transition.*no push was sent/,
+      );
+      expect(push).not.toHaveBeenCalled();
+      expect(t.gate.receipts.at(-1)?.outcome).toBe(
+        outcome === 'draft read-back mismatch' ? 'uncertain' : 'failed',
+      );
+      const state = outcome === 'draft read-back mismatch' ? 'is unconfirmed' : 'was refused';
+      expect(notice()).toContain(`draft transition for !${mr.iid} (${mr.web_url}) ${state}`);
+    } else if (outcome === 'refused push') {
+      t.gl.answers.set('get_merge_request', (validated) =>
+        t.gl.mrAnswer(validated, { ...mr, draft: undefined }),
+      );
+      await expect(t.call('publish', publish)).rejects.toThrow(
+        /push was refused.*nothing new was published.*!1 is ready again/,
+      );
+      expect(mr.draft).toBe(false);
+      expect(notice()).toContain(`!${mr.iid} (${mr.web_url}) was restored to ready`);
+      expect(t.gl.calls.at(-2)).toMatchObject({
+        kind: 'mark_merge_request_ready',
+        expected_sha: old,
+        restore: true,
+      });
+    } else if (
+      outcome === 'restore at another head' ||
+      outcome === 'lost restore acknowledgement'
+    ) {
+      const newer = 'c'.repeat(40);
+      t.gl.answers.set('mark_merge_request_ready', (validated) => {
+        duringRestore = notice();
+        Object.assign(mr, { draft: false, title: 'Reviewed', sha: newer });
+        if (outcome === 'lost restore acknowledgement') throw new Error('answer lost');
+        return t.gl.mrAnswer(validated, mr);
+      });
+      const failure = t.call('publish', publish);
+      await expect(failure).rejects.toThrow(
+        /push was refused.*Ready restoration for !1 was unconfirmed/,
+      );
+      expect(duringRestore).toContain(
+        `ready restoration for !${mr.iid} (${mr.web_url}) is unconfirmed`,
+      );
+      if (outcome === 'restore at another head')
+        await expect(failure).rejects.toThrow(`GitLab reports !1 ready at ${newer}`);
+      expect(t.gate.receipts.at(-1)?.outcome).toBe('uncertain');
+    } else {
+      await expect(t.call('publish', publish)).rejects.toThrow(
+        /push of commit [0-9a-f]{40} is unconfirmed/,
+      );
+      expect(mr.draft).toBe(true);
+      expect(t.gl.calls.some((call) => call.kind === 'mark_merge_request_ready')).toBe(false);
+      expect(t.gate.receipts.at(-1)?.outcome).toBe('uncertain');
+    }
+    if (push.mock.calls.length) {
+      expect(beforePush).toContain(`!${mr.iid} (${mr.web_url}) was set to draft`);
+      expect(beforePush).toContain('No push was sent');
+    }
+    expect(t.head()).toBe(old);
   });
 
   it('keeps a known CI failure blocking when an edit makes job discovery unreadable', async () => {
@@ -743,9 +906,7 @@ describe('the publish tool', () => {
       ...publish,
       description: 'Changes util.js. deployment-secret-value',
     });
-    expect(published).toMatch(
-      new RegExp(`^Published ${PROJECT}: commit [0-9a-f]{12} on ${BRANCH} and merge request !1 `),
-    );
+    expect(published).toMatch(/^Opened draft merge request !1 /);
     const head = t.head()!;
     expect(t.show(`${head}:src/util.js`)).toBe('x');
     expect(t.show(`${head}^:src/util.js`)).toBe('export {};');
@@ -757,8 +918,8 @@ describe('the publish tool', () => {
     expect(mr).toMatchObject({
       source_branch: BRANCH,
       target_branch: 'main',
-      title: 'Fix the util export',
-      draft: false,
+      title: 'Draft: Fix the util export',
+      draft: true,
     });
     expect(mr.description).toContain('Changes util.js. [redacted]');
     expect(mr.description).not.toContain('deployment-secret-value');
@@ -766,7 +927,9 @@ describe('the publish tool', () => {
     expect(mr.description).toContain(`Commit: ${head}`);
     expect(mr.description).toContain('## How I verified');
     expect(mr.description).toMatch(/\| `true` \| passed \| [0-9a-f]{12} \|/);
-    expect(mr.description).not.toContain('Pipeline: running');
+    expect(mr.description).toContain(
+      'until its pipeline passes and its open verification items clear',
+    );
     expect(mr.description).not.toContain('Independent review');
     expect(t.gate.receipts).toEqual([
       {
@@ -790,7 +953,7 @@ describe('the publish tool', () => {
     expect(t.gl.mrs).toHaveLength(1);
     expect(t.show(`${t.head()}:src/util.js`)).toBe('y');
     expect(git(path.join(t.root, 'remotes', 'app.git'), ['rev-parse', `${t.head()}^`])).toBe(head);
-    expect(mr.title).toBe('Second round');
+    expect(mr.title).toBe('Draft: Second round');
     expect(mr.description.startsWith('Reviewer notes.\n\n')).toBe(true);
     expect(mr.description).toContain('Now y.');
     expect(mr.description).not.toContain('Changes util.js.');
@@ -816,11 +979,8 @@ describe('the publish tool', () => {
     const reason = 'the same job fails on main with deployment-secret-value';
     await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
     const opened = await t.text('publish', { ...publish, title: 'Draft: Fix the util export' });
-    expect(opened).toMatch(
-      new RegExp(
-        `^Opened draft merge request !1 \\(https://127\\.0\\.0\\.1/${PROJECT}/-/merge_requests/1\\) of ${PROJECT} into main with commit [0-9a-f]{12} on ${BRANCH}\\. It stays a draft until the agent sees its pipeline pass; then it marks it ready and requests review from @codereviewer\\.`,
-      ),
-    );
+    expect(opened).toMatch(/^Opened draft merge request !1 /);
+    expect(opened).toContain('no acceptance case');
     const mr = t.gl.mrs[0]!;
     expect(mr).toMatchObject({ title: 'Draft: Fix the util export', draft: true });
     expect(t.gl.calls.find((c) => c.kind === 'create_merge_request')).toMatchObject({
@@ -833,7 +993,7 @@ describe('the publish tool', () => {
     );
     expect(mr.description).not.toContain('deployment-secret-value');
     expect(mr.description).toContain(
-      'Pipeline: running; this merge request stays a draft until it passes.',
+      'until its pipeline passes and its open verification items clear',
     );
     expect(t.gate.receipts[0]!.evidence).toMatchObject({ created: true, draft: true });
 
@@ -849,10 +1009,34 @@ describe('the publish tool', () => {
     await t.call('verify', { command: 'true' });
     await t.call('verify', { command: 'false', preexisting: { reason } }).catch(() => {});
     const ready = await t.text('publish', { ...publish, title: 'Third round' });
-    expect(ready).toMatch(new RegExp(`^Published ${PROJECT}: commit`));
-    expect(ready).toContain('It is ready, not a draft, and stays ready.');
-    expect(mr).toMatchObject({ title: 'Third round', draft: false });
-    expect(mr.description).not.toContain('Pipeline: running');
+    expect(ready).toMatch(/^Updated draft merge request !1 /);
+    expect(ready).toContain('no acceptance case');
+    expect(mr).toMatchObject({ title: 'Draft: Third round', draft: true });
+    expect(mr.description).toContain(
+      'until its pipeline passes and its open verification items clear',
+    );
+  });
+
+  it('keeps a clean follow-up ready after a confirmed case passes on the candidate', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    expect(await t.text('publish', publish)).toContain('no acceptance case');
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      via: 'button',
+      runId: 'run-1',
+      planSha256: planSha256('new case'),
+      requiresAcceptance: true,
+    });
+    recordAcceptanceCase(t.paths, CASE, planSha256('new case'));
+    await expect(t.call('publish', publish)).rejects.toThrow(/has no candidate run/);
+    await t.call('acceptance', { phase: 'candidate', command: 'true' });
+    const mr = t.gl.mrs[0]!;
+    Object.assign(mr, { draft: false, title: 'Reviewed' });
+    expect(await t.text('publish', publish)).toContain('Published');
+    expect(t.gl.calls.some((call) => call.kind === 'mark_merge_request_draft')).toBe(false);
+    expect(mr.draft).toBe(false);
   });
 
   it('redacts the checks of the verification section before cutting them', async () => {
@@ -905,7 +1089,7 @@ describe('the publish tool', () => {
         preexisting: { reason: 'knip reports the same unused export on main' },
       })
       .catch(() => {});
-    expect(await t.text('publish', publish)).toMatch(/^Published /);
+    expect(await t.text('publish', publish)).toMatch(/^Opened draft merge request /);
   });
 
   it('checks the verification before the plan, so its refusal costs no plan refusal and keeps no reason', async () => {
@@ -1076,14 +1260,10 @@ describe('the publish tool', () => {
     ]);
     expect(t.head()).not.toBeNull();
 
-    // A refused publication abandons its pending record.
     calls.length = 0;
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'q\n' });
     await expect(t.call('publish', publish)).rejects.toThrow(/publication refused/);
-    expect(calls).toEqual([
-      `begin ${SLUG} ${PROJECT} writes=${t.gl.writes().length} head=${t.head()}`,
-      `abandon ${SLUG}`,
-    ]);
+    expect(calls).toEqual([]);
   });
 
   it('preserves the prior publication journal when watch admission refuses the next update', async () => {
@@ -1440,7 +1620,7 @@ describe('the publish tool', () => {
       return t.gl.created(validated);
     });
     await expect(t.call('publish', publish)).rejects.toThrow(
-      /task MR update refused: merge request update not sent: its description no longer carries the task's section/,
+      /mark_merge_request_draft refused: not the task merge request/,
     );
     expect(t.gl.mrs).toHaveLength(1);
     expect(t.gl.mrs[0]!).toMatchObject({ title: 'Their MR', description: theirs });
@@ -1628,7 +1808,7 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
 
   it('publishes with the review unavailable when the reviewer fails', async () => {
     const { t } = await reviewed([{ status: 500 }]);
-    expect(await t.text('publish', publish)).toMatch(/^Published /);
+    expect(await t.text('publish', publish)).toMatch(/^Opened draft merge request /);
     expect(t.gl.mrs[0]!.description).toContain('Review: unavailable (model error).');
     expect(t.logged.join('\n')).toMatch(/outcome=unavailable:model-error/);
   });

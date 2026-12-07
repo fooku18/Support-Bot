@@ -1,3 +1,4 @@
+import type { PublicationItem } from '../domain/publication/requirements.js';
 import type { ToolsInput } from '@mastra/core/agent';
 import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
 import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
@@ -540,25 +541,30 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                       project: string,
                       pushedAtMs: number,
                       publicationId: string,
+                      items: PublicationItem[],
                     ) =>
-                      ciWatch.poller.begin(digest(r.task_key), {
-                        version: 2,
-                        publicationId,
-                        slug,
-                        runId: r.run_id,
-                        project,
-                        thread: {
-                          installationId: r.accepted.installationId,
-                          teamId: r.accepted.teamId,
-                          channelId: r.accepted.channelId,
-                          rootTs: r.accepted.rootTs,
-                          messageTs: r.accepted.messageTs,
-                          userId: r.accepted.userId,
-                          authorBotId: r.accepted.authorBotId ?? null,
+                      ciWatch.poller.begin(
+                        digest(r.task_key),
+                        {
+                          version: 2,
+                          publicationId,
+                          slug,
+                          runId: r.run_id,
+                          project,
+                          thread: {
+                            installationId: r.accepted.installationId,
+                            teamId: r.accepted.teamId,
+                            channelId: r.accepted.channelId,
+                            rootTs: r.accepted.rootTs,
+                            messageTs: r.accepted.messageTs,
+                            userId: r.accepted.userId,
+                            authorBotId: r.accepted.authorBotId ?? null,
+                          },
+                          fixRun: fixRunSlug(r.accepted.eventId) === slug,
+                          pushedAtMs,
                         },
-                        fixRun: fixRunSlug(r.accepted.eventId) === slug,
-                        pushedAtMs,
-                      }),
+                        items,
+                      ),
                     confirmed: (slug: string) =>
                       ciWatch.poller.published(digest(r.task_key), slug, r.run_id),
                     abandon: (slug: string) =>
