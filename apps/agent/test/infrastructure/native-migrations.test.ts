@@ -32,6 +32,7 @@ describe('native migrations', () => {
       '0002-drop-exports',
       '0003-publications',
       '0004-mcp-run-pins',
+      '0005-followups',
     ]);
     expect([...names].sort()).toEqual(names);
   });
@@ -40,13 +41,14 @@ describe('native migrations', () => {
     expect(await pendingNativeMigrations(storeWith(names.slice(0, 2)).pool)).toEqual([
       '0003-publications',
       '0004-mcp-run-pins',
+      '0005-followups',
     ]);
   });
 
   it('lets an image that predates 0003-publications run on a store that has it', () => {
     expect(migrationStatus('native', names.slice(0, 2), names)).toEqual({
       pending: [],
-      ahead: ['0003-publications', '0004-mcp-run-pins'],
+      ahead: ['0003-publications', '0004-mcp-run-pins', '0005-followups'],
     });
   });
 

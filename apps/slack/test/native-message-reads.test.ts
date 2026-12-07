@@ -179,8 +179,12 @@ async function setup(
       identity: { ...identity, ...changes },
       link: { channelId: 'C2', messageTs: alertTs, threadTs: null, ...link },
     });
-  const thread = (after: string | null = null, changes: object = {}) =>
-    post('/native-messages/thread', { identity: { ...identity, ...changes }, after });
+  const thread = (after: string | null = null, changes: object = {}, through?: string) =>
+    post('/native-messages/thread', {
+      identity: { ...identity, ...changes },
+      after,
+      ...(through ? { through } : {}),
+    });
   const channel = (input: object = {}, changes: object = {}) =>
     post('/native-messages/channel', { identity: { ...identity, ...changes }, input });
   return {
@@ -504,6 +508,23 @@ describe('thread context reads', () => {
     const { thread } = await setup({ origin: conversation });
     expect((await thread(mentionTs)).status).toBe(503);
     expect((await thread('yesterday')).status).toBe(503);
+  });
+
+  it('reads a follow-up up to its firing time, past its request', async () => {
+    const { thread, originReads } = await setup({ origin: conversation });
+    const fired = '1792940003.000000';
+    const body = (await (await thread(null, {}, fired)).json()) as Ctx;
+    expect(body.messages.map((m) => m.ts)).toEqual([
+      rootTs,
+      '1792940000.200001',
+      ownAnswer.ts,
+      '1792940000.400001',
+      mentionTs,
+      '1792940002.100001',
+    ]);
+    expect(originReads.at(-1)).toMatchObject({ latest: fired });
+    expect((await thread(null, {}, mentionTs)).status).toBe(503);
+    expect((await thread(null, {}, 'later')).status).toBe(503);
   });
 
   it('refuses a deleted root and an externally shared origin', async () => {

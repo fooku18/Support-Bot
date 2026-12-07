@@ -51,6 +51,7 @@ import type {
   IdentityRow,
   NativeAgentInput,
   NativeAgentOptions,
+  NativeAgentSender,
   SearchRun,
 } from './agent-options.js';
 import {
@@ -111,6 +112,17 @@ import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
 import { publicationLine } from '../domain/delivery/long-answer.js';
+import {
+  FOLLOWUP_GRACE_MS,
+  FOLLOWUP_PENDING_MAX,
+  followupEventId,
+  followupId,
+  followupPrompt,
+  followupTime,
+  slackDate,
+  slackTime,
+} from '../domain/followup.js';
+import { followupTool } from '../mastra/tools/followup.js';
 
 /** An admitted execution of this process, from admission until it settles. */
 const FINAL_ANSWER_MS = 90_000;
@@ -124,6 +136,7 @@ const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 /** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 const FENCE_DURATION_MS = 900_000;
+const FOLLOWUP_PASS_MS = 60 * 1000;
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
 /** Appended to a watch's report that withdrew its fix run's question (C-R10-02). */
 const FIX_QUESTION_WITHDRAWN =
@@ -227,6 +240,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, options.sandboxSweepMs ?? SANDBOX_SWEEP_INTERVAL_MS)
     : undefined;
   sandboxSweep?.unref();
+  let followupPass: Promise<void> | undefined;
+  const followupSend = options.followups ? options.send : undefined;
+  const followupTimer = followupSend
+    ? setInterval(() => {
+        if (admissionRefusal() || followupPass) return;
+        followupPass = track(
+          fireFollowups(followupSend).catch((error: unknown) =>
+            options.log.warn(`native followup pass failed reason=${reason(error)}`),
+          ),
+        ).finally(() => {
+          followupPass = undefined;
+        });
+      }, options.followupPassMs ?? FOLLOWUP_PASS_MS)
+    : undefined;
+  followupTimer?.unref();
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     const settled = () => {
@@ -253,10 +281,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     signal: AbortSignal,
   ) {
     if (!options.messages) return { seen: false, request: prompt };
-    if (r.accepted.messageTs === r.accepted.rootTs) return { seen: true, request: prompt };
+    const through = r.accepted.contextThrough;
+    if ((through ?? r.accepted.messageTs) === r.accepted.rootTs)
+      return { seen: true, request: prompt };
     const after = await threadSeenThrough(r, conversation);
     try {
-      const { attachments, ...context } = await options.messages.thread(r.accepted, after, signal);
+      const { attachments, ...context } = await options.messages.thread(
+        r.accepted,
+        after,
+        signal,
+        through,
+      );
       return {
         seen: true,
         attachments,
@@ -274,6 +309,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     authorBotId: r.accepted.authorBotId,
   });
   function searchRun(r: IdentityRow, input: RunInput): SearchRun | undefined {
+    // A follow-up runs long after its request: the requester's search permission isn't its own.
+    if (followupId(r.accepted.eventId)) return undefined;
     const owner = tokenOwner(r);
     const remembered = actionTokens.recall(owner);
     if (!remembered) return undefined;
@@ -659,6 +696,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       instructions,
       tools: reads,
       unavailableTools: binding.unavailable.map((u) => u.tool),
+      ...(followupSend &&
+      !r.accepted.phase &&
+      !followupId(r.accepted.eventId) &&
+      !fixRunSlug(r.accepted.eventId) &&
+      !codingThread(r.task_key)
+        ? {
+            direct: {
+              schedule_followup: followupTool((at, instruction) =>
+                scheduleFollowup(r, at, instruction),
+              ),
+            },
+          }
+        : {}),
       codeMode,
       coding,
       nativeInputs: !!options.inputs,
@@ -1261,6 +1311,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           owner?: string;
           predecessorEvent?: string;
           retryMessageTs?: string;
+          /** A due follow-up's ID: admitted once, only while it is pending. */
+          followup?: string;
         } = false,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
@@ -1287,6 +1339,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       authorBotId: accepted.authorBotId ?? null,
       ...(files.length ? { files } : {}),
       ...(fix && fix.retryMessageTs ? { retryMessageTs: fix.retryMessageTs } : {}),
+      // A follow-up reads the thread up to now, not just up to the request that scheduled it.
+      ...(fix && fix.followup ? { contextThrough: slackTime(new Date()) } : {}),
     };
     const r: IdentityRow = {
       run_id: randomUUID(),
@@ -1376,13 +1430,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const pinned = await threadPhase(tx);
         if (pinned) safe.phase = pinned;
       }
-      const dir = options.coding?.storageDir;
+      if (fix && fix.followup) {
+        // A follow-up answers; it never continues planning or coding.
+        if (safe.phase || codingThread(r.task_key)) fail('followup_coding_thread');
+        safe.readOnly = true;
+        // Claimed after the task row (`threadOwner` locked it), as `stop` cancels:
+        // one of the two wins, and a refusal below rolls the claim back.
+        const claimed = await tx.query(
+          "UPDATE native_agents.followups SET state='fired', instruction='' WHERE id=$1 AND task_key=$2 AND state='pending'",
+          [fix.followup, r.task_key],
+        );
+        if (!claimed.rowCount) fail('followup_not_pending');
+      }
       if (
         expectedOwner !== undefined &&
         (stop?.open ||
           safe.phase === 'planning' ||
           safe.phase === 'coding' ||
-          (dir && readPlanConfirmation(workspacePaths(dir, digest(r.task_key)))))
+          codingThread(r.task_key))
       )
         fail('thread_requires_explicit_mention');
       // task.start verified that installationId is this workspace's bot user ID.
@@ -1410,7 +1475,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           fail('no_outstanding_stop');
         if (stop.accepted.files?.length) fail('retry_requires_original_files');
         // CI fixes borrow a Slack source for authority, but their instruction is generated.
-        if (fixRunSlug(stop.accepted.eventId)) fail('retry_source_unavailable');
+        if (fixRunSlug(stop.accepted.eventId) || followupId(stop.accepted.eventId))
+          fail('retry_source_unavailable');
         const messageTs = stop.accepted.retryMessageTs ?? stop.accepted.messageTs;
         const original = await options
           .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
@@ -1715,6 +1781,115 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     return { outcome: 'started' };
   }
+  /** A thread with a confirmed plan codes, also without a recorded phase (one model). */
+  function codingThread(taskKey: string) {
+    const dir = options.coding?.storageDir;
+    return !!dir && !!readPlanConfirmation(workspacePaths(dir, digest(taskKey)));
+  }
+  async function scheduleFollowup(r: IdentityRow, requested: string, instruction: string) {
+    const at = followupTime(requested, new Date());
+    if (typeof at === 'string') return { error: at };
+    // A plan confirmed earlier in this run makes it a coding thread too.
+    if (codingThread(r.task_key))
+      return { error: 'Follow-ups are unavailable in a coding thread.' };
+    const tx = await options.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      // Under the task row, as `stop` cancels: a stopped request schedules nothing.
+      const owner = await threadOwner(r.task_key, tx);
+      const cancelled = await tx.query(
+        "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+        [r.run_id],
+      );
+      if (owner?.owner !== r.owner || cancelled.rowCount) {
+        await tx.query('ROLLBACK');
+        return { error: 'This request was stopped; nothing was scheduled.' };
+      }
+      const added = await tx.query(
+        `INSERT INTO native_agents.followups(id,run_id,task_key,due_at,instruction)
+         SELECT $1,$2,$3,$4,$5
+          WHERE (SELECT count(*) FROM native_agents.followups WHERE task_key=$3 AND state='pending') < $6`,
+        [randomUUID(), r.run_id, r.task_key, at, instruction, FOLLOWUP_PENDING_MAX],
+      );
+      await tx.query('COMMIT');
+      if (!added.rowCount)
+        return { error: `This thread already has ${FOLLOWUP_PENDING_MAX} pending follow-ups.` };
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      tx.release();
+    }
+    options.log.info(`native followup scheduled run_id=${r.run_id} due=${at.toISOString()}`);
+    return { scheduled: slackDate(at) };
+  }
+  /**
+   * Admits each due follow-up in its thread as the requester who scheduled
+   * it, under that requester's current authority. A refusal leaves it
+   * pending for a later pass; one still waiting an hour after it was due is
+   * skipped. `start` marks it fired in the transaction that admits its run.
+   */
+  async function fireFollowups(send: NativeAgentSender) {
+    const skipped = await options.pool.query<{ id: string }>(
+      `UPDATE native_agents.followups SET state='skipped', instruction=''
+        WHERE state='pending' AND due_at < now() - $1 * interval '1 millisecond' RETURNING id`,
+      [FOLLOWUP_GRACE_MS],
+    );
+    for (const { id } of skipped.rows) options.log.info(`native followup skipped id=${id}`);
+    const { rows } = await options.pool.query<{
+      id: string;
+      task_key: string;
+      due_at: Date;
+      created_at: Date;
+      instruction: string;
+      accepted: NativeAgentInput;
+    }>(
+      `SELECT f.id, f.task_key, f.due_at, f.created_at, f.instruction, r.accepted
+         FROM native_agents.followups f JOIN native_agents.requests r USING (run_id)
+        WHERE f.state='pending' AND f.due_at <= now() ORDER BY f.due_at LIMIT 20`,
+    );
+    for (const f of rows) {
+      if (admissionRefusal()) return;
+      if (running.has(digest(f.task_key))) continue;
+      if (codingThread(f.task_key)) {
+        await options.pool.query(
+          "UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'",
+          [f.id],
+        );
+        options.log.info(`native followup skipped id=${f.id} reason=coding_thread`);
+        continue;
+      }
+      const prompt = followupPrompt(f.created_at, f.due_at, f.instruction);
+      const accepted: NativeAgentInput = {
+        ...inputIdentity(f.accepted),
+        eventId: followupEventId(f.id),
+        text: prompt,
+        canonicalText: prompt,
+      };
+      let started;
+      try {
+        started = await accept(() =>
+          start(accepted, undefined, false, false, {
+            current: () => true,
+            assigned: async () => true,
+            followup: f.id,
+          }),
+        );
+      } catch (error) {
+        options.log.info(`native followup deferred id=${f.id} reason=${reason(error)}`);
+        continue;
+      }
+      if ('duplicate' in started) continue;
+      options.log.info(`native followup fired id=${f.id} run_id=${started.runId}`);
+      void delivery
+        .present(started.runId, accepted.userId, started.owner, send)
+        .catch((error: unknown) =>
+          options.log.warn(
+            `native followup presentation refused run_id=${started.runId} reason=${reason(error)}`,
+          ),
+        );
+    }
+  }
   /**
    * Phase C: a pipeline watch's end in its thread, once per `key` (an action
    * on the thread's current request, as the other notices); current
@@ -1915,6 +2090,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await tx.query('ROLLBACK');
           continue;
         }
+        // After the task row, as a follow-up's admission and scheduling lock them.
+        await tx.query(
+          "UPDATE native_agents.followups SET state='cancelled', instruction='' WHERE task_key=$1 AND state='pending'",
+          [taskKey],
+        );
         const action = `requester-control:${actor.messageTs}`;
         const seen = await tx.query(
           'SELECT 1 FROM native_agents.actions a JOIN native_agents.requests r USING (run_id) WHERE r.task_key=$1 AND a.action=$2',
@@ -2366,6 +2546,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       clearTimeout(deferredRecovery);
       clearInterval(retention);
       clearInterval(sandboxSweep);
+      clearInterval(followupTimer);
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);

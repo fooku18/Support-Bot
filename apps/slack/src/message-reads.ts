@@ -132,28 +132,36 @@ export async function readLinkedMessage(
   return { channelId: link.channelId, threadTs, ...bound(readable, link.messageTs, !complete) };
 }
 
-/** The origin thread before the request; after a seen point, only others' later messages. */
+/** The origin thread before the request, or before `through` (a scheduled
+ * follow-up's firing time); after a seen point, only others' later messages. */
 export async function readThreadContext(
   installation: Installation,
   origin: { channelId: string; rootTs: string; messageTs: string },
   after: string | null,
+  through?: unknown,
 ): Promise<SlackThreadContext> {
-  if (after !== null && (!SLACK_READ_TS.test(after) || after >= origin.messageTs))
+  if (
+    through !== undefined &&
+    (typeof through !== 'string' || !SLACK_READ_TS.test(through) || through <= origin.messageTs)
+  )
     throw new Error('invalid thread context range');
-  if (origin.messageTs === origin.rootTs) return { messages: [], omitted: 0, truncated: false };
+  const bound = typeof through === 'string' ? through : origin.messageTs;
+  if (after !== null && (!SLACK_READ_TS.test(after) || after >= bound))
+    throw new Error('invalid thread context range');
+  if (bound === origin.rootTs) return { messages: [], omitted: 0, truncated: false };
   const { thread, complete } = await readPages(
     installation,
     {
       channel: origin.channelId,
       rootTs: origin.rootTs,
-      latest: origin.messageTs,
+      latest: bound,
       ...(after ? { oldest: after } : {}),
     },
     CONTEXT_PAGES,
   );
   const own = (message: Reply) => message.bot_id === installation.identity.botId;
   const earlier = thread.flatMap((reply) => {
-    if (reply.subtype === 'tombstone' || reply.ts >= origin.messageTs) return [];
+    if (reply.subtype === 'tombstone' || reply.ts >= bound) return [];
     if (after !== null && (reply.ts <= after || own(reply))) return [];
     const read = threadMessage(reply, SLACK_READ_MESSAGE_BYTES, own(reply));
     return read.message.text ? [read] : [];
@@ -178,7 +186,7 @@ export async function readThreadContext(
       reply.subtype !== 'tombstone' &&
       (reply.subtype !== 'bot_message' || reply.bot_id) &&
       !own(reply) &&
-      reply.ts < origin.messageTs &&
+      reply.ts < bound &&
       (after === null || reply.ts > after),
   );
   let listed = 0;

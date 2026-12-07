@@ -12,6 +12,8 @@ export const NATIVE_AGENT_VERSION = 1;
 export function createNativeAgent(
   options: NativeAgentConfiguration & {
     codeMode?: NativeAgentConfiguration['tools'];
+    /** Offered directly, outside tool search and Code Mode. */
+    direct?: ToolsInput;
     /** Explore: the thread's workspace (read tools) and clone_repository; sandbox: its tools. */
     coding?: {
       workspace?: AnyWorkspace;
@@ -42,7 +44,7 @@ export function createNativeAgent(
         afterToolCall: beforeDispatch,
       },
       workspace: options.coding?.workspace,
-      tools: { ...options.coding?.tools, ...common.tools },
+      tools: { ...options.coding?.tools, ...options.direct, ...common.tools },
       inputProcessors: [
         new ToolSearchProcessor({
           tools: { ...options.tools, ...options.codeMode, chart: chartTool },

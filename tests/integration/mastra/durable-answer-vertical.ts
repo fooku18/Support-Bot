@@ -106,6 +106,9 @@ let truncateNext = false;
 let lengthScript: ('length' | 'load' | 'read' | 'ask' | 'hold')[] = [];
 let billedSteps = 0;
 let codingPreparations = 0;
+const followupTools: boolean[] = [];
+const followupReads: Array<{ after: string | null; through?: string }> = [];
+const followupSends: string[] = [];
 // Admin settings the boundary-policy cases change between runs.
 let channelEnabled = true;
 let channelModel: string | null = null;
@@ -485,6 +488,26 @@ const peer = http.createServer(async (req, res) => {
       ];
       reason = 'tool_use';
     }
+  } else if (phase === 'followups') {
+    const tools = (body.tools ?? []).map((t: any) => t.name);
+    followupTools.push(tools.includes('schedule_followup'));
+    const fact = prompt.match(/FOLLOWUP_FACT_[0-9]/)?.[0];
+    if (prompt.includes('Scheduled follow-up')) {
+      content = [{ type: 'text', text: `FOLLOWUP_DONE ${fact} <@UOWNER>` }];
+    } else if (!prompt.includes('tool_result')) {
+      content = [
+        {
+          type: 'tool_use',
+          id: `followup-${gatewayCalls}`,
+          name: 'schedule_followup',
+          input: {
+            at: new Date(Date.now() + 61_000).toISOString(),
+            instruction: `Check ${fact} again.`,
+          },
+        },
+      ];
+      reason = 'tool_use';
+    } else content = [{ type: 'text', text: `SCHEDULED ${fact}` }];
   } else if (prompt.includes('STOP_HANDOFF') && !prompt.includes('tool_result')) {
     content = [
       {
@@ -718,6 +741,22 @@ const service = createNativeAgentService({
       }
     : {}),
   ...(phase === 'inspect-interrupted' ? { send: nativeAgentSender(slack) } : {}),
+  ...(phase === 'followups'
+    ? {
+        followups: true as const,
+        followupPassMs: 200,
+        messages: {
+          thread: async (_identity, after, _signal, through) => {
+            followupReads.push({ after, ...(through ? { through } : {}) });
+            return { messages: [], omitted: 0, truncated: false };
+          },
+        },
+        send: async (notice: { text: string }) => {
+          followupSends.push(notice.text);
+          return { ts: baseTs + '.190001' };
+        },
+      }
+    : {}),
   ...(inputMode
     ? {
         inputs: createNativeInputClient({
@@ -1783,7 +1822,15 @@ try {
           .filter((t: any) => t.schemaname === 'native_agents')
           .map((t: any) => t.tablename)
           .sort(),
-        ['actions', 'deliveries', 'publications', 'requests', 'schema_migrations', 'tasks'],
+        [
+          'actions',
+          'deliveries',
+          'followups',
+          'publications',
+          'requests',
+          'schema_migrations',
+          'tasks',
+        ],
       );
       return { tables: tables.length, credentialsRetained: false };
     });
@@ -1885,6 +1932,76 @@ try {
       assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
       assert.equal(new URLSearchParams(slackBytes.at(-1)).get('text'), result.text);
       return { handle: a.handle, actions, result };
+    });
+  } else if (phase === 'followups') {
+    await check('scheduled-followup-fires-once-and-stop-cancels-another', async () => {
+      const row = async (taskKey: string) =>
+        (
+          await pool.query(
+            'SELECT id, state, instruction FROM native_agents.followups WHERE task_key=$1',
+            [taskKey],
+          )
+        ).rows as Array<{ id: string; state: string; instruction: string }>;
+      const schedule = async (fact: string, ts: string) => {
+        const input = makeInput(`SCHEDULE_FOLLOWUP ${fact}`, ts, `followup-${fact}`);
+        const h = await service.start(input);
+        await service.result(h.runId, 'UOWNER', h.owner);
+        assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+        return { input, taskKey: buildTaskKey(input) };
+      };
+      const fired = await schedule('FOLLOWUP_FACT_1', '1794740050.100201');
+      const stopped = await schedule('FOLLOWUP_FACT_2', '1794740050.100202');
+      assert.deepEqual(followupTools, [true, true, true, true]);
+      const pending = (await row(fired.taskKey))[0]!;
+      assert.equal(pending.state, 'pending');
+      assert.equal(pending.instruction, 'Check FOLLOWUP_FACT_1 again.');
+      await service.stopThread({
+        ...stopped.input,
+        messageTs: baseTs + '.100203',
+        text: 'stop',
+        canonicalText: 'stop',
+      });
+      assert.deepEqual(
+        (await row(stopped.taskKey)).map(({ state, instruction }) => [state, instruction]),
+        [['cancelled', '']],
+      );
+      const answers = () => followupSends.filter((text) => text.includes('FOLLOWUP_DONE'));
+      const deadline = Date.now() + 120_000;
+      while (answers().length === 0) {
+        assert(Date.now() < deadline, 'follow-up never fired');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      assert.equal(answers().length, 1);
+      assert.match(answers()[0]!, /FOLLOWUP_DONE FOLLOWUP_FACT_1 <@UOWNER>/);
+      assert(followupSends.includes('Stopped by <@UOWNER>.'));
+      assert.deepEqual(
+        (await row(fired.taskKey)).map(({ state, instruction }) => [state, instruction]),
+        [['fired', '']],
+      );
+      const request = (
+        await pool.query(
+          'SELECT accepted FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+          [fired.taskKey, `followup:${pending.id}`],
+        )
+      ).rows[0].accepted;
+      assert.equal(request.readOnly, true);
+      assert.equal(request.userId, 'UOWNER');
+      assert.equal(request.messageTs, fired.input.messageTs);
+      assert.equal(followupTools.at(-1), false);
+      const read = followupReads.at(-1)!;
+      assert(read.through && read.through > fired.input.messageTs);
+      assert.equal(read.after, null);
+      // The next request reads on from the last ordinary request, files posted since included.
+      const next = {
+        ...fired.input,
+        eventId: fired.input.eventId + '-next',
+        messageTs: (Date.now() / 1000 + 1).toFixed(6),
+      };
+      const h = await service.start(next);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.deepEqual(followupReads.at(-1), { after: fired.input.messageTs });
+      return { through: read.through, answers: answers().length };
     });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {

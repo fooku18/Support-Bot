@@ -210,6 +210,22 @@ member may vote; the adapter stores the click through the admin
 user and run, a later click replaces it) and confirms it privately. The admin
 **Costs** page lists the latest 50 voted answers with their counts.
 
+With `FOLLOWUPS=on` the agent offers `schedule_followup` in answer runs: a
+requester can ask for something later in the same thread, from one minute to
+seven days ahead, at most three pending per thread. The follow-up is stored in
+`native_agents.followups` with its instruction until it fires, is cancelled or
+is skipped. A one-minute pass admits each due follow-up as the requester who
+scheduled it, under that requester's current authority, with the continuation
+checks of a CI fix run (an existing thread owner, no open question, the
+previous answer presented), read-only and with the thread read up to the
+moment it fires. The admitting transaction marks it fired, so a crash before
+admission leaves it pending and an admitted one is never replayed. A refusal
+leaves it pending; one not admitted within an hour of its time is skipped
+silently. A follow-up can't schedule another, has no Slack search, can't be
+retried with `retry`, and is refused in a planning or coding thread. `stop` in
+the thread cancels its pending follow-ups. See
+[the plan](../plans/scheduled-followups.md).
+
 The adapter calls result/inspection and one-shot presentation for each admitted
 request. It runs no redispatch/recovery poller. Confirmed answers use the existing
 delivery receipt. Question/failure/cancel notices use admission and acknowledgement

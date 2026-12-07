@@ -273,6 +273,7 @@ export async function startNativeAnswerProcess(
             }
           : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
+        ...(settings.followups ? { followups: true as const } : {}),
         messages,
         status: (value) => adapter('/native-status', value),
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },

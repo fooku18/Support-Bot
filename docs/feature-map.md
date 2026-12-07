@@ -27,6 +27,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Slack shows `Stopped.`, the held answer stays out of the thread, and the next request can receive its own answer.
 - **Boundaries.** The T4 case uses a mention while work is held. The runner adds a mention unless the scenario opts out. Bare `cancel`, cancel while waiting for input, and cancel during presentation need their own evidence. The [adapter restart tests](../apps/slack/test/native-run-status.test.ts) exercise status-line cleanup after delivery. Progress indicators are best effort, so check the cancellation receipt and the thread for delivery. [Control behavior](agent-progress.md) · [Scenario runner](../tests/live/run.mjs)
 
+### Ask for something later in the thread
+
+- **Ask.** Remind me, check something again in two hours, or tag someone tomorrow at 9.
+- **Variants.** A follow-up scheduled from a root message or a reply, with or without a mention to post, and one cancelled with `stop`.
+- **Entry point.** Ask the assistant in a Slack thread to do something at a later time. The assistant confirms the time with a Slack date and runs the instruction in the same thread when it is due.
+- **Source of truth.** [Scheduled follow-ups plan](../plans/scheduled-followups.md) · [Native answers](native-answer.md#slack-and-operations).
+- **Prerequisites.** `FOLLOWUPS=on` on the agent, the requester's current authority in the thread, and a thread not pinned to planning or coding.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/domain/followup.test.ts` checks the time window and the event ID; `npm test --workspace @support-agent/slack -- test/native-message-reads.test.ts` checks the thread read up to the firing time. T3 `application` phase `followups` schedules two follow-ups through the tool, cancels one with `stop` and checks that the other fires once, read-only, as the requester, without the tool, reading the thread past its request. [Follow-up helpers](../apps/agent/test/domain/followup.test.ts) · [Thread reads](../apps/slack/test/native-message-reads.test.ts)
+- **Observable success.** At the confirmed time the assistant posts the answer in the thread, with any mention the requester asked for; after `stop` nothing is posted.
+- **Boundaries.** One-off only, no recurring schedules. No listing of pending follow-ups. A follow-up not admitted within an hour of its time is skipped without a notice. Live acceptance needs a gateway run in the test channel.
+
 ### Retry a run that stopped without an answer
 
 - **Ask.** Retry work after the assistant stopped without an answer.

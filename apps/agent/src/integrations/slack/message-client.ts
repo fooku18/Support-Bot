@@ -33,11 +33,12 @@ export interface NativeMessageClient {
     link: SlackMessageLink,
     signal: AbortSignal,
   ): Promise<SlackMessageRead>;
-  /** The request's own thread before the request, after `after` when given. */
+  /** The request's own thread before the request (or before `through`), after `after` when given. */
   thread(
     identity: SlackReadIdentity,
     after: string | null,
     signal: AbortSignal,
+    through?: string,
   ): Promise<SlackThreadContext>;
   channel(
     identity: SlackReadIdentity,
@@ -135,8 +136,10 @@ export function createNativeMessageClient(options: {
     async linked(identity, link, signal) {
       return linkedRead.parse(await call('linked', { identity: pick(identity), link }, signal));
     },
-    async thread(identity, after, signal) {
-      return threadRead.parse(await call('thread', { identity: pick(identity), after }, signal));
+    async thread(identity, after, signal, through) {
+      return threadRead.parse(
+        await call('thread', { identity: pick(identity), after, through }, signal),
+      );
     },
     async channel(identity, input, signal) {
       return channelRead.parse(await call('channel', { identity: pick(identity), input }, signal));

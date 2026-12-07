@@ -105,7 +105,15 @@ if (phase === 'provision') {
     ).rows;
     assert.deepEqual(
       tables.map((table: { tablename: string }) => table.tablename),
-      ['actions', 'deliveries', 'publications', 'requests', 'schema_migrations', 'tasks'],
+      [
+        'actions',
+        'deliveries',
+        'followups',
+        'publications',
+        'requests',
+        'schema_migrations',
+        'tasks',
+      ],
     );
     await assert.rejects(pool.query('CREATE TABLE framework.forbidden_runtime_ddl(id int)'));
     await pool.query("UPDATE native_agents.deliveries SET outcome='retained' WHERE false");

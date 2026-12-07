@@ -86,7 +86,14 @@ describe('native store grants', () => {
 });
 
 describe('checkNativeStorage', () => {
-  const grants = { insert: true, outcome: true, evidence: true };
+  const grants = {
+    insert: true,
+    outcome: true,
+    evidence: true,
+    followup: true,
+    followup_state: true,
+    followup_text: true,
+  };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
     const store = pool((sql) =>
@@ -109,6 +116,14 @@ describe('checkNativeStorage', () => {
     for (const missing of ['insert', 'outcome', 'evidence'])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native publication receipts unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing follow-up insert or update grant', async () => {
+    for (const missing of ['followup', 'followup_state', 'followup_text'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native follow-ups unavailable',
       );
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });

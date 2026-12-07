@@ -100,6 +100,20 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
         "ALTER TABLE native_agents.requests ADD COLUMN mcp_pins jsonb NOT NULL DEFAULT '[]'",
       ),
   },
+  {
+    name: '0005-followups',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.followups (
+          id uuid PRIMARY KEY,
+          run_id uuid NOT NULL REFERENCES native_agents.requests,
+          task_key text NOT NULL,
+          due_at timestamptz NOT NULL,
+          instruction text NOT NULL,
+          state text NOT NULL DEFAULT 'pending'
+            CHECK (state IN ('pending','fired','cancelled','skipped')),
+          created_at timestamptz NOT NULL DEFAULT now())`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

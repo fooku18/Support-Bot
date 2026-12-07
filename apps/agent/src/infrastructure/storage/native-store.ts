@@ -25,7 +25,8 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(input_receipts) ON native_agents.requests TO native_answer;
     GRANT INSERT ON native_agents.actions TO native_answer;
     GRANT INSERT,UPDATE(outcome,slack_ts) ON native_agents.deliveries TO native_answer;
-    GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;`;
+    GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;
+    GRANT INSERT,UPDATE(state,instruction) ON native_agents.followups TO native_answer;`;
 
 async function requireMaintenanceIdentity(pool: Pool) {
   const identity = (await pool.query('SELECT current_user, current_database() AS db')).rows[0];
@@ -106,10 +107,15 @@ export async function checkNativeStorage(pool: Pool) {
     await pool.query(`SELECT
         has_table_privilege(current_user,'native_agents.publications','INSERT') AS insert,
         has_column_privilege(current_user,'native_agents.publications','outcome','UPDATE') AS outcome,
-        has_column_privilege(current_user,'native_agents.publications','evidence','UPDATE') AS evidence`)
+        has_column_privilege(current_user,'native_agents.publications','evidence','UPDATE') AS evidence,
+        has_table_privilege(current_user,'native_agents.followups','INSERT') AS followup,
+        has_column_privilege(current_user,'native_agents.followups','state','UPDATE') AS followup_state,
+        has_column_privilege(current_user,'native_agents.followups','instruction','UPDATE') AS followup_text`)
   ).rows[0];
   if (!grants.insert || !grants.outcome || !grants.evidence)
     throw new Error('native publication receipts unavailable');
+  if (!grants.followup || !grants.followup_state || !grants.followup_text)
+    throw new Error('native follow-ups unavailable');
   const storage = nativeStore(pool);
   const workflows = await storage.getStore('workflows');
   if (!workflows) throw new Error('native framework storage unavailable');

@@ -89,11 +89,17 @@ export interface NativeAgentOptions {
   send?: NativeAgentSender;
   /** The sandbox lifecycle's pass interval (default one minute); shorter only in tests. */
   sandboxSweepMs?: number;
+  /** Scheduled follow-ups (`FOLLOWUPS=on`): the tool and the pass that fires them. */
+  followups?: true;
+  /** The follow-up pass interval (default one minute); shorter only in tests. */
+  followupPassMs?: number;
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
   readOnly?: true;
   retryMessageTs?: string;
+  /** A follow-up's thread read reaches this Slack time instead of `messageTs`. */
+  contextThrough?: string;
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
 };
