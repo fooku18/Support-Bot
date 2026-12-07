@@ -123,13 +123,47 @@ describe('reviewSection', () => {
         '',
         '<details><summary>Advisory, does not block: 1 blocking, 1 follow-up</summary>',
         '',
-        'Summary: /close Looks fine mostly.',
-        '- **blocking** `app/a.ts:1`: Pings @\u200bjane.doe /close &lt;/details&gt; &amp; &lt;!-- x\\0',
+        'Summary: /c\u200blose Looks fine mostly.',
+        '- **blocking** `app/a.ts:1`: Pings @\u200bjane.doe /c\u200blose &lt;/details&gt; &amp; &lt;!-- x\\0',
         "- **follow-up** `app/'b'.ts`: A nit.",
         '',
         '</details>',
       ].join('\n'),
     );
+  });
+
+  it('breaks every GitLab closing keyword in reviewer text and changes nothing else', () => {
+    const gitlabClosing = new RegExp(
+      String.raw`\b((?:[Cc]los(?:e[sd]?|ing)|\b[Ff]ix(?:e[sd]|ing)?|\b[Rr]esolv(?:e[sd]?|ing)|\b[Ii]mplement(?:s|ed|ing)?)(:?) +(?:(?:issues? +)?(?:https?://[^\s>]{1,300}|(?:[\w.-]+/[\w.-]+)?#\d+)(?:(?: *,? +and +| *,? *)?)|([A-Z][A-Z0-9_]+-\d+))+)`,
+    );
+    const closing = [
+      'This does not fully fix #42.',
+      'close #1',
+      'Closes #2',
+      'closed #3',
+      'Closing\n#4',
+      'Fixes: #5, #6 and g/p#7',
+      'fixed issue #8',
+      'Fixing #9',
+      'resolve g/p#10',
+      'Resolves https://gitlab.example/g/p/-/issues/11',
+      'resolved #12',
+      'Resolving #13',
+      'implement ABC-14',
+      'Implements #15',
+      'implemented #16',
+      'Implementing #17',
+    ];
+    for (const reason of closing) {
+      const text = reviewSection({
+        report: { summary: reason, findings: [{ ...finding, reason }] },
+      });
+      expect(reason.replace(/\s+/g, ' ')).toMatch(gitlabClosing);
+      expect(text).not.toMatch(gitlabClosing);
+      expect(text.replaceAll('\u200b', '')).toContain(`: ${reason.replace(/\s+/g, ' ')}`);
+    }
+    const plain = 'A prefix #1, a Fixture: #2, a closet #3 and code that fixes';
+    expect(reviewSection({ report: { summary: plain, findings: [] } })).toContain(plain);
   });
 
   it('says so when there are no findings or no report, and stays within its size', () => {

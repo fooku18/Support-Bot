@@ -115,6 +115,9 @@ export async function runReview(options: {
   return { unavailable: failed ? 'model error' : 'no report' };
 }
 
+const CLOSING_KEYWORD =
+  /\b(?=(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|implement(?:s|ed|ing)?):? )./gi;
+
 const oneLine = (text: string) =>
   text
     .replace(/\s+/g, ' ')
@@ -123,6 +126,7 @@ const oneLine = (text: string) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('@', '@\u200b')
+    .replace(CLOSING_KEYWORD, '$&\u200b')
     .trim();
 
 export function reviewCounts(outcome: ReviewOutcome) {
