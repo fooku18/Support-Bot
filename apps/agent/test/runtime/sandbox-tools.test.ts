@@ -796,12 +796,15 @@ describe('propose_plan', () => {
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     await answer(t, CONFIRM_PLAN);
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/follow.js`, content: 'f\n' });
+    await t.call('exec', { command: 'mv src/index.js src/main.js' });
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     await answer(t, CONFIRM_PLAN, {
       ...PLAN,
       changes: [{ ...PLAN.changes[0], file: `${SLUG}/src/util.js` }],
     });
-    expect(readPlanConfirmation(t.paths)?.inherited).toContain(`${SLUG}/src/follow.js`);
+    expect(readPlanConfirmation(t.paths)?.inherited).toEqual(
+      expect.arrayContaining([`${SLUG}/src/follow.js`, `${SLUG}/src/index.js`]),
+    );
   });
 
   it('a handoff gets the request of the planning run and the whole plan for the implementer', async () => {

@@ -1143,7 +1143,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       const files: string[] = [];
       for (const record of readCheckouts(paths)) {
         const found = await changedIn(record, 'plan inheritance skipped');
-        files.push(...(found?.changed ?? []).map((file) => `${record.slug}/${file}`));
+        files.push(
+          ...[...(found?.changed ?? []), ...(found?.moved ?? [])].map(
+            (file) => `${record.slug}/${file}`,
+          ),
+        );
       }
       return files;
     });

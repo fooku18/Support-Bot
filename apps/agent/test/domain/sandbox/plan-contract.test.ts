@@ -512,6 +512,24 @@ describe('planDrift', () => {
     ]);
   });
 
+  it('an unplanned rename source is beyond the plan like a deletion', () => {
+    const changed = ['src/price.ts', 'src/cart.ts', 'docs/price.md', 'src/new.ts'];
+    expect(planDrift(planned, APP, changed, [], [], ['src/old.ts']).missing).toEqual([
+      '`group__app/src/new.ts` (not in the plan)',
+      '`group__app/src/old.ts` (not in the plan)',
+    ]);
+    expect(
+      planDrift(
+        planned,
+        APP,
+        changed,
+        [],
+        [`${APP}/src/old.ts`, `${APP}/src/new.ts`],
+        ['src/old.ts'],
+      ).missing,
+    ).toEqual([]);
+  });
+
   it('a planned lockfile is never owed, changed or not', () => {
     const withLock = plan([], {
       changes: [

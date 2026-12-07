@@ -706,7 +706,7 @@ describe('the publish tool', () => {
     await t.call('exec', { command: 'mv src/index.js src/main.js' });
     await t.call('verify', { command: 'true' });
     const missing =
-      /differ from the confirmed plan; nothing was published[\s\S]*`example-group__app\/src\/extra\.js` \(not in the plan\), `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)/;
+      /differ from the confirmed plan; nothing was published[\s\S]*`example-group__app\/src\/extra\.js` \(not in the plan\), `example-group__app\/src\/index\.js` \(not in the plan\), `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)/;
     await expect(t.call('publish', publish)).rejects.toThrow(missing);
     expect(t.results.at(-1)).toMatch(
       /Refusal 1 of 2[\s\S]*Acceptance case: util\.js exports fixed\./,
@@ -722,7 +722,7 @@ describe('the publish tool', () => {
         ],
       }),
     ).rejects.toThrow(
-      /each of: `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)\. \(Refusal 2 of 2/,
+      /each of: `example-group__app\/src\/index\.js` \(not in the plan\), `example-group__app\/src\/main\.js` \(not in the plan\), `example-group__app\/README\.md` \(planned, unchanged\)\. \(Refusal 2 of 2/,
     );
     expect(t.gate.receipts).toEqual([]);
     expect(Object.keys(readDeviationReasons(t.paths, planSha256('{}')))).toEqual([
@@ -742,6 +742,7 @@ describe('the publish tool', () => {
         '## Changes beyond the plan',
         '',
         '- `example-group__app/src/extra.js` (not in the plan): A shared helper.',
+        '- `example-group__app/src/index.js` (not in the plan): no reason given',
         '- `example-group__app/src/main.js` (not in the plan): Renamed to match the entry point.',
         '- `example-group__app/README.md` (planned, unchanged): no reason given',
       ].join('\n'),
