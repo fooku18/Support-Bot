@@ -202,35 +202,6 @@ export function claudeFailureLabel(category: ClaudeFailureCategory): string {
   return CLAUDE_FAILURE_LABELS[category];
 }
 
-/**
- * Sanitizes a Claude failure reason for Slack delivery and inspection: only
- * the short category label, plus a scrubbed admission-reason detail for
- * `storage_pressure` only (byte counts plus fixed words; never secrets,
- * bodies, or transcripts). All other categories discard detail so arbitrary
- * provider/model/Slack text never reaches the thread.
- */
-export function sanitizeClaudeFailureReason(
-  category: ClaudeFailureCategory,
-  detail?: string,
-): string {
-  const label = claudeFailureLabel(category);
-  if (category !== 'storage_pressure') {
-    return label;
-  }
-  if (detail === undefined || detail.length === 0) {
-    return label;
-  }
-  const scrubbed = detail
-    .replace(/sk-[A-Za-z0-9_-]{4,}/g, '[redacted]')
-    .replace(/xox[bap]-[A-Za-z0-9-]+/g, '[redacted]')
-    .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, 'Bearer [redacted]')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-  if (scrubbed.length === 0) return label;
-  return `${label}: ${scrubbed}`;
-}
-
 export function buildClaudeFailureReply(args: { reason: string }): string {
   const reason = args.reason.length > 160 ? `${args.reason.slice(0, 160)}...` : args.reason;
   return `❌ The request failed: ${reason}.`;

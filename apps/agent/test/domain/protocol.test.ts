@@ -5,7 +5,6 @@ import {
   buildClaudeFailureReply,
   buildCancellationReply,
   buildCompletionReply,
-  sanitizeClaudeFailureReason,
   transitionReply,
 } from '../../src/domain/delivery/replies.js';
 import {
@@ -154,39 +153,12 @@ describe('message identity and merge', () => {
 });
 
 describe('storage_pressure failure category', () => {
-  const ADMISSION =
-    'aggregate storage reservation ceiling reached (100 + 200 > 250); pause new allocations rather than evicting active work';
-
   it('is a known category with a distinct thread-visible label', () => {
     expect(isClaudeFailureCategory('storage_pressure')).toBe(true);
     expect(claudeFailureLabel('storage_pressure')).toBe(
       'Storage capacity is full — new work paused',
     );
     expect(claudeFailureLabel('storage_pressure')).not.toBe(claudeFailureLabel('config'));
-  });
-
-  it('appends the scrubbed admission detail for storage_pressure only', () => {
-    const text = sanitizeClaudeFailureReason('storage_pressure', ADMISSION);
-    expect(text).toContain('Storage capacity is full — new work paused');
-    expect(text).toContain('aggregate storage reservation ceiling reached');
-    const redacted = sanitizeClaudeFailureReason(
-      'storage_pressure',
-      `${ADMISSION} sk-SECRETKEY123 xoxb-fake-token`,
-    );
-    expect(redacted).not.toContain('sk-SECRETKEY123');
-    expect(redacted).not.toContain('xoxb-fake-token');
-    expect(sanitizeClaudeFailureReason('storage_pressure', '')).toBe(
-      'Storage capacity is full — new work paused',
-    );
-  });
-
-  it('discards detail for every other category', () => {
-    expect(sanitizeClaudeFailureReason('config', ADMISSION)).toBe(
-      'Model execution is misconfigured',
-    );
-    expect(sanitizeClaudeFailureReason('provider_auth', '401 with sk-SECRETKEY123')).toBe(
-      'Model provider authentication or access failed',
-    );
   });
 });
 

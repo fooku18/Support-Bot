@@ -788,4 +788,11 @@ describe('Git failure classification and stderr redaction', () => {
     expect(surfaced.message).not.toContain(token);
     expect(surfaced.detail).not.toContain(token);
   });
+
+  it('redacts a whole base64 credential under either scheme and keeps the scheme', () => {
+    const redacted = redactGitStderr(
+      'fatal: Authorization: Bearer ab+c/d=ef== then \x1b[31mBasic dXNlcjpw+YXNz/d29yZA==',
+    );
+    expect(redacted).toBe('fatal: Authorization: Bearer [redacted] then \x1b[31mBasic [redacted]');
+  });
 });

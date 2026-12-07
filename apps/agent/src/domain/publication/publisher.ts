@@ -199,7 +199,7 @@ export function redactGitStderr(text: string, env: Record<string, string> = {}):
   }
   return out
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
-    .replace(/(?:Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, 'Basic [redacted]')
+    .replace(/(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
     .replace(/(?:glpat|gldt|glptt|glrt|gloas)-[A-Za-z0-9_-]{6,}/g, '[redacted]');
 }
 
