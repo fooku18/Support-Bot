@@ -336,7 +336,7 @@ const identity = {
   installation: {
     teamId: 'TTEST',
     botUserId: 'UAPP',
-    trustedBotSenders: [{ botId: 'BSENDER', userId: 'USENDER', channelIds: ['CTEST'] }],
+    trustedBotSenders: [{ botId: 'BSENDER', channelIds: ['CTEST'] }],
   },
   assignedTools: 0,
 };
@@ -1596,8 +1596,8 @@ describe('native live driver', () => {
         return method === 'auth.test'
           ? {
               team_id: 'TTEST',
-              user_id: kind === 'sender' ? 'UOTHER' : 'USENDER',
-              bot_id: 'BSENDER',
+              user_id: 'USENDER',
+              bot_id: kind === 'sender' ? 'BOTHER' : 'BSENDER',
             }
           : {};
       };

@@ -320,7 +320,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(await store.listToolInstances('T1')).toEqual([]);
       expect((await store.listAudit(10)).map((row) => row.action)).toContain('tool.kind.remove');
       expect((await store.installation('T1'))?.trustedBotSenders).toEqual([
-        { botId: 'BA', userId: 'UA', channelIds: ['C1'] },
+        { botId: 'BA', channelIds: ['C1'] },
       ]);
       expect([(await owner.query(shapeQuery)).rows, (await owner.query(indexQuery)).rows]).toEqual(
         freshShape,

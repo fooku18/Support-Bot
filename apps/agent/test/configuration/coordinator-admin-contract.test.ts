@@ -45,7 +45,7 @@ function fixture(version = 7, paired = true) {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSenders: [{ botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] }],
+            trustedBotSenders: [{ botId: 'BTEST', channelIds: ['CCHAN'] }],
           },
         ]
       : [],

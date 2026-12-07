@@ -63,6 +63,7 @@ async function setup(
     originPages?: Array<Array<Record<string, unknown>>>;
     originChannel?: Channel;
     originMembers?: string[];
+    trustedBotSenders?: Array<{ teamId: string; botId: string; channelIds: string[] }>;
     replies?: () => Promise<unknown>;
     history?: Array<Record<string, unknown>>;
     historyMore?: boolean;
@@ -74,7 +75,13 @@ async function setup(
   const channelReads: string[] = [];
   const historyReads: object[] = [];
   fixtures.installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
+    {
+      teamId: 'T1',
+      installationId: 'UBOT',
+      botUserId: 'UBOT',
+      botId: 'B1',
+      trustedBotSenders: options.trustedBotSenders ?? [],
+    },
     {
       chat: {
         getPermalink: async ({ channel, message_ts }: { channel: string; message_ts: string }) => ({
@@ -730,6 +737,22 @@ describe('channel thread listings', () => {
     ])
       expect((await channel(input, trusted)).status).toBe(503);
     expect((await channel({}, { ...trusted, userId: 'U9' })).status).toBe(503);
+    await adapter!.close();
+    const userless = { userId: 'BDD', authorBotId: 'BDD', messageTs: rootTs };
+    const integration = await setup({
+      history,
+      threads,
+      origin: [{ ...alert, ts: rootTs, user: undefined, bot_id: 'BDD' }],
+      trustedBotSenders: [{ teamId: 'T1', botId: 'BDD', channelIds: ['C1'] }],
+    });
+    expect((await integration.channel({}, userless)).status).toBe(200);
+    await adapter!.close();
+    const untrusted = await setup({
+      history,
+      threads,
+      origin: [{ ...alert, ts: rootTs, user: undefined, bot_id: 'BDD' }],
+    });
+    expect((await untrusted.channel({}, userless)).status).toBe(503);
     await adapter!.close();
     const shared = await setup({
       history,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isApplicationIdentity } from '../src/generated/trusted-bot-sender.js';
-import { decideMention, type BotIdentity, type MentionEvent } from '../src/intake.js';
+import { isRequesterId } from '../src/generated/trusted-bot-sender.js';
+import { decideMention, requesterOf, type BotIdentity, type MentionEvent } from '../src/intake.js';
 
 const identity: BotIdentity = {
   teamId: 'T0123456789',
@@ -56,7 +56,6 @@ const trustedBotSender = {
   teamId: identity.teamId,
   channelIds: ['CTEST', 'CSECOND'],
   botId: 'BTEST',
-  userId: 'UTEST',
 };
 const automationMention: MentionEvent = {
   type: 'app_mention',
@@ -71,21 +70,26 @@ const alertSender = {
   teamId: identity.teamId,
   channelIds: ['CALERTS'],
   botId: 'BALERT',
-  userId: 'UALERT',
 };
 
 describe('configured trusted bot senders', () => {
-  it('accepts only the exact bot/user pair in its workspace and channel', () => {
+  it('accepts a trusted bot by its bot ID in its workspace and channel', () => {
     const configured = { ...identity, trustedBotSenders: [trustedBotSender] };
     expect(decideMention(automationMention, configured).kind).toBe('accept');
+    expect(decideMention({ ...automationMention, user: 'UOTHER' }, configured)).toMatchObject({
+      kind: 'accept',
+      request: { userId: 'UOTHER', authorBotId: 'BTEST' },
+    });
+    expect(
+      decideMention({ ...automationMention, user: undefined, subtype: 'bot_message' }, configured),
+    ).toMatchObject({ kind: 'accept', request: { userId: 'BTEST', authorBotId: 'BTEST' } });
     expect(decideMention(automationMention, identity).kind).toBe('ignore');
     expect(decideMention({ ...automationMention, channel: 'CSECOND' }, configured).kind).toBe(
       'accept',
     );
     for (const change of [
       { bot_id: 'BOTHER' },
-      { user: 'UOTHER' },
-      { user: undefined },
+      { bot_id: 'BOTHER', user: undefined },
       { channel: 'COTHER' },
       { type: 'message' },
       { user: 'UBOTSELF' },
@@ -96,12 +100,6 @@ describe('configured trusted bot senders', () => {
     expect(decideMention(automationMention, { ...configured, teamId: 'TOTHER' }).kind).toBe(
       'ignore',
     );
-    expect(
-      decideMention(
-        { ...automationMention, user: 'UBOTSELF' },
-        { ...configured, trustedBotSenders: [{ ...trustedBotSender, userId: 'UBOTSELF' }] },
-      ).kind,
-    ).toBe('ignore');
     expect(
       decideMention(
         { ...automationMention, bot_id: identity.botId },
@@ -122,14 +120,15 @@ describe('configured trusted bot senders', () => {
     expect(decideMention({ ...automationMention, channel: 'CALERTS' }, configured).kind).toBe(
       'ignore',
     );
-    expect(decideMention({ ...alert, user: 'UTEST' }, configured).kind).toBe('ignore');
   });
 
-  it('refuses a configured sender that is the application itself', () => {
-    expect(isApplicationIdentity(trustedBotSender, identity)).toBe(false);
-    expect(isApplicationIdentity({ ...trustedBotSender, botId: identity.botId }, identity)).toBe(
-      true,
-    );
-    expect(isApplicationIdentity({ ...trustedBotSender, userId: 'UBOTSELF' }, identity)).toBe(true);
+  it('names the requester by user, or by bot ID only for a userless bot post', () => {
+    expect(requesterOf({ user: 'UALERT', bot_id: 'BALERT' })).toBe('UALERT');
+    expect(requesterOf({ bot_id: 'BALERT' })).toBe('BALERT');
+    expect(isRequesterId('UALERT', null)).toBe(true);
+    expect(isRequesterId('WGUEST', null)).toBe(true);
+    expect(isRequesterId('BALERT', 'BALERT')).toBe(true);
+    expect(isRequesterId('BALERT', null)).toBe(false);
+    expect(isRequesterId('BALERT', 'BOTHER')).toBe(false);
   });
 });

@@ -47,7 +47,7 @@ const application = await startNativeAnswerProcess(env, async (setup) => {
       installationId: installation.botUserId,
       teamId: env.STUDIO_TEAM_ID!,
       channelId: env.STUDIO_CHANNEL_ID!,
-      userId: sender.userId,
+      userId: sender.botId,
       authorBotId: sender.botId,
       // Local Studio scope only. This is never submitted as a Slack source event.
       rootTs: '1000000000.000001',
@@ -66,7 +66,7 @@ const application = await startNativeAnswerProcess(env, async (setup) => {
       )
         throw new Error('test installation changed');
       await assertPrivateWorkspaceChannel(current.slack, env.STUDIO_CHANNEL_ID!);
-      if (!(await isChannelMember(current, env.STUDIO_CHANNEL_ID!, sender.userId)))
+      if (!(await isChannelMember(current, env.STUDIO_CHANNEL_ID!, sender.botId)))
         throw new Error('test membership revoked');
     },
   });

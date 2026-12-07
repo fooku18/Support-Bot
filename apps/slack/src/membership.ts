@@ -1,4 +1,5 @@
 import type { Installation } from './installations.js';
+import { matchesTrustedBotSender } from './generated/trusted-bot-sender.js';
 
 /** Installation-scoped roster lookup. Slack includes guests and Connect users.
  * Do not compare the actor's home team with the installing workspace.
@@ -9,7 +10,15 @@ export async function isChannelMember(
   channel: string,
   user: string,
 ): Promise<boolean> {
-  if (!/^[CG][A-Z0-9]+$/.test(channel) || !/^[UW][A-Z0-9]+$/.test(user)) return false;
+  if (!/^[CG][A-Z0-9]+$/.test(channel)) return false;
+  if (user.startsWith('B'))
+    return matchesTrustedBotSender(
+      { bot_id: user },
+      installation.identity.teamId,
+      channel,
+      installation.identity.trustedBotSenders,
+    );
+  if (!/^[UW][A-Z0-9]+$/.test(user)) return false;
   let cursor: string | undefined;
   const seen = new Set<string>();
   for (let page = 0; page < 50; page++) {

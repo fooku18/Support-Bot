@@ -950,11 +950,11 @@ describe('admin app', () => {
   it('validates the trusted bot senders', async () => {
     await pair();
     const self = await api('/installations/T0TEAM1', 'PATCH', {
-      trustedBotSenders: [{ botId: 'B0BOT', userId: 'U0SENDER', channelIds: ['C0GENERAL'] }],
+      trustedBotSenders: [{ botId: 'B0BOT', channelIds: ['C0GENERAL'] }],
     });
     expect(self.status).toBe(400);
-    const sender = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] };
-    const alert = { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0ALERTS'] };
+    const sender = { botId: 'B0SENDER', channelIds: ['C0GENERAL'] };
+    const alert = { botId: 'B0ALERT', channelIds: ['C0ALERTS'] };
     expect(
       (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSender: sender })).status,
     ).toBe(400);
@@ -1044,19 +1044,19 @@ describe('admin app', () => {
     expect(channels).not.toContain('<script>x</script>');
     expect(channels).toContain('Answering');
 
-    const senderForm = { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: 'C0GENERAL' };
+    const senderForm = { botId: 'B0SENDER', channelIds: 'C0GENERAL' };
     const senders = `${base}/workspaces/T0TEAM1/trusted-senders`;
     const forged = await fetch(senders, form({ ...senderForm, csrf: 'forged' }, cookie));
     expect(forged.status).toBe(403);
     const saved = await fetch(senders, form({ ...senderForm, csrf }, cookie));
     expect(saved.status).toBe(303);
-    const alertForm = { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: 'C0ALERTS, C0OPS' };
+    const alertForm = { botId: 'B0ALERT', channelIds: 'C0ALERTS, C0OPS' };
     expect((await fetch(senders, form({ ...alertForm, csrf }, cookie))).status).toBe(303);
     const duplicate = { ...senderForm, channelIds: 'C0GENERAL C0OPS' };
     expect((await fetch(senders, form({ ...duplicate, csrf }, cookie))).status).toBe(409);
     expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
-      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0GENERAL'] },
-      { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
+      { botId: 'B0SENDER', channelIds: ['C0GENERAL'] },
+      { botId: 'B0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
     ]);
     const listed = await (await call('/workspaces', { headers: { cookie } })).text();
     expect(listed).toContain('B0SENDER, B0ALERT');

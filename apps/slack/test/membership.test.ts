@@ -42,4 +42,18 @@ describe('installation/channel membership', () => {
     members.mockRejectedValue(new Error('offline'));
     await expect(isChannelMember(installation, 'C1', 'U1')).rejects.toThrow('offline');
   });
+  it('admits a userless bot requester only in its trusted channels, without a roster read', async () => {
+    const members = vi.fn();
+    const installation = testInstallation(
+      {
+        ...identity,
+        trustedBotSenders: [{ teamId: 'TLOCAL', botId: 'BDATADOG', channelIds: ['C1'] }],
+      },
+      { conversations: { members } },
+    );
+    expect(await isChannelMember(installation, 'C1', 'BDATADOG')).toBe(true);
+    expect(await isChannelMember(installation, 'C2', 'BDATADOG')).toBe(false);
+    expect(await isChannelMember(installation, 'C1', 'BOTHER')).toBe(false);
+    expect(members).not.toHaveBeenCalled();
+  });
 });

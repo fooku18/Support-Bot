@@ -1,3 +1,5 @@
+import { isRequesterId } from './generated/trusted-bot-sender.js';
+import { requesterOf } from './intake.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sameInstallation, type InstallationLookup } from './installations.js';
@@ -95,7 +97,7 @@ export function nativeInputHandler(options: { token: string; installations: Inst
           for (const message of history.messages) {
             for (const r of receipts.filter((r) => r.file.sourceTs === message.ts)) {
               if (
-                message.user !== r.identity.userId ||
+                requesterOf(message) !== r.identity.userId ||
                 (message.bot_id ?? null) !== (r.identity.authorBotId ?? null)
               )
                 throw new Error('source author changed');
@@ -174,7 +176,7 @@ export function nativeInputHandler(options: { token: string; installations: Inst
   };
   function resolve(i: NativeInputIdentity) {
     buildTaskKey(i);
-    if (!/^[UW][A-Z0-9]+$/.test(i.userId) || !/^[0-9]+\.[0-9]+$/.test(i.messageTs))
+    if (!isRequesterId(i.userId, i.authorBotId) || !/^[0-9]+\.[0-9]+$/.test(i.messageTs))
       throw new Error('invalid input identity');
     const current = options.installations.get(i.teamId);
     if (

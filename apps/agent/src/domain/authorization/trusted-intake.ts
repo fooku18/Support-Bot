@@ -19,7 +19,7 @@ export function acceptedOriginAllowed(
   if (author.authorKind !== 'bot' || !author.botId || author.botId === installation.botId)
     return false;
   return matchesTrustedBotSender(
-    { bot_id: author.botId, user: author.userId },
+    { bot_id: author.botId },
     task.team_id,
     task.channel_id,
     installation.trustedBotSenders.map((sender) => ({ teamId: installation.teamId, ...sender })),

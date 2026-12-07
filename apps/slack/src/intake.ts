@@ -42,6 +42,10 @@ export interface BotIdentity {
 export type MentionDecision =
   { kind: 'ignore'; reason: string } | { kind: 'accept'; request: IntakeRequest };
 
+export function requesterOf(message: { user?: string; bot_id?: string }): string | undefined {
+  return message.user ?? message.bot_id;
+}
+
 /** Human mentions and the explicitly configured trusted bot senders may invoke the bot. */
 export function decideMention(event: MentionEvent, identity: BotIdentity): MentionDecision {
   if (event.type !== 'app_mention') {
@@ -56,7 +60,8 @@ export function decideMention(event: MentionEvent, identity: BotIdentity): Menti
   ) {
     return { kind: 'ignore', reason: 'bot-generated mention (bot_id present)' };
   }
-  if (event.user === undefined) {
+  const userId = requesterOf(event);
+  if (userId === undefined) {
     return { kind: 'ignore', reason: 'no user (not a human message)' };
   }
   if (!/^[CG][A-Z0-9]+$/.test(event.channel)) {
@@ -74,7 +79,7 @@ export function decideMention(event: MentionEvent, identity: BotIdentity): Menti
       rootTs,
       eventId: `msg:${event.channel}:${event.ts}`,
       messageTs: event.ts,
-      userId: event.user,
+      userId,
       text: event.text ?? '',
       canonicalText: flattenMessageContent(event),
       authorBotId: event.bot_id ?? null,

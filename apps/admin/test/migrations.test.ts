@@ -164,8 +164,8 @@ describe('settings migrations', () => {
           (await store.listInstallations()).map((row) => [row.teamId, row.trustedBotSenders]),
         ),
       ).toEqual({
-        T0: [{ botId: 'BA', userId: 'UA', channelIds: ['C1', 'C2'] }],
-        T1: [{ botId: 'BB', userId: 'UB', channelIds: ['C3'] }],
+        T0: [{ botId: 'BA', channelIds: ['C1', 'C2'] }],
+        T1: [{ botId: 'BB', channelIds: ['C3'] }],
         T2: [],
         T3: [],
       });

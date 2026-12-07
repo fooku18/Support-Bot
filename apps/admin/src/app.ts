@@ -276,7 +276,6 @@ export function createApp(deps: AppDeps): AdminApp {
   const parseSender = (value: unknown): TrustedBotSender => {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
-    const userId = String(body.userId ?? '').trim();
     const channelIds = [
       ...new Set(
         (Array.isArray(body.channelIds)
@@ -289,13 +288,12 @@ export function createApp(deps: AppDeps): AdminApp {
     ];
     if (
       !BOT_ID.test(botId) ||
-      !USER_ID.test(userId) ||
       channelIds.length === 0 ||
       !channelIds.every((id) => CHANNEL_ID.test(id))
     ) {
-      throw new HttpError(400, 'a trusted bot sender needs a bot ID, a user ID and channel IDs');
+      throw new HttpError(400, 'a trusted bot sender needs a bot ID and channel IDs');
     }
-    return { botId, userId, channelIds };
+    return { botId, channelIds };
   };
   const parseSenders = (value: unknown): TrustedBotSender[] => {
     if (!Array.isArray(value)) throw new HttpError(400, 'trustedBotSenders must be a list');

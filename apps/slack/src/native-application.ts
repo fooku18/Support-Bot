@@ -9,7 +9,7 @@ import {
   createServiceDispatcher,
 } from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
-import { decideMention, type MentionEvent } from './intake.js';
+import { decideMention, requesterOf, type MentionEvent } from './intake.js';
 import {
   createNativeAgentAdapter,
   nativeAgentSender,
@@ -277,7 +277,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         if (message.ts === identity.rootTs && message.subtype !== 'tombstone') root = true;
         if (message.ts === identity.messageTs) {
           if (
-            message.user !== identity.userId ||
+            requesterOf(message) !== identity.userId ||
             (message.bot_id ?? null) !== (identity.authorBotId ?? null)
           )
             throw new Error('source author changed');

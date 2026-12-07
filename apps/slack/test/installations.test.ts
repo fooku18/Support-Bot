@@ -26,7 +26,7 @@ interface TeamEntry {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[] }[];
 }
 
 const TEAM_A: TeamEntry = {
@@ -41,7 +41,7 @@ const TEAM_B: TeamEntry = {
   teamName: 'Team B',
   botUserId: 'UBOTB',
   botId: 'BBOTB',
-  trustedBotSenders: [{ botId: 'BAUTO', userId: 'UAUTO', channelIds: ['CBBB'] }],
+  trustedBotSenders: [{ botId: 'BAUTO', channelIds: ['CBBB'] }],
 };
 
 interface Listening {
@@ -291,7 +291,6 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       {
         teamId: 'TBBB',
         botId: 'BAUTO',
-        userId: 'UAUTO',
         channelIds: ['CBBB'],
       },
     ]);
@@ -365,7 +364,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     reset([
       {
         ...TEAM_A,
-        trustedBotSenders: [{ botId: 'BBOTA', userId: 'UOTHER', channelIds: ['CAAA'] }],
+        trustedBotSenders: [{ botId: 'BBOTA', channelIds: ['CAAA'] }],
       },
     ]);
     const { registry: reg, log, sync } = registry();

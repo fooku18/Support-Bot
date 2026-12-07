@@ -34,8 +34,10 @@ With **Answer every new thread** on, every new top-level message in the
 channel starts a run as if the bot was mentioned: a person's message, a
 file share, or a message of one of the installation's trusted bot senders
 in one of its channels (for example an incident bot's card or a monitoring
-alert). The run belongs to
-the author of the message, and the thread then follows the rules above.
+alert). A trusted bot is identified by its bot ID alone. The run belongs to
+the author of the message: its user, or for a classic integration that posts
+without a bot user (Datadog's), its bot ID. Such a bot counts as a member of
+exactly the channels it is trusted in. The thread then follows the rules above.
 
 Edits, joins, other bots, thread replies, unmentioned `!` commands and
 messages that mention the bot (they take the mention path) start nothing.

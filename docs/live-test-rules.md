@@ -129,8 +129,8 @@ structural evidence only. The default stub suite continues to run without tool r
 - A value or fixture marked `<operator: ...>`, or a missing one, is BLOCKED:
   stop and ask the operator instead of substituting a value. Missing
   designated credentials or approved targets are BLOCKED, never a skip.
-- For bot-authored tests, register the sender's bot ID, user ID and channel
-  ID as the test installation's test sender in the test settings service
+- For bot-authored tests, register the sender's bot ID and channel ID as
+  the test installation's test sender in the test settings service
   (empty in production). Keep the exact sender and workspace and channel
   restrictions; never allow arbitrary bots or the app itself. See
   [live-test-setup.md](live-test-setup.md).

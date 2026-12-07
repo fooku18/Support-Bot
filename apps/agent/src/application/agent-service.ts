@@ -1,4 +1,5 @@
 import type { ToolsInput } from '@mastra/core/agent';
+import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
 import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { createExploreBinding } from '../mastra/tools/coding.js';
@@ -1149,7 +1150,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const maxText =
       fix && fix.owner && routedFrom(safe.eventId) ? ROUTED_PROMPT_MAX : MAX_REQUEST_CHARS;
     if (
-      !/^[UW][A-Z0-9]+$/.test(safe.userId) ||
+      !isRequesterId(safe.userId, safe.authorBotId) ||
       !safe.eventId ||
       safe.eventId.length > 256 ||
       typeof accepted.text !== 'string' ||

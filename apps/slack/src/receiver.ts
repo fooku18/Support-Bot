@@ -196,7 +196,7 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
     await args.ack();
     return;
   }
-  if (!(await isChannelMember(installation, event.channel, event.user ?? ''))) {
+  if (!(await isChannelMember(installation, event.channel, decision.request.userId))) {
     deps.log.info('ignoring mention (actor is not a channel member)');
     await args.ack();
     return;

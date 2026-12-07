@@ -1853,7 +1853,6 @@ export async function runScenario({
   const auth = await slack('auth.test');
   const trusted = identity.installation.trustedBotSenders.find(
     (sender) =>
-      sender.userId === auth.user_id &&
       sender.botId === auth.bot_id &&
       (channelId === undefined || sender.channelIds.includes(channelId)),
   );

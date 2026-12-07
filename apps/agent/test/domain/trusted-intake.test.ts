@@ -9,8 +9,8 @@ const installation = {
   botId: 'BBOT',
   installedAt: null,
   trustedBotSenders: [
-    { botId: 'BHARNESS', userId: 'UHARNESS', channelIds: ['CTEST'] },
-    { botId: 'BALERT', userId: 'UALERT', channelIds: ['CALERTS', 'COPS'] },
+    { botId: 'BHARNESS', channelIds: ['CTEST'] },
+    { botId: 'BALERT', channelIds: ['CALERTS', 'COPS'] },
   ],
 };
 const document = { installations: [installation] } as unknown as CoordinatorAdminDocument;
@@ -27,7 +27,7 @@ it('admits each trusted bot sender only in its own channels', () => {
   expect(acceptedOriginAllowed(document, task('COPS'), bot('BALERT', 'UALERT'))).toBe(true);
   expect(acceptedOriginAllowed(document, task('CTEST'), bot('BALERT', 'UALERT'))).toBe(false);
   expect(acceptedOriginAllowed(document, task('CALERTS'), bot('BHARNESS', 'UHARNESS'))).toBe(false);
-  expect(acceptedOriginAllowed(document, task('CALERTS'), bot('BALERT', 'UHARNESS'))).toBe(false);
+  expect(acceptedOriginAllowed(document, task('CALERTS'), bot('BALERT', 'BALERT'))).toBe(true);
   expect(acceptedOriginAllowed(document, task('CALERTS'), bot('BOTHER', 'UOTHER'))).toBe(false);
   expect(
     acceptedOriginAllowed(document, task('CALERTS'), {
@@ -43,7 +43,7 @@ it('never admits the application itself, even when it is listed', () => {
     installations: [
       {
         ...installation,
-        trustedBotSenders: [{ botId: 'BBOT', userId: 'UBOT', channelIds: ['CTEST'] }],
+        trustedBotSenders: [{ botId: 'BBOT', channelIds: ['CTEST'] }],
       },
     ],
   } as unknown as CoordinatorAdminDocument;

@@ -428,11 +428,7 @@ export class AdminStore {
         const senders = typeof change === 'function' ? change(existing.trustedBotSenders) : change;
         detail.senders = senders;
         if (senders.length > 100) throw new StoreError('at most 100 trusted bot senders');
-        if (
-          senders.some(
-            (sender) => sender.botId === existing.botId || sender.userId === existing.botUserId,
-          )
-        ) {
+        if (senders.some((sender) => sender.botId === existing.botId)) {
           throw new StoreError('a trusted bot sender must not be the application itself');
         }
         if (new Set(senders.map((sender) => sender.botId)).size !== senders.length) {
@@ -1942,7 +1938,9 @@ function installationFromRow(row: Row): Installation {
     teamName: String(row.team_name),
     botUserId: String(row.bot_user_id),
     botId: String(row.bot_id),
-    trustedBotSenders: JSON.parse(String(row.trusted_bot_senders_json)) as TrustedBotSender[],
+    trustedBotSenders: (JSON.parse(String(row.trusted_bot_senders_json)) as TrustedBotSender[]).map(
+      ({ botId, channelIds }) => ({ botId, channelIds }),
+    ),
     scopes: String(row.scopes),
     installedBy: String(row.installed_by),
     installedAt: row.installed_at === null ? null : Number(row.installed_at),

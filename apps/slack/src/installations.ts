@@ -20,7 +20,7 @@ import type { Dispatcher } from 'undici';
 import type { BotIdentity } from './intake.js';
 import type { StageLogger } from './logger.js';
 import { createSlackClient, type SlackDeps } from './slackclient.js';
-import { isApplicationIdentity, type TrustedBotSender } from './generated/trusted-bot-sender.js';
+import type { TrustedBotSender } from './generated/trusted-bot-sender.js';
 
 /** A paired, verified workspace: its bot identity and Slack client. */
 export interface Installation {
@@ -60,7 +60,7 @@ interface DocumentInstallation {
   teamId: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[] }[];
   /** Last OAuth install: a reinstall (possibly a new bot token) re-keys the team. */
   installedAt: number | null;
 }
@@ -412,7 +412,7 @@ function buildIdentity(entry: DocumentInstallation): BotIdentity {
     const sender: TrustedBotSender = { teamId: entry.teamId, ...listed };
     // The admin service checks this too; the application must never be
     // able to trigger itself.
-    if (isApplicationIdentity(sender, identity)) {
+    if (sender.botId === identity.botId) {
       throw new InstallationSetupError('a trusted bot sender is the application itself');
     }
     identity.trustedBotSenders.push(sender);
@@ -431,7 +431,6 @@ function sameSenders(current: TrustedBotSender[], entry: DocumentInstallation): 
     current.every(
       (sender, index) =>
         sender.botId === next[index]!.botId &&
-        sender.userId === next[index]!.userId &&
         sender.channelIds.join() === next[index]!.channelIds.join(),
     )
   );
@@ -475,8 +474,6 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       if (
         typeof sender.botId !== 'string' ||
         !BOT_ID.test(sender.botId) ||
-        typeof sender.userId !== 'string' ||
-        !USER_ID.test(sender.userId) ||
         !Array.isArray(sender.channelIds) ||
         sender.channelIds.length === 0 ||
         !sender.channelIds.every((id) => typeof id === 'string' && CHANNEL_ID.test(id))
@@ -485,7 +482,6 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       }
       trustedBotSenders.push({
         botId: sender.botId,
-        userId: sender.userId,
         channelIds: [...(sender.channelIds as string[])],
       });
     }

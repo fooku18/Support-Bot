@@ -13,7 +13,7 @@ const TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 const CHANNEL_ID = /^[CGD][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
+const REQUESTER_ID = /^[UWB][A-Z0-9]{1,31}$/;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -125,7 +125,7 @@ function requestFields(now: number): Record<keyof CostRequestRow, Field> {
     runSeq: integer(0, 1_000_000, true),
     attempt: integer(0, 1_000_000, true),
     mode: oneOf(MODES),
-    requesterUserId: pattern(USER_ID, 'a Slack user ID', true),
+    requesterUserId: pattern(REQUESTER_ID, 'a Slack user or bot ID', true),
     model: pattern(MODEL_ID, 'a model ID', false),
     route: oneOf(MODEL_ROUTES),
     connection: pattern(

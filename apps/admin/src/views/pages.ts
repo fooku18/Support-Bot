@@ -184,7 +184,6 @@ export function workspacesPage(
           (sender) =>
             html`<div class="row">
               <span class="id">${sender.botId}</span>
-              <span class="id">${sender.userId}</span>
               <span>${sender.channelIds.join(', ')}</span>
               ${confirmButton(
                 `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
@@ -197,7 +196,6 @@ export function workspacesPage(
         <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
           ${csrfField(context.csrf)}
           <label class="field">Bot ID <input name="botId" required /></label>
-          <label class="field">User ID <input name="userId" required /></label>
           <label class="field"
             >Channel IDs, comma-separated <input name="channelIds" required
           /></label>

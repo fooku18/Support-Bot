@@ -13,8 +13,8 @@ function document(planning = true) {
         botId: 'BBOT',
         installedAt: 100,
         trustedBotSenders: [
-          { botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
-          { botId: 'BALERT', userId: 'UALERT', channelIds: ['CCHAN'] },
+          { botId: 'BTEST', channelIds: ['CCHAN'] },
+          { botId: 'BALERT', channelIds: ['CCHAN'] },
         ],
       },
     ],
@@ -64,8 +64,8 @@ it('retains every compiled admin section, source identity and exact channel choi
   );
   expect(parsed.policySource).toBe(JSON.stringify(source.authorizationPolicy));
   expect(parsed.trustedEditSenders).toEqual([
-    { teamId: 'TTEAM', botId: 'BTEST', userId: 'UTEST', channelIds: ['CCHAN'] },
-    { teamId: 'TTEAM', botId: 'BALERT', userId: 'UALERT', channelIds: ['CCHAN'] },
+    { teamId: 'TTEAM', botId: 'BTEST', channelIds: ['CCHAN'] },
+    { teamId: 'TTEAM', botId: 'BALERT', channelIds: ['CCHAN'] },
   ]);
   expect(parsed.document.toolAssignments[0]).toMatchObject({
     channelName: 'team-support',

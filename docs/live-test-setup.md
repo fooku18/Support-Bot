@@ -382,8 +382,8 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
    installations reach the application.
 2. **Enable the test channel** in the workspace's channel settings.
 3. **Register the harness sender:** on **Workspaces**, under **Trusted bot
-   senders**, open the workspace and add the sender's bot ID (`B…`), user ID
-   (`U…`) and the test channel ID from step 3. The application then accepts
+   senders**, open the workspace and add the sender's bot ID (`B…`) and the
+   test channel ID from step 3. The application then accepts
    that bot in its listed channels as if it were a person. The app's own bot
    is refused. Each bot is listed once, with its own channels. In production,
    add only bots that should open threads
@@ -461,7 +461,7 @@ acceptance`.
 The driver checks that the stack is running and idle (it waits up to 120 s
 for an earlier run's work to settle), and that the settings
 service authorizes the exact sender and channel. It compares `auth.test` with
-the registered bot and user IDs, then posts as the sender. With
+the registered bot ID, then posts as the sender. With
 `E2E_ADMIN_TOKEN` it first gives the test channel exactly the ready tool
 instances the scenario needs (none for a stub scenario) and restores the
 original assignment at the end,
@@ -734,7 +734,7 @@ scenario the section must be absent.
 | `missing_E2E_SLACK_*`, `missing_E2E_GITLAB_*`                                    | Value missing or malformed in `.env.e2e`                                                                                                                                                                                                    |
 | `sender_credential_not_harness_only`                                             | The sender token also appears in `.env.testing`                                                                                                                                                                                             |
 | `designated_channel_not_trusted`                                                 | The test sender's channel in the settings service differs from `E2E_SLACK_CHANNEL_ID`                                                                                                                                                       |
-| `sender_identity_not_designated`                                                 | `auth.test` team, bot or user ID differs from the registered sender, or the token is the app's own                                                                                                                                          |
+| `sender_identity_not_designated`                                                 | `auth.test` team or bot ID differs from the registered sender, or the token is the app's own                                                                                                                                                |
 | `answer_fixture_requires_channel_without_tools`                                  | Check the test channel’s built-in tool assignments                                                                                                                                                                                          |
 | `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Assign a ready `webSearch` / `webFetch` instance                                                                                                                                                                                            |
 | `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                                                                                     |

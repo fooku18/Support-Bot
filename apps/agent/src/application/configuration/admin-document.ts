@@ -2,14 +2,13 @@ import { createHash } from 'node:crypto';
 import { parseAuthorizationPolicy } from '../../domain/authorization/policy.js';
 import type { ChannelToolAssignment } from '../../contracts/tool-kinds.js';
 import { parseToolAssignments } from '../../domain/authorization/tool-assignments.js';
-import { isApplicationIdentity } from '../../domain/authorization/trusted-bot-sender.js';
 
 interface Installation {
   teamId: string;
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; userId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[] }[];
   installedAt: number | null;
 }
 
@@ -67,13 +66,11 @@ export function parseCoordinatorAdminDocument(value: unknown) {
       const senderBots = new Set<unknown>();
       for (const raw of row.trustedBotSenders as unknown[]) {
         const sender = object(raw);
-        keys(sender, ['botId', 'userId', 'channelIds']);
+        keys(sender, ['botId', 'channelIds']);
         id(sender.botId, /^B[A-Z0-9]{1,31}$/);
-        id(sender.userId, /^U[A-Z0-9]{1,31}$/);
         if (!Array.isArray(sender.channelIds) || sender.channelIds.length === 0) fail();
         for (const channel of sender.channelIds as unknown[]) id(channel, /^[CG][A-Z0-9]{1,31}$/);
-        const ids = { botId: row.botId as string, botUserId: row.botUserId as string };
-        if (isApplicationIdentity(sender as { botId: string; userId: string }, ids)) fail();
+        if (sender.botId === row.botId) fail();
         if (senderBots.has(sender.botId)) fail();
         senderBots.add(sender.botId);
       }

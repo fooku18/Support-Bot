@@ -60,7 +60,7 @@ function setup(pending?: { toolName: 'ask_user' | 'propose_plan' }) {
               teamName: 'Synthetic',
               botUserId: 'UBOT',
               botId: 'B1',
-              trustedBotSenders: [{ botId: 'BSENDER', userId: 'U1', channelIds: ['C1'] }],
+              trustedBotSenders: [{ botId: 'BSENDER', channelIds: ['C1'] }],
             },
           ],
           channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],

@@ -28,7 +28,7 @@ function setup() {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'B1',
-            trustedBotSenders: [],
+            trustedBotSenders: [{ botId: 'BDATADOG', channelIds: ['C1'] }],
           },
         ],
         channels: [{ teamId: 'T1', channelId: 'C1', enabled: !revoked }],
@@ -145,6 +145,21 @@ describe('native new-thread admission reads current channel settings', () => {
     await expect(service.start({ ...input, eventId: 'EvReply2' }, true)).rejects.toThrow(
       'new_threads_disabled',
     );
+    expect(connect).toHaveBeenCalledOnce();
+    await service.close();
+  });
+
+  it('admits a trusted bot without a bot user under its bot ID, never a bare bot ID', async () => {
+    const { service, input, connect, setNewThreads } = setup();
+    setNewThreads(true);
+    const alert = root({ ...input, userId: 'BDATADOG', authorBotId: 'BDATADOG' });
+    await expect(service.start(alert, true)).rejects.toThrow('admission reached');
+    await expect(service.start({ ...alert, authorBotId: null }, true)).rejects.toThrow(
+      'invalid_input',
+    );
+    await expect(
+      service.start({ ...alert, userId: 'BOTHER', authorBotId: 'BOTHER' }, true),
+    ).rejects.toThrow('origin_revoked');
     expect(connect).toHaveBeenCalledOnce();
     await service.close();
   });

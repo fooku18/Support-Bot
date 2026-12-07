@@ -32,7 +32,6 @@ import {
 
 export interface TrustedBotSender {
   botId: string;
-  userId: string;
   channelIds: string[];
 }
 

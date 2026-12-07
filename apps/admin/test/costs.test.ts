@@ -180,6 +180,8 @@ describe('cost batch validation', () => {
   it('accepts the rows the runner sends, and empty or absent lists', () => {
     const parsed = parseCostBatch(body(), NOW);
     expect(parsed.requests).toHaveLength(1);
+    const integration = request({ requesterUserId: 'B0DATADOG' });
+    expect(parseCostBatch(body([integration]), NOW).requests).toEqual([integration]);
     expect(parseCostBatch({}, NOW)).toEqual({ requests: [] });
   });
 

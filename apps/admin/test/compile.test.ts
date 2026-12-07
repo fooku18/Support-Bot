@@ -97,8 +97,8 @@ describe('compileDocument', () => {
 
   it('never carries bot tokens and publishes the trusted bot senders of paired teams', () => {
     const senders = [
-      { botId: 'B0SENDER', userId: 'U0SENDER', channelIds: ['C0CHAN1'] },
-      { botId: 'B0ALERT', userId: 'U0ALERT', channelIds: ['C0CHAN2'] },
+      { botId: 'B0SENDER', channelIds: ['C0CHAN1'] },
+      { botId: 'B0ALERT', channelIds: ['C0CHAN2'] },
     ];
     const document = compileDocument(2, {
       installations: [{ ...installation, trustedBotSenders: senders }],
