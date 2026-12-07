@@ -48,6 +48,7 @@ import { TOOL_KINDS } from '../../apps/agent/src/contracts/tool-kinds.js';
 import { routeDocker } from './fake-docker.js';
 import { parse as parseYaml } from 'yaml';
 import { SENTINEL_IMAGE } from '../../apps/sandbox/src/protocol.js';
+import { RUN_STATUS_TYPE } from '../../apps/slack/src/slackclient.js';
 // Synthetic driver peers have a verified empty stored assignment unless a case supplies one.
 function runScenario(options: Parameters<typeof liveRunScenario>[0]) {
   return liveRunScenario({
@@ -1797,12 +1798,11 @@ function fakeWorld(
       }
       if (text.includes('HOLD')) {
         state.set(root, { runId: `run-${seq}`, messageTs: ts, active: true, delivery: null });
-        // The running run's status line (apps/slack/src/run-status.ts), which
-        // the app posts after the run is admitted.
         const line = {
           ts: `${seq}.3`,
           user: 'UAPP',
           text: 'Thinking…',
+          metadata: { event_type: RUN_STATUS_TYPE, event_payload: { runId: `run-${seq}` } },
           blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: '_Thinking…_' }] }],
         };
         if (options.statusAfterReads)
@@ -2019,7 +2019,12 @@ describe('stub-suite steps', () => {
     const slack = async (method: string, body: Record<string, unknown> = {}) => {
       const result = await late.slack(method, body);
       if (method === 'chat.delete')
-        [...late.threads.values()][0]!.push({ ts: '99.9', user: 'UAPP', text: 'held-answer' });
+        [...late.threads.values()][0]!.push({
+          ts: '99.9',
+          user: 'UAPP',
+          text: 'held-answer',
+          blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: 'held-answer' }] }],
+        });
       return result;
     };
     const failed: { attempts: Array<Record<string, unknown>>; unexpectedAppMessage?: unknown } = {

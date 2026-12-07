@@ -1164,14 +1164,9 @@ export function liveFileTransport(token, fetcher = fetch) {
     },
   };
 }
-/** A run's status line: one context block, no delivery metadata (see apps/slack/src/run-status.ts). */
+/** Recognize the Slack metadata marker posted by apps/slack/src/run-status.ts. */
 function isStatusLine(message) {
-  return (
-    Array.isArray(message.blocks) &&
-    message.blocks.length === 1 &&
-    message.blocks[0]?.type === 'context' &&
-    !message.metadata
-  );
+  return message.metadata?.event_type === 'support_agent_run_status';
 }
 export async function threadMessages(slack, channel, ts) {
   const messages = [],
